@@ -1791,6 +1791,86 @@ export interface paths {
         patch: operations["patchWork"];
         trace?: never;
     };
+    "/extensions/questions/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List user-facing question sets for a session
+         * @description Requires enabled extension questions. Lists open (default) or all user-facing question sets for the session.
+         */
+        get: operations["listSessionQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/questions/sets/{set_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one question set
+         * @description Requires enabled extension questions.
+         */
+        get: operations["getQuestionSet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/questions/sets/{set_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit answers to an open user-facing question set
+         * @description Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+         */
+        post: operations["answerQuestionSet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/questions/sets/{set_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss an open user-facing question set without answering
+         * @description Atomically dismisses an open user-facing question set and notifies the asking session via its inbox.
+         */
+        post: operations["dismissQuestionSet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/artifacts/items": {
         parameters: {
             query?: never;
@@ -7621,6 +7701,62 @@ export interface components {
             state: "running" | "completed" | "interrupted";
             result: components["schemas"]["CompactionResult"] | null;
         };
+        QuestionOption: {
+            label: string;
+            description: string;
+        };
+        QuestionItem: {
+            id: string;
+            label: string;
+            question: string;
+            options: components["schemas"]["QuestionOption"][];
+            multi: boolean;
+            recommended: number[];
+            placeholder: string;
+        };
+        QuestionAnswerEntry: {
+            selected: string[];
+            indices: number[];
+            custom: string;
+            skipped: boolean;
+            value: unknown;
+        };
+        QuestionSet: {
+            id: components["schemas"]["ID"];
+            session_id: components["schemas"]["ID"];
+            asker_name: string;
+            target_session_id: components["schemas"]["ID"] | null;
+            target_name: string;
+            title: string;
+            blocking: boolean;
+            /** @enum {string} */
+            status: "open" | "answered" | "dismissed" | "withdrawn";
+            questions: components["schemas"]["QuestionItem"][];
+            answers: {
+                [key: string]: components["schemas"]["QuestionAnswerEntry"];
+            } | null;
+            resolved: {
+                [key: string]: unknown;
+            } | null;
+            reason: string;
+            revision: number;
+            created_at: number;
+            updated_at: number;
+            settled_at: number | null;
+        };
+        QuestionSetList: {
+            sets: components["schemas"]["QuestionSet"][];
+        };
+        QuestionAnswerRequest: {
+            answers: {
+                [key: string]: unknown;
+            };
+            revision?: number;
+        };
+        QuestionDismissRequest: {
+            reason?: string;
+            revision?: number;
+        };
     };
     responses: {
         /** @description Invalid request */
@@ -11599,6 +11735,122 @@ export interface operations {
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listSessionQuestions: {
+        parameters: {
+            query?: {
+                status?: "open" | "all";
+            };
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionSetList"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getQuestionSet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                set_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionSet"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    answerQuestionSet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                set_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description Question set settled and answers queued to the session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionSet"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    dismissQuestionSet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                set_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionDismissRequest"];
+            };
+        };
+        responses: {
+            /** @description Question set dismissed and notice queued to the session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionSet"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
             503: components["responses"]["Problem503"];
         };
     };

@@ -1,0 +1,133 @@
+# Questions
+
+[The questions extension](../extensions/questions/src/albedo_ext_questions/extension.gleam)
+lets a model ask a set of structured questions. A top-level session asks the
+person. Any session can ask another agent. The asker either stops until the
+answers arrive or keeps working.
+
+## Python
+
+[The Python plugin](../python/albedo_plugins/questions.py) exposes
+`await ask(questions, blocking=True, title=None, to=None)` and the `questions`
+object with `ask`, `list`, `get`, `answer`, `dismiss`, `withdraw`, and `wait`.
+Host refusals raise `QuestionsError`.
+
+Each question is a dict with `question` and optional `id`, `label`, `options`,
+`multi`, `recommended`, and `placeholder`. An option is a label string or a dict
+with `label` and optional `description`. A question without options takes free
+text.
+[The types module](../extensions/questions/src/albedo_ext_questions/types.gleam)
+validates a set and holds its bounds: one to eight questions, at most six
+options each, and the text limits named by its `max_` constants. It fills a
+missing `id` with `q1`, `q2`, and so on, and rejects duplicate ids.
+
+`to=None` asks the person.
+[RPC handling](../extensions/questions/src/albedo_ext_questions/rpc.gleam)
+refuses that from a session that has a family record, so a subagent passes
+`to="parent"` or another agent's name or session id. It also refuses a session
+asking itself and a target that is closed.
+
+A blocking `ask` raises the turn's quiet slot, as
+[`end_turn`](inbox.md#ending-a-turn-without-user-facing-output) does, so the
+turn ends when the cell's step finishes. Put no dependent work after it in the
+same cell. `blocking=False` returns at once and the turn continues.
+`questions.wait(id)` turns an open set the caller asked into a blocking one and
+raises the quiet slot. `questions.withdraw(id, reason="")` closes a set the
+caller asked.
+
+## Answers
+
+An answer maps each question id to an option label, a zero-based option index, a
+list of labels and indices, free text, a `{selected, custom}` object, or null.
+Labels match without regard to case. Text that matches no option is kept as a
+custom answer. A question left out is recorded as skipped. An unknown question
+id or an index outside the options is refused. A single-select question keeps
+one option, and an option wins over custom text given with it.
+
+`questions.get(id)` returns the set with `.answers`, the selected labels,
+indices, custom text, and skipped flag for each question, and `.resolved`, one
+value for each question: a string, a list of strings for `multi`, or `None`. A
+session can read only sets it asked or was asked.
+
+## Delivery
+
+[The ledger](../extensions/questions/src/albedo_ext_questions/ledger.gleam)
+settles a set and posts to the [inbox](inbox.md) in one transaction. Each post
+uses `Steer` delivery and a `Once` key built from the set id.
+
+- Asking an agent posts `<question-request>` to the target as a request letter.
+  If the target's inbox is full, the ask fails with a conflict and no set is
+  stored.
+- An answer posts `<answers>` to the asking session. It carries one line for
+  each question and the typed values as JSON.
+- A dismissal posts `<answers status="dismissed">` with the reason, if one was
+  given.
+- Withdrawing a set that was addressed to an agent leaves that agent a note. The
+  note is best effort, and the withdrawal stands if it cannot be posted.
+
+Only the addressee can answer or dismiss a set. The person answers sets asked
+with `to=None`, and the target agent answers the rest. Settling a set that is no
+longer open is a conflict. A session can hold 32 open sets it asked. `ask` fails
+with `full` beyond that.
+
+## HTTP
+
+[The service](../extensions/questions/src/albedo_ext_questions/service.gleam)
+serves the person's side under `/extensions/questions`. OpenAPI defines the
+request and resource fields.
+
+- `GET /sessions/{session_id}` lists the sets that session asked the person.
+  `status=open` is the default, and `status=all` includes settled sets.
+- `GET /sets/{set_id}` reads one set.
+- `POST /sets/{set_id}/answer` and `POST /sets/{set_id}/dismiss` settle a set
+  addressed to the person. Both refuse a set addressed to an agent.
+
+A settling request may carry the `revision` it read. A revision that no longer
+matches is refused with 409. Promotion by `questions.wait` changes the revision.
+Do not replay a settling request automatically. After a 409, read the sets
+again.
+
+Asking, withdrawing, waiting, and settling over HTTP each mark the asking
+session's listing URL changed. A client re-reads the open sets when an extension
+invalidation names a URL under `/extensions/questions/`, and after a stream
+reset. The extension also contributes a sidebar glance of the session's open
+sets and a `/questions` command.
+
+## Clients
+
+[The terminal dock](../cli/internal/tui/chat_questions.go) takes the composer's
+place while a set is open. A new blocking set opens the dock. A set that does
+not block arrives folded to one row above the composer when the composer holds
+text. Escape folds the dock, and Tab on an empty composer or `/questions` opens
+it again. Drafts last as long as their set is open.
+
+In the dock, digits pick options, and any other character starts the person's
+own answer, so no letter is a command. Enter moves to the next question and
+sends from the review tab or from a single question. Ctrl+Enter or Alt+Enter
+sends from anywhere. Ctrl+D dismisses the set. Page Up and Page Down still
+scroll the transcript.
+
+[The web dock](../web/src/lib/chat/QuestionDock.svelte) sits above the composer
+and draws from the store in
+[`questions.svelte.ts`](../web/src/lib/questions.svelte.ts). Both clients send
+`{selected, custom}` objects and the revision they read. Both keep the last sets
+they read when a refresh fails.
+
+## Storage
+
+The `question_sets` table holds each set with its questions and answers as JSON.
+The extension
+[carries a moved session's rows](../extensions/questions/src/albedo_ext_questions/transfer.gleam)
+to the destination daemon and deletes a session's rows when the session is
+deleted. Rows a deleted session was only the target of stay until their asker
+withdraws them.
+
+## Related pages
+
+- [All topics](README.md)
+- [Change guidance](contributing.md)
+- [Inbox](inbox.md)
+- [Agents](agent-sessions.md)
+- [Terminal client](tui.md)
+- [Web client](web.md)
+- [Plugins](plugins.md)

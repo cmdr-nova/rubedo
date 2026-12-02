@@ -3305,6 +3305,73 @@ type QuarantineDiagnostic struct {
 	Reason SafeReason `json:"reason"`
 }
 
+// QuestionAnswerEntry defines model for QuestionAnswerEntry.
+type QuestionAnswerEntry struct {
+	Custom   string          `json:"custom"`
+	Indices  []int64         `json:"indices"`
+	Selected []string        `json:"selected"`
+	Skipped  bool            `json:"skipped"`
+	Value    json.RawMessage `json:"value"`
+}
+
+// QuestionAnswerRequest defines model for QuestionAnswerRequest.
+type QuestionAnswerRequest struct {
+	Answers  map[string]interface{} `json:"answers"`
+	Revision *int64                 `json:"revision,omitempty"`
+}
+
+// QuestionDismissRequest defines model for QuestionDismissRequest.
+type QuestionDismissRequest struct {
+	Reason   *string `json:"reason,omitempty"`
+	Revision *int64  `json:"revision,omitempty"`
+}
+
+// QuestionItem defines model for QuestionItem.
+type QuestionItem struct {
+	ID          string           `json:"id"`
+	Label       string           `json:"label"`
+	Multi       bool             `json:"multi"`
+	Options     []QuestionOption `json:"options"`
+	Placeholder string           `json:"placeholder"`
+	Question    string           `json:"question"`
+	Recommended []int64          `json:"recommended"`
+}
+
+// QuestionOption defines model for QuestionOption.
+type QuestionOption struct {
+	Description string `json:"description"`
+	Label       string `json:"label"`
+}
+
+// QuestionSet defines model for QuestionSet.
+type QuestionSet struct {
+	Answers   *map[string]QuestionAnswerEntry `json:"answers" nullable:"true"`
+	AskerName string                          `json:"asker_name"`
+	Blocking  bool                            `json:"blocking"`
+	CreatedAt int64                           `json:"created_at"`
+
+	// ID Opaque identity. Never infer a resource type or route from its contents.
+	ID        ID                      `json:"id"`
+	Questions []QuestionItem          `json:"questions"`
+	Reason    string                  `json:"reason"`
+	Resolved  *map[string]interface{} `json:"resolved" nullable:"true"`
+	Revision  int64                   `json:"revision"`
+
+	// SessionID Opaque identity. Never infer a resource type or route from its contents.
+	SessionID       ID     `json:"session_id"`
+	SettledAt       *int64 `json:"settled_at" nullable:"true"`
+	Status          string `json:"status"`
+	TargetName      string `json:"target_name"`
+	TargetSessionID *ID    `json:"target_session_id" nullable:"true"`
+	Title           string `json:"title"`
+	UpdatedAt       int64  `json:"updated_at"`
+}
+
+// QuestionSetList defines model for QuestionSetList.
+type QuestionSetList struct {
+	Sets []QuestionSet `json:"sets"`
+}
+
 // QueueCollection Examples: {"items":[],"limit":1000,"page":{"actions":[],"empty_state":"nothing is waiting","glance":null,"rows":[],"summary":"0 inputs waiting","title":"queue"},"total":0}
 type QueueCollection struct {
 	Items []QueueItem    `json:"items"`
@@ -5385,6 +5452,11 @@ type PreviewPersonaParams struct {
 	IfMatch *ETag `json:"If-Match,omitempty"`
 }
 
+// ListSessionQuestionsParams defines parameters for ListSessionQuestions.
+type ListSessionQuestionsParams struct {
+	Status *string `form:"status,omitempty" json:"status,omitempty"`
+}
+
 // ReadJobOutputParams defines parameters for ReadJobOutput.
 type ReadJobOutputParams struct {
 	// Offset Byte to start from. Omitted, the page ends at the end of the output.
@@ -6011,6 +6083,12 @@ type ReloadPersonasJSONRequestBody = PersonaReloadRequest
 
 // CreateProxyCompletionJSONRequestBody defines body for CreateProxyCompletion for application/json ContentType.
 type CreateProxyCompletionJSONRequestBody = ProxyCompletionRequest
+
+// AnswerQuestionSetJSONRequestBody defines body for AnswerQuestionSet for application/json ContentType.
+type AnswerQuestionSetJSONRequestBody = QuestionAnswerRequest
+
+// DismissQuestionSetJSONRequestBody defines body for DismissQuestionSet for application/json ContentType.
+type DismissQuestionSetJSONRequestBody = QuestionDismissRequest
 
 // StopJobJSONRequestBody defines body for StopJob for application/json ContentType.
 type StopJobJSONRequestBody = StopJobJSONBody
@@ -6875,6 +6953,56 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /extensions/proxy/v1/models/{id} (the `GetProxyModel` operationId).
 	GetProxyModel(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSessionQuestions List user-facing question sets for a session
+	//
+	// Requires enabled extension questions. Lists open (default) or all user-facing question sets for the session.
+	//
+	// Corresponds with GET /extensions/questions/sessions/{session_id} (the `ListSessionQuestions` operationId).
+	ListSessionQuestions(ctx context.Context, sessionID ID, params *ListSessionQuestionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetQuestionSet Read one question set
+	//
+	// Requires enabled extension questions.
+	//
+	// Corresponds with GET /extensions/questions/sets/{set_id} (the `GetQuestionSet` operationId).
+	GetQuestionSet(ctx context.Context, setID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AnswerQuestionSetWithBody Submit answers to an open user-facing question set
+	//
+	// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /extensions/questions/sets/{set_id}/answer (the `AnswerQuestionSet` operationId).
+	AnswerQuestionSetWithBody(ctx context.Context, setID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AnswerQuestionSet Submit answers to an open user-facing question set
+	//
+	// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /extensions/questions/sets/{set_id}/answer (the `AnswerQuestionSet` operationId).
+	AnswerQuestionSet(ctx context.Context, setID ID, body AnswerQuestionSetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DismissQuestionSetWithBody Dismiss an open user-facing question set without answering
+	//
+	// Atomically dismisses an open user-facing question set and notifies the asking session via its inbox.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /extensions/questions/sets/{set_id}/dismiss (the `DismissQuestionSet` operationId).
+	DismissQuestionSetWithBody(ctx context.Context, setID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DismissQuestionSet Dismiss an open user-facing question set without answering
+	//
+	// Atomically dismisses an open user-facing question set and notifies the asking session via its inbox.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /extensions/questions/sets/{set_id}/dismiss (the `DismissQuestionSet` operationId).
+	DismissQuestionSet(ctx context.Context, setID ID, body DismissQuestionSetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListJobs Read bounded live job observations and the jobs page
 	//
@@ -9694,6 +9822,116 @@ func (c *Client) ListProxyModels(ctx context.Context, reqEditors ...RequestEdito
 // Corresponds with GET /extensions/proxy/v1/models/{id} (the `GetProxyModel` operationId).
 func (c *Client) GetProxyModel(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetProxyModelRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListSessionQuestions List user-facing question sets for a session
+//
+// Requires enabled extension questions. Lists open (default) or all user-facing question sets for the session.
+//
+// Corresponds with GET /extensions/questions/sessions/{session_id} (the `ListSessionQuestions` operationId).
+func (c *Client) ListSessionQuestions(ctx context.Context, sessionID ID, params *ListSessionQuestionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSessionQuestionsRequest(c.Server, sessionID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetQuestionSet Read one question set
+//
+// Requires enabled extension questions.
+//
+// Corresponds with GET /extensions/questions/sets/{set_id} (the `GetQuestionSet` operationId).
+func (c *Client) GetQuestionSet(ctx context.Context, setID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetQuestionSetRequest(c.Server, setID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AnswerQuestionSetWithBody Submit answers to an open user-facing question set
+//
+// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /extensions/questions/sets/{set_id}/answer (the `AnswerQuestionSet` operationId).
+func (c *Client) AnswerQuestionSetWithBody(ctx context.Context, setID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerQuestionSetRequestWithBody(c.Server, setID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AnswerQuestionSet Submit answers to an open user-facing question set
+//
+// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /extensions/questions/sets/{set_id}/answer (the `AnswerQuestionSet` operationId).
+func (c *Client) AnswerQuestionSet(ctx context.Context, setID ID, body AnswerQuestionSetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerQuestionSetRequest(c.Server, setID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DismissQuestionSetWithBody Dismiss an open user-facing question set without answering
+//
+// Atomically dismisses an open user-facing question set and notifies the asking session via its inbox.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /extensions/questions/sets/{set_id}/dismiss (the `DismissQuestionSet` operationId).
+func (c *Client) DismissQuestionSetWithBody(ctx context.Context, setID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDismissQuestionSetRequestWithBody(c.Server, setID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DismissQuestionSet Dismiss an open user-facing question set without answering
+//
+// Atomically dismisses an open user-facing question set and notifies the asking session via its inbox.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /extensions/questions/sets/{set_id}/dismiss (the `DismissQuestionSet` operationId).
+func (c *Client) DismissQuestionSet(ctx context.Context, setID ID, body DismissQuestionSetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDismissQuestionSetRequest(c.Server, setID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -15635,6 +15873,195 @@ func NewGetProxyModelRequest(server string, id string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewListSessionQuestionsRequest constructs an http.Request for the ListSessionQuestions method
+func NewListSessionQuestionsRequest(server string, sessionID ID, params *ListSessionQuestionsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/questions/sessions/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetQuestionSetRequest constructs an http.Request for the GetQuestionSet method
+func NewGetQuestionSetRequest(server string, setID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "set_id", setID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/questions/sets/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAnswerQuestionSetRequest calls the generic AnswerQuestionSet builder with application/json body
+func NewAnswerQuestionSetRequest(server string, setID ID, body AnswerQuestionSetJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAnswerQuestionSetRequestWithBody(server, setID, "application/json", bodyReader)
+}
+
+// NewAnswerQuestionSetRequestWithBody constructs an http.Request for the AnswerQuestionSet method, with any body, and a specified content type
+func NewAnswerQuestionSetRequestWithBody(server string, setID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "set_id", setID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/questions/sets/%s/answer", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDismissQuestionSetRequest calls the generic DismissQuestionSet builder with application/json body
+func NewDismissQuestionSetRequest(server string, setID ID, body DismissQuestionSetJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDismissQuestionSetRequestWithBody(server, setID, "application/json", bodyReader)
+}
+
+// NewDismissQuestionSetRequestWithBody constructs an http.Request for the DismissQuestionSet method, with any body, and a specified content type
+func NewDismissQuestionSetRequestWithBody(server string, setID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "set_id", setID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/questions/sets/%s/dismiss", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

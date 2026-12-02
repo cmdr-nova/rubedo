@@ -39,6 +39,7 @@ import albedo_ext_persistent_agent
 import albedo_ext_personas
 import albedo_ext_photon
 import albedo_ext_proxy
+import albedo_ext_questions
 import albedo_ext_remote
 import albedo_ext_rolling
 import albedo_ext_run
@@ -86,6 +87,7 @@ pub fn declared() -> Config {
     albedo_ext_schedule.extension(),
     albedo_ext_paperclips.extension(),
     albedo_ext_checklist.extension(),
+    albedo_ext_questions.extension(),
     albedo_ext_artifacts.extension(),
     albedo_ext_files.extension(),
     albedo_ext_memory.extension(),
@@ -149,11 +151,11 @@ pub fn declared() -> Config {
   let defaults = [
     "run", "work", "mail", "jj", "git", "worktrees", "agents", "personas",
     "schedule", "files", "memory", "links", "instructions", "commands", "skills",
-    "paperclips", "artifacts", "models", "openai", "codex", "opencode-go",
-    "opencode-zen", "bedrock", "claude", "vertex", "google-ai-studio", "rolling",
-    "snapcompact-memory", "lcm-memory", "notes", "remote", "browser", "warm",
-    "exa", "perplexity", "mistral", "github-copilot", "web-search", "editor-mcp",
-    "anthropic-api",
+    "paperclips", "questions", "artifacts", "models", "openai", "codex",
+    "opencode-go", "opencode-zen", "bedrock", "claude", "vertex",
+    "google-ai-studio", "rolling", "snapcompact-memory", "lcm-memory", "notes",
+    "remote", "browser", "warm", "exa", "perplexity", "mistral",
+    "github-copilot", "web-search", "editor-mcp", "anthropic-api",
   ]
   let names = list.map(installed, fn(item) { item.name })
   Config(installed, list.filter(defaults, list.contains(names, _)))

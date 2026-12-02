@@ -1,0 +1,16 @@
+# albedo_ext_questions
+
+`albedo_ext_questions` lets an agent ask structured questions (with predefined
+options, custom free-text answers, or blank/skipped answers) to the user or to
+another agent, either blocking until answered or asynchronously while continuing
+to work.
+
+- `extension` returns the extension declaration.
+- `types` defines question sets, options, typed answers, validation, and JSON
+  codecs.
+- `ledger` owns the `question_sets` SQLite table and atomic inbox delivery.
+- `rpc` serves the kernel's `questions.*` routes (`ask`, `list`, `get`,
+  `answer`, `dismiss`, `withdraw`, `wait`).
+- `service` serves the HTTP endpoints under `/extensions/questions/` and the
+  session sidebar glance.
+- `transfer` carries a moved session's question sets to another daemon.

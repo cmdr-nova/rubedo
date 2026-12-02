@@ -550,6 +550,8 @@
   "artifacts_test.py",
 ]
 "extensions/artifacts/src/albedo_ext_artifacts/**" = ["artifacts_test.py"]
+"extensions/questions/src/albedo_ext_questions/**" = ["questions_test.py"]
+"python/albedo_plugins/questions.py" = ["questions_test.py"]
 "extensions/skills/src/albedo_ext_skills/**" = ["skills_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/skills/**" = ["skills_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/capabilities.gleam" = [

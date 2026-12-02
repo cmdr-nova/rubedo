@@ -319,6 +319,30 @@ Recovery: `safe-read`.
 
 Recovery: `safe-read`.
 
+## listSessionQuestions
+
+`GET /extensions/questions/sessions/{session_id}`
+
+Recovery: `safe-read`.
+
+## getQuestionSet
+
+`GET /extensions/questions/sets/{set_id}`
+
+Recovery: `safe-read`.
+
+## answerQuestionSet
+
+`POST /extensions/questions/sets/{set_id}/answer`
+
+Recovery: `no-automatic-replay`.
+
+## dismissQuestionSet
+
+`POST /extensions/questions/sets/{set_id}/dismiss`
+
+Recovery: `no-automatic-replay`.
+
 ## listJobs
 
 `GET /extensions/run/sessions/{session_id}/jobs`

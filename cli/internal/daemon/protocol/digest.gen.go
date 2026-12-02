@@ -5,4 +5,4 @@ package protocol
 // APIDigest identifies the wire contract these types were generated from.
 // The daemon reports its own in GET /server; a different value means this
 // client's decoders may reject what the daemon sends.
-const APIDigest = "05ab9728cdd399ce9349622d90edfaa22f96ad31eb2f546249347b5e7cb7def5"
+const APIDigest = "d609392eb84b3c6257e99756cd14c475e8c1829cc8fa6df54bacdb73bc066e39"

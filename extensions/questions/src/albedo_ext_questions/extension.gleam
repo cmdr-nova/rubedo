@@ -1,0 +1,69 @@
+//// Structured blocking and async questions from agents to the user or to
+//// other agents.
+
+import albedo_ext_questions/generated/sql/ledger_sql
+import albedo_ext_questions/ledger
+import albedo_ext_questions/rpc
+import albedo_ext_questions/service
+import albedo_ext_questions/transfer
+import albedo_sdk/capability
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/host
+import albedo_sdk/service as http_service
+import gleam/json
+import gleam/option.{None}
+
+pub fn extension() -> extension.Extension {
+  extension.Extension(
+    name: "questions",
+    description: "Structured blocking and async questions for the user or between agents.",
+    requires: [],
+    plugins: [
+      extension.ToolPlugin(instructions, [], ["questions"], [
+        #("questions", fn(context: host.Context, method, arguments) {
+          rpc.handle(context, method, arguments)
+        }),
+      ]),
+      extension.CommandPlugin([questions_command()]),
+      extension.GlancePlugin(service.sidebar, service.resource_url),
+      extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
+      extension.TransferPlugin(transfer.adapter()),
+      extension.CleanPlugin(ledger_sql.delete_session),
+    ],
+    initialise: extension.schema_initialise(ledger_sql.initialise_schema),
+    tables: ledger.tables,
+    uses:,
+  )
+}
+
+pub const uses = [
+  capability.Inbox,
+  capability.SessionState,
+  capability.Invalidate,
+  capability.Sessions,
+]
+
+const instructions =
+  "You can ask structured questions with predefined options, free-text answers, or blank/skipped answers using `await ask(questions, blocking=True, title=None, to=None)` (or `questions.ask(...)`). Each item in `questions` (1–8 items) is a dict `{question, id?, label?, options?, multi?, recommended?, placeholder?}` where `options` is a list of `{label, description?}` (or `[]` for pure free-text), `multi=True` allows multiple picks, and `recommended` is an optional 0-based index (or list of indices). By default (`blocking=True`), `ask()` ends your turn after this cell and wakes you with `<answers id=\"...\">` once answered; put no dependent work after a blocking `ask()` in the same cell. Pass `blocking=False` (async) to keep working immediately — answers arrive later as `<answers>` at your next step or wake you if you finished; use `await questions.withdraw(id, reason=\"\")` if you resolve an async question yourself, or `await questions.wait(id)` to pause and wait for it. Only top-level sessions may ask the user (`to=None`); subagents must pass `to=\"parent\"` (or a sibling/child/session id) so the parent can answer or decide whether to ask the user. Any session may also pass `to=<agent>` to ask another agent structured questions: the recipient receives `<question-request>` and replies via `await questions.answer(id, {qid: label_or_index_or_list_or_None})` or `await questions.dismiss(id, reason=\"\")`. Call `await questions.get(id)` in Python to read typed `.resolved` (string / list[str] / None) and `.answers` for any settled set, or `await questions.list(status=None, incoming=False)` to inspect sets across compaction. A refused call raises `QuestionsError`."
+
+fn questions_command() -> command.Command(command.Invocation) {
+  command.Command(
+    name: "/questions",
+    description: "Open or inspect pending questions in this session.",
+    arguments: [],
+    model_callable: False,
+    user_turn: False,
+    page: False,
+    skill_activation: None,
+    run: fn(ctx: command.Invocation, _caller, _arguments) {
+      let _ =
+        ctx.state(command.ExtensionChanged(ledger.session_url(ctx.session)))
+      Ok(
+        command.Data(
+          json.object([#("url", json.string(ledger.session_url(ctx.session)))]),
+        ),
+      )
+    },
+  )
+}

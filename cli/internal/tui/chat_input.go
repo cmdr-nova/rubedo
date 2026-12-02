@@ -61,6 +61,29 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 
+		// The question dock owns keys while open, except the ones that scroll
+		// the transcript it asks about.
+		if key := msg.String(); m.questions.focused() && key != "pgup" && key != "pgdown" {
+			action := m.questions.handleKey(msg)
+			m.syncLayout()
+			switch action {
+			case questionSubmit:
+				return m.settleQuestionsCmd(false), true
+			case questionDismiss:
+				return m.settleQuestionsCmd(true), true
+			case questionQuit:
+				m.Close()
+				return func() tea.Msg { return ChatQuitMsg{} }, true
+			}
+			return nil, true
+		}
+
+		if m.questions.hasOpen() && m.questions.stowed && msg.String() == "tab" && m.TextArea.Value() == "" {
+			m.questions.stowed = false
+			m.syncLayout()
+			return nil, true
+		}
+
 		if m.moved != nil {
 			if cmd, handled := m.answerMoved(msg); handled {
 				return cmd, true
@@ -218,6 +241,16 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			if m.connecting() && (!strings.HasPrefix(trimmed, "/") || !m.isRecognizedCommand(trimmed)) {
 				return nil, true
 			}
+			if trimmed == "/questions" {
+				m.TextArea.Reset()
+				if m.questions.hasOpen() {
+					m.questions.stowed = false
+					m.syncLayout()
+					return nil, true
+				}
+				m.syncLayout()
+				return m.loadQuestionsCmd(true), true
+			}
 			if trimmed != "" {
 				m.TextArea.Reset()
 				m.syncLayout()
@@ -360,6 +393,11 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case tea.PasteMsg:
+		if m.questions.focused() {
+			m.questions.paste(msg.Content)
+			m.syncLayout()
+			return nil, true
+		}
 		text := strings.ReplaceAll(msg.Content, "\r\n", "\n")
 		if !collapses(text) {
 			return nil, false

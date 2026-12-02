@@ -198,6 +198,7 @@ type ChatModel struct {
 	CommandMenu       CommandMenuModel
 	Status            daemon.AgentStatus
 	btw               btwState
+	questions         questionDock
 	terminalClipboard terminalClipboardRead
 	Viewport          pane
 	TextArea          textarea.Model
@@ -437,6 +438,30 @@ func (m ChatModel) update(msg tea.Msg) (ChatModel, tea.Cmd) {
 		home := m.hostHomeCmd()
 		return m, tea.Batch(m.startAnimation(), m.statusPollCmd(), home)
 
+	case ChatQuestionsLoadedMsg:
+		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
+			return m, nil
+		}
+		// A failed read keeps the last sets it did read.
+		if msg.RequestGen < m.questions.reqGen || msg.Err != nil {
+			return m, nil
+		}
+		m.questions.applySets(msg.Sets, strings.TrimSpace(m.TextArea.Value()) != "", msg.ForceOpen)
+		m.syncLayout()
+		return m, nil
+
+	case ChatQuestionsSettledMsg:
+		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
+			return m, nil
+		}
+		m.questions.submitting = false
+		if msg.Err != nil {
+			m.questions.errMsg = msg.Err.Error()
+		}
+		m.syncLayout()
+		// Re-read after a refused answer too: the set may have settled elsewhere.
+		return m, m.loadQuestionsCmd(false)
+
 	case ChatDirenvMsg:
 		return m, m.direnvAnswered(msg)
 
@@ -455,6 +480,9 @@ func (m ChatModel) update(msg tea.Msg) (ChatModel, tea.Cmd) {
 			m.statusRevision++
 		}
 		if msg.Event.Type == daemon.EventInvalidate {
+			if msg.Event.Invalidation != nil && strings.HasPrefix(msg.Event.Invalidation.URL, "/extensions/questions/") {
+				return m, tea.Batch(m.waitForNextEvent(), m.loadQuestionsCmd(false))
+			}
 			return m, m.waitForNextEvent()
 		}
 		before, entries := m.transcript, m.History.Len()
@@ -485,6 +513,7 @@ func (m ChatModel) update(msg tea.Msg) (ChatModel, tea.Cmd) {
 		}
 		var reconcile []tea.Cmd
 		if msg.Event.Type == daemon.EventReset {
+			reconcile = append(reconcile, m.loadQuestionsCmd(false))
 			for _, pending := range m.pendingUsers {
 				if pending.Handle != nil && !pending.Expired {
 					reconcile = append(reconcile, m.queryOperationCmd(pending.Handle))

@@ -688,6 +688,9 @@ export class Transcript {
       applyReset(value: unknown): void;
       applyEvent(value: unknown): void;
     },
+    readonly userQuestions?: {
+      refresh(forceOpen?: boolean): Promise<void>;
+    },
   ) {
     this.#collapse = collapse;
   }
@@ -936,6 +939,7 @@ export class Transcript {
     void this.#refreshShells();
     this.#commit(null);
     void this.refreshQueue();
+    void this.userQuestions?.refresh();
   }
 
   #apply(batch: SessionBatch) {
@@ -948,6 +952,11 @@ export class Transcript {
             event.data.url?.endsWith('/queue')
           )
             void this.refreshQueue();
+          if (
+            event.data.kind === 'extension' &&
+            event.data.url?.startsWith('/extensions/questions/')
+          )
+            void this.userQuestions?.refresh();
           break;
         case 'status':
           this.#applyStatus(event.data);

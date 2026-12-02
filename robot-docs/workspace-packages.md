@@ -421,7 +421,8 @@ directory:
   `opencode_go`, `opencode_zen`, `perplexity`, and `vertex`.
 - **Features.** `agents`, `artifacts`, `commands`, `discord`,
   [`honcho`](../extensions/honcho/README.md), `imagegen`, `links`, `mail`,
-  `mcp`, `memory`, `notes`, `paperclips`, `personas`, `photon`, `proxy`, `run`,
+  `mcp`, `memory`, `notes`, `paperclips`, `personas`, `photon`, `proxy`,
+  [`questions`](questions.md), `run`,
   `schedule`, `skills`, `warm`, `web_search`, `webhooks`, and `work`.
 - **Compaction extensions.** `lcm`, `persistent_agent`, `rolling`, and
   `snapcompact`.

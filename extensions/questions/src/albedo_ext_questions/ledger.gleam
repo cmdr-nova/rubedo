@@ -1,0 +1,654 @@
+//// SQLite persistence and atomic inbox delivery for question sets.
+
+import albedo_bytes/ids
+import albedo_clock
+import albedo_ext_questions/generated/sql/ledger_sql
+import albedo_ext_questions/types.{
+  type AnswerEntry, type Question, type QuestionSet, Open, QuestionSet,
+}
+import albedo_sdk/input
+import albedo_sdk/letter
+import albedo_sdk/storage
+import albedo_sqlite
+import gleam/bool
+import gleam/dict.{type Dict}
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+import sqlight
+
+pub const tables = ["question_sets"]
+
+pub const max_open_per_session = 32
+
+pub const max_page = 100
+
+pub type Error {
+  Invalid(String)
+  NotFound
+  Forbidden(String)
+  Conflict(String)
+  Full
+  Storage(String)
+}
+
+pub fn session_url(session: String) -> String {
+  "/extensions/questions/sessions/" <> session
+}
+
+fn from_row(row: ledger_sql.SetRow) -> Result(QuestionSet, Error) {
+  use status <- result.try(
+    types.parse_status(row.status) |> result.map_error(Storage),
+  )
+  use questions <- result.try(
+    types.decode_stored_questions(row.questions_json)
+    |> result.map_error(Storage),
+  )
+  use answers <- result.try(
+    types.decode_stored_answers(row.answers_json) |> result.map_error(Storage),
+  )
+  Ok(QuestionSet(
+    id: row.id,
+    session: row.session,
+    asker_name: row.asker_name,
+    target_session: row.target_session,
+    target_name: row.target_name,
+    title: row.title,
+    blocking: row.blocking == 1,
+    status:,
+    questions:,
+    answers:,
+    reason: row.reason,
+    revision: row.revision,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    settled_at: row.settled_at,
+  ))
+}
+
+/// Creates a new open question set. When `target_session` is `Some(target)`,
+/// posts `<question-request>` to the target agent's inbox in the same
+/// transaction so the agent receives it immediately.
+pub fn create(
+  store: storage.Storage,
+  inbox: input.Inbox,
+  session: String,
+  asker_name: String,
+  target_session: Option(String),
+  target_name: String,
+  title: String,
+  blocking: Bool,
+  questions: List(Question),
+) -> Result(QuestionSet, Error) {
+  use title <- result.try(
+    types.validate_title(title) |> result.map_error(Invalid),
+  )
+  let id = "q_" <> ids.random_hex(8)
+  let now = albedo_clock.system_ms()
+  let questions_json = json.to_string(types.questions_to_json(questions))
+  let blocking_int = case blocking {
+    True -> 1
+    False -> 0
+  }
+  storage.query(store, fn(db) {
+    use <- storage.transaction_with(db, Storage)
+    use open_count <- result.try(
+      ledger_sql.count_open_sets(db: db, session: session)
+      |> albedo_sqlite.first(missing: "count answered no row")
+      |> result.map_error(Storage),
+    )
+    use <- bool.guard(open_count >= max_open_per_session, Error(Full))
+    use row <- result.try(
+      ledger_sql.insert_set(
+        db: db,
+        id: id,
+        session: session,
+        asker_name: asker_name,
+        target_session: target_session,
+        target_name: target_name,
+        title: title,
+        blocking: blocking_int,
+        questions_json: questions_json,
+        now: now,
+      )
+      |> albedo_sqlite.first(missing: "insert returned no question set")
+      |> result.map_error(Storage),
+    )
+    use created <- result.try(from_row(row))
+    case target_session {
+      None -> Ok(created)
+      Some(target_id) -> {
+        let from_label = case asker_name {
+          "" -> session
+          other -> other
+        }
+        let posted =
+          input.Input(
+            to: target_id,
+            from: input.Agent(session, from_label),
+            kind: letter.RequestLetter,
+            text: format_request_for_agent(created),
+            display: format_request_display(created),
+            delivery: letter.Steer,
+            key: input.Once("questions:ask:" <> created.id),
+          )
+        use _ <- result.map(
+          inbox.post_in(db, posted)
+          |> result.map_error(fn(refused) {
+            case refused {
+              input.Full ->
+                Conflict("target agent's inbox is full; try again shortly")
+              input.Failed(msg) -> Storage(msg)
+            }
+          }),
+        )
+        created
+      }
+    }
+  })
+}
+
+pub fn get(store: storage.Storage, id: String) -> Result(QuestionSet, Error) {
+  storage.snapshot(store, fn(db) {
+    use rows <- result.try(
+      ledger_sql.get_set(db: db, id: id) |> result.map_error(Storage),
+    )
+    case rows {
+      [row, ..] -> from_row(row)
+      [] -> Error(NotFound)
+    }
+  })
+}
+
+pub fn list_open_user_sets(
+  store: storage.Storage,
+  session: String,
+) -> Result(List(QuestionSet), Error) {
+  storage.snapshot(store, fn(db) {
+    use rows <- result.try(
+      ledger_sql.list_open_user_sets(db: db, session: session, limit: max_page)
+      |> result.map_error(Storage),
+    )
+    list.try_map(rows, from_row)
+  })
+}
+
+pub fn list_all_user_sets(
+  store: storage.Storage,
+  session: String,
+) -> Result(List(QuestionSet), Error) {
+  storage.snapshot(store, fn(db) {
+    use rows <- result.try(
+      ledger_sql.list_all_user_sets(db: db, session: session, limit: max_page)
+      |> result.map_error(Storage),
+    )
+    list.try_map(rows, from_row)
+  })
+}
+
+pub fn list_session_sets(
+  store: storage.Storage,
+  session: String,
+) -> Result(List(QuestionSet), Error) {
+  storage.snapshot(store, fn(db) {
+    use rows <- result.try(
+      ledger_sql.list_session_sets(db: db, session: session, limit: max_page)
+      |> result.map_error(Storage),
+    )
+    list.try_map(rows, from_row)
+  })
+}
+
+/// Settles an open question set with typed answers and atomically posts
+/// `<answers>` to the asking session's inbox (`delivery: Steer`).
+pub fn answer(
+  store: storage.Storage,
+  inbox: input.Inbox,
+  id: String,
+  by_agent: Option(#(String, String)),
+  expected_revision: Int,
+  answers: Dict(String, AnswerEntry),
+) -> Result(QuestionSet, Error) {
+  let now = albedo_clock.system_ms()
+  storage.query(store, fn(db) {
+    use <- storage.transaction_with(db, Storage)
+    use current <- result.try(load_in(db, id))
+    use _ <- result.try(check_can_answer(current, by_agent))
+    let answers_json =
+      Some(json.to_string(types.answers_to_json(current.questions, answers)))
+    use settled <- result.try(settle_in(
+      db,
+      id,
+      "answered",
+      answers_json,
+      "",
+      expected_revision,
+      now,
+    ))
+    let #(from, kind) = case by_agent {
+      None -> #(input.Person, letter.Input(letter.Typed))
+      Some(#(agent_id, agent_name)) -> #(
+        input.Agent(agent_id, agent_name),
+        letter.Answer(unreviewed: False),
+      )
+    }
+    let posted =
+      input.Input(
+        to: settled.session,
+        from: from,
+        kind: kind,
+        text: format_answers_for_model(settled),
+        display: format_answers_display(settled),
+        delivery: letter.Steer,
+        key: input.Once("questions:answer:" <> settled.id),
+      )
+    use _ <- result.map(
+      inbox.post_in(db, posted)
+      |> result.map_error(fn(refused) {
+        case refused {
+          input.Full -> Conflict("the session's inbox is full")
+          input.Failed(msg) -> Storage(msg)
+        }
+      }),
+    )
+    settled
+  })
+}
+
+/// Dismisses an open question set and atomically posts the dismissal to the
+/// asking session's inbox (`delivery: Steer`).
+pub fn dismiss(
+  store: storage.Storage,
+  inbox: input.Inbox,
+  id: String,
+  by_agent: Option(#(String, String)),
+  expected_revision: Int,
+  reason: String,
+) -> Result(QuestionSet, Error) {
+  use reason <- result.try(
+    types.validate_reason(reason) |> result.map_error(Invalid),
+  )
+  let now = albedo_clock.system_ms()
+  storage.query(store, fn(db) {
+    use <- storage.transaction_with(db, Storage)
+    use current <- result.try(load_in(db, id))
+    use _ <- result.try(check_can_answer(current, by_agent))
+    use settled <- result.try(settle_in(
+      db,
+      id,
+      "dismissed",
+      None,
+      reason,
+      expected_revision,
+      now,
+    ))
+    let #(from, kind) = case by_agent {
+      None -> #(input.Person, letter.Input(letter.Typed))
+      Some(#(agent_id, agent_name)) -> #(
+        input.Agent(agent_id, agent_name),
+        letter.Answer(unreviewed: False),
+      )
+    }
+    let posted =
+      input.Input(
+        to: settled.session,
+        from: from,
+        kind: kind,
+        text: format_dismissed_for_model(settled),
+        display: format_dismissed_display(settled),
+        delivery: letter.Steer,
+        key: input.Once("questions:dismiss:" <> settled.id),
+      )
+    use _ <- result.map(
+      inbox.post_in(db, posted)
+      |> result.map_error(fn(refused) {
+        case refused {
+          input.Full -> Conflict("the session's inbox is full")
+          input.Failed(msg) -> Storage(msg)
+        }
+      }),
+    )
+    settled
+  })
+}
+
+/// Withdraws an open question set owned by `session`. If it targeted another
+/// agent, leaves a NextTurn note so that agent knows not to answer it.
+pub fn withdraw(
+  store: storage.Storage,
+  inbox: input.Inbox,
+  session: String,
+  id: String,
+  reason: String,
+) -> Result(QuestionSet, Error) {
+  use reason <- result.try(
+    types.validate_reason(reason) |> result.map_error(Invalid),
+  )
+  let now = albedo_clock.system_ms()
+  storage.query(store, fn(db) {
+    use <- storage.transaction_with(db, Storage)
+    use current <- result.try(load_in(db, id))
+    use <- bool.guard(
+      current.session != session,
+      Error(Forbidden("only the asking session can withdraw this question set")),
+    )
+    use <- bool.guard(
+      current.status != Open,
+      Error(Conflict(
+        "question set is already " <> types.status_name(current.status),
+      )),
+    )
+    use settled <- result.try(settle_in(
+      db,
+      id,
+      "withdrawn",
+      None,
+      reason,
+      0,
+      now,
+    ))
+    case settled.target_session {
+      None -> Ok(settled)
+      Some(target_id) -> {
+        let heading = case settled.title {
+          "" -> settled.id
+          t -> t <> " (" <> settled.id <> ")"
+        }
+        let detail = case reason {
+          "" -> "Question set " <> heading <> " was withdrawn by the asker."
+          r ->
+            "Question set " <> heading <> " was withdrawn by the asker: " <> r
+        }
+        let note =
+          input.Input(
+            ..input.note(
+              target_id,
+              "questions",
+              "question withdrawn: " <> heading,
+              detail,
+            ),
+            key: input.Once("questions:withdraw:" <> settled.id),
+          )
+        let _ = inbox.post_in(db, note)
+        Ok(settled)
+      }
+    }
+  })
+}
+
+/// Promotes an open async question set owned by `session` to blocking.
+pub fn promote_blocking(
+  store: storage.Storage,
+  session: String,
+  id: String,
+) -> Result(QuestionSet, Error) {
+  let now = albedo_clock.system_ms()
+  storage.query(store, fn(db) {
+    use <- storage.transaction_with(db, Storage)
+    use current <- result.try(load_in(db, id))
+    use <- bool.guard(
+      current.session != session,
+      Error(Forbidden("only the asking session can wait on this question set")),
+    )
+    use <- bool.guard(
+      current.status != Open,
+      Error(Conflict(
+        "question set is already " <> types.status_name(current.status),
+      )),
+    )
+    use row <- result.try(
+      ledger_sql.promote_blocking(db: db, now: now, id: id, session: session)
+      |> albedo_sqlite.first(missing: "question set changed concurrently")
+      |> result.map_error(fn(_) {
+        Conflict("question set changed concurrently")
+      }),
+    )
+    from_row(row)
+  })
+}
+
+fn load_in(db: sqlight.Connection, id: String) -> Result(QuestionSet, Error) {
+  use rows <- result.try(
+    ledger_sql.get_set(db: db, id: id) |> result.map_error(Storage),
+  )
+  case rows {
+    [row, ..] -> from_row(row)
+    [] -> Error(NotFound)
+  }
+}
+
+fn check_can_answer(
+  current: QuestionSet,
+  by_agent: Option(#(String, String)),
+) -> Result(Nil, Error) {
+  case current.status {
+    Open ->
+      case by_agent, current.target_session {
+        None, None -> Ok(Nil)
+        None, Some(_) ->
+          Error(Forbidden(
+            "this question set is addressed to an agent, not the user",
+          ))
+        Some(#(agent_id, _)), Some(target_id) if agent_id == target_id -> Ok(Nil)
+        Some(_), None ->
+          Error(Forbidden("this question set is addressed to the user"))
+        Some(_), Some(_) ->
+          Error(Forbidden("this question set is addressed to another agent"))
+      }
+    other ->
+      Error(Conflict("question set is already " <> types.status_name(other)))
+  }
+}
+
+fn settle_in(
+  db: sqlight.Connection,
+  id: String,
+  status: String,
+  answers_json: Option(String),
+  reason: String,
+  expected_revision: Int,
+  now: Int,
+) -> Result(QuestionSet, Error) {
+  use rows <- result.try(
+    ledger_sql.settle_set(
+      db: db,
+      status: status,
+      answers_json: answers_json,
+      reason: reason,
+      now: now,
+      id: id,
+      expected_revision: expected_revision,
+    )
+    |> result.map_error(Storage),
+  )
+  case rows {
+    [row, ..] -> from_row(row)
+    [] -> Error(Conflict("question set was already updated"))
+  }
+}
+
+// --- Message formatting for model and transcript display ---
+
+pub fn format_answers_for_model(set: QuestionSet) -> String {
+  let title_attr = case set.title {
+    "" -> ""
+    t -> " title=\"" <> escape_attr(t) <> "\""
+  }
+  let from_attr = case set.target_session {
+    None -> " from=\"user\""
+    Some(tid) ->
+      " from=\""
+      <> escape_attr(case set.target_name {
+        "" -> tid
+        n -> n
+      })
+      <> "\""
+  }
+  let answers = option.unwrap(set.answers, dict.new())
+  let bullets =
+    list.map(set.questions, fn(q) {
+      let entry = dict.get(answers, q.id) |> result.unwrap(types.blank_answer())
+      let summary = case types.answer_summary(entry) {
+        None -> "(blank / skipped)"
+        Some(text) -> text
+      }
+      "- " <> q.id <> " (" <> q.label <> "): " <> summary
+    })
+  let values_json = json.to_string(types.values_to_json(set.questions, answers))
+  "<answers id=\""
+  <> set.id
+  <> "\""
+  <> title_attr
+  <> from_attr
+  <> ">\n"
+  <> string.join(bullets, "\n")
+  <> "\n\ntyped values: "
+  <> values_json
+  <> "\n(call `await questions.get(\""
+  <> set.id
+  <> "\")` in python for typed `.resolved` and `.answers`)"
+  <> "\n</answers>"
+}
+
+pub fn format_answers_display(set: QuestionSet) -> String {
+  let header = case set.title {
+    "" -> "answered questions"
+    t -> "answered " <> t
+  }
+  let answers = option.unwrap(set.answers, dict.new())
+  let lines =
+    list.map(set.questions, fn(q) {
+      let entry = dict.get(answers, q.id) |> result.unwrap(types.blank_answer())
+      let value = case types.answer_summary(entry) {
+        None -> "—"
+        Some(text) -> text
+      }
+      "  " <> q.label <> ": " <> value
+    })
+  header <> "\n" <> string.join(lines, "\n")
+}
+
+pub fn format_dismissed_for_model(set: QuestionSet) -> String {
+  let title_attr = case set.title {
+    "" -> ""
+    t -> " title=\"" <> escape_attr(t) <> "\""
+  }
+  let from_attr = case set.target_session {
+    None -> " from=\"user\""
+    Some(tid) ->
+      " from=\""
+      <> escape_attr(case set.target_name {
+        "" -> tid
+        n -> n
+      })
+      <> "\""
+  }
+  let reason_line = case set.reason {
+    "" -> "The recipient dismissed this question set without answering."
+    r -> "The recipient dismissed this question set: " <> r
+  }
+  "<answers id=\""
+  <> set.id
+  <> "\""
+  <> title_attr
+  <> from_attr
+  <> " status=\"dismissed\">\n"
+  <> reason_line
+  <> "\n</answers>"
+}
+
+pub fn format_dismissed_display(set: QuestionSet) -> String {
+  let base = case set.title {
+    "" -> "dismissed questions"
+    t -> "dismissed " <> t
+  }
+  case set.reason {
+    "" -> base
+    r -> base <> ": " <> r
+  }
+}
+
+pub fn format_request_for_agent(set: QuestionSet) -> String {
+  let title_attr = case set.title {
+    "" -> ""
+    t -> " title=\"" <> escape_attr(t) <> "\""
+  }
+  let from_name = case set.asker_name {
+    "" -> set.session
+    n -> n
+  }
+  let mode = case set.blocking {
+    True -> "blocking"
+    False -> "async"
+  }
+  let items =
+    list.map(set.questions, fn(q) {
+      let kind = case q.options, q.multi {
+        [], _ -> "free-text"
+        _, True -> "multi-select"
+        _, False -> "single-select"
+      }
+      let head = "- [" <> q.id <> "] (" <> kind <> ") " <> q.question
+      case q.options {
+        [] -> head
+        opts -> {
+          let opt_lines =
+            list.index_map(opts, fn(opt, i) {
+              let rec = case list.contains(q.recommended, i) {
+                True -> " [recommended]"
+                False -> ""
+              }
+              let desc = case opt.description {
+                "" -> ""
+                d -> " — " <> d
+              }
+              "    " <> int.to_string(i) <> ". " <> opt.label <> rec <> desc
+            })
+          head <> "\n" <> string.join(opt_lines, "\n")
+        }
+      }
+    })
+  "<question-request id=\""
+  <> set.id
+  <> "\" from=\""
+  <> escape_attr(from_name)
+  <> "\" mode=\""
+  <> mode
+  <> "\""
+  <> title_attr
+  <> ">\n"
+  <> string.join(items, "\n")
+  <> "\n\nAnswer with `await questions.answer(\""
+  <> set.id
+  <> "\", {\"<id>\": <label | index | list | custom | None>})` or decline with `await questions.dismiss(\""
+  <> set.id
+  <> "\", reason=...)`. Unspecified questions are recorded as blank/skipped."
+  <> "\n</question-request>"
+}
+
+pub fn format_request_display(set: QuestionSet) -> String {
+  let heading = case set.title {
+    "" -> int.to_string(list.length(set.questions)) <> " structured questions"
+    t -> t
+  }
+  let from_name = case set.asker_name {
+    "" -> set.session
+    n -> n
+  }
+  "question request from "
+  <> from_name
+  <> ": "
+  <> heading
+  <> " ("
+  <> set.id
+  <> ")"
+}
+
+fn escape_attr(text: String) -> String {
+  text
+  |> string.replace("\"", "&quot;")
+  |> string.replace("\n", " ")
+}

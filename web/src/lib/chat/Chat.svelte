@@ -147,9 +147,11 @@
     type Command,
   } from '../commands';
   import { SideQuestions } from '../side-questions.svelte';
+  import { SessionQuestions } from '../questions.svelte';
   import { layout } from '../layout.svelte';
   import { asks } from '../triage';
   import SideQuestion from './SideQuestion.svelte';
+  import QuestionDock from './QuestionDock.svelte';
   import { cdTarget, splitHost } from '../folderQuery';
   import { CdQuestion } from './cd.svelte';
   import { lazy } from '../lazy';
@@ -340,10 +342,14 @@
   // svelte-ignore state_referenced_locally
   const sideQuestions = new SideQuestions(sessionId);
   // svelte-ignore state_referenced_locally
+  const userQuestions = new SessionQuestions(sessionId);
+  $effect(() => () => userQuestions.destroy());
+  // svelte-ignore state_referenced_locally
   const transcript = new Transcript(
     sessionId,
     () => prefs.collapseTraces,
     sideQuestions,
+    userQuestions,
   );
   $effect(() => {
     transcript.showHonchoRecall = prefs.showHonchoRecall;
@@ -1255,6 +1261,10 @@
     answer = null;
     if (chosen === btwCommand) return btw(rest);
     if (chosen === cdCommand) return cd(rest);
+    if (chosen.slash_name === '/questions') {
+      await userQuestions.refresh(true);
+      return;
+    }
     try {
       const outcome = await invoke(sessionId, chosen, rest, uuidv7());
       if (outcome)
@@ -2199,6 +2209,7 @@
       </section>
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
+    <QuestionDock questions={userQuestions} />
     <QueuePanel {sessionId} {transcript} />
     {#if transcript.quickReplyFeedback}
       <p role="status">{transcript.quickReplyFeedback}</p>

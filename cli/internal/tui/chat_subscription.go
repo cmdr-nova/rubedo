@@ -195,7 +195,7 @@ func (m *ChatModel) hostHomeCmd() tea.Cmd {
 }
 
 func (m ChatModel) Init() tea.Cmd {
-	commands := []tea.Cmd{m.startStreamSubscription(), m.statusCmd(), m.direnvCmd(), m.modelNameCmd()}
+	commands := []tea.Cmd{m.startStreamSubscription(), m.statusCmd(), m.direnvCmd(), m.modelNameCmd(), m.listQuestionsCmd(0, false)}
 	for _, pending := range m.pendingUsers {
 		if pending.Handle != nil && !pending.Expired {
 			commands = append(commands, m.queryOperationCmd(pending.Handle))

@@ -36,6 +36,7 @@ tags:
   - name: auth
   - name: work
   - name: paperclips
+  - name: questions
   - name: artifacts
   - name: web-search
   - name: skills
@@ -6274,6 +6275,156 @@ paths:
           description:
             Queue the deletion note for this session after the durable edit.
         - $ref: '#/components/parameters/IfMatch'
+      x-albedo-audience: extension
+      x-albedo-recovery: no-automatic-replay
+  /extensions/questions/sessions/{session_id}:
+    get:
+      operationId: listSessionQuestions
+      summary: List user-facing question sets for a session
+      tags:
+        - questions
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - open
+              - all
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuestionSetList'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        Requires enabled extension questions. Lists open (default) or all
+        user-facing question sets for the session.
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
+  /extensions/questions/sets/{set_id}:
+    get:
+      operationId: getQuestionSet
+      summary: Read one question set
+      tags:
+        - questions
+      parameters:
+        - name: set_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuestionSet'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description: Requires enabled extension questions.
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
+  /extensions/questions/sets/{set_id}/answer:
+    post:
+      operationId: answerQuestionSet
+      summary: Submit answers to an open user-facing question set
+      tags:
+        - questions
+      parameters:
+        - name: set_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionAnswerRequest'
+      responses:
+        '200':
+          description: Question set settled and answers queued to the session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuestionSet'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        Atomically settles an open user-facing question set and posts the
+        structured answers to the asking session's inbox with steer delivery.
+      x-albedo-audience: extension
+      x-albedo-recovery: no-automatic-replay
+  /extensions/questions/sets/{set_id}/dismiss:
+    post:
+      operationId: dismissQuestionSet
+      summary: Dismiss an open user-facing question set without answering
+      tags:
+        - questions
+      parameters:
+        - name: set_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionDismissRequest'
+      responses:
+        '200':
+          description: Question set dismissed and notice queued to the session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuestionSet'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        Atomically dismisses an open user-facing question set and notifies the
+        asking session via its inbox.
       x-albedo-audience: extension
       x-albedo-recovery: no-automatic-replay
   /extensions/artifacts/items:
@@ -22598,4 +22749,168 @@ components:
         - session_id
         - state
         - result
+      additionalProperties: false
+    QuestionOption:
+      type: object
+      properties:
+        label:
+          type: string
+        description:
+          type: string
+      required:
+        - label
+        - description
+      additionalProperties: false
+    QuestionItem:
+      type: object
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        question:
+          type: string
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionOption'
+        multi:
+          type: boolean
+        recommended:
+          type: array
+          items:
+            type: integer
+        placeholder:
+          type: string
+      required:
+        - id
+        - label
+        - question
+        - options
+        - multi
+        - recommended
+        - placeholder
+      additionalProperties: false
+    QuestionAnswerEntry:
+      type: object
+      properties:
+        selected:
+          type: array
+          items:
+            type: string
+        indices:
+          type: array
+          items:
+            type: integer
+        custom:
+          type: string
+        skipped:
+          type: boolean
+        value: {}
+      required:
+        - selected
+        - indices
+        - custom
+        - skipped
+        - value
+      additionalProperties: false
+    QuestionSet:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/ID'
+        session_id:
+          $ref: '#/components/schemas/ID'
+        asker_name:
+          type: string
+        target_session_id:
+          anyOf:
+            - $ref: '#/components/schemas/ID'
+            - type: 'null'
+        target_name:
+          type: string
+        title:
+          type: string
+        blocking:
+          type: boolean
+        status:
+          type: string
+          enum:
+            - open
+            - answered
+            - dismissed
+            - withdrawn
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionItem'
+        answers:
+          anyOf:
+            - type: object
+              additionalProperties:
+                $ref: '#/components/schemas/QuestionAnswerEntry'
+            - type: 'null'
+        resolved:
+          anyOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        reason:
+          type: string
+        revision:
+          type: integer
+        created_at:
+          type: integer
+        updated_at:
+          type: integer
+        settled_at:
+          anyOf:
+            - type: integer
+            - type: 'null'
+      required:
+        - id
+        - session_id
+        - asker_name
+        - target_session_id
+        - target_name
+        - title
+        - blocking
+        - status
+        - questions
+        - answers
+        - resolved
+        - reason
+        - revision
+        - created_at
+        - updated_at
+        - settled_at
+      additionalProperties: false
+    QuestionSetList:
+      type: object
+      properties:
+        sets:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionSet'
+      required:
+        - sets
+      additionalProperties: false
+    QuestionAnswerRequest:
+      type: object
+      properties:
+        answers:
+          type: object
+          additionalProperties: true
+        revision:
+          type: integer
+      required:
+        - answers
+      additionalProperties: false
+    QuestionDismissRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+        revision:
+          type: integer
       additionalProperties: false

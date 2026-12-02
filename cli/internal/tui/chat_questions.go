@@ -1,0 +1,812 @@
+package tui
+
+import (
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/chrome"
+	"fmt"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// ChatQuestionsLoadedMsg delivers the session's open user-facing question sets.
+type ChatQuestionsLoadedMsg struct {
+	Sets       []daemon.QuestionSet
+	Err        error
+	SessionID  string
+	Generation int64
+	RequestGen int64
+	ForceOpen  bool
+}
+
+// ChatQuestionsSettledMsg reports the outcome of answering or dismissing a set.
+type ChatQuestionsSettledMsg struct {
+	Err        error
+	SessionID  string
+	Generation int64
+}
+
+type questionDraft struct {
+	selected  []int
+	custom    string
+	useCustom bool
+}
+
+type questionDock struct {
+	sets       []daemon.QuestionSet
+	drafts     map[string]map[string]*questionDraft
+	setIdx     int
+	qIdx       int
+	cursor     int
+	review     bool
+	typing     bool
+	stowed     bool
+	submitting bool
+	errMsg     string
+	reqGen     int64
+}
+
+func (d *questionDock) activeSet() *daemon.QuestionSet {
+	if len(d.sets) == 0 {
+		return nil
+	}
+	if d.setIdx < 0 || d.setIdx >= len(d.sets) {
+		d.setIdx = 0
+	}
+	return &d.sets[d.setIdx]
+}
+
+func (d *questionDock) hasOpen() bool {
+	return len(d.sets) > 0
+}
+
+func (d *questionDock) focused() bool {
+	return len(d.sets) > 0 && !d.stowed
+}
+
+func (d *questionDock) draftFor(setID, qID string) *questionDraft {
+	if d.drafts == nil {
+		d.drafts = map[string]map[string]*questionDraft{}
+	}
+	byQ, ok := d.drafts[setID]
+	if !ok {
+		byQ = map[string]*questionDraft{}
+		d.drafts[setID] = byQ
+	}
+	dr, ok := byQ[qID]
+	if !ok {
+		dr = &questionDraft{}
+		byQ[qID] = dr
+	}
+	return dr
+}
+
+func (d *questionDock) isAnswered(setID string, q daemon.QuestionItem) bool {
+	dr := d.draftFor(setID, q.ID)
+	if len(q.Options) == 0 {
+		return strings.TrimSpace(dr.custom) != ""
+	}
+	if q.Multi {
+		return len(dr.selected) > 0 || strings.TrimSpace(dr.custom) != ""
+	}
+	return len(dr.selected) > 0 || (dr.useCustom && strings.TrimSpace(dr.custom) != "")
+}
+
+func (d *questionDock) answeredCount(set daemon.QuestionSet) int {
+	n := 0
+	for _, q := range set.Questions {
+		if d.isAnswered(set.ID, q) {
+			n++
+		}
+	}
+	return n
+}
+
+func (d *questionDock) formatAnswer(setID string, q daemon.QuestionItem) string {
+	dr := d.draftFor(setID, q.ID)
+	if len(q.Options) == 0 {
+		return strings.TrimSpace(dr.custom)
+	}
+	if q.Multi {
+		var parts []string
+		for _, idx := range dr.selected {
+			if idx >= 0 && idx < len(q.Options) {
+				parts = append(parts, q.Options[idx].Label)
+			}
+		}
+		if c := strings.TrimSpace(dr.custom); c != "" {
+			parts = append(parts, fmt.Sprintf("%q", c))
+		}
+		return strings.Join(parts, ", ")
+	}
+	if dr.useCustom && strings.TrimSpace(dr.custom) != "" {
+		return strings.TrimSpace(dr.custom)
+	}
+	if len(dr.selected) > 0 && dr.selected[0] >= 0 && dr.selected[0] < len(q.Options) {
+		return q.Options[dr.selected[0]].Label
+	}
+	return ""
+}
+
+func (d *questionDock) buildPayload(set daemon.QuestionSet) map[string]any {
+	out := make(map[string]any, len(set.Questions))
+	for _, q := range set.Questions {
+		dr := d.draftFor(set.ID, q.ID)
+		if len(q.Options) == 0 {
+			if c := strings.TrimSpace(dr.custom); c != "" {
+				out[q.ID] = c
+			} else {
+				out[q.ID] = nil
+			}
+			continue
+		}
+		if q.Multi {
+			sel := make([]string, 0, len(dr.selected))
+			for _, idx := range dr.selected {
+				if idx >= 0 && idx < len(q.Options) {
+					sel = append(sel, q.Options[idx].Label)
+				}
+			}
+			custom := strings.TrimSpace(dr.custom)
+			if len(sel) == 0 && custom == "" {
+				out[q.ID] = nil
+			} else {
+				out[q.ID] = map[string]any{"selected": sel, "custom": custom}
+			}
+			continue
+		}
+		if dr.useCustom && strings.TrimSpace(dr.custom) != "" {
+			out[q.ID] = map[string]any{"selected": []string{}, "custom": strings.TrimSpace(dr.custom)}
+		} else if len(dr.selected) > 0 && dr.selected[0] >= 0 && dr.selected[0] < len(q.Options) {
+			out[q.ID] = map[string]any{"selected": []string{q.Options[dr.selected[0]].Label}, "custom": ""}
+		} else {
+			out[q.ID] = nil
+		}
+	}
+	return out
+}
+
+// applySets merges fresh open sets from the daemon, preserving local drafts
+// for sets still open and deciding whether to open or stow newly arrived sets.
+func (d *questionDock) applySets(sets []daemon.QuestionSet, composerBusy bool, forceOpen bool) {
+	hadOpen := len(d.sets) > 0
+	var activeID string
+	if cur := d.activeSet(); cur != nil {
+		activeID = cur.ID
+	}
+	prevIDs := make(map[string]bool, len(d.sets))
+	for _, s := range d.sets {
+		prevIDs[s.ID] = true
+	}
+
+	d.sets = sets
+	d.submitting = false
+
+	if len(sets) == 0 {
+		d.errMsg = ""
+		d.setIdx, d.qIdx, d.cursor = 0, 0, 0
+		d.review, d.typing, d.stowed = false, false, false
+		d.drafts = nil
+		return
+	}
+
+	// Prune drafts for settled sets.
+	alive := make(map[string]bool, len(sets))
+	newBlocking := false
+	newAny := false
+	for _, s := range sets {
+		alive[s.ID] = true
+		if !prevIDs[s.ID] {
+			newAny = true
+			if s.Blocking {
+				newBlocking = true
+			}
+		}
+	}
+	for id := range d.drafts {
+		if !alive[id] {
+			delete(d.drafts, id)
+		}
+	}
+
+	// Keep active set selection when it is still open; otherwise move to first.
+	d.setIdx = 0
+	if activeID != "" {
+		for i, s := range sets {
+			if s.ID == activeID {
+				d.setIdx = i
+				break
+			}
+		}
+	}
+	cur := d.activeSet()
+	// A refused answer reloads the sets; its error stays beside the set it is about.
+	if cur == nil || cur.ID != activeID {
+		d.errMsg = ""
+	}
+	if cur != nil && d.qIdx >= len(cur.Questions) {
+		d.qIdx = 0
+		d.cursor = 0
+		d.review = false
+		d.typing = false
+	}
+
+	switch {
+	case forceOpen:
+		d.stowed = false
+	case newBlocking:
+		// Blocking questions always take focus cleanly.
+		d.stowed = false
+		// Focus the newly arrived blocking set if we weren't already answering one.
+		if !hadOpen {
+			d.qIdx, d.cursor, d.review, d.typing = 0, 0, false, false
+		}
+	case !hadOpen && newAny:
+		// Async arrival: never steal keystrokes if user is typing in composer.
+		d.stowed = composerBusy
+		d.qIdx, d.cursor, d.review, d.typing = 0, 0, false, false
+	}
+}
+
+func (d *questionDock) toggleOption(setID string, q daemon.QuestionItem, idx int) {
+	if idx < 0 || idx >= len(q.Options) {
+		return
+	}
+	dr := d.draftFor(setID, q.ID)
+	if q.Multi {
+		if pos := slices.Index(dr.selected, idx); pos >= 0 {
+			dr.selected = slices.Delete(dr.selected, pos, pos+1)
+		} else {
+			dr.selected = append(dr.selected, idx)
+			slices.Sort(dr.selected)
+		}
+		return
+	}
+	if len(dr.selected) == 1 && dr.selected[0] == idx && !dr.useCustom {
+		dr.selected = nil
+	} else {
+		dr.selected = []int{idx}
+		dr.useCustom = false
+	}
+}
+
+// questionAction says what a key press on the focused dock asks ChatModel to do.
+type questionAction int
+
+const (
+	questionNone questionAction = iota
+	questionSubmit
+	questionDismiss
+	questionQuit
+)
+
+// typeCustom appends typed or pasted text to the question's own-answer field.
+func (d *questionDock) typeCustom(q daemon.QuestionItem, dr *questionDraft, text string) {
+	dr.custom += text
+	if !q.Multi && len(q.Options) > 0 {
+		dr.useCustom = true
+		dr.selected = nil
+	}
+}
+
+// paste puts pasted text in the current question's own-answer field. The field
+// is one line, so line breaks become spaces.
+func (d *questionDock) paste(text string) {
+	set := d.activeSet()
+	if set == nil || d.submitting || d.review || d.qIdx < 0 || d.qIdx >= len(set.Questions) {
+		return
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if text == "" {
+		return
+	}
+	q := set.Questions[d.qIdx]
+	if len(q.Options) > 0 {
+		d.cursor = len(q.Options)
+		d.typing = true
+	}
+	d.errMsg = ""
+	d.typeCustom(q, d.draftFor(set.ID, q.ID), text)
+}
+
+func (d *questionDock) switchSet(delta int) {
+	if len(d.sets) < 2 {
+		return
+	}
+	d.setIdx = (d.setIdx + delta + len(d.sets)) % len(d.sets)
+	d.qIdx, d.cursor, d.review, d.typing = 0, 0, false, false
+}
+
+func (d *questionDock) handleKey(msg tea.KeyPressMsg) questionAction {
+	set := d.activeSet()
+	if set == nil {
+		return questionNone
+	}
+	key := msg.String()
+	if key == "ctrl+c" {
+		return questionQuit
+	}
+	if d.submitting {
+		return questionNone
+	}
+	d.errMsg = ""
+	total := len(set.Questions)
+
+	switch key {
+	case "ctrl+enter", "alt+enter":
+		return questionSubmit
+	case "ctrl+d":
+		return questionDismiss
+	case "esc":
+		if d.typing && !d.review && len(set.Questions[d.qIdx].Options) > 0 {
+			d.typing = false
+			return questionNone
+		}
+		d.typing = false
+		d.stowed = true
+		return questionNone
+	}
+
+	if d.review {
+		switch key {
+		case "enter":
+			return questionSubmit
+		case "left", "shift+tab":
+			d.review = false
+			d.qIdx = max(0, total-1)
+			d.cursor = 0
+		case "[":
+			d.switchSet(-1)
+		case "]":
+			d.switchSet(1)
+		}
+		return questionNone
+	}
+
+	if d.qIdx < 0 || d.qIdx >= total {
+		d.qIdx = 0
+	}
+	q := set.Questions[d.qIdx]
+	dr := d.draftFor(set.ID, q.ID)
+	freeOnly := len(q.Options) == 0
+
+	// Typing a free-text answer, or an own answer beside the options.
+	if freeOnly || d.typing {
+		switch key {
+		case "tab":
+			d.typing = false
+			d.stepTab(total, 1)
+		case "shift+tab":
+			d.typing = false
+			d.stepTab(total, -1)
+		case "enter":
+			return d.advance(total)
+		case "backspace", "ctrl+h":
+			if runes := []rune(dr.custom); len(runes) > 0 {
+				dr.custom = string(runes[:len(runes)-1])
+				if !q.Multi && !freeOnly {
+					dr.useCustom = strings.TrimSpace(dr.custom) != ""
+				}
+			}
+		case "ctrl+u":
+			dr.custom = ""
+			if !q.Multi && !freeOnly {
+				dr.useCustom = false
+			}
+		case "left":
+			if dr.custom == "" {
+				d.typing = false
+				d.stepTab(total, -1)
+			}
+		case "right":
+			if dr.custom == "" {
+				d.typing = false
+				d.stepTab(total, 1)
+			}
+		default:
+			if msg.Text != "" {
+				d.typeCustom(q, dr, msg.Text)
+			}
+		}
+		return questionNone
+	}
+
+	rowCount := len(q.Options) + 1 // the options, then the own-answer row
+	switch key {
+	case "down", "ctrl+n":
+		d.cursor = (d.cursor + 1) % rowCount
+	case "up", "ctrl+p":
+		d.cursor = (d.cursor - 1 + rowCount) % rowCount
+	case "right", "tab":
+		d.stepTab(total, 1)
+	case "left", "shift+tab":
+		d.stepTab(total, -1)
+	case "space":
+		if d.cursor < len(q.Options) {
+			d.toggleOption(set.ID, q, d.cursor)
+		} else {
+			d.typing = true
+		}
+	case "enter":
+		if d.cursor == len(q.Options) {
+			d.typing = true
+			return questionNone
+		}
+		if !q.Multi {
+			dr.selected = []int{d.cursor}
+			dr.useCustom = false
+		}
+		return d.advance(total)
+	default:
+		switch {
+		case len(key) == 1 && key[0] >= '1' && key[0] <= '9':
+			idx := int(key[0] - '1')
+			if idx < len(q.Options) {
+				d.cursor = idx
+				d.toggleOption(set.ID, q, idx)
+			} else if idx == len(q.Options) {
+				d.cursor = idx
+				d.typing = true
+			}
+		case len(d.sets) > 1 && key == "[":
+			d.switchSet(-1)
+		case len(d.sets) > 1 && key == "]":
+			d.switchSet(1)
+		case msg.Text != "":
+			// Any other character starts an own answer, so no letter is a command.
+			d.cursor = len(q.Options)
+			d.typing = true
+			d.typeCustom(q, dr, msg.Text)
+		}
+	}
+	return questionNone
+}
+
+func (d *questionDock) stepTab(total, delta int) {
+	if total <= 1 {
+		return
+	}
+	if delta > 0 {
+		if d.qIdx < total-1 {
+			d.qIdx++
+		} else {
+			d.review = true
+		}
+		d.cursor = 0
+		return
+	}
+	if d.qIdx > 0 {
+		d.qIdx--
+		d.cursor = 0
+	}
+}
+
+func (d *questionDock) advance(total int) questionAction {
+	d.typing = false
+	if total <= 1 {
+		return questionSubmit
+	}
+	d.stepTab(total, 1)
+	return questionNone
+}
+
+func (d *questionDock) heading(set daemon.QuestionSet) string {
+	if set.Title != "" {
+		return set.Title
+	}
+	if len(set.Questions) == 1 {
+		return "Question"
+	}
+	return fmt.Sprintf("%d questions", len(set.Questions))
+}
+
+// stowedRows draws the one-line bar shown above the composer while the open
+// question set is hidden.
+func (d *questionDock) stowedRows(width int) []string {
+	set := d.activeSet()
+	if set == nil || !d.stowed || width <= 0 {
+		return nil
+	}
+	meta := fmt.Sprintf(" · %d/%d", d.answeredCount(*set), len(set.Questions))
+	if len(d.sets) > 1 {
+		meta += fmt.Sprintf(" · +%d", len(d.sets)-1)
+	}
+	left := chrome.DefaultStyles.Agent.Render("? ") +
+		chrome.DefaultStyles.Bold.Render(d.heading(*set)) +
+		chrome.DefaultStyles.Faint.Render(meta)
+	if set.Blocking {
+		left += chrome.DefaultStyles.Faint.Render(" · ") + chrome.DefaultStyles.Warning.Render("waiting")
+	}
+	right := chrome.KeyHints(chrome.Hint{Key: "tab", Does: "open"})
+	gap := width - ansi.StringWidth(left) - ansi.StringWidth(right)
+	if gap < 2 {
+		return []string{ansi.Truncate(left, width, "…")}
+	}
+	return []string{left + strings.Repeat(" ", gap) + right}
+}
+
+// entryRows wraps typed text after lead, hanging later rows under the first,
+// and ends with the cursor when typing.
+func entryRows(lead, text string, width int, typing, bold bool) []string {
+	indent := ansi.StringWidth(lead)
+	// One cell stays free for the cursor.
+	lines := wrapOrChunkLine(text, max(8, width-indent-1))
+	rows := make([]string, 0, len(lines))
+	for i, line := range lines {
+		if bold {
+			line = chrome.DefaultStyles.Bold.Render(line)
+		}
+		if i == 0 {
+			rows = append(rows, lead+line)
+		} else {
+			rows = append(rows, strings.Repeat(" ", indent)+line)
+		}
+	}
+	if typing {
+		rows[len(rows)-1] += chrome.DefaultStyles.Cursor.Render(" ")
+	}
+	return rows
+}
+
+// dockRows draws the question dock, which takes the composer's place.
+func (d *questionDock) dockRows(width, termHeight int) []string {
+	set := d.activeSet()
+	if set == nil || d.stowed || width <= 0 {
+		return nil
+	}
+	narrow := width < 64
+	compact := termHeight > 0 && termHeight < 22
+	total := len(set.Questions)
+
+	title := d.heading(*set)
+	if len(d.sets) > 1 {
+		title = fmt.Sprintf("%s (%d/%d)", title, d.setIdx+1, len(d.sets))
+	}
+	badge := ""
+	switch {
+	case d.submitting:
+		badge = chrome.DefaultStyles.Muted.Render("sending…")
+	case set.Blocking:
+		badge = chrome.DefaultStyles.Warning.Render("waiting")
+	}
+
+	rows := make([]string, 0, 14)
+	rows = append(rows, "")
+	head := chrome.DefaultStyles.Agent.Render("? ") + chrome.DefaultStyles.Bold.Render(title)
+	if gap := width - ansi.StringWidth(head) - ansi.StringWidth(badge); badge != "" && gap >= 2 {
+		head += strings.Repeat(" ", gap) + badge
+	}
+	rows = append(rows, ansi.Truncate(head, width, "…"))
+
+	// Tab strip for multi-question sets
+	if total > 1 {
+		if narrow {
+			line := fmt.Sprintf("  ✓/%d · Review", total)
+			if !d.review && d.qIdx < total {
+				line = fmt.Sprintf("  %d/%d · %s", d.qIdx+1, total, set.Questions[d.qIdx].Label)
+			}
+			rows = append(rows, chrome.DefaultStyles.Muted.Render(ansi.Truncate(line, width, "…")))
+		} else {
+			var parts []string
+			for i, q := range set.Questions {
+				mark := chrome.DefaultStyles.Faint.Render("○")
+				if d.isAnswered(set.ID, q) {
+					mark = chrome.DefaultStyles.Success.Render("●")
+				}
+				label := fmt.Sprintf(" %d %s ", i+1, q.Label)
+				if !d.review && i == d.qIdx {
+					parts = append(parts, chrome.DefaultStyles.Selected.Bold(true).Render(label)+mark)
+				} else {
+					parts = append(parts, chrome.DefaultStyles.Muted.Render(label)+mark)
+				}
+			}
+			revLabel := " ✓ Review "
+			if d.review {
+				parts = append(parts, chrome.DefaultStyles.Selected.Bold(true).Render(revLabel))
+			} else {
+				parts = append(parts, chrome.DefaultStyles.Faint.Render(revLabel))
+			}
+			rows = append(rows, ansi.Truncate("  "+strings.Join(parts, " "), width, "…"))
+		}
+	}
+
+	hints := func(list ...chrome.Hint) []string {
+		out := []string{}
+		if d.errMsg != "" {
+			out = append(out, chrome.DefaultStyles.Error.Render(ansi.Truncate("  "+d.errMsg, width, "…")))
+		}
+		if total == 1 || d.review {
+			list = append(list, chrome.Hint{Key: "ctrl+d", Does: "dismiss"})
+		}
+		esc := chrome.Hint{Key: "esc", Does: "hide"}
+		if d.typing && !d.review && len(set.Questions[d.qIdx].Options) > 0 {
+			esc.Does = "options"
+		}
+		list = append(list, esc)
+		if len(d.sets) > 1 {
+			list = append(list, chrome.Hint{Key: "[ ]", Does: "sets"})
+		}
+		return append(out, "", ansi.Truncate(chrome.KeyHints(list...), width, "…"))
+	}
+	next := chrome.Hint{Key: "enter", Does: "next"}
+	if total == 1 {
+		next.Does = "send"
+	}
+
+	if d.review {
+		rows = append(rows, "")
+		for _, q := range set.Questions {
+			val := chrome.DefaultStyles.Faint.Render("—")
+			if ans := d.formatAnswer(set.ID, q); ans != "" {
+				val = ans
+			}
+			line := "  " + chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%-12s ", q.Label)) + val
+			rows = append(rows, ansi.Truncate(line, width, "…"))
+		}
+		return append(rows, hints(chrome.Hint{Key: "enter", Does: "send"}, chrome.Hint{Key: "←", Does: "back"})...)
+	}
+
+	q := set.Questions[d.qIdx]
+	dr := d.draftFor(set.ID, q.ID)
+	rows = append(rows, "")
+	for _, line := range wrapOrChunkLine(q.Question, max(12, width-2)) {
+		rows = append(rows, "  "+line)
+	}
+
+	if len(q.Options) == 0 {
+		lead := chrome.DefaultStyles.Prompt.Render("› ")
+		if dr.custom == "" {
+			placeholder := q.Placeholder
+			if placeholder == "" {
+				placeholder = "Your answer…"
+			}
+			rows = append(rows, ansi.Truncate(lead+chrome.DefaultStyles.Cursor.Render(" ")+chrome.DefaultStyles.Faint.Render(placeholder), width, "…"))
+		} else {
+			rows = append(rows, entryRows(lead, dr.custom, width, true, false)...)
+		}
+		if total == 1 {
+			return append(rows, hints(next)...)
+		}
+		return append(rows, hints(next, chrome.Hint{Key: "tab", Does: "questions"})...)
+	}
+
+	for i, opt := range q.Options {
+		focused := d.cursor == i && !d.typing
+		chosen := slices.Contains(dr.selected, i) && (q.Multi || !dr.useCustom)
+		glyph := "○"
+		if q.Multi {
+			glyph = "[ ]"
+			if chosen {
+				glyph = "[✓]"
+			}
+		} else if chosen {
+			glyph = "●"
+		}
+		glyphStyled := chrome.DefaultStyles.Faint.Render(glyph)
+		if chosen {
+			glyphStyled = chrome.DefaultStyles.Success.Render(glyph)
+		}
+		lead := "  "
+		if focused {
+			lead = chrome.DefaultStyles.Prompt.Render("› ")
+		}
+		recTag := ""
+		if slices.Contains(q.Recommended, i) {
+			recTag = " " + chrome.DefaultStyles.Agent.Render("★")
+		}
+		label := opt.Label
+		if focused {
+			label = chrome.DefaultStyles.Bold.Render(label)
+		}
+		line := fmt.Sprintf("%s%d. %s %s%s", lead, i+1, glyphStyled, label, recTag)
+		rows = append(rows, ansi.Truncate(line, width, "…"))
+		if opt.Description != "" && !narrow && !compact {
+			indent := strings.Repeat(" ", 6+ansi.StringWidth(glyph))
+			rows = append(rows, chrome.DefaultStyles.Faint.Render(ansi.Truncate(indent+opt.Description, width, "…")))
+		}
+	}
+
+	// The own-answer row
+	customIdx := len(q.Options)
+	customFocused := d.cursor == customIdx || d.typing
+	customChosen := (q.Multi && strings.TrimSpace(dr.custom) != "") || (!q.Multi && dr.useCustom)
+	glyph := "○"
+	if q.Multi {
+		glyph = "[ ]"
+		if customChosen {
+			glyph = "[✓]"
+		}
+	} else if customChosen {
+		glyph = "●"
+	}
+	glyphStyled := chrome.DefaultStyles.Faint.Render(glyph)
+	if customChosen {
+		glyphStyled = chrome.DefaultStyles.Success.Render(glyph)
+	}
+	lead := "  "
+	if customFocused {
+		lead = chrome.DefaultStyles.Prompt.Render("› ")
+	}
+	lead = fmt.Sprintf("%s%d. %s ", lead, customIdx+1, glyphStyled)
+	if dr.custom == "" {
+		placeholder := q.Placeholder
+		if placeholder == "" {
+			placeholder = "Something else…"
+		}
+		cursor := ""
+		if d.typing {
+			cursor = chrome.DefaultStyles.Cursor.Render(" ")
+		}
+		rows = append(rows, ansi.Truncate(lead+cursor+chrome.DefaultStyles.Faint.Render(placeholder), width, "…"))
+	} else {
+		rows = append(rows, entryRows(lead, dr.custom, width, d.typing, customFocused)...)
+	}
+
+	var list []chrome.Hint
+	if q.Multi && !d.typing {
+		list = append(list, chrome.Hint{Key: "space", Does: "toggle"})
+	}
+	list = append(list, next)
+	switch {
+	case total == 1:
+	case d.typing:
+		list = append(list, chrome.Hint{Key: "tab", Does: "questions"})
+	default:
+		list = append(list, chrome.Hint{Key: "←→", Does: "questions"})
+	}
+	return append(rows, hints(list...)...)
+}
+
+// ChatModel integration commands
+
+func (m *ChatModel) loadQuestionsCmd(forceOpen bool) tea.Cmd {
+	if m.client == nil {
+		return nil
+	}
+	m.questions.reqGen++
+	return m.listQuestionsCmd(m.questions.reqGen, forceOpen)
+}
+
+// listQuestionsCmd reads the open sets as request reqGen. Init sends request
+// zero, which any later load supersedes.
+func (m ChatModel) listQuestionsCmd(reqGen int64, forceOpen bool) tea.Cmd {
+	if m.client == nil {
+		return nil
+	}
+	client, ctx, id, gen := m.client, m.streamCtx, m.SessionID, m.Generation
+	return func() tea.Msg {
+		sets, err := client.ListQuestions(ctx)
+		return ChatQuestionsLoadedMsg{
+			Sets:       sets,
+			Err:        err,
+			SessionID:  id,
+			Generation: gen,
+			RequestGen: reqGen,
+			ForceOpen:  forceOpen,
+		}
+	}
+}
+
+// settleQuestionsCmd answers the active set, or dismisses it.
+func (m *ChatModel) settleQuestionsCmd(dismiss bool) tea.Cmd {
+	set := m.questions.activeSet()
+	if set == nil || m.client == nil {
+		return nil
+	}
+	m.questions.submitting = true
+	m.questions.errMsg = ""
+	payload := m.questions.buildPayload(*set)
+	setID, rev := set.ID, set.Revision
+	client, ctx, id, gen := m.client, m.streamCtx, m.SessionID, m.Generation
+	return func() tea.Msg {
+		var err error
+		if dismiss {
+			_, err = client.DismissQuestions(ctx, setID, rev, "")
+		} else {
+			_, err = client.AnswerQuestions(ctx, setID, rev, payload)
+		}
+		return ChatQuestionsSettledMsg{Err: err, SessionID: id, Generation: gen}
+	}
+}

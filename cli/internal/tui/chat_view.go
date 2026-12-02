@@ -410,8 +410,11 @@ func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 	page.Status = statusStyle.Render(status)
 	if len(m.effortOptions) > 0 {
 		page.Input = []string{"", chrome.DefaultStyles.Bold.Render(ansi.Truncate("reasoning · "+reasoningValue(m.selectedEffort(), m.effortDefault, m.effortProfile), width, "")), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorDescription(), width, "…")), m.effortSelectorView(), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorHint(), width, ""))}
+	} else if m.questions.focused() {
+		page.Input = m.questions.dockRows(width, m.Height)
 	} else {
 		page.Accessories = append(page.Accessories, m.chipStrip(width)...)
+		page.Accessories = append(page.Accessories, m.questions.stowedRows(width)...)
 		page.Accessories = append(page.Accessories, m.direnvRows(width)...)
 		page.Accessories = append(page.Accessories, m.movedRows(width)...)
 		page.Input = append(page.Input, m.editRows(width)...)

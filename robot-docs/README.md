@@ -75,6 +75,8 @@ follow [wiki authoring instructions](AGENTS.md) and
   selection.
 - [Paperclips](../extensions/paperclips/README.md): model reports and user
   review.
+- [Questions](questions.md): structured questions to the person or another
+  agent, and the client docks that answer them.
 
 ## Providers and usage
 

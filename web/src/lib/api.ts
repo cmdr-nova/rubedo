@@ -2598,3 +2598,51 @@ export async function clearQueue(sessionId: string): Promise<QueueCollection> {
     }),
   );
 }
+
+export type QuestionOption = components['schemas']['QuestionOption'];
+export type QuestionItem = components['schemas']['QuestionItem'];
+export type QuestionAnswerEntry = components['schemas']['QuestionAnswerEntry'];
+export type QuestionSet = components['schemas']['QuestionSet'];
+export type QuestionSetList = components['schemas']['QuestionSetList'];
+
+export async function listSessionQuestions(
+  sessionId: string,
+  status: 'open' | 'all' = 'open',
+  signal?: AbortSignal,
+): Promise<QuestionSetList> {
+  return unwrap(
+    await apiClient.GET('/extensions/questions/sessions/{session_id}', {
+      params: { path: { session_id: sessionId }, query: { status } },
+      signal,
+    }),
+  );
+}
+
+export async function answerQuestionSet(
+  setId: string,
+  answers: Record<string, unknown>,
+  revision?: number,
+): Promise<QuestionSet> {
+  return unwrap(
+    await apiClient.POST('/extensions/questions/sets/{set_id}/answer', {
+      params: { path: { set_id: setId } },
+      body: revision !== undefined ? { answers, revision } : { answers },
+    }),
+  );
+}
+
+export async function dismissQuestionSet(
+  setId: string,
+  reason = '',
+  revision?: number,
+): Promise<QuestionSet> {
+  return unwrap(
+    await apiClient.POST('/extensions/questions/sets/{set_id}/dismiss', {
+      params: { path: { set_id: setId } },
+      body: {
+        ...(reason ? { reason } : {}),
+        ...(revision !== undefined ? { revision } : {}),
+      },
+    }),
+  );
+}

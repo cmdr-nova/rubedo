@@ -125,6 +125,14 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "getProxyModel":
 		return RecoveryPolicy("safe-read")
+	case "listSessionQuestions":
+		return RecoveryPolicy("safe-read")
+	case "getQuestionSet":
+		return RecoveryPolicy("safe-read")
+	case "answerQuestionSet":
+		return RecoveryPolicy("no-automatic-replay")
+	case "dismissQuestionSet":
+		return RecoveryPolicy("no-automatic-replay")
 	case "listJobs":
 		return RecoveryPolicy("safe-read")
 	case "listRecentJobs":

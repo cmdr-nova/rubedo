@@ -1,7 +1,8 @@
 """Canned replies for a UI review of the web client, served by fake_provider.py.
 
 The last user message picks one by keyword: d3, hostile, hang, slow, fail, tool, edit,
-make an artifact, think, code, table, long, brief. Anything else gets a short markdown answer.
+make an artifact, ask me, ask on the side, quick jobs, think, code, table, long, brief. Anything else
+gets a short markdown answer.
 
     python3 e2e/fake_provider.py test/manual/ux/replies.py
 """
@@ -124,6 +125,37 @@ page += '<p id="end">End of the artifact</p></body>'
 made = await artifacts.create("scrollable page", page)
 print("made", made["id"])"""
 
+ASK = """asked = await ask(
+    [
+        {
+            "id": "auth",
+            "label": "Auth",
+            "question": "Which auth flow should the CLI use?",
+            "options": [
+                {"label": "Device code", "description": "Works headless over SSH and polls the token endpoint"},
+                {"label": "Local callback", "description": "One-click browser redirect on localhost"},
+                {"label": "Manual paste", "description": "No local HTTP server"},
+            ],
+            "recommended": 0,
+        },
+        {
+            "id": "scopes",
+            "label": "Scopes",
+            "question": "Which optional capabilities should the grant include?",
+            "options": [
+                {"label": "Read sessions", "description": "List and attach to existing sessions"},
+                {"label": "Manage webhooks", "description": "Create and rotate session webhooks"},
+            ],
+            "multi": True,
+            "recommended": [0, 1],
+        },
+        {"id": "notes", "label": "Notes", "question": "Any constraints to keep in mind?"},
+    ],
+    title="CLI auth design",
+    blocking=BLOCKING,
+)
+print("asked", asked.id)"""
+
 EDIT = """from pathlib import Path
 Path('notes.md').write_text('# notes\\n\\nwritten by the fake model\\n')
 Path('src/app.ts').write_text(Path('src/app.ts').read_text().replace('hello', 'hello, board'))
@@ -200,6 +232,12 @@ def script(request: dict) -> Reply:
     if messages and messages[-1].get("role") == "tool":
         return text("Done: the cell ran, its output is above.\n\n" + MD)
     ask = last_user_text(request).lower()
+    if "<answers" in ask:
+        return text("ok, going with those (\u30fb\u03c9\u30fb)")
+    if "ask on the side" in ask:
+        return python(ASK.replace("BLOCKING", "False"))
+    if "ask me" in ask:
+        return python(ASK.replace("BLOCKING", "True"))
     # A wake notice names job ids, which can spell another keyword.
     if "background job" in ask:
         return text("both jobs are back (\u30fb\u03c9\u30fb)")

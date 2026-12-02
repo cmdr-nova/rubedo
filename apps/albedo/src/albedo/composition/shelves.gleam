@@ -61,6 +61,7 @@ const built_in = [
   #("artifacts", #("builtins", "pages it makes beside the chat")),
   #("paperclips", #("builtins", "its vent channel")),
   #("checklist", #("builtins", "a checklist it clears before stopping")),
+  #("questions", #("builtins", "asks you or another agent to choose")),
   #("warm", #("builtins", "keeps the prompt cache warm")),
   #("lcm-memory", #("builtins", "reads lcm summaries back")),
   #("snapcompact-memory", #("builtins", "reads the snapcompact archive")),

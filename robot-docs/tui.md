@@ -389,5 +389,6 @@ is too short. It measures model updates before terminal output.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Web client](web.md)
+- [Questions](questions.md)
 - [Session attachment](sessions.md)
 - [Workspaces](workspaces.md)

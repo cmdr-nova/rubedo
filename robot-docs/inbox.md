@@ -449,6 +449,7 @@ column, and later startups retain existing queue positions. See
 - [Durable operation admission](operations.md)
 - [Session attachment](sessions.md)
 - [Agents](agent-sessions.md)
+- [Questions](questions.md)
 - [Webhooks](../extensions/webhooks/README.md)
 - [Photon iMessage](../extensions/photon/README.md)
 - [Discord](../extensions/discord/README.md)

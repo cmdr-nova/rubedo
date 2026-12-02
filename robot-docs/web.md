@@ -1874,6 +1874,7 @@ checks are separate from the automated gate.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Terminal client](tui.md)
+- [Questions](questions.md)
 - [Context inspector](context.md)
 - [Artifacts](../extensions/artifacts/README.md)
 - [Workspaces](workspaces.md)
