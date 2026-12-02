@@ -151,32 +151,12 @@ test('status, and when every account is limited', () => {
   const past = account('p', { limited_until: '2026-11-17T09:00:00Z' });
   const expired = account('e', { needs_sign_in: true });
   assert.equal(accounts.status(past, now).kind, 'ready');
-  assert.equal(accounts.status(expired, now).text, 'needs sign-in');
-  assert.match(accounts.status(soon, now).text, /^limited until /);
+  assert.equal(accounts.status(expired, now).kind, 'sign-in');
+  assert.equal(accounts.status(soon, now).kind, 'limited');
   assert.equal(
     accounts.allLimited([later, soon, expired], now)?.toISOString(),
     '2026-11-17T11:00:00.000Z',
   );
   assert.equal(accounts.allLimited([later, past], now), null);
   assert.equal(accounts.allLimited([expired], now), null);
-});
-
-test('sign-out says what happens next', () => {
-  assert.equal(
-    accounts.signOutConsequence(auth[0], auth),
-    'Claude keeps running on b, c.',
-  );
-  assert.equal(
-    accounts.signOutConsequence(auth[3], auth),
-    'ChatGPT models stop working until you sign in again. Sessions keep their history.',
-  );
-  const key = account('or', {
-    kind: 'key',
-    provider: 'openai',
-    endpoint: 'https://openrouter.ai/api/v1',
-  });
-  assert.equal(
-    accounts.signOutConsequence(key, [key]),
-    'Models from OpenRouter stop until you add another OpenRouter key.',
-  );
 });

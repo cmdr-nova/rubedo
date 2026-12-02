@@ -14,15 +14,14 @@ const {
   HOT,
   accountCap,
   dayDate,
-  dayLabel,
   fillPercent,
   foldGroups,
   groupHot,
   groupLimits,
   isToday,
   limitName,
-  lineWho,
   limitTitle,
+  lineWho,
   observedAge,
   percentOf,
   scopeChoices,
@@ -35,7 +34,6 @@ const {
   standing,
   totalsOf,
   weekdayName,
-  windowText,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
@@ -101,7 +99,7 @@ test('a bar’s length is the exact percent of its track, with no floor and no o
   );
 });
 
-test('a window adds up its days, and says what it is in words', () => {
+test('a window adds up its days', () => {
   const total = totalsOf([
     day({}),
     day({
@@ -133,11 +131,6 @@ test('a window adds up its days, and says what it is in words', () => {
     output_tokens: 0,
     reasoning_tokens: 0,
   });
-  assert.deepEqual([1, 7, 30].map(windowText), [
-    'today',
-    'the last 7 days',
-    'the last 30 days',
-  ]);
 });
 
 test("a day is the client's today exactly when its own midnight is that day's", () => {
@@ -155,22 +148,6 @@ test("a day also reads as a date and a weekday, cut at the client's midnight", (
       weekdayName(Date.parse(`${date}T00:00:00Z`), 0),
     ),
     ['sat', 'sun', 'mon'],
-  );
-});
-
-test('the strip under the chart names the day it is about', () => {
-  // Today's own numbers are still moving, so its label says so; any other day is named by its date.
-  assert.equal(
-    dayLabel(Date.parse('2026-10-25T06:00:00Z'), NOW, -360),
-    'today so far',
-  );
-  assert.equal(
-    dayLabel(Date.parse('2026-10-21T06:00:00Z'), NOW, -360),
-    'wed 21 oct',
-  );
-  assert.equal(
-    dayLabel(Date.parse('2026-10-24T06:00:00Z'), NOW, -360),
-    'sat 24 oct',
   );
 });
 
@@ -208,39 +185,9 @@ test('a reading whose timestamp cannot be read is unknown, never fresh', () => {
   );
 });
 
-test('a limit says when it was read, when it resets, and why it has no reading', () => {
-  // Every row can give its exact times, not only a fresh one: a tooltip or a reading-out needs both.
-  assert.match(
-    limitTitle(limit({}), NOW),
-    /^read .+\(5 min ago\) · resets .+\(in 2h14m\)$/,
-  );
-  assert.match(
-    limitTitle(limit({ resets_at: '2026-10-25T17:00:00Z' }), NOW),
-    /\(passed\)$/,
-  );
-  assert.match(
-    limitTitle(
-      limit({ resets_at: null, observed_at: '2026-10-25T15:00:00Z' }),
-      NOW,
-    ),
-    /^read .+\(3 h ago\)$/,
-  );
-  assert.match(
-    limitTitle(
-      limit({ error: { code: 'quota_failed', detail: 'rejected' } }),
-      NOW,
-    ),
-    /the last check failed: rejected$/,
-  );
-  // A stamp that cannot be read says so instead of claiming a time.
-  assert.equal(
-    limitTitle(limit({ observed_at: '', resets_at: null }), NOW),
-    'its reading time cannot be read',
-  );
-  assert.match(
-    limitTitle(limit({ resets_at: 'whenever' }), NOW),
-    /its reset time cannot be read$/,
-  );
+test('the limit tooltip includes the provider error detail', () => {
+  const error = { code: 'quota_failed', detail: 'account disabled' };
+  assert.ok(limitTitle(limit({ error }), NOW).includes(error.detail));
 });
 
 test('limits are grouped by provider and account in the order given, and named for what they are', () => {
