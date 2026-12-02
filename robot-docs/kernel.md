@@ -299,6 +299,10 @@ preview as complete output. The job and capture implementations are in
 [run.py](../python/albedo_plugins/run.py) and
 [albedo_capture.py](../python/albedo_capture.py).
 
+Concurrent stops of a local job share one cleanup attempt. Once the process
+group is gone, later stops return the recorded signals and outcome. A group that
+survived cleanup remains available for another stop.
+
 Attach `run(...).pipe(...)` in one expression to stream from the start. This
 holds for `rem.run` too. A method called on a pending remote reference in the
 same step travels in that call's `invoke` frame as its `then` list. The remote

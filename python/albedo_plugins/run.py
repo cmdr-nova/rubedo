@@ -758,34 +758,28 @@ class Job(JobOutput):
         that left the group still parents stays with that process."""
         if self.termination is not None and self.termination.gone:
             return self.termination
-        process = self.process
-        if process is None:
-            if not self._starting:
-                self.spawning.cancel()
-            try:
-                process = await self._spawn()
-            except (Exception, asyncio.CancelledError) as error:
-                self.termination = albedo_proc.Termination(
-                    None, (), True, (f"spawn failed: {error}",)
-                )
-                release(self)
-                if self.task.done():
-                    send(
-                        {
-                            "type": "job",
-                            "id": self.id,
-                            "exit_code": None,
-                            "timed_out": False,
-                            "cleanup": self.termination.as_json(),
-                        }
-                    )
-                return self.termination
         if self.ending is None or self.ending.done():
-            group = self.claim()
-            self.ending = supervising(
-                albedo_proc.end(group, exited) if group is not None else _unstarted()
+            if self.process is None and not self._starting:
+                self.spawning.cancel()
+            self.ending = supervising(self._end_process_group(exited))
+        return await asyncio.shield(self.ending)
+
+    async def _end_process_group(self, exited: bool) -> albedo_proc.Termination:
+        process = self.process
+        try:
+            if process is None:
+                process = await self._spawn()
+        except (Exception, asyncio.CancelledError) as error:
+            ending = albedo_proc.Termination(
+                None, (), True, (f"spawn failed: {error}",)
             )
-        ending = await asyncio.shield(self.ending)
+        else:
+            group = self.claim()
+            ending = (
+                await albedo_proc.end(group, exited)
+                if group is not None
+                else albedo_proc.Termination(None, (), True, ("process never started",))
+            )
         self.termination = ending
         release(self)
         if self.task.done():
@@ -793,7 +787,7 @@ class Job(JobOutput):
                 {
                     "type": "job",
                     "id": self.id,
-                    "exit_code": process.returncode,
+                    "exit_code": process.returncode if process is not None else None,
                     "timed_out": self.timed_out,
                     "cleanup": ending.as_json(),
                 }
@@ -944,10 +938,6 @@ def supervising(
     context = contextvars.copy_context()
     context.run(albedo_proc.SUPERVISING.set, True)
     return loop.create_task(coroutine, context=context)
-
-
-async def _unstarted() -> albedo_proc.Termination:
-    return albedo_proc.Termination(None, (), True, ("process never started",))
 
 
 def release(job: Job) -> None:
