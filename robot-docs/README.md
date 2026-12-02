@@ -40,6 +40,8 @@ and the [repository agent instructions](../AGENTS.md).
 
 ## Kernel and tools
 
+- [Model tools](../docs/model-tools.md) lists the model-facing tool definitions
+  and binding instructions by extension.
 - [Kernel](kernel.md): Python execution, jobs, and kernel lifecycle.
 - [Kernel state](kernel-state.md): saved variables and restoration.
 - [Context](context.md): request inspection and accounting.

@@ -161,9 +161,13 @@ fn doctrine(
   <> family.name_of(db, member.parent)
   <> "\", depth "
   <> string.inspect(member.depth)
-  <> ". Your task arrived as <mail kind=\"task\">. When it is done, send your result with await mail.submit(\"parent\", result) — a short summary, with paths to anything large. To ask your parent a question or request clarification, use await mail.request(\"parent\", question). If a verifier command is set and you are blocked, report it with await mail.submit(\"parent\", blocker, blocker=True). A submission tells your parent the task is finished: do not send progress or an incomplete result that way. If you cannot finish, report it with blocker=True. If your turn ends before you send a reply, you will get up to three reminders, and if the turn after them also ends without a reply, your last message is forwarded to your parent marked unreviewed. For longer work, you can post await agents.progress(\"...\") occasionally; it updates the agents view without interrupting anyone. Mail from other agents is from peers rather than the user."
+  <> ". "
+  <> child_tool_instructions
   <> worktree_note(db, worktrees, member.session, workspace)
 }
+
+pub const child_tool_instructions =
+  "Your task arrived as <mail kind=\"task\">. When it is done, send your result with await mail.submit(\"parent\", result) — a short summary, with paths to anything large. To ask your parent a question or request clarification, use await mail.request(\"parent\", question). If a verifier command is set and you are blocked, report it with await mail.submit(\"parent\", blocker, blocker=True). A submission tells your parent the task is finished: do not send progress or an incomplete result that way. If you cannot finish, report it with blocker=True. If your turn ends before you send a reply, you will get up to three reminders, and if the turn after them also ends without a reply, your last message is forwarded to your parent marked unreviewed. For longer work, you can post await agents.progress(\"...\") occasionally; it updates the agents view without interrupting anyone. Mail from other agents is from peers rather than the user."
 
 fn peer_doctrine(
   db: storage.Storage,

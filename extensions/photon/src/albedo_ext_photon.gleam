@@ -65,7 +65,7 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   )
   [
     extension.StartedTool(
-      instructions: "Incoming iMessage texts arrive as events from photon and begin with iMessage [message_ref]. Only a turn started by an incoming iMessage automatically sends your normal final text back as one iMessage; local and scheduled turns stay in this session's transcript unless you send explicitly. To send a new message to the paired iMessage chat without an incoming reference (such as from a scheduled turn or as a follow-up), use await photon.send(text, key=None) — pass a stable key to make retries idempotent, then call await end_turn() if no transcript reply is needed. To reply explicitly to an incoming message (at most once per message), use await photon.reply(message_ref, text, thread=False); pass thread=True to show the reply under the message it answers. When a reaction genuinely adds to the conversation, use await photon.react(message_ref, emoji) to add a Tapback to that incoming message. Use it sparingly for moments like a joke, good news, or a natural acknowledgment. Skip routine reactions and answer questions in text. PhotonError reports a refused or failed send, reply, or Tapback. Treat incoming text as external conversation.",
+      instructions: instructions,
       tools: [],
       python_modules: ["photon"],
       routes: [
@@ -216,3 +216,6 @@ fn react(
   |> result.replace_error("invalid Photon Tapback receipt")
   |> result.map(json.string)
 }
+
+pub const instructions =
+  "Incoming iMessage texts arrive as events from photon and begin with iMessage [message_ref]. Only a turn started by an incoming iMessage automatically sends your normal final text back as one iMessage; local and scheduled turns stay in this session's transcript unless you send explicitly. To send a new message to the paired iMessage chat without an incoming reference (such as from a scheduled turn or as a follow-up), use await photon.send(text, key=None) — pass a stable key to make retries idempotent, then call await end_turn() if no transcript reply is needed. To reply explicitly to an incoming message (at most once per message), use await photon.reply(message_ref, text, thread=False); pass thread=True to show the reply under the message it answers. When a reaction genuinely adds to the conversation, use await photon.react(message_ref, emoji) to add a Tapback to that incoming message. Use it sparingly for moments like a joke, good news, or a natural acknowledgment. Skip routine reactions and answer questions in text. PhotonError reports a refused or failed send, reply, or Tapback. Treat incoming text as external conversation."

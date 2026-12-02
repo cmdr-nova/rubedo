@@ -19,6 +19,8 @@ Start with the [project README](../README.md) for installation and basic usage.
 - [Agents, worktrees, and workflows](agents-and-worktrees.md): have agents work
   in parallel, isolate `jj` and `git` checkouts, share `/work`, and schedule
   prompts.
+- [Model tools](model-tools.md) lists tool schemas, Python binding instructions,
+  and model-callable commands by extension.
 - [Artifacts](artifacts.md): build versioned interactive HTML apps beside chat.
 - [Remote kernels](remote-kernels.md): run an agent's commands and files on
   another machine over SSH while Albedo stays on yours.

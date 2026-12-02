@@ -42,6 +42,7 @@ const pages = [
     group: 'guide',
     label: 'agents & worktrees',
   },
+  { file: 'model-tools.md', group: 'guide', label: 'model tools' },
   { file: 'artifacts.md', group: 'guide', label: 'artifacts' },
   { file: 'remote-kernels.md', group: 'guide', label: 'remote kernels' },
   {
@@ -287,7 +288,7 @@ function page(entry, index) {
 <div class="page">
 <header class="top"><p class="mark"><a href="/">albedo</a> <a href="${base}">docs</a></p><nav class="navline">${links.line}</nav><label class="search"><input type="search" placeholder="search" aria-label="search the docs" autocomplete="off" spellcheck="false"><kbd>/</kbd></label></header>
 <nav class="site" aria-label="docs">${links.site}</nav>
-<article data-pagefind-body>
+<article data-pagefind-body data-page="${escape(entry.file)}">
 <div class="results" aria-live="polite" data-pagefind-ignore></div>
 ${body}${pager(index)}
 </article>

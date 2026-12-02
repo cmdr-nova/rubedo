@@ -333,6 +333,10 @@ pre code {
   color: var(--ink);
   white-space: pre;
 }
+article[data-page='model-tools.md'] pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 article img {
   display: block;
   width: 100%;

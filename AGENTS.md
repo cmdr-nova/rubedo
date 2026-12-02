@@ -37,6 +37,16 @@ contributors should not do. Keep shared guidance in
 [Change Albedo](robot-docs/contributing.md), and link from feature pages instead
 of copying it.
 
+Regenerate the [model tool reference](docs/model-tools.md) in the same change
+whenever you add, remove, or rename a shipped extension or change a model tool
+schema, Python binding instruction, model-callable command, or bundled skill.
+Follow the regeneration command on that page. Check each changed extension's
+section against what the session receives. If the extension adds tools or
+commands during startup or session preparation, update the
+[generator](apps/albedo/test/albedo/manual/model_tools.gleam) to read those
+contributions too. For tools discovered from users' workspaces or MCP servers,
+document how the model gets their names and schemas at runtime.
+
 Keep one owner for each contract. Add new pages to the index and link related
 pages in both directions. Check incoming links before renaming a page or
 changing its headings. Do not keep unsupported claims just to preserve old

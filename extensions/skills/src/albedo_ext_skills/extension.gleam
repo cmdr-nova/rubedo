@@ -131,7 +131,7 @@ const instructions =
 
 /// One cataloged skill as a session command: both callers resolve the same
 /// activation, and only the delivery differs.
-fn skill_command(
+pub fn skill_command(
   snapshot: catalog.Catalog,
   entry: catalog.Command,
 ) -> command.Command(command.Invocation) {

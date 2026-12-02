@@ -126,16 +126,11 @@ fn start(
     ),
   )
   [
-    extension.StartedTool(
-      "Use await honcho.ask(question) for questions about this conversation, the user's remembered preferences or earlier conversations. It sends the current Honcho session with the question. Use await honcho.status() to check this session's enrollment, pending delivery count, last delivery and pause reason before concluding a memory is missing. Catch HonchoError if a lookup fails.",
-      [],
-      ["honcho"],
-      [
-        #("honcho", fn(ctx, method, args) {
-          ask(enabled_by_default, attachment, ctx, method, args)
-        }),
-      ],
-    ),
+    extension.StartedTool(instructions, [], ["honcho"], [
+      #("honcho", fn(ctx, method, args) {
+        ask(enabled_by_default, attachment, ctx, method, args)
+      }),
+    ]),
     ..started
   ]
 }
@@ -236,3 +231,6 @@ fn ask(
   }
   result.map_error(answer, fn(reason) { #("honcho", reason) })
 }
+
+pub const instructions =
+  "Use await honcho.ask(question) for questions about this conversation, the user's remembered preferences or earlier conversations. It sends the current Honcho session with the question. Use await honcho.status() to check this session's enrollment, pending delivery count, last delivery and pause reason before concluding a memory is missing. Catch HonchoError if a lookup fails."
