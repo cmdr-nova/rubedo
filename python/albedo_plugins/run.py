@@ -12,7 +12,7 @@ but leaves its ProxyCommand in the group, and ending that ends the master.
 A job that finishes with its result unread wakes the session: the kernel tells
 the host, the host stores a notice naming the job in the session's inbox, and
 the model never has to poll or await. The notice waits there for a running
-turn to end. Reading the result (tail, poll, await, output.read) or stopping
+turn's next step. Reading the result (tail, poll, await, output.read) or stopping
 the job withdraws it (`albedo_notices`); an await cut short by an interrupt or
 a deadline read nothing, so it leaves the wake owed. Jobs that finish together
 share one notice, and notices waiting together start one turn.
@@ -1093,8 +1093,8 @@ def owe(job: Job) -> None:
 async def _announce() -> None:
     """Post a notice for every owed result to the session's inbox.
 
-    Jobs owed together share one notice, which waits there for a running turn
-    to end; `notices` withdraws it once every job it names was read. A read or
+    Jobs owed together share one notice, which waits there for a running
+    turn's next step; `notices` withdraws it once every job it names was read. A read or
     await before it is stored retires that job, which is also the
     creating-cell barrier: a cell that will await its own job suppresses the
     wake before any turn can start.

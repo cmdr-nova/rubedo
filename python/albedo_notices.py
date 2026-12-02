@@ -2,9 +2,9 @@
 
 A finished job or background cell whose result nobody read is announced by a
 notice posted to the session's inbox under a key the kernel chooses, where it
-waits for a running turn to end. Once everything a notice names has been read
-here, it is withdrawn by that key, so a notice never outlives the read that
-satisfies it. Withdrawing one the session already read changes nothing.
+waits for a running turn's next step. Once everything a notice names has been
+read here, it is withdrawn by that key, so a notice never outlives the read
+that satisfies it. Withdrawing one the session already read changes nothing.
 """
 
 from __future__ import annotations

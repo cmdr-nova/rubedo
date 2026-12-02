@@ -138,13 +138,13 @@ receipt's.
 kinds and the deliveries. The kind says what a row is; the delivery says when it
 is read:
 
-| Delivery    | Meaning                                                    | Default for                                |
-| ----------- | ---------------------------------------------------------- | ------------------------------------------ |
-| `steer`     | joins a running turn at its next step                      | `chat`, `continue`, agent letters, `event` |
-| `wait`      | waits for the running turn to end                          | `webhook`, `job`                           |
-| `alone`     | takes a turn of its own                                    | `acp`                                      |
-| `next_turn` | joins a running turn at its next step; never starts one    | `note`                                     |
-| `attach`    | joins a running turn at its next step; written now at rest | `shell`                                    |
+| Delivery    | Meaning                                                    | Default for                                       |
+| ----------- | ---------------------------------------------------------- | ------------------------------------------------- |
+| `steer`     | joins a running turn at its next step                      | `chat`, `continue`, agent letters, `event`, `job` |
+| `wait`      | waits for the running turn to end                          | `webhook`                                         |
+| `alone`     | takes a turn of its own                                    | `acp`                                             |
+| `next_turn` | joins a running turn at its next step; never starts one    | `note`                                            |
+| `attach`    | joins a running turn at its next step; written now at rest | `shell`                                           |
 
 A producer may choose another delivery: a Discord channel set to wait for the
 turn posts `event` rows that `wait`. A resting session starts a turn for
@@ -240,14 +240,16 @@ invisible to the queue.
 ## Notices
 
 A finished job or background cell whose result nobody read is posted as a `job`
-row that waits for the running turn to end. The kernel's
+row that joins the running turn at its next step, while the model can still act
+on the result, and starts a turn when the session rests. Held until the turn
+ended, it reached a model that had already reported. The kernel's
 [`albedo_notices`](../python/albedo_notices.py) chooses each notice's key and
 sends `{key, display, text}` to `jobs.completed` or `cells.completed`
 ([`sdk/notice`](../packages/albedo_sdk/src/albedo_sdk/notice.gleam)), posted
 `Once` under that key. It watches the notice until everything it names was read,
 awaited, or stopped here, then withdraws it by key (`jobs.withdraw`,
 `cells.withdraw`). A cell awaits `albedo_notices.settle` before it reports its
-result, so a notice the cell made old news is withdrawn before the turn can end.
+result, so a notice the cell made old news is withdrawn before the step can end.
 The kernel never learns row ids and never polls.
 
 A kernel started before notice keys outlives a daemon upgrade and keeps the

@@ -136,7 +136,7 @@ pub fn parse_delivery(name: String) -> Result(Delivery, Nil) {
 /// otherwise.
 pub fn default_delivery(kind: Kind) -> Delivery {
   case kind {
-    Webhook | Job -> AfterTurn
+    Webhook -> AfterTurn
     Input(Editor) -> Alone
     Input(Shelled) -> Attach
     Note -> NextTurn

@@ -46,6 +46,19 @@ class JobWakeCase(unittest.TestCase):
                 self.holding.set()
                 self.hold.wait(30)
                 return python("[job.tail() for job in jobs.values()]")
+            if "start a job and keep working" in user:
+                # The prompt's own steps: start the job, then one more cell
+                # held until the job finished, then nothing left to do.
+                if last.get("role") == "user":
+                    program = f"open({str(self.job_gate)!r}, 'rb').read(1)"
+                    return python(
+                        f"import sys\njob = run(sys.executable, '-c', {program!r})\njob.id"
+                    )
+                if not self.holding.is_set():
+                    self.holding.set()
+                    self.hold.wait(30)
+                    return python("1 + 1")
+                return text("finished without the notice")
             if last.get("role") == "user" and "start a slow job" in user:
                 seconds = IDLE_SECONDS * 2.5 if "detached" in user else 1.2
                 program = (
@@ -153,8 +166,8 @@ class JobWakeTests(JobWakeCase):
         wait_for(lambda: len(self.wake_requests()) >= 2)
         self.app.idle(session)
 
-        # A notice read before the turn that would hold it ends is withdrawn,
-        # and starts no turn of its own.
+        # A notice read before the step that would deliver it is withdrawn: it
+        # neither joins the turn nor starts one of its own.
         self.job_gate = self.app.workspace / "job-release-read"
         os.mkfifo(self.job_gate)
         self.app.prompt(session, "start a slow job").close()
@@ -169,13 +182,41 @@ class JobWakeTests(JobWakeCase):
         )
         self.assertEqual(
             [(item["kind"], item["from"], item["delivery"]) for item in waiting],
-            [("job", "job", "wait")],
+            [("job", "job", "steer")],
         )
         self.hold.set()
         self.app.idle(session)
         self.assertEqual(self.queue(session)["items"], [])
         time.sleep(2.5)
         self.assertEqual(len(self.wake_requests()), 2, self.users())
+
+    def test_a_job_finishing_mid_turn_is_reported_at_the_next_step(self):
+        # The model is told of a finished job where it can still act on it.
+        # Held until the turn ended, the notice reached a model that had
+        # already reported, and started a turn of its own to say so.
+        self.job_gate = self.app.workspace / "job-release-step"
+        os.mkfifo(self.job_gate)
+        session = self.app.session()
+        self.app.prompt(session, "start a job and keep working").close()
+        self.assertTrue(self.holding.wait(10))
+        wait_for(lambda: release_fifo(self.job_gate))
+        waiting = wait_for(
+            lambda: [
+                item for item in self.queue(session)["items"] if item["source"] == "job"
+            ]
+        )
+        self.assertEqual(
+            [(item["kind"], item["from"], item["delivery"]) for item in waiting],
+            [("job", "job", "steer")],
+        )
+        self.hold.set()
+        self.app.idle(session)
+        users = self.users()
+        self.assertEqual(len(users), 3, users)
+        self.assertIn("background job finished", users[2])
+        self.assertEqual(self.queue(session)["items"], [])
+        time.sleep(2.5)
+        self.assertEqual(len(self.users()), 3, self.users())
 
     def check_running(self, session):
         kernel = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())[

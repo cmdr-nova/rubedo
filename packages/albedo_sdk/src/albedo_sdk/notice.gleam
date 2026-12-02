@@ -15,8 +15,10 @@ import gleam/json
 import gleam/list
 import gleam/result
 
-/// `{key, display, text}` as an input from `origin` to `session`, read once
-/// the running turn ends. A notice without a key gets a fresh one.
+/// `{key, display, text}` as an input from `origin` to `session`. It joins a
+/// running turn at its next step, where the model can still act on the
+/// result, and starts a turn in a resting session. A notice without a key
+/// gets a fresh one.
 pub fn posted_decoder(
   session: String,
   origin: String,
@@ -34,7 +36,7 @@ pub fn posted_decoder(
     letter.Job,
     text,
     display,
-    letter.AfterTurn,
+    letter.Steer,
     input.Once(key),
   ))
 }
