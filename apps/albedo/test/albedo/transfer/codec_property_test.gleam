@@ -1,10 +1,9 @@
 //// The transfer codec carries rows between daemons as segment files
 //// (robot-docs/workspaces.md, "Moving a session"). A defect here changes a
-//// value's type or bytes on the way, splits a segment into chunks that do
-//// not join back, shifts a number it should leave, moves a workspace that
-//// only shares a prefix, or crashes on a damaged segment. The codec is pure
-//// over two SQLite connections and a file, so generated rows run here; the
-//// byte-level golden segment stays in transfer_codec_test.
+//// value's type or bytes on the way, shifts a number it should leave,
+//// moves a workspace that only shares a prefix, or crashes on a damaged
+//// segment. Generated rows cross two SQLite connections through a real file.
+//// The wire-format and multi-chunk checks live in transfer_codec_test.
 
 import albedo/transfer/codec
 import albedo_property
@@ -65,9 +64,6 @@ pub fn rows_cross_unchanged_except_their_declared_changes_test() -> Nil {
     )
   assert segment.rows == list.length(rows)
   assert codec.verify(path, segment) == Ok(Nil)
-  let assert Ok(file) = read_file(path)
-  assert bit_array.byte_size(file) == segment.bytes
-  assert chunks(path, 0, <<>>) == file
   let changes =
     codec.Changes(
       shifts: [#("n", shift)],
@@ -87,19 +83,19 @@ pub fn rows_cross_unchanged_except_their_declared_changes_test() -> Nil {
       1000,
       1_000_000,
     )
-  let read = "SELECT quote(v), typeof(v), quote(n), ws FROM t ORDER BY rowid"
+  let read = "SELECT v, typeof(v), n, ws FROM t ORDER BY rowid"
   let expected =
     list.map(rows, fn(row) {
-      let assert Ok([#(value, kind, n, _)]) =
+      let assert Ok([expected]) =
         sqlight.query(
-          "SELECT quote(?1), typeof(?1), quote(?2), ?3",
+          "SELECT ?1, typeof(?1), ?2, ?3",
           from,
           [row.value, shifted(row.n, shift), sqlight.text(moved(row.ws))],
-          quad(),
+          decode.dynamic,
         )
-      #(value, kind, n, moved(row.ws))
+      expected
     })
-  let assert Ok(arrived) = sqlight.query(read, to, [], quad())
+  let assert Ok(arrived) = sqlight.query(read, to, [], decode.dynamic)
   assert arrived == expected
   let _ = delete(path)
   Nil
@@ -228,22 +224,6 @@ fn number() -> Generator(sqlight.Value) {
 
 fn workspace() -> Generator(String) {
   one_of(["/w", "/w/", "/w/sub", "/w2", "/wx/a", "/other", "", "w"])
-}
-
-fn quad() -> decode.Decoder(#(String, String, String, String)) {
-  use a <- decode.field(0, decode.string)
-  use b <- decode.field(1, decode.string)
-  use c <- decode.field(2, decode.string)
-  use d <- decode.field(3, decode.string)
-  decode.success(#(a, b, c, d))
-}
-
-fn chunks(path: String, offset: Int, acc: BitArray) -> BitArray {
-  let assert Ok(chunk) = codec.read_chunk(path, offset)
-  case bit_array.byte_size(chunk) {
-    0 -> acc
-    size -> chunks(path, offset + size, bit_array.append(acc, chunk))
-  }
 }
 
 fn one_of(values: List(a)) -> Generator(a) {
