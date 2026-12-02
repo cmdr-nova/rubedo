@@ -30,8 +30,6 @@ COMMAND_SOURCES = [
 FLAG_SOURCES = ["cli/internal/cli", "cli/cmd"]
 # Written as examples, not as commands that exist.
 PLACEHOLDERS = {"/skill", "/skill-name"}
-# Flags of other programs that the guides show next to `albedo`, and the one cobra adds itself.
-FOREIGN_FLAGS = {"--prefix", "--data-binary", "--help"}
 REPO_DIRS = (
     "apps/",
     "cli/",
@@ -134,11 +132,16 @@ def check_guides(problems: list[str]) -> None:
                 problems.append(
                     f"{page.name}: {command} is not a command the daemon or a client declares"
                 )
-        for line in text.splitlines():
-            if "albedo" not in line:
-                continue
-            for flag in set(re.findall(r"(--[a-z][a-z-]+)", line)) - FOREIGN_FLAGS:
-                if f'"{flag[2:]}"' not in flags:
+        # Inline command examples and shell command lines can share a paragraph
+        # with options for other programs or CSS custom properties.
+        invocations = re.findall(
+            r"(?:^|`|&&|\|\||[;|])[ \t]*(?:bin/)?albedo[ \t]+([^`\n#;&|]*)",
+            text,
+            re.MULTILINE,
+        )
+        for arguments in invocations:
+            for flag in set(re.findall(r"--[a-z][a-z0-9-]*", arguments)):
+                if flag != "--help" and f'"{flag[2:]}"' not in flags:
                     problems.append(
                         f"{page.name}: {flag} is not a flag the CLI defines"
                     )
