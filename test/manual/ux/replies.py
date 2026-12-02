@@ -101,6 +101,11 @@ chatty = run("python3", "-u", "-c", "import time\\nfor i in range(600): print(i)
 done = run("echo", "done")
 print(await done.text())  # read, so its end does not wake the session"""
 
+# Left unread, so each one's end posts a notice and wakes the session.
+QUICK_JOBS = """built = run("python3", "-c", "import time; time.sleep(1); print('built')")
+broken = run("python3", "-c", "import sys, time; time.sleep(1); sys.exit(3)")
+print("started 2 jobs")"""
+
 AGENTS = """model = (await agents.models())[0]
 for task, name in [("hi", "resting"), ("hang please", "working")]:
     await agents.self.spawn(task, name=name, model=model)
@@ -195,6 +200,9 @@ def script(request: dict) -> Reply:
     if messages and messages[-1].get("role") == "tool":
         return text("Done: the cell ran, its output is above.\n\n" + MD)
     ask = last_user_text(request).lower()
+    # A wake notice names job ids, which can spell another keyword.
+    if "background job" in ask:
+        return text("both jobs are back (\u30fb\u03c9\u30fb)")
     if "gallery markdown" in ask:
         return text(
             "![remote image](https://example.com/evidence.png) and [normal link](https://example.com/)"
@@ -214,6 +222,8 @@ def script(request: dict) -> Reply:
         return error(500, "the fake model failed on purpose")
     if "tool" in ask:
         return python(TOOL)
+    if "quick jobs" in ask:
+        return python(QUICK_JOBS)
     if "start jobs" in ask:
         return python(JOBS)
     if "start agents" in ask:

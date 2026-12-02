@@ -1,0 +1,84 @@
+{
+  "cases": [
+    {
+      "name": "a clean local job drops its exit code and its program's directory",
+      "text": "job finished (exit_code=0, ran 0.7s): /Users/ana/proj/albedo/cli/bin/albedo web --no-open --port 0",
+      "want": "job · albedo web --no-open --port 0 · 0.7s"
+    },
+    {
+      "name": "a failed local job names its exit code",
+      "text": "job finished (exit_code=1, ran 4.2s): cargo test --workspace",
+      "want": "job · cargo test --workspace · exit 1 · 4.2s"
+    },
+    {
+      "name": "a remote job keeps its host and a duration written without ran",
+      "text": "job finished on valefar (exit_code=2, 12.0s): /usr/bin/cargo build --release",
+      "want": "job on valefar · cargo build --release · exit 2 · 12.0s"
+    },
+    {
+      "name": "a job that timed out with no duration",
+      "text": "job finished (timed out, unknown duration): sleep 600",
+      "want": "job · sleep 600 · timed out"
+    },
+    {
+      "name": "a job whose exit status was lost",
+      "text": "job finished (exit status unknown, ran 3.1s): make",
+      "want": "job · make · exit status unknown · 3.1s"
+    },
+    {
+      "name": "a clean background cell",
+      "text": "cell finished (status=ok, ran 31.5s): await build_all()",
+      "want": "cell · await build_all() · 31.5s"
+    },
+    {
+      "name": "a failed cell keeps every part of its outcome and its slashes",
+      "text": "cell finished (status=error, result not journaled, ran 2.0s): total = done / count",
+      "want": "cell · total = done / count · error · result not journaled · 2.0s"
+    },
+    {
+      "name": "a long command is cut by characters, not bytes",
+      "text": "job finished (exit_code=0, ran 1.0s): echo 界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+      "want": "job · echo 界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界… · 1.0s"
+    },
+    {
+      "name": "several jobs count their failures and show the first command",
+      "text": "job finished (exit_code=0, ran 0.7s): make lint\njob finished on valefar (exit_code=1, 4.2s): make test\n\njob finished (timed out, ran 60.0s): make e2e",
+      "want": "3 jobs finished (2 failed) · make lint (+2)"
+    },
+    {
+      "name": "several cells are counted as cells",
+      "text": "cell finished (status=ok, ran 1.0s): a()\ncell finished (status=interrupted, ran 2.0s): b()",
+      "want": "2 cells finished (1 failed) · a() (+1)"
+    },
+    {
+      "name": "jobs and cells together",
+      "text": "cell finished (status=ok, ran 1.0s): a()\njob finished (exit_code=0, ran 2.0s): make",
+      "want": "2 jobs and cells finished · a() (+1)"
+    },
+    {
+      "name": "an ordinary note is left alone",
+      "text": "dawn changed work item 12 to done",
+      "want": null
+    },
+    {
+      "name": "a note that only mentions a finished job is left alone",
+      "text": "the job finished (exit_code=0, ran 1.0s): make",
+      "want": null
+    },
+    {
+      "name": "a job line beside other text is left alone",
+      "text": "job finished (exit_code=0, ran 1.0s): make\nremember to push",
+      "want": null
+    },
+    {
+      "name": "a job line without its outcome is left alone",
+      "text": "job finished: make",
+      "want": null
+    },
+    {
+      "name": "an empty note is left alone",
+      "text": "  \n",
+      "want": null
+    }
+  ]
+}

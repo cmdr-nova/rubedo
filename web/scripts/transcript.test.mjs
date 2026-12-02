@@ -102,12 +102,18 @@ const burstURL = moduleURL(
     await readFile(new URL('../src/lib/burst.ts', import.meta.url), 'utf8'),
   ),
 );
+const jobNoteURL = moduleURL(
+  stripTypeScriptTypes(
+    await readFile(new URL('../src/lib/job-note.ts', import.meta.url), 'utf8'),
+  ),
+);
 const imports = new Map([
   ['./api', apiURL],
   ['../api', apiURL],
   ['./stream', streamURL],
   ['./moods', moodsURL],
   ['./burst', burstURL],
+  ['./job-note', jobNoteURL],
   ['./chat/drafts', draftsURL],
   ['./chat/attachments', attachmentsURL],
   ['./queueEdit', queueEditURL],
@@ -1236,6 +1242,39 @@ test('live stream notes render in place, ignore agent progress, and deduplicate 
     transcript.blocks.map((b) => b.kind),
     ['user', 'assistant', 'end', 'note', 'user', 'assistant', 'end'],
   );
+  transcript.detach();
+});
+
+test('a run of job completion notes folds into one row and leaves other notes alone', async () => {
+  api.reset(conversation());
+  const transcript = new Transcript('session');
+  await transcript.load();
+  transcript.attach();
+  const note = (sequence, text) => ({
+    type: 'note',
+    sequence,
+    data: { entry_id: `n-${sequence}`, origin: 'daemon', text },
+  });
+  stream.emit({
+    generation: 'g1',
+    cursor: 1,
+    events: [
+      note(1, 'job finished (exit_code=0, ran 0.7s): make lint'),
+      note(2, 'cell finished (status=error, ran 2.0s): await build_all()'),
+      note(3, 'dawn changed work item 12 to done'),
+    ],
+  });
+  const notes = transcript.groups.filter((g) => g.kind === 'note');
+  assert.deepEqual(
+    notes.map((g) => g.jobSummary),
+    ['2 jobs and cells finished (1 failed) · make lint (+1)', undefined],
+  );
+  assert.equal(
+    notes[0].text,
+    'job finished (exit_code=0, ran 0.7s): make lint\ncell finished (status=error, ran 2.0s): await build_all()',
+  );
+  // The blocks themselves stay one per note, so a reload groups them the same way.
+  assert.equal(transcript.blocks.filter((b) => b.kind === 'note').length, 3);
   transcript.detach();
 });
 

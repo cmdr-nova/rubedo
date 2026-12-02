@@ -43,6 +43,8 @@ func init() {
 				HistoryEntry{Kind: EntryCompacted, Strategy: "rolling", Evicted: 42, Timestamp: 2},
 				HistoryEntry{Kind: EntryUser, MailKind: "letter", Speaker: "scout", Text: "done: 4 findings in /tmp/review/scout.md", Timestamp: 3},
 				HistoryEntry{Kind: EntryNote, Text: "dawn changed work item 12 to done", Timestamp: 4},
+				HistoryEntry{Kind: EntryNote, Text: "job finished on valefar (exit_code=101, 48.3s): /usr/bin/cargo test --workspace --no-fail-fast", Timestamp: 4},
+				HistoryEntry{Kind: EntryNote, Text: "job finished (exit_code=0, ran 0.7s): make lint\ncell finished (status=ok, ran 31.5s): await build_all()", Timestamp: 4},
 				HistoryEntry{Kind: EntryError, Text: "provider returned 529: overloaded", Timestamp: 5},
 				HistoryEntry{Kind: EntryTurnEnd, Mood: moodFailed, ElapsedMs: 8200, Tools: 2, Timestamp: 6},
 				HistoryEntry{Kind: EntryUser, Speaker: "You", Text: "stop", Timestamp: 7},

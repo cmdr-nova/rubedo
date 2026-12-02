@@ -1989,7 +1989,12 @@
               </p>
             {:else if group.kind === 'note'}
               {@const text = group.text.trim()}
-              {#if group.title || folds(text)}
+              {#if group.jobSummary}
+                <details class="note job-note" data-block={group.key}>
+                  <summary>{group.jobSummary}</summary>
+                  <p>{text}</p>
+                </details>
+              {:else if group.title || folds(text)}
                 <details class="note" data-block={group.key}>
                   <summary>{group.title ?? firstSentence(text)}</summary>
                   <p>{text}</p>
@@ -3031,6 +3036,10 @@
   }
   details.note {
     white-space: normal;
+  }
+  details.job-note {
+    color: var(--faint);
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
   }
   details.note summary {
     overflow: hidden;

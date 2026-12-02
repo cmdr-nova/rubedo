@@ -117,6 +117,16 @@ entries, including signoffs, while live commit events carry their own stamp and
 retire provisional output. If a turn cannot start, the reason appears above the
 transcript.
 
+A note made only of background job and cell completion lines folds to one
+summary row that opens to the full text.
+[`job_note.go`](../cli/internal/tui/job_note.go) reads those lines, and the web
+client's [`job-note.ts`](../web/src/lib/job-note.ts) reads them the same way.
+Change both with the
+[shared cases](../apps/albedo/test/fixtures/job-notes/cases.json) when the
+notice text in [`run.py`](../python/albedo_plugins/run.py),
+[`remote.py`](../python/albedo_plugins/remote.py), or the kernel's cell
+announcement changes. A line neither client can read leaves its note unfolded.
+
 [`chat_shell.go`](../cli/internal/tui/chat_shell.go) parses shell input, submits
 commands through the daemon client, and updates their output in chat. Shell
 output is external content, not an instruction to the model.

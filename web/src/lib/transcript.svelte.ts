@@ -25,6 +25,7 @@ import {
   type ShellCommand,
 } from './api';
 import { oneLine, type Trace } from './burst';
+import { summarizeJobNote } from './job-note';
 import {
   attachmentBytes,
   resolve,
@@ -86,7 +87,13 @@ export type Block =
       trace?: Trace;
       failed: boolean;
     }
-  | { kind: 'note'; key: string; text: string; title?: string }
+  | {
+      kind: 'note';
+      key: string;
+      text: string;
+      title?: string;
+      jobSummary?: string;
+    }
   | { kind: 'compaction'; key: string; text: string }
   | ({ kind: 'failure'; key: string } & Failure)
   | {
@@ -1876,7 +1883,13 @@ export class Transcript {
         earlier.steps.length === group.steps.length &&
         earlier.steps.every((step, index) => step === group.steps[index])
           ? earlier
-          : group;
+          : group.kind === 'note' &&
+              earlier?.kind === 'note' &&
+              earlier.text === group.text &&
+              earlier.title === group.title &&
+              earlier.jobSummary === group.jobSummary
+            ? earlier
+            : group;
       shown.set(group.key, same);
       return same;
     });
@@ -1923,6 +1936,20 @@ function group(blocks: Block[], collapse: boolean): Group[] {
           kind: 'work',
           key: last ? `work:${last.key}` : `work:from:${block.key}`,
           steps: [block],
+        });
+    } else if (block.kind === 'note') {
+      // Job and cell completions arrive as a run of notes; one row covers them.
+      const summary = summarizeJobNote(block.text);
+      if (summary === null) groups.push(block);
+      else if (last?.kind === 'note' && last.jobSummary) {
+        last.text = `${last.text}\n${block.text}`;
+        last.jobSummary = summarizeJobNote(last.text) ?? last.jobSummary;
+      } else
+        groups.push({
+          kind: 'note',
+          key: block.key,
+          text: block.text,
+          jobSummary: summary,
         });
     } else groups.push(block);
   }

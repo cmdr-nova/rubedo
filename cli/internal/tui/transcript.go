@@ -638,7 +638,14 @@ func (r TranscriptRenderer) RenderAfter(before prior, entry HistoryEntry, flags 
 			text = "Honcho observations\n" + body
 		}
 		// Styling the whole note pads short rows to its longest line.
-		rows = []string{r.foldTall(entry, strings.Join(r.faintRows(text, width), "\n"))}
+		body := strings.Join(r.faintRows(text, width), "\n")
+		if compact, ok := compactJobNote(text); !ok {
+			rows = []string{r.foldTall(entry, body)}
+		} else if key := entryKey(entry); r.Open[key] {
+			rows = []string{body, r.foldRow(key, toggleOpen+"show less")}
+		} else {
+			rows = []string{r.foldRow(key, ansi.Truncate(toggleClosed+compact, width, "…"))}
+		}
 	case EntryError:
 		rows = []string{r.errorRow(entry.Text)}
 	case EntryCompacted:
