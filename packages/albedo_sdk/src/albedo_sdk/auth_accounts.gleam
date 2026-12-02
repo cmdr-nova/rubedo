@@ -779,8 +779,13 @@ fn host(endpoint: Dynamic) -> Dynamic {
 }
 
 /// Remove a saved account by public ID under the settings lock, and take it
-/// out of every profile (see `without_account`). Only an unknown or
-/// environment account is refused, as `#(HTTP status, code, message)`.
+/// out of every profile (see `without_account`). The last account of a
+/// service with a model sign-in takes the service's profiles with it, the way
+/// the first sign-in made one (`joined`): each that names no other account
+/// and holds no key of its own is removed, and a default naming one is
+/// cleared. A provider without a sign-in keeps its profiles, which hold an
+/// endpoint the user wrote. Only an unknown or environment account is
+/// refused, as `#(HTTP status, code, message)`.
 pub fn remove_account(
   home: String,
   logins: List(Login),
@@ -828,11 +833,51 @@ pub fn remove_account(
       |> list.filter(fn(value) { field(value, "_albedo_account_id") != dyn(id) })
       |> credential_store.put_values(saved, store, _)
     })
-  let next_profiles =
-    list.map(entries, fn(entry) {
-      let #(name, profile) = entry
-      #(name, dyn(without_account(profile, dyn(id))))
+  // The services this leaves without an account: the account was in the
+  // store, nothing is saved there now, and the environment names no key.
+  let environment =
+    env_key_projection(home, saved_profiles, keys)
+    |> list.map(field(_, "provider"))
+  let left =
+    list.filter(logins, fn(login) {
+      login.kind == oauth.Model
+      && list.any(credential_store.values(stored, login.store), fn(value) {
+        field(value, "_albedo_account_id") == dyn(id)
+      })
+      && credential_store.values(updated, login.store) == []
+      && !list.contains(environment, dyn(login.provider))
     })
+    |> list.map(fn(login) { login.provider })
+  let saved_keys = settings_store.object("providers", creds)
+  let next_profiles =
+    list.filter_map(entries, fn(entry) {
+      let #(name, profile) = entry
+      let profile = without_account(profile, dyn(id))
+      case
+        list.contains(
+          left,
+          text_or(profile, "extension", profiles.default_extension()),
+        )
+        && selects_nothing(profile)
+        && !dict.has_key(saved_keys, name)
+      {
+        True -> Error(Nil)
+        False -> Ok(#(name, dyn(profile)))
+      }
+    })
+  // A default naming a removed setup is cleared, as a client's removal does.
+  let removed = fn(name) {
+    list.any(entries, fn(entry) { entry.0 == name })
+    && !list.any(next_profiles, fn(entry) { entry.0 == name })
+  }
+  let config = case decode.run(field(config, "active"), decode.string) {
+    Ok(active) ->
+      case removed(active) {
+        True -> dict.insert(config, "active", dyn(""))
+        False -> config
+      }
+    Error(_) -> config
+  }
   settings_store.commit_group(
     home,
     dict.from_list([
@@ -848,6 +893,14 @@ pub fn remove_account(
     ]),
   )
   Ok(Nil)
+}
+
+/// Whether a profile names no account and holds no key of its own, so it runs
+/// on whatever account its service has.
+fn selects_nothing(profile: Object) -> Bool {
+  field(profile, "accountId") == credential_store.null()
+  && rotation_ids(profile) == []
+  && !has_inline_key(profile)
 }
 
 /// The next `config.json` once a new model sign-in `id` for `extension`,

@@ -242,9 +242,10 @@ accounts. Both write through
 [`daemon.SaveServiceRotation`](../cli/internal/daemon/rotation.go), which owns
 the client mapping from one service order and mode to the profiles of that
 extension. Ctrl+R renames an account. Ctrl+X asks to sign out in the footer and
-names what keeps running or stops. In **tool sign-ins**, Enter on a connected
-saved account opens the same confirmation. Environment accounts cannot be
-renamed or signed out.
+names what keeps running or stops. Signing the last account of a service out
+[removes its setups](auth.md#accounts) too, and the footer says so. In **tool
+sign-ins**, Enter on a connected saved account opens the same confirmation.
+Environment accounts cannot be renamed or signed out.
 
 The advanced row opens the setups list in
 [`login_accounts.go`](../cli/internal/tui/login_accounts.go). It keeps profile

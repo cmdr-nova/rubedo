@@ -85,8 +85,19 @@ bytes.
 `remove_account` signs an account out and never refuses a saved one: a profile
 pinned to it by `accountId` goes back to automatic selection, and it leaves
 every `accountIds` list, which is removed when it empties. Only environment
-accounts are refused (`account_external`). The profile stays for the next
-sign-in. The ChatGPT model list cached for the account stays too, and
+accounts are refused (`account_external`).
+
+The last account of a service with a model sign-in takes the service's profiles
+with it, the way the first sign-in made one. A service has none left when its
+store in `creds.json` is empty and no environment key account names it. Each of
+its profiles that names no other account and holds no key of its own, in the
+profile or saved for it, is removed in the same commit, and a default naming a
+removed profile is cleared, as when a client removes it. A session on a removed
+profile keeps its history and holds new input
+(`session provider is not configured`) until it is given another model. A
+provider without a sign-in, such as `openai`, keeps its profiles when a key
+account is removed: they hold an endpoint the user wrote. The ChatGPT model list
+cached for the account stays in its file and
 [is no longer offered](models.md#model-lists).
 
 `put_key` checks the provider, UUIDv7 identity, endpoint, key, and label before

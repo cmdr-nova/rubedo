@@ -219,5 +219,5 @@ export function signOutConsequence(
   );
   return rest.length
     ? `${service} keeps running on ${rest.map((other) => other.label).join(', ')}.`
-    : `${service} models stop working until you sign in again. Sessions keep their history.`;
+    : `${service} models stop working and its setup is removed. Sessions keep their history.`;
 }

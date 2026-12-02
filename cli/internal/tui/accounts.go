@@ -255,7 +255,7 @@ func (m LoginModel) signOutConsequence(a daemon.Account) string {
 	if len(rest) > 0 {
 		return fmt.Sprintf("%s keeps running on %s.", label, strings.Join(rest, ", "))
 	}
-	return label + " models stop working until you sign in again. Sessions keep their history."
+	return label + " models stop working and its setup is removed. Sessions keep their history."
 }
 
 // lastOfService reports that signing out leaves its service nothing to run.
