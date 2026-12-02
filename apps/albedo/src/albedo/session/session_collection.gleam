@@ -29,6 +29,7 @@ pub type Filter {
     acp: Option(Bool),
     worktree: Option(Bool),
     pinned: Option(Bool),
+    children: Option(Bool),
     frequent: Bool,
     include_ids: Option(List(String)),
     exclude_ids: List(String),
@@ -162,6 +163,8 @@ fn filter_in(
     Some(text) -> #(session_collection_sql.search_predicate, [
       sqlight.text(text),
       sqlight.text(text),
+      sqlight.text(text),
+      sqlight.text(text),
     ])
   }
   let ids = fn(values) {
@@ -205,6 +208,11 @@ fn filter_in(
     value_clause(
       filter.pinned,
       session_collection_sql.pinned_predicate,
+      sqlight.bool,
+    ),
+    value_clause(
+      filter.children,
+      session_collection_sql.children_predicate,
       sqlight.bool,
     ),
     include,

@@ -70,6 +70,8 @@ func TestListSessionsUnderAddsThePinnedSessionsAFilterWouldDrop(t *testing.T) {
 		"an archive stays exact":           {"-is:worktree is:archived", true, []string{"archived=true&limit=200&scope=roots&worktree=false"}, []string{"plain"}},
 		"pinned stays asked":               {"-is:worktree is:pinned", true, []string{"limit=200&pinned=true&scope=roots&worktree=false"}, []string{"plain", "pin"}},
 		"only an unpinned list":            {"-is:pinned", true, []string{"limit=200&pinned=false&scope=roots"}, []string{"plain"}},
+		"only children":                    {"is:children", true, []string{"children=true&limit=200&scope=all"}, []string{"plain"}},
+		"children left out":                {"-is:children", true, []string{"children=false&limit=200&scope=roots"}, []string{"plain"}},
 	} {
 		queries = nil
 		_, filter := ParseSessionQuery(test.query)

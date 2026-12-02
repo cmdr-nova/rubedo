@@ -49,6 +49,7 @@ fn filter(
     acp: None,
     worktree:,
     pinned:,
+    children: None,
     frequent: False,
     include_ids: None,
     exclude_ids: [],

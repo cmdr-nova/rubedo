@@ -5585,10 +5585,13 @@ type ListSessionsParams struct {
 	Worktree *bool `form:"worktree,omitempty" json:"worktree,omitempty"`
 
 	// Pinned true lists only pinned sessions, false only the others.
-	Pinned *bool   `form:"pinned,omitempty" json:"pinned,omitempty"`
-	Sort   *string `form:"sort,omitempty" json:"sort,omitempty"`
-	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
-	Next   *Next   `form:"next,omitempty" json:"next,omitempty"`
+	Pinned *bool `form:"pinned,omitempty" json:"pinned,omitempty"`
+
+	// Children true lists only sessions with a parent, false only roots. Requires scope all when true.
+	Children *bool   `form:"children,omitempty" json:"children,omitempty"`
+	Sort     *string `form:"sort,omitempty" json:"sort,omitempty"`
+	Limit    *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Next     *Next   `form:"next,omitempty" json:"next,omitempty"`
 }
 
 // DeleteSessionParams defines parameters for DeleteSession.
@@ -7314,7 +7317,7 @@ type ClientInterface interface {
 
 	// ListSessions Browse sessions or watch collection changes
 	//
-	// JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. SSE accepts the same scope filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
+	// JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. SSE accepts the same scope filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
 	//
 	// Corresponds with GET /sessions (the `ListSessions` operationId).
 	ListSessions(ctx context.Context, params *ListSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10722,7 +10725,7 @@ func (c *Client) ShutdownServer(ctx context.Context, body ShutdownServerJSONRequ
 
 // ListSessions Browse sessions or watch collection changes
 //
-// JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. SSE accepts the same scope filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
+// JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. SSE accepts the same scope filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
 //
 // Corresponds with GET /sessions (the `ListSessions` operationId).
 func (c *Client) ListSessions(ctx context.Context, params *ListSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -18124,6 +18127,18 @@ func NewListSessionsRequest(server string, params *ListSessionsParams) (*http.Re
 		if params.Pinned != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "pinned", *params.Pinned, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Children != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "children", *params.Children, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {

@@ -26,6 +26,10 @@ const api = await import(
       .replace(
         "'./transport'",
         JSON.stringify(import.meta.resolve('../src/lib/transport.ts')),
+      )
+      .replace(
+        "'./session-filter'",
+        JSON.stringify(import.meta.resolve('../src/lib/session-filter.ts')),
       ),
   ).toString('base64')}`
 );

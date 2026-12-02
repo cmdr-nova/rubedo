@@ -13,15 +13,15 @@ import (
 
 // kept in tui.json on this machine, not in the daemon's settings
 type terminalPrefs struct {
-	// SessionFilter is the tokens the session list starts from; nil is the
-	// default, and an empty one filters nothing.
+	// SessionFilter is the tokens the session list starts from while its
+	// search is empty; nil is the default, and an empty one filters nothing.
 	SessionFilter *string
 	Names         nameStyle
 }
 
 const defaultSessionFilter = "-is:worktree"
 
-// sessionFilter is the filter the session list starts from.
+// sessionFilter is the filter the session list starts from while its search is empty.
 func (p terminalPrefs) sessionFilter() daemon.SessionFilter {
 	tokens := defaultSessionFilter
 	if p.SessionFilter != nil {
@@ -149,7 +149,7 @@ func terminalSection() daemon.ExtensionSettingsSection {
 		}, {
 			Key:         prefsSessionKey,
 			Label:       "session filter",
-			Description: "Default search terms for the session list, such as -is:worktree. Clear the field to start without a filter. Press ctrl+x to restore -is:worktree.",
+			Description: "Default search terms for the session list while its search is empty, such as -is:worktree. Typing a search uses only the tokens you type, and is:children drops the default too, so it never hides a match. Clear the field to start without a filter. Press ctrl+x to restore -is:worktree.",
 			Kind:        daemon.SettingText,
 			AllowEmpty:  true,
 			Default:     daemon.SettingValue{Text: new(defaultSessionFilter)},

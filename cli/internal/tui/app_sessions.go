@@ -182,9 +182,9 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 // sessionFilter is the filter the start screen lists under: the saved one,
 // each field replaced by the tokens typed in the search, and those typed tokens.
 func (m *Workspace) sessionFilter() (filter, typed daemon.SessionFilter) {
-	_, inline := daemon.ParseSessionQuery(m.SessionPicker.SearchInput.Value())
+	text, inline := daemon.ParseSessionQuery(m.SessionPicker.SearchInput.Value())
 	typed = m.SessionPicker.TypedFilter().Over(inline)
-	return prefs.sessionFilter().Over(typed), typed
+	return daemon.AppliedFilter(prefs.sessionFilter(), typed, text), typed
 }
 
 // relistForFilter lists again when typing has changed what the list is under.

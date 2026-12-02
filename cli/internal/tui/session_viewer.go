@@ -358,7 +358,7 @@ func (m *SessionViewer) rebuild() {
 	}
 	for _, s := range visible {
 		if m.ArchiveView == m.archivedIDs[s.ID] || (!m.ArchiveView && showArchived) {
-			items = append(items, PickerItem{ID: s.ID, Label: sessionTitle(*s), Detail: sessionText(s.Workspace + " " + s.Model + " " + s.Provider)})
+			items = append(items, PickerItem{ID: s.ID, Label: sessionTitle(*s), Detail: sessionText(s.Workspace + " " + s.Model + " " + s.Provider), Search: []string{s.Workspace}})
 		}
 	}
 	m.Items = items
@@ -804,11 +804,11 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 				for _, field := range order {
 					m.recordOrder(field, true)
 				}
-				m.syncChips()
 				m.SearchInput.SetValue(clean)
 				m.SearchInput.CursorEnd()
 				m.applyFilter()
 			}
+			m.syncChips()
 		}
 		m.rebuildGroups()
 	}
@@ -827,9 +827,9 @@ func (m *SessionViewer) recordOrder(field int, add bool) {
 }
 
 func (m *SessionViewer) syncChips() {
-	_, inline := daemon.ParseSessionQuery(m.SearchInput.Value())
+	text, inline := daemon.ParseSessionQuery(m.SearchInput.Value())
 	typed := m.typed.Over(inline)
-	m.Filter = prefs.sessionFilter().Over(typed).Chips(typed)
+	m.Filter = daemon.AppliedFilter(prefs.sessionFilter(), typed, text).Chips(typed)
 }
 
 func (m *SessionViewer) toggleMenuToken(token string) {
@@ -841,7 +841,8 @@ func (m *SessionViewer) toggleMenuToken(token string) {
 		}
 		m.SearchInput.SetValue(strings.TrimSpace(clean))
 	}
-	next, field, added := m.typed.ToggleToken(token, prefs.sessionFilter())
+	text, inline := daemon.ParseSessionQuery(m.SearchInput.Value())
+	next, field, added := m.typed.ToggleToken(token, daemon.InheritedDefaults(prefs.sessionFilter(), m.typed.Over(inline), text))
 	m.typed = next
 	m.recordOrder(field, added)
 	m.syncChips()

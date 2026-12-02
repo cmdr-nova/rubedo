@@ -198,17 +198,20 @@ matches both the name and the id, and its details show the name the row leaves
 out.
 
 `sessionFilter` holds the tokens the start screen lists under, `-is:worktree`
-unless changed, and `/config` shows it as **session filter**. A token typed in
-the search, `is:worktree`, `is:pinned`, or `is:archived` with an optional
-leading `-`, replaces the saved one for its field and is left out of the words
-matched; the screen lists again from the daemon under the result, shows the
-active tokens as chips below the search, opens a floating filter menu on
-`ctrl+t`, and offers completions on `Tab` while typing a token. Whitespace after
-a complete token promotes it to a chip, including Unicode spaces in pasted text.
-See [`ListSessionsUnder`](../cli/internal/daemon/session_filter.go). While the
-saved filter alone leaves worktrees out, pinned sessions in them are listed too.
-Only this screen lists under the filter: CLI output, ID resolution, and the
-pickers that offer a session to act on list whole.
+unless changed, and `/config` shows it as **session filter**. The saved filter
+applies while the search box is empty; typing search text, or `is:children`,
+lists under only the tokens in the box, so a saved worktree exclusion never
+hides a search result. A token typed in the search, `is:worktree`, `is:pinned`,
+`is:archived`, or `is:children` with an optional leading `-`, replaces the saved
+one for its field and is left out of the words matched; the screen lists again
+from the daemon under the result, shows the active tokens as chips below the
+search, opens a floating filter menu on `ctrl+t`, and offers completions on
+`Tab` while typing a token. Whitespace after a complete token promotes it to a
+chip, including Unicode spaces in pasted text. See
+[`ListSessionsUnder`](../cli/internal/daemon/session_filter.go). While the saved
+filter alone leaves worktrees out, pinned sessions in them are listed too. Only
+this screen lists under the filter: CLI output, ID resolution, and the pickers
+that offer a session to act on list whole.
 
 ## Accounts
 

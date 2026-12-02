@@ -126,7 +126,7 @@ interface Saved {
   focusOnHover: boolean;
   /** Whether the sessions sit on the right, and search and settings on the left. */
   sidebarRight: boolean;
-  /** The session filter tokens every list and search starts from, such as `-is:worktree`. */
+  /** The filter tokens a session list starts from while its search is empty, such as `-is:worktree`. */
   sessionFilter: string;
   /** Whether zen mode's desk sits left of its chat rather than right. */
   deskLeft: boolean;

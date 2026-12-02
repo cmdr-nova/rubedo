@@ -1,6 +1,7 @@
 import { tick } from 'svelte';
 import {
   activeChips,
+  appliedDefaults,
   extractCompletedTokens,
   overriding,
   parseQuery,
@@ -43,13 +44,16 @@ export class FilterInput {
   /** Combined typed chips and any complete unpromoted token currently in the box. */
   activeTyped = $derived.by(() => overriding(this.typed, this.parsed.filter));
 
-  defaults = $derived.by(() => this.#defaults());
+  /** The saved defaults in effect for this query: none while its search is
+   * active, so typing finds what a browse default would hide. */
+  defaults = $derived.by(() => {
+    const defaults = this.#defaults();
+    return defaults
+      ? appliedDefaults(defaults, this.activeTyped, this.parsed.text)
+      : defaults;
+  });
 
-  effective = $derived.by(() =>
-    this.defaults
-      ? overriding(this.defaults, this.activeTyped)
-      : this.activeTyped,
-  );
+  effective = $derived(overriding(this.defaults ?? {}, this.activeTyped));
 
   chips = $derived.by(() => {
     if (!this.defaults || !this.slice) return [];

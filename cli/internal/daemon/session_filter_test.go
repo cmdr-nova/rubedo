@@ -26,6 +26,9 @@ var tokenMeaning = map[string]struct {
 	"-is:pinned":   {"pinned", false},
 	"is:archived":  {"archived", true},
 	"-is:archived": {"archived", false},
+	"is:children":  {"children", true},
+	"-is:children": {"children", false},
+	"IS:Children":  {"children", true},
 }
 
 // notTokens look like tokens and stay text.
@@ -33,7 +36,7 @@ var notTokens = []string{"is:bogus", "-pinned", "is:", "wt", "is:worktree:x", "f
 
 func asked(f SessionFilter) map[string]bool {
 	out := map[string]bool{}
-	for name, value := range map[string]*bool{"worktree": f.Worktree, "pinned": f.Pinned, "archived": f.Archived} {
+	for name, value := range map[string]*bool{"worktree": f.Worktree, "pinned": f.Pinned, "archived": f.Archived, "children": f.Children} {
 		if value != nil {
 			out[name] = *value
 		}
@@ -94,6 +97,37 @@ func TestTypedFilterReplacesOnlyTheFieldsItNames(t *testing.T) {
 	})
 }
 
+func TestAppliedFilterKeepsSavedDefaultsOnlyWhileTheQueryKeepsThem(t *testing.T) {
+	_, saved := ParseSessionQuery("-is:worktree -is:archived")
+	for _, tc := range []struct {
+		name   string
+		search string
+		typed  string
+		want   string
+	}{
+		{"an empty query keeps the saved filter", "", "", "-is:worktree -is:archived"},
+		{"searching drops the saved filter", "auth", "", ""},
+		{"a typed token still applies while searching", "auth", "-is:worktree", "-is:worktree"},
+		{"children drops the saved worktree default", "", "is:children", "is:children"},
+		{"children left out keeps the saved filter", "", "-is:children", "-is:worktree -is:archived -is:children"},
+		{"a typed token combines with the saved filter", "", "is:pinned", "-is:worktree is:pinned -is:archived"},
+	} {
+		_, typed := ParseSessionQuery(tc.typed)
+		if got := strings.Join(AppliedFilter(saved, typed, tc.search).Tokens(), " "); got != tc.want {
+			t.Errorf("%s: applied %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// The menu toggles against what a query is actually under.
+	_, none := ParseSessionQuery("")
+	if !InheritedDefaults(saved, none, "auth").Equal(SessionFilter{}) {
+		t.Errorf("searching inherited %q, want nothing", InheritedDefaults(saved, none, "auth").Tokens())
+	}
+	if !InheritedDefaults(saved, none, "").Equal(saved) {
+		t.Errorf("an empty query inherited %q, want the saved filter", InheritedDefaults(saved, none, "").Tokens())
+	}
+}
+
 func TestSuggestSessionTokensAt(t *testing.T) {
 	for _, tc := range []struct {
 		query  string
@@ -104,9 +138,10 @@ func TestSuggestSessionTokensAt(t *testing.T) {
 		{"", nil, 0, [2]int{0, 0}},
 		{"auth", nil, 4, [2]int{0, 0}},
 		{"i", nil, 1, [2]int{0, 0}},
-		{"is", []string{"is:worktree", "is:pinned", "is:archived"}, 2, [2]int{0, 2}},
-		{"auth is:", []string{"is:worktree", "is:pinned", "is:archived"}, 8, [2]int{5, 8}},
-		{"-", []string{"-is:worktree", "-is:pinned", "-is:archived"}, 1, [2]int{0, 1}},
+		{"is", []string{"is:worktree", "is:pinned", "is:archived", "is:children"}, 2, [2]int{0, 2}},
+		{"auth is:", []string{"is:worktree", "is:pinned", "is:archived", "is:children"}, 8, [2]int{5, 8}},
+		{"-", []string{"-is:worktree", "-is:pinned", "-is:archived", "-is:children"}, 1, [2]int{0, 1}},
+		{"is:c", []string{"is:children"}, 4, [2]int{0, 4}},
 		{"-is:w", []string{"-is:worktree"}, 5, [2]int{0, 5}},
 		{"is:wt", []string{"is:worktree"}, 5, [2]int{0, 5}},
 		{"is:worktree", nil, 11, [2]int{0, 0}},
@@ -168,7 +203,7 @@ func TestCompletedTokenBeforeEmSpace(t *testing.T) {
 func TestPromoteCompletedFilterWords(t *testing.T) {
 	property.Check(t, func(r *rapid.T) {
 		space := rapid.SampledFrom([]string{" ", "\t", "\u0085", "\u00a0", "\u2003", "\u3000"}).Draw(r, "separator")
-		words := rapid.SliceOfN(rapid.SampledFrom([]string{"is:wt", "-is:worktree", "is:pinned", "-is:pinned", "is:archived", "café", "Å"}), 1, 12).Draw(r, "words")
+		words := rapid.SliceOfN(rapid.SampledFrom([]string{"is:wt", "-is:worktree", "is:pinned", "-is:pinned", "is:archived", "is:children", "-is:children", "café", "Å"}), 1, 12).Draw(r, "words")
 		trailing := rapid.Bool().Draw(r, "completed")
 		query := strings.Join(words, space)
 		if trailing {
@@ -183,7 +218,7 @@ func TestPromoteCompletedFilterWords(t *testing.T) {
 				kept = append(kept, word)
 				continue
 			}
-			order = append(order, slices.Index([]string{"worktree", "pinned", "archived"}, meaning.field))
+			order = append(order, slices.Index([]string{"worktree", "pinned", "archived", "children"}, meaning.field))
 			want[meaning.field] = meaning.value
 		}
 		text := query

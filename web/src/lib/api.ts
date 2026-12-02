@@ -1,6 +1,6 @@
 import createClient, { type Middleware } from 'openapi-fetch';
 import type { components, paths } from './api.gen';
-import type { SessionFilter } from './session-filter';
+import { sessionListQuery, type SessionFilter } from './session-filter';
 import { apiFetch } from './transport';
 
 type SettingsRevisionObserver = (group: string, etag: string) => void;
@@ -367,6 +367,7 @@ export async function listSessions(
   signal?: AbortSignal,
   options: {
     filter?: SessionFilter;
+    search?: string;
     limit?: number;
     next?: string | null;
   } = {},
@@ -375,9 +376,9 @@ export async function listSessions(
     await apiClient.GET('/sessions', {
       params: {
         query: {
-          scope: 'roots',
+          ...sessionListQuery(options.filter ?? {}),
           limit: options.limit ?? 200,
-          ...options.filter,
+          ...(options.search ? { search: options.search.slice(0, 256) } : {}),
           ...(options.next ? { next: options.next } : {}),
         },
       },

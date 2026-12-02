@@ -2536,10 +2536,11 @@ paths:
           $ref: '#/components/responses/Problem404'
       description:
         JSON defaults to roots, or all with parent/family. Parent and family are
-        exclusive. Explicit roots with either is invalid. SSE accepts the same
-        scope filters, excluding sort/limit/next; no cursor or replay.
-        Subscribe, wait for ready, then read pages. Closure or overflow repeats
-        this flow.
+        exclusive. Explicit roots with either is invalid. `children` lists child
+        sessions, which needs scope all. `search` matches a title, an id prefix,
+        or the last segment of the working directory. SSE accepts the same scope
+        filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait
+        for ready, then read pages. Closure or overflow repeats this flow.
       parameters:
         - name: scope
           in: query
@@ -2601,6 +2602,14 @@ paths:
           in: query
           required: false
           description: true lists only pinned sessions, false only the others.
+          schema:
+            type: boolean
+        - name: children
+          in: query
+          required: false
+          description:
+            true lists only sessions with a parent, false only roots. Requires
+            scope all when true.
           schema:
             type: boolean
         - name: sort

@@ -24,6 +24,9 @@ pub const acp_predicate = "AND s.acp=?"
 /// Generated from src/albedo/session/session_collection/sql/archived_predicate.sql
 pub const archived_predicate = "AND s.archived=?"
 
+/// Generated from src/albedo/session/session_collection/sql/children_predicate.sql
+pub const children_predicate = "AND (f.parent IS NOT NULL)=?"
+
 /// Generated from src/albedo/session/session_collection/sql/exclude_predicate.sql
 pub const exclude_predicate = "AND s.id NOT IN (SELECT value FROM json_each(?))"
 
@@ -106,7 +109,7 @@ pub const roots_predicate = "AND f.session IS NULL"
 
 /// Generated from src/albedo/session/session_collection/sql/search_predicate.sql
 pub const search_predicate =
-  "AND (instr(lower(COALESCE(s.name,f.name,s.title)),lower(?))>0 OR instr(lower(s.id),lower(?))=1)"
+  "-- A session matches when its title, its id prefix, or its working directory's\n-- last segment (the basename) holds the text. The path check runs first so the\n-- segment walk only runs on a candidate row.\nAND (\n  instr(lower(COALESCE(s.name,f.name,s.title)),lower(?))>0\n  OR instr(lower(s.id),lower(?))=1\n  OR (\n    instr(lower(COALESCE(s.cwd,'')),lower(?))>0\n    AND instr(lower(COALESCE((\n      WITH RECURSIVE remaining(path) AS (\n        SELECT s.cwd\n        UNION ALL\n        SELECT substr(path,instr(path,'/')+1) FROM remaining WHERE instr(path,'/')>0\n      )\n      SELECT path FROM remaining ORDER BY length(path) LIMIT 1\n    ),'')),lower(?))>0\n  )\n)"
 
 /// Generated from src/albedo/session/session_collection/sql/visible_stage_predicate.sql
 pub const visible_stage_predicate = "AND s.stage!=?"

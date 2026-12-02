@@ -859,7 +859,7 @@ export interface paths {
         };
         /**
          * Browse sessions or watch collection changes
-         * @description JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. SSE accepts the same scope filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
+         * @description JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. SSE accepts the same scope filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
          */
         get: operations["listSessions"];
         put?: never;
@@ -9373,6 +9373,8 @@ export interface operations {
                 worktree?: boolean;
                 /** @description true lists only pinned sessions, false only the others. */
                 pinned?: boolean;
+                /** @description true lists only sessions with a parent, false only roots. Requires scope all when true. */
+                children?: boolean;
                 sort?: "activity" | "frequent";
                 limit?: components["parameters"]["Limit"];
                 next?: components["parameters"]["Next"];

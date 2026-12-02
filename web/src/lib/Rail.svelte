@@ -3,7 +3,7 @@
   import { flash } from './board.svelte';
   import ExpandIcon from './tiles/ExpandIcon.svelte';
   import { boards } from './boards.svelte';
-  import { ago, homePath, matches, place, sessionPlace } from './format';
+  import { ago, homePath, sessionPlace } from './format';
   import { layout } from './layout.svelte';
   import { busy } from './live.svelte';
   import LiveFace from './LiveFace.svelte';
@@ -27,14 +27,11 @@
     input: () => search,
     defaults: () => sessions.defaults,
   });
-  const result = new SessionSearch(() => filter.activeTyped);
-  const found = $derived(
-    result.items.filter(
-      (session) =>
-        !filter.parsed.text ||
-        matches(filter.parsed.text, session.name, place(session.workspace)),
-    ),
+  const result = new SessionSearch(
+    () => filter.activeTyped,
+    () => filter.parsed.text,
   );
+  const found = $derived(result.items);
 
   function handleSearchKey(event: KeyboardEvent) {
     if (filter.handleKey(event, { arrows: true, enter: true, escape: true }))

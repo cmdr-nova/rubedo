@@ -55,14 +55,17 @@ projections.
 ## Collection reads
 
 `GET /sessions` accepts `scope=roots|all` and optional `parent_id`, `family_id`,
-`workspace`, `search`, `archived`, `acp`, `worktree`, `pinned`, and
+`workspace`, `search`, `archived`, `acp`, `worktree`, `pinned`, `children`, and
 `needs_reload`. The `worktree` filter keeps only managed worktree sessions when
 true, and leaves them out when false, including sessions in
 [removed worktrees](../robot-docs/worktrees.md#filter-sessions-by-worktree). The
 parent and family filters are mutually exclusive. `family_id` selects the
-containing root and all descendants. `search` matches display names and ID
-prefixes. `sort=activity|frequent` defaults to activity. Frequent sorts by
-opens, activity, and ID. Pinned state remains available for client grouping.
+containing root and all descendants. `children=true` keeps only sessions with a
+parent and `false` only roots; true needs `scope=all`. `search` matches display
+names, ID prefixes, and the last segment of the working directory, so a session
+is found by the name of the folder it works in. `sort=activity|frequent`
+defaults to activity. Frequent sorts by opens, activity, and ID. Pinned state
+remains available for client grouping.
 
 The CLI's prompt, read, send, and stop workflows resolve a full lowercase UUIDv7
 with `GET /sessions/{id}/configuration`, including child sessions. Only
@@ -70,15 +73,15 @@ shortened IDs search the root-session collection and require an unambiguous
 match.
 
 Parent and family queries default to `scope=all`. Other queries default to
-roots. An explicitly supplied `scope=roots` with a parent or family filter
-returns `400`. The result is a page of `SessionSummary` objects. Each summary
-carries the configuration ETag from the same durable capture as its displayed
-settings. Clients retain that validator when queuing a change. A family query
-also returns `family: { "root_id": ..., "revision": ... }`. Agent trees are
-drawn from `parent_id`, `address`, and `depth`. There is no second agent
-identity or graph endpoint. Clients can traverse all pages. A missing requested
-family returns `404`, while an existing parent with no children returns an empty
-page.
+roots. An explicitly supplied `scope=roots` with a parent or family filter, or
+with `children=true`, returns `400`. The result is a page of `SessionSummary`
+objects. Each summary carries the configuration ETag from the same durable
+capture as its displayed settings. Clients retain that validator when queuing a
+change. A family query also returns
+`family: { "root_id": ..., "revision": ... }`. Agent trees are drawn from
+`parent_id`, `address`, and `depth`. There is no second agent identity or graph
+endpoint. Clients can traverse all pages. A missing requested family returns
+`404`, while an existing parent with no children returns an empty page.
 
 `Accept: text/event-stream` selects the
 [collection watch](http-streams.md#collection-watch-and-overload).

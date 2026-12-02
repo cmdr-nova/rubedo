@@ -682,9 +682,10 @@
             >default session filter</label
           >
           <span class="note"
-            >what every session list and search starts from, in this browser. a
-            query that names the same field replaces it. try -is:worktree or
-            -is:archived, or leave it empty.</span
+            >the tokens a session list starts from while its search is empty.
+            typing a search uses only the tokens you type, and is:children drops
+            the default too, so it never hides what you look for. try
+            -is:worktree or -is:archived, or leave it empty.</span
           >
         </span>
         <input

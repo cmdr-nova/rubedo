@@ -20,7 +20,11 @@ function apiModuleUrl(
         "'openapi-fetch'",
         JSON.stringify(import.meta.resolve('openapi-fetch')),
       )
-      .replace("'./transport'", JSON.stringify(transport)),
+      .replace("'./transport'", JSON.stringify(transport))
+      .replace(
+        "'./session-filter'",
+        JSON.stringify(import.meta.resolve('../src/lib/session-filter.ts')),
+      ),
   ).toString('base64')}`;
 }
 const { createSession, defaultsForPersona, promptsForPersona, ApiError } =

@@ -1000,28 +1000,35 @@ already holds.
 ## Session filters
 
 A session query in the sidebar, the app palette, or the phone picker may carry
-filter tokens: `is:worktree`, `is:pinned`, `is:archived`, each negated with a
-leading `-`, and `wt` for `worktree`.
+filter tokens: `is:worktree`, `is:pinned`, `is:archived`, `is:children`, each
+negated with a leading `-`, and `wt` for `worktree`.
 [`parseQuery`](../web/src/lib/session-filter.ts) takes them out and leaves the
-text, which the client matches itself.
-[`FilterMenu`](../web/src/lib/FilterMenu.svelte) opens a dropdown from the
-funnel at the end of each search field. It opens upward from the phone picker.
-[`FilterChips`](../web/src/lib/FilterChips.svelte) shows active tokens
-separately from the search text. Click a chip to flip a default or clear an
-override. [`FilterSuggest`](../web/src/lib/FilterSuggest.svelte) offers token
-completions. The tokens become the daemon's `worktree`, `pinned`, and `archived`
-list parameters. See [HTTP sessions](../docs/http-sessions.md).
+text, which the daemon matches, so a result is not limited to the sessions the
+list already holds. `is:children` lists sessions with a parent, which needs the
+daemon's `scope=all`; [`sessionListQuery`](../web/src/lib/session-filter.ts)
+adds it. Text matches a display name, an ID prefix, or the last segment of the
+working directory. [`FilterMenu`](../web/src/lib/FilterMenu.svelte) opens a
+dropdown from the funnel at the end of each search field. It opens upward from
+the phone picker. [`FilterChips`](../web/src/lib/FilterChips.svelte) shows
+active tokens separately from the search text. Click a chip to flip a default or
+clear an override. [`FilterSuggest`](../web/src/lib/FilterSuggest.svelte) offers
+token completions. The tokens become the daemon's `worktree`, `pinned`,
+`archived`, and `children` list parameters. See
+[HTTP sessions](../docs/http-sessions.md).
 
 The `sessionFilter` browser preference holds default tokens, `-is:worktree`
 unless changed. [The session store](../web/src/lib/sessions.svelte.ts) lists
-under them, and while the default only leaves worktrees out, adds the pinned
-sessions it would drop so a pin never disappears. A typed token replaces the
-default for its field. When that makes the filter differ from the default,
-[`SessionSearch`](../web/src/lib/session-search.svelte.ts) asks the daemon for
-it, fifty at a time, and the sidebar asks for the next page as its end scrolls
-into view. Otherwise the shared list serves the query. Do not filter a list in
-the client by a field the summary does not carry, since the list holds only the
-newest sessions.
+under them while the search box is empty, and while the default only leaves
+worktrees out, adds the pinned sessions it would drop so a pin never disappears.
+Typing search text, or `is:children`, drops the saved defaults and lists under
+only the tokens in the box, so a browse default never hides a search result; a
+typed token still replaces the default's field when the box is empty. The chips
+show only what applies. When that makes the filter differ from the default, or
+the query has text, [`SessionSearch`](../web/src/lib/session-search.svelte.ts)
+asks the daemon for it, with the text as `search`, fifty at a time, and the
+sidebar asks for the next page as its end scrolls into view. Otherwise the
+shared list serves the query. Do not filter a list in the client by a field the
+summary does not carry, since the list holds only the newest sessions.
 
 [New session](../web/src/lib/NewSession.svelte) uses only the saved worktree
 filter when asking for [recent workspaces](workspaces.md#browsing). It does not

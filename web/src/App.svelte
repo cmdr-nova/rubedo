@@ -28,6 +28,7 @@
   import Phone from './lib/Phone.svelte';
   import Rail from './lib/Rail.svelte';
   import {
+    appliedFilter,
     overriding,
     parseQuery,
     type SessionFilter,
@@ -55,13 +56,20 @@
   let paletteOpen = $state(false);
   let paletteQuery = $state('');
   let paletteFilter = $state<SessionFilter>({});
-  const paletteSessions = new SessionSearch(() => {
-    if (!paletteOpen) return {};
-    const query = paletteQuery.trimStart();
-    return query[0] === '>'
-      ? {}
-      : overriding(paletteFilter, parseQuery(query.replace(/^@/, '')).filter);
-  });
+  const paletteSessions = new SessionSearch(
+    () => {
+      if (!paletteOpen) return {};
+      const query = paletteQuery.trimStart();
+      return query[0] === '>'
+        ? {}
+        : overriding(paletteFilter, parseQuery(query.replace(/^@/, '')).filter);
+    },
+    () => {
+      if (!paletteOpen) return '';
+      const query = paletteQuery.trimStart();
+      return query[0] === '>' ? '' : parseQuery(query.replace(/^@/, '')).text;
+    },
+  );
   /** What the palette opens with typed: `>` from ⌘⇧P, for commands only. */
   let paletteStart = $state('');
   let settingsOpen = $state(false);
@@ -571,9 +579,10 @@
 
   function sessionItems(query: string): Item[] {
     const { text, filter } = parseQuery(query);
-    const effective = overriding(
+    const effective = appliedFilter(
       sessions.defaults,
       overriding(paletteFilter, filter),
+      text,
     );
     return rank(
       paletteSessions.items.filter(
@@ -583,6 +592,7 @@
       (session) => [
         session.name,
         place(session.workspace),
+        session.id,
         `session: ${session.name}`,
       ],
       true,

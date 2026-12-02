@@ -33,6 +33,36 @@ func TestSessionSearchTokensAreNotMatchedAsText(t *testing.T) {
 	}
 }
 
+func TestSessionViewerFindsASessionByItsWorkingDirectoryName(t *testing.T) {
+	m := viewerAt(time.Now())
+	m.SetSize(100, 30)
+	m.SetSessions([]daemon.Session{
+		{ID: "proto", Title: "why is defaultBranch here", Workspace: "/work/.albedo/wt/tangled/ts-sdk-proto"},
+		{ID: "other", Title: "unrelated", Workspace: "/work/projects/other"},
+	}, nil)
+	m.ensure()
+
+	for _, step := range []struct {
+		search string
+		listed []string
+	}{
+		{"ts-sdk", []string{"proto"}},
+		{"SDK-PROTO", []string{"proto"}},
+		{"proto", []string{"proto"}},
+		{"sdk-proto", []string{"proto"}},
+	} {
+		m.SearchInput.SetValue(step.search)
+		m.applyFilter()
+		var listed []string
+		for _, item := range m.Filtered {
+			listed = append(listed, item.ID)
+		}
+		if !slices.Equal(listed, step.listed) {
+			t.Errorf("search %q listed %q, want %q", step.search, listed, step.listed)
+		}
+	}
+}
+
 func TestTypingAFilterTokenListsAgainOnlyWhenItChangesTheFilter(t *testing.T) {
 	before := prefs
 	t.Cleanup(func() { prefs = before })
@@ -46,11 +76,11 @@ func TestTypingAFilterTokenListsAgainOnlyWhenItChangesTheFilter(t *testing.T) {
 		tokens string
 	}{
 		{"", false, "-is:worktree"},
-		{"auth", false, "-is:worktree"},
-		{"auth is:", false, "-is:worktree"},
+		{"auth", true, ""},
+		{"auth is:", false, ""},
 		{"auth is:worktree", true, "is:worktree"},
 		{"auth is:worktree ", false, "is:worktree"},
-		{"auth is:pinned", true, "-is:worktree is:pinned"},
+		{"auth is:pinned", true, "is:pinned"},
 		{"", true, "-is:worktree"},
 	} {
 		app.SessionPicker.SearchInput.SetValue(step.search)
@@ -60,6 +90,62 @@ func TestTypingAFilterTokenListsAgainOnlyWhenItChangesTheFilter(t *testing.T) {
 		if got := strings.Join(app.listedFilter.Tokens(), " "); got != step.tokens {
 			t.Errorf("search %q: listed under %q, want %q", step.search, got, step.tokens)
 		}
+	}
+}
+
+func TestSearchDropsTheSavedSessionFilter(t *testing.T) {
+	before := prefs
+	t.Cleanup(func() { prefs = before })
+	prefs = terminalPrefs{SessionFilter: new("-is:worktree")}
+	app := NewWorkspace(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{}, nil, "/work", false, nil)
+	defer app.Chat.Close()
+
+	for _, step := range []struct{ query, tokens string }{
+		{"", "-is:worktree"},
+		{"ts-sdk", ""},
+		{"ts-sdk is:children", "is:children"},
+		{"ts-sdk -is:worktree", "-is:worktree"},
+		{"is:children", "is:children"},
+		{"", "-is:worktree"},
+	} {
+		app.SessionPicker.SearchInput.SetValue(step.query)
+		filter, _ := app.sessionFilter()
+		if got := strings.Join(filter.Tokens(), " "); got != step.tokens {
+			t.Errorf("query %q: listed under %q, want %q", step.query, got, step.tokens)
+		}
+	}
+}
+
+func TestSessionViewerChipsFollowTheSearch(t *testing.T) {
+	before := prefs
+	t.Cleanup(func() { prefs = before })
+	prefs = terminalPrefs{SessionFilter: new("-is:worktree")}
+
+	m := viewerAt(time.Now())
+	m.SetSize(100, 30)
+	m.SetSessions([]daemon.Session{
+		{ID: "proto", Title: "why is defaultBranch here", Workspace: "/work/.albedo/wt/tangled/ts-sdk-proto"},
+	}, nil)
+	m.ensure()
+	m.syncChips()
+	if got := strings.Join(chipTokens(m.Filter), " "); got != "-is:worktree" {
+		t.Fatalf("chips with no search = %q, want the saved default", got)
+	}
+
+	m.SearchInput.SetValue("ts-sdk")
+	m.syncChips()
+	m.applyFilter()
+	if len(m.Filter) != 0 {
+		t.Fatalf("chips while searching = %q, want none", chipTokens(m.Filter))
+	}
+	if !slices.ContainsFunc(m.Filtered, func(item PickerItem) bool { return item.ID == "proto" }) {
+		t.Fatalf("searching ts-sdk did not list the worktree session: %+v", m.Filtered)
+	}
+
+	m.SearchInput.SetValue("")
+	m.syncChips()
+	if got := strings.Join(chipTokens(m.Filter), " "); got != "-is:worktree" {
+		t.Fatalf("chips after clearing the search = %q, want the saved default", got)
 	}
 }
 

@@ -1,8 +1,9 @@
-/** What a session query can ask of the daemon besides text: `is:worktree`, `-is:pinned`, `wt` for worktree. */
+/** What a session query can ask of the daemon besides text: `is:worktree`, `-is:pinned`, `-is:children`, `wt` for worktree. */
 export type SessionFilter = {
   worktree?: boolean;
   pinned?: boolean;
   archived?: boolean;
+  children?: boolean;
 };
 
 export type FilterSuggestion = {
@@ -26,13 +27,19 @@ export type TokenMatch = {
   items: FilterSuggestion[];
 };
 
-const FIELDS: (keyof SessionFilter)[] = ['worktree', 'pinned', 'archived'];
+const FIELDS: (keyof SessionFilter)[] = [
+  'worktree',
+  'pinned',
+  'archived',
+  'children',
+];
 
 const KEYS: Record<string, keyof SessionFilter> = {
   worktree: 'worktree',
   wt: 'worktree',
   pinned: 'pinned',
   archived: 'archived',
+  children: 'children',
 };
 
 const DESCRIPTIONS: Record<string, string> = {
@@ -42,6 +49,8 @@ const DESCRIPTIONS: Record<string, string> = {
   '-is:pinned': 'hide pinned',
   'is:archived': 'only archived',
   '-is:archived': 'hide archived',
+  'is:children': 'only child sessions',
+  '-is:children': 'hide child sessions',
 };
 
 export const FILTER_SUGGESTIONS: FilterSuggestion[] = FIELDS.flatMap((key) => [
@@ -126,8 +135,41 @@ export function sameFilter(a: SessionFilter, b: SessionFilter): boolean {
   return (
     a.worktree === b.worktree &&
     a.pinned === b.pinned &&
-    a.archived === b.archived
+    a.archived === b.archived &&
+    a.children === b.children
   );
+}
+
+/** Whether the saved defaults still apply: only while the search box is empty and
+ * the query does not ask for children, which mostly work in worktrees. */
+export function keepsDefaults(typed: SessionFilter, text: string): boolean {
+  return text.trim() === '' && typed.children !== true;
+}
+
+/** The saved defaults a query is under, or none while its search is active. */
+export function appliedDefaults(
+  defaults: SessionFilter,
+  typed: SessionFilter,
+  text: string,
+): SessionFilter {
+  return keepsDefaults(typed, text) ? defaults : {};
+}
+
+/** The filter a query is under: the saved defaults when they apply, then the
+ * tokens typed in the search. */
+export function appliedFilter(
+  defaults: SessionFilter,
+  typed: SessionFilter,
+  text: string,
+): SessionFilter {
+  return overriding(appliedDefaults(defaults, typed, text), typed);
+}
+
+/** The daemon's session list query for a filter: children list under scope all. */
+export function sessionListQuery(
+  filter: SessionFilter,
+): SessionFilter & { scope: 'roots' | 'all' } {
+  return { ...filter, scope: filter.children === true ? 'all' : 'roots' };
 }
 
 /** Canonical cache key independent of token order. */

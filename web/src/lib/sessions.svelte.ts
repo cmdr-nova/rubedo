@@ -182,7 +182,8 @@ class Sessions {
     const keepsPins =
       filter.worktree === false &&
       filter.pinned === undefined &&
-      !filter.archived;
+      !filter.archived &&
+      filter.children !== true;
     const [page, pinned] = await Promise.all([
       listSessions(signal, { filter }),
       keepsPins

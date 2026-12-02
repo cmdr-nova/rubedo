@@ -210,13 +210,15 @@ test('a staged move settles over its own connection', async () => {
     export const reloadForProtocol = () => false;
     export const protocolMatched = () => {};
   `);
+  const filterURL = moduleURL(await strip('session-filter.ts'));
   const apiURL = moduleURL(
     (await strip('api.ts'))
       .replace(
         "'openapi-fetch'",
         JSON.stringify(import.meta.resolve('openapi-fetch')),
       )
-      .replace("'./transport'", `'${transportURL}'`),
+      .replace("'./transport'", `'${transportURL}'`)
+      .replace("'./session-filter'", `'${filterURL}'`),
   );
   const { settleMove } = await import(
     moduleURL(

@@ -26,6 +26,16 @@
     onselect?.();
   }
 
+  // The daemon answers a search a page at a time; the end of the list asks
+  // for the next one.
+  function reaching(node: HTMLElement) {
+    const watcher = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void result.load();
+    });
+    watcher.observe(node);
+    return { destroy: () => watcher.disconnect() };
+  }
+
   const TILES = 6;
   const OFTEN = 3;
   const filter = new FilterInput({
@@ -34,7 +44,10 @@
     input: () => input,
     defaults: () => sessions.defaults,
   });
-  const result = new SessionSearch(() => filter.activeTyped);
+  const result = new SessionSearch(
+    () => filter.activeTyped,
+    () => filter.parsed.text,
+  );
   const shown = $derived(
     result.items.filter(
       (session) => filter.effective.archived || !session.preferences.archived,
@@ -46,6 +59,7 @@
       ? rank(shown, filter.parsed.text, (session) => [
           session.name,
           place(session.workspace),
+          session.id,
         ])
       : [],
   );
@@ -67,6 +81,9 @@
   <div class="scroll">
     {#if query || filter.hasTyped}
       {#each found as session (session.id)}{@render row(session)}{/each}
+      {#if result.more}
+        {#key result.items.length}<div use:reaching class="more"></div>{/key}
+      {/if}
       {#if !found.length && !result.loading}<p class="none">
           nothing matches <span aria-hidden="true">(・_・ )</span>
         </p>{/if}

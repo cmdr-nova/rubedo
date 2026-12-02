@@ -16,6 +16,8 @@ type PickerItem struct {
 	ID     string
 	Label  string
 	Detail string
+	// Search is more text the row matches, beyond its label, detail and id.
+	Search []string
 	// Note is what a detail pane says about the item, where a list has one.
 	Note string
 }
@@ -76,8 +78,8 @@ func (m *PickerModel) SetSize(width, height int) {
 	m.SearchInput.SetWidth(max(1, width-8))
 }
 
-// applyFilter keeps the items whose label, detail and id match every word
-// of the search under matchFields, in the order they were listed.
+// applyFilter keeps the items whose label, detail, id and search fields
+// match every word of the search, in the order they were listed.
 func (m *PickerModel) applyFilter() {
 	item, ok := m.Highlighted()
 	old := ""
@@ -91,7 +93,7 @@ func (m *PickerModel) applyFilter() {
 	words := pickersearch.Words(search)
 	m.Filtered = nil
 	for _, item := range m.Items {
-		if _, _, matched := pickersearch.Match(words, item.Label, item.Detail, item.ID); matched {
+		if _, _, matched := pickersearch.Match(words, append([]string{item.Label, item.Detail, item.ID}, item.Search...)...); matched {
 			m.Filtered = append(m.Filtered, item)
 		}
 	}

@@ -20,9 +20,11 @@ async function strip(name, replacements = []) {
 
 const transportURL = await strip('transport.ts');
 const formatURL = await strip('format.ts');
+const filterURL = await strip('session-filter.ts');
 const apiURL = await strip('api.ts', [
   ['openapi-fetch', import.meta.resolve('openapi-fetch')],
   ['./transport', transportURL],
+  ['./session-filter', filterURL],
 ]);
 const apiShimURL = moduleURL(`
   import { apiClient, ApiError, compactSession as realCompact, sendCommand, sendRaw, unwrap } from ${JSON.stringify(apiURL)};
