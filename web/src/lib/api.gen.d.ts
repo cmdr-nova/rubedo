@@ -3595,6 +3595,8 @@ export interface components {
                 [key: string]: components["schemas"]["ValueSource"];
             };
             bearer_token_env_var: string | null;
+            /** @description False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio servers keep it true. */
+            oauth: boolean;
             enabled_tools: string[] | null;
             disabled_tools: string[];
             startup_timeout_ms: number;
@@ -3634,6 +3636,8 @@ export interface components {
                 [key: string]: components["schemas"]["ValueSource"] | null;
             } | null;
             bearer_token_env_var?: string | null;
+            /** @description False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio servers keep it true. */
+            oauth?: boolean;
             enabled_tools?: string[] | null;
             disabled_tools?: string[];
             startup_timeout_ms?: number;

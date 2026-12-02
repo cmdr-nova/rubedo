@@ -25,13 +25,15 @@ export type Credential =
   | { kind: 'bearer' }
   | { kind: 'bearer-env'; variable: string }
   | { kind: 'auth-header' }
+  | { kind: 'none' }
   | { kind: 'process' };
 
 /**
  * How the server proves who it is, in the order the daemon applies its
  * headers (albedo_mcp.erl http_headers/2): a configured bearer source sets
  * Authorization itself, so it wins over a header of the same name; a header
- * named Authorization (public or stored) switches OAuth off.
+ * named Authorization (public or stored) switches OAuth off, and so does
+ * `oauth: false`.
  */
 export function credential(s: McpServer): Credential {
   if (s.transport === 'stdio') return { kind: 'process' };
@@ -42,6 +44,7 @@ export function credential(s: McpServer): Credential {
     (name) => name.toLowerCase(),
   );
   if (names.includes('authorization')) return { kind: 'auth-header' };
+  if (!s.oauth) return { kind: 'none' };
   return { kind: 'oauth' };
 }
 
@@ -110,6 +113,7 @@ export function authLine(s: McpServer, now = new Date()): string | null {
   if (how.kind === 'bearer-env')
     return `Uses a bearer token from $${how.variable} on the daemon's machine`;
   if (how.kind === 'auth-header') return 'Sends its own Authorization header';
+  if (how.kind === 'none') return 'No sign-in';
   if (how.kind !== 'oauth') return null;
   const a = s.auth;
   if (a.state === 'signed_in') {
@@ -249,7 +253,7 @@ export type Draft = {
   cwd: string;
   name: string;
   nameTouched: boolean;
-  signIn: 'oauth' | 'bearer' | 'bearer-env';
+  signIn: 'oauth' | 'bearer' | 'bearer-env' | 'none';
   token: string;
   tokenStored: boolean;
   removeToken: boolean;
@@ -328,7 +332,9 @@ export function draftFor(s?: McpServer): Draft {
         ? 'bearer'
         : how.kind === 'bearer-env'
           ? 'bearer-env'
-          : 'oauth',
+          : s.oauth
+            ? 'oauth'
+            : 'none',
     token: '',
     tokenStored: s.secret_presence.bearer_token,
     removeToken: false,
@@ -623,6 +629,7 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
     cwd: http ? null : d.cwd.trim() || null,
     bearer_token_env_var:
       http && d.signIn === 'bearer-env' ? d.envVariable.trim() : null,
+    oauth: !(http && d.signIn === 'none'),
     headers: http ? headers : null,
     environment: http ? null : environment,
     enabled_tools: d.tools === 'only' ? toolList(d.toolList) : null,

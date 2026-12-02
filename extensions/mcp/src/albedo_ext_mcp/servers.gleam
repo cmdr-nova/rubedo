@@ -137,6 +137,10 @@ fn validate_server(config: Dynamic) -> Result(Nil, Nil) {
     decode.run(get("enabled", dynamic.bool(True)), decode.bool)
     |> result.replace_error(Nil),
   )
+  use oauth <- result.try(
+    decode.run(get("oauth", dynamic.bool(True)), decode.bool)
+    |> result.replace_error(Nil),
+  )
   use _ <- result.try(
     list.try_each(["startupTimeoutMs", "callTimeoutMs"], fn(key) {
       positive_ms(get(key, dynamic.int(default_call_ms)))
@@ -157,6 +161,7 @@ fn validate_server(config: Dynamic) -> Result(Nil, Nil) {
       check(url_allowed(url), fn() { Ok(Nil) })
     }
     Ok("stdio") -> {
+      use <- check(oauth)
       use command <- result.try(text(get("command", term.json_null())))
       check(command != "", fn() { Ok(Nil) })
     }
@@ -229,8 +234,9 @@ fn valid_target(field: String, target: String) -> Bool {
 }
 
 /// The client's transport. An HTTP server without an authorization header
-/// of its own may sign in with OAuth. A stdio server runs through the
-/// launcher with only the safe daemon variables and its own.
+/// of its own may sign in with OAuth, unless its `oauth` is false. A stdio
+/// server runs through the launcher with only the safe daemon variables and
+/// its own.
 pub fn transport(
   name: String,
   config: Dynamic,
@@ -248,11 +254,16 @@ pub fn transport(
         list.any(headers, fn(header) {
           string.lowercase(header.0) == "authorization"
         })
+      let oauth_off = get("oauth", dynamic.bool(True)) == dynamic.bool(False)
       Ok(
-        client.Http(url, headers, case authorised || kind == "editor_http" {
-          True -> None
-          False -> Some(oauth.auth(settings.home(), name, url))
-        }),
+        client.Http(
+          url,
+          headers,
+          case authorised || oauth_off || kind == "editor_http" {
+            True -> None
+            False -> Some(oauth.auth(settings.home(), name, url))
+          },
+        ),
       )
     }
     Ok("stdio") -> {

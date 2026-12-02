@@ -166,6 +166,37 @@ class McpOAuthTests(unittest.TestCase):
     def bearers(self):
         return [entry["authorization"] for entry in self.server.seen]
 
+    def test_oauth_off_never_signs_in(self):
+        # With sign-in set to none, a 401 is a failed connection, not a
+        # request to sign in: no discovery, no registration, no prompt.
+        _, etag = self.settings()
+        with self.app.api(
+            "/settings/mcp",
+            {
+                "definitions": {
+                    "web": {
+                        "transport": "http",
+                        "url": self.server.url,
+                        "oauth": False,
+                    }
+                },
+                "validate_connection": False,
+            },
+            method="PATCH",
+            headers={"If-Match": etag},
+        ) as response:
+            json.load(response)
+        definition = self.settings()[0]["definitions"]["web"]
+        self.assertFalse(definition["oauth"])
+        self.assertEqual(definition["auth"]["state"], "none")
+        self.set_mcp(True)
+        requests = self.turn("anything there?")
+        self.assertEqual(mcp_operations(requests[0]), [])
+        self.assertNotIn("needs the user to sign in", json.dumps(requests[0]))
+        self.assertTrue(self.server.seen)
+        self.assertEqual(self.auth.requests("/register"), [])
+        self.assertEqual(self.auth_state()["state"], "none")
+
     def test_sign_in_refresh_and_step_up(self):
         # A server that answers 401 is saved anyway, needing a sign-in.
         self.patch({"web": {"transport": "http", "url": self.server.url}})

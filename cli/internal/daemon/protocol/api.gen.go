@@ -2318,10 +2318,13 @@ type MCPDefinition struct {
 	EnabledTools      []string               `json:"enabled_tools" nullable:"true"`
 	Environment       map[string]ValueSource `json:"environment"`
 	Headers           map[string]ValueSource `json:"headers"`
-	SecretPresence    SecretPresence         `json:"secret_presence"`
-	StartupTimeoutMs  int64                  `json:"startup_timeout_ms"`
-	Transport         string                 `json:"transport"`
-	URL               *string                `json:"url" nullable:"true"`
+
+	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio servers keep it true.
+	Oauth            bool           `json:"oauth"`
+	SecretPresence   SecretPresence `json:"secret_presence"`
+	StartupTimeoutMs int64          `json:"startup_timeout_ms"`
+	Transport        string         `json:"transport"`
+	URL              *string        `json:"url" nullable:"true"`
 }
 
 // MCPDefinitionPatch Partial merge patch. Public and secret sources cannot overlap. HTTP and stdio fields are validated against transport on the complete candidate. Public environment/header entries accept null removal; a null whole map clears it. Switching credential sources removes the former source in the same patch.
@@ -2336,10 +2339,13 @@ type MCPDefinitionPatch struct {
 	EnabledTools      NullablePatchField[[]string]                `json:"enabled_tools,omitempty" nullable:"true"`
 	Environment       NullablePatchField[map[string]*ValueSource] `json:"environment,omitempty" nullable:"true"`
 	Headers           NullablePatchField[map[string]*ValueSource] `json:"headers,omitempty" nullable:"true"`
-	Secrets           PatchField[MCPSecretsPatch]                 `json:"secrets,omitempty"`
-	StartupTimeoutMs  PatchField[int64]                           `json:"startup_timeout_ms,omitempty"`
-	Transport         PatchField[string]                          `json:"transport,omitempty"`
-	URL               NullablePatchField[string]                  `json:"url,omitempty" nullable:"true"`
+
+	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio servers keep it true.
+	Oauth            PatchField[bool]            `json:"oauth,omitempty"`
+	Secrets          PatchField[MCPSecretsPatch] `json:"secrets,omitempty"`
+	StartupTimeoutMs PatchField[int64]           `json:"startup_timeout_ms,omitempty"`
+	Transport        PatchField[string]          `json:"transport,omitempty"`
+	URL              NullablePatchField[string]  `json:"url,omitempty" nullable:"true"`
 }
 
 // MCPSecretsPatch defines model for MCPSecretsPatch.

@@ -49,6 +49,7 @@ type Transport {
     url: String,
     headers: Dict(String, EnvValue),
     bearer_token_env_var: Option(String),
+    oauth: Bool,
   )
 }
 
@@ -157,7 +158,8 @@ fn http_decoder() -> decode.Decoder(Transport) {
     None,
     decode.optional(decode.string),
   )
-  decode.success(Http(url, headers, bearer))
+  use oauth <- decode.optional_field("oauth", True, decode.bool)
+  decode.success(Http(url, headers, bearer, oauth))
 }
 
 fn env_value_decoder() -> decode.Decoder(EnvValue) {
@@ -504,12 +506,13 @@ fn encode_server(server: Server) -> Json {
         #("env", encode_env_values(environment)),
         ..common
       ])
-    Http(url, headers, bearer) ->
+    Http(url, headers, bearer, oauth) ->
       json.object([
         #("type", json.string("http")),
         #("url", json.string(url)),
         #("headers", encode_env_values(headers)),
         #("bearerTokenEnvVar", json.nullable(bearer, json.string)),
+        #("oauth", json.bool(oauth)),
         ..common
       ])
   }

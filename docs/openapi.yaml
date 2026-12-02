@@ -12363,6 +12363,11 @@ components:
             - type: string
               maxLength: 256
             - type: 'null'
+        oauth:
+          type: boolean
+          description:
+            False never signs in with OAuth, so an HTTP server that asks for
+            authorization fails to connect. Stdio servers keep it true.
         enabled_tools:
           anyOf:
             - type: array
@@ -12400,6 +12405,7 @@ components:
           environment,
           headers,
           bearer_token_env_var,
+          oauth,
           enabled_tools,
           disabled_tools,
           startup_timeout_ms,
@@ -12509,6 +12515,11 @@ components:
             - type: string
               maxLength: 256
             - type: 'null'
+        oauth:
+          type: boolean
+          description:
+            False never signs in with OAuth, so an HTTP server that asks for
+            authorization fails to connect. Stdio servers keep it true.
         enabled_tools:
           anyOf:
             - type: array

@@ -41,6 +41,7 @@ const server = (over = {}) => ({
   environment: {},
   headers: {},
   bearer_token_env_var: null,
+  oauth: true,
   enabled_tools: null,
   disabled_tools: [],
   startup_timeout_ms: 20000,
@@ -95,6 +96,20 @@ test('credential: a stored Authorization header too, case-insensitively', () => 
     },
   });
   assert.deepEqual(credential(s), { kind: 'auth-header' });
+});
+
+test('credential: oauth off is none, unless a credential is sent', () => {
+  assert.deepEqual(credential(server({ oauth: false })), { kind: 'none' });
+  assert.equal(oauthCapable(server({ oauth: false })), false);
+  assert.equal(
+    needsSignIn(server({ oauth: false, auth: { state: 'needs_sign_in' } })),
+    false,
+  );
+  assert.equal(authLine(server({ oauth: false })), 'No sign-in');
+  assert.deepEqual(
+    credential(server({ oauth: false, bearer_token_env_var: 'T' })),
+    { kind: 'bearer-env', variable: 'T' },
+  );
 });
 
 test('credential: stdio is a process', () => {
@@ -421,6 +436,7 @@ test('patchFor: a new http oauth server sends the whole public shape', () => {
     arguments: [],
     cwd: null,
     bearer_token_env_var: null,
+    oauth: true,
     headers: {},
     environment: null,
     enabled_tools: null,
@@ -628,6 +644,24 @@ test('patchFor: a client id typed and then hidden (not oauth) is not sent', () =
     patchFor({ ...d, signIn: 'bearer', token: 't' }).secrets.oauth_client,
     undefined,
   );
+});
+
+test('patchFor: none turns oauth off, drops a stored token, and round-trips', () => {
+  const base = server({
+    secret_presence: { bearer_token: true, environment: [], headers: [] },
+  });
+  const patch = patchFor({ ...draftFor(base), signIn: 'none' }, base);
+  assert.equal(patch.oauth, false);
+  assert.equal(patch.bearer_token_env_var, null);
+  assert.equal(patch.secrets.bearer_token, null);
+  const off = server({ oauth: false });
+  assert.equal(draftFor(off).signIn, 'none');
+  assert.equal(patchFor(draftFor(off), off).oauth, false);
+  // every other choice, and every stdio server, keeps oauth on
+  for (const signIn of ['oauth', 'bearer', 'bearer-env'])
+    assert.equal(patchFor({ ...draftFor(off), signIn }, off).oauth, true);
+  const stdio = { ...draftFor(off), transport: 'stdio', command: 'x' };
+  assert.equal(patchFor(stdio, off).oauth, true);
 });
 
 test('sameDefinition ignores auth only', () => {

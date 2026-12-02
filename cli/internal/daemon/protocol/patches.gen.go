@@ -144,6 +144,9 @@ func (p MCPDefinitionPatch) MarshalJSON() ([]byte, error) {
 	if p.Headers.present {
 		fields["headers"] = p.Headers
 	}
+	if p.Oauth.present {
+		fields["oauth"] = p.Oauth
+	}
 	if p.Secrets.present {
 		fields["secrets"] = p.Secrets
 	}

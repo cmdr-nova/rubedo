@@ -366,6 +366,15 @@
               <input
                 type="radio"
                 name="{uid}-signin"
+                value="none"
+                bind:group={draft.signIn}
+              />
+              <span>none</span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="{uid}-signin"
                 value="oauth"
                 bind:group={draft.signIn}
               />
@@ -390,7 +399,12 @@
               <span>token from env</span>
             </label>
           </div>
-          {#if draft.signIn === 'oauth'}
+          {#if draft.signIn === 'none'}
+            <span class="hint"
+              >albedo never signs in to this server. If it asks for
+              authorization, it fails to connect.</span
+            >
+          {:else if draft.signIn === 'oauth'}
             <span class="hint">
               {authHeader
                 ? 'This server sends its own Authorization header, so albedo will not sign in to it.'

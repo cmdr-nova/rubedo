@@ -94,6 +94,7 @@ const definition = (extra = {}) => ({
   arguments: [],
   cwd: null,
   bearer_token_env_var: null,
+  oauth: true,
   headers: {},
   environment: {},
   enabled_tools: null,

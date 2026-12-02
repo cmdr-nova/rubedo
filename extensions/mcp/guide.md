@@ -64,6 +64,10 @@ sign-in through `/mcp`:
 }
 ```
 
+Set `"oauth": false` on a server that needs no sign-in at all (the web settings'
+**none** choice). Albedo then never starts an OAuth sign-in for it: a server
+that answers 401 fails to connect instead of asking you to sign in.
+
 Albedo stores OAuth credentials in `creds.json` with mode `0600`. Environment
 references in `env`, `headers`, and `bearerTokenEnvVar` resolve when the
 transport connects, not when settings are saved.
