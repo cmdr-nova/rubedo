@@ -668,15 +668,16 @@ name from `gleam.toml` unless the module supplies a compatible output name.
 through flake-parts and gathers each project's outputs and Rebar plugins.
 
 [workspace.nix](../nix/lib/workspace.nix) builds each library and extension on
-its own manifest with warnings as errors, checks formatting, runs tests, and
-installs its `ebin` and `package-interface.json`. Its source is rooted at the
-repository and unpacked at the package's own directory. It includes the
-package's own files and the `gleam.toml`, `src`, and `priv` of each locked path
-dependency at its manifest path. Relative workspace and vendored paths resolve
-as they do in a checkout. Each module exposes `packages.<name>` and
-`checks.<name>`, so `nix build .#aws_sigv4` builds one and `nix flake check`
-tests all of them. `packages.<name>.library` exposes the production-only library
-for standalone builds, such as `nix build .#albedo_sdk.library`.
+its own manifest with warnings as errors, checks formatting, runs the package
+tests when a `test/` directory exists, and installs its `ebin` and
+`package-interface.json`. Its source is rooted at the repository and unpacked at
+the package's own directory. It includes the package's own files and the
+`gleam.toml`, `src`, and `priv` of each locked path dependency at its manifest
+path. Relative workspace and vendored paths resolve as they do in a checkout.
+Each module exposes `packages.<name>` and `checks.<name>`, so
+`nix build .#aws_sigv4` builds one and `nix flake check` tests all of them.
+`packages.<name>.library` exposes the production-only library for standalone
+builds, such as `nix build .#albedo_sdk.library`.
 
 A package's check compiles only the package itself. Its dependencies are
 explicit inputs:

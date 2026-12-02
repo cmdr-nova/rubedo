@@ -169,8 +169,12 @@
       doCheck = true;
       checkPhase = ''
         runHook preCheck
-        gleam format --check src test
-        gleam test
+        if [ -d test ]; then
+          gleam format --check src test
+          gleam test
+        else
+          gleam format --check src
+        fi
         runHook postCheck
       '';
       installPhase = ''

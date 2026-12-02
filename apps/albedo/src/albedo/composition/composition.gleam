@@ -509,7 +509,7 @@ pub fn warnings(composition: Composition) -> List(String) {
 /// Every contribution's instructions, after one sentence naming where the
 /// session's capabilities are reached, worded from its actual tools. Two
 /// extensions that share a binding give the same text, said once.
-pub fn instructions(composition: Composition) -> String {
+pub fn instruction_blocks(composition: Composition) -> List(String) {
   let tools = list.map(tools(composition), fn(tool) { tool.definition.name })
   [
     reach(tools),
@@ -517,7 +517,6 @@ pub fn instructions(composition: Composition) -> String {
   ]
   |> list.filter(fn(value) { string.trim(value) != "" })
   |> list.unique
-  |> string.join("\n")
 }
 
 /// Every composition has the cell tool; a tool beside it is named, since its

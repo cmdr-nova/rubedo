@@ -74,7 +74,7 @@ pub type Prepared {
     cwd: String,
     owner: store.Store,
     composition: composition.Composition,
-    instructions: String,
+    instructions: List(String),
     context: List(ContextBlock),
     compaction_policy: Option(compaction_prompt.Policy),
   )
@@ -87,7 +87,7 @@ pub type Session {
     kernel: python.Kernel,
     owner: store.Store,
     composition: composition.Composition,
-    instructions: String,
+    instructions: List(String),
     context: List(ContextBlock),
     /// How the kernel came to be the session's: the adopting session tells
     /// the model what happened to its namespace from this.
@@ -170,7 +170,8 @@ pub type Cached {
   Cached(
     cwd: String,
     composition: composition.Composition,
-    instructions: String,
+    /// Shared text fragments. Only a consumer that needs a prompt joins them.
+    instructions: List(String),
     context: List(ContextBlock),
     loaded_revision: Option(String),
     basis: Option(Desired),

@@ -478,7 +478,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
   composition.requested(composed) |> list.length |> should.equal(4)
   composition.inactive(composed) |> list.length |> should.equal(3)
   // The broken bundle's instructions go with it; the python tool's stay.
-  let instructions = composition.instructions(composed)
+  let instructions = string.join(composition.instruction_blocks(composed), "\n")
   string.contains(instructions, "must disappear") |> should.be_false
   string.ends_with(instructions, python_tool.instructions) |> should.be_true
   process.receive(closed, 100) |> should.equal(Ok("prepared"))

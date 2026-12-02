@@ -25,7 +25,7 @@ class AgentsSwarmTests(unittest.TestCase):
         def script(request):
             last = request["messages"][-1]
             if last.get("role") == "user" and 'kind="task"' in latest_user(request):
-                return python("print('cell ran')")
+                return python("await mail.submit('parent', 'done')\nprint('cell ran')")
             return text("done")
 
         provider = Provider(script)
@@ -73,7 +73,10 @@ class AgentsSwarmTests(unittest.TestCase):
                         with app.api(f"/sessions/{child}?tail=0") as response:
                             json.load(response)
                     slowest = max(slowest, time.monotonic() - tick)
-                    if sum(map(len, answers)) >= ROOTS * CHILDREN:
+                    if all(
+                        set(senders) == set(children_by_root[root])
+                        for root, senders in zip(roots, answers)
+                    ):
                         break
                     time.sleep(0.5)
                 for session in children + roots:
@@ -137,7 +140,8 @@ class AgentsSwarmTests(unittest.TestCase):
                     item["mail"]["sender_session_id"]
                     for item in items
                     if item["kind"] == "user"
-                    and (item.get("mail") or {}).get("kind") == "unreviewed"
+                    and (item.get("mail") or {}).get("kind") == "message"
+                    and item["content"][0]["text"] == "done"
                 ]
             )
         return answers

@@ -84,9 +84,11 @@ see [linked workspaces](workspaces.md#linked-workspaces) for how a link change
 reaches a loaded session.
 
 `prepared` extracts the kernel-free composition, instructions, and context from
-an open session. The runtime can inspect commands from a prepared composition
-without opening a kernel. The [session actor](sessions.md) decides when to
-request and release a kernel.
+an open session. Prepared sessions keep references to the instruction fragments
+from their extensions. The runtime joins the fragments when a caller reads the
+prompt, so idle sessions can share the same instruction text. The runtime can
+inspect commands from a prepared composition without opening a kernel. The
+[session actor](sessions.md) decides when to request and release a kernel.
 
 ## Admission and worker lifetime
 

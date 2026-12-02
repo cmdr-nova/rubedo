@@ -180,7 +180,7 @@ pub fn build_cached(
 fn system_instructions(
   replacement: Option(String),
   composed: composition.Composition,
-) -> String {
+) -> List(String) {
   let base = option.unwrap(replacement, base_instructions)
   let frame = case
     composition.context(composed),
@@ -189,14 +189,15 @@ fn system_instructions(
     [], [] -> ""
     _, _ -> context_frame
   }
-  let extensions =
-    [composition.instructions(composed), frame]
-    |> list.filter(fn(value) { value != "" })
-    |> string.join("\n")
-  case replacement, extensions {
-    Some(_), "" -> base
-    Some(_), _ -> base <> "\n" <> extensions
-    None, _ -> base <> extensions
+  let instructions = composition.instruction_blocks(composed)
+  let blocks = case frame {
+    "" -> instructions
+    _ -> list.append(instructions, [frame])
+  }
+  let suffix = list.intersperse(blocks, "\n")
+  case replacement, suffix {
+    Some(_), [_, ..] -> [base, "\n", ..suffix]
+    _, _ -> [base, ..suffix]
   }
 }
 

@@ -1733,7 +1733,7 @@ fn serve(
         reply,
         dict.get(state.compositions, id)
           |> result.map(fn(cached) {
-            Some(#(cached.instructions, cached.context))
+            Some(#(string.concat(cached.instructions), cached.context))
           })
           |> result.unwrap(None),
       )
@@ -2062,7 +2062,7 @@ fn recover(
 }
 
 pub fn instructions(prepared: Prepared) -> String {
-  prepared.instructions
+  string.concat(prepared.instructions)
 }
 
 /// Asks every hook this session composed about one step of its turn.

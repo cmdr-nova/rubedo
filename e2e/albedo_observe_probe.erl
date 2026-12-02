@@ -17,7 +17,7 @@ trace_start() ->
     Tracer = spawn(fun() -> count(0, 0) end),
     register(albedo_observe_tracer, Tracer),
     {module, Catalog} = code:ensure_loaded('albedo@runtime@catalog'),
-    1 = erlang:trace_pattern({Catalog, walk_sources, 4}, true, [local]),
+    1 = erlang:trace_pattern({Catalog, walk_sources, '_'}, true, [local]),
     %% Lookups with and without options both count.
     2 = erlang:trace_pattern({file, read_link_info, '_'}, true, [local]),
     erlang:trace(all, true, [call, {tracer, Tracer}]),

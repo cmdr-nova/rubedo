@@ -389,19 +389,12 @@ class PersonasTest(unittest.TestCase):
         self.assertEqual(patched["prompts"]["sources"][0]["id"], "large-guide")
         self.assertNotEqual(created_id, plain_id)
 
-        # Bodies above the session HTTP allowance are still refused at admission.
-        oversized_id = operation_id()
+        # Admission rejects the declared size before reading the request body.
         with self.assertRaises(urllib.error.HTTPError) as rejected:
             self.api(
-                f"/sessions/{oversized_id}",
-                {
-                    "kind": "new",
-                    "workspace": self.workspace,
-                    "provider_profile": self.app.profile,
-                    "prompts": {"system": "x" * 1_120_000, "sources": []},
-                },
+                f"/sessions/{operation_id()}",
                 method="PUT",
-                headers={"If-None-Match": "*"},
+                headers={"If-None-Match": "*", "Content-Length": "1120000"},
             )
         self.assertEqual(rejected.exception.code, 413)
 

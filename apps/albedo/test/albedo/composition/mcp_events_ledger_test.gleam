@@ -6,15 +6,14 @@
 import albedo/history/conversation
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/scratch
 import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/transfer/transfers
-import albedo_bytes/ids
 import albedo_clock
 import albedo_ext_mcp/client
 import albedo_ext_mcp/events_ledger as ledger
 import albedo_ext_mcp/events_wire
-import albedo_file
 import albedo_model
 import albedo_property
 import albedo_sdk/input
@@ -180,7 +179,7 @@ pub fn polls_replay_once_and_keep_cursor_and_gap_across_restart_test_() -> albed
       20,
     ),
   )
-  let path = "/tmp/albedo-mcp-events-" <> ids.random_hex(16) <> ".sqlite"
+  let path = scratch.database()
   let #(db, scope) = open(path)
   create_session(db, session)
   let assert Ok(_) =
@@ -234,7 +233,7 @@ pub fn polls_replay_once_and_keep_cursor_and_gap_across_restart_test_() -> albed
       },
     )
   store.close(db)
-  albedo_file.delete(path)
+  scratch.remove_database(path)
 }
 
 /// Checking only durable history permits duplicate IDs within one batch.
