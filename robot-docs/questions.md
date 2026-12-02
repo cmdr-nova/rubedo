@@ -16,7 +16,7 @@ Each question is a dict with `question` and optional `id`, `label`, `options`,
 `multi`, `recommended`, and `placeholder`. An option is a label string or a dict
 with `label` and optional `description`. A question without options takes free
 text.
-[The types module](../extensions/questions/src/albedo_ext_questions/types.gleam)
+[The types module](../packages/albedo_questions/src/albedo_questions/types.gleam)
 validates a set and holds its bounds: one to eight questions, at most six
 options each, and the text limits named by its `max_` constants. It fills a
 missing `id` with `q1`, `q2`, and so on, and rejects duplicate ids.
@@ -51,7 +51,7 @@ session can read only sets it asked or was asked.
 
 ## Delivery
 
-[The ledger](../extensions/questions/src/albedo_ext_questions/ledger.gleam)
+[The ledger](../packages/albedo_questions/src/albedo_questions/ledger.gleam)
 settles a set and posts to the [inbox](inbox.md) in one transaction. Each post
 uses `Steer` delivery and a `Once` key built from the set id.
 
@@ -70,6 +70,12 @@ with `to=None`, and the target agent answers the rest. Settling a set that is no
 longer open is a conflict. A session can hold 32 open sets it asked. `ask` fails
 with `full` beyond that.
 
+A person's client names itself when it settles a set: the terminal client sends
+`terminal`, the web client `web`, and a Discord card `discord`. The set keeps
+the name as `settled_via`. The `<answers>` block carries it as `via`, and the
+transcript line says where, as in "answered CLI auth design in Discord". A
+client that sends no name leaves all three without one.
+
 ## HTTP
 
 [The service](../extensions/questions/src/albedo_ext_questions/service.gleam)
@@ -82,10 +88,10 @@ request and resource fields.
 - `POST /sets/{set_id}/answer` and `POST /sets/{set_id}/dismiss` settle a set
   addressed to the person. Both refuse a set addressed to an agent.
 
-A settling request may carry the `revision` it read. A revision that no longer
-matches is refused with 409. Promotion by `questions.wait` changes the revision.
-Do not replay a settling request automatically. After a 409, read the sets
-again.
+A settling request may carry the `revision` it read and a `via` naming the
+client. A revision that no longer matches is refused with 409. Promotion by
+`questions.wait` changes the revision. Do not replay a settling request
+automatically. After a 409, read the sets again.
 
 Asking, withdrawing, waiting, and settling over HTTP each mark the asking
 session's listing URL changed. A client re-reads the open sets when an extension
@@ -113,10 +119,24 @@ and draws from the store in
 `{selected, custom}` objects and the revision they read. Both keep the last sets
 they read when a refresh fails.
 
+A set can also settle where a client hears no notice, as on a Discord card. The
+answer still arrives as the person's message, so each client reads the open sets
+again when a message lands while it holds one.
+
+## Discord
+
+`await discord.ask(...)` asks the person the same way and also shows the set as
+a card in the bot owner's DM. See
+[Discord question cards](../extensions/discord/README.md#question-cards).
+
 ## Storage
 
 The `question_sets` table holds each set with its questions and answers as JSON.
-The extension
+The table belongs to the questions extension. Its SQL lives in the shared
+[`albedo_questions`](../packages/albedo_questions/README.md) library, which runs
+under the owner's handle for any extension that declares it
+([shared library tables](extensions.md#shared-library-tables)). `settled_via`
+came later as an [additive migration](migrations.md). The extension
 [carries a moved session's rows](../extensions/questions/src/albedo_ext_questions/transfer.gleam)
 to the destination daemon and deletes a session's rows when the session is
 deleted. Rows a deleted session was only the target of stay until their asker
@@ -131,3 +151,4 @@ withdraws them.
 - [Terminal client](tui.md)
 - [Web client](web.md)
 - [Plugins](plugins.md)
+- [Discord](../extensions/discord/README.md)

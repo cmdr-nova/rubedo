@@ -1842,7 +1842,7 @@ export interface paths {
         put?: never;
         /**
          * Submit answers to an open user-facing question set
-         * @description Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+         * @description Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery. `via` names the client that settled it, such as `terminal` or `web`, and the answer the session reads says so.
          */
         post: operations["answerQuestionSet"];
         delete?: never;
@@ -7743,6 +7743,7 @@ export interface components {
             created_at: number;
             updated_at: number;
             settled_at: number | null;
+            settled_via: string;
         };
         QuestionSetList: {
             sets: components["schemas"]["QuestionSet"][];
@@ -7752,10 +7753,12 @@ export interface components {
                 [key: string]: unknown;
             };
             revision?: number;
+            via?: string;
         };
         QuestionDismissRequest: {
             reason?: string;
             revision?: number;
+            via?: string;
         };
     };
     responses: {

@@ -3,14 +3,21 @@
 //// bot sees. Channels and messages are named as `refs` numbers them (a
 //// snowflake is still accepted).
 
+import albedo_ext_discord/cards
 import albedo_ext_discord/generated/sql/memory_sql
 import albedo_ext_discord/ingest
+import albedo_ext_discord/interactions
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
 import albedo_ext_discord/media_refs
 import albedo_ext_discord/refs
 import albedo_ext_discord/service
 import albedo_json
+import albedo_questions/asking
+import albedo_questions/ledger as questions
+import albedo_questions/types as question_types
+import albedo_sdk/family
+import albedo_sdk/host
 import albedo_sdk/rpc
 import albedo_sdk/settings
 import albedo_sdk/storage
@@ -27,6 +34,7 @@ import sqlight
 type Error {
   Refused(code: String, message: String)
   Stored(ledger.Error)
+  Asked(questions.Error)
 }
 
 pub fn handle(
@@ -54,7 +62,101 @@ fn describe(error: Error) -> #(String, String) {
     Stored(ledger.Invalid(message)) -> #("invalid", message)
     Stored(ledger.Storage(message)) -> #("storage", message)
     Stored(_) -> #("conflict", "the bot changed; try again")
+    Asked(questions.Invalid(message)) -> #("invalid", message)
+    Asked(questions.Forbidden(message)) -> #("forbidden", message)
+    Asked(questions.Conflict(message)) -> #("conflict", message)
+    Asked(questions.Full) -> #(
+      "full",
+      "this session has too many open question sets; wait for or withdraw some first",
+    )
+    Asked(questions.NotFound) -> #("not_found", "no such question set")
+    Asked(questions.Storage(message)) -> #("storage", message)
   }
+}
+
+/// `discord.ask`: asks the person a question set, as `questions.ask` does,
+/// and shows it as a card in the owner's DM. The set is announced to the
+/// session's clients, and a blocking one ends the turn, only once the card
+/// is up. A card that cannot be posted withdraws the set.
+pub fn ask_owner(
+  gateway: manager.Manager,
+  context: host.Context,
+  args: dynamic.Dynamic,
+) -> Result(json.Json, #(String, String)) {
+  rpc.serve(
+    "discord.ask",
+    args,
+    fn(_, args) {
+      use bot <- result.try(
+        stored(ledger.for_session(context.storage, context.session)),
+      )
+      use #(raw, blocking, title) <- result.try(
+        parse(args, ["questions", "blocking", "title"], {
+          use raw <- decode.field("questions", decode.dynamic)
+          use blocking <- decode.optional_field("blocking", True, decode.bool)
+          use title <- decode.optional_field(
+            "title",
+            "",
+            decode.optional(decode.string) |> decode.map(option.unwrap(_, "")),
+          )
+          decode.success(#(raw, blocking, title))
+        }),
+      )
+      use member <- result.try(
+        family.get(context.storage, context.session)
+        |> result.map_error(Refused("storage", _)),
+      )
+      use set <- result.try(
+        asking.create(
+          context.storage,
+          context.inbox,
+          context.session,
+          option.is_some(member),
+          raw,
+          title,
+          blocking,
+        )
+        |> result.map_error(Asked),
+      )
+      let shown = {
+        use answer <- result.try(
+          ask(gateway, bot, [
+            #("op", json.string("card")),
+            #("user_id", json.string(bot.owner_id)),
+            #("components", cards.message(set, cards.new())),
+          ]),
+        )
+        use #(message, channel) <- result.try(
+          decode.run(answer, {
+            use message <- decode.field("id", decode.string)
+            use channel <- decode.field("channel_id", decode.string)
+            decode.success(#(message, channel))
+          })
+          |> result.replace_error(Refused("discord", unexpected)),
+        )
+        interactions.record(context.storage, bot.id, set.id, channel, message)
+        |> result.map_error(Refused("storage", _))
+      }
+      case shown {
+        Ok(Nil) -> {
+          asking.announce(context.session_state, set)
+          Ok(question_types.set_to_json(set))
+        }
+        Error(refused) -> {
+          let _ =
+            questions.withdraw(
+              context.storage,
+              context.inbox,
+              context.session,
+              set.id,
+              "could not be shown in Discord",
+            )
+          Error(refused)
+        }
+      }
+    },
+    describe,
+  )
 }
 
 fn parse(

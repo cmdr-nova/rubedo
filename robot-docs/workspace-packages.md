@@ -403,6 +403,9 @@ and build no extension themselves (see
 - [`albedo_rolling`](../packages/albedo_rolling/src/albedo_rolling.gleam)
   implements the rolling compaction strategy, which `rolling` installs and
   snapcompact's text fallback runs. Its summary table belongs to `rolling`.
+- [`albedo_questions`](../packages/albedo_questions/src/albedo_questions/ledger.gleam)
+  holds structured question sets and their ledger, which `questions` serves and
+  `discord` shows as cards. The table belongs to `questions`.
 
 A library that touches tables keeps them under the extension that owns them so
 their names and schemas remain unchanged when code moves, and runs its SQL under
@@ -422,8 +425,8 @@ directory:
 - **Features.** `agents`, `artifacts`, `commands`, `discord`,
   [`honcho`](../extensions/honcho/README.md), `imagegen`, `links`, `mail`,
   `mcp`, `memory`, `notes`, `paperclips`, `personas`, `photon`, `proxy`,
-  [`questions`](questions.md), `run`,
-  `schedule`, `skills`, `warm`, `web_search`, `webhooks`, and `work`.
+  [`questions`](questions.md), `run`, `schedule`, `skills`, `warm`,
+  `web_search`, `webhooks`, and `work`.
 - **Compaction extensions.** `lcm`, `persistent_agent`, `rolling`, and
   `snapcompact`.
 
@@ -524,9 +527,10 @@ lowest first:
 
 Today `albedo_sdk`, `albedo_model`, `albedo_model_stream`, and the provider wire
 packages `albedo_openai`, `albedo_anthropic`, and `albedo_gemini` sit in the
-second layer. The shared libraries `albedo_models_dev`, `albedo_lcm`, and
-`albedo_rolling` along with the [extension packages](#current-packages) sit in
-the third, and every other package sits in the first.
+second layer. The shared libraries `albedo_models_dev`, `albedo_lcm`,
+`albedo_questions`, and `albedo_rolling` along with the
+[extension packages](#current-packages) sit in the third, and every other
+package sits in the first.
 
 The compiler holds the SDK below albedo because importing an albedo module from
 the SDK fails to build. The compiler and the checks below enforce the same
@@ -596,6 +600,7 @@ albedo_models_dev -> albedo_bytes, albedo_file, albedo_model, albedo_process,
 albedo_lcm       -> albedo_clock, albedo_model, albedo_process, albedo_sdk,
                     albedo_sqlite
 albedo_rolling   -> albedo_model, albedo_sdk, albedo_sqlite
+albedo_questions -> albedo_bytes, albedo_clock, albedo_sdk, albedo_sqlite
 albedo_ext_<dir> -> albedo_sdk, and the general packages, provider packages
                     and shared libraries its gleam.toml names
 albedo           -> every package above
@@ -610,6 +615,7 @@ albedo_models_dev <- albedo_ext_models and the provider extensions
                      opencode_go, opencode_zen and perplexity
 albedo_lcm        <- albedo_ext_lcm, albedo_ext_persistent_agent
 albedo_rolling    <- albedo_ext_rolling, albedo_ext_snapcompact
+albedo_questions  <- albedo_ext_questions, albedo_ext_discord
 ```
 
 A package below the SDK cannot call it, and no package can call albedo's own

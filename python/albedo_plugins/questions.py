@@ -31,6 +31,8 @@ class QuestionSet(Record):
     `.resolved` maps each question id to its typed answer (`str | list[str] | None`)
     once settled (or `None` while still open). `.answers` maps each question id
     to an `AnswerRecord` (`selected`, `indices`, `custom`, `skipped`, `value`).
+    `.settled_via` is where the person settled it ("discord", "terminal",
+    "web"), or "" when their client did not say.
     """
 
     id: str
@@ -45,13 +47,14 @@ class QuestionSet(Record):
     answers: Record | None
     resolved: Record | None
     reason: str
+    settled_via: str
     revision: int
     created_at: int
     updated_at: int
     settled_at: int | None
 
 
-def _wrap_set(raw: dict[str, object]) -> QuestionSet:
+def wrap_set(raw: dict[str, object]) -> QuestionSet:
     data = dict(raw)
     raw_qs = data.get("questions")
     if isinstance(raw_qs, list):
@@ -117,7 +120,7 @@ async def ask(
     if target is not None:
         payload["to"] = target
     raw = cast(dict[str, object], await host("questions.ask", payload))
-    return _wrap_set(raw)
+    return wrap_set(raw)
 
 
 class Questions:
@@ -148,14 +151,14 @@ class Questions:
             builtins.list[dict[str, object]],
             await host("questions.list", payload),
         )
-        return [_wrap_set(item) for item in raw]
+        return [wrap_set(item) for item in raw]
 
     async def get(self, id: str) -> QuestionSet:
         """Fetch one question set by id with typed `.resolved` and `.answers`."""
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.get(id): id must be a non-empty string")
         raw = cast(dict[str, object], await host("questions.get", {"id": id.strip()}))
-        return _wrap_set(raw)
+        return wrap_set(raw)
 
     async def answer(
         self,
@@ -181,7 +184,7 @@ class Questions:
                 {"id": id.strip(), "answers": dict(answers)},
             ),
         )
-        return _wrap_set(raw)
+        return wrap_set(raw)
 
     async def dismiss(self, id: str, *, reason: str = "") -> QuestionSet:
         """Decline an open question set addressed to this agent."""
@@ -191,7 +194,7 @@ class Questions:
             dict[str, object],
             await host("questions.dismiss", {"id": id.strip(), "reason": reason}),
         )
-        return _wrap_set(raw)
+        return wrap_set(raw)
 
     async def withdraw(self, id: str, *, reason: str = "") -> QuestionSet:
         """Withdraw an open question set you asked (e.g. an async question you
@@ -202,7 +205,7 @@ class Questions:
             dict[str, object],
             await host("questions.withdraw", {"id": id.strip(), "reason": reason}),
         )
-        return _wrap_set(raw)
+        return wrap_set(raw)
 
     async def wait(self, id: str) -> QuestionSet:
         """Promote an open async question set you asked to blocking and end
@@ -210,7 +213,7 @@ class Questions:
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.wait(id): id must be a non-empty string")
         raw = cast(dict[str, object], await host("questions.wait", {"id": id.strip()}))
-        return _wrap_set(raw)
+        return wrap_set(raw)
 
 
 def setup(api: PythonApi) -> dict[str, object]:

@@ -125,8 +125,9 @@ The questions ledger holds the question sets a session asked.
 `GET /extensions/questions/sessions/{session_id}` lists the sets that session
 asked the human, open ones unless `status=all`. Humans settle a set with POST
 `/extensions/questions/sets/{set_id}/answer` or `.../dismiss`. A request may
-carry the `revision` it read. A stale revision or an already settled set is 409.
-A set addressed to an agent is 403. Settling posts the result to the asking
+carry the `revision` it read, and a `via` naming the client, which the answer
+the session reads repeats. A stale revision or an already settled set is 409. A
+set addressed to an agent is 403. Settling posts the result to the asking
 session's inbox in the same transaction. Do not retry a settling POST after
 response loss. Read the set instead. [Questions](../robot-docs/questions.md)
 describes the owners and the accepted answer forms. OpenAPI defines the request

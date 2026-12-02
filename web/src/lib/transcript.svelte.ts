@@ -689,6 +689,7 @@ export class Transcript {
       applyEvent(value: unknown): void;
     },
     readonly userQuestions?: {
+      readonly waiting: boolean;
       refresh(forceOpen?: boolean): Promise<void>;
     },
   ) {
@@ -1028,6 +1029,9 @@ export class Transcript {
           break;
         case 'message':
           this.#commit(null);
+          // An answer given somewhere this client hears no notice from, such
+          // as a Discord card, still arrives as a message.
+          if (this.userQuestions?.waiting) void this.userQuestions.refresh();
           break;
         case 'note':
           this.#pushNote(event.data);

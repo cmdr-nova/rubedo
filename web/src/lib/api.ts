@@ -2626,7 +2626,11 @@ export async function answerQuestionSet(
   return unwrap(
     await apiClient.POST('/extensions/questions/sets/{set_id}/answer', {
       params: { path: { set_id: setId } },
-      body: revision !== undefined ? { answers, revision } : { answers },
+      body: {
+        answers,
+        via: 'web',
+        ...(revision !== undefined ? { revision } : {}),
+      },
     }),
   );
 }
@@ -2640,6 +2644,7 @@ export async function dismissQuestionSet(
     await apiClient.POST('/extensions/questions/sets/{set_id}/dismiss', {
       params: { path: { set_id: setId } },
       body: {
+        via: 'web',
         ...(reason ? { reason } : {}),
         ...(revision !== undefined ? { revision } : {}),
       },

@@ -1,15 +1,17 @@
 //// Structured blocking and async questions from agents to the user or to
 //// other agents.
 
-import albedo_ext_questions/generated/sql/ledger_sql
-import albedo_ext_questions/ledger
 import albedo_ext_questions/rpc
 import albedo_ext_questions/service
 import albedo_ext_questions/transfer
+import albedo_questions/generated/sql/ledger_sql
+import albedo_questions/generated/sql/migrations/settled_via_sql
+import albedo_questions/ledger
 import albedo_sdk/capability
 import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/host
+import albedo_sdk/migration
 import albedo_sdk/service as http_service
 import gleam/json
 import gleam/option.{None}
@@ -20,7 +22,13 @@ pub fn extension() -> extension.Extension {
     description: "Structured blocking and async questions for the user or between agents.",
     requires: [],
     plugins: [
-      extension.ToolPlugin(instructions, [], ["questions"], [
+      // A defaulted column: a build without it reads the rows it knows.
+      extension.MigrationPlugin(extension.column_migration(
+        "questions_settled_via",
+        migration.Additive,
+        settled_via_sql.add_settled_via,
+      )),
+      extension.ToolPlugin(instructions, [], ["questions"], [], [
         #("questions", fn(context: host.Context, method, arguments) {
           rpc.handle(context, method, arguments)
         }),

@@ -1,9 +1,13 @@
-//// SQLite persistence and atomic inbox delivery for question sets.
+//// SQLite persistence and atomic inbox delivery for question sets. The
+//// `questions` extension owns the table. Every function takes its caller's
+//// storage handle and runs under the owner's (`storage.as_owner`), so an
+//// extension that presents sets elsewhere declares
+//// `extension.FeaturePlugin(ledger.owner())`.
 
 import albedo_bytes/ids
 import albedo_clock
-import albedo_ext_questions/generated/sql/ledger_sql
-import albedo_ext_questions/types.{
+import albedo_questions/generated/sql/ledger_sql
+import albedo_questions/types.{
   type AnswerEntry, type Question, type QuestionSet, Open, QuestionSet,
 }
 import albedo_sdk/input
@@ -21,6 +25,38 @@ import gleam/string
 import sqlight
 
 pub const tables = ["question_sets"]
+
+/// The owner of the question tables.
+pub fn owner() -> storage.Owner {
+  storage.owned_by("questions", tables)
+}
+
+/// The owner's handle for `caller`, for the sets `session` asked or was
+/// asked. The questions extension reads its own table for any session, as it
+/// did before this library held the SQL, so its service's unbound handle
+/// passes. Any other caller must be allowed that session's data.
+fn owned(
+  caller: storage.Storage,
+  session: String,
+) -> Result(storage.Storage, Error) {
+  case storage.as_owner(caller, owner(), Some(session)) {
+    Ok(handle) -> Ok(handle)
+    Error(refused) ->
+      case storage.as_owner(caller, owner(), None) {
+        // `as_owner` answers the caller's own handle only to the owner.
+        Ok(handle) if handle == caller -> Ok(handle)
+        _ -> Error(Storage(refused))
+      }
+  }
+}
+
+/// The owner's handle for a call keyed by a set's id. The caller cannot name
+/// the session before the row is read, and a set's id is given only to the
+/// session that asked it, the agent it is addressed to, and the person's
+/// clients, so holding it is what admits the call.
+fn by_id(caller: storage.Storage) -> Result(storage.Storage, Error) {
+  storage.as_owner(caller, owner(), None) |> result.map_error(Storage)
+}
 
 pub const max_open_per_session = 32
 
@@ -66,6 +102,7 @@ fn from_row(row: ledger_sql.SetRow) -> Result(QuestionSet, Error) {
     created_at: row.created_at,
     updated_at: row.updated_at,
     settled_at: row.settled_at,
+    settled_via: row.settled_via,
   ))
 }
 
@@ -73,7 +110,7 @@ fn from_row(row: ledger_sql.SetRow) -> Result(QuestionSet, Error) {
 /// posts `<question-request>` to the target agent's inbox in the same
 /// transaction so the agent receives it immediately.
 pub fn create(
-  store: storage.Storage,
+  caller: storage.Storage,
   inbox: input.Inbox,
   session: String,
   asker_name: String,
@@ -93,6 +130,7 @@ pub fn create(
     True -> 1
     False -> 0
   }
+  use store <- result.try(owned(caller, session))
   storage.query(store, fn(db) {
     use <- storage.transaction_with(db, Storage)
     use open_count <- result.try(
@@ -151,22 +189,16 @@ pub fn create(
   })
 }
 
-pub fn get(store: storage.Storage, id: String) -> Result(QuestionSet, Error) {
-  storage.snapshot(store, fn(db) {
-    use rows <- result.try(
-      ledger_sql.get_set(db: db, id: id) |> result.map_error(Storage),
-    )
-    case rows {
-      [row, ..] -> from_row(row)
-      [] -> Error(NotFound)
-    }
-  })
+pub fn get(caller: storage.Storage, id: String) -> Result(QuestionSet, Error) {
+  use store <- result.try(by_id(caller))
+  storage.snapshot(store, load_in(_, id))
 }
 
 pub fn list_open_user_sets(
-  store: storage.Storage,
+  caller: storage.Storage,
   session: String,
 ) -> Result(List(QuestionSet), Error) {
+  use store <- result.try(owned(caller, session))
   storage.snapshot(store, fn(db) {
     use rows <- result.try(
       ledger_sql.list_open_user_sets(db: db, session: session, limit: max_page)
@@ -177,9 +209,10 @@ pub fn list_open_user_sets(
 }
 
 pub fn list_all_user_sets(
-  store: storage.Storage,
+  caller: storage.Storage,
   session: String,
 ) -> Result(List(QuestionSet), Error) {
+  use store <- result.try(owned(caller, session))
   storage.snapshot(store, fn(db) {
     use rows <- result.try(
       ledger_sql.list_all_user_sets(db: db, session: session, limit: max_page)
@@ -190,9 +223,10 @@ pub fn list_all_user_sets(
 }
 
 pub fn list_session_sets(
-  store: storage.Storage,
+  caller: storage.Storage,
   session: String,
 ) -> Result(List(QuestionSet), Error) {
+  use store <- result.try(owned(caller, session))
   storage.snapshot(store, fn(db) {
     use rows <- result.try(
       ledger_sql.list_session_sets(db: db, session: session, limit: max_page)
@@ -205,14 +239,17 @@ pub fn list_session_sets(
 /// Settles an open question set with typed answers and atomically posts
 /// `<answers>` to the asking session's inbox (`delivery: Steer`).
 pub fn answer(
-  store: storage.Storage,
+  caller: storage.Storage,
   inbox: input.Inbox,
   id: String,
   by_agent: Option(#(String, String)),
   expected_revision: Int,
   answers: Dict(String, AnswerEntry),
+  via: String,
 ) -> Result(QuestionSet, Error) {
+  use via <- result.try(types.validate_via(via) |> result.map_error(Invalid))
   let now = albedo_clock.system_ms()
+  use store <- result.try(by_id(caller))
   storage.query(store, fn(db) {
     use <- storage.transaction_with(db, Storage)
     use current <- result.try(load_in(db, id))
@@ -225,6 +262,7 @@ pub fn answer(
       "answered",
       answers_json,
       "",
+      via,
       expected_revision,
       now,
     ))
@@ -261,17 +299,20 @@ pub fn answer(
 /// Dismisses an open question set and atomically posts the dismissal to the
 /// asking session's inbox (`delivery: Steer`).
 pub fn dismiss(
-  store: storage.Storage,
+  caller: storage.Storage,
   inbox: input.Inbox,
   id: String,
   by_agent: Option(#(String, String)),
   expected_revision: Int,
   reason: String,
+  via: String,
 ) -> Result(QuestionSet, Error) {
   use reason <- result.try(
     types.validate_reason(reason) |> result.map_error(Invalid),
   )
+  use via <- result.try(types.validate_via(via) |> result.map_error(Invalid))
   let now = albedo_clock.system_ms()
+  use store <- result.try(by_id(caller))
   storage.query(store, fn(db) {
     use <- storage.transaction_with(db, Storage)
     use current <- result.try(load_in(db, id))
@@ -282,6 +323,7 @@ pub fn dismiss(
       "dismissed",
       None,
       reason,
+      via,
       expected_revision,
       now,
     ))
@@ -318,7 +360,7 @@ pub fn dismiss(
 /// Withdraws an open question set owned by `session`. If it targeted another
 /// agent, leaves a NextTurn note so that agent knows not to answer it.
 pub fn withdraw(
-  store: storage.Storage,
+  caller: storage.Storage,
   inbox: input.Inbox,
   session: String,
   id: String,
@@ -328,6 +370,7 @@ pub fn withdraw(
     types.validate_reason(reason) |> result.map_error(Invalid),
   )
   let now = albedo_clock.system_ms()
+  use store <- result.try(by_id(caller))
   storage.query(store, fn(db) {
     use <- storage.transaction_with(db, Storage)
     use current <- result.try(load_in(db, id))
@@ -347,6 +390,7 @@ pub fn withdraw(
       "withdrawn",
       None,
       reason,
+      "",
       0,
       now,
     ))
@@ -381,11 +425,12 @@ pub fn withdraw(
 
 /// Promotes an open async question set owned by `session` to blocking.
 pub fn promote_blocking(
-  store: storage.Storage,
+  caller: storage.Storage,
   session: String,
   id: String,
 ) -> Result(QuestionSet, Error) {
   let now = albedo_clock.system_ms()
+  use store <- result.try(by_id(caller))
   storage.query(store, fn(db) {
     use <- storage.transaction_with(db, Storage)
     use current <- result.try(load_in(db, id))
@@ -449,6 +494,7 @@ fn settle_in(
   status: String,
   answers_json: Option(String),
   reason: String,
+  via: String,
   expected_revision: Int,
   now: Int,
 ) -> Result(QuestionSet, Error) {
@@ -458,6 +504,7 @@ fn settle_in(
       status: status,
       answers_json: answers_json,
       reason: reason,
+      via: via,
       now: now,
       id: id,
       expected_revision: expected_revision,
@@ -503,6 +550,7 @@ pub fn format_answers_for_model(set: QuestionSet) -> String {
   <> "\""
   <> title_attr
   <> from_attr
+  <> via_attr(set)
   <> ">\n"
   <> string.join(bullets, "\n")
   <> "\n\ntyped values: "
@@ -514,10 +562,12 @@ pub fn format_answers_for_model(set: QuestionSet) -> String {
 }
 
 pub fn format_answers_display(set: QuestionSet) -> String {
-  let header = case set.title {
-    "" -> "answered questions"
-    t -> "answered " <> t
-  }
+  let header =
+    case set.title {
+      "" -> "answered questions"
+      t -> "answered " <> t
+    }
+    <> types.via_phrase(set.settled_via)
   let answers = option.unwrap(set.answers, dict.new())
   let lines =
     list.map(set.questions, fn(q) {
@@ -555,16 +605,19 @@ pub fn format_dismissed_for_model(set: QuestionSet) -> String {
   <> "\""
   <> title_attr
   <> from_attr
+  <> via_attr(set)
   <> " status=\"dismissed\">\n"
   <> reason_line
   <> "\n</answers>"
 }
 
 pub fn format_dismissed_display(set: QuestionSet) -> String {
-  let base = case set.title {
-    "" -> "dismissed questions"
-    t -> "dismissed " <> t
-  }
+  let base =
+    case set.title {
+      "" -> "dismissed questions"
+      t -> "dismissed " <> t
+    }
+    <> types.via_phrase(set.settled_via)
   case set.reason {
     "" -> base
     r -> base <> ": " <> r
@@ -645,6 +698,14 @@ pub fn format_request_display(set: QuestionSet) -> String {
   <> " ("
   <> set.id
   <> ")"
+}
+
+/// ` via="discord"` when the person's client named itself.
+fn via_attr(set: QuestionSet) -> String {
+  case set.settled_via {
+    "" -> ""
+    via -> " via=\"" <> escape_attr(via) <> "\""
+  }
 }
 
 fn escape_attr(text: String) -> String {

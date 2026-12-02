@@ -701,6 +701,7 @@
   "lcm_preparation_test.py",
   "persistent_agent_test.py",
 ]
+"packages/albedo_questions/**" = ["questions_test.py", "discord_test.py"]
 "packages/albedo_rolling/**" = [
   "compaction_progress_test.py",
   "compaction_test.py",

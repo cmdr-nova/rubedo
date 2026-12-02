@@ -1,7 +1,7 @@
 //// HTTP endpoints and session sidebar glance for `/extensions/questions`.
 
-import albedo_ext_questions/ledger
-import albedo_ext_questions/types
+import albedo_questions/ledger
+import albedo_questions/types
 import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/http_api as api
@@ -64,11 +64,12 @@ pub fn dispatch(
       Ok(api.reply(200, types.set_to_json(set)))
     }
     Post, ["sets", set_id, "answer"] -> {
-      use #(raw_answers, revision) <- result.try(
-        api.body(req, ["answers", "revision"], {
+      use #(raw_answers, revision, via) <- result.try(
+        api.body(req, ["answers", "revision", "via"], {
           use answers <- decode.field("answers", decode.dynamic)
           use revision <- decode.optional_field("revision", 0, decode.int)
-          decode.success(#(answers, revision))
+          use via <- decode.optional_field("via", "", decode.string)
+          decode.success(#(answers, revision, via))
         }),
       )
       use existing <- result.try(
@@ -86,6 +87,7 @@ pub fn dispatch(
           None,
           revision,
           normalized,
+          via,
         )
         |> result.map_error(failure),
       )
@@ -93,15 +95,16 @@ pub fn dispatch(
       Ok(api.reply(200, types.set_to_json(settled)))
     }
     Post, ["sets", set_id, "dismiss"] -> {
-      use #(reason, revision) <- result.try(
-        api.body(req, ["reason", "revision"], {
+      use #(reason, revision, via) <- result.try(
+        api.body(req, ["reason", "revision", "via"], {
           use reason <- decode.optional_field(
             "reason",
             "",
             decode.optional(decode.string) |> decode.map(option.unwrap(_, "")),
           )
           use revision <- decode.optional_field("revision", 0, decode.int)
-          decode.success(#(reason, revision))
+          use via <- decode.optional_field("via", "", decode.string)
+          decode.success(#(reason, revision, via))
         }),
       )
       use settled <- result.try(
@@ -112,6 +115,7 @@ pub fn dispatch(
           None,
           revision,
           reason,
+          via,
         )
         |> result.map_error(failure),
       )

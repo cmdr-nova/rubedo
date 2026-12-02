@@ -1013,6 +1013,12 @@ on no session's data, such as `initialise`.
   takes a handle runs under it, including those
   [`albedo_lcm`](../packages/albedo_lcm/src/albedo_lcm.gleam) calls.
   `coding-lcm` and `persistent-agent` declare it.
+- [`albedo_questions/ledger`](../packages/albedo_questions/src/albedo_questions/ledger.gleam)
+  declares `ledger.owner()`, owned by `questions`. `discord` declares it to read
+  and settle the sets its cards show. A function keyed by a session runs under
+  that session, and the owner's own unbound handle passes for its HTTP service.
+  A function keyed by a set's id passes `None`, because the caller cannot name
+  the session before the row is read: holding the id is what admits the call.
 - [`albedo_models_dev`](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
   touches no tables, so it declares no owner.
 
@@ -1664,6 +1670,10 @@ library does not enable an extension or substitute for selecting a provider.
 - [`albedo_rolling`](../packages/albedo_rolling/src/albedo_rolling.gleam) holds
   the rolling strategy, which `rolling` installs and `snapcompact`'s fallback
   runs. `rolling` owns its table.
+
+- [`albedo_questions`](../packages/albedo_questions/src/albedo_questions/ledger.gleam)
+  holds question sets and their ledger. `questions` owns the table and serves
+  it, and `discord` shows a set as a card.
 
 The lint knows the libraries by name in
 [`layout.libraries`](../tools/lint/src/albedo_lint/layout.gleam). An extension

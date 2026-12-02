@@ -3318,12 +3318,14 @@ type QuestionAnswerEntry struct {
 type QuestionAnswerRequest struct {
 	Answers  map[string]interface{} `json:"answers"`
 	Revision *int64                 `json:"revision,omitempty"`
+	Via      *string                `json:"via,omitempty"`
 }
 
 // QuestionDismissRequest defines model for QuestionDismissRequest.
 type QuestionDismissRequest struct {
 	Reason   *string `json:"reason,omitempty"`
 	Revision *int64  `json:"revision,omitempty"`
+	Via      *string `json:"via,omitempty"`
 }
 
 // QuestionItem defines model for QuestionItem.
@@ -3360,6 +3362,7 @@ type QuestionSet struct {
 	// SessionID Opaque identity. Never infer a resource type or route from its contents.
 	SessionID       ID     `json:"session_id"`
 	SettledAt       *int64 `json:"settled_at" nullable:"true"`
+	SettledVia      string `json:"settled_via"`
 	Status          string `json:"status"`
 	TargetName      string `json:"target_name"`
 	TargetSessionID *ID    `json:"target_session_id" nullable:"true"`
@@ -6970,7 +6973,7 @@ type ClientInterface interface {
 
 	// AnswerQuestionSetWithBody Submit answers to an open user-facing question set
 	//
-	// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+	// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery. `via` names the client that settled it, such as `terminal` or `web`, and the answer the session reads says so.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6979,7 +6982,7 @@ type ClientInterface interface {
 
 	// AnswerQuestionSet Submit answers to an open user-facing question set
 	//
-	// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+	// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery. `via` names the client that settled it, such as `terminal` or `web`, and the answer the session reads says so.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9868,7 +9871,7 @@ func (c *Client) GetQuestionSet(ctx context.Context, setID ID, reqEditors ...Req
 
 // AnswerQuestionSetWithBody Submit answers to an open user-facing question set
 //
-// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery. `via` names the client that settled it, such as `terminal` or `web`, and the answer the session reads says so.
 //
 // Takes any type of body and a specified content type.
 //
@@ -9887,7 +9890,7 @@ func (c *Client) AnswerQuestionSetWithBody(ctx context.Context, setID ID, conten
 
 // AnswerQuestionSet Submit answers to an open user-facing question set
 //
-// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery.
+// Atomically settles an open user-facing question set and posts the structured answers to the asking session's inbox with steer delivery. `via` names the client that settled it, such as `terminal` or `web`, and the answer the session reads says so.
 //
 // Takes a body of the `application/json` content type.
 //

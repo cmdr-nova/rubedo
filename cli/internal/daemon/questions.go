@@ -8,6 +8,10 @@ import (
 	"net/http"
 )
 
+// questionsVia is how this client names itself when it settles a set, so the
+// answer says where it was given.
+var questionsVia = "terminal"
+
 type QuestionOption struct {
 	Label       string
 	Description string
@@ -114,6 +118,7 @@ func (c *ChatClient) AnswerQuestions(ctx context.Context, setID string, revision
 	body := protocol.QuestionAnswerRequest{
 		Answers:  answers,
 		Revision: &revision,
+		Via:      &questionsVia,
 	}
 	err := executeMutation(ctx, c.conn, operation{
 		Name: "answer question set",
@@ -135,6 +140,7 @@ func (c *ChatClient) DismissQuestions(ctx context.Context, setID string, revisio
 	var raw protocol.QuestionSet
 	body := protocol.QuestionDismissRequest{
 		Revision: &revision,
+		Via:      &questionsVia,
 	}
 	if reason != "" {
 		body.Reason = &reason

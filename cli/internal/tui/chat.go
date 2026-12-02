@@ -512,6 +512,11 @@ func (m ChatModel) update(msg tea.Msg) (ChatModel, tea.Cmd) {
 			fade, window = m.cacheFadeCmd(), m.windowCmd()
 		}
 		var reconcile []tea.Cmd
+		// An answer given somewhere this client hears no notice from, such as a
+		// Discord card, still arrives as the person's message.
+		if msg.Event.Type == daemon.EventUser && !msg.Event.Replayed && m.questions.hasOpen() {
+			reconcile = append(reconcile, m.loadQuestionsCmd(false))
+		}
 		if msg.Event.Type == daemon.EventReset {
 			reconcile = append(reconcile, m.loadQuestionsCmd(false))
 			for _, pending := range m.pendingUsers {

@@ -5,13 +5,13 @@ import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
-///   src/albedo_ext_questions/ledger/sql/get_set.sql
-///   src/albedo_ext_questions/ledger/sql/insert_set.sql
-///   src/albedo_ext_questions/ledger/sql/list_all_user_sets.sql
-///   src/albedo_ext_questions/ledger/sql/list_open_user_sets.sql
-///   src/albedo_ext_questions/ledger/sql/list_session_sets.sql
-///   src/albedo_ext_questions/ledger/sql/promote_blocking.sql
-///   src/albedo_ext_questions/ledger/sql/settle_set.sql
+///   src/albedo_questions/ledger/sql/get_set.sql
+///   src/albedo_questions/ledger/sql/insert_set.sql
+///   src/albedo_questions/ledger/sql/list_all_user_sets.sql
+///   src/albedo_questions/ledger/sql/list_open_user_sets.sql
+///   src/albedo_questions/ledger/sql/list_session_sets.sql
+///   src/albedo_questions/ledger/sql/promote_blocking.sql
+///   src/albedo_questions/ledger/sql/settle_set.sql
 pub type SetRow {
   SetRow(
     id: String,
@@ -29,6 +29,7 @@ pub type SetRow {
     created_at: Int,
     updated_at: Int,
     settled_at: Option(Int),
+    settled_via: String,
   )
 }
 
@@ -48,6 +49,7 @@ fn set_row_decoder() -> decode.Decoder(SetRow) {
   use created_at <- decode.field(12, decode.int)
   use updated_at <- decode.field(13, decode.int)
   use settled_at <- decode.field(14, decode.optional(decode.int))
+  use settled_via <- decode.field(15, decode.string)
   decode.success(SetRow(
     id:,
     session:,
@@ -64,10 +66,11 @@ fn set_row_decoder() -> decode.Decoder(SetRow) {
     created_at:,
     updated_at:,
     settled_at:,
+    settled_via:,
   ))
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/count_open_sets.sql
+/// Generated from src/albedo_questions/ledger/sql/count_open_sets.sql
 pub fn count_open_sets(
   db db: sqlight.Connection,
   session session: String,
@@ -80,7 +83,7 @@ pub fn count_open_sets(
   )
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/delete_session.sql
+/// Generated from src/albedo_questions/ledger/sql/delete_session.sql
 pub fn delete_session(
   db db: sqlight.Connection,
   session session: String,
@@ -92,31 +95,31 @@ pub fn delete_session(
   )
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/get_set.sql
+/// Generated from src/albedo_questions/ledger/sql/get_set.sql
 pub fn get_set(
   db db: sqlight.Connection,
   id id: String,
 ) -> Result(List(SetRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at FROM question_sets WHERE id = @id",
+    "SELECT id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at, settled_via FROM question_sets WHERE id = @id",
     on: db,
     with: [sqlight.text(id)],
     expecting: set_row_decoder(),
   )
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/initialise_schema.sql
+/// Generated from src/albedo_questions/ledger/sql/initialise_schema.sql
 pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
-      "src/albedo_ext_questions/ledger/sql/initialise_schema.sql",
-      "CREATE TABLE IF NOT EXISTS question_sets (\n  id TEXT PRIMARY KEY NOT NULL,\n  session TEXT NOT NULL,\n  asker_name TEXT NOT NULL DEFAULT '',\n  target_session TEXT,\n  target_name TEXT NOT NULL DEFAULT '',\n  title TEXT NOT NULL DEFAULT '',\n  blocking INTEGER NOT NULL DEFAULT 1 CHECK(blocking IN (0, 1)),\n  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'answered', 'dismissed', 'withdrawn')),\n  questions_json TEXT NOT NULL,\n  answers_json TEXT,\n  reason TEXT NOT NULL DEFAULT '',\n  revision INTEGER NOT NULL DEFAULT 1,\n  created_at INTEGER NOT NULL,\n  updated_at INTEGER NOT NULL,\n  settled_at INTEGER\n);\nCREATE INDEX IF NOT EXISTS question_sets_session_status\n  ON question_sets(session, status, created_at);\nCREATE INDEX IF NOT EXISTS question_sets_target_status\n  ON question_sets(target_session, status, created_at)\n  WHERE target_session IS NOT NULL;",
+      "src/albedo_questions/ledger/sql/initialise_schema.sql",
+      "CREATE TABLE IF NOT EXISTS question_sets (\n  id TEXT PRIMARY KEY NOT NULL,\n  session TEXT NOT NULL,\n  asker_name TEXT NOT NULL DEFAULT '',\n  target_session TEXT,\n  target_name TEXT NOT NULL DEFAULT '',\n  title TEXT NOT NULL DEFAULT '',\n  blocking INTEGER NOT NULL DEFAULT 1 CHECK(blocking IN (0, 1)),\n  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'answered', 'dismissed', 'withdrawn')),\n  questions_json TEXT NOT NULL,\n  answers_json TEXT,\n  reason TEXT NOT NULL DEFAULT '',\n  revision INTEGER NOT NULL DEFAULT 1,\n  created_at INTEGER NOT NULL,\n  updated_at INTEGER NOT NULL,\n  settled_at INTEGER,\n  settled_via TEXT NOT NULL DEFAULT ''\n);\nCREATE INDEX IF NOT EXISTS question_sets_session_status\n  ON question_sets(session, status, created_at);\nCREATE INDEX IF NOT EXISTS question_sets_target_status\n  ON question_sets(target_session, status, created_at)\n  WHERE target_session IS NOT NULL;",
     ),
     on: db,
   )
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/insert_set.sql
+/// Generated from src/albedo_questions/ledger/sql/insert_set.sql
 pub fn insert_set(
   db db: sqlight.Connection,
   id id: String,
@@ -130,7 +133,7 @@ pub fn insert_set(
   now now: Int,
 ) -> Result(List(SetRow), String) {
   albedo_sqlite.rows(
-    "INSERT INTO question_sets( id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at ) VALUES( @id, @session, @asker_name, @target_session, @target_name, @title, @blocking, 'open', @questions_json, NULL, '', 1, @now, @now, NULL ) RETURNING id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at",
+    "INSERT INTO question_sets( id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at ) VALUES( @id, @session, @asker_name, @target_session, @target_name, @title, @blocking, 'open', @questions_json, NULL, '', 1, @now, @now, NULL ) RETURNING id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at, settled_via",
     on: db,
     with: [
       sqlight.text(id),
@@ -147,49 +150,49 @@ pub fn insert_set(
   )
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/list_all_user_sets.sql
+/// Generated from src/albedo_questions/ledger/sql/list_all_user_sets.sql
 pub fn list_all_user_sets(
   db db: sqlight.Connection,
   session session: String,
   limit limit: Int,
 ) -> Result(List(SetRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at FROM question_sets WHERE session = @session AND target_session IS NULL ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, blocking DESC, created_at DESC, id DESC LIMIT @limit",
+    "SELECT id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at, settled_via FROM question_sets WHERE session = @session AND target_session IS NULL ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, blocking DESC, created_at DESC, id DESC LIMIT @limit",
     on: db,
     with: [sqlight.text(session), sqlight.int(limit)],
     expecting: set_row_decoder(),
   )
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/list_open_user_sets.sql
+/// Generated from src/albedo_questions/ledger/sql/list_open_user_sets.sql
 pub fn list_open_user_sets(
   db db: sqlight.Connection,
   session session: String,
   limit limit: Int,
 ) -> Result(List(SetRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at FROM question_sets WHERE session = @session AND target_session IS NULL AND status = 'open' ORDER BY blocking DESC, created_at ASC, id ASC LIMIT @limit",
+    "SELECT id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at, settled_via FROM question_sets WHERE session = @session AND target_session IS NULL AND status = 'open' ORDER BY blocking DESC, created_at ASC, id ASC LIMIT @limit",
     on: db,
     with: [sqlight.text(session), sqlight.int(limit)],
     expecting: set_row_decoder(),
   )
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/list_session_sets.sql
+/// Generated from src/albedo_questions/ledger/sql/list_session_sets.sql
 pub fn list_session_sets(
   db db: sqlight.Connection,
   session session: String,
   limit limit: Int,
 ) -> Result(List(SetRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at FROM question_sets WHERE session = @session OR target_session = @session ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, created_at DESC, id DESC LIMIT @limit",
+    "SELECT id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at, settled_via FROM question_sets WHERE session = @session OR target_session = @session ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, created_at DESC, id DESC LIMIT @limit",
     on: db,
     with: [sqlight.text(session), sqlight.int(limit)],
     expecting: set_row_decoder(),
   )
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/promote_blocking.sql
+/// Generated from src/albedo_questions/ledger/sql/promote_blocking.sql
 pub fn promote_blocking(
   db db: sqlight.Connection,
   now now: Int,
@@ -197,31 +200,33 @@ pub fn promote_blocking(
   session session: String,
 ) -> Result(List(SetRow), String) {
   albedo_sqlite.rows(
-    "UPDATE question_sets SET blocking = 1, revision = revision + 1, updated_at = @now WHERE id = @id AND session = @session AND status = 'open' RETURNING id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at",
+    "UPDATE question_sets SET blocking = 1, revision = revision + 1, updated_at = @now WHERE id = @id AND session = @session AND status = 'open' RETURNING id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at, settled_via",
     on: db,
     with: [sqlight.int(now), sqlight.text(id), sqlight.text(session)],
     expecting: set_row_decoder(),
   )
 }
 
-/// Generated from src/albedo_ext_questions/ledger/sql/settle_set.sql
+/// Generated from src/albedo_questions/ledger/sql/settle_set.sql
 pub fn settle_set(
   db db: sqlight.Connection,
   status status: String,
   answers_json answers_json: Option(String),
   reason reason: String,
   now now: Int,
+  via via: String,
   id id: String,
   expected_revision expected_revision: Int,
 ) -> Result(List(SetRow), String) {
   albedo_sqlite.rows(
-    "UPDATE question_sets SET status = @status, answers_json = @answers_json, reason = @reason, revision = revision + 1, updated_at = @now, settled_at = @now WHERE id = @id AND status = 'open' AND (@expected_revision <= 0 OR revision = @expected_revision) RETURNING id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at",
+    "UPDATE question_sets SET status = @status, answers_json = @answers_json, reason = @reason, revision = revision + 1, updated_at = @now, settled_at = @now, settled_via = @via WHERE id = @id AND status = 'open' AND (@expected_revision <= 0 OR revision = @expected_revision) RETURNING id AS id, session, asker_name, target_session, target_name, title, blocking, status, questions_json, answers_json, reason, revision, created_at, updated_at, settled_at, settled_via",
     on: db,
     with: [
       sqlight.text(status),
       sqlight.nullable(sqlight.text, answers_json),
       sqlight.text(reason),
       sqlight.int(now),
+      sqlight.text(via),
       sqlight.text(id),
       sqlight.int(expected_revision),
     ],

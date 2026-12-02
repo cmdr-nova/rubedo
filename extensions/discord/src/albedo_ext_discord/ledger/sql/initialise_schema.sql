@@ -44,3 +44,12 @@ CREATE TABLE IF NOT EXISTS discord_cursors (
  last_seen TEXT NOT NULL,
  PRIMARY KEY(bot,channel_id)
 );
+CREATE TABLE IF NOT EXISTS discord_question_cards (
+ set_id TEXT PRIMARY KEY NOT NULL,
+ bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
+ channel_id TEXT NOT NULL,
+ message_id TEXT NOT NULL,
+ draft TEXT NOT NULL DEFAULT '{}',
+ open INTEGER NOT NULL DEFAULT 1 CHECK(open IN (0,1))
+);
+CREATE INDEX IF NOT EXISTS discord_question_cards_bot ON discord_question_cards(bot, open);

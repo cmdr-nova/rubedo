@@ -6383,6 +6383,8 @@ paths:
       description:
         Atomically settles an open user-facing question set and posts the
         structured answers to the asking session's inbox with steer delivery.
+        `via` names the client that settled it, such as `terminal` or `web`, and
+        the answer the session reads says so.
       x-albedo-audience: extension
       x-albedo-recovery: no-automatic-replay
   /extensions/questions/sets/{set_id}/dismiss:
@@ -22867,6 +22869,8 @@ components:
           anyOf:
             - type: integer
             - type: 'null'
+        settled_via:
+          type: string
       required:
         - id
         - session_id
@@ -22884,6 +22888,7 @@ components:
         - created_at
         - updated_at
         - settled_at
+        - settled_via
       additionalProperties: false
     QuestionSetList:
       type: object
@@ -22903,6 +22908,8 @@ components:
           additionalProperties: true
         revision:
           type: integer
+        via:
+          type: string
       required:
         - answers
       additionalProperties: false
@@ -22913,4 +22920,6 @@ components:
           type: string
         revision:
           type: integer
+        via:
+          type: string
       additionalProperties: false

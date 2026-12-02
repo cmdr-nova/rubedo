@@ -13,11 +13,13 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_ext_discord/config
 import albedo_ext_discord/ingest
+import albedo_ext_discord/interactions
 import albedo_ext_discord/ledger
 import albedo_ext_discord/memory
 import albedo_ext_discord/port
 import albedo_http/route
 import albedo_process/actor_call
+import albedo_questions/ledger as questions
 import albedo_sdk/input
 import albedo_sdk/network
 import albedo_sdk/peers
@@ -306,7 +308,9 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
     Tick -> {
       albedo_clock.send_after(state.self, tick_ms, Tick)
-      actor.continue(reconciled(state))
+      let state = reconciled(state)
+      sweep_cards(state)
+      actor.continue(state)
     }
     Reconcile(reply) -> {
       let state = reconciled(state)
@@ -623,6 +627,7 @@ fn failed(live: Live, reason: String) -> Live {
 
 type Event {
   Reported(Status)
+  Interacted(interactions.Interaction)
   Fatal(String)
   Seen(ingest.Message)
   Typing(channel: String, author: String)
@@ -663,6 +668,10 @@ fn event_decoder() -> decode.Decoder(Event) {
     "message" -> {
       use message <- decode.field("message", ingest.decoder())
       decode.success(Seen(message))
+    }
+    "interaction" -> {
+      use interaction <- decode.field("interaction", interactions.decoder())
+      decode.success(Interacted(interaction))
     }
     "typing" -> {
       use channel <- decode.field("channel_id", decode.string)
@@ -752,6 +761,13 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
       }
       state
     }
+    Ok(Interacted(interaction)) -> {
+      case live.bot {
+        Some(helper) -> interacted(state, bot, helper, interaction)
+        None -> Nil
+      }
+      state
+    }
     Ok(Typing(channel, author)) -> {
       case state.debounce_ms > 0 {
         True ->
@@ -776,6 +792,73 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
       }
       state
     }
+  }
+}
+
+/// Answers a click on a question card away from the manager, which Discord
+/// gives three seconds: the ledger work and the reply both leave this actor.
+fn interacted(
+  state: State,
+  bot: String,
+  helper: port.Bot,
+  interaction: interactions.Interaction,
+) -> Nil {
+  let State(db:, inbox:, invalidate:, ..) = state
+  process.spawn_unlinked(fn() {
+    let interactions.Response(body, changed) =
+      interactions.respond(db, inbox, bot, interaction)
+    case changed {
+      Some(session) ->
+        invalidate([questions.session_url(session)], [session], False)
+      None -> Nil
+    }
+    case
+      port.call(
+        helper,
+        [
+          #("op", json.string("interaction_reply")),
+          #("interaction_id", json.string(interaction.id)),
+          #("token", json.string(interaction.token)),
+          #("response", body),
+        ],
+        request_timeout,
+      )
+    {
+      Ok(_) -> Nil
+      Error(reason) -> io.println_error("discord: interaction: " <> reason)
+    }
+  })
+  Nil
+}
+
+/// Redraws the cards whose sets settled somewhere else. Each edit runs away
+/// from the manager, and a card is closed once Discord has taken its edit or
+/// said the message is gone.
+fn sweep_cards(state: State) -> Nil {
+  use stale <- list.each(interactions.sweep(state.db))
+  case dict.get(state.bots, stale.bot) {
+    Ok(Live(bot: Some(helper), status: Status(state: "online", ..), ..)) -> {
+      let db = state.db
+      process.spawn_unlinked(fn() {
+        case
+          port.call(
+            helper,
+            [
+              #("op", json.string("edit_card")),
+              #("channel_id", json.string(stale.channel)),
+              #("message_id", json.string(stale.message)),
+              #("components", stale.components),
+            ],
+            request_timeout,
+          )
+        {
+          Ok(_) -> interactions.swept(db, stale)
+          Error(reason) -> io.println_error("discord: card: " <> reason)
+        }
+      })
+      Nil
+    }
+    _ -> Nil
   }
 }
 

@@ -3,11 +3,12 @@ from __future__ import annotations
 import base64
 import builtins
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
 from albedo_api import Host, HostError, HostMedia, PythonApi, Record, Text, scoped_host
+from albedo_plugins.questions import QuestionSet, wrap_set
 
 host: Host
 active_media_cell: Callable[[], str] | None = None
@@ -88,6 +89,33 @@ class Discord:
                 await host("discord.dm", {"user": user, "text": text, "files": paths}),
             )
         )
+
+    async def ask(
+        self,
+        questions: Sequence[Mapping[str, object]],
+        *,
+        blocking: bool = True,
+        title: str | None = None,
+    ) -> QuestionSet:
+        """Ask the bot's owner 1-8 structured questions as a card in their DM.
+
+        Takes the same `questions`, `blocking` and `title` as `ask`, waits the
+        same way, and wakes the session with the same `<answers>`. The set
+        also shows in albedo's own clients, and whichever answers first
+        settles it. Raises DiscordError if the card cannot be posted, and then
+        no set is left open.
+        """
+        if isinstance(questions, (str, bytes)) or not isinstance(questions, Sequence):
+            raise TypeError(
+                "discord.ask(questions, ...): questions must be a sequence of dicts"
+            )
+        payload: dict[str, object] = {
+            "questions": [dict(question) for question in questions],
+            "blocking": bool(blocking),
+        }
+        if title is not None:
+            payload["title"] = title
+        return wrap_set(cast(dict[str, object], await host("discord.ask", payload)))
 
     async def history(
         self, channel: str, limit: int = 20, before: str | int | None = None

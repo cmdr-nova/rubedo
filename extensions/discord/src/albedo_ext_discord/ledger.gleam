@@ -42,7 +42,7 @@ import sqlight
 pub const tables = [
   "discord_bots", "discord_channels", "discord_allowed", "discord_requests",
   "discord_cursors", "discord_channel_refs", "discord_message_refs",
-  "discord_memory_epochs", "discord_memory_routes",
+  "discord_memory_epochs", "discord_memory_routes", "discord_question_cards",
 ]
 
 pub type Bot {

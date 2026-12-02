@@ -138,13 +138,55 @@ request with the queued messages.
 ## Kernel binding
 
 [`discord.py`](../../python/albedo_plugins/discord.py) exposes `send`, `dm`,
-`history`, `show_media`, `fetch_media`, `react`, `channels`, and `status`.
-[`refs.gleam`](src/albedo_ext_discord/refs.gleam) maps short handles (`c3`) and
-channel names.
+`history`, `show_media`, `fetch_media`, `react`, `channels`, `status`, and
+[`ask`](#question-cards). [`refs.gleam`](src/albedo_ext_discord/refs.gleam) maps
+short handles (`c3`) and channel names.
 
 `send` and `dm` accept up to 10 files of at most 10 MiB each. Host errors raise
 `DiscordError`. End silent turns with `await end_turn()`
 ([inbox ending turns](../../robot-docs/inbox.md#ending-a-turn-without-user-facing-output)).
+
+### Question cards
+
+`await discord.ask(questions, blocking=True, title=None)` asks the bot's owner a
+[question set](../../robot-docs/questions.md) and shows it as a card in their
+DM. It takes what `ask` takes for the person, waits the same way, and wakes the
+session with the same `<answers>`. The extension instructs the model to use it
+when the conversation is happening in that DM. The set is an ordinary one, so
+the terminal and web docks show it too, and whichever answers first settles it.
+
+[`rpc.ask_owner`](src/albedo_ext_discord/rpc.gleam) creates the set, posts the
+card, records it, and only then tells the session's clients and ends a blocking
+turn. If the card cannot be posted, it withdraws the set and the call fails, so
+no turn waits on a set nobody was shown.
+
+[`cards.gleam`](src/albedo_ext_discord/cards.gleam) is the card: its draft, what
+each click does to it, and the Components V2 message. One question shows at a
+time, because a message holds 40 components and 4000 characters of text. Options
+are rows with a button each, a multi-select question is a select menu, and the
+person's own answer is typed in a modal. Long descriptions and answers are cut
+on the card only. The stored answer is whole.
+
+Clicks arrive as interactions on the gateway.
+[`interactions.gleam`](src/albedo_ext_discord/interactions.gleam) answers each
+one from the stored card, so a draft outlives the bot process. Only the bot's
+owner may use a card. Anyone else gets a reply only they see. Send and Dismiss
+settle the set through the questions ledger as the person, marked `discord`. The
+manager hands each click to its own process, since Discord fails an interaction
+left unanswered for three seconds. If the daemon has not replied after two
+seconds, the bot process acknowledges the click itself and applies the reply as
+an edit when it comes. A modal that late is dropped, and the person clicks
+again.
+
+A card whose set settles somewhere else redraws as settled. The manager finds
+such cards on its two-second tick and edits each once. A card whose message is
+gone is closed without an edit.
+
+Do not send a card's text with pings enabled. It is the model's text, and the
+card is sent with no allowed mentions. Do not add a component to the card
+without running
+[its limit properties](test/albedo_ext_discord/cards_test.gleam): Discord
+refuses the whole message when one limit is passed, and the person sees nothing.
 
 ### Media previews
 
@@ -202,4 +244,5 @@ its returned handle.
 - [Honcho extension](../honcho/README.md)
 - [Webhooks extension](../webhooks/README.md)
 - [Inbox](../../robot-docs/inbox.md)
+- [Questions](../../robot-docs/questions.md)
 - [All robot docs](../../robot-docs/README.md)

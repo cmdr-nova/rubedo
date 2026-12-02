@@ -6,9 +6,9 @@ another agent, either blocking until answered or asynchronously while continuing
 to work.
 
 - `extension` returns the extension declaration.
-- `types` defines question sets, options, typed answers, validation, and JSON
-  codecs.
-- `ledger` owns the `question_sets` SQLite table and atomic inbox delivery.
+- The shared [`albedo_questions`](../../packages/albedo_questions/README.md)
+  library holds the set types and the `question_sets` ledger, which this
+  extension owns.
 - `rpc` serves the kernel's `questions.*` routes (`ask`, `list`, `get`,
   `answer`, `dismiss`, `withdraw`, `wait`).
 - `service` serves the HTTP endpoints under `/extensions/questions/` and the

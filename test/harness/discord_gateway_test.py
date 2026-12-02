@@ -469,6 +469,134 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(self.fake.sent[0]["channel_id"], channel)
         self.assertEqual(self.fake.sent[0]["content"], "hi alice")
 
+    def card(self, bot: BotProcess) -> tuple[str, str]:
+        """A posted question card: its DM channel and message."""
+        components = [
+            {
+                "type": 17,
+                "components": [
+                    {"type": 10, "content": "### Deploy"},
+                    {
+                        "type": 1,
+                        "components": [
+                            {
+                                "type": 2,
+                                "style": 1,
+                                "label": "Send",
+                                "custom_id": "q:q_1:send",
+                            }
+                        ],
+                    },
+                ],
+            }
+        ]
+        reply = bot.ask("card", user_id=ALICE["id"], components=components)
+        self.assertTrue(reply["ok"], reply)
+        channel = self.fake.dm_channel(ALICE["id"])
+        self.assertEqual(
+            reply["result"], {"id": reply["result"]["id"], "channel_id": channel}
+        )
+        return channel, reply["result"]["id"]
+
+    def test_a_card_is_a_components_only_message_that_pings_nobody(self):
+        bot = self.start()
+        bot.online()
+        channel, message = self.card(bot)
+        sent = self.fake.sent[0]
+        self.assertEqual((sent["channel_id"], sent["id"]), (channel, message))
+        self.assertEqual(sent["flags"], 1 << 15)
+        self.assertEqual(sent["content"], "")
+        self.assertEqual(sent["allowed_mentions"], {"parse": []})
+        self.assertEqual(self.fake.custom_ids(channel, message), ["q:q_1:send"])
+
+    def test_a_click_reaches_the_daemon_and_its_reply_is_the_callback(self):
+        bot = self.start()
+        bot.online()
+        self.fake.wait_for_gateway()
+        channel, message = self.card(bot)
+        clicked = self.fake.interact(
+            channel, message, "q:q_1:menu:1", ALICE, values=["0", "2"]
+        )
+        seen = bot.take(lambda x: x["type"] == "interaction")["interaction"]
+        self.assertEqual(
+            seen,
+            {
+                "id": clicked,
+                "token": f"token-{clicked}",
+                "custom_id": "q:q_1:menu:1",
+                "values": ["0", "2"],
+                "text": "",
+                "user_id": ALICE["id"],
+            },
+        )
+        redrawn = [{"type": 10, "content": "picked"}]
+        reply = bot.ask(
+            "interaction_reply",
+            interaction_id=seen["id"],
+            token=seen["token"],
+            response={"type": 7, "data": {"flags": 1 << 15, "components": redrawn}},
+        )
+        self.assertEqual(reply, {**reply, "ok": True, "result": {"late": False}})
+        self.assertEqual(self.fake.callbacks[0]["type"], 7)
+        self.assertEqual(self.fake.card_text(channel, message), "picked")
+
+    def test_a_modal_submit_carries_the_text_typed(self):
+        bot = self.start()
+        bot.online()
+        self.fake.wait_for_gateway()
+        channel, message = self.card(bot)
+        self.fake.interact(
+            channel, message, "q:q_1:text:0", ALICE, text="in the label wrapper"
+        )
+        seen = bot.take(lambda x: x["type"] == "interaction")["interaction"]
+        self.assertEqual(seen["custom_id"], "q:q_1:text:0")
+        self.assertEqual(seen["text"], "in the label wrapper")
+        self.assertEqual(seen["values"], [])
+
+    def test_a_click_the_daemon_is_slow_on_is_acknowledged_then_edited(self):
+        # Discord fails an interaction left unanswered for three seconds, and
+        # the person sees "This interaction failed" on a click that worked.
+        bot = self.start()
+        bot.online()
+        self.fake.wait_for_gateway()
+        channel, message = self.card(bot)
+        clicked = self.fake.interact(channel, message, "q:q_1:send", ALICE)
+        seen = bot.take(lambda x: x["type"] == "interaction")["interaction"]
+        self.fake.wait_for(
+            lambda: len(self.fake.callbacks) == 1, 6, "the helper's own acknowledgement"
+        )
+        self.assertEqual(self.fake.callbacks[0], {"id": clicked, "type": 6})
+        settled = [{"type": 10, "content": "answered here"}]
+        reply = bot.ask(
+            "interaction_reply",
+            interaction_id=seen["id"],
+            token=seen["token"],
+            response={"type": 7, "data": {"flags": 1 << 15, "components": settled}},
+        )
+        self.assertEqual(reply["result"], {"late": True}, reply)
+        # One callback only: a second would be refused as already acknowledged.
+        self.assertEqual(len(self.fake.callbacks), 1)
+        self.assertEqual(self.fake.edits[0]["via"], "webhook")
+        self.assertEqual(self.fake.card_text(channel, message), "answered here")
+
+    def test_a_card_redraws_in_place_and_a_deleted_one_is_reported_gone(self):
+        bot = self.start()
+        bot.online()
+        channel, message = self.card(bot)
+        settled = [{"type": 10, "content": "answered in the terminal"}]
+        reply = bot.ask(
+            "edit_card", channel_id=channel, message_id=message, components=settled
+        )
+        self.assertEqual(reply["result"], {"gone": False}, reply)
+        self.assertEqual(
+            self.fake.card_text(channel, message), "answered in the terminal"
+        )
+        self.assertEqual(self.fake.edits[0]["flags"], 1 << 15)
+        reply = bot.ask(
+            "edit_card", channel_id=channel, message_id="1", components=settled
+        )
+        self.assertEqual(reply["result"], {"gone": True}, reply)
+
     def test_history_guilds_user_and_react(self):
         bot = self.start()
         bot.online()

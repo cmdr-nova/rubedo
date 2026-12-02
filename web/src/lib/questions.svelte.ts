@@ -82,6 +82,11 @@ export class SessionQuestions {
     );
   }
 
+  /** Whether a set is open, so a settle heard only as a message is checked. */
+  get waiting(): boolean {
+    return this.sets.length > 0;
+  }
+
   draft(setId: string, qId: string): QuestionDraft {
     return this.drafts[setId]?.[qId] ?? emptyDraft();
   }

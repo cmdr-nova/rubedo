@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS question_sets (
   revision INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  settled_at INTEGER
+  settled_at INTEGER,
+  settled_via TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS question_sets_session_status
   ON question_sets(session, status, created_at);

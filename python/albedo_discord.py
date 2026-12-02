@@ -64,6 +64,50 @@ FRESH_CLOSES = {4007, 4009}
 ALLOWED_MENTIONS = {"parse": ["users"], "replied_user": True}
 
 
+# IS_COMPONENTS_V2: a question card is built from components alone.
+COMPONENTS_V2 = 1 << 15
+# A card's text is the model's, so it pings nobody.
+CARD_MENTIONS: dict[str, list[str]] = {"parse": []}
+# Discord wants an interaction answered within three seconds. Past this the
+# helper acknowledges the click itself, and the daemon's reply edits the card.
+INTERACTION_ACK_SECONDS = 2.0
+# How long a click the daemon never answered is remembered.
+INTERACTION_FORGET_SECONDS = 900.0
+
+
+def interaction_view(data: dict[str, Any]) -> dict[str, Any] | None:
+    """A component click or modal submit as the daemon reads it; None for the
+    other kinds, which this bot registers nothing for."""
+    kind = data.get("type")
+    if kind not in (3, 5):
+        return None
+    payload = data.get("data") or {}
+    user = data.get("user") or (data.get("member") or {}).get("user") or {}
+    text = ""
+    if kind == 5:
+        # A modal's fields come wrapped: a Label holds one `component`, and
+        # the older Action Row a `components` list.
+        stack = list(payload.get("components") or [])
+        while stack:
+            item = stack.pop()
+            if not isinstance(item, dict):
+                continue
+            if isinstance(item.get("value"), str):
+                text = item["value"]
+                break
+            if isinstance(item.get("component"), dict):
+                stack.append(item["component"])
+            stack.extend(item.get("components") or [])
+    return {
+        "id": str(data["id"]),
+        "token": str(data["token"]),
+        "custom_id": str(payload.get("custom_id") or ""),
+        "values": [str(value) for value in payload.get("values") or []],
+        "text": text,
+        "user_id": str(user.get("id") or ""),
+    }
+
+
 class SentMessages(TypedDict):
     ids: list[str]
     channel_id: str
@@ -460,6 +504,9 @@ class Bot:
         self.dm_channels: set[str] = set()
         self.people: dict[str, dict[str, Any]] = {}
         self.typing_candidates: dict[tuple[str, str], None] = {}
+        # Clicks the daemon has yet to answer: None while it may still answer
+        # in time, then the helper's own acknowledgement.
+        self.interactions: dict[str, asyncio.Task[Any] | None] = {}
 
     # -- status ---------------------------------------------------------
 
@@ -677,7 +724,40 @@ class Bot:
                 )
         elif name == "MESSAGE_REACTION_ADD":
             await self.reaction(data)
+        elif name == "INTERACTION_CREATE":
+            view = interaction_view(data)
+            if view is not None:
+                self.interaction(view)
         return False
+
+    def interaction(self, view: dict[str, Any]) -> None:
+        """Hand a click to the daemon, and acknowledge it here if the daemon's
+        reply has not come by the time Discord would call it failed."""
+        interaction_id = view["id"]
+        loop = asyncio.get_running_loop()
+
+        def late() -> None:
+            if interaction_id not in self.interactions:
+                return
+            if self.interactions[interaction_id] is not None:
+                return
+            task = loop.create_task(
+                self.rest.call(
+                    "POST",
+                    f"/interactions/{interaction_id}/{view['token']}/callback",
+                    {"type": 6},
+                )
+            )
+            # A failed acknowledgement is read by the reply that follows it.
+            task.add_done_callback(lambda done: done.cancelled() or done.exception())
+            self.interactions[interaction_id] = task
+
+        self.interactions[interaction_id] = None
+        loop.call_later(INTERACTION_ACK_SECONDS, late)
+        loop.call_later(
+            INTERACTION_FORGET_SECONDS, self.interactions.pop, interaction_id, None
+        )
+        emit({"type": "interaction", "interaction": view})
 
     async def reactor(self, user_id: str, member: dict[str, Any]) -> dict[str, Any]:
         """Who reacted: a server event says, a DM event does not, so ask once."""
@@ -942,6 +1022,63 @@ class Bot:
         self.dm_channels.add(channel_id)
         return await self.post_parts(channel_id, req["content"], None, req.get("files"))
 
+    async def op_card(self, req: dict[str, Any]) -> dict[str, str]:
+        """Post a question card to a person's DM."""
+        channel = await self.rest.call(
+            "POST", "/users/@me/channels", {"recipient_id": str(req["user_id"])}
+        )
+        channel_id = str(channel["id"])
+        self.dm_channels.add(channel_id)
+        sent = await self.rest.call(
+            "POST",
+            f"/channels/{channel_id}/messages",
+            {
+                "flags": COMPONENTS_V2,
+                "components": req["components"],
+                "allowed_mentions": CARD_MENTIONS,
+            },
+        )
+        return {"id": str(sent["id"]), "channel_id": channel_id}
+
+    async def op_edit_card(self, req: dict[str, Any]) -> dict[str, bool]:
+        """Redraw a card. A message that is gone, or a DM the bot can no longer
+        reach, answers `gone` so the daemon stops trying."""
+        try:
+            await self.rest.call(
+                "PATCH",
+                f"/channels/{req['channel_id']}/messages/{req['message_id']}",
+                {
+                    "flags": COMPONENTS_V2,
+                    "components": req["components"],
+                    "allowed_mentions": CARD_MENTIONS,
+                },
+            )
+        except RestError as error:
+            if error.status in (403, 404):
+                return {"gone": True}
+            raise
+        return {"gone": False}
+
+    async def op_interaction_reply(self, req: dict[str, Any]) -> dict[str, bool]:
+        """Answer a click. One the helper already acknowledged gets its card
+        edited instead, and a modal that came too late is dropped."""
+        interaction_id, token = str(req["interaction_id"]), str(req["token"])
+        response = req["response"]
+        acknowledged = self.interactions.pop(interaction_id, None)
+        if acknowledged is None:
+            await self.rest.call(
+                "POST", f"/interactions/{interaction_id}/{token}/callback", response
+            )
+            return {"late": False}
+        await asyncio.wait([acknowledged])
+        if response.get("type") == 7 and self.application_id:
+            await self.rest.call(
+                "PATCH",
+                f"/webhooks/{self.application_id}/{token}/messages/@original",
+                response.get("data") or {},
+            )
+        return {"late": True}
+
     async def op_history(self, req: dict[str, Any]) -> list[dict[str, Any]]:
         limit = max(1, min(int(req.get("limit") or 20), 100))
         return await self.fetch_messages(
@@ -1045,6 +1182,9 @@ class Bot:
         handlers: dict[str, Callable[[dict[str, Any]], Awaitable[object]]] = {
             "send": self.op_send,
             "dm": self.op_dm,
+            "card": self.op_card,
+            "edit_card": self.op_edit_card,
+            "interaction_reply": self.op_interaction_reply,
             "history": self.op_history,
             "media": self.op_media,
             "react": self.op_react,

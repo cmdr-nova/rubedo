@@ -184,6 +184,13 @@ func TestQuestionDockDismissPasteAndRefusal(t *testing.T) {
 	if m.questions.errMsg != "inbox is full" {
 		t.Fatalf("error lost on reload: %q", m.questions.errMsg)
 	}
+	// The person's message from another client re-reads the open sets: a set
+	// answered on a Discord card sends this client no notice of its own.
+	before := m.questions.reqGen
+	m, _ = m.update(ChatStreamEventMsg{SessionID: m.SessionID, Generation: m.Generation, Event: daemon.StreamEvent{Type: daemon.EventUser, Text: "answered CLI auth design in Discord"}})
+	if m.questions.reqGen != before+1 {
+		t.Fatalf("a user message with a set open asked for %d reads", m.questions.reqGen-before)
+	}
 	// An older read must not replace a newer one.
 	m, _ = m.update(ChatQuestionsLoadedMsg{SessionID: m.SessionID, Generation: m.Generation, RequestGen: m.questions.reqGen - 1})
 	if !m.questions.hasOpen() {

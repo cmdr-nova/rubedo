@@ -142,6 +142,14 @@ CREATE TABLE discord_message_refs (
  PRIMARY KEY(bot,channel_id,number),
  UNIQUE(bot,channel_id,message_id)
 );
+CREATE TABLE discord_question_cards (
+ set_id TEXT PRIMARY KEY NOT NULL,
+ bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
+ channel_id TEXT NOT NULL,
+ message_id TEXT NOT NULL,
+ draft TEXT NOT NULL DEFAULT '{}',
+ open INTEGER NOT NULL DEFAULT 1 CHECK(open IN (0,1))
+);
 CREATE TABLE discord_requests (
  bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
  user_id TEXT NOT NULL,
@@ -413,7 +421,8 @@ CREATE TABLE question_sets (
   revision INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  settled_at INTEGER
+  settled_at INTEGER,
+  settled_via TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE quota_sample (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -604,6 +613,7 @@ CREATE INDEX checklist_items_session
 CREATE INDEX continuation_markers_session ON continuation_markers(session,seq);
 CREATE INDEX discord_memory_recalled ON discord_memory_routes(channel,message,bot_user) WHERE recall=1;
 CREATE INDEX discord_memory_routes_session ON discord_memory_routes(session);
+CREATE INDEX discord_question_cards_bot ON discord_question_cards(bot, open);
 CREATE INDEX effective_extension_default ON session_effective_extension_grants(name,default_enabled);
 CREATE INDEX honcho_discord_due ON honcho_discord_jobs(session,next_attempt,id);
 CREATE INDEX honcho_discord_pending ON honcho_discord_jobs(session,id);

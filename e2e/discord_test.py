@@ -46,6 +46,17 @@ NAMES = "use names and numbers"
 END_TURN = "nothing here needs an answer"
 NO_REPLY = "alias stays quiet too"
 QUIETED = "QUIETED"
+ASK_CARD = "ask the owner on discord"
+ASK_SIDE = "ask on the side on discord"
+CARD_QUESTIONS = """[
+    {"id": "target", "label": "Target", "question": "Which environment?",
+     "options": [{"label": "Staging", "description": "Safe to break"},
+                 {"label": "Production", "description": "Needs a window"}],
+     "recommended": 0},
+    {"id": "checks", "label": "Checks", "question": "Which checks first?",
+     "options": ["Lint", "Tests", "Migrations"], "multi": True},
+    {"id": "notes", "label": "Notes", "question": "Anything to watch?"},
+]"""
 SPEECHLESS = "your previous response ended with no reply and no tool call"
 
 
@@ -137,6 +148,16 @@ class DiscordTests(unittest.TestCase):
                 "    except (ValueError, FileNotFoundError) as err:\n"
                 "        print('FILE_ERR', type(err).__name__)\n"
                 "print('SENT', sent.channel, state.state, state.user['username'])"
+            )
+        if ASK_CARD in seen or ASK_SIDE in seen:
+            blocking = ASK_CARD in seen
+            return python(
+                "try:\n"
+                f"    card = await discord.ask({CARD_QUESTIONS}, title='Deploy plan', blocking={blocking})\n"
+                "    print('CARD', card.id, card.status, card.blocking)\n"
+                "except DiscordError as refused:\n"
+                "    open_sets = await questions.list(status='open')\n"
+                "    print('CARD_REFUSED', len(open_sets), refused)"
             )
         if NAMES in seen:
             return python(
@@ -550,6 +571,146 @@ class DiscordTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as gone:
             self.app.api(self.route)
         self.assertEqual(gone.exception.code, 404)
+
+    def question_sets(self, status="open"):
+        with self.app.api(
+            f"/extensions/questions/sessions/{self.session}?status={status}"
+        ) as response:
+            return json.load(response)["sets"]
+
+    def click(self, card, suffix, user=OWNER, **how):
+        """Use the component of `card` whose custom id ends with `suffix`, and
+        return the callback the bot answered with."""
+        channel, message = card
+        [custom_id] = [
+            found
+            for found in self.fake.custom_ids(channel, message)
+            if found.endswith(suffix)
+        ]
+        return self.interact(card, custom_id, user, **how)
+
+    def interact(self, card, custom_id, user=OWNER, **how):
+        before = len(self.fake.callbacks)
+        clicked = self.fake.interact(
+            *card, custom_id, {"id": user, "username": "someone"}, **how
+        )
+        self.fake.wait_for(
+            lambda: len(self.fake.callbacks) > before, 15, "a callback for the click"
+        )
+        [callback] = self.fake.callbacks[before:]
+        self.assertEqual(callback["id"], clicked)
+        return callback
+
+    def test_a_question_card_is_answered_in_the_owner_dm_as_the_person(self):
+        self.create_bot()
+        self.app.prompt(self.session, ASK_CARD).close()
+        self.app.idle(self.session)
+        [sent] = self.fake.sent
+        card = (sent["channel_id"], sent["id"])
+        self.assertEqual(card[0], self.fake.dm_channel(OWNER))
+        [asked] = self.question_sets()
+        self.assertTrue(asked["blocking"])
+        shown_first = self.fake.card_text(*card)
+        self.assertIn("### Deploy plan", shown_first)
+        self.assertIn("**Which environment?**", shown_first)
+        self.assertIn("**Staging** · recommended\nSafe to break", shown_first)
+        self.assertIn("waiting", shown_first)
+        # A blocking ask ended the turn on the cell alone: the model was not
+        # asked what to do with the cell's output.
+        ran = f"CARD {asked['id']} open True"
+        self.assertIn(ran, visible(self.app.history(self.session)))
+        self.assertNotIn(ran, visible(self.requests()))
+
+        # Only the owner's clicks count, whoever else can see the message.
+        refused = self.click(card, ":pick:0:1", user=STRANGER)
+        self.assertEqual(refused["type"], 4)
+        self.assertEqual(refused["data"]["flags"], 64)
+        self.assertNotIn("Picked", json.dumps(self.fake._find(*card)))
+
+        self.assertEqual(self.click(card, ":pick:0:1")["type"], 7)
+        self.assertIn('"label": "Picked"', json.dumps(self.fake._find(*card)))
+        self.click(card, ":go:1")
+        self.assertIn("**Which checks first?**", self.fake.card_text(*card))
+        self.click(card, ":menu:1", values=["0", "2"])
+        self.click(card, ":go:2")
+        modal = self.click(card, ":write:2")
+        self.assertEqual(modal["type"], 9)
+        self.assertEqual(modal["data"]["title"], "Deploy plan")
+        typed = self.interact(card, modal["data"]["custom_id"], text="freeze at five")
+        self.assertEqual(typed["type"], 7)
+        self.assertIn("freeze at five", self.fake.card_text(*card))
+        # The draft is the daemon's, so it outlives the bot process's memory.
+        self.assertEqual(self.question_sets()[0]["status"], "open")
+
+        self.assertEqual(self.click(card, ":send")["type"], 7)
+        settled = self.fake.card_text(*card)
+        self.assertIn("answered here", settled)
+        self.assertIn("**Target** Production", settled)
+        self.assertIn("**Checks** Lint, Migrations", settled)
+        self.assertEqual(self.fake.custom_ids(*card), [])
+        self.assertEqual(self.question_sets(), [])
+        [answered] = self.question_sets("all")
+        self.assertEqual(answered["settled_via"], "discord")
+        self.assertEqual(
+            answered["resolved"],
+            {
+                "target": "Production",
+                "checks": ["Lint", "Migrations"],
+                "notes": "freeze at five",
+            },
+        )
+        # It wakes the session as the person's own input, saying where.
+        answer = shown(
+            f'<answers id="{asked["id"]}" title="Deploy plan" from="user" via="discord">'
+        )
+        self.wait_seen(answer)
+        woke = self.requests()[self.first_seen(answer)]["input"][-1]
+        # The person's own input, not a Discord event the model may ignore.
+        self.assertEqual(woke["role"], "user", woke)
+        self.assertNotIn(shown('<event from="discord"'), visible(woke))
+        self.app.idle(self.session)
+        history = visible(self.app.history(self.session))
+        self.assertIn("answered Deploy plan in Discord", history)
+
+    def test_a_card_follows_a_set_settled_somewhere_else(self):
+        self.create_bot()
+        self.app.prompt(self.session, ASK_SIDE).close()
+        self.app.idle(self.session)
+        [sent] = self.fake.sent
+        card = (sent["channel_id"], sent["id"])
+        [asked] = self.question_sets()
+        self.assertFalse(asked["blocking"])
+        self.assertNotIn("waiting", self.fake.card_text(*card))
+        self.click(card, ":pick:0:0")
+        with self.app.api(
+            f"/extensions/questions/sets/{asked['id']}/answer",
+            {"answers": {"target": "Production"}, "via": "terminal"},
+        ) as response:
+            self.assertEqual(json.load(response)["settled_via"], "terminal")
+        # The card redraws without a click, and drops the pick made on it.
+        self.fake.wait_for(lambda: bool(self.fake.edits), 15, "the card to be redrawn")
+        settled = self.fake.card_text(*card)
+        self.assertIn("answered in the terminal", settled)
+        self.assertIn("**Target** Production", settled)
+        self.assertEqual(self.fake.custom_ids(*card), [])
+        self.wait_seen(shown('from="user" via="terminal">'))
+        # It is redrawn once, not on every sweep.
+        time.sleep(5)
+        self.assertEqual(len(self.fake.edits), 1)
+
+    def test_a_card_discord_refuses_leaves_no_set_open(self):
+        self.create_bot()
+        # Past the bot process's retries: the card never posts.
+        self.fake.throttle(count=8, retry_after=0.05)
+        self.app.prompt(self.session, ASK_CARD).close()
+        self.app.idle(self.session)
+        self.assertEqual(self.fake.sent, [])
+        self.assertIn("CARD_REFUSED 0 ", visible(self.requests()[-1]))
+        self.assertEqual(self.question_sets(), [])
+        [withdrawn] = self.question_sets("all")
+        self.assertEqual(withdrawn["status"], "withdrawn")
+        # The turn was not told to wait for a set nobody can see.
+        self.assertIn("tool done", visible(self.app.history(self.session)))
 
     def test_channel_messages_follow_each_channel_delivery(self):
         bot = self.create_bot()

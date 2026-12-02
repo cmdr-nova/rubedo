@@ -33,6 +33,7 @@ pub const libraries = [
   "albedo_lcm",
   "albedo_models_dev",
   "albedo_opencode",
+  "albedo_questions",
   "albedo_rolling",
 ]
 
@@ -43,6 +44,7 @@ pub const libraries = [
 /// here may name no table.
 pub const library_tables = [
   #("albedo_lcm", "lcm"),
+  #("albedo_questions", "questions"),
   #("albedo_rolling", "rolling"),
 ]
 

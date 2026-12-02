@@ -34,6 +34,8 @@ pub const max_custom_answer = 4000
 
 pub const max_reason = 500
 
+pub const max_via = 32
+
 pub type OptionItem {
   OptionItem(label: String, description: String)
 }
@@ -83,6 +85,9 @@ pub type QuestionSet {
     created_at: Int,
     updated_at: Int,
     settled_at: Option(Int),
+    /// Where the person settled it, as the client named itself: "discord",
+    /// "terminal", "web". Empty when no client said, and for an agent.
+    settled_via: String,
   )
 }
 
@@ -181,6 +186,26 @@ pub fn validate_reason(reason: String) -> Result(String, String) {
     True ->
       Error("reason is at most " <> int.to_string(max_reason) <> " characters")
     False -> Ok(reason)
+  }
+}
+
+/// The client's name for itself, lower case. Empty is allowed.
+pub fn validate_via(via: String) -> Result(String, String) {
+  let via = string.lowercase(string.trim(via))
+  case scalars.length(via) > max_via {
+    True -> Error("via is at most " <> int.to_string(max_via) <> " characters")
+    False -> Ok(via)
+  }
+}
+
+/// How a transcript line names where a set was settled: " in Discord".
+pub fn via_phrase(via: String) -> String {
+  case via {
+    "" -> ""
+    "discord" -> " in Discord"
+    "terminal" -> " in the terminal"
+    "web" -> " on the web"
+    other -> " via " <> other
   }
 }
 
@@ -532,6 +557,17 @@ fn normalize_list_answer(
   Ok(AnswerEntry(selected:, indices:, custom: final_custom, skipped:))
 }
 
+/// The answer a client's picks make: option indices in the question's
+/// order, and the person's own text. A single-select keeps one option, and
+/// an option wins over text given with it.
+pub fn answer_from(
+  q: Question,
+  indices: List(Int),
+  custom: String,
+) -> Result(AnswerEntry, String) {
+  normalize_list_answer(q, list.map(indices, ScalarIndex), custom)
+}
+
 fn normalize_object_answer(
   q: Question,
   selected: List(RawScalar),
@@ -740,5 +776,6 @@ pub fn set_to_json(set: QuestionSet) -> Json {
     #("created_at", json.int(set.created_at)),
     #("updated_at", json.int(set.updated_at)),
     #("settled_at", json.nullable(set.settled_at, json.int)),
+    #("settled_via", json.string(set.settled_via)),
   ])
 }

@@ -159,6 +159,11 @@ class FakeDiscord:
         self.dm_channels: dict[str, str] = {}
         self.sent: list[dict[str, Any]] = []
         self.reactions: list[dict[str, Any]] = []
+        # Interaction callbacks the bot posted, and message edits, in order.
+        self.callbacks: list[dict[str, Any]] = []
+        self.edits: list[dict[str, Any]] = []
+        self._interactions: dict[str, tuple[str, str]] = {}
+        self._answered: set[str] = set()
         self.requests: list[tuple[str, str]] = []
         self.asset_requests: list[tuple[str, dict[str, str]]] = []
         self._assets: dict[str, tuple[int, dict[str, str], bytes]] = {}
@@ -702,6 +707,181 @@ class FakeDiscord:
 
     # -- REST -----------------------------------------------------------
 
+    def interact(
+        self,
+        channel_id: str,
+        message_id: str,
+        custom_id: str,
+        user: dict[str, Any],
+        *,
+        values: list[str] | None = None,
+        text: str | None = None,
+    ) -> str:
+        """A click on a component of a message, a select menu's new `values`,
+        or with `text` the submit of the modal that component opened. Returns
+        the interaction's id; its callback lands in `callbacks`."""
+
+        def send() -> str:
+            interaction_id = self._next_id()
+            data: dict[str, Any] = {"custom_id": custom_id}
+            if text is None:
+                data["component_type"] = 3 if values is not None else 2
+                if values is not None:
+                    data["values"] = values
+            else:
+                data["components"] = [
+                    {
+                        "type": 18,
+                        "id": 1,
+                        "component": {
+                            "type": 4,
+                            "id": 2,
+                            "custom_id": "answer",
+                            "value": text,
+                        },
+                    }
+                ]
+            self._interactions[interaction_id] = (channel_id, message_id)
+            self._dispatch(
+                "INTERACTION_CREATE",
+                {
+                    "id": interaction_id,
+                    "application_id": self.application_id,
+                    "type": 3 if text is None else 5,
+                    "token": f"token-{interaction_id}",
+                    "version": 1,
+                    "channel_id": channel_id,
+                    "user": user,
+                    "message": self._find(channel_id, message_id),
+                    "data": data,
+                },
+            )
+            return interaction_id
+
+        return self._call(send)
+
+    def custom_ids(self, channel_id: str, message_id: str) -> list[str]:
+        """Every `custom_id` on a message's components, in document order."""
+
+        def walk(node: Any) -> list[str]:
+            if isinstance(node, list):
+                return [found for item in node for found in walk(item)]
+            if not isinstance(node, dict):
+                return []
+            own = [node["custom_id"]] if "custom_id" in node else []
+            return own + walk(node.get("components")) + walk(node.get("accessory"))
+
+        return self._call(
+            lambda: walk(self._find(channel_id, message_id).get("components"))
+        )
+
+    def card_text(self, channel_id: str, message_id: str) -> str:
+        """A message's Text Display content, joined."""
+
+        def walk(node: Any) -> list[str]:
+            if isinstance(node, list):
+                return [found for item in node for found in walk(item)]
+            if not isinstance(node, dict):
+                return []
+            own = [node["content"]] if node.get("type") == 10 else []
+            return own + walk(node.get("components")) + walk(node.get("accessory"))
+
+        return self._call(
+            lambda: "\n".join(
+                walk(self._find(channel_id, message_id).get("components"))
+            )
+        )
+
+    @staticmethod
+    def _refuse_components(data: dict[str, Any]) -> str | None:
+        """Why Discord would refuse a message's components, from the limits its
+        component reference states; None for a message it would take."""
+        components = data.get("components")
+        if components is None:
+            return None
+
+        def walk(node: Any) -> list[dict[str, Any]]:
+            if isinstance(node, list):
+                return [found for item in node for found in walk(item)]
+            if not isinstance(node, dict):
+                return []
+            return [node, *walk(node.get("components")), *walk(node.get("accessory"))]
+
+        nodes = walk(components)
+        if int(data.get("flags") or 0) & (1 << 15) == 0:
+            if any(node.get("type", 0) >= 9 for node in nodes):
+                return "layout components need the IS_COMPONENTS_V2 flag"
+        elif data.get("content") or data.get("embeds"):
+            return "content and embeds do not work with IS_COMPONENTS_V2"
+        if len(nodes) > 40:
+            return "a message holds at most 40 components"
+        ids = [node["custom_id"] for node in nodes if "custom_id" in node]
+        if len(set(ids)) != len(ids) or any(not 1 <= len(i) <= 100 for i in ids):
+            return "custom_id must be unique and 1-100 characters"
+        for node in nodes:
+            if node.get("type") == 1 and len(node.get("components") or []) > 5:
+                return "an action row holds at most five components"
+            if node.get("type") == 2 and len(node.get("label") or "") > 80:
+                return "a button label is at most 80 characters"
+        text = sum(len(node.get("content") or "") for node in nodes)
+        if text > 4000:
+            return "text displays hold at most 4000 characters together"
+        return None
+
+    def _interaction_route(
+        self, method: str, parts: list[str], data: dict[str, Any]
+    ) -> tuple[int, Any]:
+        if (
+            len(parts) == 4
+            and parts[0] == "interactions"
+            and parts[3] == "callback"
+            and method == "POST"
+        ):
+            interaction_id = parts[1]
+            if (
+                interaction_id not in self._interactions
+                or parts[2] != f"token-{interaction_id}"
+            ):
+                return 404, {"message": "Unknown interaction", "code": 10062}
+            if interaction_id in self._answered:
+                return 400, {
+                    "message": "Interaction has already been acknowledged.",
+                    "code": 40060,
+                }
+            # A modal's components follow other rules than a message's.
+            refusal = (
+                self._refuse_components(data.get("data") or {})
+                if data.get("type") in (4, 7)
+                else None
+            )
+            if refusal:
+                return 400, {"message": refusal, "code": 50035}
+            self._answered.add(interaction_id)
+            self.callbacks.append({"id": interaction_id, **data})
+            if data.get("type") == 7:
+                channel_id, message_id = self._interactions[interaction_id]
+                self._find(channel_id, message_id).update(data.get("data") or {})
+            return 204, None
+        if (
+            len(parts) == 5
+            and parts[0] == "webhooks"
+            and parts[3:] == ["messages", "@original"]
+            and method == "PATCH"
+        ):
+            interaction_id = parts[2].removeprefix("token-")
+            if interaction_id not in self._answered:
+                return 404, {"message": "Unknown Webhook", "code": 10015}
+            refusal = self._refuse_components(data)
+            if refusal:
+                return 400, {"message": refusal, "code": 50035}
+            channel_id, message_id = self._interactions[interaction_id]
+            self._find(channel_id, message_id).update(data)
+            self.edits.append(
+                {"channel_id": channel_id, "id": message_id, "via": "webhook", **data}
+            )
+            return 200, self._find(channel_id, message_id)
+        return 404, {"message": "404: Not Found", "code": 0}
+
     def _rest(
         self, method: str, target: str, headers: dict[str, str], body: bytes
     ) -> tuple[int, Any]:
@@ -737,6 +917,8 @@ class FakeDiscord:
                 if user
                 else (404, {"message": "Unknown User", "code": 10013})
             )
+        if parts[0] in ("interactions", "webhooks"):
+            return self._interaction_route(method, parts, data)
         if len(parts) >= 2 and parts[0] == "channels":
             channel_id = parts[1]
             if channel_id not in self.channels:
@@ -766,6 +948,10 @@ class FakeDiscord:
         if parts[2:] == ["messages"] and method == "POST":
             reference = data.get("message_reference") or {}
             uploaded = data.get("_uploaded") or []
+            refusal = self._refuse_components(data)
+            if refusal:
+                return 400, {"message": refusal, "code": 50035}
+            card = {key: data[key] for key in ("flags", "components") if key in data}
             sent_id = self._add_message(
                 channel_id,
                 data.get("content", ""),
@@ -775,6 +961,7 @@ class FakeDiscord:
                 reference.get("message_id"),
                 uploaded,
                 None,
+                card or None,
             )
             message = self._find(channel_id, sent_id)
             self.sent.append(
@@ -785,6 +972,7 @@ class FakeDiscord:
                     "message_reference": data.get("message_reference"),
                     "allowed_mentions": data.get("allowed_mentions"),
                     "attachments": uploaded,
+                    **card,
                 }
             )
             return 200, message
@@ -795,6 +983,17 @@ class FakeDiscord:
                 return 200, self._find(channel_id, parts[3])
             except StopIteration:
                 return 404, {"message": "Unknown Message", "code": 10008}
+        if len(parts) == 4 and parts[2] == "messages" and method == "PATCH":
+            try:
+                message = self._find(channel_id, parts[3])
+            except StopIteration:
+                return 404, {"message": "Unknown Message", "code": 10008}
+            refusal = self._refuse_components(data)
+            if refusal:
+                return 400, {"message": refusal, "code": 50035}
+            message.update(data)
+            self.edits.append({"channel_id": channel_id, "id": parts[3], **data})
+            return 200, message
         if len(parts) == 7 and parts[2] == "messages" and parts[4] == "reactions":
             self.reactions.append(
                 {"channel_id": channel_id, "message_id": parts[3], "emoji": parts[5]}

@@ -1,7 +1,8 @@
 //// Kernel host RPC handler for `questions.*`.
 
-import albedo_ext_questions/ledger
-import albedo_ext_questions/types
+import albedo_questions/asking
+import albedo_questions/ledger
+import albedo_questions/types
 import albedo_sdk/command
 import albedo_sdk/family
 import albedo_sdk/host
@@ -59,12 +60,10 @@ fn ask(
   }
   use #(raw_questions, blocking, title, raw_to) <- result.try(rpc.args(
     arguments,
+    ["questions", "blocking", "title", "to"],
     decoder,
     invalid,
   ))
-  use questions <- result.try(
-    types.parse_questions(raw_questions) |> result.map_error(ledger.Invalid),
-  )
   let to = case raw_to {
     Some(value) ->
       case string.trim(value) {
@@ -73,6 +72,38 @@ fn ask(
       }
     None -> None
   }
+  use created <- result.map(case to {
+    None -> {
+      use member <- result.try(
+        family.get(context.storage, context.session)
+        |> result.map_error(ledger.Storage),
+      )
+      asking.create(
+        context.storage,
+        context.inbox,
+        context.session,
+        option.is_some(member),
+        raw_questions,
+        title,
+        blocking,
+      )
+    }
+    Some(address) -> ask_agent(context, raw_questions, title, blocking, address)
+  })
+  asking.announce(context.session_state, created)
+  types.set_to_json(created)
+}
+
+fn ask_agent(
+  context: host.Context,
+  raw_questions: Dynamic,
+  title: String,
+  blocking: Bool,
+  address: String,
+) -> Result(types.QuestionSet, ledger.Error) {
+  use questions <- result.try(
+    types.parse_questions(raw_questions) |> result.map_error(ledger.Invalid),
+  )
   use caller_member <- result.try(
     family.get(context.storage, context.session)
     |> result.map_error(ledger.Storage),
@@ -81,59 +112,37 @@ fn ask(
     Some(member) -> member.name
     None -> ""
   }
-  use #(target_session, target_name) <- result.try(case to, caller_member {
-    None, Some(_) ->
-      Error(ledger.Forbidden(
-        "subagents cannot ask the user directly; pass to=\"parent\" (or another agent's name or session id) so your parent can answer or decide whether to ask the user",
-      ))
-    None, None -> Ok(#(None, ""))
-    Some(address), _ -> {
-      use resolved <- result.try(
-        family.resolve(context.storage, context.session, address)
-        |> result.map_error(ledger.Invalid),
-      )
-      use <- bool.guard(
-        resolved.session == context.session,
-        Error(ledger.Invalid("cannot ask questions to your own session")),
-      )
-      use closed <- result.try(
-        family.closed(context.storage, resolved.session)
-        |> result.map_error(ledger.Storage),
-      )
-      use <- bool.guard(
-        closed,
-        Error(ledger.Invalid(
-          "target agent '"
-          <> resolved.name
-          <> "' is closed and cannot answer questions",
-        )),
-      )
-      Ok(#(Some(resolved.session), resolved.name))
-    }
-  })
-  use created <- result.try(ledger.create(
+  use resolved <- result.try(
+    family.resolve(context.storage, context.session, address)
+    |> result.map_error(ledger.Invalid),
+  )
+  use <- bool.guard(
+    resolved.session == context.session,
+    Error(ledger.Invalid("cannot ask questions to your own session")),
+  )
+  use closed <- result.try(
+    family.closed(context.storage, resolved.session)
+    |> result.map_error(ledger.Storage),
+  )
+  use <- bool.guard(
+    closed,
+    Error(ledger.Invalid(
+      "target agent '"
+      <> resolved.name
+      <> "' is closed and cannot answer questions",
+    )),
+  )
+  ledger.create(
     context.storage,
     context.inbox,
     context.session,
     asker_name,
-    target_session,
-    target_name,
+    Some(resolved.session),
+    resolved.name,
     title,
     blocking,
     questions,
-  ))
-  let _ =
-    context.session_state.state(
-      command.ExtensionChanged(ledger.session_url(context.session)),
-    )
-  case blocking {
-    True -> {
-      let _ = context.session_state.state(command.QuietTurn)
-      Nil
-    }
-    False -> Nil
-  }
-  Ok(types.set_to_json(created))
+  )
 }
 
 fn list_sets(
@@ -152,6 +161,7 @@ fn list_sets(
   }
   use #(status_filter, incoming) <- result.try(rpc.args(
     arguments,
+    ["status", "incoming"],
     decoder,
     invalid,
   ))
@@ -189,6 +199,7 @@ fn get_set(
 ) -> Result(Json, ledger.Error) {
   use id <- result.try(rpc.args(
     arguments,
+    ["id"],
     decode.field("id", decode.string, decode.success),
     ledger.Invalid("questions.get requires a string id"),
   ))
@@ -213,6 +224,7 @@ fn answer_set(
   }
   use #(id, raw_answers) <- result.try(rpc.args(
     arguments,
+    ["id", "answers"],
     decoder,
     ledger.Invalid("questions.answer requires id and answers dict"),
   ))
@@ -241,6 +253,7 @@ fn answer_set(
     Some(#(context.session, caller_name)),
     0,
     normalized,
+    "",
   ))
   let _ =
     context.session_state.state(
@@ -264,6 +277,7 @@ fn dismiss_set(
   }
   use #(id, reason) <- result.try(rpc.args(
     arguments,
+    ["id", "reason"],
     decoder,
     ledger.Invalid("questions.dismiss requires id and optional reason"),
   ))
@@ -288,6 +302,7 @@ fn dismiss_set(
     Some(#(context.session, caller_name)),
     0,
     reason,
+    "",
   ))
   let _ =
     context.session_state.state(
@@ -311,6 +326,7 @@ fn withdraw_set(
   }
   use #(id, reason) <- result.try(rpc.args(
     arguments,
+    ["id", "reason"],
     decoder,
     ledger.Invalid("questions.withdraw requires id and optional reason"),
   ))
@@ -334,6 +350,7 @@ fn wait_set(
 ) -> Result(Json, ledger.Error) {
   use id <- result.try(rpc.args(
     arguments,
+    ["id"],
     decode.field("id", decode.string, decode.success),
     ledger.Invalid("questions.wait requires a string id"),
   ))
