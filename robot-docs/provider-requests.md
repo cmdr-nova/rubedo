@@ -235,10 +235,13 @@ directly and trusts OTP's store unfiltered.
 
 The
 [connection coordinator](../packages/albedo_http/src/albedo_http/connect.gleam)
-tries IPv4 and IPv6 concurrently for hostnames. HTTPS selects the first
-connection that completes certificate verification, so a failed or stalled TLS
-handshake on one family does not discard a usable connection on the other. IP
-literals use only their own address family.
+dials a hostname over IPv4 first and over IPv6 beside it once IPv4 has failed or
+has taken 250 ms, the connection attempt delay of RFC 8305. Both dialed at once,
+a server that answers on both families saw a second connection beside most
+requests, closed before a byte was sent. HTTPS selects the first connection that
+completes certificate verification, so a failed or stalled TLS handshake on one
+family does not discard a usable connection on the other. IP literals use only
+their own address family.
 
 The client owns the request flow, pooled reuse, the replay rules, and each
 connection's state.

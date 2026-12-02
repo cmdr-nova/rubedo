@@ -1,9 +1,10 @@
 //// Select a usable connection under one establishment deadline. HTTP bytes
 //// are sent only by the transport after this function returns.
 ////
-//// A coordinator process starts one attempt process per address family and
-//// adopts the first socket that finishes connecting, and for HTTPS
-//// certificate verification. Only the coordinator receives attempt
+//// A coordinator process starts one attempt process per address family, the
+//// second only once the first has been slow or has failed, and adopts the
+//// first socket that finishes connecting, and for HTTPS certificate
+//// verification. Only the coordinator receives attempt
 //// messages, so an attempt that finishes late cannot reach the caller. A
 //// guardian process ends the coordinator when the caller dies, including
 //// while it is inside a socket ownership operation. The socket and TLS calls
@@ -17,6 +18,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
+import gleam/int
 import gleam/list
 import gleam/result
 
@@ -92,6 +94,21 @@ type Coordinator {
   )
 }
 
+// The families not dialed yet, when the next one is due, and how to dial it.
+type Later {
+  Later(
+    families: List(Family),
+    due_ms: Int,
+    begin: fn(Coordinator, Family) -> Attempt,
+  )
+}
+
+/// How long one family has to itself before the next is dialed beside it:
+/// the connection attempt delay RFC 8305 recommends. Dialing every family at
+/// once left a server that answers on both with a second connection beside
+/// most requests, closed before a byte was sent.
+const stagger_ms = 250
+
 type Outcome {
   Finished(result: Result(Socket, Error), acknowledge: Subject(Nil))
   Publishing(socket: Socket)
@@ -136,19 +153,19 @@ pub fn connect(
     Proxy(host:, ..) -> host
   }
   with_coordinator(fn(coordinator) {
-    let attempts =
-      families(dialed)
-      |> list.map(start(
-        coordinator,
-        endpoint,
-        _,
-        options,
-        tls_options,
-        deadline_ms,
-        route,
-      ))
-    let coordinator = Coordinator(..coordinator, attempts:, started: attempts)
-    let #(result, coordinator) = choose(coordinator, attempts, [], deadline_ms)
+    let later =
+      Later(families(dialed), 0, fn(coordinator, family) {
+        start(
+          coordinator,
+          endpoint,
+          family,
+          options,
+          tls_options,
+          deadline_ms,
+          route,
+        )
+      })
+    let #(result, coordinator) = choose(coordinator, [], later, [], deadline_ms)
     let coordinator = cleanup(coordinator)
     case result {
       Ok(socket) ->
@@ -166,17 +183,37 @@ pub fn connect(
 
 // `pending` holds the attempts that have not failed yet. The coordinator's
 // own list keeps every attempt until its monitor reports that it stopped.
+// The next family in `later` is dialed when no attempt is pending, so a
+// failure never waits out the stagger, and when the stagger has passed.
 fn choose(
   coordinator: Coordinator,
   pending: List(Attempt),
+  later: Later,
   failures: List(Failure),
   deadline_ms: Int,
 ) -> #(Result(Socket, Error), Coordinator) {
-  case remaining(deadline_ms), pending {
-    0, _ -> #(Error(DeadlineExpired), coordinator)
-    _, [] -> #(Error(choose_error(list.reverse(failures))), coordinator)
-    _, _ ->
-      case receive_event(coordinator, deadline_ms) {
+  let now = albedo_clock.monotonic_ms()
+  case remaining(deadline_ms), pending, later.families {
+    0, _, _ -> #(Error(DeadlineExpired), coordinator)
+    _, [], [] -> #(Error(choose_error(list.reverse(failures))), coordinator)
+    _, _, [family, ..rest] if pending == [] || later.due_ms <= now -> {
+      let attempt = later.begin(coordinator, family)
+      let coordinator =
+        Coordinator(
+          ..coordinator,
+          attempts: [attempt, ..coordinator.attempts],
+          started: [attempt, ..coordinator.started],
+        )
+      choose(
+        coordinator,
+        list.append(pending, [attempt]),
+        Later(..later, families: rest, due_ms: now + stagger_ms),
+        failures,
+        deadline_ms,
+      )
+    }
+    _, _, _ ->
+      case receive_event(coordinator, wait_until(later, deadline_ms)) {
         #(Reported(Ready(pid, socket, adopt_subject)), coordinator) ->
           case find(coordinator.attempts, pid) {
             Ok(attempt) ->
@@ -188,6 +225,7 @@ fn choose(
                   failed(
                     coordinator,
                     pending,
+                    later,
                     failures,
                     attempt,
                     Transferring,
@@ -195,7 +233,8 @@ fn choose(
                     deadline_ms,
                   )
               }
-            Error(Nil) -> choose(coordinator, pending, failures, deadline_ms)
+            Error(Nil) ->
+              choose(coordinator, pending, later, failures, deadline_ms)
           }
         #(Reported(Failed(pid, phase, reason)), coordinator) ->
           case find(coordinator.attempts, pid) {
@@ -203,13 +242,15 @@ fn choose(
               failed(
                 coordinator,
                 pending,
+                later,
                 failures,
                 attempt,
                 phase,
                 reason,
                 deadline_ms,
               )
-            Error(Nil) -> choose(coordinator, pending, failures, deadline_ms)
+            Error(Nil) ->
+              choose(coordinator, pending, later, failures, deadline_ms)
           }
         #(AttemptDown(pid, monitor, reason), coordinator) -> {
           let attempt =
@@ -222,25 +263,38 @@ fn choose(
               failed(
                 coordinator,
                 pending,
+                later,
                 failures,
                 attempt,
                 Connecting,
                 coerce(AttemptExit(reason)),
                 deadline_ms,
               )
-            _, _ -> choose(coordinator, pending, failures, deadline_ms)
+            _, _ -> choose(coordinator, pending, later, failures, deadline_ms)
           }
         }
         #(Ignored, coordinator) ->
-          choose(coordinator, pending, failures, deadline_ms)
-        #(WaitExpired, coordinator) -> #(Error(DeadlineExpired), coordinator)
+          choose(coordinator, pending, later, failures, deadline_ms)
+        // The deadline, or the stagger: the next pass tells which.
+        #(WaitExpired, coordinator) ->
+          choose(coordinator, pending, later, failures, deadline_ms)
       }
+  }
+}
+
+// When to stop waiting for an event: at the deadline, or sooner when another
+// family is still to be dialed.
+fn wait_until(later: Later, deadline_ms: Int) -> Int {
+  case later.families {
+    [] -> deadline_ms
+    _ -> int.min(deadline_ms, later.due_ms)
   }
 }
 
 fn failed(
   coordinator: Coordinator,
   pending: List(Attempt),
+  later: Later,
   failures: List(Failure),
   attempt: Attempt,
   phase: Phase,
@@ -254,6 +308,7 @@ fn failed(
   choose(
     coordinator,
     list.filter(pending, fn(entry) { entry != attempt }),
+    later,
     failures,
     deadline_ms,
   )

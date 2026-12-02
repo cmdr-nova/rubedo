@@ -60,6 +60,34 @@ pub fn refusing_family_does_not_block_the_other_test() -> Nil {
   assert fetch("both.dual-stack.test", port) == Ok(Nil)
 }
 
+/// A name that answers on both families is dialed on one, and on the other
+/// only once the first is slow or has failed. Dialed on both at once, the
+/// server saw a second connection beside most requests, opened and closed
+/// without a byte.
+pub fn a_name_answering_on_both_families_sees_one_connection_test() -> Nil {
+  use port, quiet <- with_both_listeners()
+  use <- with_hosts([
+    #(V4, "answers.dual-stack.test"),
+    #(V6, "answers.dual-stack.test"),
+  ])
+  assert fetch("answers.dual-stack.test", port) == Ok(Nil)
+  assert process.receive(quiet, 500) == Error(Nil)
+}
+
+/// A first family that accepts nothing must not hold the request for the
+/// whole budget: the other is dialed after the stagger.
+pub fn a_silent_family_is_overtaken_by_the_other_test() -> Nil {
+  use port <- with_listener(V6)
+  // 192.0.2.1 is reserved for documentation: nothing answers there.
+  use <- with_host_addresses([
+    #(loopback.dynamic_of(#(192, 0, 2, 1)), "silent.dual-stack.test"),
+    #(loopback.v6(), "silent.dual-stack.test"),
+  ])
+  let started = albedo_clock.monotonic_ms()
+  assert fetch("silent.dual-stack.test", port) == Ok(Nil)
+  assert albedo_clock.monotonic_ms() - started < event_ms / 2
+}
+
 pub fn unresolvable_name_reports_the_failure_test() -> Nil {
   let assert Error(albedo_http.TransportError("connection failed: nxdomain")) =
     open(None, "http://missing.dual-stack.test/", event_ms)
@@ -303,6 +331,58 @@ fn with_listener(family: Family, run: fn(Int) -> Nil) -> Nil {
   }
 }
 
+/// An answering listener on IPv4 and, on the same port, one on IPv6 that
+/// reports each connection it accepts. Without a loopback in both families,
+/// or with the port taken in the second, there is nothing to test.
+fn with_both_listeners(run: fn(Int, Subject(Nil)) -> Nil) -> Nil {
+  use port <- with_listener(V4)
+  let listened =
+    loopback.listen(port, [
+      loopback.Binary,
+      loopback.Ip(loopback.v6()),
+      loopback.Active(False),
+      loopback.Reuseaddr(True),
+      loopback.Inet6,
+    ])
+  case listened {
+    Error(_) -> Nil
+    Ok(listener) -> {
+      let accepted = process.new_subject()
+      let server =
+        process.spawn_unlinked(fn() { serve_reporting(listener, accepted) })
+      albedo_protect.finally(run: fn() { run(port, accepted) }, after: fn() {
+        process.kill(server)
+        let _ = loopback.close(listener)
+        Nil
+      })
+    }
+  }
+}
+
+/// Reports each accepted connection, and answers one that sends a request.
+fn serve_reporting(listener: Socket, accepted: Subject(Nil)) -> Nil {
+  case loopback.accept(listener) {
+    Ok(socket) -> {
+      process.send(accepted, Nil)
+      case loopback.recv(socket, 0, event_ms) {
+        Ok(first) -> {
+          let _ =
+            recv_request(
+              fn(timeout) { loopback.recv(socket, 0, timeout) },
+              first,
+            )
+          let _ = loopback.send(socket, response)
+          Nil
+        }
+        Error(_) -> Nil
+      }
+      let _ = loopback.close(socket)
+      serve_reporting(listener, accepted)
+    }
+    Error(_) -> Nil
+  }
+}
+
 fn serve(listener: Socket) -> Nil {
   case loopback.accept(listener) {
     Ok(socket) -> {
@@ -343,8 +423,19 @@ fn has_head(bytes: BitArray, from: Int) -> Bool {
   }
 }
 
-/// Names resolve from the in-memory host table for the test's duration.
+/// Names resolve to their family's loopback address for the test's duration.
 fn with_hosts(hosts: List(#(Family, String)), run: fn() -> Nil) -> Nil {
+  with_host_addresses(
+    list.map(hosts, fn(host) { #(address(host.0), host.1) }),
+    run,
+  )
+}
+
+/// Names resolve from the in-memory host table for the test's duration.
+fn with_host_addresses(
+  hosts: List(#(Dynamic, String)),
+  run: fn() -> Nil,
+) -> Nil {
   let previous = res_option(atom.create("lookup"))
   let assert Ok(lookup) = decode.run(previous, decode.list(decode.dynamic))
   let previous_hosts =
@@ -364,12 +455,12 @@ fn with_hosts(hosts: List(#(Family, String)), run: fn() -> Nil) -> Nil {
   list.each(hosts, fn(host) {
     let assert Ok(Nil) =
       loopback.ok_or_error(add_host(
-        address(host.0),
+        host.0,
         loopback.dynamic_of([charlist.from_string(host.1)]),
       ))
   })
   albedo_protect.finally(run: run, after: fn() {
-    list.each(hosts, fn(host) { del_host(address(host.0)) })
+    list.each(hosts, fn(host) { del_host(host.0) })
     list.each(previous_hosts, fn(host) { add_host(host.0, host.1) })
     set_lookup(lookup)
   })
