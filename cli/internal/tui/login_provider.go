@@ -403,7 +403,7 @@ func (m LoginModel) saveProviderCmd(name string, settings config.Settings) tea.C
 			if err != nil {
 				return err
 			}
-			return daemon.SaveProvider(ctx, m.Conn, name, validated, m.Profiles.ETag)
+			return daemon.SaveProvider(ctx, m.Conn, name, validated, m.providersETag(ctx))
 		})
 	}
 	return func() tea.Msg {
@@ -419,7 +419,19 @@ func (m LoginModel) saveProviderCmd(name string, settings config.Settings) tea.C
 			validated.AccountID = &account.ID
 			validated.APIKey = ""
 		}
-		err = daemon.SaveAndSelectProvider(context.Background(), m.Conn, name, validated, m.Profiles.ETag)
+		err = daemon.SaveAndSelectProvider(context.Background(), m.Conn, name, validated, m.providersETag(context.Background()))
 		return providerSavedMsg{Gen: m.Generation, Name: name, Settings: validated, Err: err}
 	}
+}
+
+// providersETag is the profiles version a save names: the one this screen
+// read, or, once that is known to be old, the daemon's current one. It runs
+// in the save's command.
+func (m LoginModel) providersETag(ctx context.Context) string {
+	if m.profilesStale {
+		if profiles, err := daemon.ProviderProfiles(ctx, m.Conn); err == nil {
+			return profiles.ETag
+		}
+	}
+	return m.Profiles.ETag
 }

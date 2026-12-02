@@ -231,7 +231,11 @@ section while sign-in runs. For a device grant, confirm the displayed code in
 your browser. Providers with manual sign-in also accept a code or callback URL
 in the terminal. Ctrl+O reopens the link when a browser opener is available.
 Escape cancels the sign-in. The daemon joins new model accounts to the service's
-profiles.
+profiles, which changes the provider settings behind the screen's copy. A setup
+saved after a sign-in completes, or after a refused save, reads the settings
+ETag again (`providersETag` in
+[`login_provider.go`](../cli/internal/tui/login_provider.go)); a save that names
+the ETag from before the sign-in is refused, and so is every retry.
 
 Tab cycles the service's rotation mode and Alt+Up or Alt+Down reorder its
 accounts. Both write through

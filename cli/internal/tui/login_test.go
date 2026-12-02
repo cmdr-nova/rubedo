@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/testwire"
 
@@ -272,5 +273,65 @@ func TestDeviceSignInKeepsPollingWhenCodeIsTypedInTerminal(t *testing.T) {
 	}
 	if m.Generation != gen || m.LoginID != "device" || m.TextInput.Value() != "" {
 		t.Fatal("terminal input interrupted the pending device sign-in")
+	}
+}
+
+// The daemon rewrites the profiles when a model sign-in completes: the new
+// account joins a profile left without one, or a first profile is created.
+// The save that follows named the version this screen read before the
+// sign-in, so the daemon refused it, and refused every retry: nothing reads
+// the profiles again until the screen is reopened. The real daemon has no
+// sign-in fixture, so only a fake can complete one.
+func TestLoginSaveAfterSignInNamesTheCurrentProfilesVersion(t *testing.T) {
+	var named []string
+	conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPatch && r.URL.Path == "/settings/providers":
+			named = append(named, r.Header.Get("If-Match"))
+			if r.Header.Get("If-Match") != `"providers-a"` {
+				testwire.WriteProblem(w, http.StatusPreconditionFailed, "precondition_failed", "The resource changed since it was read.")
+				return
+			}
+			_ = json.NewEncoder(w).Encode(testwire.SettingsChange("providers", map[string]any{"default_profile": nil, "profiles": map[string]any{}}))
+		case r.URL.Path == "/settings":
+			_ = json.NewEncoder(w).Encode(testwire.Settings())
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	account := daemon.Account{Provider: "claude", ID: "acc-2", Label: "second", Kind: "model", Source: "saved"}
+	settings := config.Settings{Extension: "claude", Model: "claude-sonnet-4", Protocol: "chat_completions", AccountID: &account.ID}
+	save := func(m LoginModel) providerSavedMsg {
+		t.Helper()
+		saved, ok := m.saveProviderCmd("second", settings)().(providerSavedMsg)
+		if !ok {
+			t.Fatal("the save did not answer")
+		}
+		return saved
+	}
+
+	m := loginModel(120, 40)
+	m.Conn = conn
+	m.Profiles.ETag = `"providers-before"`
+	m.Provider, m.Name, m.Step, m.LoginID = "claude", "second", StepOAuth, "login-1"
+	m, _ = m.Update(signInStatusMsg{Gen: m.Generation, ID: "login-1", State: "complete", Accounts: []daemon.Account{account}})
+	if saved := save(m); saved.Err != nil || !slices.Equal(named, []string{`"providers-a"`}) {
+		t.Fatalf("the save after a sign-in named %q and answered %v", named, saved.Err)
+	}
+
+	// A refused save is not final either: the retry reads the version again.
+	named = nil
+	m = loginModel(120, 40)
+	m.Conn = conn
+	m.Profiles.ETag = `"providers-before"`
+	m.Name, m.Draft = "second", settings
+	refused := save(m)
+	if refused.Err == nil {
+		t.Fatal("a save naming an old version was accepted")
+	}
+	m, _ = m.Update(refused)
+	if saved := save(m); saved.Err != nil || !slices.Equal(named, []string{`"providers-before"`, `"providers-a"`}) {
+		t.Fatalf("the retry named %q and answered %v", named, saved.Err)
 	}
 }
