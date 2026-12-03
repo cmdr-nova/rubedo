@@ -252,7 +252,7 @@ class IntegrationTest(IntegrationScenario):
         ).close()
         app.idle(session)
         history = self.history(app, session)
-        self.assertEqual(observed[-1]["status"], "ok", observed[-1])
+        self.assertEqual(observed[-1]["status"], "ok", observed[-1]["output"])
         self.assertIn("original image bytes verified", observed[-1]["output"])
         entry = next(row["position"] for row in history if row["kind"] == "user")
 
@@ -309,7 +309,7 @@ class IntegrationTest(IntegrationScenario):
             session, "crop again; user_image and stored_data are just prose"
         ).close()
         app.idle(session)
-        self.assertEqual(observed[-1]["status"], "ok", observed[-1])
+        self.assertEqual(observed[-1]["status"], "ok", observed[-1]["output"])
         self.assertIn(
             "image history and session scope verified", observed[-1]["output"]
         )
@@ -353,7 +353,7 @@ class IntegrationTest(IntegrationScenario):
         )
         app.prompt(session, "cancel the user_image lookup").close()
         app.idle(session)
-        self.assertEqual(observed[-1]["status"], "ok", observed[-1])
+        self.assertEqual(observed[-1]["status"], "ok", observed[-1]["output"])
         self.assertIn("image lookup cancellation verified", observed[-1]["output"])
 
         probe["code"] = (
@@ -365,7 +365,7 @@ class IntegrationTest(IntegrationScenario):
         )
         app.prompt(session, "inspect the original image from a remote kernel").close()
         app.idle(session)
-        self.assertEqual(observed[-1]["status"], "ok", observed[-1])
+        self.assertEqual(observed[-1]["status"], "ok", observed[-1]["output"])
         self.assertIn("remote original image bytes verified", observed[-1]["output"])
 
     def test_attached_files_are_readable_by_the_model_and_retries_keep_their_bytes(
