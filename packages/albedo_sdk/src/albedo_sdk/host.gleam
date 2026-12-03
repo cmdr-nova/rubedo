@@ -7,6 +7,7 @@ import albedo_sdk/input
 import albedo_sdk/kernel
 import albedo_sdk/letter
 import albedo_sdk/mail
+import albedo_sdk/peers
 import albedo_sdk/session_control
 import albedo_sdk/storage
 import albedo_sdk/web_search
@@ -71,6 +72,8 @@ pub type Context {
     kernel_resources: kernel.Resources,
     /// The worktree origins linked workspace groups read (`sdk/links`).
     origins: worktree.Origins,
+    /// Typed peer service registry for extensions declaring `Providers`.
+    peers: peers.Peers,
     /// The store scoped to the extension whose route runs. The host builds
     /// one context per composition, and the composition gives each
     /// extension's routes their own handle before they run.

@@ -722,7 +722,7 @@ pub fn prepare_storage(
   )
   use upgraded <- result.try(
     startup.measure("extension data migrations", fn() {
-      runtime.migrate(host, backup)
+      runtime.migrate(host, config.home, backup)
     }),
   )
   let upgraded = list.flatten([core, [#(cell_images.name, cells)], upgraded])

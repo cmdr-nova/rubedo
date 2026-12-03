@@ -8,9 +8,11 @@ import albedo/storage/core_store
 import albedo/storage/migrations/conversation_columns
 import albedo/support/scratch
 import albedo/support/store_fixture
+import albedo/workspace/worktree
 import albedo_file
 import albedo_sdk/extension
 import albedo_sdk/migration
+import albedo_sdk/peers
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sqlite
@@ -44,8 +46,8 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
           extension.DataMigration(
             "owner-data",
             migration.Additive,
-            fn(scope, backup) {
-              let ledger = storage.ledger(scope)
+            fn(ctx: extension.DataMigrationContext) {
+              let ledger = storage.ledger(ctx.storage)
               use _ <- result.try(store_fixture.read(
                 ledger,
                 "SELECT 1 FROM core_ready",
@@ -55,7 +57,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
               store_fixture.write(
                 ledger,
                 "INSERT INTO applied(name,backup) VALUES('owner',?)",
-                [sqlight.text(backup)],
+                [sqlight.text(ctx.backup)],
               )
               |> result.replace(1)
             },
@@ -81,12 +83,12 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
           extension.DataMigration(
             "sibling-data",
             migration.Additive,
-            fn(scope, backup) {
-              let ledger = storage.ledger(scope)
+            fn(ctx: extension.DataMigrationContext) {
+              let ledger = storage.ledger(ctx.storage)
               store_fixture.write(
                 ledger,
                 "INSERT INTO applied(name,backup) VALUES('sibling',?)",
-                [sqlight.text(backup)],
+                [sqlight.text(ctx.backup)],
               )
               |> result.replace(1)
             },
@@ -112,6 +114,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
         inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
+        peers.empty(),
         extension.unscoped(ledger),
       ),
     )
@@ -124,7 +127,8 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
     )
   let assert Ok([]) =
     store_fixture.read(ledger, "SELECT * FROM applied", [], decode.dynamic)
-  let assert Error(_) = extension.migrate(installed, ledger, "/backup")
+  let assert Error(_) =
+    extension.migrate(installed, ledger, "", worktree.origins(), "/backup")
   let assert Ok([]) =
     store_fixture.read(ledger, "SELECT * FROM applied", [], decode.dynamic)
   let assert Ok(_) =
@@ -132,7 +136,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       "CREATE TABLE core_ready(id INTEGER)",
       on: _,
     ))
-  extension.migrate(installed, ledger, "/backup")
+  extension.migrate(installed, ledger, "", worktree.origins(), "/backup")
   |> should.equal(Ok([#("owner-data", 1), #("sibling-data", 1)]))
   let assert Ok(rows) =
     store_fixture.read(
@@ -243,7 +247,7 @@ pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
           ),
         ),
         extension.MigrationPlugin(
-          extension.DataMigration("owner-moved", migration.Breaking, fn(_, _) {
+          extension.DataMigration("owner-moved", migration.Breaking, fn(_) {
             Error("interrupted")
           }),
         ),
@@ -262,10 +266,12 @@ pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
         inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
+        peers.empty(),
         extension.unscoped(ledger),
       ),
     )
-  let assert Error(_) = extension.migrate(installed, ledger, "/backup")
+  let assert Error(_) =
+    extension.migrate(installed, ledger, "", worktree.origins(), "/backup")
   store.close(ledger)
   migration.unknown(path, extension.migration_names(installed))
   |> should.equal(Ok([]))

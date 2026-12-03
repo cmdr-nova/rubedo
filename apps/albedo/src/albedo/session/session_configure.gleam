@@ -698,6 +698,7 @@ fn resolve_choices(
             runtime.quarantined(state.host),
             runtime.base_defaults(state.host),
             runtime.followers(state.host),
+            runtime.peers(state.host),
           ),
           state.info.id,
         )

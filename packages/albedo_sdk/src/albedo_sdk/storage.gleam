@@ -239,6 +239,55 @@ pub fn tables(storage: Storage) -> List(String) {
   storage.tables
 }
 
+/// Whether `storage` is a host handle or declares `table` in its extension's
+/// `tables` list.
+pub fn declares_table(storage: Storage, table: String) -> Bool {
+  case storage.uses {
+    Host -> True
+    Declared(..) -> list.contains(storage.tables, table)
+  }
+}
+
+/// Whether this storage handle belongs to the host rather than an extension.
+pub fn is_host(storage: Storage) -> Bool {
+  case storage.uses {
+    Host -> True
+    Declared(_, _) -> False
+  }
+}
+
+/// Refuse extension handles when an operation is reserved for the host.
+pub fn require_host(
+  storage: Storage,
+  operation: String,
+) -> Result(Nil, String) {
+  case storage.uses {
+    Host -> Ok(Nil)
+    Declared(by: by, ..) -> Error(by <> " cannot call host-only " <> operation)
+  }
+}
+
+/// The session this handle is scoped to, if any.
+pub fn session(storage: Storage) -> Option(String) {
+  storage.session
+}
+
+/// Allow the host, session-bound handles, or extensions declaring `wanted`.
+pub fn reads_any_session_or_bound(
+  storage: Storage,
+  wanted: capability.Capability,
+) -> Result(Nil, String) {
+  case storage.uses, storage.session {
+    Host, _ -> Ok(Nil)
+    Declared(_, _), Some(_) -> Ok(Nil)
+    Declared(by: by, uses: uses), None ->
+      case list.contains(uses, wanted) {
+        True -> Ok(Nil)
+        False -> Error(capability.refusal(by, wanted))
+      }
+  }
+}
+
 /// The shared store, for the SDK and core modules that implement typed
 /// operations over it. Only the host calls this: extension code passes the
 /// handle itself, and the `albedo_extension_raw_store` lint rule refuses

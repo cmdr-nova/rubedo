@@ -30,6 +30,7 @@ import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/oauth
 import albedo_sdk/page
+import albedo_sdk/peers
 import albedo_sdk/profiles
 import albedo_sdk/request_history
 import albedo_sdk/selection
@@ -45,6 +46,7 @@ import albedo_sdk/usage_feed
 import albedo_sdk/web_search
 import albedo_sdk/worktree
 import gleam/bool
+import gleam/bytes_tree
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process
@@ -143,6 +145,7 @@ pub type Managed {
     instructions: String,
     tools: List(Tool),
     python_modules: List(String),
+    shared_python_modules: List(String),
     routes: List(Route),
     commands: List(command.Command(command.Invocation)),
     warnings: List(String),
@@ -291,6 +294,8 @@ pub type Startup {
     invalidate: fn(List(String), List(String), Bool) -> Nil,
     /// The daemon's saved extension selection (`sdk/selection`).
     selection: selection.Selection,
+    /// Typed peer service registry for extensions declaring `Providers`.
+    peers: peers.Peers,
     /// The store scoped to the extension whose startup runs. `install` sets
     /// it for each extension.
     storage: storage.Storage,
@@ -307,6 +312,7 @@ pub type Started {
     instructions: String,
     tools: List(Tool),
     python_modules: List(String),
+    shared_python_modules: List(String),
     routes: List(Route),
   )
   StartedCommand(commands: List(command.Command(command.Invocation)))
@@ -677,6 +683,7 @@ pub type Plugin {
     instructions: String,
     tools: List(Tool),
     python_modules: List(String),
+    shared_python_modules: List(String),
     routes: List(Route),
   )
   /// Allocates resources that watch both preparer and runtime before any
@@ -887,12 +894,21 @@ pub type Migration {
     apply: fn(sqlight.Connection) -> Result(Nil, String),
   )
   /// Applied after core data upgrades, with the same pre-upgrade backup path.
-  /// Returns the number of rows rewritten for startup reporting. `run`
-  /// receives the owning extension's storage handle.
+  /// Returns the number of rows rewritten for startup reporting.
   DataMigration(
     name: String,
     compatibility: migration.Compatibility,
-    run: fn(storage.Storage, String) -> Result(Int, String),
+    run: fn(DataMigrationContext) -> Result(Int, String),
+  )
+}
+
+/// Context passed to a `DataMigration` runner.
+pub type DataMigrationContext {
+  DataMigrationContext(
+    storage: storage.Storage,
+    home: String,
+    backup: String,
+    origins: worktree.Origins,
   )
 }
 
@@ -1108,20 +1124,41 @@ pub fn rename_session_choices(
   former: String,
   name: String,
 ) -> Result(Int, String) {
-  storage.query(ledger, fn(db) {
-    store.transaction(db, fn() {
-      use renamed <- result.try(extension_sql.rename_session_choices(
-        db:,
-        new_name: name,
-        former:,
-      ))
-      use _ <- result.try(extension_sql.delete_former_session_choices(
-        db:,
-        former:,
-      ))
-      Ok(list.length(renamed))
-    })
-  })
+  let allowed =
+    former != ""
+    && name != ""
+    && former != name
+    && {
+      storage.is_host(ledger)
+      || {
+        storage.extension(ledger) == name && storage.session(ledger) == None
+      }
+    }
+  case allowed {
+    False ->
+      Error(
+        storage.extension(ledger)
+        <> " cannot rename session choices from "
+        <> former
+        <> " to "
+        <> name,
+      )
+    True ->
+      storage.query(ledger, fn(db) {
+        store.transaction(db, fn() {
+          use renamed <- result.try(extension_sql.rename_session_choices(
+            db:,
+            new_name: name,
+            former:,
+          ))
+          use _ <- result.try(extension_sql.delete_former_session_choices(
+            db:,
+            former:,
+          ))
+          Ok(list.length(renamed))
+        })
+      })
+  }
 }
 
 /// The handle the host gives `extension`: the shared store scoped to its
@@ -1196,7 +1233,15 @@ pub fn scoped(
       let #(namespace, handle) = route
       #(namespace, fn(context: host.Context, method, arguments) {
         let storage = storage.bind(scope, context.session)
-        let context = gate_host(host.Context(..context, storage:), extension)
+        let context =
+          gate_host(
+            host.Context(
+              ..context,
+              peers: peers.scope(context.peers, extension.name),
+              storage:,
+            ),
+            extension,
+          )
         handle(context, method, arguments)
       })
     }),
@@ -1327,6 +1372,7 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
       use refusal <- gate(extension, capability.KernelResources, sessions)
       kernel.Resources(recorded: fn(_) { Error(refusal()) })
     },
+    peers: gated_peers(extension, context.peers),
   )
 }
 
@@ -1541,7 +1587,7 @@ pub fn gate_invocation(
   )
 }
 
-/// `startup` with its inbox, `invalidate`, and `selection` denied unless
+/// `startup` with its inbox, `invalidate`, `selection`, and `peers` denied unless
 /// `extension` declares them.
 pub fn gate_startup(startup: Startup, extension: Extension) -> Startup {
   Startup(
@@ -1549,7 +1595,13 @@ pub fn gate_startup(startup: Startup, extension: Extension) -> Startup {
     inbox: gated_inbox(extension, startup.inbox),
     invalidate: gated_invalidate(extension, startup.invalidate),
     selection: gated_selection(extension, startup.selection),
+    peers: gated_peers(extension, startup.peers),
   )
+}
+
+fn gated_peers(extension: Extension, value: peers.Peers) -> peers.Peers {
+  use refusal <- gate(extension, capability.Providers, value)
+  peers.denied(refusal)
 }
 
 /// `selection` unless `extension` declares `Selection`: then
@@ -1687,7 +1739,7 @@ pub fn python_module(
     name,
     description,
     requires,
-    [ToolPlugin(instructions, [], [module], [])],
+    [ToolPlugin(instructions, [], [module], [], [])],
     no_initialise,
     tables: [],
     uses: [],
@@ -1707,6 +1759,7 @@ pub fn install(
   reserved: List(String),
   host: Startup,
 ) -> Result(#(List(Extension), List(Quarantined)), String) {
+  use _ <- result.try(storage.require_host(host.storage, "extension.install"))
   let ledger = storage.ledger(host.storage)
   use #(installed, rejected) <- result.map(
     store.initialise(ledger, fn() {
@@ -1732,7 +1785,11 @@ pub fn install(
       let #(kept, rejected) = state
       let host =
         gate_startup(
-          Startup(..host, storage: storage_of(extension, ledger)),
+          Startup(
+            ..host,
+            peers: peers.scope(host.peers, extension.name),
+            storage: storage_of(extension, ledger),
+          ),
           extension,
         )
       case albedo_protect.guarded(fn() { run_startups(extension, host) }) {
@@ -1744,6 +1801,7 @@ pub fn install(
   let #(installed, dependents) = satisfied(installed)
   let #(installed, conflicting) = agreeable(installed, default_enabled)
   let #(installed, cascaded) = satisfied(installed)
+  peers.retain(host.peers, list.map(installed, fn(item) { item.name }))
   #(
     installed,
     list.flatten([rejected, failed, dependents, conflicting, cascaded]),
@@ -1772,8 +1830,20 @@ fn run_startups(
 /// The plugin a startup's returned contribution joins its extension as.
 fn started_plugin(started: Started) -> Plugin {
   case started {
-    StartedTool(instructions:, tools:, python_modules:, routes:) ->
-      ToolPlugin(instructions:, tools:, python_modules:, routes:)
+    StartedTool(
+      instructions:,
+      tools:,
+      python_modules:,
+      shared_python_modules:,
+      routes:,
+    ) ->
+      ToolPlugin(
+        instructions:,
+        tools:,
+        python_modules:,
+        shared_python_modules:,
+        routes:,
+      )
     StartedCommand(commands) -> CommandPlugin(commands)
     StartedOwnedManaged(prepare) -> OwnedManagedPlugin(prepare)
     StartedManaged(prepare) -> ManagedPlugin(prepare)
@@ -2003,6 +2073,8 @@ pub fn conflict(selected: List(Extension)) -> Option(String) {
 pub fn migrate(
   installed: List(Extension),
   ledger: store.Store,
+  home: String,
+  origins: worktree.Origins,
   backup: String,
 ) -> Result(List(#(String, Int)), String) {
   extension_values(installed, fn(extension, plugin) {
@@ -2010,7 +2082,12 @@ pub fn migrate(
       MigrationPlugin(DataMigration(name, compatibility, run)) ->
         Ok(
           #(name, compatibility, fn() {
-            run(storage_of(extension, ledger), backup)
+            run(DataMigrationContext(
+              storage_of(extension, ledger),
+              home,
+              backup,
+              origins,
+            ))
           }),
         )
       _ -> Error(Nil)
@@ -2057,6 +2134,10 @@ pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
           transfer.Adapter(
             ..adapter,
             bindings: fn(context: transfer.BindingsContext) {
+              use _ <- result.try(storage.require_host(
+                context.storage,
+                "extension.transfers",
+              ))
               let scope = storage_of(extension, storage.ledger(context.storage))
               adapter.bindings(gate_bindings(
                 transfer.BindingsContext(..context, storage: scope),
@@ -2064,15 +2145,31 @@ pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
               ))
             },
             disarm: fn(unscoped, binding) {
+              use _ <- result.try(storage.require_host(
+                unscoped,
+                "extension.transfers",
+              ))
               adapter.disarm(rescope(extension, unscoped), binding)
             },
             occurrences: fn(unscoped, sessions, since) {
+              use _ <- result.try(storage.require_host(
+                unscoped,
+                "extension.transfers",
+              ))
               adapter.occurrences(rescope(extension, unscoped), sessions, since)
             },
             refuse: fn(unscoped, arrival) {
+              use _ <- result.try(storage.require_host(
+                unscoped,
+                "extension.transfers",
+              ))
               adapter.refuse(rescope(extension, unscoped), arrival)
             },
             activate: fn(context: transfer.Activation, connection) {
+              use _ <- result.try(storage.require_host(
+                context.storage,
+                "extension.transfers",
+              ))
               let storage = rescope(extension, context.storage)
               adapter.activate(
                 gate_activation(
@@ -2138,6 +2235,7 @@ pub fn empty() -> Managed {
     [],
     [],
     [],
+    [],
     fn(_, _) { Nil },
     None,
     None,
@@ -2147,16 +2245,22 @@ pub fn empty() -> Managed {
   )
 }
 
+/// Every Python module contributed by `value`, both exclusive and shared.
+pub fn all_python_modules(value: Managed) -> List(String) {
+  list.append(value.python_modules, value.shared_python_modules)
+}
+
 /// A static plugin's contribution, known without loading or preparing it.
 pub fn declare(plugin: Plugin) -> Option(Managed) {
   case plugin {
-    ToolPlugin(instructions, tools, modules, routes) ->
+    ToolPlugin(instructions, tools, modules, shared_modules, routes) ->
       Some(
         Managed(
           ..empty(),
           instructions: instructions,
           tools: tools,
           python_modules: modules,
+          shared_python_modules: shared_modules,
           routes: routes,
         ),
       )
@@ -2224,10 +2328,18 @@ pub fn compaction(installed: List(Extension)) -> Option(compaction.Strategy) {
         Ok(
           compaction.Strategy(
             ..value,
-            project: fn(context, history) {
+            project: fn(context: compaction.Context, history) {
+              use _ <- result.try(storage.require_host(
+                context.storage,
+                "extension.compaction",
+              ))
               value.project(scope_compaction(context, extension), history)
             },
-            compact: fn(context, history) {
+            compact: fn(context: compaction.Context, history) {
+              use _ <- result.try(storage.require_host(
+                context.storage,
+                "extension.compaction",
+              ))
               value.compact(scope_compaction(context, extension), history)
             },
           ),
@@ -2322,11 +2434,19 @@ pub fn notes(installed: List(Extension)) -> List(compaction.Notes) {
         Ok(
           compaction.Notes(
             ..value,
-            project: fn(context, history, prepared) {
+            project: fn(context: compaction.Context, history, prepared) {
+              use _ <- result.try(storage.require_host(
+                context.storage,
+                "extension.notes",
+              ))
               let context = scope_compaction(context, extension)
               value.project(context, history, prepared)
             },
-            compact: fn(context, history, prepared) {
+            compact: fn(context: compaction.Context, history, prepared) {
+              use _ <- result.try(storage.require_host(
+                context.storage,
+                "extension.notes",
+              ))
               let context = scope_compaction(context, extension)
               value.compact(context, history, prepared)
             },
@@ -2673,27 +2793,33 @@ pub fn service(
     }),
   )
   Service(..service, handle: fn(daemon: Daemon, path, read, live) {
-    let scope = storage_of(extension, storage.ledger(daemon.storage))
-    let daemon = gate_daemon(Daemon(..daemon, storage: scope), extension)
-    service.handle(daemon, path, read, live)
+    case storage.require_host(daemon.storage, "extension.service") {
+      Error(reason) ->
+        response.new(403)
+        |> response.set_header("content-type", "text/plain; charset=utf-8")
+        |> response.set_body(mist.Bytes(bytes_tree.from_string(reason)))
+      Ok(Nil) -> {
+        let scope = storage_of(extension, storage.ledger(daemon.storage))
+        let daemon = gate_daemon(Daemon(..daemon, storage: scope), extension)
+        service.handle(daemon, path, read, live)
+      }
+    }
   })
 }
 
 /// Every web search the extensions answer, in registry order.
 /// Each provider's `search` receives its query with `storage` scoped to the
 /// extension that answers it.
-pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
+pub fn searches(
+  installed: List(Extension),
+  ledger: store.Store,
+) -> List(web_search.Provider) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
       SearchPlugin(provider) ->
         Ok(
           web_search.Provider(..provider, search: fn(query: web_search.Query) {
-            let scope =
-              session_storage_of(
-                extension,
-                storage.ledger(query.storage),
-                query.session,
-              )
+            let scope = session_storage_of(extension, ledger, query.session)
             use <- network_context.routed(network.Extension(extension.name))
             provider.search(web_search.Query(..query, storage: scope))
           }),
@@ -2801,12 +2927,16 @@ pub fn fast_mode(
   installed: List(Extension),
   context: ModelContext,
 ) -> FastMode {
-  case model_route(context) {
+  case storage.require_host(context.storage, "extension.fast_mode") {
     Error(reason) -> FastUnknown(reason)
-    Ok(route) ->
-      network_context.with_route(route, fn() {
-        check_fast_mode(installed, context)
-      })
+    Ok(Nil) ->
+      case model_route(context) {
+        Error(reason) -> FastUnknown(reason)
+        Ok(route) ->
+          network_context.with_route(route, fn() {
+            check_fast_mode(installed, context)
+          })
+      }
   }
 }
 
@@ -2847,6 +2977,10 @@ pub fn cyber_catalog(
   installed: List(Extension),
   context: ModelContext,
 ) -> Result(List(#(String, Option(Bool))), String) {
+  use _ <- result.try(storage.require_host(
+    context.storage,
+    "extension.cyber_catalog",
+  ))
   use route <- result.try(model_route(context))
   use <- network_context.with_route(route)
   installed
@@ -2874,6 +3008,10 @@ pub fn cyber_access(
   installed: List(Extension),
   context: ModelContext,
 ) -> Result(Bool, String) {
+  use _ <- result.try(storage.require_host(
+    context.storage,
+    "extension.cyber_access",
+  ))
   use route <- result.try(model_route(context))
   use <- network_context.with_route(route)
   installed
@@ -2900,6 +3038,10 @@ pub fn upstream(
   installed: List(Extension),
   context: ModelContext,
 ) -> Result(Upstream, String) {
+  use _ <- result.try(storage.require_host(
+    context.storage,
+    "extension.upstream",
+  ))
   use route <- result.try(model_route(context))
   use <- network_context.with_route(route)
   extension_values(installed, fn(extension, plugin) {
@@ -2946,26 +3088,34 @@ fn scope_model(context: ModelContext, extension: Extension) -> ModelContext {
   )
 }
 
-/// Python modules more than one extension may name: a module name is its
-/// file, so they all get the same code, which the kernel loads once. `mcp` is
-/// the binding `mcp` and `editor-mcp` both serve.
-const shared_modules = ["mcp"]
-
-/// Why these contributions cannot load together: a python module outside
-/// `shared_modules` that two of them name.
+/// Why these contributions cannot load together: a Python module declared by
+/// two contributions without every contributor placing it in
+/// `shared_python_modules`, or a module mixed between exclusive and shared.
 pub fn module_clash(contributions: List(Prepared)) -> Option(String) {
-  let named =
+  let declarations =
     list.flat_map(contributions, fn(item) {
-      list.map(item.value.python_modules, fn(module) {
-        #(canonical_module(module), item.extension)
-      })
+      let exclusive =
+        list.map(item.value.python_modules, fn(module) {
+          #(canonical_module(module), item.extension, False)
+        })
+      let shared =
+        list.map(item.value.shared_python_modules, fn(module) {
+          #(canonical_module(module), item.extension, True)
+        })
+      list.append(exclusive, shared)
     })
-    |> list.filter(fn(entry) {
-      !list.contains(list.map(shared_modules, canonical_module), entry.0)
-    })
-  list.find_map(named, fn(entry) {
-    case list.filter(named, fn(other) { other.0 == entry.0 }) {
-      [#(module, first), #(_, second), ..] ->
+  declarations
+  |> list.find_map(fn(entry) {
+    let #(module, extension, _) = entry
+    let matches = list.filter(declarations, fn(other) { other.0 == module })
+    let any_exclusive = list.any(matches, fn(other) { !other.2 })
+    let any_shared = list.any(matches, fn(other) { other.2 })
+    let owners =
+      matches
+      |> list.map(fn(other) { other.1 })
+      |> list.unique
+    case any_exclusive, owners, any_shared {
+      True, [first, second, ..], _ ->
         Ok(
           "python module "
           <> module
@@ -2974,7 +3124,27 @@ pub fn module_clash(contributions: List(Prepared)) -> Option(String) {
           <> " and "
           <> second,
         )
-      _ -> Error(Nil)
+      True, [_], True ->
+        Ok(
+          "python module "
+          <> module
+          <> " cannot be declared as both exclusive and shared by "
+          <> extension,
+        )
+      True, [_], False ->
+        case list.length(matches) > 1 {
+          True ->
+            Ok(
+              "python module "
+              <> module
+              <> " comes from both "
+              <> extension
+              <> " and "
+              <> extension,
+            )
+          False -> Error(Nil)
+        }
+      True, [], _ | False, _, _ -> Error(Nil)
     }
   })
   |> option.from_result

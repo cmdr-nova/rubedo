@@ -1,20 +1,13 @@
 //// Extensions reach the daemon's store through their own `sdk/storage`
 //// handle, not the shared `sdk/store` (robot-docs/extensions.md). Only the
 //// host builds a handle, grants it feature owners, declares its
-//// capabilities, or binds it to a session, so `storage.new`,
-//// `storage.host`, `storage.grant`, `storage.declare`, and `storage.bind`
-//// are refused in extension code. `storage.ledger` hands
-//// back the shared store, and `storage.core` the operations over core's
-//// tables that the SDK functions run after their capability checks, so
-//// both are refused too: SDK operations take the handle. Only a shared
-//// library (`layout.libraries`) declares the owner of its tables with
-//// `storage.owned_by`, and the same rules hold for its modules.
+//// capabilities, binds it to a session, or calls host-only SDK entry points,
+//// so those modules and functions are refused in extension code and shared
+//// libraries. Only a shared library (`layout.libraries`) declares the owner
+//// of its tables with `storage.owned_by`.
 ////
-//// The SDK readers in `host_readers` take a raw connection and read a
-//// session's stored data. With no handle to check, they would let any
-//// callback that holds a connection read another session's history or
-//// family, so only core calls them, and a use in extension code is refused
-//// too.
+//// The SDK readers in `host_readers` take a raw connection and access a
+//// session's stored data without capability checks, so only core calls them.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
@@ -29,17 +22,62 @@ const store = "albedo_sdk/store"
 
 const storage = "albedo_sdk/storage"
 
-/// The `sdk/storage` functions only the host calls.
-const host_only = ["new", "host", "grant", "declare", "bind", "ledger", "core"]
+/// SDK modules reserved for the daemon host.
+const blocked_modules = [
+  store,
+  "albedo_sdk/core_tables",
+  "albedo_sdk/extension/grants",
+  "albedo_sdk/oauth_flows",
+]
 
-/// SDK functions that read a session's stored data through a raw
-/// connection, which no capability check covers: the module and the
-/// function. Extensions use the handle-taking reads instead
-/// (`capability.session_functions`, `capability.functions`).
+const blocked_sql_prefix = "albedo_sdk/generated/sql/"
+
+/// Host-only functions in SDK modules: module path and function names.
+const host_only_modules = [
+  #(storage, [
+    "new", "host", "grant", "declare", "bind", "ledger", "core", "is_host",
+    "require_host", "reads_any_session_or_bound",
+  ]),
+  #("albedo_sdk/peers", ["start", "empty", "denied", "scope", "retain"]),
+  #("albedo_sdk/credential_store", ["migrate", "migrated", "config", "profile"]),
+  #("albedo_sdk/settings_store", [
+    "recover", "read_capabilities", "guarded", "read", "read_dynamic", "object",
+    "commit_group", "check",
+  ]),
+  #("albedo_sdk/migration", [
+    "apply", "record", "recorded", "unknown", "back_up", "read_waiting",
+    "refusal",
+  ]),
+  #("albedo_sdk/host_resources", [
+    "install", "installed", "assets", "trusted_roots", "open_python",
+    "open_kernel_script",
+  ]),
+  #("albedo_sdk/extension", [
+    "install", "migrate", "migration_names", "breaking_migration_names",
+    "settings_sections", "conflict", "module_clash", "duplicate_capabilities",
+    "storage_of", "session_storage_of", "unscoped", "scoped", "scoped_commands",
+    "hook_context", "gate_host", "gate_daemon", "gate_preparation", "gate_setup",
+    "gate_bindings", "gate_activation", "gate_invocation", "gate_startup",
+    "transfers", "compaction", "cleaners", "quota_sources", "profile_model",
+    "key_environment", "followers", "schedules", "notes", "folds",
+    "reload_catalogs", "model_info", "provider_model_names",
+    "provider_model_names_ready", "service", "searches", "worktree_providers",
+    "imagegens", "logins", "resolve_login", "mcp_servers", "editor_mcp_probe",
+    "fast_mode", "cyber_catalog", "cyber_access", "upstream", "declare",
+    "declared", "contribution_routes", "invoke", "recover", "owned_value",
+    "preparation_owner",
+  ]),
+]
+
+/// SDK and core functions that read or write a session's stored data through
+/// a raw connection, which no capability check covers. Extensions use the
+/// handle-taking APIs instead (`capability.session_functions`,
+/// `capability.functions`).
 pub const host_readers = [
-  #("albedo/kernel/journal", "traces_in"),
-  #("albedo/kernel/cell_storage", "session_hashes"),
-  #("albedo/kernel/cell_storage", "export_image_hashes"),
+  #("albedo_sdk/images", "read_in"),
+  #("albedo_sdk/images", "store_images"),
+  #("albedo_sdk/images", "insert"),
+  #("albedo_sdk/follow", "apply"),
 ]
 
 pub fn rule(index: Index) -> rule.Rule {
@@ -55,21 +93,12 @@ pub fn rule(index: Index) -> rule.Rule {
       case paths {
         [] -> []
         _ -> {
-          let imports =
-            list.map(raw_imports(module), fn(location) {
-              rule.error(
-                message: store <> " gives an extension the shared store",
-                details: "Use the storage.Storage handle in your context and the albedo_sdk/storage operations.",
-                location:,
-              )
-            })
           let library =
             list.all(paths, fn(path) { is_ok(layout.library_of(path)) })
-          list.flatten([
-            imports,
-            constructions(module, source, library),
-            readers(module, source),
-          ])
+          list.append(
+            blocked_imports(module),
+            restricted_uses(module, source, library),
+          )
         }
       }
     },
@@ -93,76 +122,63 @@ pub fn raw_imports(module: glance.Module) -> List(glance.Span) {
   })
 }
 
-/// Every use of a host-only `sdk/storage` function, qualified under any
-/// alias or imported unqualified: `host_only` everywhere, and `owned_by`
-/// outside a shared library.
-fn constructions(
+fn blocked_imports(module: glance.Module) -> List(rule.RuleError) {
+  list.filter_map(module.imports, fn(definition) {
+    let imported = definition.definition
+    let path = imported.module
+    let location = imported.location
+    case path == store {
+      True ->
+        Ok(rule.error(
+          message: store <> " gives an extension the shared store",
+          details: "Use the storage.Storage handle in your context and the albedo_sdk/storage operations.",
+          location:,
+        ))
+      False ->
+        case
+          list.contains(blocked_modules, path)
+          || string.starts_with(path, blocked_sql_prefix)
+        {
+          True ->
+            Ok(rule.error(
+              message: path <> " is internal to the daemon host",
+              details: "Use the public albedo_sdk APIs and handles passed in your extension context.",
+              location:,
+            ))
+          False -> Error(Nil)
+        }
+    }
+  })
+}
+
+type Restriction {
+  HostOnly
+  RawReader
+}
+
+/// Every call or reference to a host-only SDK function or raw connection
+/// reader, qualified under any alias or imported unqualified.
+fn restricted_uses(
   module: glance.Module,
   source: String,
   library: Bool,
 ) -> List(rule.RuleError) {
-  let refused = case library {
-    True -> host_only
-    False -> ["owned_by", ..host_only]
-  }
+  let host_pairs =
+    list.flat_map(host_only_modules, fn(entry) {
+      let #(path, names) = entry
+      let names = case path == storage && !library {
+        True -> ["owned_by", ..names]
+        False -> names
+      }
+      list.map(names, fn(name) { #(path, name, HostOnly) })
+    })
+  let reader_pairs =
+    list.map(host_readers, fn(entry) { #(entry.0, entry.1, RawReader) })
+  let restricted = list.append(host_pairs, reader_pairs)
   let qualifiers =
     list.filter_map(module.imports, fn(definition) {
       let imported = definition.definition
-      case imported.module == storage, imported.alias {
-        True, Some(glance.Named(alias)) -> Ok(alias)
-        True, None -> Ok("storage")
-        _, _ -> Error(Nil)
-      }
-    })
-  let unqualified =
-    list.flat_map(module.imports, fn(definition) {
-      let imported = definition.definition
-      case imported.module == storage {
-        True ->
-          list.filter_map(imported.unqualified_values, fn(value) {
-            case list.contains(refused, value.name) {
-              True -> Ok(forged(value.name, imported.location))
-              False -> Error(Nil)
-            }
-          })
-        False -> []
-      }
-    })
-  let schema =
-    rule.new(name: "albedo_extension_raw_store")
-    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
-      case expression {
-        glance.FieldAccess(_, glance.Variable(_, qualifier), function) ->
-          case
-            list.contains(qualifiers, qualifier)
-            && list.contains(refused, function)
-          {
-            True -> [forged(function, span)]
-            False -> []
-          }
-        _ -> []
-      }
-    })
-  list.append(unqualified, rule.visit_module(module:, schema:, source:).0)
-}
-
-/// Every use of a `host_readers` function, qualified under any alias or
-/// imported unqualified, called, captured, or passed as a value.
-fn readers(module: glance.Module, source: String) -> List(rule.RuleError) {
-  let refusal = fn(path, function, location) {
-    rule.error(
-      message: path
-        <> "."
-        <> function
-        <> " reads a session's stored data through a raw connection",
-      details: "Only core calls it: no capability check covers a connection. Read through the handle-taking SDK function instead, such as history.get, history.snapshot, or request_history.last_turn, which check the session against the handle (robot-docs/extensions.md, \"Extension capabilities\").",
-      location:,
-    )
-  }
-  let qualifiers =
-    list.filter_map(module.imports, fn(definition) {
-      let imported = definition.definition
-      case list.any(host_readers, fn(entry) { entry.0 == imported.module }) {
+      case list.any(restricted, fn(entry) { entry.0 == imported.module }) {
         False -> Error(Nil)
         True ->
           case imported.alias {
@@ -179,10 +195,15 @@ fn readers(module: glance.Module, source: String) -> List(rule.RuleError) {
     list.flat_map(module.imports, fn(definition) {
       let imported = definition.definition
       list.filter_map(imported.unqualified_values, fn(value) {
-        case list.contains(host_readers, #(imported.module, value.name)) {
-          True -> Ok(refusal(imported.module, value.name, imported.location))
-          False -> Error(Nil)
-        }
+        find_restriction(restricted, imported.module, value.name)
+        |> result.map(fn(kind) {
+          restriction_error(
+            kind,
+            imported.module,
+            value.name,
+            imported.location,
+          )
+        })
       })
     })
   let schema =
@@ -192,9 +213,9 @@ fn readers(module: glance.Module, source: String) -> List(rule.RuleError) {
         glance.FieldAccess(_, glance.Variable(_, qualifier), function) ->
           case list.key_find(qualifiers, qualifier) {
             Ok(path) ->
-              case list.contains(host_readers, #(path, function)) {
-                True -> [refusal(path, function, span)]
-                False -> []
+              case find_restriction(restricted, path, function) {
+                Ok(kind) -> [restriction_error(kind, path, function, span)]
+                Error(Nil) -> []
               }
             Error(Nil) -> []
           }
@@ -202,6 +223,48 @@ fn readers(module: glance.Module, source: String) -> List(rule.RuleError) {
       }
     })
   list.append(unqualified, rule.visit_module(module:, schema:, source:).0)
+}
+
+fn find_restriction(
+  restricted: List(#(String, String, Restriction)),
+  module_path: String,
+  function: String,
+) -> Result(Restriction, Nil) {
+  list.find_map(restricted, fn(entry) {
+    case entry.0 == module_path && entry.1 == function {
+      True -> Ok(entry.2)
+      False -> Error(Nil)
+    }
+  })
+}
+
+fn restriction_error(
+  kind: Restriction,
+  path: String,
+  function: String,
+  location: glance.Span,
+) -> rule.RuleError {
+  case kind {
+    HostOnly ->
+      case path == storage {
+        True -> forged(function, location)
+        False ->
+          rule.error(
+            message: path <> "." <> function <> " is reserved for the host",
+            details: "Use the scoped handles, context fields, and extension callbacks passed by the host.",
+            location:,
+          )
+      }
+    RawReader ->
+      rule.error(
+        message: path
+          <> "."
+          <> function
+          <> " reads a session's stored data through a raw connection",
+        details: "Only core calls it: no capability check covers a connection. Read through the handle-taking SDK function instead, such as history.get, history.snapshot, or request_history.last_turn, which check the session against the handle (robot-docs/extensions.md, \"Extension capabilities\").",
+        location:,
+      )
+  }
 }
 
 fn forged(function: String, location: glance.Span) -> rule.RuleError {

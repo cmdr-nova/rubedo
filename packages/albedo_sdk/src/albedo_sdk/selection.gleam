@@ -131,6 +131,24 @@ pub fn acquire_effective_grant_in(
   current_token(db, conn, session, enabled_by_default)
 }
 
+/// Whether `session` permits this extension according to `session_extensions`.
+pub fn session_allows_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+) -> Result(Bool, String) {
+  use _ <- result.try(permit_grant(db, "session_allows_in", session))
+  use allowed <- result.map(
+    extension_sql.session_allows(
+      db: conn,
+      session:,
+      name: storage.extension(db),
+    )
+    |> albedo_sqlite.first(missing: "session_allows unavailable"),
+  )
+  allowed == 1
+}
+
 fn permit_grant(
   db: storage.Storage,
   function: String,

@@ -410,7 +410,8 @@ fn finish_preparation(
             observe:,
             context: bundle.context(handle),
             instructions: binding_instructions,
-            python_modules: ["mcp"],
+            python_modules: [],
+            shared_python_modules: ["mcp"],
             routes: [
               #(route_name, fn(_, method, args) { route(handle, method, args) }),
             ],
@@ -634,7 +635,8 @@ fn start_events(
     extension.StartedTool(
       instructions: event_instructions,
       tools: [],
-      python_modules: ["mcp"],
+      python_modules: [],
+      shared_python_modules: ["mcp"],
       routes: [#("mcp_events", events_rpc.handle)],
     ),
   ]

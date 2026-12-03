@@ -17,7 +17,7 @@ pub fn extension() -> extension.Extension {
         service.admission,
         service.handle,
       )),
-      extension.ToolPlugin(instructions, [], ["artifacts"], []),
+      extension.ToolPlugin(instructions, [], ["artifacts"], [], []),
       // The prepared workspace records where an artifact was made; the
       // gallery itself is global, and outlives the session.
       extension.ManagedPlugin(fn(preparation) {

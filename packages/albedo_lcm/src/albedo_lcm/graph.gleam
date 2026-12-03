@@ -239,9 +239,10 @@ pub fn child_nodes(
 
 /// Keep the graph in step with a forked or truncated transcript.
 pub fn follow(
-  db: sqlight.Connection,
+  context: follow.Context,
   change: follow.Change,
 ) -> Result(Nil, String) {
+  let db = context.db
   case change {
     follow.Forked(source, branch, checkpoint, source_seqs, branch_seqs) ->
       inherit_fork_prefix(

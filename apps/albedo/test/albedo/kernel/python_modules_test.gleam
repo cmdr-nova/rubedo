@@ -18,7 +18,7 @@ pub fn declared_modules_are_shipped_test() -> Nil {
   let missing =
     [base.contribution(), ..config.extensions]
     |> list.flat_map(extension.declared)
-    |> list.flat_map(fn(value) { value.python_modules })
+    |> list.flat_map(extension.all_python_modules)
     |> list.append(selection.preload_modules(
       base.contribution(),
       config.extensions,

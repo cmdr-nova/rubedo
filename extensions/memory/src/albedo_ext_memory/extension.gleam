@@ -42,6 +42,7 @@ pub fn extension() -> extension.Extension {
         [],
         ["memory"],
         [],
+        [],
       ),
       // A session in a workspace whose link group grew hears what its next
       // snapshot will hold for the workspaces that joined.

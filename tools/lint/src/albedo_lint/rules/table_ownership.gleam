@@ -341,7 +341,7 @@ const adopted = [
   #(
     "links",
     "workspace_links",
-    "The SDK's albedo_sdk/links owns the schema because core reads link groups for memory and work; the links extension initialises the table and is its only writer.",
+    "The SDK's albedo_sdk/links owns the schema because core reads link groups for memory and work; the links extension initialises the table via links.create_in and is its only writer.",
   ),
 ]
 

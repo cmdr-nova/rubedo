@@ -27,6 +27,7 @@ pub fn composition_inventory(
     installed.quarantined,
     installed.default_enabled,
     installed.followers,
+    installed.peers,
   )
 }
 

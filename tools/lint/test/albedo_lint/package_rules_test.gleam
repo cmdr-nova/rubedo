@@ -88,6 +88,7 @@ pub fn run(root: String) {
   moved_extension_rules(root)
   moved_sdk(root)
   text_and_tokens(root)
+  clock_and_duplicate_paths(root)
   capability_table_moves()
   real_extension_packages()
 }
@@ -458,6 +459,84 @@ fn text_and_tokens(root: String) -> Nil {
     strings <> "pub fn a(text: String) { string.byte_size(text) / 4 }",
     0,
   )
+}
+
+fn clock_and_duplicate_paths(root: String) -> Nil {
+  // Unscaled process timers and raw os_system_ms reads are caught outside
+  // albedo_clock across qualified, aliased, and unqualified uses, while
+  // sleep_forever stays allowed.
+  check(
+    root,
+    clock.rule,
+    helper <> "src/albedo_demo/timers.gleam",
+    "import albedo_clock\nimport albedo_clock as clk\nimport albedo_clock.{os_system_ms}\nimport gleam/erlang/process\nimport gleam/erlang/process as p\nimport gleam/erlang/process.{send_after, sleep, sleep_forever}\npub fn wait(s) { process.sleep(1) p.send_after(s, 1, Nil) sleep_forever() #(albedo_clock.os_system_ms, clk.os_system_ms) }",
+    7,
+  )
+  // Unscaled boundary edges exempt process.sleep and process.send_after,
+  // while still refusing albedo_clock.os_system_ms.
+  check(
+    root,
+    clock.rule,
+    "src/albedo/session.gleam",
+    "import albedo_clock\nimport gleam/erlang/process\npub fn wait(s) { process.sleep(1) let _ = process.send_after(s, 1, Nil) albedo_clock.system_ms() }",
+    0,
+  )
+  check(
+    root,
+    clock.rule,
+    "src/albedo/session.gleam",
+    "import albedo_clock\nimport gleam/erlang/process\npub fn wait() { process.sleep(1) albedo_clock.os_system_ms() }",
+    1,
+  )
+
+  // Identical test and src sources must not hide a src/ finding behind test/.
+  write(root, "apps/albedo/gleam.toml", "name = \"albedo\"\n")
+  check_twin(
+    root,
+    clock.rule,
+    "apps/albedo/test/albedo/dup_clock_test.gleam",
+    "apps/albedo/src/albedo/dup_clock.gleam",
+    "import gleam/erlang/process\npub fn wait() { process.sleep(1) }",
+    1,
+  )
+  check_twin(
+    root,
+    text_decisions.rule,
+    "apps/albedo/test/albedo/dup_text_test.gleam",
+    "apps/albedo/src/albedo/dup_text.gleam",
+    "import gleam/string\npub fn check(error: String) { string.contains(error, \"x\") }",
+    1,
+  )
+  check_twin(
+    root,
+    text_scalars.rule,
+    "apps/albedo/test/albedo/dup_scalars_test.gleam",
+    "apps/albedo/src/albedo/dup_scalars.gleam",
+    "import gleam/string\npub fn cut(text: String) { string.slice(text, 0, 5) }",
+    1,
+  )
+  check_twin(
+    root,
+    token_estimates.rule,
+    "apps/albedo/test/albedo/dup_tokens_test.gleam",
+    "apps/albedo/src/albedo/dup_tokens.gleam",
+    "import gleam/string\npub fn count(text: String) { string.byte_size(text) / 4 }",
+    1,
+  )
+}
+
+fn check_twin(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  twin_path: String,
+  src_path: String,
+  source: String,
+  count: Int,
+) -> Nil {
+  write(root, twin_path, source)
+  check(root, make_rule, src_path, source, count)
+  let assert Ok(_) = simplifile.delete(root <> "/" <> twin_path)
+  Nil
 }
 
 /// The capability table comes from the SDK's source wherever it lives, and

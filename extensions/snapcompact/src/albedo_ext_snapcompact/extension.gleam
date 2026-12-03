@@ -374,11 +374,11 @@ pub fn memory() -> extension.Extension {
       extension.FeaturePlugin(rolling.owner()),
       extension.TransferPlugin(transfer.adapter()),
       extension.CleanPlugin(extension_sql.delete_session),
-      extension.FollowPlugin(fn(db, change) {
+      extension.FollowPlugin(fn(context, change) {
         case change {
           // The user-only cut can match again after replay with new replies.
           follow.Truncated(session, _) ->
-            extension_sql.delete_session(db: db, session: session)
+            extension_sql.delete_session(db: context.db, session: session)
           follow.Forked(..)
           | follow.WorktreeRemoved(..)
           | follow.WorktreeCreated -> Ok(Nil)
@@ -388,6 +388,7 @@ pub fn memory() -> extension.Extension {
         "Earlier conversation may be archived as rendered frames or serialized text; the durable transcript keeps every row. await transcript.grep(pattern, limit=10, offset=0, after_seq=None, before_seq=None) finds a case-insensitive literal term in the text of messages and tool calls, oldest first (limit at most 20), naming each row's seq and kind; the cell that runs it is not counted. await transcript.read(seq, through=None, offset=0, limit=4000) reads rows as text from seq on, each starting with a `[row #N · timestamp]` header, through that row when given; offset and limit count characters (limit at most 8000) and next_offset continues the page. Image payloads stay in the transcript.",
         [],
         ["transcript"],
+        [],
         transcript.routes(),
       ),
       extension.FoldPlugin(compaction.ScopedFolds(

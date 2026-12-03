@@ -22,10 +22,14 @@ pub fn rule(index: Index) -> rule.Rule {
     name: "albedo_text_scalars",
     default_severity: rule.Warning,
     run: fn(module, source) {
-      case layout.module_of(index.path_of(index, source)) {
-        Ok(path) if path != owner ->
-          rule.visit_module(module:, schema: checked, source:).0
-        _ -> []
+      let unchecked =
+        index.paths_of(index, source)
+        |> list.filter_map(layout.module_of)
+        |> list.unique
+        |> list.any(fn(path) { path != owner })
+      case unchecked {
+        True -> rule.visit_module(module:, schema: checked, source:).0
+        False -> []
       }
     },
   )

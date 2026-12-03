@@ -90,7 +90,7 @@ pub fn extension() -> harness_extension.Extension {
       )),
       // The route's workspace records where a new vent was filed; the
       // ledger itself is global, so listing needs no workspace.
-      harness_extension.ToolPlugin(vent_instructions, [], ["paperclips"], [
+      harness_extension.ToolPlugin(vent_instructions, [], ["paperclips"], [], [
         #("paperclips", fn(context: host.Context, method, args) {
           rpc.handle(
             context.storage,

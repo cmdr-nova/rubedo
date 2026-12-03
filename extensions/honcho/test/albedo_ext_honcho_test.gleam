@@ -4,6 +4,7 @@ import albedo_ext_honcho/ledger
 import albedo_ext_honcho/oauth
 import albedo_ext_honcho/sign_in
 import albedo_sdk/follow
+import albedo_sdk/worktree
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -192,7 +193,11 @@ pub fn rewind_trims_the_queue_and_preserves_remote_receipts_test() -> Nil {
   let assert Ok(_) = sql.enqueue(db, "s", 4, 0, "human", "cut", "two", None)
   let assert Ok(_) = sql.record_receipt(db, "s", 3, 0, "sent", "accepted")
 
-  let assert Ok(_) = ledger.follow(db, follow.Truncated("s", 2))
+  let assert Ok(_) =
+    ledger.follow(
+      follow.Context(db, worktree.no_origins()),
+      follow.Truncated("s", 2),
+    )
   let assert Ok([2]) =
     sqlight.query(
       "SELECT seq FROM honcho_outbox",

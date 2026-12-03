@@ -18,3 +18,6 @@ albedo_bytes = { path = "../../packages/albedo_bytes" }
 albedo_file = { path = "../../packages/albedo_file" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
 albedo_web = { path = "../../packages/albedo_web" }
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

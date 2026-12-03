@@ -5,10 +5,14 @@
 //// elision stay with the daemon, which also runs every statement on the table
 //// (`core_tables.Images`).
 
+import albedo_bytes/digest
 import albedo_model as types
+import albedo_sdk/capability
 import albedo_sdk/core_tables.{Bytes, Text}
 import albedo_sdk/image_codec
 import albedo_sdk/storage
+import gleam/bit_array
+import gleam/list
 import gleam/option.{Some}
 import gleam/result
 import sqlight
@@ -19,7 +23,12 @@ fn rows(ledger: storage.Storage) -> core_tables.Images {
 
 /// Fetch each payload in a separate snapshot. Do not call inside a store callback.
 pub fn reader(ledger: storage.Storage) -> fn(String) -> Result(String, Nil) {
-  fn(hash) { storage.snapshot(ledger, fn(db) { read_in(ledger, db, hash) }) }
+  case storage.reads_any_session_or_bound(ledger, capability.History) {
+    Ok(Nil) -> fn(hash) {
+      storage.snapshot(ledger, fn(db) { read_in(ledger, db, hash) })
+    }
+    Error(_) -> fn(_) { Error(Nil) }
+  }
 }
 
 /// Fetch a stored payload as base64 on the caller's connection.
@@ -28,6 +37,10 @@ pub fn read_in(
   db: sqlight.Connection,
   hash: String,
 ) -> Result(String, Nil) {
+  use _ <- result.try(
+    storage.reads_any_session_or_bound(ledger, capability.History)
+    |> result.replace_error(Nil),
+  )
   case rows(ledger).payload(db, hash) {
     Ok(Some(Text(data))) -> Ok(data)
     Ok(Some(Bytes(data))) -> Ok(image_codec.encode_base64(data))
@@ -40,6 +53,10 @@ pub fn bytes(
   ledger: storage.Storage,
   image: types.Image,
 ) -> Result(BitArray, Nil) {
+  use _ <- result.try(
+    storage.reads_any_session_or_bound(ledger, capability.History)
+    |> result.replace_error(Nil),
+  )
   case types.image_data(image) {
     types.InlineData(data) -> image_codec.decode_legacy_base64(data)
     types.StoredData(hash: hash, ..) -> stored_bytes(ledger, hash)
@@ -67,6 +84,7 @@ pub fn store_images(
   db: sqlight.Connection,
   values: List(types.Image),
 ) -> Result(List(types.Image), String) {
+  use _ <- result.try(storage.require_host(ledger, "images.store_images"))
   let #(stored, blobs) =
     image_codec.externalize(types.ToolOutput("", "", values), fn(_) {
       Error(Nil)
@@ -84,5 +102,48 @@ pub fn insert(
   db: sqlight.Connection,
   blobs: List(#(String, String)),
 ) -> Result(Nil, String) {
+  use _ <- result.try(storage.require_host(ledger, "images.insert"))
+  use _ <- result.try(list.try_each(blobs, validate_blob))
   rows(ledger).insert(db, blobs)
+}
+
+fn validate_blob(blob: #(String, String)) -> Result(Nil, String) {
+  let #(hash, data) = blob
+  use _ <- result.try(case is_lower_hex_64(hash) {
+    True -> Ok(Nil)
+    False -> Error("image blob hash must be 64-character lowercase hex")
+  })
+  use raw <- result.try(
+    bit_array.base64_decode(data)
+    |> result.replace_error(
+      "image blob payload must be canonical padded base64",
+    ),
+  )
+  use _ <- result.try(
+    case data != "" && bit_array.base64_encode(raw, True) == data {
+      True -> Ok(Nil)
+      False -> Error("image blob payload must be canonical padded base64")
+    },
+  )
+  let actual = digest.hex(digest.sha256(<<data:utf8>>))
+  case actual == hash {
+    True -> Ok(Nil)
+    False ->
+      Error("image blob hash mismatch: expected " <> actual <> ", got " <> hash)
+  }
+}
+
+fn is_lower_hex_64(value: String) -> Bool {
+  let bits = <<value:utf8>>
+  bit_array.byte_size(bits) == 64 && all_lower_hex(bits)
+}
+
+fn all_lower_hex(bits: BitArray) -> Bool {
+  case bits {
+    <<>> -> True
+    <<byte, rest:bits>>
+      if byte >= 0x30 && byte <= 0x39 || byte >= 0x61 && byte <= 0x66
+    -> all_lower_hex(rest)
+    _ -> False
+  }
 }

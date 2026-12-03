@@ -8,7 +8,6 @@ import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/migration
 import albedo_sdk/settings
-import sqlight
 
 fn bundle(strategy: compaction.Strategy) -> extension.Extension {
   extension.Extension(
@@ -47,11 +46,11 @@ pub fn extension() -> extension.Extension {
 }
 
 fn follow_history(
-  db: sqlight.Connection,
+  context: follow.Context,
   change: follow.Change,
 ) -> Result(Nil, String) {
   case change {
-    follow.Truncated(session, _) -> rolling.truncate(db, session)
+    follow.Truncated(session, _) -> rolling.truncate(context.db, session)
     follow.Forked(..) | follow.WorktreeRemoved(..) | follow.WorktreeCreated ->
       Ok(Nil)
   }

@@ -45,7 +45,7 @@ pub fn extension() -> extension.Extension {
         accounts(),
       ]),
       extension.ClientPlugin(client.commands()),
-      extension.ToolPlugin(naming_instructions, [], ["commands"], []),
+      extension.ToolPlugin(naming_instructions, [], ["commands"], [], []),
     ],
     extension.no_initialise,
     tables: [],

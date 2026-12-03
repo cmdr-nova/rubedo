@@ -20,6 +20,7 @@ import albedo/session/session_fixture
 import albedo/support/scratch
 import albedo_protect
 import albedo_sdk/extension
+import albedo_sdk/peers
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/tool
@@ -360,6 +361,7 @@ pub fn duplicate_finished_does_not_close_the_accepted_composition_test() -> Nil 
           None,
           None,
           [],
+          peers.empty(),
           prepared.compaction_policy,
         )),
       ),

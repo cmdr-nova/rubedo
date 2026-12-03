@@ -8,7 +8,6 @@ import albedo_sdk/credentials
 import albedo_sdk/http
 import gleam/bit_array
 import gleam/dynamic/decode
-import gleam/erlang/process
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -135,7 +134,7 @@ fn settle(
       case albedo_clock.monotonic_ms() + 1000 > deadline {
         True -> Error("onboardUser timed out")
         False -> {
-          process.sleep(1000)
+          albedo_clock.sleep(1000)
           use operation <- result.try(call(
             context,
             "/v1internal/" <> name,

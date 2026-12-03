@@ -605,9 +605,7 @@ fn approved(
           use active <- result.try(
             albedo_protect.guarded(fn() {
               hooks.capture(
-                db,
                 conn,
-                hooks.enabled(),
                 memory.Event(
                   session:,
                   bot:,

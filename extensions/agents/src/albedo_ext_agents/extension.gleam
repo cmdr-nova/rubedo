@@ -48,7 +48,7 @@ pub fn extension() -> extension.Extension {
     ["mail"],
     [
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
-      extension.ToolPlugin(instructions, [], ["agents", "prompts"], [
+      extension.ToolPlugin(instructions, [], ["agents", "prompts"], [], [
         #("prompts", fn(context: host.Context, method, args) {
           load_prompt_files(context, method, args)
         }),

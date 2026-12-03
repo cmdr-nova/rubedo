@@ -208,7 +208,7 @@ fn tick(state: State) -> actor.Next(State, Message) {
       wake_pair,
     )
   let state = sweep(state, now)
-  let _ = process.send_after(state.self, albedo_clock.delay_ms(tick_ms), Tick)
+  let _ = albedo_clock.send_after(state.self, tick_ms, Tick)
   let busy =
     state.busy |> set.to_list |> list.filter(process.is_alive) |> set.from_list
   actor.continue(grant(State(..state, busy: busy)))

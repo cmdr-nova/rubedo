@@ -2,8 +2,13 @@
 //// follow. Each change reaches every declared extension's `FollowPlugin`,
 //// quarantined ones included, inside the transaction that makes it.
 
+import albedo_sdk/worktree
 import gleam/list
 import sqlight
+
+pub type Context {
+  Context(db: sqlight.Connection, origins: worktree.Origins)
+}
 
 pub type Change {
   /// `branch` was created with copies of `source`'s rows through
@@ -30,13 +35,13 @@ pub type Change {
 /// inside its transaction. An error rolls the whole change back. Ignore the
 /// changes the extension keeps nothing for.
 pub type Follower =
-  fn(sqlight.Connection, Change) -> Result(Nil, String)
+  fn(Context, Change) -> Result(Nil, String)
 
 /// Run every follower in order, stopping at the first error.
 pub fn apply(
   followers: List(Follower),
-  db: sqlight.Connection,
+  context: Context,
   change: Change,
 ) -> Result(Nil, String) {
-  list.try_each(followers, fn(follow) { follow(db, change) })
+  list.try_each(followers, fn(follow) { follow(context, change) })
 }

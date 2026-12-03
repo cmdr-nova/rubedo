@@ -21,6 +21,7 @@ import albedo_sdk/capabilities
 import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/links
+import albedo_sdk/peers
 import albedo_sdk/prompts
 import albedo_sdk/settings_store
 import albedo_sdk/skills/catalog as skills
@@ -78,6 +79,8 @@ pub type Inventory {
     defaults: List(String),
     /// History and workspace followers, quarantined extensions included.
     followers: List(follow.Follower),
+    /// Typed peer service registry created for this runtime.
+    peers: peers.Peers,
   )
 }
 

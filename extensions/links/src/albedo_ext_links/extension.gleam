@@ -19,12 +19,11 @@ import albedo_sdk/hosts.{type Hosts}
 import albedo_sdk/links
 import albedo_sdk/migration
 import albedo_sdk/service as http_service
-import albedo_sdk/worktree.{type Origins}
 import gleam/list
 import gleam/result
 import gleam/string
 
-pub fn extension(origins: Origins) -> extension.Extension {
+pub fn extension() -> extension.Extension {
   extension.Extension(
     "links",
     "Workspaces linked into one project share memory and work items.",
@@ -34,13 +33,14 @@ pub fn extension(origins: Origins) -> extension.Extension {
         extension.DataMigration(
           "links.inherit_worktree_groups",
           migration.Additive,
-          fn(storage, _) { ledger.migrate(storage, origins) },
+          fn(context) { ledger.migrate(context.storage, context.origins) },
         ),
       ),
-      extension.FollowPlugin(fn(db, change) {
+      extension.FollowPlugin(fn(context, change) {
         case change {
           follow.WorktreeCreated | follow.WorktreeRemoved(..) ->
-            legacy.reconcile(db, origins) |> result.map(fn(_) { Nil })
+            legacy.reconcile(context.db, context.origins)
+            |> result.map(fn(_) { Nil })
           follow.Forked(..) | follow.Truncated(..) -> Ok(Nil)
         }
       }),

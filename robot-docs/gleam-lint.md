@@ -21,10 +21,9 @@ the default gate.
 
 [albedo-lint](../tools/lint/src/albedo_lint.gleam) registers project rules in
 addition to glinter's rules. The rule implementations cover
-[clock access](../tools/lint/src/albedo_lint/rules/clock.gleam) outside
+[clock access](#clock-rules) outside
 [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
-[text scalar operations](../tools/lint/src/albedo_lint/rules/text_scalars.gleam)
-outside
+[text scalar operations](#text-and-token-rules) outside
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
 [text decisions and token estimates](#text-and-token-rules),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
@@ -99,9 +98,38 @@ body. glinter's own syntax-tree copies remain, so peak memory still grows with
 the source tree. Measure a change with `/usr/bin/time -v test/gleam-lint.sh`
 before and after modifying rules.
 
+## Clock rules
+
+[`albedo_clock`](../tools/lint/src/albedo_lint/rules/clock.gleam) enforces clock
+and timer ownership outside
+[`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam):
+
+- It flags imports of `gleam/time/timestamp` and `@external(erlang, ...)` clock
+  bindings to `erlang`, `os`, or `calendar` time functions (`system_time`,
+  `monotonic_time`, `timestamp`, `universaltime`, `local_time`, `now`, `time`,
+  `localtime_to_universaltime`, and `universaltime_to_localtime`).
+- It flags any call, value reference, or unqualified import of
+  `albedo_clock.os_system_ms` anywhere outside `albedo_clock`, because it
+  bypasses the scaled test clock.
+- Outside the boundary modules in `unscaled_edges` (`albedo/session`,
+  `albedo/observation/inspection`, `albedo/observation/stalls`,
+  `albedo/http/listener`, `albedo/kernel/driver`, `albedo/lifecycle/iroh`,
+  `albedo_process/memo`, `albedo_http/pool`, and `albedo_ext_warm/extension`,
+  whose `plan` already scales intervals once before calling
+  `process.send_after`), it flags calls, value references, and unqualified
+  imports of `gleam/erlang/process.sleep` and `gleam/erlang/process.send_after`.
+  Use `albedo_clock.sleep` and `albedo_clock.send_after` so simulated test time
+  applies.
+
 ## Text and token rules
 
-Two rules keep a fact in the type its producer made:
+Three rules keep text slicing, text decisions, and token estimates in their
+owning modules:
+
+[`albedo_text_scalars`](../tools/lint/src/albedo_lint/rules/text_scalars.gleam)
+flags `gleam/string`'s grapheme functions (`length`, `slice`, `drop_start`, and
+`drop_end`) outside
+[`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam).
 
 [`albedo_text_decisions`](../tools/lint/src/albedo_lint/rules/text_decisions.gleam)
 flags `string.contains`, `starts_with`, and `ends_with` on any value named
@@ -119,9 +147,16 @@ named `estimate_*`, outside
 [`albedo_model/size`](../packages/albedo_model/src/albedo_model/size.gleam),
 which owns the bytes-per-token figure.
 
-Both rules read albedo's `src/` and each workspace package's `src/`. The owner
-and each edge are module paths, and an edge ending in `/` covers all modules
-under it.
+`albedo_clock`, `albedo_text_decisions`, `albedo_text_scalars`, and
+`albedo_token_estimates` all resolve source modules through
+`index.paths_of(index, source)` and `layout.module_of`. Because
+`layout.module_of` keeps only `src/` files and drops `test/` files, each rule
+runs whenever any `src/` module with that source text is outside its owner or
+edge list (and `albedo_clock` enables the `process.sleep` and
+`process.send_after` check whenever any such module is outside
+`unscaled_edges`). Identical files in `test/` or an exempt module therefore
+never hide a `src/` finding. Owners and edges are module paths, and an edge
+ending in `/` covers all modules under it.
 
 ## Extension boundary review
 
@@ -210,20 +245,34 @@ profile.
 ### Raw store access
 
 [`albedo_extension_raw_store`](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
-checks extension modules and shared library modules (`layout.libraries`). It
-flags any import of `albedo_sdk/store`, as well as calls to the host-only
-functions of `albedo_sdk/storage` (`new`, `host`, `grant`, `declare`, `bind`,
-`ledger` which returns the shared store, and `core` which returns the operations
-over core's tables).
+checks extension modules and shared library modules (`layout.libraries` across
+`index.paths_of`). It flags:
 
-The rule's
-[`host_readers` list](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
-identifies readers that access session data through a raw connection, whereas
-SDK readers of core tables take the scoped handle because no capability check
-covers a connection. The rule matches calls qualified under any alias, imported
-unqualified, or referenced as a value. It also flags `owned_by` from
-`albedo_sdk/storage` outside a shared library, which is the only code that
-declares the owner of its tables
+- imports of internal and generated SDK modules (`albedo_sdk/store`,
+  `albedo_sdk/core_tables`, `albedo_sdk/extension/grants`,
+  `albedo_sdk/oauth_flows`, and any module under `albedo_sdk/generated/sql/`)
+- calls or references to host-only functions in `albedo_sdk/storage` (`new`,
+  `host`, `grant`, `declare`, `bind`, `ledger` which returns the shared store,
+  `core` which returns the operations over core's tables, `is_host`,
+  `require_host`, and `reads_any_session_or_bound`, plus `owned_by` whenever any
+  path for the source is outside a shared library)
+- calls or references to host-only functions in `albedo_sdk/peers` (`start`,
+  `empty`, `denied`, `scope`, and `retain`), `albedo_sdk/credential_store`
+  (`migrate`, `migrated`, `config`, and `profile`), `albedo_sdk/settings_store`,
+  `albedo_sdk/migration`, `albedo_sdk/host_resources`, and
+  `albedo_sdk/extension` (host lifecycle, scoping, gating, and dispatch
+  functions such as `install`, `migrate`, `transfers`, `compaction`, `notes`,
+  `service`, `fast_mode`, `cyber_catalog`, `cyber_access`, `upstream`,
+  `storage_of`, `scoped`, `hook_context`, and the `gate_*` helpers. See
+  [`extension_raw_store.gleam`](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
+  for the full `host_only_modules` list)
+- raw-connection functions in `host_readers`, namely
+  `albedo_sdk/images.read_in`, `albedo_sdk/images.store_images`,
+  `albedo_sdk/images.insert`, and `albedo_sdk/follow.apply`
+
+The rule matches calls and value references qualified under any module alias, as
+well as unqualified imports. Only a shared library declares the owner of its
+tables with `storage.owned_by`
 ([shared library tables](extensions.md#shared-library-tables)).
 
 ### Table ownership
@@ -266,9 +315,9 @@ directory (extensions sharing a directory share its created tables).
 Two explicit exemptions exist:
 
 - **Links (`adopted` list).** Allows `links` to declare `workspace_links`, whose
-  schema core [`sdk/links`](../packages/albedo_sdk/src/albedo_sdk/links.gleam)
-  owns because core reads link groups for memory and work, while the `links`
-  extension initialises and writes the table.
+  schema [`sdk/links`](../packages/albedo_sdk/src/albedo_sdk/links.gleam) owns
+  because core reads link groups for memory and work, while the `links`
+  extension initialises the table via `links.create_in` and is its only writer.
 - **Rolling.** Allows `rolling` to drop the historical
   `rolling_compaction_observation` table from older homes, without listing it in
   Rolling's `tables` declaration.
@@ -512,22 +561,23 @@ parses fixtures for each case.
 Two checks enforce the
 [process-wide registration rule](extensions.md#sdk-imports-and-native-bindings)
 for the SDK's and the extensions' modules wherever their source lives, and for
-each workspace package's `src/`. A package's tests and its `build/` are out of
-scope. Allow-list entries name files by path, so a commit that moves a file with
-an entry must update the entry. Both checks read one
-[allow-list](../tools/lint/src/albedo_lint/registrations.gleam), which also
+each workspace package's `src/` other than `apps/albedo`. Both
+`registrations.in_scope` and `erlang_registrations` skip `apps/albedo`, as well
+as package tests and `build/`. Allow-list entries name files by path, so a
+commit that moves a file with an entry must update the entry. Both checks read
+one [allow-list](../tools/lint/src/albedo_lint/registrations.gleam), which also
 defines the facilities they match.
 
 [`albedo_process_registration`](../tools/lint/src/albedo_lint/rules/process_registration.gleam)
 checks Gleam modules and is an error in the default and review profiles. It
 flags `@external(erlang, M, F)` bindings to `erlang` `register`, `unregister`,
-`whereis`, and `registered`, any `global`, `persistent_term`, or
-`albedo_process@registry` function, `ets:new`, and `application` `get_env`,
-`set_env`, and `unset_env`. It also flags bindings to OTP starts that accept a
-name, namely `start`, `start_link`, and `start_monitor` in `gen_server`,
-`gen_statem`, and `gen_event`, and `start_link` in `supervisor` and
-`supervisor_bridge`. Because a binding cannot show its arguments, every
-`ets:new` and OTP start binding counts.
+`whereis`, and `registered`, any function in `global`, `persistent_term`,
+`albedo_process@registry`, `pg`, or `sqlight_ffi`, `ets` `new`, `lookup`,
+`insert`, `whereis`, and `tab2list`, and `application` `get_env`, `set_env`, and
+`unset_env`. It also flags bindings to OTP starts that accept a name, namely
+`start`, `start_link`, and `start_monitor` in `gen_server`, `gen_statem`, and
+`gen_event`, and `start_link` in `supervisor` and `supervisor_bridge`. Because a
+binding cannot show its arguments, every `ets:new` and OTP start binding counts.
 
 The rule also flags `register`, `unregister`, `named`, and `named_subject` from
 `gleam/erlang/process`, `named` from `gleam/otp/actor`, and `named` and
@@ -538,20 +588,23 @@ unqualified imports.
 
 The
 [Erlang registration check](../tools/lint/src/albedo_lint/erlang_registrations.gleam)
-checks `.erl` and `.hrl` files.
+checks `.erl` and `.hrl` files under `<package>/src` for every workspace package
+except `apps/albedo`, matching `registrations.in_scope`.
 `albedo-lint --erlang-registrations --project DIR` runs it, and
 [test/gleam-lint.sh](../test/gleam-lint.sh) runs it against the checkout before
 glinter in every profile. It tokenizes sources with OTP's `erl_scan`, so
 comments, strings, and character literals scan as non-atom tokens and quoted
 atoms such as `'global'` read as their atom names. It then matches the same
-`M:F` calls, bare `register(`, `unregister(`, and `whereis(` calls, and bare
-`registered()`.
+`M:F` calls (including `ets:lookup`, `ets:insert`, `ets:whereis`,
+`ets:tab2list`, and any `pg` or `sqlight_ffi` call), bare `register(`,
+`unregister(`, and `whereis(` calls, and bare `registered()`.
 
-`ets:new` counts only when `named_table` appears in its argument list, and an
-OTP start counts only when its first argument is a `{local, _}`, `{global, _}`,
-or `{via, _, _}` name (so a supervisor child-spec ID is not a registration). A
-process started through `proc_lib` registers itself with `register`, which the
-check matches.
+`ets:new` counts only when `named_table` appears in its argument list (whereas
+`ets:lookup`, `ets:insert`, `ets:whereis`, and `ets:tab2list` count
+unconditionally), and an OTP start counts only when its first argument is a
+`{local, _}`, `{global, _}`, or `{via, _, _}` name (so a supervisor child-spec
+ID is not a registration). A process started through `proc_lib` registers itself
+with `register`, which the check matches.
 
 `apply(M, F, Args)`, `erlang:apply(M, F, Args)`, and `{M, F, [Args]}` tuples
 such as a child spec's start count as the call they name when `M` and `F` are

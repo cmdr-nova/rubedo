@@ -68,6 +68,7 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
       instructions: instructions,
       tools: [],
       python_modules: ["photon"],
+      shared_python_modules: [],
       routes: [
         #("photon", fn(ctx: host.Context, method, args) {
           dispatch(gateway, ctx, method, args)

@@ -13,7 +13,6 @@ import albedo_sdk/network_context
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
-import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -155,7 +154,7 @@ fn resume(
   case progress.last_event, misses >= max_resumes || left <= 0 {
     "", _ | _, True -> Failed(ended_early)
     last_event, False -> {
-      process.sleep(wait)
+      albedo_clock.sleep(wait)
       let headers = stream_headers(exchange.headers, last_event)
       case
         albedo_http.open_method(

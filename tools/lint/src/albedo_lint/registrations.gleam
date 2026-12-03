@@ -71,6 +71,9 @@ const subscriptions =
 
 const registry = "packages/albedo_process/src/albedo_process/registry.gleam"
 
+const process_table =
+  "packages/albedo_process/src/albedo_process/internal/table.gleam"
+
 const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
@@ -270,10 +273,60 @@ pub const reviewed = [
     "the manager handle's fresh name, its address across supervisor restarts",
   ),
   Allowed(
+    sdk
+    <> "accounts.gleam",
+    "ets:whereis",
+    Cache,
+    "checks whether the registry ETS table is available before cache reads",
+  ),
+  Allowed(
     discord_manager,
     "gleam/otp/actor.named",
     HandleName,
     "registers the manager under its handle's fresh name",
+  ),
+  Allowed(
+    subscriptions,
+    "ets:insert",
+    Subscriptions,
+    "inserts subscriber entries into albedo_process_subscriptions",
+  ),
+  Allowed(
+    subscriptions,
+    "ets:lookup",
+    Subscriptions,
+    "looks up subscriber entries in albedo_process_subscriptions",
+  ),
+  Allowed(
+    registry,
+    "ets:insert",
+    Facility,
+    "inserts keyed entries into a registry's named ETS table",
+  ),
+  Allowed(
+    registry,
+    "ets:lookup",
+    Facility,
+    "looks up keyed entries in a registry's named ETS table",
+  ),
+  Allowed(
+    once,
+    "ets:lookup",
+    SingleFlight,
+    "reads active claim entries from albedo_process_once",
+  ),
+  Allowed(
+    process_table,
+    "ets:whereis",
+    Facility,
+    "probes whether a named ETS facility table already exists before create",
+  ),
+  Allowed(
+    sdk
+    <> "model_lists.gleam",
+    "ets:lookup",
+    Cache,
+    "looks up cached model lists before launching a refresh",
   ),
 ]
 
@@ -313,7 +366,13 @@ pub fn erlang_facility(module: String, function: String) -> Bool {
     "erlang", "register" | "erlang", "unregister" | "erlang", "whereis" -> True
     "erlang", "registered" -> True
     "global", _ | "persistent_term", _ | "albedo_process@registry", _ -> True
-    "ets", "new" -> True
+    "pg", _ | "sqlight_ffi", _ -> True
+    "ets", "new"
+    | "ets", "lookup"
+    | "ets", "insert"
+    | "ets", "whereis"
+    | "ets", "tab2list"
+    -> True
     "application", "get_env" | "application", "set_env" -> True
     "application", "unset_env" -> True
     _, _ -> False

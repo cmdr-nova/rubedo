@@ -115,6 +115,7 @@ pub const fields = [
   #("host.Context", "kernel_resources", KernelResources),
   // `recorded` answers every session's kernels, so it also needs Sessions.
   #("host.Context", "kernel_resources", Sessions),
+  #("host.Context", "peers", Providers),
   #("extension.Daemon", "inbox", Inbox),
   #("extension.Daemon", "upstream", Upstream),
   #("extension.Daemon", "models", Models),
@@ -139,6 +140,7 @@ pub const fields = [
   #("extension.Startup", "inbox", Inbox),
   #("extension.Startup", "invalidate", Invalidate),
   #("extension.Startup", "selection", Selection),
+  #("extension.Startup", "peers", Providers),
   #("extension.Setup", "inbox", Inbox),
   #("transfer.BindingsContext", "intake_url", Intake),
   #("transfer.Activation", "inbox", Inbox),
@@ -165,6 +167,7 @@ pub const functions = [
   #("albedo_sdk/selection", "with_effective_default", Selection),
   #("albedo_sdk/selection", "effective_grant_in", Selection),
   #("albedo_sdk/selection", "acquire_effective_grant_in", Selection),
+  #("albedo_sdk/selection", "session_allows_in", Selection),
   #("albedo_sdk/search", "candidates", History),
   #("albedo_sdk/family", "children", Sessions),
   #("albedo_sdk/family", "get", Sessions),
@@ -205,7 +208,8 @@ pub const functions = [
 /// read of the capability, but flags a missing declaration only where the
 /// handle comes from a context that carries no session, since it cannot
 /// tell which session a variable names. Family facts, such as a role or a
-/// name, and image payloads read by content hash are not listed. One entry
+/// name, are not listed; image payload reads require a session-bound
+/// handle or `History`. One entry
 /// reads no history: `sessions.describe` answers a session's workspace,
 /// which every `Sessions` listing shows, so it is listed under `Sessions`.
 /// The `sdk/mail` reads of letters in the inbox, and `file_in`, which files
@@ -220,6 +224,7 @@ pub const session_functions = [
   #("albedo_sdk/selection", "acquire_grant_in", Sessions),
   #("albedo_sdk/selection", "effective_grant_in", Sessions),
   #("albedo_sdk/selection", "acquire_effective_grant_in", Sessions),
+  #("albedo_sdk/selection", "session_allows_in", Sessions),
   #("albedo_sdk/session_prompts", "read_metadata_for", Sessions),
   #("albedo_sdk/session_prompts", "read_for", Sessions),
   #("albedo_sdk/session_prompts", "read_assistant_name_for", Sessions),
@@ -245,6 +250,8 @@ pub const session_functions = [
   #("albedo_sdk/tool", "source_page", History),
   #("albedo_sdk/request_history", "last_turn", History),
   #("albedo_sdk/request_history", "outputs", History),
+  #("albedo_sdk/images", "reader", History),
+  #("albedo_sdk/images", "bytes", History),
   #("albedo/kernel/journal", "get", History),
   #("albedo/kernel/journal", "find_call", History),
   #("albedo/kernel/journal", "draft", History),

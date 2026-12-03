@@ -36,8 +36,7 @@ pub type Event {
 }
 
 pub type Allowed =
-  fn(sqlight.Connection, String, String, String, String, String) ->
-    Result(Bool, String)
+  fn(String, String, String, String, String) -> Result(Bool, String)
 
 pub type Reply =
   fn(String, String, String, String, String) -> Result(Nil, String)
@@ -63,7 +62,7 @@ pub fn capture(
   case config.discord() {
     Error(_) -> Ok(False)
     Ok(dest) -> {
-      use #(bot, epoch) <- result.try(attachment(conn, event.session))
+      use #(bot, epoch) <- result.try(attachment(event.session))
       use <- bool.guard(bot != Some(event.bot) || epoch == "", Ok(False))
       use grant <- result.try(selection.acquire_effective_grant_in(
         db,
@@ -112,7 +111,7 @@ fn authorized(
   job: sql.PendingRow,
   dest: config.Destination,
 ) -> Result(Bool, String) {
-  use #(bot, epoch) <- result.try(access.attachment(conn, job.session))
+  use #(bot, epoch) <- result.try(access.attachment(job.session))
   use grant <- result.try(selection.effective_grant_in(
     access.storage,
     conn,
@@ -120,7 +119,6 @@ fn authorized(
     enabled,
   ))
   use scope_allowed <- result.try(allowed(
-    conn,
     job.session,
     job.bot,
     job.channel,

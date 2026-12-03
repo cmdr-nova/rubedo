@@ -32,19 +32,25 @@ pub fn contribution() -> extension.Extension {
       extension.CommandPlugin([kernel_command.kernel()]),
       extension.ClientPlugin(kernel_command.bindings()),
       extension.ContextPlugin(place.context),
-      extension.ToolPlugin(python_tool.instructions, [python_tool.tool()], [], [
-        #("cells", fn(context: host.Context, method, args) {
-          cells.handle(
-            context.storage,
-            context.inbox,
-            context.session,
-            context.session_state,
-            method,
-            args,
-          )
-        }),
-        #("user_shell_output", python_tool.read_shell_output),
-      ]),
+      extension.ToolPlugin(
+        python_tool.instructions,
+        [python_tool.tool()],
+        [],
+        [],
+        [
+          #("cells", fn(context: host.Context, method, args) {
+            cells.handle(
+              context.storage,
+              context.inbox,
+              context.session,
+              context.session_state,
+              method,
+              args,
+            )
+          }),
+          #("user_shell_output", python_tool.read_shell_output),
+        ],
+      ),
       extension.ManagedPlugin(fn(preparation) {
         let workspace = preparation.workspace
         Ok(

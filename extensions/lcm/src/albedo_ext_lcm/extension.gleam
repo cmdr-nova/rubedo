@@ -6,7 +6,6 @@ import albedo_sdk/compaction
 import albedo_sdk/extension as harness_extension
 import albedo_sdk/migration
 import albedo_sdk/settings
-import albedo_sdk/storage
 import gleam/result
 
 pub fn configured_extension(
@@ -64,10 +63,9 @@ fn bundle(
 /// Sessions, the global default, and the settings section that still name
 /// `lcm` take the new name. Idempotent: once renamed, nothing matches.
 fn rename_former(
-  handle: storage.Storage,
-  _backup: String,
+  context: harness_extension.DataMigrationContext,
 ) -> Result(Int, String) {
-  let home = settings.home()
+  let home = context.home
   use _ <- result.try(settings.rename_key(
     home,
     settings.Root,
@@ -80,5 +78,9 @@ fn rename_former(
     core.former_name,
     core.name,
   ))
-  harness_extension.rename_session_choices(handle, core.former_name, core.name)
+  harness_extension.rename_session_choices(
+    context.storage,
+    core.former_name,
+    core.name,
+  )
 }

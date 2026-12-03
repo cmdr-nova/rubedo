@@ -24,6 +24,7 @@ import albedo_model as types
 import albedo_sdk/client_api
 import albedo_sdk/command
 import albedo_sdk/extension
+import albedo_sdk/peers
 import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -82,7 +83,7 @@ fn healthy(name: String) -> extension.Extension {
     name,
     "answers",
     [],
-    [extension.ToolPlugin("", [answering(name)], [], [])],
+    [extension.ToolPlugin("", [answering(name)], [], [], [])],
     extension.no_initialise,
     tables: [],
     uses: [],
@@ -107,7 +108,7 @@ fn tool_only(name: String, value: extension.Tool) -> extension.Extension {
     name,
     "one tool",
     [],
-    [extension.ToolPlugin("", [value], [], [])],
+    [extension.ToolPlugin("", [value], [], [], [])],
     extension.no_initialise,
     tables: [],
     uses: [],
@@ -284,7 +285,7 @@ fn uninstallable(name: String, fails: fn() -> Nil) -> extension.Extension {
     name,
     "will not install",
     [],
-    [extension.ToolPlugin("", [answering(name)], [], [])],
+    [extension.ToolPlugin("", [answering(name)], [], [], [])],
     fn(_) {
       fails()
       Error("no tables")
@@ -344,7 +345,7 @@ fn misdeclared(
           Ok,
         )),
       ),
-      extension.ToolPlugin("", [answering(name)], [], []),
+      extension.ToolPlugin("", [answering(name)], [], [], []),
     ],
     extension.no_initialise,
     tables: [],
@@ -378,7 +379,7 @@ pub fn a_quarantined_requirement_takes_its_dependents_with_it_test() -> Nil {
         "rider",
         "needs the engine",
         ["engine"],
-        [extension.ToolPlugin("", [answering("rider")], [], [])],
+        [extension.ToolPlugin("", [answering("rider")], [], [], [])],
         extension.no_initialise,
         tables: [],
         uses: [],
@@ -447,7 +448,13 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       "mixed",
       [],
       [
-        extension.ToolPlugin("must disappear", [answering("static")], [], []),
+        extension.ToolPlugin(
+          "must disappear",
+          [answering("static")],
+          [],
+          [],
+          [],
+        ),
         managed("prepared"),
         extension.ManagedPlugin(fn(_) { Error("prepare refused") }),
       ],
@@ -553,6 +560,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
               [answering("claimed"), answering("extra")],
               [],
               [],
+              [],
             ),
             extension.ManagedPlugin(fn(_) {
               Ok(
@@ -592,14 +600,17 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
 pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
   let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let module = fn(name, module) {
-    plugin_only(name, extension.ToolPlugin("", [], [module], []))
+    plugin_only(name, extension.ToolPlugin("", [], [module], [], []))
+  }
+  let shared = fn(name, module) {
+    plugin_only(name, extension.ToolPlugin("", [], [], [module], []))
   }
   let composed =
     composition.compose(
       base.contribution(),
       [
-        module("configured", "mcp"),
-        module("editor", "mcp"),
+        shared("configured", "mcp"),
+        shared("editor", "mcp"),
         module("first", "vent"),
         module("copycat", "vent"),
       ],
@@ -762,7 +773,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
       "needs the broken one",
       ["broken"],
       [
-        extension.ToolPlugin("", [answering("dependent")], [], []),
+        extension.ToolPlugin("", [answering("dependent")], [], [], []),
         extension.StartupPlugin(fn(_) {
           process.send(started, "dependent")
           Ok([])
@@ -1322,11 +1333,11 @@ pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
     extension.install(
       [
         started("joined", [
-          extension.StartedTool("", [answering("from_startup")], [], []),
+          extension.StartedTool("", [answering("from_startup")], [], [], []),
         ]),
         healthy("taken"),
         started("clashing", [
-          extension.StartedTool("", [answering("taken")], [], []),
+          extension.StartedTool("", [answering("taken")], [], [], []),
         ]),
       ],
       ["taken", "clashing"],
@@ -1351,6 +1362,7 @@ fn startup(ledger: store.Store) -> extension.Startup {
     inbox.extension_inbox(),
     fn(_, _, _) { Nil },
     selection.capability([], []),
+    peers.empty(),
     extension.unscoped(ledger),
   )
 }

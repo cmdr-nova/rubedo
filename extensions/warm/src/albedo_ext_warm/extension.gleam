@@ -87,6 +87,8 @@ pub fn env(inbox: Subject(Message)) -> Env {
   Env(
     now: albedo_clock.system_ms,
     after: fn(delay, message) {
+      // `plan` already scaled `ttl_ms` and `interval_ms` once via `delay_ms`
+      // against unscaled `system_ms()`; avoid scaling `delay` a second time.
       let _ = process.send_after(inbox, delay, message)
       Nil
     },

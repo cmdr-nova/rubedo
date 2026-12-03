@@ -37,7 +37,7 @@ pub fn extension() -> extension.Extension {
       // The Python module `priv/python/albedo_plugins/checklist.py`, and the
       // host route its calls reach. A static declaration: nothing here runs
       // until the kernel loads the module or calls the route.
-      extension.ToolPlugin(instructions, [], ["checklist"], [
+      extension.ToolPlugin(instructions, [], ["checklist"], [], [
         #("checklist", fn(context: host.Context, method, arguments) {
           route(context, method, arguments)
         }),

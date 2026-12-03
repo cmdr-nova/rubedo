@@ -165,14 +165,6 @@ pub fn metadata_decoder() -> decode.Decoder(Metadata) {
   ))
 }
 
-/// Read-only access to the named library's owned catalog.
-pub type Reader {
-  Reader(
-    list_metadata: fn(String) -> Result(List(Metadata), Error),
-    get: fn(String, String) -> Result(Definition, Error),
-  )
-}
-
 /// Bind the current resolved persona body and compaction policy as a prompt value.
 /// This is provenance only: callers must not treat it as a live catalog reference.
 pub fn to_prompts(d: Definition) -> prompts.PromptSet {

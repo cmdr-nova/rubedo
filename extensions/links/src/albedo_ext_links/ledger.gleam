@@ -3,7 +3,7 @@
 
 import albedo_ext_links/generated/sql/ledger_sql
 import albedo_ext_links/legacy
-import albedo_sdk/generated/sql/links_sql
+import albedo_sdk/links
 import albedo_sdk/storage
 import albedo_sdk/worktree.{type Origins}
 import albedo_sqlite
@@ -43,7 +43,7 @@ pub const tables = [
 
 pub fn initialise(handle: storage.Storage) -> Result(Nil, String) {
   storage.query(handle, fn(db) {
-    use _ <- result.try(links_sql.create_workspace_links(db:))
+    use _ <- result.try(links.create_in(handle, db))
     ledger_sql.initialise_schema(db: db)
   })
 }
@@ -99,7 +99,7 @@ fn metadata(
 
 fn capture(db: sqlight.Connection, workspace: String) -> Result(Group, String) {
   use group <- result.try(metadata(db, workspace))
-  use linked <- result.try(links_sql.linked_workspaces(db:, root: workspace))
+  use linked <- result.try(links.linked(db, workspace))
   Ok(Group(..group, members: [workspace, ..linked]))
 }
 

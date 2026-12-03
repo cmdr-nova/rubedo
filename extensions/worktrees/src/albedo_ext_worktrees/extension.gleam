@@ -22,7 +22,7 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.TransferPlugin(transfer.adapter()),
-      extension.ToolPlugin(instructions, [], ["worktrees"], [
+      extension.ToolPlugin(instructions, [], ["worktrees"], [], [
         #("worktrees", fn(context: host.Context, method, args) {
           handle(
             context.storage,

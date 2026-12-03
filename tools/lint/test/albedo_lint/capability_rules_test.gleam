@@ -933,7 +933,7 @@ pub fn run(root: String) {
     root,
     "alpha/extension.gleam",
     sdk
-      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [#(\"alpha\", fn(context, method, args) { context.read_shell_output(\"\", 0, 1) })]) }",
+      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.read_shell_output(\"\", 0, 1) })]) }",
     1,
   )
   check(
@@ -974,7 +974,7 @@ pub fn run(root: String) {
     root,
     "alpha/extension.gleam",
     sdk
-      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })]) }",
+      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })]) }",
     2,
   )
   check(
@@ -986,7 +986,7 @@ pub fn run(root: String) {
       <> build(
       "alpha",
       "alpha",
-      "extension.ToolPlugin(\"\", [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })])",
+      "extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })])",
       "uses:",
     ),
     1,
@@ -1041,7 +1041,7 @@ pub fn run(root: String) {
     root,
     "alpha/extension.gleam",
     sdk
-      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [#(\"alpha\", fn(context, method, args) { context.worktrees.get(context.storage, \"/\", \"x\") })]) }",
+      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.worktrees.get(context.storage, \"/\", \"x\") })]) }",
     2,
   )
   check(

@@ -83,6 +83,7 @@ pub fn kernel_routes(
     cwd: workspace,
     composition: composed,
     followers: followers,
+    peers: peers,
     ..,
   ) = cached
   let routes = [
@@ -95,7 +96,7 @@ pub fn kernel_routes(
       mail.letters(),
       id,
       workspace,
-      extension.searches(composition.extensions(composed)),
+      extension.searches(composition.extensions(composed), owner),
       worktree.capability(
         extension.worktree_providers(composition.extensions(composed)),
         followers,
@@ -121,6 +122,7 @@ pub fn kernel_routes(
       fn(cell, bytes) { cell_media.stage(owner, id, cell, bytes) },
       kernel_resources.capability(),
       worktree.origins(),
+      peers,
       extension.unscoped(owner),
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }

@@ -136,3 +136,17 @@ pub fn rename_session_choices(
     expecting: decode.field(0, decode.string, decode.success),
   )
 }
+
+/// Generated from src/albedo_sdk/extension/sql/session_allows.sql
+pub fn session_allows(
+  db db: sqlight.Connection,
+  session session: String,
+  name name: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(NOT EXISTS( SELECT 1 FROM session_extensions WHERE session=@session AND name=@name AND enabled=0 ) AS INTEGER) AS allowed",
+    on: db,
+    with: [sqlight.text(session), sqlight.text(name)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}

@@ -110,7 +110,11 @@ fn finish_in(
 ) -> Result(Nil, String) {
   use saved <- result.try(case outcome {
     Ok(finished) ->
-      images.store_images(ledger, db, finished.images)
+      images.store_images(
+        storage.host(storage.ledger(ledger)),
+        db,
+        finished.images,
+      )
       |> result.map(fn(stored) {
         Ok(python.Outcome(..finished, images: stored))
       })

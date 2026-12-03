@@ -37,6 +37,7 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
   }
   let package_sources =
     index.workspace_packages(prefix)
+    |> list.filter(fn(package) { package != "apps/albedo" })
     |> list.map(fn(package) { package <> "/src" })
   let found =
     list.flat_map(package_sources, fn(directory) {

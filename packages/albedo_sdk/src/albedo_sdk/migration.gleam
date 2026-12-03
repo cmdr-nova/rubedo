@@ -7,6 +7,7 @@
 //// opens storage and refuses a home that lists a breaking migration it does
 //// not know (robot-docs/migrations.md, "Downgrades").
 
+import albedo_clock
 import albedo_file
 import albedo_sdk/generated/sql/migration_sql
 import albedo_sdk/store
@@ -75,7 +76,8 @@ pub fn unknown(
 pub fn recorded(database: String) -> Result(List(String), String) {
   case albedo_file.is_regular(database) {
     False -> Ok([])
-    True -> read_waiting(database, 3, fn() { process.sleep(closing_wait_ms) })
+    True ->
+      read_waiting(database, 3, fn() { albedo_clock.sleep(closing_wait_ms) })
   }
 }
 

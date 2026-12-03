@@ -858,7 +858,10 @@ fn daemon(
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
     fn() { runtime.profile_efforts_reader(host, config.home) },
     fn() { registry.list(registry) |> result.unwrap([]) },
-    fn() { runtime.global(host) |> result.map(extension.searches) },
+    fn() {
+      runtime.global(host)
+      |> result.map(extension.searches(_, runtime.ledger(host)))
+    },
     bus.invalidate,
     fn(session, what) {
       moves.tell_refused(runtime.ledger(host), session, what)
@@ -1184,8 +1187,7 @@ pub fn main() -> Nil {
   // Capture the shipment identity before code paths move into the home cache.
   let _ = startup.measure("build digest", build_identity.build_digest)
   startup.measure("preserve code", fn() { boot_code.prepare(home) })
-  let installed =
-    startup.measure("extension declarations", extensions.runtime_defaults)
+  let installed = startup.measure("extension declarations", extensions.defaults)
   // Before anything opens storage: a home a newer build upgraded past what
   // this one can read is refused, unwritten.
   case registry.check_storage(home, installed.extensions) {

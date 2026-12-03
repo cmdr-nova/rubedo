@@ -476,7 +476,7 @@ pub fn remove(
         use _ <- result.try(worktree_sql.remove(db: db, id: wt.id))
         follow.apply(
           followers,
-          db,
+          follow.Context(db, origins()),
           follow.WorktreeRemoved(wt.workspace, wt.path, wt.origin),
         )
       })
@@ -606,7 +606,11 @@ fn record(
         created_by: created_by,
         created_at: albedo_clock.system_seconds(),
       ))
-      follow.apply(followers, db, follow.WorktreeCreated)
+      follow.apply(
+        followers,
+        follow.Context(db, origins()),
+        follow.WorktreeCreated,
+      )
     })
   })
   |> result.map(fn(nil) {

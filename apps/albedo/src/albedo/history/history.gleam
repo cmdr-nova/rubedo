@@ -11,6 +11,7 @@ import albedo/storage/operations
 import albedo/storage/session_prompts
 import albedo/storage/session_rows
 import albedo/usage/usage
+import albedo/workspace/worktree
 import albedo_model as types
 import albedo_sdk/follow
 import albedo_sdk/message_content as events
@@ -189,7 +190,7 @@ fn fork_in(
   use _ <- result.try(
     follow.apply(
       followers,
-      db,
+      follow.Context(db, worktree.origins()),
       follow.Forked(
         source_id,
         branch_id,
@@ -409,7 +410,11 @@ fn remove_tail(
     session: id,
     seq: through,
   ))
-  follow.apply(followers, db, follow.Truncated(id, through))
+  follow.apply(
+    followers,
+    follow.Context(db, worktree.origins()),
+    follow.Truncated(id, through),
+  )
 }
 
 fn decode_row(row: history_sql.TranscriptRow) -> Result(Row, String) {

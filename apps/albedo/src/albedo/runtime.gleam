@@ -27,6 +27,7 @@ import albedo/session/inbox
 import albedo/session/session_configuration
 import albedo/settings/core_settings
 import albedo/storage/core_store
+import albedo/workspace/worktree
 import albedo_clock
 import albedo_env
 import albedo_model as types
@@ -42,6 +43,7 @@ import albedo_sdk/hook
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/media_facts
 import albedo_sdk/oauth
+import albedo_sdk/peers
 import albedo_sdk/profiles as configuration
 import albedo_sdk/settings
 import albedo_sdk/startup
@@ -228,7 +230,7 @@ pub fn observe_loaded(
 pub fn start(database: String) -> Result(Runtime, actor.StartError) {
   start_with_config(
     database,
-    startup.measure("extension declarations", extensions.runtime_defaults),
+    startup.measure("extension declarations", extensions.defaults),
   )
 }
 
@@ -307,6 +309,21 @@ pub fn start_with_options(
         error
       }),
     )
+    use #(peer_registry, stop_peers) <- result.try(
+      peers.start()
+      |> result.map_error(fn(error) {
+        store.close(ledger)
+        error
+      }),
+    )
+    use _ <- result.try(
+      storage.stop_before_close(storage.host(ledger), stop_peers)
+      |> result.map_error(fn(error) {
+        stop_peers()
+        store.close(ledger)
+        error
+      }),
+    )
     use installation <- result.try(
       startup.measure("extensions", fn() {
         extension.install(
@@ -317,6 +334,7 @@ pub fn start_with_options(
             inbox.extension_inbox(),
             bus.invalidate,
             selection.capability(installed, default_enabled),
+            peer_registry,
             extension.unscoped(ledger),
           ),
         )
@@ -343,6 +361,7 @@ pub fn start_with_options(
         extension.schedules(config.extensions),
         extension.key_environment(config.extensions),
         selection.preload_modules(harness, installed, default_enabled),
+        peer_registry,
       ))
     let admission =
       admission.start(
@@ -418,6 +437,10 @@ pub fn ledger(runtime: Runtime) -> store.Store {
   runtime.ledger
 }
 
+pub fn peers(runtime: Runtime) -> peers.Peers {
+  shared.read(runtime.installed).peers
+}
+
 /// The kernel's tables, whichever extensions are installed or enabled: every
 /// session runs a kernel. The cell journal comes first, then the links that
 /// reach detached kernels; then kernels a previous daemon left in this home's
@@ -442,9 +465,16 @@ fn prepare_kernel_storage(ledger: store.Store) -> Result(Nil, String) {
 /// opening sessions. Embedding hosts supply their own pre-upgrade backup path.
 pub fn migrate(
   runtime: Runtime,
+  home: String,
   backup: String,
 ) -> Result(List(#(String, Int)), String) {
-  extension.migrate(installed(runtime), runtime.ledger, backup)
+  extension.migrate(
+    installed(runtime),
+    runtime.ledger,
+    home,
+    worktree.origins(),
+    backup,
+  )
 }
 
 /// The kernel's and the worktree service's cleanup for a deleted session,
@@ -3152,6 +3182,7 @@ pub fn inventory(host: Runtime) -> session_catalog.Inventory {
     quarantined(host),
     base_defaults(host),
     followers(host),
+    peers(host),
   )
 }
 

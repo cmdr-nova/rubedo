@@ -72,10 +72,12 @@ a [worktree](worktrees.md).
 The links extension owns membership changes and session notifications. See its
 [service](../extensions/links/src/albedo_ext_links/service.gleam) and
 [ledger](../extensions/links/src/albedo_ext_links/ledger.gleam). The ledger
-declares `workspace_links` with its revision tables, its initializer calls the
-SDK's generated
-[`create_workspace_links`](../packages/albedo_sdk/src/albedo_sdk/links/sql/create_workspace_links.sql),
-and its ledger writes the table.
+declares `workspace_links` with its revision tables, initialises the table
+through [`links.create_in`](../packages/albedo_sdk/src/albedo_sdk/links.gleam)
+(which checks `storage.declares_table` and runs
+[`create_workspace_links`](../packages/albedo_sdk/src/albedo_sdk/links/sql/create_workspace_links.sql)
+for a host handle or an extension handle declaring `workspace_links`), and
+writes the table.
 
 Group reads also include managed worktrees of each origin, as `links.members`
 shows. Which worktree a workspace is and what was made from an origin are core's

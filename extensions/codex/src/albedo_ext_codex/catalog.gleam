@@ -125,14 +125,7 @@ pub fn refresh(
   access: String,
   account: String,
 ) -> Result(Nil, String) {
-  refresh_at(
-    home,
-    access,
-    account,
-    max_age_ms,
-    albedo_clock.os_system_ms(),
-    fetch,
-  )
+  refresh_at(home, access, account, max_age_ms, albedo_clock.system_ms(), fetch)
 }
 
 /// Refetches one account's list whatever its age, rechecking the claimed
@@ -142,12 +135,12 @@ pub fn reload(
   access: String,
   account: String,
 ) -> Result(Nil, String) {
-  refresh_at(home, access, account, 0, albedo_clock.os_system_ms(), fetch)
+  refresh_at(home, access, account, 0, albedo_clock.system_ms(), fetch)
 }
 
 /// Brings one account's list up to date without waiting.
 pub fn refresh_later(home: String, access: String, account: String) -> Nil {
-  let now = albedo_clock.os_system_ms()
+  let now = albedo_clock.system_ms()
   let _ =
     once.new("codex/model_refresh")
     |> once.start(account, fn() {
@@ -303,14 +296,7 @@ pub fn blue_model(
   account: String,
   model: String,
 ) -> Result(Bool, String) {
-  blue_model_at(
-    home,
-    access,
-    account,
-    model,
-    albedo_clock.os_system_ms(),
-    fetch,
-  )
+  blue_model_at(home, access, account, model, albedo_clock.system_ms(), fetch)
 }
 
 /// The same per-attempt capability path with an injected clock and transport.
@@ -369,7 +355,7 @@ pub fn blue_statuses(
   access: String,
   account: String,
 ) -> Result(List(#(String, Option(Bool))), String) {
-  blue_statuses_at(home, access, account, albedo_clock.os_system_ms(), fetch)
+  blue_statuses_at(home, access, account, albedo_clock.system_ms(), fetch)
 }
 
 fn verified_models(

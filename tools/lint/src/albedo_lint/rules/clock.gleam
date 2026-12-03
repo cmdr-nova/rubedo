@@ -5,9 +5,23 @@ import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
 import gleam/list
+import gleam/option.{None, Some}
 import glinter/rule
 
 const owner = "albedo_clock"
+
+const process_module = "gleam/erlang/process"
+
+const unscaled_process_functions = ["sleep", "send_after"]
+
+/// Edge modules outside `albedo_clock` whose waits govern real OS, socket, or
+/// daemon boundaries rather than simulated domain delays, or schedule delays
+/// already scaled against `albedo_clock.system_ms()`.
+const unscaled_edges = [
+  "albedo/session", "albedo/observation/inspection", "albedo/observation/stalls",
+  "albedo/http/listener", "albedo/kernel/driver", "albedo/lifecycle/iroh",
+  "albedo_process/memo", "albedo_http/pool", "albedo_ext_warm/extension",
+]
 
 const time_modules = ["erlang", "os", "calendar"]
 
@@ -17,20 +31,123 @@ const time_functions = [
 ]
 
 pub fn rule(index: Index) -> rule.Rule {
-  let checked =
-    rule.new(name: "albedo_clock")
-    |> rule.with_simple_import_visitor(visitor: on_import)
-    |> rule.with_simple_function_visitor(visitor: on_function)
   rule.module_rule_from_fn(
     name: "albedo_clock",
     default_severity: rule.Warning,
     run: fn(module, source) {
-      case layout.module_of(index.path_of(index, source)) {
-        Ok(path) if path != owner ->
-          rule.visit_module(module:, schema: checked, source:).0
-        _ -> []
+      let modules =
+        index.paths_of(index, source)
+        |> list.filter_map(layout.module_of)
+        |> list.unique
+        |> list.filter(fn(path) { path != owner })
+      case modules {
+        [] -> []
+        _ -> {
+          let check_unscaled =
+            list.any(modules, fn(path) { !list.contains(unscaled_edges, path) })
+          let checked =
+            rule.new(name: "albedo_clock")
+            |> rule.with_simple_import_visitor(visitor: on_import)
+            |> rule.with_simple_function_visitor(visitor: on_function)
+          list.append(
+            rule.visit_module(module:, schema: checked, source:).0,
+            unscaled_calls(module, source, check_unscaled),
+          )
+        }
       }
     },
+  )
+}
+
+fn unscaled_calls(
+  module: glance.Module,
+  source: String,
+  check_process: Bool,
+) -> List(rule.RuleError) {
+  let process_qualifiers = case check_process {
+    True -> import_qualifiers(module, process_module, "process")
+    False -> []
+  }
+  let clock_qualifiers = import_qualifiers(module, owner, owner)
+  let unqualified =
+    list.flat_map(module.imports, fn(definition) {
+      let imported = definition.definition
+      case imported.module == owner {
+        True ->
+          list.filter_map(imported.unqualified_values, fn(value) {
+            case value.name == "os_system_ms" {
+              True -> Ok(os_clock_error(imported.location))
+              False -> Error(Nil)
+            }
+          })
+        False ->
+          case check_process && imported.module == process_module {
+            True ->
+              list.filter_map(imported.unqualified_values, fn(value) {
+                case list.contains(unscaled_process_functions, value.name) {
+                  True -> Ok(process_error(value.name, imported.location))
+                  False -> Error(Nil)
+                }
+              })
+            False -> []
+          }
+      }
+    })
+  let schema =
+    rule.new(name: "albedo_clock")
+    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
+      case expression {
+        glance.FieldAccess(_, glance.Variable(_, qualifier), function) ->
+          case
+            function == "os_system_ms"
+            && list.contains(clock_qualifiers, qualifier)
+          {
+            True -> [os_clock_error(span)]
+            False ->
+              case
+                list.contains(unscaled_process_functions, function)
+                && list.contains(process_qualifiers, qualifier)
+              {
+                True -> [process_error(function, span)]
+                False -> []
+              }
+          }
+        _ -> []
+      }
+    })
+  list.append(unqualified, rule.visit_module(module:, schema:, source:).0)
+}
+
+fn import_qualifiers(
+  module: glance.Module,
+  target: String,
+  default_qualifier: String,
+) -> List(String) {
+  list.filter_map(module.imports, fn(definition) {
+    let imported = definition.definition
+    case imported.module == target, imported.alias {
+      True, Some(glance.Named(alias)) -> Ok(alias)
+      True, None -> Ok(default_qualifier)
+      _, _ -> Error(Nil)
+    }
+  })
+}
+
+fn process_error(function: String, location: glance.Span) -> rule.RuleError {
+  rule.error(
+    message: "process." <> function <> " uses unscaled VM time",
+    details: "Use albedo_clock."
+      <> function
+      <> " so simulated time applies outside raw boundary modules.",
+    location:,
+  )
+}
+
+fn os_clock_error(location: glance.Span) -> rule.RuleError {
+  rule.error(
+    message: "albedo_clock.os_system_ms bypasses the scaled clock",
+    details: "Use albedo_clock.system_ms or system_seconds outside raw clock internals.",
+    location:,
   )
 }
 

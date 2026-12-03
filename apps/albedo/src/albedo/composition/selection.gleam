@@ -673,12 +673,12 @@ pub fn summaries(
         values
           |> list.flat_map(fn(value) { value.tools })
           |> list.map(fn(tool) { tool.definition.name }),
-        list.flat_map(values, fn(value) { value.python_modules }),
+        list.flat_map(values, extension.all_python_modules),
         ext.requires,
         list.map(ext.plugins, fn(plugin) {
           case plugin {
             extension.ContextPlugin(_) -> "context"
-            extension.ToolPlugin(_, _, _, _) -> "tool"
+            extension.ToolPlugin(..) -> "tool"
             extension.OwnedManagedPlugin(_) | extension.ManagedPlugin(_) ->
               "managed"
             extension.CommandPlugin(_) -> "commands"

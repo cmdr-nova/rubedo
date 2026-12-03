@@ -569,7 +569,7 @@ pub fn tool(
 pub fn python_modules(composition: Composition) -> List(String) {
   let modules =
     list.flat_map(contributions(composition), fn(item) {
-      item.value.python_modules
+      extension.all_python_modules(item.value)
     })
     |> list.unique
   case hooked(composition) {
@@ -589,7 +589,7 @@ pub fn declared_python_modules(
 ) -> List(String) {
   extensions
   |> list.flat_map(extension.declared)
-  |> list.flat_map(fn(value) { value.python_modules })
+  |> list.flat_map(extension.all_python_modules)
   |> list.unique
   |> list.append(["hook"])
 }

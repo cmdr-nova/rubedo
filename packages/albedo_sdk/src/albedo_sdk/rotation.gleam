@@ -10,12 +10,12 @@
 
 import albedo_bytes/digest
 import albedo_bytes/scalars
+import albedo_clock
 import albedo_model as types
 import albedo_openai
 import albedo_sdk/accounts
 import albedo_sdk/extension
 import gleam/bit_array
-import gleam/erlang/process
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -134,7 +134,7 @@ pub type Budget {
 
 /// Accounts one request may move through after limits, beyond the first.
 fn budget() -> Budget {
-  Budget(8, 0, process.sleep, False)
+  Budget(8, 0, albedo_clock.sleep, False)
 }
 
 /// Backoff when every account is briefly limited: about a minute in all.

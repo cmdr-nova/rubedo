@@ -27,7 +27,7 @@ pub fn extension() -> extension.Extension {
     "Web search for the model through the signed-in providers, in the order chosen on /web-search",
     [],
     [
-      extension.ToolPlugin(instructions, [], ["web_search"], [
+      extension.ToolPlugin(instructions, [], ["web_search"], [], [
         #("web_search", fn(context: host.Context, method, args) {
           handle(
             context.storage,

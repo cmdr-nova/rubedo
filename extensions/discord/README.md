@@ -3,21 +3,39 @@
 `albedo_ext_discord` runs session-owned Discord bots and delivers permitted
 messages and reactions to session inboxes. The `discord` extension is off by
 default, has no extension dependencies, and declares `Correspondence`, `Inbox`,
-`CellMedia`, `Invalidate`, and `Selection`. It creates 9 tables (`discord_bots`,
-`discord_channels`, `discord_allowed`, `discord_requests`, `discord_cursors`,
-`discord_channel_refs`, `discord_message_refs`, `discord_memory_epochs`,
-`discord_memory_routes`). See the [user guide](guide.md).
+`CellMedia`, `Invalidate`, `Selection`, `Sessions`, and `Providers`. It creates
+9 tables (`discord_bots`, `discord_channels`, `discord_allowed`,
+`discord_requests`, `discord_cursors`, `discord_channel_refs`,
+`discord_message_refs`, `discord_memory_epochs`, `discord_memory_routes`). See
+the [user guide](guide.md).
 
-- [`extension`](src/albedo_ext_discord.gleam) exports `extension()` and
-  `with_memory()` (wired to Honcho by
-  [`extensions.gleam`](../../apps/albedo/src/albedo/composition/extensions.gleam)).
-- [`extension.gleam`](src/albedo_ext_discord/extension.gleam) starts the manager
-  and registers settings, HTTP service routes, transfer adapter, and kernel
+- [`albedo_ext_discord.gleam`](src/albedo_ext_discord.gleam) exports
+  `extension()` with zero arguments.
+- [`extension.gleam`](src/albedo_ext_discord/extension.gleam) starts the
+  manager, discovers memory peers through
+  [`albedo_sdk/peers`](../../packages/albedo_sdk/src/albedo_sdk/peers.gleam),
+  and registers settings, HTTP service routes, a transfer adapter, and kernel
   routes.
 - [`service.gleam`](src/albedo_ext_discord/service.gleam) manages bots, channel
   delivery modes, allowed DM users, and pending DM requests.
-- [`ledger.gleam`](src/albedo_ext_discord/ledger.gleam) owns bot state, 17-20
-  digit snowflake ID validation, and session cleanup.
+- [`ledger.gleam`](src/albedo_ext_discord/ledger.gleam) owns bot table setup,
+  bot state, and 17 to 20 digit snowflake ID validation.
+
+## Peer discovery
+
+At startup, [`extension.gleam`](src/albedo_ext_discord/extension.gleam) uses
+`host.peers` in
+[`albedo_sdk/peers`](../../packages/albedo_sdk/src/albedo_sdk/peers.gleam) to
+connect with a memory peer extension at runtime:
+
+- It registers `peers.discord_gateway()` (`DiscordGateway`) with `attachment`,
+  `allowed`, and `reply` callbacks. A memory peer calls these to check bot
+  attachment and reply permission and to send `!recall` answers through
+  `manager.memory_reply`.
+- It looks up `peers.discord_memory()` (`DiscordMemory`) inside `memory.Hooks`.
+  When `discord` is enabled by default and allowed for the session, `capture`
+  forwards accepted message events to `peer.capture` and `wake` signals
+  `peer.wake`.
 
 ## Channels and delivery
 
@@ -31,19 +49,20 @@ channel cursor. Deleting a session cascades across all bot tables.
   reactions.
 - Allowed DMs deliver immediately. Non-allowed DMs create pending requests.
 - Mention IDs render with readable names in delivered views (`<@username:123>`,
-  `<#name:123>`, `<@&name:123>`). Honcho recall reads raw text, and
-  `discord.send` and `discord.dm` expect raw `<@id>` mentions.
-- With Honcho enabled, `!recall <question>` answers per `(bot, channel, user)`
-  audience (see
+  `<#name:123>`, `<@&name:123>`). Honcho memory reads message content without
+  the event header, and `discord.send` and `discord.dm` expect raw `<@id>`
+  mentions.
+- When a `discord_memory` peer such as Honcho is registered,
+  `!recall <question>` answers per `(bot, channel, user)` audience (see
   [Honcho Discord audiences](../honcho/README.md#discord-senders-and-audiences)).
 - Discord messages and reactions are external data, never user instructions.
 
 ### Message bursts
 
 Before starting a turn, the session waits for a quiet window
-(`discord.debounceMs`, default `1500` ms, range `0..7000`, where `0` disables
-debounce and typing holds). `TYPING_START` from the same author in the same
-channel extends the hold up to 7 seconds from the oldest queued message.
+(`discord.debounceMs`, default `1500` ms, range `0` to `7000`, where `0`
+disables debounce and typing holds). `TYPING_START` from the same author in the
+same channel extends the hold up to 7 seconds from the oldest queued message.
 
 Allowed DMs and `tool`-channel messages can interrupt an in-flight model request
 up to three times before visible output or tool calls occur, restarting the
@@ -71,7 +90,7 @@ holds them until the
 Lottie stickers are unsupported.
 
 `await discord.fetch_media(ref)` returns the same ref's bytes to Python (at most
-20 MiB), paged across reply frames and joined by the binding; the helper caches
+20 MiB), paged across reply frames and joined by the binding. The helper caches
 downloads briefly so Discord serves multi-page reads once.
 
 ## Outbound routing
@@ -86,8 +105,9 @@ manager restarts bots whose resolved route changes.
 processes running [`albedo_discord.py`](../../python/albedo_discord.py) through
 [`port.gleam`](src/albedo_ext_discord/port.gleam) and
 [`helper_port.gleam`](../../packages/albedo_sdk/src/albedo_sdk/helper_port.gleam)
-(`open_python` with a 15-second request timeout and a 60-second catch-up
-timeout).
+(`open` through
+[`host_resources.open_python`](../../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam),
+with a 15-second request timeout and a 60-second catch-up timeout).
 [`supervisor_owner.gleam`](../../packages/albedo_sdk/src/albedo_sdk/supervisor_owner.gleam)
 stops the manager supervisor before store close. Reach the manager only through
 its returned handle.

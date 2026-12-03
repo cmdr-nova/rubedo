@@ -45,15 +45,15 @@ fn gleam_rule(root: String) {
     root,
     allowed,
     extension <> "bindings.gleam",
-    "@external(erlang, \"erlang\", \"register\")\nfn a() -> Nil\n@external(erlang, \"erlang\", \"whereis\")\nfn b() -> Nil\n@external(erlang, \"global\", \"whereis_name\")\nfn c() -> Nil\n@external(erlang, \"persistent_term\", \"put\")\nfn d() -> Nil\n@external(erlang, \"ets\", \"new\")\nfn e() -> Nil\n@external(erlang, \"application\", \"get_env\")\nfn f() -> Nil\n@external(erlang, \"albedo_process@registry\", \"lookup\")\nfn g() -> Nil\n@external(erlang, \"gen_server\", \"start_link\")\nfn h() -> Nil\n@external(erlang, \"supervisor\", \"start_link\")\nfn i() -> Nil\n@external(erlang, \"erlang\", \"registered\")\nfn j() -> Nil",
-    10,
+    "@external(erlang, \"erlang\", \"register\")\nfn a() -> Nil\n@external(erlang, \"erlang\", \"whereis\")\nfn b() -> Nil\n@external(erlang, \"global\", \"whereis_name\")\nfn c() -> Nil\n@external(erlang, \"persistent_term\", \"put\")\nfn d() -> Nil\n@external(erlang, \"ets\", \"new\")\nfn e() -> Nil\n@external(erlang, \"application\", \"get_env\")\nfn f() -> Nil\n@external(erlang, \"albedo_process@registry\", \"lookup\")\nfn g() -> Nil\n@external(erlang, \"gen_server\", \"start_link\")\nfn h() -> Nil\n@external(erlang, \"supervisor\", \"start_link\")\nfn i() -> Nil\n@external(erlang, \"erlang\", \"registered\")\nfn j() -> Nil\n@external(erlang, \"ets\", \"lookup\")\nfn k() -> Nil\n@external(erlang, \"ets\", \"insert\")\nfn l() -> Nil\n@external(erlang, \"ets\", \"whereis\")\nfn m() -> Nil\n@external(erlang, \"ets\", \"tab2list\")\nfn n() -> Nil\n@external(erlang, \"pg\", \"join\")\nfn o() -> Nil\n@external(erlang, \"sqlight_ffi\", \"exec\")\nfn p() -> Nil",
+    16,
   )
   // Ordinary natives and process-dictionary access are not registrations.
   gleam(
     root,
     allowed,
     extension <> "bindings.gleam",
-    "@external(erlang, \"erlang\", \"put\")\nfn a() -> Nil\n@external(erlang, \"ets\", \"lookup\")\nfn b() -> Nil\n@external(erlang, \"lists\", \"sort\")\nfn c() -> Nil\n@external(javascript, \"global\", \"x\")\nfn d() -> Nil\n@external(erlang, \"gen_server\", \"call\")\nfn e() -> Nil",
+    "@external(erlang, \"erlang\", \"put\")\nfn a() -> Nil\n@external(erlang, \"ets\", \"info\")\nfn b() -> Nil\n@external(erlang, \"lists\", \"sort\")\nfn c() -> Nil\n@external(javascript, \"global\", \"x\")\nfn d() -> Nil\n@external(erlang, \"gen_server\", \"call\")\nfn e() -> Nil",
     0,
   )
   // gleam_erlang and gleam_otp naming APIs, through aliases and unqualified
@@ -203,7 +203,13 @@ start() ->
     apply(gen_server, start_link, [{local, x}, ?MODULE, [], []]),
     'register'(owner, self()),
     [N || N <- registered()],
-    Spec = #{id => child, start => {gen_server, start_link, [{local, x}, m, [], []]}}.
+    Spec = #{id => child, start => {gen_server, start_link, [{local, x}, m, [], []]}},
+    ets:lookup(registered, key),
+    ets:insert(registered, {key, 1}),
+    ets:whereis(registered),
+    ets:tab2list(registered),
+    pg:join(group, self()),
+    sqlight_ffi:exec(\"SELECT 1\", Db).
 ",
   )
   // proc_lib starts no named process itself; the started process's register
@@ -240,7 +246,7 @@ start() ->
     ets:new(table, [set]), named_table,
     C = $%, D = $\", E = $\\\\,
     ets:new(table, [set, private]),
-    ets:lookup(registered, key),
+    ets:info(registered),
     'albedo_process@registry_extra':register(x),
     ?MODULE:register(x),
     application:get_all_env(albedo),
@@ -307,6 +313,12 @@ start() ->
       Unreviewed(calls, 23, "erlang:register"),
       Unreviewed(calls, 24, "erlang:registered"),
       Unreviewed(calls, 25, "gen_server:start_link"),
+      Unreviewed(calls, 26, "ets:lookup"),
+      Unreviewed(calls, 27, "ets:insert"),
+      Unreviewed(calls, 28, "ets:whereis"),
+      Unreviewed(calls, 29, "ets:tab2list"),
+      Unreviewed(calls, 30, "pg:join"),
+      Unreviewed(calls, 31, "sqlight_ffi:exec"),
       Unreviewed(extension <> "proc.erl", 4, "erlang:register"),
       Unreviewed(package <> "src/beta_ffi.erl", 2, "erlang:register"),
       Stale(Allowed(sdk <> "reviewed.erl", "persistent_term:put", Cache, "test")),

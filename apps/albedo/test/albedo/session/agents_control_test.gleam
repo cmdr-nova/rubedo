@@ -33,6 +33,7 @@ import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/host
 import albedo_sdk/kernel as sdk_kernel
+import albedo_sdk/peers
 import albedo_sdk/session_control as control
 import albedo_sdk/session_info
 import albedo_sdk/storage
@@ -462,6 +463,7 @@ fn context(world: World, caller: String) -> host.Context {
     fn(_, _) { Error("no cell media") },
     sdk_kernel.Resources(recorded: fn(_) { Ok(dict.new()) }),
     worktree.origins(),
+    peers.empty(),
     storage.host(runtime.ledger(world.host)),
   )
 }

@@ -393,7 +393,9 @@ pub fn run(root: String) {
     "pub const tables = [\"delta_items\"]",
     0,
   )
-  // The links extension declares the core links schema it initialises.
+  // The links extension declares the adopted workspace_links schema it
+  // initialises via links.create_in, while other extensions cannot declare it
+  // without creating it.
   check_with(
     root,
     table_ownership.rule,
@@ -401,6 +403,14 @@ pub fn run(root: String) {
     "src/albedo_ext_links/ledger.gleam",
     "pub const tables = [\"workspace_links\"]",
     0,
+  )
+  check_with(
+    root,
+    table_ownership.rule,
+    [],
+    "src/albedo_ext_delta/extension.gleam",
+    "pub const tables = [\"workspace_links\"]",
+    1,
   )
 
   // Core code is not limited to an extension's declarations.
@@ -540,22 +550,38 @@ pub fn run(root: String) {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/kernel/journal as cells\npub fn go(s, db) { storage.snapshot(s, fn(db) { cells.traces_in(db, [\"b/cell\"]) }) }",
+    "import albedo_sdk/images as imgs\npub fn go(s, db) { storage.snapshot(s, fn(db) { imgs.read_in(s, db, \"h\") }) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/kernel/cell_storage.{session_hashes}\nimport albedo_sdk/request_history\npub fn go(db, s) { #(session_hashes, request_history.last_turn(s, \"b\")) }",
+    "import albedo_sdk/images.{store_images}\nimport albedo_sdk/request_history\npub fn go(db, s) { #(store_images, request_history.last_turn(s, \"b\")) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo_sdk/history\nimport albedo/kernel/cell_storage\npub fn go(db, s) { #(cell_storage.export_image_hashes(db, [\"b\"]), history.get(s, \"b\")) }",
-    1,
+    "import albedo_sdk/history\nimport albedo_sdk/follow\nimport albedo_sdk/images\npub fn go(db, s) { #(follow.apply, images.insert, history.get(s, \"b\")) }",
+    2,
+  )
+  // Internal and generated SDK modules and host-only SDK entry points stay
+  // blocked in extension code.
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/core_tables\nimport albedo_sdk/extension/grants\nimport albedo_sdk/oauth_flows\nimport albedo_sdk/generated/sql/links_sql\npub fn go(a, b, c, d) { #(a, b, c, d) }",
+    4,
+  )
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/extension\nimport albedo_sdk/extension.{gate_host}\nimport albedo_sdk/peers\nimport albedo_sdk/host_resources\nimport albedo_sdk/migration\nimport albedo_sdk/credential_store\nimport albedo_sdk/settings_store\nimport albedo_sdk/storage\npub fn go() { #(extension.transfers, peers.start, host_resources.install, migration.back_up, credential_store.migrate, settings_store.recover, storage.require_host) }",
+    8,
   )
   // Only the host binds a handle to a session: rebinding one would let it
   // read another session's history as its own.

@@ -39,6 +39,7 @@ import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/host
+import albedo_sdk/peers
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dict
@@ -75,7 +76,7 @@ fn reporting(
         report("startup", startup.storage)
         Ok([])
       }),
-      extension.ToolPlugin("", [], [], [
+      extension.ToolPlugin("", [], [], [], [
         #(name, fn(context: host.Context, _, _) {
           report("route", context.storage)
           Ok(json.null())
@@ -118,6 +119,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
         inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
+        peers.empty(),
         extension.unscoped(ledger),
       ),
     )
@@ -161,6 +163,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       fn(_, _) { Error("no cell media") },
       resources.capability(),
       worktree.origins(),
+      peers.empty(),
       extension.unscoped(ledger),
     )
   list.each(["alpha", "beta"], fn(name) {
@@ -392,6 +395,7 @@ pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
         inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
+        peers.empty(),
         extension.unscoped(ledger),
       ),
     )
@@ -493,6 +497,7 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
         inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
+        peers.empty(),
         extension.unscoped(ledger),
       ),
     )
@@ -607,6 +612,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
         inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
+        peers.empty(),
         extension.unscoped(ledger),
       ),
     )
@@ -686,6 +692,7 @@ pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
           inbox.extension_inbox(),
           fn(_, _, _) { Nil },
           selection.capability([], []),
+          peers.empty(),
           extension.unscoped(ledger),
         ),
       )

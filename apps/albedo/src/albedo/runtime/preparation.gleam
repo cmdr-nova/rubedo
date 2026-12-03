@@ -168,6 +168,7 @@ pub fn build_cached(
         }),
         basis,
         inventory.followers,
+        inventory.peers,
         policy,
       ))
     Error(error) -> {

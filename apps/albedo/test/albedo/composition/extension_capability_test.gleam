@@ -33,6 +33,7 @@ import albedo/storage/transcript_text
 import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/workspace/worktree
+import albedo_bytes/digest
 import albedo_lcm/graph
 import albedo_model as types
 import albedo_property
@@ -44,11 +45,13 @@ import albedo_sdk/family
 import albedo_sdk/history
 import albedo_sdk/host
 import albedo_sdk/hosts
+import albedo_sdk/images as sdk_images
 import albedo_sdk/input
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/letter
 import albedo_sdk/location
 import albedo_sdk/mail as sdk_mail
+import albedo_sdk/peers
 import albedo_sdk/request_history as requests
 import albedo_sdk/search
 import albedo_sdk/selection as sdk_selection
@@ -181,6 +184,10 @@ type Kind {
   /// An SDK function `capability.functions` or
   /// `capability.session_functions` lists.
   Listed
+  /// An SDK function checked via `reads_any_session_or_bound`: allowed on
+  /// any bound handle (`Own`, `Other`) or `Host`, and needing its extra
+  /// capability only when `Unbound`.
+  BoundListed
   /// A `command.StateOp` run through the gated `Daemon.session_state`.
   Operation
   /// A shared library's read, run under its owner's handle.
@@ -250,6 +257,13 @@ fn reads(key: String, run: fn(storage.Storage, String) -> Outcome) -> Call {
   listed(key, [], Some(capability.History), run)
 }
 
+/// An SDK function checked through `storage.reads_any_session_or_bound`.
+fn bound_reads(key: String, run: fn(storage.Storage) -> Outcome) -> Call {
+  Call(key, BoundListed, [], Some(capability.History), fn(probe: Probe) {
+    run(probe.handle)
+  })
+}
+
 /// A read or change of a session's letters.
 fn letters(
   key: String,
@@ -291,6 +305,7 @@ type World {
     parents: Dict(String, Int),
     worktree: sdk_worktree.Worktree,
     heard: process.Subject(String),
+    peers: peers.Peers,
   )
 }
 
@@ -450,7 +465,9 @@ fn world() -> World {
       #(id, parent)
     })
     |> dict.from_list
-  World(ledger, parents, recorded, process.new_subject())
+  let assert Ok(#(peer_registry, stop_peers)) = peers.start()
+  let assert Ok(Nil) = store.stop_before_close(ledger, stop_peers)
+  World(ledger, parents, recorded, process.new_subject(), peer_registry)
 }
 
 // --- The contexts the host hands extensions ---------------------------------
@@ -496,6 +513,7 @@ fn host_context(world: World) -> host.Context {
     fn(_, _) { Ok(host.MediaReceipt("ticket", "image/png", 1, 1, 80)) },
     sdk_kernel.Resources(recorded: fn(_) { Ok(dict.new()) }),
     worktree.origins(),
+    world.peers,
     storage.host(world.ledger),
   )
 }
@@ -549,6 +567,7 @@ fn startup(world: World) -> extension.Startup {
     inbox.extension_inbox(),
     fn(_, _, _) { process.send(world.heard, "invalidate") },
     selection_answering(),
+    world.peers,
     storage.host(world.ledger),
   )
 }
@@ -603,7 +622,7 @@ fn contexts(
         "inbox", "letters", "session", "workspace", "searches", "worktrees",
         "imagegens", "progress", "read_shell_output", "send_mail", "ask_moved",
         "correspondents", "session_state", "control", "stage_media",
-        "kernel_resources", "origins", "storage",
+        "kernel_resources", "origins", "peers", "storage",
       ],
       record_values(host_context(world)),
       fn(fixture) {
@@ -637,7 +656,7 @@ fn contexts(
     ),
     #(
       "extension.Startup",
-      ["inbox", "invalidate", "selection", "storage"],
+      ["inbox", "invalidate", "selection", "peers", "storage"],
       record_values(startup(world)),
       fn(fixture) {
         record_values(extension.gate_startup(startup(world), fixture))
@@ -800,6 +819,17 @@ fn field_calls(world: World) -> List(Call) {
       [capability.KernelResources, capability.Sessions],
       fn(c) { outcome(c.kernel_resources.recorded(storage.host(world.ledger))) },
     ),
+    on_host("peers", [capability.Providers], fn(c) {
+      outcome(peers.register(
+        c.peers,
+        peers.discord_gateway(),
+        peers.DiscordGateway(
+          attachment: fn(_) { Ok(#(option.None, "")) },
+          allowed: fn(_, _, _, _, _) { Ok(True) },
+          reply: fn(_, _, _, _, _) { Ok(Nil) },
+        ),
+      ))
+    }),
     on_daemon("inbox", [capability.Inbox], fn(d) { inbox_answer(d.inbox) }),
     on_daemon("upstream", [capability.Upstream], fn(d) {
       outcome(d.upstream("profile", "model", own))
@@ -868,6 +898,17 @@ fn field_calls(world: World) -> List(Call) {
     }),
     on_startup("selection", [capability.Selection], fn(s) {
       selection_answers(s.selection)
+    }),
+    on_startup("peers", [capability.Providers], fn(s) {
+      outcome(peers.register(
+        s.peers,
+        peers.discord_gateway(),
+        peers.DiscordGateway(
+          attachment: fn(_) { Ok(#(option.None, "")) },
+          allowed: fn(_, _, _, _, _) { Ok(True) },
+          reply: fn(_, _, _, _, _) { Ok(Nil) },
+        ),
+      ))
     }),
     field("extension.Setup", "inbox", [capability.Inbox], fn(fixture) {
       inbox_answer(extension.gate_setup(setup(world), fixture).inbox)
@@ -944,6 +985,12 @@ fn function_calls(world: World) -> List(Call) {
       fn(h, s) {
         in_connection(h, sdk_selection.acquire_effective_grant_in(h, _, s, True))
       },
+    ),
+    listed(
+      "albedo_sdk/selection.session_allows_in",
+      [capability.Selection],
+      Some(capability.Sessions),
+      fn(h, s) { in_connection(h, sdk_selection.session_allows_in(h, _, s)) },
     ),
     // Discovery: answers another session's ID, or whether one works there.
     beyond("albedo_sdk/history.sessions", sessions_, fn(h) {
@@ -1101,6 +1148,14 @@ fn function_calls(world: World) -> List(Call) {
     }),
     reads("albedo_sdk/request_history.outputs", fn(h, s) {
       outcome(requests.outputs(h, s, [2]))
+    }),
+    bound_reads("albedo_sdk/images.reader", fn(h) {
+      let hash = digest.hex(digest.sha256(<<"aGVsbG8=":utf8>>))
+      present(result.is_ok(sdk_images.reader(h)(hash)))
+    }),
+    bound_reads("albedo_sdk/images.bytes", fn(h) {
+      let assert Ok(image) = types.image("image/png", "aGVsbG8=", 1, 1, 5)
+      present(result.is_ok(sdk_images.bytes(h, image)))
     }),
     reads("albedo/kernel/journal.get", fn(h, s) {
       outcome(journal.get(h, s <> "/cell"))
@@ -1337,6 +1392,7 @@ fn other_session_needs(op: command.StateOp) -> Option(Capability) {
 fn variants(kind: Kind) -> List(Variant) {
   case kind {
     Field -> [Unbound]
+    BoundListed -> [Own, Unbound, Host]
     Feature -> [Own, Other, Unbound]
     Listed | Operation | Plain -> [Own, Other, Unbound, Host]
   }
@@ -1479,7 +1535,9 @@ pub fn every_host_call_is_classified_test() -> Nil {
     |> list.sort(string.compare)
   }
   assert fields == sorted(capability.fields, fn(_) { True })
-  assert keys(Listed)
+  assert list.append(keys(Listed), keys(BoundListed))
+    |> list.unique
+    |> list.sort(string.compare)
     == sorted(
       list.append(capability.functions, capability.session_functions),
       fn(module) { module != "albedo_sdk/command" },
@@ -1610,6 +1668,7 @@ pub fn every_entry_point_gates_its_extension_test() -> Nil {
         inbox.extension_inbox(),
         fn(names, _, _) { process.send(invalidated, names) },
         selection.capability([], []),
+        peers.empty(),
         extension.unscoped(ledger),
       ),
     )
@@ -1688,7 +1747,7 @@ fn reporting(
         startup.invalidate([name], [], False)
         Ok([])
       }),
-      extension.ToolPlugin("", [], [], [
+      extension.ToolPlugin("", [], [], [], [
         #(name, fn(context: host.Context, _, _) {
           report("control", context.control(session_control.Running(own)))
           report("own history", history.get(context.storage, context.session))

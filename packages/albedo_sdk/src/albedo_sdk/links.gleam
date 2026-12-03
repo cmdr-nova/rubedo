@@ -40,6 +40,26 @@ pub fn explicit_group(
   storage.query(ledger, explicit_members(_, origins, workspace))
 }
 
+/// Initialise `workspace_links` on `db` when `ledger` is a host handle or
+/// declares the table.
+pub fn create_in(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+) -> Result(Nil, String) {
+  case storage.declares_table(ledger, "workspace_links") {
+    True -> links_sql.create_workspace_links(db:)
+    False -> Error("storage handle does not declare workspace_links")
+  }
+}
+
+/// Workspaces directly linked with `root`.
+pub fn linked(
+  db: sqlight.Connection,
+  root: String,
+) -> Result(List(String), String) {
+  links_sql.linked_workspaces(db:, root:)
+}
+
 fn explicit_members(
   db: sqlight.Connection,
   origins: Origins,
@@ -47,7 +67,7 @@ fn explicit_members(
 ) -> List(String) {
   let root = origins.origin(db, workspace)
   let linked =
-    links_sql.linked_workspaces(db:, root:)
+    linked(db, root)
     |> result.unwrap([])
     |> list.filter(fn(member) { origins.origin(db, member) == member })
   [root, ..linked]

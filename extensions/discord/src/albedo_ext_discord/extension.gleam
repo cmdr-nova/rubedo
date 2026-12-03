@@ -9,42 +9,28 @@ import albedo_ext_discord/transfer
 import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/host
+import albedo_sdk/peers
 import albedo_sdk/rpc as host_rpc
+import albedo_sdk/selection as sdk_selection
 import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
 import gleam/result
 import gleam/string
 
 pub fn extension() -> extension.Extension {
-  configured(fn(host) {
-    start_manager(host, manager.new(), None, fn(_) { Nil })
-  })
-}
-
-pub fn with_memory(
-  gateway: manager.Manager,
-  capture: memory.Capture,
-  wake: fn(String) -> Nil,
-) -> extension.Extension {
-  configured(fn(host) { start_manager(host, gateway, Some(capture), wake) })
-}
-
-fn configured(
-  start: fn(extension.Startup) -> Result(List(extension.Started), String),
-) -> extension.Extension {
   extension.Extension(
     "discord",
     "A Discord bot per session: whitelisted DMs and chosen channels arrive as events.",
     [],
     [
       extension.SettingsPlugin(settings.declaration(config.section())),
-      extension.StartupPlugin(start),
+      extension.StartupPlugin(fn(host) { start_manager(host, manager.new()) }),
     ],
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
     tables: ledger.tables,
@@ -65,6 +51,7 @@ fn plugins(gateway: manager.Manager) -> List(extension.Started) {
       instructions: instructions,
       tools: [],
       python_modules: ["discord"],
+      shared_python_modules: [],
       routes: [
         #("discord", fn(context: host.Context, method, args) {
           case method {
@@ -164,18 +151,62 @@ pub const instructions =
 fn start_manager(
   host: extension.Startup,
   gateway: manager.Manager,
-  capture: Option(memory.Capture),
-  wake: fn(String) -> Nil,
 ) -> Result(List(extension.Started), String) {
   let db = host.storage
-  let memory =
-    option.map(capture, fn(capture) {
-      memory.Hooks(
-        capture,
-        fn() { host.selection.enabled_by_default("honcho") },
-        wake,
-      )
-    })
+  let selection = host.selection
+  let permits = fn(conn, session) {
+    case selection.enabled_by_default("discord") {
+      False -> Ok(False)
+      True -> sdk_selection.session_allows_in(db, conn, session)
+    }
+  }
+  use _ <- result.try(peers.register(
+    host.peers,
+    peers.discord_gateway(),
+    peers.DiscordGateway(
+      attachment: fn(session) {
+        storage.writing(db, memory.attachment(_, session))
+      },
+      allowed: fn(session, bot, channel, author, message) {
+        storage.writing(db, fn(conn) {
+          use selected <- result.try(permits(conn, session))
+          case selected {
+            True -> memory.allowed(conn, session, bot, channel, author, message)
+            False -> Ok(False)
+          }
+        })
+      },
+      reply: fn(session, bot, channel, message, answer) {
+        manager.memory_reply(gateway, session, bot, channel, message, answer)
+      },
+    ),
+  ))
+  let hooks =
+    memory.Hooks(
+      capture: fn(conn, event: memory.Event) {
+        use selected <- result.try(permits(conn, event.session))
+        case selected, peers.lookup(host.peers, peers.discord_memory()) {
+          True, Some(peer) ->
+            peer.capture(peers.DiscordEvent(
+              session: event.session,
+              bot: event.bot,
+              author: event.author,
+              channel: event.channel,
+              message: event.message,
+              content: event.content,
+              question: event.question,
+              created_at: event.created_at,
+            ))
+          _, _ -> Ok(False)
+        }
+      },
+      wake: fn(session) {
+        case peers.lookup(host.peers, peers.discord_memory()) {
+          Some(peer) -> peer.wake(session)
+          None -> Nil
+        }
+      },
+    )
   use _ <- result.map(
     owner.start(
       storage.owner(db),
@@ -189,8 +220,8 @@ fn start_manager(
               db,
               host.inbox,
               host.invalidate,
-              fn() { host.selection.enabled_by_default("discord") },
-              memory,
+              fn() { selection.enabled_by_default("discord") },
+              Some(hooks),
             )
           })
           |> supervision.timeout(0),
@@ -210,12 +241,14 @@ fn start_manager(
 /// The host capabilities this extension uses: it posts Discord messages to bot
 /// sessions, reads whether those letters were posted or delivered from its
 /// gateway manager, whose handle is bound to no session because it acts for
-/// every bot's, announces bot changes, and runs bots only while the extension
-/// is enabled by default.
+/// every bot's, announces bot changes, checks session selection, discovers
+/// peer memory extensions, and runs bots only while enabled by default.
 pub const uses = [
   capability.Correspondence,
   capability.Inbox,
   capability.CellMedia,
   capability.Invalidate,
   capability.Selection,
+  capability.Sessions,
+  capability.Providers,
 ]

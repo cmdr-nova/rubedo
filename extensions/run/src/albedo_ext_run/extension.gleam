@@ -30,7 +30,7 @@ pub fn extension() -> harness_extension.Extension {
         client_api.Command("/jobs", client_api.Read, [], service.operation()),
       ]),
       harness_extension.ServicePlugin(http_service.json(1024, service.dispatch)),
-      harness_extension.ToolPlugin(instructions, [], ["run"], [
+      harness_extension.ToolPlugin(instructions, [], ["run"], [], [
         #("jobs", fn(context: host.Context, method, args) {
           route(context.storage, context.inbox, context.session, method, args)
         }),

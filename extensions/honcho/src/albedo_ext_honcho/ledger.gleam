@@ -54,9 +54,10 @@ pub fn forget(
 }
 
 pub fn follow(
-  conn: sqlight.Connection,
+  context: follow.Context,
   change: follow.Change,
 ) -> Result(Nil, String) {
+  let conn = context.db
   case change {
     follow.Truncated(session, keep) -> {
       use pending <- result.try(
@@ -91,9 +92,9 @@ pub fn imported(
   sql.set_boundary(conn, session, 0, 1)
 }
 
-/// Read the current daemon default at the same boundary as the session grant.
+/// Read the current Discord attachment state for `session`.
 pub type Lookup =
-  fn(sqlight.Connection, String) -> Result(#(Option(String), String), String)
+  fn(String) -> Result(#(Option(String), String), String)
 
 pub type Access {
   Access(
@@ -103,12 +104,8 @@ pub type Access {
   )
 }
 
-fn owner_epoch(
-  access: Access,
-  conn: sqlight.Connection,
-  session: String,
-) -> Result(String, String) {
-  use #(bot, epoch) <- result.try(access.attachment(conn, session))
+fn owner_epoch(access: Access, session: String) -> Result(String, String) {
+  use #(bot, epoch) <- result.try(access.attachment(session))
   case bot {
     Some(_) -> Error("Owner memory is disabled while a Discord bot is attached")
     None -> Ok(epoch)
@@ -146,7 +143,7 @@ pub fn opening(access: Access, session: String) -> Result(Opening, String) {
   use #(token, epoch) <- result.try(
     with_default(access, fn(conn, enabled) {
       use <- storage.transaction(conn)
-      use epoch <- result.try(owner_epoch(access, conn, session))
+      use epoch <- result.try(owner_epoch(access, session))
       use token <- result.map(selection.acquire_effective_grant_in(
         access.storage,
         conn,
@@ -210,7 +207,7 @@ pub fn bind(
     token != Some(opening.token),
     Error("Session enrollment has changed"),
   )
-  use epoch <- result.try(owner_epoch(access, conn, session))
+  use epoch <- result.try(owner_epoch(access, session))
   use <- bool.guard(
     epoch != opening.epoch,
     Error("Discord attachment changed during enrollment"),
@@ -309,7 +306,7 @@ fn inspect_in(
   session: String,
   config: Destination,
 ) -> Result(Inspection, String) {
-  use #(bot, epoch) <- result.try(access.attachment(conn, session))
+  use #(bot, epoch) <- result.try(access.attachment(session))
   use <- bool.guard(
     bot != None,
     Ok(Inactive("Owner memory is disabled while a Discord bot is attached")),

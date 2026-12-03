@@ -19,8 +19,15 @@ pub const tables = [
   "persona_file_baselines",
 ]
 
-pub fn reader(db: storage.Storage) -> personas.Reader {
-  personas.Reader(
+pub type Reader {
+  Reader(
+    list_metadata: fn(String) -> Result(List(Metadata), Error),
+    get: fn(String, String) -> Result(Definition, Error),
+  )
+}
+
+pub fn reader(db: storage.Storage) -> Reader {
+  Reader(
     list_metadata: fn(workspace) {
       storage.snapshot(db, list_metadata(_, workspace))
     },

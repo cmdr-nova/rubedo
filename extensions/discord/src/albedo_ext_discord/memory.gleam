@@ -4,7 +4,6 @@
 
 import albedo_ext_discord/generated/sql/memory_sql as sql
 import albedo_ext_discord/ledger
-import albedo_sdk/storage
 import albedo_sqlite
 import gleam/option.{type Option}
 import gleam/result
@@ -24,10 +23,10 @@ pub type Event {
 }
 
 pub type Capture =
-  fn(storage.Storage, sqlight.Connection, Bool, Event) -> Result(Bool, String)
+  fn(sqlight.Connection, Event) -> Result(Bool, String)
 
 pub type Hooks {
-  Hooks(capture: Capture, enabled: fn() -> Bool, wake: fn(String) -> Nil)
+  Hooks(capture: Capture, wake: fn(String) -> Nil)
 }
 
 pub fn attachment(

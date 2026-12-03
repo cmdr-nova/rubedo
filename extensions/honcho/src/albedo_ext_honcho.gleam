@@ -12,83 +12,25 @@ import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/host
+import albedo_sdk/peers
 import albedo_sdk/storage
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/regexp
 import gleam/result
 import gleam/string
-import sqlight
 
-pub const uses = [capability.Selection, capability.History, capability.Sessions]
-
-pub fn memory_manager() -> worker.Manager {
-  worker.new()
-}
-
-pub fn wake_discord(manager: worker.Manager, session: String) -> Nil {
-  worker.wake_discord(manager, session)
-}
-
-pub fn capture_discord(
-  db: storage.Storage,
-  conn: sqlight.Connection,
-  enabled_by_default: Bool,
-  attachment: ledger.Lookup,
-  session: String,
-  bot: String,
-  author: String,
-  channel: String,
-  message: String,
-  content: String,
-  question: Option(String),
-  created_at: Option(String),
-) -> Result(Bool, String) {
-  discord.capture(
-    db,
-    conn,
-    enabled_by_default,
-    attachment,
-    discord.Event(
-      session:,
-      bot:,
-      author:,
-      channel:,
-      message:,
-      content:,
-      question:,
-      created_at:,
-    ),
-  )
-}
-
-pub fn with_discord(
-  manager: worker.Manager,
-  attachment: ledger.Lookup,
-  allowed: discord.Allowed,
-  reply: discord.Reply,
-) -> extension.Extension {
-  definition(fn(host) { start(host, manager, attachment, allowed, reply) })
-}
+pub const uses = [
+  capability.Selection,
+  capability.History,
+  capability.Sessions,
+  capability.Providers,
+]
 
 pub fn extension() -> extension.Extension {
-  definition(fn(host) {
-    start(
-      host,
-      memory_manager(),
-      fn(_, _) { Ok(#(None, "")) },
-      fn(_, _, _, _, _, _) { Ok(False) },
-      fn(_, _, _, _, _) { Error("Discord is unavailable") },
-    )
-  })
-}
-
-fn definition(
-  start: fn(extension.Startup) -> Result(List(extension.Started), String),
-) -> extension.Extension {
   extension.Extension(
     "honcho",
     "Recall and sync conversation memory with Honcho.",
@@ -105,15 +47,56 @@ fn definition(
   )
 }
 
-fn start(
-  host: extension.Startup,
-  manager: worker.Manager,
-  attachment: ledger.Lookup,
-  allowed: discord.Allowed,
-  reply: discord.Reply,
-) -> Result(List(extension.Started), String) {
+fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
+  let manager = worker.new()
+  let gateway = fn() { peers.lookup(host.peers, peers.discord_gateway()) }
+  let attachment: ledger.Lookup = fn(session) {
+    case gateway() {
+      Some(peer) -> peer.attachment(session)
+      None -> Ok(#(None, ""))
+    }
+  }
+  let allowed: discord.Allowed = fn(session, bot, channel, author, message) {
+    case gateway() {
+      Some(peer) -> peer.allowed(session, bot, channel, author, message)
+      None -> Ok(False)
+    }
+  }
+  let reply: discord.Reply = fn(session, bot, channel, message, answer) {
+    case gateway() {
+      Some(peer) -> peer.reply(session, bot, channel, message, answer)
+      None -> Error("Discord is unavailable")
+    }
+  }
   let selection = host.selection
   let enabled_by_default = fn() { selection.enabled_by_default("honcho") }
+  use _ <- result.try(peers.register(
+    host.peers,
+    peers.discord_memory(),
+    peers.DiscordMemory(
+      capture: fn(event: peers.DiscordEvent) {
+        storage.writing(host.storage, fn(conn) {
+          discord.capture(
+            host.storage,
+            conn,
+            enabled_by_default(),
+            attachment,
+            discord.Event(
+              session: event.session,
+              bot: event.bot,
+              author: event.author,
+              channel: event.channel,
+              message: event.message,
+              content: event.content,
+              question: event.question,
+              created_at: event.created_at,
+            ),
+          )
+        })
+      },
+      wake: worker.wake_discord(manager, _),
+    ),
+  ))
   use started <- result.map(
     delivery.start(
       host,
@@ -126,7 +109,7 @@ fn start(
     ),
   )
   [
-    extension.StartedTool(instructions, [], ["honcho"], [
+    extension.StartedTool(instructions, [], ["honcho"], [], [
       #("honcho", fn(ctx, method, args) {
         ask(enabled_by_default, attachment, ctx, method, args)
       }),

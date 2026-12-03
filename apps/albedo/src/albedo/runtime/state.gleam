@@ -16,6 +16,7 @@ import albedo_sdk/context_block.{type ContextBlock}
 import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/peers
 import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Subject}
@@ -62,6 +63,8 @@ pub type Installed {
     /// The Python modules every spare imports before adoption
     /// (`selection.preload_modules`).
     preload: List(String),
+    /// Typed peer service registry created for this runtime.
+    peers: peers.Peers,
   )
 }
 
@@ -178,6 +181,8 @@ pub type Cached {
     /// Every declared extension's followers, enabled for this session or not
     /// and quarantined or not, for host routes that change what they follow.
     followers: List(follow.Follower),
+    /// Typed peer service registry passed to host routes.
+    peers: peers.Peers,
     compaction_policy: Option(compaction_prompt.Policy),
   )
 }
