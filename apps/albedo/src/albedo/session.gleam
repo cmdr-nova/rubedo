@@ -436,12 +436,6 @@ pub type Message {
     Subject(Result(#(Int, Option(Int)), String)),
     Subject(Nil),
   )
-  CommitFits(
-    String,
-    List(transcript.ImageFit),
-    Subject(Result(Int, String)),
-    Subject(Nil),
-  )
   /// The worker's stream broke for this reason after it showed output, and
   /// the turn goes on from that output.
   Salvage(
@@ -3059,45 +3053,6 @@ fn handle(
         }
       }
     }
-    CommitFits(id, fits, answer, ack) -> {
-      process.send(ack, Nil)
-      case turn.owner(state.activity, id) {
-        Some(_) -> {
-          let #(ledger, session, provider) = #(
-            runtime.ledger(state.host),
-            state.info.id,
-            state.info.provider,
-          )
-          session_state.write_then(
-            state,
-            with_boundary(state, fn() {
-              conversation.commit_fits(ledger, session, fits, provider)
-            }),
-            fn(state, written) {
-              process.send(
-                answer,
-                result.map(written, fn(outcome) { outcome.0 }),
-              )
-              case written {
-                Ok(#(timestamp, boundary)) ->
-                  session_history.remember_fits(
-                    state,
-                    fits,
-                    timestamp,
-                    boundary,
-                  )
-                Error(_) -> state
-              }
-            },
-          )
-          |> actor.continue
-        }
-        None -> {
-          process.send(answer, Error("stale run"))
-          actor.continue(state)
-        }
-      }
-    }
     Landed(continue) -> {
       let state =
         continue(session_state.State(..state, writing: state.writing - 1))
@@ -5116,13 +5071,16 @@ fn family_closed(state: State) -> Result(Bool, String) {
   families.closed(storage.host(runtime.ledger(state.host)), state.info.id)
 }
 
-/// refused before a bad image reaches the transcript, or every request fails.
-/// a clip past the budget is refused, never trimmed for a newer one.
-fn refused_image(
+/// Refuse a clip past the model's admission limits or the remaining budget.
+fn refused_media(
   state: State,
   submission: Submission,
 ) -> #(State, Option(Refusal)) {
-  case submission.images {
+  let clips =
+    list.filter(submission.images, fn(image) {
+      types.media_kind(image) != types.Picture
+    })
+  case clips {
     [] -> #(state, None)
     images ->
       case session_provider.configured_client(state) {
@@ -6459,7 +6417,6 @@ fn run_messages() -> session_run.Messages(Message) {
     ToolProgressReset,
     ToolProgressFinish,
     Commit,
-    CommitFits,
     Salvage,
     RecordContext,
     DrainSteering,
@@ -6810,7 +6767,7 @@ fn admit_operation(
     Error(error) -> answer(state, reply, Decided(Error(error)))
     Ok(Some(receipt)) -> answer(state, reply, Decided(Ok(receipt)))
     Ok(None) -> {
-      let #(state, image_error) = refused_image(state, submission)
+      let #(state, image_error) = refused_media(state, submission)
       // Preparation saved the files for a local workspace; the actor orders
       // this check after any workspace change that won the race.
       let remote_files =
@@ -7381,7 +7338,7 @@ fn edit_input_in(
   let #(state, edited) = case waiting_message(state, id) {
     Error(refused) -> #(state, Error(refused))
     Ok(Nil) ->
-      case refused_image(state, submission) {
+      case refused_media(state, submission) {
         #(state, Some(refused)) -> #(state, Error(refused))
         #(state, None) -> #(state, replace_input(state, submission))
       }

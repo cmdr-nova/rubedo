@@ -226,7 +226,7 @@ fn run(
           id:,
           code:,
           durable:,
-          max_edge: images.max_edge,
+          max_edge: types.max_image_edge,
           text_only: images.max_images == Some(0),
           media: images.media,
           max_fps: images.fidelity.max_fps,

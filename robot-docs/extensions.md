@@ -1250,8 +1250,8 @@ own the shared value types, including a session stage's stored spelling.
 [`sdk/transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam)
 owns the stored row format, and
 [`sdk/image_fit`](../packages/albedo_sdk/src/albedo_sdk/image_fit.gleam) applies
-image fit rows to earlier images. Producing a fit stays with the daemon's turn
-loop.
+legacy image fit rows to earlier images. New copies are made at the
+[request boundary](media.md#picture-fitting), not written to the transcript.
 
 Some `transcript_codec` packing functions are public only because the daemon
 calls them across modules. Treat them as internal storage helpers, read history

@@ -1,5 +1,5 @@
 //// a copy is keyed by its payload and profile. a failed or no smaller one is
-//// kept too. a clip is not encoded twice, and an encode cut short is tried
+//// kept too. a payload is not encoded twice, and an encode cut short is tried
 //// again after ten minutes.
 
 import albedo/storage/images as stored_images
@@ -7,9 +7,12 @@ import albedo_clock
 import albedo_image
 import albedo_model as types
 import albedo_process/lock
+import albedo_sdk/image as pictures
+import albedo_sdk/renderer
 import albedo_sdk/store
 import albedo_sdk/transcode
 import gleam/bit_array
+import gleam/bool
 import gleam/dict
 import gleam/erlang/process
 import gleam/float
@@ -23,8 +26,7 @@ const smallest = 262_144
 
 const retry_ms = 600_000
 
-/// each encode is a whole ffmpeg process, and a model switch can ask for
-/// a copy of every clip in history.
+/// A model switch can ask for a copy of every attachment in history.
 const encoders = 2
 
 /// bump this with the encoder arguments, or old copies are reused.
@@ -39,10 +41,13 @@ type Encoder {
 }
 
 type Plan {
-  Plan(
-    profile: String,
+  Plan(profile: String, description: String, encoding: Encoding)
+}
+
+type Encoding {
+  FitPicture(edge: Int)
+  EncodeClip(
     mime_type: String,
-    description: String,
     encode: fn(BitArray) -> Result(BitArray, transcode.Failure),
   )
 }
@@ -54,10 +59,11 @@ pub fn apply(
 ) -> List(types.Input) {
   list.map(inputs, fn(input) {
     case input {
-      types.UserImage(text, images) -> {
-        let #(images, note) = swap(ledger, limits, images)
-        types.UserImage(text <> note, images)
-      }
+      types.UserImage(text, images) ->
+        case swap(ledger, limits, images) {
+          #([], note) -> types.User(text <> note)
+          #(images, note) -> types.UserImage(text <> note, images)
+        }
       types.ToolOutput(id, output, images) -> {
         let #(images, note) = swap(ledger, limits, images)
         types.ToolOutput(id, output <> note, images)
@@ -109,13 +115,23 @@ fn swap(
   images: List(types.Image),
 ) -> #(List(types.Image), String) {
   let #(copied, images) =
-    list.map_fold(images, [], fn(copied, image) {
+    list.fold(images, #([], []), fn(acc, image) {
+      let #(notes, kept) = acc
       case plan(limits, image) {
-        None -> #(copied, image)
+        None -> #(notes, [image, ..kept])
         Some(plan) ->
-          case copy(ledger, image, plan) {
-            Ok(copy) -> #([plan.description, ..copied], copy)
-            Error(Nil) -> #(copied, image)
+          case copy(ledger, image, plan), plan.encoding {
+            Ok(copy), _ -> #([plan.description, ..notes], [copy, ..kept])
+            Error(Nil), EncodeClip(..) -> #(notes, [image, ..kept])
+            Error(Nil), FitPicture(edge) -> #(
+              [
+                " picture(s) omitted: could not fit within "
+                  <> int.to_string(edge)
+                  <> " px",
+                ..notes
+              ],
+              kept,
+            )
           }
       }
     })
@@ -126,22 +142,24 @@ fn swap(
     })
     |> dict.to_list
     |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-    |> list.map(fn(entry) {
-      "\n["
-      <> int.to_string(entry.1)
-      <> " clip(s) sent re-encoded as "
-      <> entry.0
-      <> "]"
-    })
+    |> list.map(fn(entry) { "\n[" <> int.to_string(entry.1) <> entry.0 <> "]" })
     |> string.concat
-  #(images, note)
+  #(list.reverse(images), note)
 }
 
 fn plan(limits: types.ImageLimits, image: types.Image) -> Option(Plan) {
-  let #(mime_type, _, _, bytes) = types.image_meta(image)
+  let #(mime_type, width, height, bytes) = types.image_meta(image)
   let fidelity = limits.fidelity
   let readable = list.contains(limits.media, mime_type)
   case types.media_kind(image), fidelity.audio, fidelity.video {
+    types.Picture, _, _ if width > limits.max_edge || height > limits.max_edge -> {
+      let edge = int.to_string(limits.max_edge)
+      Some(Plan(
+        profile: version <> ":fit:" <> edge,
+        description: " picture(s) scaled to fit within " <> edge <> " px",
+        encoding: FitPicture(limits.max_edge),
+      ))
+    }
     _, _, _ if !readable || bytes < smallest -> None
     types.Audio, Some(audio), _ ->
       case
@@ -149,46 +167,39 @@ fn plan(limits: types.ImageLimits, image: types.Image) -> Option(Plan) {
         && list.contains(limits.media, "audio/mpeg")
       {
         True ->
-          Some(
-            Plan(
-              profile: string.join(
-                [version, "mp3", ..sound_profile(audio)],
-                ":",
-              ),
-              mime_type: "audio/mpeg",
-              description: sound(audio) <> " MP3",
-              encode: transcode.audio(_, audio),
-            ),
-          )
+          Some(Plan(
+            profile: string.join([version, "mp3", ..sound_profile(audio)], ":"),
+            description: " clip(s) sent re-encoded as "
+              <> sound(audio)
+              <> " MP3",
+            encoding: EncodeClip("audio/mpeg", transcode.audio(_, audio)),
+          ))
         False -> None
       }
     types.Video, _, Some(video) ->
       case list.contains(limits.media, "video/mp4") {
         True -> {
           let fps = option.unwrap(types.clip_fps(image), video.fps)
-          Some(
-            Plan(
-              profile: string.join(
-                [
-                  version,
-                  "mp4",
-                  int.to_string(video.edge),
-                  float.to_string(fps),
-                  ..sound_profile(video.audio)
-                ],
-                ":",
-              ),
-              mime_type: "video/mp4",
-              description: "H.264 MP4 at "
-                <> types.decimal(fps)
-                <> " fps within "
-                <> int.to_string(video.edge)
-                <> " px, with "
-                <> sound(video.audio)
-                <> " sound",
-              encode: transcode.video(_, video, fps),
+          Some(Plan(
+            profile: string.join(
+              [
+                version,
+                "mp4",
+                int.to_string(video.edge),
+                float.to_string(fps),
+                ..sound_profile(video.audio)
+              ],
+              ":",
             ),
-          )
+            description: " clip(s) sent re-encoded as H.264 MP4 at "
+              <> types.decimal(fps)
+              <> " fps within "
+              <> int.to_string(video.edge)
+              <> " px, with "
+              <> sound(video.audio)
+              <> " sound",
+            encoding: EncodeClip("video/mp4", transcode.video(_, video, fps)),
+          ))
         }
         False -> None
       }
@@ -212,19 +223,71 @@ fn copy(
   let source = types.image_identity(image)
   case stored_images.copy(ledger, source, plan.profile) {
     Ok(Some(found)) -> copied(ledger, image, source, plan, found)
-    Ok(None) ->
-      case transcode.available() {
-        True -> {
-          make(ledger, image, source, plan)
-          case stored_images.copy(ledger, source, plan.profile) {
-            Ok(Some(found)) -> copied(ledger, image, source, plan, found)
-            _ -> Error(Nil)
-          }
-        }
-        False -> Error(Nil)
-      }
+    Ok(None) -> new_copy(ledger, image, source, plan)
     Error(_) -> Error(Nil)
   }
+}
+
+fn new_copy(
+  ledger: store.Store,
+  image: types.Image,
+  source: String,
+  plan: Plan,
+) -> Result(types.Image, Nil) {
+  case plan.encoding {
+    FitPicture(edge) -> {
+      use <- bool.guard(!renderer.available(), Error(Nil))
+      case stored_images.copy_source_exists(ledger, source) {
+        True -> store_and_read(ledger, image, source, plan)
+        False -> fit_ephemeral(image, source, plan.profile, edge)
+      }
+    }
+    EncodeClip(..) -> {
+      use <- bool.guard(!transcode.available(), Error(Nil))
+      store_and_read(ledger, image, source, plan)
+    }
+  }
+}
+
+fn store_and_read(
+  ledger: store.Store,
+  image: types.Image,
+  source: String,
+  plan: Plan,
+) -> Result(types.Image, Nil) {
+  make(ledger, image, source, plan)
+  case stored_images.copy(ledger, source, plan.profile) {
+    Ok(Some(found)) -> copied(ledger, image, source, plan, found)
+    _ -> Error(Nil)
+  }
+}
+
+fn fit_ephemeral(
+  image: types.Image,
+  source: String,
+  profile: String,
+  edge: Int,
+) -> Result(types.Image, Nil) {
+  lock.hold(
+    encoder_slot(source, profile),
+    lock.Within(renderer.timeout_ms),
+    fn() {
+      use bytes <- result.try(payload(image))
+      use fitted <- result.try(
+        fit_picture(bytes, edge) |> result.replace_error(Nil),
+      )
+      let size = bit_array.byte_size(fitted.data)
+      types.image(
+        fitted.mime_type,
+        bit_array.base64_encode(fitted.data, True),
+        fitted.width,
+        fitted.height,
+        size,
+      )
+      |> result.replace_error(Nil)
+    },
+  )
+  |> result.flatten
 }
 
 fn copied(
@@ -236,14 +299,14 @@ fn copied(
 ) -> Result(types.Image, Nil) {
   case found {
     stored_images.Uncopied(_) -> Error(Nil)
-    stored_images.Copied(mime_type, hash, bytes) ->
+    stored_images.Copied(mime_type, hash, bytes, width, height) ->
       types.stored_image(
         mime_type,
         hash,
         base64_size(bytes),
         fn() { stored_images.copy_payload(ledger, source, plan.profile) },
-        0,
-        0,
+        width,
+        height,
         bytes,
       )
       |> result.try(types.with_fps(_, types.clip_fps(image)))
@@ -264,8 +327,7 @@ fn make(
         lock.hold(Copying(source, plan.profile), lock.Forever, fn() {
           case stored_images.copy(ledger, source, plan.profile) {
             Ok(None) -> {
-              let slot = Encoder(phash2(#(source, plan.profile), encoders))
-              lock.hold(slot, lock.Forever, fn() {
+              lock.hold(encoder_slot(source, plan.profile), lock.Forever, fn() {
                 // unreadable payloads are not saved. a later request tries again.
                 case payload(image) {
                   Ok(bytes) -> save(ledger, image, source, plan, bytes)
@@ -281,10 +343,14 @@ fn make(
       Nil
     })
   let monitor = process.monitor(worker)
+  let timeout = case plan.encoding {
+    FitPicture(_) -> renderer.timeout_ms
+    EncodeClip(..) -> transcode.timeout_ms
+  }
   let _ =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
-    |> process.selector_receive(2 * transcode.timeout_ms + 10_000)
+    |> process.selector_receive(2 * timeout + 10_000)
   process.demonitor_process(monitor)
 }
 
@@ -295,13 +361,16 @@ fn save(
   plan: Plan,
   bytes: BitArray,
 ) -> Result(Nil, String) {
-  let made =
-    plan.encode(bytes)
-    |> result.try(fn(copy) {
-      meaningful(copy, image)
-      |> result.try(readable(_, plan.mime_type))
-      |> result.map_error(transcode.Failed)
-    })
+  let made = case plan.encoding {
+    FitPicture(edge) -> fit_picture(bytes, edge)
+    EncodeClip(mime_type, encode) ->
+      encode(bytes)
+      |> result.try(fn(copy) {
+        meaningful(copy, image)
+        |> result.try(readable_clip(_, mime_type))
+        |> result.map_error(transcode.Failed)
+      })
+  }
   let retry_at = case made {
     Error(transcode.Interrupted(_)) -> Some(albedo_clock.system_ms() + retry_ms)
     _ -> None
@@ -319,10 +388,32 @@ fn meaningful(copy: BitArray, image: types.Image) -> Result(BitArray, String) {
   }
 }
 
-fn readable(
+fn fit_picture(
+  bytes: BitArray,
+  edge: Int,
+) -> Result(stored_images.Derived, transcode.Failure) {
+  use #(mime_type, copy, width, height, size) <- result.try(
+    renderer.fit_bytes(bytes, edge) |> result.map_error(transcode.Interrupted),
+  )
+  case width <= edge && height <= edge {
+    False -> Error(transcode.Failed("the fitted picture exceeds its bounds"))
+    True ->
+      pictures.validate(
+        mime_type,
+        bit_array.base64_encode(copy, True),
+        width,
+        height,
+        size,
+      )
+      |> result.replace(stored_images.Derived(mime_type, copy, width, height))
+      |> result.map_error(transcode.Failed)
+  }
+}
+
+fn readable_clip(
   copy: BitArray,
   mime_type: String,
-) -> Result(#(String, BitArray), String) {
+) -> Result(stored_images.Derived, String) {
   let read =
     albedo_image.inspect_media(
       bit_array.base64_encode(copy, True),
@@ -330,7 +421,7 @@ fn readable(
     )
   case read {
     Ok(albedo_image.Image(mime_type: read, ..)) if read == mime_type ->
-      Ok(#(mime_type, copy))
+      Ok(stored_images.Derived(mime_type, copy, 0, 0))
     Ok(albedo_image.Image(mime_type: read, ..)) ->
       Error("ffmpeg wrote " <> read <> ", not " <> mime_type)
     Error(Nil) -> Error("ffmpeg wrote a clip albedo cannot read")
@@ -347,6 +438,10 @@ fn payload(image: types.Image) -> Result(BitArray, Nil) {
     types.StoredData(read:, ..) -> read()
   }
   |> result.try(bit_array.base64_decode)
+}
+
+fn encoder_slot(source: String, profile: String) -> Encoder {
+  Encoder(phash2(#(source, profile), encoders))
 }
 
 @external(erlang, "erlang", "phash2")

@@ -6,7 +6,6 @@ import albedo_protect
 import albedo_sdk/session_info
 
 import albedo/history/conversation
-import albedo/history/image_fit
 import albedo/history/tool_results
 import albedo/kernel as python
 import albedo/kernel/journal
@@ -100,8 +99,6 @@ pub type Loop {
       Option(conversation.ToolIdentity),
       conversation.Follow,
     ) -> Result(#(Int, Option(Int)), String),
-    /// Appends image fit rows ahead of the request that needs them.
-    commit_fits: fn(List(transcript.ImageFit)) -> Result(Int, String),
     record_context: fn(
       String,
       types.Protocol,
@@ -438,7 +435,6 @@ fn converse(
   inputs: List(transcript.Entry),
   step: Int,
 ) -> Result(Option(String), Failure) {
-  use inputs <- result.try(plain(fit_history(state, inputs)))
   let original_entries = list.reverse(inputs)
   let original = list.map(original_entries, fn(entry) { entry.input })
   use prepared <- result.try(plain(prepare(state, original_entries, False)))
@@ -825,35 +821,6 @@ fn speechless(turn: types.Turn) -> Bool {
 /// `inputs`, newest first, with the images the provider would refuse swapped
 /// for fitted copies. The fits are committed first, so a history loaded from
 /// the transcript carries the same copies.
-fn fit_history(
-  state: Loop,
-  inputs: List(transcript.Entry),
-) -> Result(List(transcript.Entry), String) {
-  use fits <- result.try(image_fit.needed(
-    state.upstream.images,
-    inputs |> list.reverse |> list.map(fn(entry) { entry.input }),
-  ))
-  case fits {
-    [] -> Ok(inputs)
-    _ -> {
-      use timestamp <- result.try(state.commit_fits(fits))
-      let notes =
-        fits
-        |> list.map(fn(fit) { types.User(fit.note) })
-        |> stamped_entries(Some(timestamp))
-      inputs
-      |> list.map(fn(entry) {
-        transcript.Entry(
-          ..entry,
-          input: list.fold(fits, entry.input, image_fit.apply),
-        )
-      })
-      |> list.append(list.reverse(notes), _)
-      |> Ok
-    }
-  }
-}
-
 /// Force the session's selected strategy without sending an ordinary assistant turn.
 /// The durable transcript remains unchanged; the next request uses the saved projection.
 pub fn compact(

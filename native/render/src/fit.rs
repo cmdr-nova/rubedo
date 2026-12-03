@@ -1,6 +1,5 @@
-//! An image scaled down so neither edge passes a threshold. The aspect ratio is
-//! kept; provider fits keep JPEG as JPEG and turn anything else into PNG, while
-//! thumbnail fits encode lossy WebP.
+//! Resizes pictures to fit an edge limit. Provider fits also cap output bytes;
+//! thumbnails always use lossy WebP.
 
 use image::buffer::ConvertBuffer;
 use image::codecs::jpeg::JpegEncoder;
@@ -15,6 +14,7 @@ use webp::{Encoder, WebPConfig};
 const WEBP_QUALITY: f32 = 85.0;
 const WEBP_METHOD: i32 = 6;
 const WEBP_MAX_EDGE: u32 = 16383;
+const MAX_PICTURE_BYTES: usize = 5 * 1024 * 1024;
 
 pub struct Fitted {
     pub bytes: Vec<u8>,
@@ -23,44 +23,81 @@ pub struct Fitted {
     pub extension: &'static str,
 }
 
+impl Fitted {
+    fn new(bytes: Vec<u8>, image: &DynamicImage, extension: &'static str) -> Self {
+        Self {
+            bytes,
+            width: image.width(),
+            height: image.height(),
+            extension,
+        }
+    }
+}
+
 pub fn fit(bytes: &[u8], edge: u32) -> Result<Fitted, String> {
-    let (format, resized) = decode_and_resize(bytes, edge)?;
-    let width = resized.width();
-    let height = resized.height();
+    if edge == 0 {
+        return Err("the edge limit must be positive".into());
+    }
+    let (format, mut resized) = decode_and_resize(bytes, edge)?;
+    let preferred = encode_preferred(&resized, format)?;
+    if preferred.bytes.len() <= MAX_PICTURE_BYTES {
+        return Ok(preferred);
+    }
+    drop(preferred);
+
+    let (width, height) = resized.dimensions();
+    let mut longer = width.max(height).min(WEBP_MAX_EDGE);
+    if format == ImageFormat::WebP {
+        longer = (longer * 3 / 4).max(1);
+    }
+    loop {
+        let (w, h) = scaled(width, height, longer);
+        if resized.dimensions() != (w, h) {
+            resized = resize(&resized, w, h);
+        }
+        let encoded = webp_fit(&resized)?;
+        if encoded.bytes.len() <= MAX_PICTURE_BYTES {
+            return Ok(encoded);
+        }
+        if longer == 1 {
+            break;
+        }
+        longer = longer * 3 / 4;
+    }
+
+    Err(format!(
+        "cannot fit the image within {MAX_PICTURE_BYTES} bytes"
+    ))
+}
+
+fn encode_preferred(image: &DynamicImage, format: ImageFormat) -> Result<Fitted, String> {
     let mut out = Cursor::new(Vec::new());
     let extension = match format {
         ImageFormat::Jpeg => {
             JpegEncoder::new_with_quality(&mut out, 90)
-                .encode_image(&resized.to_rgb8())
+                .encode_image(&image.to_rgb8())
                 .map_err(|e| e.to_string())?;
             "jpg"
         }
+        ImageFormat::WebP => return webp_fit(image),
         _ => {
-            resized
+            image
                 .write_to(&mut out, ImageFormat::Png)
                 .map_err(|e| e.to_string())?;
             "png"
         }
     };
-    Ok(Fitted {
-        bytes: out.into_inner(),
-        width,
-        height,
-        extension,
-    })
+    Ok(Fitted::new(out.into_inner(), image, extension))
 }
 
 pub fn fit_webp(bytes: &[u8], edge: u32) -> Result<Fitted, String> {
     let (_, resized) = decode_and_resize(bytes, edge.min(WEBP_MAX_EDGE))?;
-    let width = resized.width();
-    let height = resized.height();
-    let webp_bytes = encode_webp(&resized)?;
-    Ok(Fitted {
-        bytes: webp_bytes,
-        width,
-        height,
-        extension: "webp",
-    })
+    webp_fit(&resized)
+}
+
+fn webp_fit(image: &DynamicImage) -> Result<Fitted, String> {
+    let bytes = encode_webp(image)?;
+    Ok(Fitted::new(bytes, image, "webp"))
 }
 
 fn decode_and_resize(bytes: &[u8], edge: u32) -> Result<(ImageFormat, DynamicImage), String> {
@@ -325,6 +362,76 @@ mod tests {
         let decoded = image::load_from_memory(&fitted.bytes).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (32, 16));
         assert!(decoded.color().has_alpha());
+    }
+
+    fn noisy_rgba(width: u32, height: u32) -> image::RgbaImage {
+        let mut state = 1u32;
+        ImageBuffer::from_fn(width, height, |x, _| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let [red, green, blue, _] = state.to_le_bytes();
+            Rgba([red, green, blue, if x < width / 2 { 128 } else { 255 }])
+        })
+    }
+
+    #[test]
+    fn provider_fit_keeps_the_target_edge_of_a_compact_png() {
+        use image::ImageEncoder;
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
+        let source = ImageBuffer::from_fn(3000, 2000, |x, y| {
+            let stripe = (x % 7 + y % 19) as u8;
+            image::Rgb([
+                stripe.wrapping_mul(57),
+                stripe.wrapping_mul(67),
+                stripe.wrapping_mul(89),
+            ])
+        });
+        let mut input = Vec::new();
+        PngEncoder::new_with_quality(&mut input, CompressionType::Best, FilterType::Adaptive)
+            .write_image(source.as_raw(), 3000, 2000, image::ExtendedColorType::Rgb8)
+            .unwrap();
+
+        let fitted = fit(&input, 2000).unwrap();
+        assert_eq!((fitted.width, fitted.height), (2000, 1333));
+        assert!(fitted.bytes.len() > input.len());
+        assert!(fitted.bytes.len() <= MAX_PICTURE_BYTES);
+    }
+
+    #[test]
+    fn provider_fit_preserves_webp_and_its_alpha() {
+        let rgba = noisy_rgba(256, 128);
+        let input = Encoder::from_rgba(rgba.as_raw(), 256, 128).encode(40.0);
+
+        let fitted = fit(&input, 192).unwrap();
+        assert_eq!(fitted.extension, "webp");
+        assert!(fitted.bytes.len() <= MAX_PICTURE_BYTES);
+        let output = image::load_from_memory_with_format(&fitted.bytes, ImageFormat::WebP)
+            .unwrap()
+            .to_rgba8();
+        let (width, height) = output.dimensions();
+        assert_eq!((fitted.width, fitted.height), (width, height));
+        assert_eq!((width, height), (192, 96));
+        assert_eq!(output.get_pixel(width / 4, height / 2)[3], 128);
+        assert_eq!(output.get_pixel(width * 3 / 4, height / 2)[3], 255);
+    }
+
+    #[test]
+    fn provider_fit_does_not_exceed_five_mib_even_with_a_larger_input() {
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(noisy_rgba(1500, 1280))
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let input = png.into_inner();
+        let limit = 5 * 1024 * 1024;
+        assert!(input.len() > limit);
+        let fitted = fit(&input, 1500).unwrap();
+        assert!(
+            fitted.bytes.len() <= limit,
+            "fit was {} bytes",
+            fitted.bytes.len()
+        );
     }
 
     #[test]

@@ -20,7 +20,7 @@ from harness import (
     text as reply,
 )
 
-from image_limits_test import png
+from image_limits_test import fit_note, png, wire_pictures
 from integration_support import IntegrationScenario, contents
 from provider_events import chat_events
 
@@ -208,7 +208,7 @@ class IntegrationTest(IntegrationScenario):
         check_image()
 
     def test_uploaded_image_bytes_are_available_to_python_without_daemon_paths(self):
-        originals = [png(2, 3), png(1200, 10)]
+        originals = [png(2, 3), png(1200, 10, bytes(512))]
         probe = {"code": ""}
         observed = []
 
@@ -313,9 +313,11 @@ class IntegrationTest(IntegrationScenario):
         self.assertIn(
             "image history and session scope verified", observed[-1]["output"]
         )
-        self.assertTrue(
-            any(row["kind"] == "image_fit" for row in self.history(app, session))
-        )
+        sent = self.provider.requests[-1]["request"]
+        unchanged, (_, fitted) = wire_pictures(sent)
+        self.assertEqual(unchanged, ("image/png", originals[0]))
+        self.assertNotEqual(fitted, originals[1])
+        self.assertIn(fit_note(1000), json.dumps(sent))
 
         # Pause after a real first-page reply, then cancel the Python task.
         # No second page may be requested after cancellation.

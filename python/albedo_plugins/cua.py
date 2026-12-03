@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import uuid
+import warnings
 from typing import Any, cast
 
 from albedo_api import PythonApi, Record, check_timeout, nested_record as _record
@@ -732,8 +733,10 @@ def _attach_from_result(
                 with contextlib.suppress(Exception):
                     raw = base64.b64decode(b64)
     if raw and attach_media is not None:
-        with contextlib.suppress(Exception):
+        try:
             attach_media(raw)
+        except Exception as error:
+            warnings.warn(f"screenshot not attached: {error}", stacklevel=2)
     return raw
 
 

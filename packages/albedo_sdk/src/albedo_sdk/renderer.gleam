@@ -20,7 +20,7 @@ import gleam/result
 import gleam/string
 
 /// How long the renderer may run before its port is closed.
-const timeout_ms = 30_000
+pub const timeout_ms = 30_000
 
 /// One line of the renderer's report.
 pub type Line {
@@ -41,6 +41,10 @@ pub fn run(args: List(String)) -> Result(BitArray, String) {
     Error(Nil) ->
       Error("albedo-render is not built; run native/render/install.sh")
   }
+}
+
+pub fn available() -> Bool {
+  result.is_ok(executable())
 }
 
 /// The built binary under priv, else `albedo-render` on PATH.

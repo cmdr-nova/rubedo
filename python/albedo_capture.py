@@ -25,6 +25,8 @@ MAX_IMAGES = 4
 # pictures go as base64 in the result frame. 5 MiB raw still fits its 8 MiB
 # clips go as raw parts, and a cell's clips stay inside the 64 MiB link outbox
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_EDGE = 16_384
+MAX_IMAGE_PIXELS = 40_000_000
 MAX_CLIP_BYTES = 20 * 1024 * 1024
 MAX_CLIPS_BYTES = 40 * 1024 * 1024
 # Cells spill past the preview, jobs past RETAIN. Files have the same disk cap
@@ -82,7 +84,6 @@ class Capture:
         self,
         id: str,
         kind: str = "cell",
-        max_edge: int | None = None,
         text_only: bool = False,
         media: tuple[str, ...] = (),
         max_fps: float | None = None,
@@ -91,7 +92,6 @@ class Capture:
     ) -> None:
         self.id: str = id
         self.kind: str = kind
-        self.max_edge: int | None = max_edge
         self.text_only: bool = text_only
         self.media: tuple[str, ...] = media
         self.max_fps: float | None = max_fps
@@ -333,7 +333,7 @@ class Capture:
         if not item.is_clip:
             self.accept_images()
             self._check_bytes(item.size, "image", MAX_IMAGE_BYTES)
-            self._check_edge(media["width"], media["height"])
+            self._check_dimensions(media["width"], media["height"])
         return self._queue(item)
 
     def _type(self, data: bytes, fps: float | None) -> str:
@@ -437,12 +437,16 @@ class Capture:
                     f"this {len(data)}-byte {mime} stops before its {IMAGE_ENDS[mime]}: "
                     "the data was cut short, so read the whole file before showing it"
                 )
-            self._check_edge(width, height)
+            self._check_dimensions(width, height)
 
-    def _check_edge(self, width: int, height: int) -> None:
-        if self.max_edge is not None and max(width, height) > self.max_edge:
+    def _check_dimensions(self, width: int, height: int) -> None:
+        if not (
+            0 < width <= MAX_IMAGE_EDGE
+            and 0 < height <= MAX_IMAGE_EDGE
+            and width * height <= MAX_IMAGE_PIXELS
+        ):
             raise ValueError(
-                f"{width}x{height} image is over this model's {self.max_edge}px edge limit"
+                f"{width}x{height} image exceeds albedo's dimension limits"
             )
 
     def _read(self, data: bytes | os.PathLike[str]) -> bytes:

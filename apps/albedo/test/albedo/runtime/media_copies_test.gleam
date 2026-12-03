@@ -1,6 +1,7 @@
 import albedo/history/conversation
 import albedo/runtime
 import albedo/runtime/media_copies
+import albedo/storage/images as stored_images
 import albedo/support/scratch
 import albedo/support/store_fixture
 import albedo_env
@@ -14,7 +15,7 @@ import gleam/dict
 import gleam/erlang/process
 import gleam/int
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/string
 import qcheck
 import sqlight
@@ -109,6 +110,49 @@ pub fn encodes_take_turns_past_a_bound_test() -> Nil {
     |> list.filter_map(fn(line) { int.parse(string.trim(line)) })
   assert list.length(peaks) == 4
   assert list.all(peaks, fn(peak) { peak <= 2 })
+}
+
+pub fn a_cached_picture_fit_needs_no_original_payload_test() -> Nil {
+  let path = scratch.database()
+  let assert Ok(host) = runtime.start(path)
+  let ledger = runtime.ledger(host)
+  let assert Ok(Nil) = conversation.initialise(ledger)
+  let source = "original"
+  let payload =
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGNoYFBwAKIGBgAsBwODBHC/ugAAAABJRU5ErkJggg=="
+  let assert Ok(bytes) = bit_array.base64_decode(payload)
+  let assert Ok(Nil) =
+    store_fixture.write(ledger, "INSERT INTO images(hash,data) VALUES(?,?)", [
+      sqlight.text(source),
+      sqlight.blob(<<>>),
+    ])
+  let assert Ok(Nil) =
+    stored_images.save_copy(
+      ledger,
+      source,
+      "1:fit:2000",
+      Ok(stored_images.Derived("image/png", bytes, 2, 3)),
+      None,
+    )
+  let assert Ok(original) =
+    types.stored_image(
+      "image/png",
+      source,
+      200,
+      fn() { Error(Nil) },
+      2400,
+      40,
+      149,
+    )
+  let limits = types.ImageLimits(..types.any_images, max_edge: 2000)
+  let assert [types.UserImage(_, [copy])] =
+    media_copies.apply(ledger, limits, [types.UserImage("look", [original])])
+  assert types.image_meta(copy)
+    == #("image/png", 2, 3, bit_array.byte_size(bytes))
+  let assert types.StoredData(read:, ..) = types.image_data(copy)
+  assert read() == Ok(payload)
+  runtime.stop(host)
+  scratch.remove_database(path)
 }
 
 fn with_ffmpeg(script: String, body: fn(store.Store, String) -> Nil) -> Nil {

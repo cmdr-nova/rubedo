@@ -20,7 +20,7 @@ import hypothesis_profiles  # noqa: E402
 from hypothesis import given, settings, strategies as st  # noqa: E402
 
 from albedo_api import HostMedia  # noqa: E402
-from albedo_capture import MAX_CLIP_BYTES, MAX_IMAGE_BYTES, Capture  # noqa: E402
+from albedo_capture import MAX_CLIP_BYTES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, Capture  # noqa: E402
 
 
 def receipt(name: str, mime: str, size: int, edge: int = 0) -> HostMedia:
@@ -100,6 +100,7 @@ class HostMediaCaptureTest(unittest.TestCase):
                 "mime",
                 "text",
                 "edge",
+                "pixels",
                 "image-bytes",
                 "media",
                 "fps-on-image",
@@ -127,7 +128,9 @@ class HostMediaCaptureTest(unittest.TestCase):
         elif limit == "text":
             capture = Capture("cell", text_only=True)
         elif limit == "edge":
-            capture = Capture("cell", max_edge=n - 1)
+            item = receipt("wide", "image/png", n, MAX_IMAGE_EDGE + n)
+        elif limit == "pixels":
+            item = receipt("large", "image/png", n, 7_000 + n)
         elif limit == "image-bytes":
             item = receipt("large", "image/png", MAX_IMAGE_BYTES + n, 5)
         elif limit == "media":

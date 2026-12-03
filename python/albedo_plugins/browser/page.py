@@ -9,6 +9,7 @@ import copy
 import math
 import time
 import uuid
+import warnings
 from collections import OrderedDict
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -1535,8 +1536,8 @@ class Page:
         if hooks.attach_media is not None:
             try:
                 hooks.attach_media(raw)
-            except Exception:
-                pass
+            except Exception as error:
+                warnings.warn(f"screenshot not attached: {error}", stacklevel=2)
 
         def write() -> None:
             destination.parent.mkdir(parents=True, exist_ok=True)

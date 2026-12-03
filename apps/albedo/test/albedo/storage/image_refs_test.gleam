@@ -100,7 +100,7 @@ fn step(ledger: store.Store, model: Model, op: Op) -> Model {
             ledger,
             hash,
             "profile",
-            Ok(#("image/png", <<2>>)),
+            Ok(stored_images.Derived("image/png", <<2>>, 1, 1)),
             None,
           )
       })

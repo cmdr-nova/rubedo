@@ -1,5 +1,6 @@
 import albedo_sqlite
 import albedo_sqlite/marmot_script
+import albedo_sqlite/schema
 import gleam/dynamic/decode
 import gleam/option.{type Option}
 import sqlight
@@ -17,6 +18,27 @@ fn image_payload_row_decoder() -> decode.Decoder(ImagePayloadRow) {
   use seq <- decode.field(0, decode.int)
   use payload <- decode.field(1, decode.bit_array)
   decode.success(ImagePayloadRow(seq:, payload:))
+}
+
+/// Generated from src/albedo/storage/images/sql/add_copy_dimensions.sql
+pub fn add_copy_dimensions(
+  db db: sqlight.Connection,
+) -> Result(List(String), String) {
+  let #(table, additions) =
+    marmot_script.additions(
+      "src/albedo/storage/images/sql/add_copy_dimensions.sql",
+      #("image_copies", [
+        #(
+          "width",
+          "ALTER TABLE image_copies ADD COLUMN width INTEGER NOT NULL DEFAULT 0;",
+        ),
+        #(
+          "height",
+          "ALTER TABLE image_copies ADD COLUMN height INTEGER NOT NULL DEFAULT 0;",
+        ),
+      ]),
+    )
+  schema.add_columns(on: db, table:, additions:)
 }
 
 /// Generated from src/albedo/storage/images/sql/all_image_payloads.sql
@@ -50,6 +72,8 @@ pub type CopyMetadataRow {
     mime_type: Option(String),
     hash: Option(String),
     bytes: Option(Int),
+    width: Int,
+    height: Int,
     failure: Option(String),
   )
 }
@@ -62,15 +86,24 @@ pub fn copy_metadata(
   now now: Int,
 ) -> Result(List(CopyMetadataRow), String) {
   albedo_sqlite.rows(
-    "SELECT mime_type, hash, CAST(length(data) AS INTEGER) AS bytes, failure FROM image_copies WHERE source=@source AND profile=@profile AND (retry_at IS NULL OR retry_at>@now)",
+    "SELECT mime_type, hash, CAST(length(data) AS INTEGER) AS bytes, width, height, failure FROM image_copies WHERE source=@source AND profile=@profile AND (retry_at IS NULL OR retry_at>@now)",
     on: db,
     with: [sqlight.text(source), sqlight.text(profile), sqlight.int(now)],
     expecting: {
       use mime_type <- decode.field(0, decode.optional(decode.string))
       use hash <- decode.field(1, decode.optional(decode.string))
       use bytes <- decode.field(2, decode.optional(decode.int))
-      use failure <- decode.field(3, decode.optional(decode.string))
-      decode.success(CopyMetadataRow(mime_type:, hash:, bytes:, failure:))
+      use width <- decode.field(3, decode.int)
+      use height <- decode.field(4, decode.int)
+      use failure <- decode.field(5, decode.optional(decode.string))
+      decode.success(CopyMetadataRow(
+        mime_type:,
+        hash:,
+        bytes:,
+        width:,
+        height:,
+        failure:,
+      ))
     },
   )
 }
@@ -86,6 +119,19 @@ pub fn copy_payload(
     on: db,
     with: [sqlight.text(source), sqlight.text(profile)],
     expecting: decode.field(0, decode.bit_array, decode.success),
+  )
+}
+
+/// Generated from src/albedo/storage/images/sql/copy_source_exists.sql
+pub fn copy_source_exists(
+  db db: sqlight.Connection,
+  source source: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT EXISTS(SELECT 1 FROM images WHERE hash=@source) AS present",
+    on: db,
+    with: [sqlight.text(source)],
+    expecting: decode.field(0, decode.int, decode.success),
   )
 }
 
@@ -265,12 +311,14 @@ pub fn save_copy(
   mime_type mime_type: Option(String),
   hash hash: Option(String),
   data data: Option(BitArray),
+  width width: Int,
+  height height: Int,
   failure failure: Option(String),
   retry_at retry_at: Option(Int),
   due_before due_before: Int,
 ) -> Result(Nil, String) {
   albedo_sqlite.run(
-    "INSERT INTO image_copies(source, profile, mime_type, hash, data, failure, retry_at) VALUES(@source, @profile, @mime_type, @hash, @data, @failure, @retry_at) ON CONFLICT(source, profile) DO UPDATE SET mime_type=excluded.mime_type, hash=excluded.hash, data=excluded.data, failure=excluded.failure, retry_at=excluded.retry_at WHERE image_copies.retry_at <= @due_before",
+    "INSERT INTO image_copies(source, profile, mime_type, hash, data, width, height, failure, retry_at) VALUES(@source, @profile, @mime_type, @hash, @data, @width, @height, @failure, @retry_at) ON CONFLICT(source, profile) DO UPDATE SET mime_type=excluded.mime_type, hash=excluded.hash, data=excluded.data, width=excluded.width, height=excluded.height, failure=excluded.failure, retry_at=excluded.retry_at WHERE image_copies.retry_at <= @due_before",
     on: db,
     with: [
       sqlight.text(source),
@@ -278,6 +326,8 @@ pub fn save_copy(
       sqlight.nullable(sqlight.text, mime_type),
       sqlight.nullable(sqlight.text, hash),
       sqlight.nullable(sqlight.blob, data),
+      sqlight.int(width),
+      sqlight.int(height),
       sqlight.nullable(sqlight.text, failure),
       sqlight.nullable(sqlight.int, retry_at),
       sqlight.int(due_before),

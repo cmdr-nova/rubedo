@@ -5091,7 +5091,7 @@ export interface components {
             kind: "acp_prompt";
             blocks: components["schemas"]["ACPPromptBlock"][];
         };
-        /** @description Strict base64 of a picture, or of a whole audio or video clip; decoded headers and provider constraints are validated before admission. A clip of a type the session's model does not read is refused with 409 image_rejected. Clips that would take what the session's next request carries past 64 MiB of clips are refused with 409 media_budget; the shake route frees room. */
+        /** @description Strict base64 of a picture, or of a whole audio or video clip; decoded headers and storage limits are validated before admission. Pictures are fitted to the model's edge limit when sent to the provider, without changing the stored original. A clip of a type the session's model does not read is refused with 409 image_rejected. Clips that would take what the session's next request carries past 64 MiB of clips are refused with 409 media_budget; the shake route frees room. */
         ImageUpload: {
             /** @enum {string} */
             mime_type: "image/png" | "image/jpeg" | "image/webp" | "audio/wav" | "audio/mpeg" | "audio/aac" | "audio/flac" | "audio/ogg" | "audio/mp4" | "video/mp4" | "video/webm";

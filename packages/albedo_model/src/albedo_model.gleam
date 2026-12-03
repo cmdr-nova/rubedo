@@ -220,7 +220,7 @@ pub fn attached_label(images: List(Image)) -> String {
 pub fn media_refusal(limits: ImageLimits, image: Image) -> Option(String) {
   let readable = list.contains(limits.media, image.mime_type)
   case media_kind(image), clip_fps(image), limits.fidelity.max_fps {
-    Picture, _, _ -> image_refusal(limits, image)
+    Picture, _, _ -> None
     _, _, _ if !readable -> Some("this model does not read " <> image.mime_type)
     _, _, _ if image.bytes > limits.max_clip_bytes ->
       Some(
@@ -434,23 +434,6 @@ fn unreadable(
       <> "]"
   }
   #(kept, pictures_note <> clips_note)
-}
-
-/// Why a provider held to `limits` refuses `image`, or `None` when it takes it.
-pub fn image_refusal(limits: ImageLimits, image: Image) -> Option(String) {
-  let #(_, width, height, _) = image_meta(image)
-  case width > limits.max_edge || height > limits.max_edge {
-    False -> None
-    True ->
-      Some(
-        int.to_string(width)
-        <> "x"
-        <> int.to_string(height)
-        <> " image is over this model's "
-        <> int.to_string(limits.max_edge)
-        <> "px edge limit",
-      )
-  }
 }
 
 /// width and height are display metadata, not proof the bytes decode.

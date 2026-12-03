@@ -5,6 +5,7 @@ import albedo/session/family as core_family
 import albedo/support/scratch
 import albedo_sdk/session_info
 
+import albedo/generated/sql/history/conversation_sql
 import albedo/history/conversation
 import albedo/history/history
 import albedo/runtime
@@ -14,13 +15,17 @@ import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/history as stored_history
 import albedo_sdk/image_fit
+import albedo_sdk/images as image_store
 import albedo_sdk/storage
+import albedo_sdk/store
 import albedo_sdk/transcript
+import albedo_sdk/transcript_codec as codec
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import gleeunit/should
 
@@ -164,12 +169,7 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
       session_info.Idle,
     )
   let assert Ok(_) =
-    conversation.commit_fits(
-      ledger,
-      "session",
-      [fit(source, second)],
-      "provider",
-    )
+    commit_fits(ledger, "session", [fit(source, second)], "provider")
   let assert Ok(_) =
     conversation.commit(
       ledger,
@@ -180,12 +180,7 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
   let assert Ok(before_last_fit) =
     stored_history.snapshot(storage.host(ledger), "session")
   let assert Ok(_) =
-    conversation.commit_fits(
-      ledger,
-      "session",
-      [fit(source, third)],
-      "provider",
-    )
+    commit_fits(ledger, "session", [fit(source, third)], "provider")
   let assert Ok(snapshot) =
     stored_history.snapshot(storage.host(ledger), "session")
   let assert Ok(stats) =
@@ -247,4 +242,32 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
 
 fn fingerprint(value: a) -> String {
   compaction.fingerprint(value)
+}
+
+fn commit_fits(
+  store: store.Store,
+  id: String,
+  fits: List(transcript.ImageFit),
+  provider: String,
+) -> Result(Int, String) {
+  let timestamp = 0
+  let handle = storage.host(store)
+  store.query(store, fn(db) {
+    store.transaction(db, fn() {
+      list.try_each(fits, fn(fit) {
+        use stored <- result.try(
+          image_store.store_images(handle, db, [fit.image]),
+        )
+        let assert [image] = stored
+        conversation_sql.commit_fits(
+          db: db,
+          session: id,
+          payload: codec.pack_fit(fit.note, fit.source, image),
+          timestamp: Some(timestamp),
+          provider: Some(provider),
+        )
+      })
+      |> result.replace(timestamp)
+    })
+  })
 }

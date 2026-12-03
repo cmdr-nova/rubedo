@@ -131,15 +131,33 @@ A new clip is refused where it arrives:
 - `show_media` raises in the cell, naming the types the model reads. The daemon
   checks a cell's clips again with `types.media_refusal` and reports any dropped
   clips in `image_errors`.
-- A message's image or clip is refused with 409 `image_rejected` by the
-  session's `refused_image` check, whether it came inline or as an upload, and
-  whether the message is new or an edit of one still waiting.
+- A message's clip is refused with 409 `image_rejected` by the session's
+  `refused_media` check, whether it came inline or as an upload, and whether the
+  message is new or an edit of one still waiting.
 
 Gemini nests only pictures in a function response. The
 [Gemini](../packages/albedo_gemini/src/albedo_gemini/request.gleam) and
 [Antigravity](../extensions/antigravity/src/albedo_ext_antigravity/wire.gleam)
 encoders send a tool result's clips in the following user turn, labelled
 `Tool result media:`.
+
+### Picture fitting
+
+Pictures may be up to 16,384 px on either edge, 40 million pixels in area, and 5
+MiB before base64 encoding. Admission and the kernel enforce those bounds
+regardless of the model.
+[`runtime/media_copies`](../apps/albedo/src/albedo/runtime/media_copies.gleam)
+fits a picture wider or taller than the model's `max_edge` before the request
+reaches the provider. A fitted picture may use more bytes than the original, but
+never more than 5 MiB. If it cannot be fitted, the message carries an omission
+note instead of sending a picture the provider would refuse.
+
+For a stored picture, the fit is cached per payload and edge. The transcript and
+`files.image()` keep the original, and a model with a looser edge limit can
+receive it. A picture with no stored original, such as a temporary proxy input,
+is fitted without saving a copy. Legacy `image_fit` rows still apply to the
+earlier images they reference when history is loaded. New fits do not alter the
+transcript.
 
 ### The clip budget
 
@@ -179,7 +197,7 @@ model switch, every clip in the history counts until the next request. A clip
 that would push the total past the budget is refused:
 
 - A message is refused with 409 `media_budget` for inline images and uploads
-  alike by the same `refused_image` check, leaving uploads for the next try. The
+  alike by the same `refused_media` check, leaving uploads for the next try. The
   error detail states how much the session holds, the limit, and that `/shake`
   frees room. A new clip counts at full size because no copy exists yet.
 - A cell's clips are checked against remaining room. Before its tool calls, the
@@ -200,7 +218,8 @@ newest first within the budget, replacing older ones with
 `[N clip(s) omitted: newer clips fill this request's media budget]`. While the
 history remains over budget, every new clip is refused so each request trims the
 same way and its prefix stays cached. `runtime`'s wrapper applies
-`readable_input` to each message, swaps clips for copies, then applies the trim.
+`readable_input` to each message, swaps attachments for copies, then applies the
+trim.
 
 Pictures have no budget of their own, only their edge and per-image bounds. A
 body refused by a provider as too large is compacted and resent just as a prompt
@@ -311,7 +330,8 @@ held per copy. A second request needing that copy waits for the first and reads
 its row, and cancelling a request does not cancel the encode. At most two
 encodes run concurrently across the daemon, each taking the slot its key hashes
 to, because a model switch can request copies for every clip in history. A
-request that waits past twice the deadline sends the original.
+request that waits past twice the deadline sends an original clip or omits a
+picture it could not fit.
 
 ## Shake
 
@@ -336,8 +356,8 @@ evicted tool images:
   such as `[audio/wav clip removed by shake]`. A message left with no images
   becomes plain text.
 - Each Python cell result of the session loses them the same way.
-- Any fit row scaled from a shaken picture, or from a copy such a row made,
-  reverts to its text note so nothing keeps the scaled copies.
+- Any legacy fit row scaled from a shaken picture, or from a copy such a row
+  made, reverts to its text note so nothing keeps the scaled copies.
 - `images.release` then deletes the payloads, their thumbnails, and their
   copies, unless another row, pinned prompt, or cell still names them. A fork
   keeps what it shows until it is shaken too.

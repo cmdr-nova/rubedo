@@ -3,7 +3,6 @@
 import albedo_sdk/session_info
 
 import albedo/history/conversation
-import albedo/history/image_fit
 import albedo/history/tool_results
 import albedo/http/http_history
 import albedo/model_loop/loop
@@ -294,31 +293,6 @@ pub fn remember_committed(
   boundary: conversation.Snapshot,
 ) -> session_state.State(message) {
   remember_with(state, inputs, timestamp, None, None, Ok(boundary))
-}
-
-/// Remembers image fits as `conversation.commit_fits` wrote them: the copies
-/// stand in for every earlier image, and each note follows.
-pub fn remember_fits(
-  state: session_state.State(message),
-  fits: List(transcript.ImageFit),
-  timestamp: Int,
-  boundary: conversation.Snapshot,
-) -> session_state.State(message) {
-  let history =
-    option.map(state.history, fn(history) {
-      list.map(history, fn(entry) {
-        transcript.Entry(
-          ..entry,
-          input: list.fold(fits, entry.input, image_fit.apply),
-        )
-      })
-    })
-  session_state.State(..state, history:)
-  |> remember_committed(
-    list.map(fits, fn(fit) { types.User(fit.note) }),
-    timestamp,
-    boundary,
-  )
 }
 
 /// Remembers committed inputs as `conversation.commit_response` wrote them.

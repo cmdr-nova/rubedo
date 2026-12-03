@@ -1,7 +1,7 @@
 //// How image fit rows apply to earlier history images. A fit row (see
 //// `transcript.ImageFit`) stands in for every earlier occurrence of its source
 //// image, so a history read through any row is what the model was sent then.
-//// Producing a fit stays with the daemon's turn loop.
+//// New fits are request-local copies rather than transcript rows.
 
 import albedo_model as types
 import albedo_sdk/transcript
@@ -11,6 +11,8 @@ import gleam/dict.{type Dict}
 import gleam/list
 import gleam/result
 import gleam/string
+
+pub const origin = "image scaled"
 
 /// Later fits composed while walking durable rows backwards.
 pub opaque type Replacements {

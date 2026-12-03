@@ -134,7 +134,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request, String> {
             "--advance" => request.advance = number(6, 24)?,
             "--pitch" => request.pitch = number(10, 64)?,
             "--width" => request.frame_width = number(256, 4096)?,
-            "--fit" => request.fit = Some(number(16, 16384)? as u32),
+            "--fit" => request.fit = Some(number(1, 16384)? as u32),
             "--webp" => request.webp = true,
             "--out" => out = Some(PathBuf::from(value()?)),
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),

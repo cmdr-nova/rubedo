@@ -637,9 +637,10 @@ def show_media(
     """Show images and audio or video clips, as bytes or paths, several at
     once, after the cell finishes.
 
-    Images are PNG, JPEG or WebP within the model's edge limit, 5 MiB
-    together. A clip is a whole WAV, MP3, AAC, FLAC, Ogg, MP4 or WebM file of a
-    type the model reads, up to 20 MiB, and a cell's clips 40 MiB together. At
+    Images are PNG, JPEG or WebP, 5 MiB together. The daemon fits them to
+    the model's edge limit on send. A clip is a whole WAV, MP3, AAC, FLAC,
+    Ogg, MP4 or WebM file of a type the model reads, up to 20 MiB, and a
+    cell's clips 40 MiB together. At
     most 4 attachments per cell; overflow is saved to paths named in the
     result. A single image over 5 MiB or clip over 20 MiB raises.
 
@@ -1690,7 +1691,6 @@ class Cells:
         outer = CELL.get()
         capture = Capture(
             cell["id"],
-            max_edge=None if outer is None else outer.max_edge,
             text_only=outer is not None and outer.text_only,
             media=() if outer is None else outer.media,
             max_fps=None if outer is None else outer.max_fps,
@@ -3103,7 +3103,6 @@ async def serve() -> None:
             continue
         capture = Capture(
             message["id"],
-            max_edge=message.get("max_edge"),
             text_only=message.get("text_only", False),
             media=tuple(message.get("media", [])),
             max_fps=message.get("max_fps"),

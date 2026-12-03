@@ -60,12 +60,6 @@ pub type Messages(message) {
       Subject(Result(#(Int, Option(Int)), String)),
       Subject(Nil),
     ) -> message,
-    fits: fn(
-      String,
-      List(transcript.ImageFit),
-      Subject(Result(Int, String)),
-      Subject(Nil),
-    ) -> message,
     salvage: fn(
       String,
       String,
@@ -305,24 +299,6 @@ fn salvage_fn(
       "salvage",
       waiting: timeout,
       sending: fn(answer, ack) { messages.salvage(run_id, reason, answer, ack) },
-    )
-  }
-}
-
-fn fits_fn(
-  owner: Subject(message),
-  ledger: store.Store,
-  run_id: String,
-  messages: Messages(message),
-  waiting timeout: Int,
-) -> fn(List(transcript.ImageFit)) -> Result(Int, String) {
-  fn(fits) {
-    confirm_committed(
-      owner,
-      ledger,
-      "image fit",
-      waiting: timeout,
-      sending: fn(answer, ack) { messages.fits(run_id, fits, answer, ack) },
     )
   }
 }
@@ -579,7 +555,6 @@ pub fn start(
       tool_progress_reset_fn(owner, run_id, messages),
       tool_progress_finish_fn(owner, run_id, messages),
       commit_fn(owner, ledger, run_id, messages, waiting: 10_000),
-      fits_fn(owner, ledger, run_id, messages, waiting: 10_000),
       fn(provider, protocol, route, request, observation, compacted) {
         let snapshot =
           context_snapshot.from_request(

@@ -7,7 +7,6 @@ import albedo/generated/sql/history/conversation/range_sizes_sql
 import albedo/generated/sql/history/conversation_sql
 import albedo/generated/sql/session/family_sql
 import albedo/generated/sql/session/session_configuration_sql
-import albedo/generated/sql/storage/images_sql
 import albedo/generated/sql/storage/operations_sql
 import albedo/generated/sql/storage/requests_sql
 import albedo/generated/sql/storage/session_personas_sql
@@ -494,7 +493,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
     store.query(store, fn(db) {
       store.transaction(db, fn() {
         use _ <- result.try(conversation_sql.create_sessions_and_transcript(db:))
-        use _ <- result.try(images_sql.create_schema(db:))
+        use _ <- result.try(images.initialise_in(db))
         use _ <- result.try(requests_sql.create_schema(db:))
         use _ <- result.try(usage_hours_sql.create_usage_hours(db:))
         use _ <- result.try(operations_sql.create_schema(db:))
@@ -2397,36 +2396,6 @@ pub fn response_entries(
       }
     })
   entries
-}
-
-/// Appends image fit rows (see transcript.ImageFit), storing each fitted
-/// payload, and returns their shared daemon time.
-pub fn commit_fits(
-  store: store.Store,
-  id: String,
-  fits: List(transcript.ImageFit),
-  provider: String,
-) -> Result(Int, String) {
-  let timestamp = usage.now()
-  let handle = storage.host(store)
-  store.query(store, fn(db) {
-    store.transaction(db, fn() {
-      list.try_each(fits, fn(fit) {
-        use stored <- result.try(
-          image_store.store_images(handle, db, [fit.image]),
-        )
-        let assert [image] = stored
-        conversation_sql.commit_fits(
-          db: db,
-          session: id,
-          payload: codec.pack_fit(fit.note, fit.source, image),
-          timestamp: Some(timestamp),
-          provider: Some(provider),
-        )
-      })
-      |> result.replace(timestamp)
-    })
-  })
 }
 
 /// Append and index a user row in the caller's transaction, returning its sequence.

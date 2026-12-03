@@ -61,7 +61,6 @@ fn messages() -> session_run.Messages(Owner) {
     tool_progress_reset: fn(_, _, _) { Unused },
     tool_progress_finish: fn(_, _, _) { Unused },
     commit: fn(_, _, _, _, _, _, answer, ack) { Commit(answer, ack) },
-    fits: fn(_, _, _, _) { Unused },
     salvage: fn(_, _, _, _) { Unused },
     context: fn(_, _, _, _) { Unused },
     drain: fn(_, answer, ack) { Drain(answer, ack) },

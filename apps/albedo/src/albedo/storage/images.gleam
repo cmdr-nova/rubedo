@@ -6,11 +6,10 @@
 //// Rows are content-addressed, so forks and repeated screenshots share one copy.
 //// Payload reads and inserts live in `albedo_sdk/images`; this module
 //// keeps the schema, externalizing writes, release, and elision. Thumbnails
-//// and the copies of clips sent to models (`image_copies`) are derived from a
+//// and the copies sent to models (`image_copies`) are derived from a
 //// payload and released with it.
 
 import albedo/generated/sql/storage/images_sql
-import albedo/history/image_fit
 import albedo/kernel/cell_codec
 import albedo/kernel/cell_storage
 import albedo/storage/operations
@@ -19,6 +18,7 @@ import albedo_clock
 import albedo_model as types
 import albedo_sdk/core_tables
 import albedo_sdk/image_codec
+import albedo_sdk/image_fit
 import albedo_sdk/note
 import albedo_sdk/store
 import albedo_sdk/transcript
@@ -29,6 +29,11 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import sqlight
+
+pub fn initialise_in(db: sqlight.Connection) -> Result(Nil, String) {
+  use _ <- result.try(images_sql.create_schema(db:))
+  images_sql.add_copy_dimensions(db:) |> result.replace(Nil)
+}
 
 /// The partial index holds only legacy TEXT payloads, so the boot-time
 /// conversion check reads an empty index instead of every image row.
@@ -88,7 +93,7 @@ pub fn save_thumbnail(
 }
 
 pub type Copy {
-  Copied(mime_type: String, hash: String, bytes: Int)
+  Copied(mime_type: String, hash: String, bytes: Int, width: Int, height: Int)
   Uncopied(reason: String)
 }
 
@@ -105,7 +110,7 @@ pub fn copy(
     |> option.map(fn(row) {
       case row.mime_type, row.hash, row.bytes {
         Some(mime_type), Some(hash), Some(bytes) ->
-          Copied(mime_type, hash, bytes)
+          Copied(mime_type, hash, bytes, row.width, row.height)
         _, _, _ -> Uncopied(option.unwrap(row.failure, "no copy"))
       }
     })
@@ -123,23 +128,34 @@ pub fn copy_payload(
   |> result.map(image_codec.encode_base64)
 }
 
+pub fn copy_source_exists(ledger: store.Store, source: String) -> Bool {
+  store.reading(ledger, images_sql.copy_source_exists(db: _, source:))
+  == Ok([1])
+}
+
+pub type Derived {
+  Derived(mime_type: String, data: BitArray, width: Int, height: Int)
+}
+
 /// A failure without retry_at sticks, since only a due row gets replaced.
-/// An encode that outlives its clip is refused by the foreign key.
+/// An encode that outlives its source is refused by the foreign key.
 pub fn save_copy(
   ledger: store.Store,
   source: String,
   profile: String,
-  made: Result(#(String, BitArray), String),
+  made: Result(Derived, String),
   retry_at: Option(Int),
 ) -> Result(Nil, String) {
-  let #(mime_type, hash, data, failure) = case made {
-    Ok(#(mime_type, data)) -> #(
+  let #(mime_type, hash, data, width, height, failure) = case made {
+    Ok(Derived(mime_type, data, width, height)) -> #(
       Some(mime_type),
       Some(digest.hex(digest.sha256(<<image_codec.encode_base64(data):utf8>>))),
       Some(data),
+      width,
+      height,
       None,
     )
-    Error(reason) -> #(None, None, None, Some(reason))
+    Error(reason) -> #(None, None, None, 0, 0, Some(reason))
   }
   let due_before = albedo_clock.system_ms()
   store.writing(ledger, images_sql.save_copy(
@@ -149,6 +165,8 @@ pub fn save_copy(
     mime_type:,
     hash:,
     data:,
+    width:,
+    height:,
     failure:,
     retry_at:,
     due_before:,
