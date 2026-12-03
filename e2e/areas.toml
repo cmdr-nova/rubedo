@@ -513,6 +513,7 @@
 "packages/albedo_http/src/albedo_http/proxy.gleam" = ["network_test.py"]
 "packages/albedo_http/src/albedo_http/route.gleam" = ["network_test.py"]
 "python/albedo_proxy.py" = ["discord_test.py", "browser_test.py"]
+"python/albedo_proxy_http.py" = ["discord_test.py"]
 "python/albedo_ws.py" = ["discord_test.py", "browser_test.py"]
 # The adapter contract every owner declares what a move carries through.
 "packages/albedo_sdk/src/albedo_sdk/transfer.gleam" = [

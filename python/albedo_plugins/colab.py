@@ -21,6 +21,7 @@ from typing import Any, cast
 
 import albedo_proc
 import albedo_proxy
+import albedo_proxy_http
 import albedo_ssh
 from albedo_api import Host, PythonApi, Record
 from albedo_plugins.remote import RemoteError, remote
@@ -296,7 +297,7 @@ def _send(
 
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with albedo_proxy.urlopen(request, route, timeout) as response:
+        with albedo_proxy_http.urlopen(request, route, timeout) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         with error:
@@ -632,9 +633,9 @@ def _ssh_session_occupied(
 ) -> bool:
     target = urllib.parse.urlsplit(url)
     transport = (
-        albedo_proxy.HTTPSConnection
+        albedo_proxy_http.HTTPSConnection
         if target.scheme == "wss"
-        else albedo_proxy.HTTPConnection
+        else albedo_proxy_http.HTTPConnection
     )
     connection = transport(target.netloc, timeout=timeout, route=route)
     try:
@@ -683,7 +684,7 @@ def _runtime_open(
         url, headers={"X-Colab-Client-Agent": "colab-cli", **(headers or {})}
     )
     try:
-        return albedo_proxy.urlopen(request, route, API_TIMEOUT)
+        return albedo_proxy_http.urlopen(request, route, API_TIMEOUT)
     except urllib.error.HTTPError as error:
         status = error.code
         error.close()

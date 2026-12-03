@@ -109,12 +109,12 @@
         ${lib.concatMapStrings (d: "ln -s ${d.drv} \"$TMPDIR/lib/${d.name}\"\n") deps}
         gleam compile-package --target erlang --no-dev --package . --out "$TMPDIR/out" \
           --lib "$TMPDIR/lib" ${lib.optionalString (otpApps != "") "--otp-app-names ${otpApps}"}
-        if [ -d priv ]; then cp -R priv "$TMPDIR/out/priv"; fi
         runHook postBuild
       '';
       installPhase = ''
         runHook preInstall
-        cp -R "$TMPDIR/out" $out
+        # Materialize the priv tree that Gleam links to the build source.
+        cp -RL "$TMPDIR/out" "$out"
         runHook postInstall
       '';
     };

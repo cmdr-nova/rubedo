@@ -260,10 +260,13 @@ floor = 500_000
 # serializer before the zygote's freeze shares its imported objects. Two local
 # five-sample batches using 91691972 plus serializer preloading, on Linux 7.3.1
 # (32 CPUs, 59,475 MiB), one under CPU/disk
-# stress, both measured 10,079,232 B; largest MAD 1,024 B. Use a fixed 10.5 MB
-# footprint cap for the default serializer environment. This still rejects the
-# unshared imports. Per-cell growth is checked separately; this absolute PSS
-# cost also depends on the fixture's sharing cohort and is not a leak slope.
+# stress, both measured 10,079,232 B; largest MAD 1,024 B.
+# The audit made browser preload pull in the synchronous HTTP client:
+# 10,776,576 B in hosted CI and 10,785,792 B in a five-run local replay.
+# Splitting WebSocket routing from the HTTP client lowered the local median
+# to 10,619,904 B (MAD 6,144 B). The 10.7 MB cap leaves room for the measured
+# fixed footprint and catches the eager HTTP import. Per-cell growth is gated
+# separately; absolute PSS also depends on the fixture's sharing cohort.
 # Command: python3 perf/run.py --mode replay --runs 5 --scenario pool --out FILE
 # Stress wrapper: python3 test/manual/stress.py <command>
 # Artifacts: /tmp/albedo-perf-kernel-preload-pool{,-stress}.json
@@ -271,7 +274,7 @@ floor = 500_000
 [metrics.kernel_forked_anon]
 kind = "memory"
 comparison = "absolute"
-ceiling = 10_500_000
+ceiling = 10_700_000
 
 # Kernel memory kept per cell over 30 cells after warm-up. 7.8 / 8.0 / 8.1 KB,
 # MAD <= 0.3 KB, as USS; main has measured 5.0-6.9 KB since. Read from Pss_Anon

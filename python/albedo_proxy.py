@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import http.client
 import ipaddress
 import json
 import socket
 import urllib.parse
-import urllib.request
-from functools import partial
 from typing import Any, Literal, NamedTuple
 
 
@@ -133,42 +130,3 @@ async def open_connection(
             server_hostname=host if tls else None,
             limit=limit,
         )
-
-
-class HTTPConnection(http.client.HTTPConnection):
-    def __init__(self, *args: Any, route: Route | None, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.route = route
-
-    def connect(self) -> None:
-        self.sock = open_socket(self.host, self.port, self.route, self.timeout)
-
-
-class HTTPSConnection(HTTPConnection, http.client.HTTPSConnection):
-    _context: Any
-
-    def connect(self) -> None:
-        super().connect()
-        self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host)
-
-
-class _Handler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
-    def __init__(self, route: Route | None) -> None:
-        super().__init__()
-        self.route = route
-
-    def http_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(partial(HTTPConnection, route=self.route), req)
-
-    def https_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(partial(HTTPSConnection, route=self.route), req)
-
-
-def urlopen(
-    request: urllib.request.Request, route: Route | None, timeout: float
-) -> Any:
-    """urlopen through route, redirects included, ignoring *_proxy variables."""
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}), _Handler(route)
-    )
-    return opener.open(request, timeout=timeout)

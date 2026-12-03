@@ -203,7 +203,9 @@ class DiscordMediaTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(albedo_discord, "MAX_MEDIA_BYTES", limit),
             patch.object(
-                albedo_discord.albedo_proxy, "HTTPConnection", return_value=connection
+                albedo_discord.albedo_proxy_http,
+                "HTTPConnection",
+                return_value=connection,
             ),
         ):
             for content_length in (str(limit + 1), None):

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import struct
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -19,6 +20,22 @@ sys.path.insert(0, str(PRIV))
 from albedo_ws import SimpleWebSocketClient  # noqa: E402
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+class BrowserPreloadTest(unittest.TestCase):
+    def test_browser_preload_leaves_http_client_unloaded(self):
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "import albedo_plugins.browser; "
+                "assert 'urllib.request' not in sys.modules",
+                str(PRIV),
+            ],
+            check=True,
+        )
 
 
 async def handshake(

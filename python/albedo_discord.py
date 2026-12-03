@@ -24,6 +24,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, TypedDict
 
 import albedo_proxy
+import albedo_proxy_http
 from albedo_ws import ConnectionClosed, SimpleWebSocketClient
 
 DEFAULT_API = "https://discord.com/api/v10"
@@ -236,9 +237,9 @@ def download_media(url: str, api: str, proxy: albedo_proxy.Route | None) -> byte
     for _ in range(6):
         target = media_url(url, api)
         transport = (
-            albedo_proxy.HTTPSConnection
+            albedo_proxy_http.HTTPSConnection
             if target.scheme == "https"
-            else albedo_proxy.HTTPConnection
+            else albedo_proxy_http.HTTPConnection
         )
         path = urllib.parse.urlunsplit(("", "", target.path or "/", target.query, ""))
         connection = transport(target.hostname, target.port, timeout=10, route=proxy)
@@ -298,7 +299,7 @@ class Rest:
         if data is not None:
             request.add_header("Content-Type", content_type)
         try:
-            with albedo_proxy.urlopen(request, self.proxy, timeout=30) as response:
+            with albedo_proxy_http.urlopen(request, self.proxy, timeout=30) as response:
                 status, raw, headers = (
                     response.status,
                     response.read(),
