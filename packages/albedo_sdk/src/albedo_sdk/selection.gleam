@@ -6,9 +6,11 @@
 
 import albedo_sdk/extension/grants
 import albedo_sdk/generated/sql/extension_sql
+import albedo_sdk/session_info
+import albedo_sdk/sessions
 import albedo_sdk/storage
 import albedo_sqlite
-import gleam/option.{type Option}
+import gleam/option.{type Option, Some}
 import gleam/result
 import sqlight
 
@@ -57,12 +59,14 @@ pub fn acquire_grant_in(
   grant_in(db, conn, session)
 }
 
-/// Check the daemon default on the writer. If a live edit turned the extension
-/// off, retire inherited grants before running the caller's operation. A refused
-/// network send or a transaction the caller rolls back cannot revive them.
+/// Run on the writer with this extension's global default, read there from
+/// SQLite (`grants.default_in`). If a default change turned the extension
+/// off, retire inherited grants before running the caller's operation. A
+/// refused network send or a transaction the caller rolls back cannot revive
+/// them.
 pub fn with_effective_default(
   db: storage.Storage,
-  read_default: fn() -> Bool,
+  _read_default: fn() -> Bool,
   run: fn(sqlight.Connection, Bool) -> Result(a, String),
 ) -> Result(a, String) {
   use _ <- result.try(storage.permit(
@@ -71,7 +75,8 @@ pub fn with_effective_default(
     "with_effective_default",
   ))
   use conn <- storage.writing(db)
-  let enabled = read_default()
+  let enabled =
+    grants.default_in(conn, storage.extension(db)) |> result.unwrap(False)
   use _ <- result.try(grants.observe(conn, storage.extension(db), enabled))
   run(conn, enabled)
 }
@@ -147,6 +152,110 @@ pub fn session_allows_in(
     |> albedo_sqlite.first(missing: "session_allows unavailable"),
   )
   allowed == 1
+}
+
+/// Whether `name` runs for sessions that make no choice of their own, read on
+/// the caller's connection from the defaults the daemon published to SQLite.
+/// A writer callback reads the default here and never from `extensions.json`,
+/// whose settings lock it must not wait for. A failed read answers `False`.
+pub fn default_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  name: String,
+) -> Bool {
+  case storage.permit(db, "albedo_sdk/selection", "default_in") {
+    Error(_) -> False
+    Ok(Nil) -> published_default(conn, name)
+  }
+}
+
+/// Whether `name` is enabled for `session`, resolving an explicit row in
+/// `session_extensions` against the daemon's published global default.
+pub fn session_enabled(
+  db: storage.Storage,
+  session: String,
+  name: String,
+) -> Bool {
+  case storage.permit(db, "albedo_sdk/selection", "session_enabled") {
+    Error(_) -> False
+    Ok(Nil) ->
+      storage.reading(db, fn(conn) {
+        Ok(resolve_session_enabled(conn, session, name))
+      })
+      |> result.unwrap(False)
+  }
+}
+
+/// `session_enabled` on the caller's connection. Inside a writer transaction
+/// it answers in order with any default change or session choice.
+pub fn session_enabled_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+  name: String,
+) -> Bool {
+  case storage.permit(db, "albedo_sdk/selection", "session_enabled_in") {
+    Error(_) -> False
+    Ok(Nil) -> resolve_session_enabled(conn, session, name)
+  }
+}
+
+/// Whether `name` is enabled for `session` and `session` stands active on
+/// this daemon (`Standing(importing: False, moved: False)`).
+pub fn deliverable(db: storage.Storage, session: String, name: String) -> Bool {
+  case storage.permit(db, "albedo_sdk/selection", "deliverable") {
+    Error(_) -> False
+    Ok(Nil) ->
+      storage.reading(db, fn(conn) {
+        Ok(resolve_deliverable(db, conn, session, name))
+      })
+      |> result.unwrap(False)
+  }
+}
+
+/// `deliverable` on the caller's connection. Check it inside the transaction
+/// that delivers, so a default change, a session choice, or a move that
+/// commits first refuses the delivery.
+pub fn deliverable_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+  name: String,
+) -> Bool {
+  case storage.permit(db, "albedo_sdk/selection", "deliverable_in") {
+    Error(_) -> False
+    Ok(Nil) -> resolve_deliverable(db, conn, session, name)
+  }
+}
+
+fn published_default(conn: sqlight.Connection, name: String) -> Bool {
+  grants.default_in(conn, name) |> result.unwrap(False)
+}
+
+fn resolve_session_enabled(
+  conn: sqlight.Connection,
+  session: String,
+  name: String,
+) -> Bool {
+  case extension_sql.session_override(db: conn, session:, name:) {
+    Ok([1]) -> True
+    Ok([0]) -> False
+    Ok([]) -> published_default(conn, name)
+    _ -> False
+  }
+}
+
+fn resolve_deliverable(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+  name: String,
+) -> Bool {
+  case sessions.standing_in(db, conn, session) {
+    Ok(Some(session_info.Standing(importing: False, moved: False))) ->
+      resolve_session_enabled(conn, session, name)
+    _ -> False
+  }
 }
 
 fn permit_grant(

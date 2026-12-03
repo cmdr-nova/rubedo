@@ -60,6 +60,13 @@ pub fn run(sweep: Sweep) -> Nil {
       io.println_error("unused ACP session cleanup failed: " <> error)
   }
   active_output_store.maintenance(sweep.home)
+  // A hand edit of extensions.json reaches the deliveries it gates within
+  // one sweep, even while no session is prepared and nobody reads settings.
+  case runtime.reconcile_defaults(sweep.host) {
+    Ok(Nil) -> Nil
+    Error(reason) ->
+      io.println_error("extension defaults were not published: " <> reason)
+  }
   let reports =
     list.filter_map(sweep.workers, fn(entry) {
       actor_call.try_call(entry.1, waiting: 5000, sending: session.Idle)

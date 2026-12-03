@@ -487,6 +487,8 @@ pub fn partial_adoption_failure_publishes_nothing_and_allows_reprepare_test() ->
       runtime.ledger(host),
       "partial-adoption",
       selection.SetSession("refuser", False),
+      [],
+      [],
     )
   prepare_async(host, "partial-adoption", workspace, reply)
   let assert #("first", _, replacement_first) = await_started(notes)

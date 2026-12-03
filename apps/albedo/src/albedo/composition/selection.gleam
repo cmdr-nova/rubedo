@@ -16,6 +16,7 @@ import albedo_sdk/extension/grants
 import albedo_sdk/page
 import albedo_sdk/selection as sdk_selection
 import albedo_sdk/settings
+import albedo_sdk/settings_store
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dict
@@ -184,6 +185,21 @@ fn compaction_names(installed: List(extension.Extension)) -> List(String) {
   })
 }
 
+/// Whether an extension runs for sessions with no override of their own,
+/// resolved live against the saved `extensions.json` defaults.
+pub fn enabled_by_default(
+  installed: List(extension.Extension),
+  default_enabled: List(String),
+) -> fn(String) -> Bool {
+  let strategies = compaction_names(installed)
+  fn(name) {
+    list.contains(
+      defaults_among(strategies, default_enabled, global_choices()),
+      name,
+    )
+  }
+}
+
 /// The `selection` capability (`sdk/selection`) over `installed` and the
 /// built-in `default_enabled`. Its callbacks capture only the names they
 /// need, since the host copies it into every composition.
@@ -191,14 +207,8 @@ pub fn capability(
   installed: List(extension.Extension),
   default_enabled: List(String),
 ) -> sdk_selection.Selection {
-  let strategies = compaction_names(installed)
   sdk_selection.Selection(
-    enabled_by_default: fn(name) {
-      list.contains(
-        defaults_among(strategies, default_enabled, global_choices()),
-        name,
-      )
-    },
+    enabled_by_default: enabled_by_default(installed, default_enabled),
     session_allows: fn(db, session, name) {
       case overrides(db, session) {
         Ok(choices) -> !list.contains(choices, #(name, False))
@@ -363,10 +373,13 @@ pub fn record(
   ledger: store.Store,
   session: String,
   change: Change,
+  installed: List(extension.Extension),
+  built_in: List(String),
 ) -> Result(Nil, String) {
   case change {
     SetSession(name, value) -> set_enabled(ledger, session, name, value)
-    SetGlobal(name, value) -> save_defaults(ledger, [#(name, value)])
+    SetGlobal(name, value) ->
+      save_defaults(ledger, installed, built_in, [#(name, value)])
     Inherit(name) ->
       store.writing(ledger, selection_sql.record(
         db: _,
@@ -414,6 +427,7 @@ pub fn record_selected(
   previous: List(extension.Extension),
   selected: List(extension.Extension),
   installed: List(extension.Extension),
+  built_in: List(String),
 ) -> Result(Nil, String) {
   let name = change_name(change)
   let replacing = case change {
@@ -427,29 +441,92 @@ pub fn record_selected(
     SetGlobal(..), True ->
       save_defaults(
         ledger,
+        installed,
+        built_in,
         installed
           |> list.filter(is_compaction)
           |> list.map(fn(other) { #(other.name, other.name == name) }),
       )
-    _, _ -> record(ledger, session, change)
+    _, _ -> record(ledger, session, change, installed, built_in)
   }
 }
 
+/// Saves global choices under the settings lock, then publishes the defaults
+/// to the writer. Delivery keeps using the previous defaults until publication.
 fn save_defaults(
   ledger: store.Store,
+  installed: List(extension.Extension),
+  built_in: List(String),
   changes: List(#(String, Bool)),
 ) -> Result(Nil, String) {
-  use conn <- store.writing(ledger)
-  use <- store.transaction(conn)
-  use _ <- result.try(
-    list.try_each(changes, fn(change) {
-      grants.set_default(conn, change.0, change.1)
-    }),
+  let home = settings.home()
+  settings_store.with_lock(home, fn() {
+    let chosen =
+      list.fold(changes, global_choices(), fn(chosen, change) {
+        dict.insert(chosen, change.0, change.1)
+      })
+    save_then_publish(
+      ledger,
+      home,
+      fn() { defaults_with(installed, built_in, chosen) },
+      fn() {
+        save_choices(
+          "enabled",
+          list.map(changes, fn(change) { #(change.0, Some(change.1)) }),
+        )
+      },
+    )
+    |> result.map_error(fn(stopped) {
+      case stopped {
+        Unpublished(reason) -> "saved selection awaits publication: " <> reason
+        Unsaved(reason) -> reason
+      }
+    })
+  })
+}
+
+/// Saves under the settings lock held by the caller. Only a successful save
+/// can change the defaults and inherited grants visible to inbound deliveries.
+pub fn save_then_publish(
+  ledger: store.Store,
+  home: String,
+  next: fn() -> List(String),
+  save: fn() -> Result(Nil, e),
+) -> Result(Nil, Published(e)) {
+  use _ <- result.try(save() |> result.map_error(Unsaved))
+  grants.publish(ledger, home, next)
+  |> result.replace(Nil)
+  |> result.map_error(Unpublished)
+}
+
+/// Why `save_then_publish` stopped.
+pub type Published(e) {
+  /// The file was saved. Reconciliation can retry publication.
+  Unpublished(String)
+  /// The save failed before publication.
+  Unsaved(e)
+}
+
+/// Publishes the defaults `extensions.json` resolves to when SQLite holds
+/// others, as after a hand edit of the file. It checks on a reader first, so
+/// it contacts the writer and takes the settings lock only for a change, and
+/// it reads the file again under the lock before publishing.
+pub fn reconcile_defaults(
+  ledger: store.Store,
+  installed: List(extension.Extension),
+  default_enabled: List(String),
+) -> Result(List(String), String) {
+  let defaults = resolved_defaults(installed, default_enabled)
+  use changed <- result.try(
+    store.reading(ledger, grants.needs_reconciliation(_, defaults)),
   )
-  save_choices(
-    "enabled",
-    list.map(changes, fn(change) { #(change.0, Some(change.1)) }),
-  )
+  case changed {
+    False -> Ok(defaults)
+    True ->
+      grants.publish(ledger, settings.home(), fn() {
+        resolved_defaults(installed, default_enabled)
+      })
+  }
 }
 
 fn save_choices(
@@ -746,21 +823,12 @@ pub fn enabled(
   default_enabled: List(String),
   session: String,
 ) -> Result(List(extension.Extension), String) {
-  let defaults = resolved_defaults(installed, default_enabled)
-  use changed <- result.try(
-    store.reading(ledger, fn(conn) {
-      grants.needs_reconciliation(conn, list.contains(defaults, _))
-    }),
-  )
-  use defaults <- result.try(case changed {
-    False -> Ok(defaults)
-    True ->
-      store.writing(ledger, fn(conn) {
-        let current = resolved_defaults(installed, default_enabled)
-        use _ <- result.map(grants.reconcile(conn, list.contains(current, _)))
-        current
-      })
-  })
+  // A live edit of extensions.json may have changed the defaults.
+  use defaults <- result.try(reconcile_defaults(
+    ledger,
+    installed,
+    default_enabled,
+  ))
   use overrides <- result.try(overrides(storage.host(ledger), session))
   let selected = select(installed, defaults, overrides)
   use _ <- result.try(validate_selection(selected))

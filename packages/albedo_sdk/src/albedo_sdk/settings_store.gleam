@@ -36,8 +36,10 @@ import gleam/result
 /// The largest `capabilities.json` the store reads or publishes.
 pub const capability_bytes = 1_048_576
 
-/// The largest other settings document the store reads or publishes.
-const document_bytes = 2_097_152
+/// The largest other settings document the store reads or publishes,
+/// `creds.json` among them. A reader with its own checks on one of these files
+/// uses this bound too, so it never refuses a file the store wrote.
+pub const document_bytes = 2_097_152
 
 /// The largest recovery record recovery reads.
 const record_bytes = 12_582_912

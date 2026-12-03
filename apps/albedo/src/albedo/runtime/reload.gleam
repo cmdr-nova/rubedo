@@ -118,6 +118,7 @@ pub fn reload(
       previous,
       selected,
       installed.extensions,
+      installed.default_enabled,
     )
   }
   case recorded {

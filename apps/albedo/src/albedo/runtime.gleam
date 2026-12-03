@@ -2321,6 +2321,19 @@ fn enabled_for(
   )
 }
 
+/// Publishes the global extension defaults `extensions.json` resolves to
+/// when SQLite holds others, as after a hand edit of the file. Cheap when
+/// they agree: one reader query and no lock.
+pub fn reconcile_defaults(runtime: Runtime) -> Result(Nil, String) {
+  let installed = shared.read(runtime.installed)
+  selection.reconcile_defaults(
+    runtime.ledger,
+    installed.extensions,
+    installed.default_enabled,
+  )
+  |> result.replace(Nil)
+}
+
 /// Immutable declarations are safe to inspect under a settings owner lock;
 /// they do not call the composition actor or read mutable configuration.
 pub fn installed(runtime: Runtime) -> List(extension.Extension) {

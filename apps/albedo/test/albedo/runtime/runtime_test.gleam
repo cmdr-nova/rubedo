@@ -475,6 +475,7 @@ pub fn blocked_preparations_leave_session_capture_responsive_test() -> Nil {
           [],
           [held],
           [held],
+          [],
         )
       #(id, workspace)
     })

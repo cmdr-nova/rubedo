@@ -729,6 +729,50 @@ pub fn an_interrupted_publication_is_finished_by_the_next_read_test() -> Nil {
   assert revision(home, "ui") == 1
 }
 
+/// Regression: a patch that changed no document skipped `commit_defaults`.
+/// A disable whose publication to SQLite failed was saved anyway, and
+/// repeating it answered success while deliveries stayed on. Every
+/// `extensions` patch publishes its defaults, also one that saves nothing.
+pub fn an_unchanged_extensions_patch_still_publishes_its_defaults_test() -> Nil {
+  use home <- with_home
+  let published = process.new_subject()
+  let disable = fn() {
+    let assert Ok(etag) = etag(home, "extensions")
+    settings.patch_group(
+      home,
+      "extensions",
+      etag,
+      "{\"defaults\":{\"skills\":false}}",
+      [],
+      [],
+      fn(_) { Ok(dict.new()) },
+      fn(current, changes) {
+        Ok(
+          list.fold(changes, dict.from_list(current), fn(chosen, change) {
+            case change.1 {
+              Some(value) -> dict.insert(chosen, change.0, value)
+              None -> dict.delete(chosen, change.0)
+            }
+          })
+          |> dict.to_list,
+        )
+      },
+      fn(choices, save) {
+        process.send(published, choices)
+        save()
+      },
+      [],
+      None,
+      key_environment.empty(),
+    )
+  }
+  let assert Ok(_) = disable()
+  let assert Ok(first) = process.receive(published, 0)
+  assert dict.get(first, "skills") == Ok(False)
+  let assert Ok(_) = disable()
+  assert process.receive(published, 0) == Ok(first)
+}
+
 @external(erlang, "file", "make_dir")
 fn make_dir(path: String) -> Dynamic
 

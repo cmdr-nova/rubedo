@@ -11,9 +11,12 @@ import albedo_ext_rolling/extension as rolling_extension
 import albedo_ext_snapcompact/extension as snapcompact
 import albedo_process/lock
 import albedo_protect
+import albedo_sdk/extension/grants
 import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/settings
+import albedo_sdk/settings_store
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -132,6 +135,7 @@ pub fn verify() -> Nil {
   |> should.equal(Ok(True))
 
   verify_global_choices()
+  verify_publication_order()
 
   write("{}")
   concurrent(fn(change) { settings.update(section, encode, change) })
@@ -154,9 +158,21 @@ fn verify_global_choices() -> Nil {
   let assert Ok(_) =
     store.writing(ledger, extension_sql.create_session_extensions)
   write("{\"enabled\":{\"other\":true},\"unrelated\":{\"keep\":true}}")
-  selection.record(ledger, "unused", selection.SetGlobal("skills", True))
+  selection.record(
+    ledger,
+    "unused",
+    selection.SetGlobal("skills", True),
+    [],
+    [],
+  )
   |> should.equal(Ok(Nil))
-  selection.record(ledger, "unused", selection.SetGlobal("skills", False))
+  selection.record(
+    ledger,
+    "unused",
+    selection.SetGlobal("skills", False),
+    [],
+    [],
+  )
   |> should.equal(Ok(Nil))
   json.parse(
     read(),
@@ -172,6 +188,7 @@ fn verify_global_choices() -> Nil {
     [],
     [],
     installed,
+    [],
   )
   |> should.equal(Ok(Nil))
   selection.record_selected(
@@ -181,6 +198,7 @@ fn verify_global_choices() -> Nil {
     [],
     [],
     installed,
+    [],
   )
   |> should.equal(Ok(Nil))
   json.parse(
@@ -199,8 +217,145 @@ fn verify_global_choices() -> Nil {
   )
   json.parse(read(), decode.at(["unrelated", "keep"], decode.bool))
   |> should.equal(Ok(True))
+  // The defaults are published where writer transactions read them, in the
+  // same settings-locked change that saved them.
+  store.reading(ledger, grants.default_in(_, "snapcompact"))
+  |> should.equal(Ok(True))
+  store.reading(ledger, grants.default_in(_, "rolling"))
+  |> should.equal(Ok(False))
   assert store.close(ledger) == Ok(Nil)
 }
+
+/// Regression: a global choice was saved to extensions.json before its
+/// defaults were published to SQLite. When the publication failed, the file
+/// said off while inherited sessions kept delivering, and a later re-enable
+/// kept the old grant. A hand edit stayed unpublished until some session was
+/// prepared. The publication now comes first, a failed save publishes the
+/// file's defaults again, and `reconcile_defaults` catches up with a hand
+/// edit. Each publication retires the grants a disable ends by itself.
+fn verify_publication_order() -> Nil {
+  let assert Ok(ledger) =
+    store_fixture.start_with_schema(
+      ":memory:",
+      "PRAGMA foreign_keys=ON; CREATE TABLE sessions(id TEXT PRIMARY KEY); INSERT INTO sessions(id) VALUES('s1');",
+      core_store.tables(),
+    )
+  let assert Ok(_) =
+    store.writing(ledger, extension_sql.create_session_extensions)
+  write("{\"enabled\":{\"skills\":true}}")
+  let choose = fn(enabled) {
+    selection.record(
+      ledger,
+      "unused",
+      selection.SetGlobal("skills", enabled),
+      [],
+      [],
+    )
+  }
+  let assert Ok(Nil) = choose(True)
+  let first = acquire(ledger)
+
+  // Admissions on the writer keep the previous default while a save is
+  // pending, even when the failed save would have retired inherited grants.
+  let home = settings.home()
+  let entered = process.new_subject()
+  let finished = process.new_subject()
+  process.spawn(fn() {
+    settings_store.with_lock(home, fn() {
+      let refused =
+        selection.save_then_publish(ledger, home, fn() { [] }, fn() {
+          let release = process.new_subject()
+          process.send(entered, release)
+          process.receive_forever(release)
+          Error(Nil)
+        })
+      process.send(finished, refused)
+      Ok(Nil)
+    })
+  })
+  let assert Ok(release) = process.receive(entered, 1000)
+  let admitted = store.writing(ledger, grants.default_in(_, "skills"))
+  process.send(release, Nil)
+  assert process.receive(finished, 1000) == Ok(Error(selection.Unsaved(Nil)))
+  assert admitted == Ok(True)
+  tokens(ledger) |> should.equal([first])
+
+  // After a successful save, reconciliation can finish a failed publication.
+  exec(ledger, "ALTER TABLE extension_defaults RENAME TO hidden_defaults")
+  let assert Error(_) = choose(False)
+  exec(ledger, "ALTER TABLE hidden_defaults RENAME TO extension_defaults")
+  choices() |> should.equal(Ok(dict.from_list([#("skills", False)])))
+  tokens(ledger) |> should.equal([first])
+  let assert Ok(Nil) = choose(True)
+
+  // A real settings write refusal also preserves the saved selection.
+  let _ = change_mode(home, 0o500)
+  let refused = choose(False)
+  let _ = change_mode(home, 0o700)
+  let assert Error(_) = refused
+  choices() |> should.equal(Ok(dict.from_list([#("skills", True)])))
+  store.reading(ledger, grants.default_in(_, "skills"))
+  |> should.equal(Ok(True))
+
+  // The disable's publication itself retires the inherited grant.
+  let assert Ok(Nil) = choose(False)
+  tokens(ledger) |> should.equal([])
+  // A re-enable never revives it.
+  let assert Ok(Nil) = choose(True)
+  let second = acquire(ledger)
+  { second != first } |> should.be_true
+
+  // A hand edit is published by the next reconciliation.
+  write("{\"enabled\":{\"skills\":false}}")
+  selection.reconcile_defaults(ledger, [], [])
+  |> should.equal(Ok([]))
+  tokens(ledger) |> should.equal([])
+  assert store.close(ledger) == Ok(Nil)
+}
+
+/// Acquires s1's inherited grant for skills as a delivery would, reading the
+/// published default on the writer.
+fn acquire(ledger: store.Store) -> String {
+  let assert Ok(_) =
+    store.writing(ledger, fn(conn) {
+      extension_sql.acquire_effective_grant(
+        db: conn,
+        name: "skills",
+        session: "s1",
+        enabled: 1,
+      )
+    })
+  let assert [token] = tokens(ledger)
+  token
+}
+
+fn tokens(ledger: store.Store) -> List(String) {
+  let assert Ok(found) =
+    store.reading(ledger, fn(conn) {
+      albedo_sqlite.rows(
+        "SELECT token FROM session_effective_extension_grants WHERE session='s1' AND name='skills'",
+        on: conn,
+        with: [],
+        expecting: decode.field(0, decode.string, decode.success),
+      )
+    })
+  found
+}
+
+fn exec(ledger: store.Store, sql: String) -> Nil {
+  let assert Ok(Nil) = store.writing(ledger, albedo_sqlite.exec(sql, on: _))
+  Nil
+}
+
+fn choices() -> Result(Dict(String, Bool), json.DecodeError) {
+  json.parse(
+    read(),
+    decode.at(["enabled"], decode.dict(decode.string, decode.bool)),
+  )
+}
+
+@external(erlang, "file", "change_mode")
+fn change_mode(path: String, mode: Int) -> Dynamic
 
 fn each_invalid(
   documents: List(String),

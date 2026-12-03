@@ -83,6 +83,9 @@ type Object =
   Dict(String, Dynamic)
 
 /// Publish the new global choices together with any state that follows them.
+/// It receives the choices and the save of the changed documents, which it
+/// runs once, under the settings lock. It also runs for a patch that changes
+/// no document, with a save that does nothing.
 pub type CommitDefaults =
   fn(Dict(String, Bool), fn() -> Result(Nil, Refusal)) -> Result(Nil, Refusal)
 
@@ -326,6 +329,28 @@ fn checked_candidates(
   })
 }
 
+/// Runs `commit` for any group, and for `extensions` through
+/// `commit_defaults` with the choices `value` holds.
+fn with_defaults(
+  inputs: Inputs,
+  value: Dynamic,
+  commit: fn() -> Result(Nil, Refusal),
+) -> Result(Nil, Refusal) {
+  case inputs.group {
+    "extensions" -> {
+      use choices <- result.try(
+        decode.run(
+          value,
+          decode.at(["defaults"], decode.dict(decode.string, decode.bool)),
+        )
+        |> result.replace_error(invalid()),
+      )
+      inputs.commit_defaults(choices, commit)
+    }
+    _ -> commit()
+  }
+}
+
 /// Publish the changed documents with the group's next revision, and answer
 /// the group, its validator and the candidate's validation.
 fn publish(
@@ -341,7 +366,12 @@ fn publish(
   let changed =
     dict.filter(next, fn(file, value) { Ok(value) != dict.get(documents, file) })
   use revisions <- result.try(case dict.is_empty(changed) {
-    True -> Ok(revisions)
+    // Nothing to save, but an `extensions` patch still publishes its
+    // defaults: SQLite may lag a file whose publication failed or that was
+    // edited by hand, and repeating the patch must bring it up to date.
+    True ->
+      with_defaults(inputs, value, fn() { Ok(Nil) })
+      |> result.replace(revisions)
     False -> {
       use counter <- result.try(
         decode.run(get_or(revisions, group, dynamic.int(0)), decode.int)
@@ -360,19 +390,7 @@ fn publish(
           }
         })
       }
-      use _ <- result.try(case group {
-        "extensions" -> {
-          use choices <- result.try(
-            decode.run(
-              value,
-              decode.at(["defaults"], decode.dict(decode.string, decode.bool)),
-            )
-            |> result.replace_error(invalid()),
-          )
-          inputs.commit_defaults(choices, commit)
-        }
-        _ -> commit()
-      })
+      use _ <- result.try(with_defaults(inputs, value, commit))
       Ok(updated)
     }
   })

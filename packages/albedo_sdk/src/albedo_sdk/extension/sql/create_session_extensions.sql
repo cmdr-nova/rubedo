@@ -55,3 +55,9 @@ WHEN NEW.default_enabled=0 AND NOT EXISTS (
 BEGIN
   DELETE FROM session_effective_extension_grants WHERE session=NEW.session AND name=NEW.name;
 END;
+
+-- The extensions enabled for sessions that make no choice of their own, as
+-- the daemon last published them from extensions.json under the settings
+-- lock. A writer transaction reads the global default here, never from the
+-- settings file, so a default change commits in order with deliveries.
+CREATE TABLE IF NOT EXISTS extension_defaults (name TEXT PRIMARY KEY) WITHOUT ROWID;

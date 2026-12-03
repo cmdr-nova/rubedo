@@ -1795,14 +1795,12 @@ pub fn install(
 ) -> Result(#(List(Extension), List(Quarantined)), String) {
   use _ <- result.try(storage.require_host(host.storage, "extension.install"))
   let ledger = storage.ledger(host.storage)
-  use #(installed, rejected) <- result.map(
+  use #(installed, rejected) <- result.try(
     store.initialise(ledger, fn() {
-      use _ <- result.try(
-        store.query(ledger, fn(conn) {
-          use _ <- result.try(extension_sql.create_session_extensions(conn))
-          grants.reconcile(conn, host.selection.enabled_by_default)
-        }),
-      )
+      use _ <- result.try(store.query(
+        ledger,
+        extension_sql.create_session_extensions,
+      ))
       let #(installed, unnamed) = distinctly_named(installed, reserved)
       let #(installed, unstarted) = started(installed, ledger, host.inbox)
       let #(installed, unmet) = satisfied(installed)
@@ -1812,6 +1810,17 @@ pub fn install(
         installed,
         list.flatten([unnamed, unstarted, unmet, conflicting, dependents]),
       ))
+    }),
+  )
+  // Publish the defaults once the schema has committed, and before any
+  // startup plugin starts delivering: their writer transactions read them
+  // from SQLite. Publishing takes the settings lock, which is never taken
+  // inside an open write transaction.
+  use _ <- result.map(
+    grants.publish(ledger, settings.home(), fn() {
+      installed
+      |> list.map(fn(extension) { extension.name })
+      |> list.filter(host.selection.enabled_by_default)
     }),
   )
   let #(installed, failed) =
