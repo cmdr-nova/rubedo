@@ -1769,7 +1769,9 @@ an active pinch stays smooth.
 [question dialog](../web/src/lib/chat/CdDialog.svelte). Its state lives in
 [`cd.svelte.ts`](../web/src/lib/chat/cd.svelte.ts), mirroring the
 [terminal's question box](tui.md#moving-a-session). It calls the daemon's
-preflight, then starts and follows the move.
+preflight, then starts and follows the move. Once the target is live, the
+checklist shows the target's notes (the move's `lost` list) under "notes from
+_host_" in a list that scrolls on its own, before the user finishes.
 
 A target that cannot take this daemon's data refuses during preflight or
 staging. `refusal` translates `transfer_target_older`,

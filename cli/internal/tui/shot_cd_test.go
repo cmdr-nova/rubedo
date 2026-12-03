@@ -90,6 +90,14 @@ func init() {
 			q.key(tea.KeyPressMsg{Code: tea.KeyDown})
 		})},
 		tuishots.State{Name: "checklist-empty", View: cdShot(func(q *cdQuestion) { checklistShot(q, nil) })},
+		tuishots.State{Name: "checklist-notes", View: cdShot(func(q *cdQuestion) {
+			checklistShot(q, cdShotBindings())
+			q.move.Lost = cdShotNotes()
+		})},
+		tuishots.State{Name: "checklist-notes-only", View: cdShot(func(q *cdQuestion) {
+			checklistShot(q, nil)
+			q.move.Lost = cdShotNotes()
+		})},
 		tuishots.State{Name: "checklist-reading", View: cdShot(func(q *cdQuestion) {
 			q.transferID, q.phase, q.listed = "t", cdMoving, true
 		})},
@@ -135,6 +143,16 @@ func cdShotBindings() []daemon.MoveBinding {
 		{Kind: "heartbeat", ID: "h1", Label: "deploy queue", Detail: "every 15m · check the deploy queue", Status: "pending"},
 		{Kind: "webhook", ID: "w1", Label: "github pushes", Detail: "github pushes", OldURL: "https://valefar.tail0a1b.ts.net:8790/hooks/wh_3f9a2c", NewURL: "https://vassago.tail0a1b.ts.net:8790/hooks/wh_3f9a2c", Status: "pending"},
 		{Kind: "discord", ID: "d1", Label: "albedo#4471", Detail: "#fleet, #deploys and DMs from ana", Status: "pending"},
+	}
+}
+
+// cdShotNotes are what a target says when it goes live: two hooks of one
+// name from a parent and its child, and a bot.
+func cdShotNotes() []string {
+	return []string{
+		"webhook alerts (wh_3f9a2c): rotate its secret here; it refuses deliveries until then",
+		"webhook alerts (wh_81d0e7): rotate its secret and turn it on here; it refuses deliveries until then",
+		"Discord bot albedo#4471 (d_5c21): enter its token here to bring it online",
 	}
 }
 

@@ -56,6 +56,23 @@ func TestCDChecklistFitsAShortScreen(t *testing.T) {
 	}
 }
 
+// The target's notes, such as a webhook to give a secret there, are on the
+// checklist before finishing, whether or not anything here is disarmed.
+func TestCDChecklistShowsTheTargetsNotesBeforeFinishing(t *testing.T) {
+	notes := []string{"webhook alerts (w1): rotate", "webhook alerts (w2): rotate"}
+	for _, bindings := range [][]daemon.MoveBinding{nil, cdShotBindings()[:1]} {
+		q := newCDQuestion("a", cdShotTarget, nil)
+		checklistShot(q, bindings)
+		q.move.Lost = notes
+		text := ansi.Strip(strings.Join(q.view(120, 40), "\n"))
+		for _, note := range notes {
+			if !strings.Contains(text, note) {
+				t.Fatalf("%q is not on the checklist:\n%s", note, text)
+			}
+		}
+	}
+}
+
 // checklistDaemon is a fake source daemon whose move reaches its checklist;
 // finishes answers each finish in turn.
 type checklistDaemon struct {

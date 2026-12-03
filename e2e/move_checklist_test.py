@@ -291,9 +291,22 @@ class MoveChecklistTests(unittest.TestCase):
         turns = len(self.provider.requests)
         log = self.app.home / "daemon.log"
 
-        # A schedule that reaches a moved session (made after the move, as a
-        # binding the checklist never saw would be) does not run here.
-        self.schedule("once", "run the report", 0, None)
+        # A moved session takes no new schedule here.
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            self.schedule("once", "run the report", 0, None)
+        self.assertEqual(refused.exception.code, 404)
+        # One that still reaches it, as a binding the checklist never saw
+        # would, does not run here.
+        with (
+            closing(sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)) as db,
+            db,
+        ):
+            db.execute(
+                "INSERT INTO schedules(session, kind, prompt, next_at,"
+                " created_at, updated_at) VALUES(?, 'once', 'run the report',"
+                " 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                (self.session,),
+            )
         wait_for(lambda: self.jobs() == [], 30, "the moved session's schedule stayed")
         wait_for(lambda: len(self.notes()) == 1, 30, "no note for the refused schedule")
 
@@ -393,10 +406,42 @@ class MoveChecklistTests(unittest.TestCase):
         finished = self.finish(transfer)
         self.assertEqual(finished["state"], "active", finished)
 
+        # Moved hooks arrive on the target turned off and without a signing
+        # secret. Turned on, they reject every key until re-armed via rotate.
+        target_intake = f"http://127.0.0.1:{self.target.connection['webhook_port']}"
+        status, _ = self.deliver(target_intake, hook, secret, "late-event")
+        self.assertEqual(status, 404)
+        configuration = f"/extensions/webhooks/hooks/{hook}?view=configuration"
+        with self.target.api(configuration) as response:
+            self.assertFalse(json.load(response)["enabled"])
+            etag = response.headers["ETag"]
+        with self.target.api(
+            configuration,
+            {"enabled": True},
+            method="PATCH",
+            headers={"If-Match": etag},
+        ) as response:
+            self.assertEqual(response.status, 200)
+            response.read()
+        for candidate in (secret, ""):
+            status, problem = self.deliver(target_intake, hook, candidate, "late-event")
+            self.assertEqual(status, 403)
+            self.assertEqual(problem["code"], "invalid_signature")
+
+        with self.target.api(f"/extensions/webhooks/hooks/{hook}") as response:
+            self.assertEqual(response.status, 200)
+            etag = response.headers["ETag"]
+            response.read()
+        with self.target.api(
+            f"/extensions/webhooks/hooks/{hook}/secret",
+            {"secret": secret},
+            headers={"If-Match": etag},
+        ) as response:
+            self.assertEqual(response.status, 200)
+
         # The target's webhook intake knows the event the source took: the
         # sender's retry is answered with the same delivery, not stored again,
         # and a new event still arrives there.
-        target_intake = f"http://127.0.0.1:{self.target.connection['webhook_port']}"
         status, again = self.deliver(target_intake, hook, secret, "late-event")
         self.assertEqual(status, 202)
         self.assertEqual(again["delivery_id"], accepted["delivery_id"])

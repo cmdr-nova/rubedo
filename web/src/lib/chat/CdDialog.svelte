@@ -302,6 +302,12 @@
             moved.
           </p>
         {/if}
+        {#if q.move.lost.length}
+          <p class="faint tail">notes from {q.host}</p>
+          <ul class="notes" aria-label="notes from {q.host}">
+            {#each q.move.lost as note, i (i)}<li>{note}</li>{/each}
+          </ul>
+        {/if}
         {#if q.phase === 'finishing'}
           <p class="faint tail" role="status">
             disarming here <span class="face">{face}</span>
@@ -644,6 +650,16 @@
   }
   .tail {
     margin-top: 12px;
+  }
+  .notes {
+    display: grid;
+    gap: 4px;
+    max-height: min(24vh, 180px);
+    margin: 6px 0 0;
+    padding-left: 18px;
+    overflow-y: auto;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    overflow-wrap: anywhere;
   }
 
   footer {

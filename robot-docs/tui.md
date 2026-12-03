@@ -279,6 +279,13 @@ the move when the user chooses yes. In a short terminal, the question and
 destination stay above the scrolling profile choices. An unavailable preflight
 shows its reason under yes and offers only no.
 
+Once the target is live, the checklist lists the move's bindings and then, under
+"notes from _host_", the notes the target gave when it went live (the move's
+`lost` list), such as a webhook whose secret must be rotated there. They come
+before finishing so that the user reads them before the source disarms. The
+notes share the bindings' room, so a short terminal with many bindings can fold
+them into "… and _N_ more".
+
 A target that can't take this daemon's data refuses in the preflight or when a
 move reaches staging. `cdRefusal` reads three codes for a person:
 

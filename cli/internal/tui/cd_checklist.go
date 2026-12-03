@@ -87,6 +87,9 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 			bindings = append(bindings, q.bindingRows(b, inner, false))
 			compact = append(compact, q.bindingRows(b, inner, true))
 		}
+		notes := q.noteRows(host, inner, len(bindings) > 0)
+		bindings = append(bindings, notes...)
+		compact = append(compact, notes...)
 		if len(bindings) > 0 {
 			tail = append(tail, "")
 		}
@@ -105,6 +108,32 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 		bindings = compact
 	}
 	return fitCDFrame(head, append(fitBindings(bindings, room), tail...), outer, height)
+}
+
+// noteRows are the notes the target gave when it went live, such as a
+// webhook to give a secret there, so they are read before finishing rather
+// than after. Each note is one group for fitBindings; the first carries the
+// heading.
+func (q *cdQuestion) noteRows(host string, inner int, afterBindings bool) [][]string {
+	var groups [][]string
+	for i, note := range q.move.Lost {
+		var rows []string
+		if i == 0 {
+			if afterBindings {
+				rows = append(rows, "")
+			}
+			rows = append(rows, chrome.DefaultStyles.Muted.Render("notes from "+host))
+		}
+		for j, line := range strings.Split(ansi.Wrap(note, max(1, inner-2), " "), "\n") {
+			lead := "  "
+			if j == 0 {
+				lead = chrome.DefaultStyles.Faint.Render("· ")
+			}
+			rows = append(rows, lead+line)
+		}
+		groups = append(groups, rows)
+	}
+	return groups
 }
 
 // listedBindings are the move's bindings in the order the checklist lists
