@@ -1,9 +1,13 @@
 //// A wrapped reducer carries its state from one payload to the next, so a
 //// wire's `finish` settles from everything the body sent before it ended.
 
+import albedo_http
 import albedo_model as types
 import albedo_model_stream.{type Reducer}
+import albedo_model_stream/http
+import gleam/int
 import gleam/option.{None, Some}
+import gleam/string_tree
 import gleeunit
 
 pub fn main() -> Nil {
@@ -54,4 +58,38 @@ pub fn a_terminal_payload_settles_and_a_refused_one_fails_test() -> Nil {
   assert settled == turn("a+")
   let assert Error(types.InvalidEvent("bad payload")) = after_a.feed("bad")
   Nil
+}
+
+@external(erlang, "albedo_model_stream_test_ffi", "stalled_endpoint")
+fn stalled_endpoint() -> Int
+
+pub fn the_transport_cap_applies_to_reads_between_stream_chunks_test() -> Nil {
+  let exchange =
+    http.Exchange(
+      "http://127.0.0.1:" <> int.to_string(stalled_endpoint()),
+      [],
+      string_tree.new(),
+      5000,
+      None,
+      1024,
+      fn(_, _) { types.InvalidEvent("unexpected status") },
+    )
+  let wire =
+    http.Wire(
+      fn(_) { Nil },
+      fn(_, _) { Ok(#(Nil, ["a"])) },
+      fn(_) { Ok([]) },
+      fn(frame) { Ok(frame) },
+      fn(_) { http.Pump },
+      http.BeforeEnd,
+      True,
+    )
+  assert http.exchange(
+      exchange,
+      http.Transport(albedo_http.options(), Some(750)),
+      wire,
+      counting(),
+      fn(_) { types.Continue },
+    )
+    == Error(types.Timeout(types.Streaming, 750))
 }
