@@ -30,6 +30,7 @@ import albedo_model.{
 import albedo_model/cost
 import albedo_model_stream.{type Reducer}
 import albedo_model_stream/http
+import albedo_openai/catalog as openai_catalog
 import albedo_openai/refusal
 import albedo_openai/request
 import albedo_openai/stream as reducer
@@ -127,7 +128,7 @@ pub fn encode_request(
     ChatCompletions -> "/chat/completions"
   }
   Ok(Exchange(
-    string.remove_suffix(client.base_url, "/") <> path,
+    openai_catalog.root(client.base_url) <> path,
     headers(client, []),
     body,
     client.timeout_ms,

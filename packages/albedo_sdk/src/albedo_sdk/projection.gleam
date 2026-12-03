@@ -179,36 +179,47 @@ fn response_semantics(
 }
 
 fn response_text(item: types.ReplayItem) -> Result(String, String) {
-  let decoder = {
+  let guard = {
     use role <- decode.field("role", decode.string)
-    use content <- decode.field("content", decode.list(response_part_decoder()))
+    use _ <- decode.field("content", decode.list(response_part_guard()))
     case role {
-      "assistant" -> decode.success(string.concat(content))
-      _ -> decode.failure("", "assistant response message")
+      "assistant" -> decode.success(Nil)
+      _ -> decode.failure(Nil, "assistant response message")
     }
   }
-  inspect(item, decoder, "Responses assistant message")
+  use _ <- result.try(inspect(item, guard, "Responses assistant message"))
+  use parts <- result.map(inspect_parts(item, "Responses assistant message"))
+  parts.spoken
 }
 
-fn response_part_decoder() -> decode.Decoder(String) {
+fn response_part_guard() -> decode.Decoder(Nil) {
   use kind <- decode.field("type", decode.string)
   case kind {
-    "output_text" -> {
-      use text <- decode.field("text", decode.string)
-      decode.success(text)
-    }
-    "refusal" -> {
-      use text <- decode.field("refusal", decode.string)
-      decode.success(text)
-    }
-    other -> decode.failure("", "portable response content part, got " <> other)
+    "output_text" ->
+      decode.field("text", decode.string, fn(_) { decode.success(Nil) })
+    "refusal" ->
+      decode.field("refusal", decode.string, fn(_) { decode.success(Nil) })
+    other ->
+      decode.failure(Nil, "portable response content part, got " <> other)
   }
 }
 
 fn response_call_semantics(
   item: types.ReplayItem,
 ) -> Result(types.ToolCall, String) {
-  inspect(item, replay.function_call_decoder(), "Responses function call")
+  let guard = {
+    use status <- decode.optional_field("status", "completed", decode.string)
+    case status {
+      "completed" -> decode.success(Nil)
+      _ -> decode.failure(Nil, "completed function call with identity")
+    }
+  }
+  use _ <- result.try(inspect(item, guard, "Responses function call"))
+  use parts <- result.try(inspect_parts(item, "Responses function call"))
+  case parts.calls {
+    [call] if call.id != "" && call.name != "" -> Ok(call)
+    _ -> Error("Responses function call: completed function call with identity")
+  }
 }
 
 type ChatSemantic {
@@ -216,38 +227,44 @@ type ChatSemantic {
 }
 
 fn chat_semantics(item: types.ReplayItem) -> Result(ChatSemantic, String) {
-  let decoder = {
+  let guard = {
     use fields <- decode.then(decode.dict(decode.string, decode.dynamic))
     use _ <- decode.then(reject_chat_semantics(fields))
-    use content <- decode.optional_field(
-      "content",
-      None,
-      decode.optional(decode.string),
-    )
-    use refusal <- decode.optional_field(
-      "refusal",
-      None,
-      decode.optional(decode.string),
-    )
-    use calls <- decode.optional_field(
+    decode.optional_field(
       "tool_calls",
       [],
-      decode.list(chat_call_decoder()),
+      decode.optional(decode.list(chat_call_kind_guard()))
+        |> decode.map(option.unwrap(_, [])),
+      decode.success,
     )
-    let text =
-      list.filter_map([content, refusal], fn(value) {
-        case value {
-          Some(text) -> Ok(text)
-          None -> Error(Nil)
-        }
-      })
-    let summary = case events.thinking_text(item) {
-      "" -> []
-      text -> [text]
-    }
-    decode.success(ChatSemantic(list.append(summary, text), calls))
   }
-  inspect(item, decoder, "Chat Completions assistant message")
+  use _ <- result.try(inspect(item, guard, "Chat Completions assistant message"))
+  use parts <- result.try(inspect_parts(
+    item,
+    "Chat Completions assistant message",
+  ))
+  use _ <- result.try(
+    case list.all(parts.calls, fn(call) { call.id != "" && call.name != "" }) {
+      True -> Ok(Nil)
+      False ->
+        Error(
+          "Chat Completions assistant message: function tool call with identity",
+        )
+    },
+  )
+  let summary = case events.thinking_text(item) {
+    "" -> []
+    text -> [text]
+  }
+  let content = case parts.text {
+    "" -> []
+    text -> [text]
+  }
+  let refusal = case parts.refusal {
+    Some(text) if text != "" -> [text]
+    _ -> []
+  }
+  Ok(ChatSemantic(list.flatten([summary, content, refusal]), parts.calls))
 }
 
 fn reject_chat_semantics(
@@ -264,22 +281,20 @@ fn reject_chat_semantics(
   }
 }
 
-fn chat_call_decoder() -> decode.Decoder(types.ToolCall) {
-  use id <- decode.field("id", decode.string)
+fn chat_call_kind_guard() -> decode.Decoder(Nil) {
   use kind <- decode.optional_field("type", "function", decode.string)
-  use call <- decode.field("function", {
-    use name <- decode.field("name", decode.string)
-    use arguments <- decode.field("arguments", decode.string)
-    decode.success(#(name, arguments))
-  })
-  case kind == "function" && id != "" && call.0 != "" {
-    True -> decode.success(types.ToolCall(id, call.0, call.1))
-    False ->
-      decode.failure(
-        types.ToolCall(id, call.0, call.1),
-        "function tool call with identity",
-      )
+  case kind {
+    "function" -> decode.success(Nil)
+    _ -> decode.failure(Nil, "function tool call with identity")
   }
+}
+
+fn inspect_parts(
+  item: types.ReplayItem,
+  context: String,
+) -> Result(events.ReplayParts, String) {
+  events.replay_parts(item)
+  |> result.replace_error(context <> ": invalid replay item")
 }
 
 fn empty_chat() -> ChatSemantic {
@@ -428,7 +443,7 @@ fn replay_item(
   protocol: types.Protocol,
   value: json.Json,
 ) -> Result(types.ReplayItem, String) {
-  json.parse(json.to_string(value), types.replay_decoder(protocol))
+  types.replay_from_json(protocol, value)
   |> result.map_error(fn(error) {
     "could not construct portable replay item: " <> string.inspect(error)
   })
