@@ -7,6 +7,7 @@ import albedo_http/buffered
 import albedo_http/test_server.{ContentLength}
 import albedo_http/tls
 import gleam/option.{None, Some}
+import gleam/uri
 
 /// Plain HTTP with no roots: a direct request still reads `trust`, which
 /// OTP's store would answer only where the machine has one.
@@ -71,4 +72,13 @@ pub fn a_refused_guard_is_a_stream_error_test() -> Nil {
     )
   assert buffered.describe(error) == "{request_refused,<<\"refused\">>}"
   test_server.stop(fixture)
+}
+
+pub fn catalog_redirects_cannot_downgrade_even_to_loopback_test() -> Nil {
+  let assert Ok(origin) = uri.parse("https://catalog.example/models")
+  assert buffered.redirect_target(origin, "http://127.0.0.1/models")
+    == Error(Nil)
+  let assert Ok(safe) = buffered.redirect_target(origin, "/next.json#ignored")
+  assert uri.to_string(safe) == "https://catalog.example/next.json"
+  Nil
 }

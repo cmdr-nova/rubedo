@@ -98,10 +98,31 @@ pub fn send(
         True -> 5
         False -> 0
       }
-      routed(options, method, url, headers, body, deadline, redirects)
+      routed(
+        options,
+        method,
+        url,
+        headers,
+        body,
+        deadline,
+        #(redirects, fn(_) { True }),
+      )
       |> result.map_error(Stream)
     }
   }
+}
+
+/// GET over the validated redirect path even for direct connections.
+pub fn get_validated(
+  options: Options,
+  url: String,
+  headers: List(#(String, String)),
+  timeout_ms: Int,
+  allow_redirect: fn(String) -> Bool,
+) -> Result(Response, Error) {
+  let deadline = albedo_clock.monotonic_ms() + timeout_ms
+  routed(options, "GET", url, headers, None, deadline, #(5, allow_redirect))
+  |> result.map_error(Stream)
 }
 
 /// Where each URL redirects to, asked concurrently with one HEAD that is
@@ -309,8 +330,9 @@ fn routed(
   headers: List(#(String, String)),
   body: Option(Body),
   deadline: Int,
-  redirects: Int,
+  redirect_policy: #(Int, fn(String) -> Bool),
 ) -> Result(Response, albedo_http.Error) {
+  let #(redirects, allowed) = redirect_policy
   let name = string.uppercase(method)
   let #(sent, bytes) = case body {
     None -> #(headers, <<>>)
@@ -335,11 +357,10 @@ fn routed(
   let target = {
     use location <- result.try(list.key_find(response.headers, "location"))
     use base <- result.try(uri.parse(url))
-    use relative <- result.try(uri.parse(location))
-    use target <- result.try(uri.merge(base, relative))
-    case base.scheme == Some("https") && target.scheme != Some("https") {
-      True -> Error(Nil)
-      False -> Ok(#(base, uri.Uri(..target, fragment: None)))
+    use target <- result.try(redirect_target(base, location))
+    case allowed(uri.to_string(target)) {
+      True -> Ok(#(base, target))
+      False -> Error(Nil)
     }
   }
   case
@@ -358,9 +379,25 @@ fn routed(
           && { same || !list.contains(["authorization", "cookie"], header) }
         })
       let url = uri.to_string(target)
-      routed(options, method, url, headers, body, deadline, redirects - 1)
+      routed(options, method, url, headers, body, deadline, #(
+        redirects - 1,
+        allowed,
+      ))
     }
     _, _ -> Ok(response)
+  }
+}
+
+/// Resolve a redirect location without allowing a TLS downgrade.
+pub fn redirect_target(
+  base: uri.Uri,
+  location: String,
+) -> Result(uri.Uri, Nil) {
+  use relative <- result.try(uri.parse(location))
+  use target <- result.try(uri.merge(base, relative))
+  case base.scheme == Some("https") && target.scheme != Some("https") {
+    True -> Error(Nil)
+    False -> Ok(uri.Uri(..target, fragment: None))
   }
 }
 
