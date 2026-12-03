@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import builtins
 from collections.abc import Callable, Sequence
 import os
@@ -8,6 +9,7 @@ from typing import cast
 from albedo_api import Host, HostMedia, PythonApi, Record, Text
 
 host: Host
+DiscordError: type[Exception]
 active_media_cell: Callable[[], str] | None = None
 attach_host_media: Callable[[str, HostMedia, float | None], str] | None = None
 
@@ -116,6 +118,30 @@ class Discord:
         )
         return Text(attach_host_media(cell_id, media, fps))
 
+    async def fetch_media(self, ref: str) -> bytes:
+        """The bytes of one Discord media ref: an attachment, sticker, or custom
+        emoji, at most 20 MiB. Use a ref from a Discord event or history, not a
+        URL. Write them before handing them to a tool.
+
+        The host carries a few MiB per reply, so a larger file takes several
+        calls.
+        """
+        pages: builtins.list[bytes] = []
+        offset = 0
+        while True:
+            page = cast(
+                dict[str, object],
+                await host("discord.fetch_media", {"ref": ref, "offset": offset}),
+            )
+            data = page.get("data")
+            if not isinstance(data, str):
+                raise DiscordError("discord", "the host sent no media bytes")
+            pages.append(base64.b64decode(data, validate=True))
+            next_offset = page.get("next_offset")
+            if next_offset is None:
+                return b"".join(pages)
+            offset = cast(int, next_offset)
+
     async def react(self, channel: str, message: str | int, emoji: str) -> None:
         """React to a message number with a unicode emoji, or name:id for a custom one."""
         await host(
@@ -134,8 +160,9 @@ class Discord:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host, active_media_cell, attach_host_media
+    global host, DiscordError, active_media_cell, attach_host_media
     host = api.host
+    DiscordError = api.HostError
     active_media_cell = api.active_media_cell
     attach_host_media = api.attach_host_media
     return {"discord": Discord(), "DiscordError": api.HostError}

@@ -17,6 +17,7 @@ import os
 import random
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,6 +30,10 @@ DEFAULT_API = "https://discord.com/api/v10"
 DISCORD_CDN = "https://cdn.discordapp.com"
 DISCORD_MEDIA_HOSTS = {"cdn.discordapp.com", "media.discordapp.net"}
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
+# A page burst asks for one file in pieces; the download it already has is
+# served for this long, and at most this many are held.
+MEDIA_CACHE_SECONDS = 60.0
+MEDIA_CACHE_FILES = 2
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # discord has separate typing, message, and reaction intents for guilds and dms.
 INTENTS = sum(1 << bit for bit in (0, 9, 10, 11, 12, 13, 14, 15))
@@ -401,12 +406,48 @@ class Cache:
         return result
 
 
+class MediaCache:
+    """Downloads kept for the requests a page burst makes.
+
+    Keyed by the url the bot derived from an authorized media request, and the
+    daemon resolves and checks the ref on every request, so a kept download
+    never reaches a session it was not fetched for. A file past its minute is
+    dropped on the next use, and `prune` runs on the heartbeat, so the helper
+    holds at most `MEDIA_CACHE_FILES` downloads of `MAX_MEDIA_BYTES` each.
+    """
+
+    def __init__(self) -> None:
+        self.files: dict[str, tuple[float, bytes]] = {}
+
+    def get(self, url: str, now: float) -> bytes | None:
+        entry = self.files.pop(url, None)
+        if entry is None:
+            return None
+        taken, data = entry
+        if now - taken > MEDIA_CACHE_SECONDS:
+            return None
+        self.files[url] = entry
+        return data
+
+    def put(self, url: str, data: bytes, now: float) -> None:
+        self.files.pop(url, None)
+        self.files[url] = (now, data)
+        while len(self.files) > MEDIA_CACHE_FILES:
+            del self.files[next(iter(self.files))]
+
+    def prune(self, now: float) -> None:
+        for url, (taken, _) in list(self.files.items()):
+            if now - taken > MEDIA_CACHE_SECONDS:
+                del self.files[url]
+
+
 class Bot:
     def __init__(self, token: str, api: str, proxy: albedo_proxy.Route | None) -> None:
         self.proxy = proxy
         self.rest = Rest(api, token, proxy)
         self.token = token
         self.cache = Cache()
+        self.media = MediaCache()
         self.user: dict[str, Any] | None = None
         self.application_id: str | None = None
         self.session_id: str | None = None
@@ -563,6 +604,8 @@ class Bot:
                 await ws.send(json.dumps({"op": 1, "d": self.seq}))
             except ConnectionClosed:
                 return
+            # The helper's only steady clock: expired downloads leave memory.
+            self.media.prune(time.monotonic())
             await asyncio.sleep(interval)
 
     async def dispatch(self, name: str, data: dict[str, Any]) -> bool:
@@ -834,6 +877,18 @@ class Bot:
                 break
         return found[:CATCH_UP_LIMIT]
 
+    async def media_bytes(self, url: str) -> bytes:
+        """`url` downloaded, or the copy a page burst made a moment ago."""
+        now = time.monotonic()
+        held = self.media.get(url, now)
+        if held is not None:
+            return held
+        data = await asyncio.to_thread(
+            download_media, url, self.rest.base, self.rest.proxy
+        )
+        self.media.put(url, data, now)
+        return data
+
     # -- operations -----------------------------------------------------
 
     async def post_parts(
@@ -933,9 +988,7 @@ class Bot:
             raise ValueError(
                 "can only show discord attachments, stickers, and custom emotes"
             )
-        data = await asyncio.to_thread(
-            download_media, url, self.rest.base, self.rest.proxy
-        )
+        data = await self.media_bytes(url)
         if apng:
             data = static_png(data)
         return {"data": base64.b64encode(data).decode("ascii")}

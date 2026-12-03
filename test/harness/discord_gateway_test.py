@@ -140,6 +140,34 @@ class DiscordMediaTest(unittest.IsolatedAsyncioTestCase):
                 )
         self.assertEqual(reply["data"], png)
 
+    async def test_the_pages_of_one_file_download_it_once(self):
+        """A page burst asks the helper again for the same ref; the download it
+        already has answers, so Discord's CDN serves the file once."""
+        with FakeDiscord() as fake:
+            channel_id = fake.dm_channel(ALICE["id"])
+            url = fake.add_asset("/attachments/movie.mov", b"movie")
+            message_id = fake.post(
+                channel_id,
+                "files",
+                author=ALICE,
+                attachments=[{"id": "10", "url": url, "size": 5}],
+            )
+            bot = albedo_discord.Bot(fake.token, fake.api_url, None)
+            request = {
+                "kind": "attachment",
+                "channel_id": channel_id,
+                "message_id": message_id,
+                "asset_id": "10",
+            }
+            with patch.object(
+                albedo_discord, "download_media", return_value=b"movie"
+            ) as cdn:
+                first = await bot.op_media(request)
+                second = await bot.op_media(request)
+                cdn.assert_called_once()
+        self.assertEqual(first, second)
+        self.assertEqual(base64.b64decode(second["data"]), b"movie")
+
     async def test_attachment_is_bounded_by_metadata_headers_and_body(self):
         limit = 4
         with FakeDiscord() as fake:
@@ -646,6 +674,30 @@ class DiscordGatewayTest(unittest.TestCase):
         bot.online()
         bot.ask("guilds")
         self.assertNotIn(self.fake.token, json.dumps(bot.seen))
+
+
+class MediaCacheTest(unittest.TestCase):
+    """The kept downloads behind a page burst, with time passed in."""
+
+    def test_a_download_lives_for_a_burst_and_then_leaves_memory(self):
+        with patch.object(albedo_discord, "MEDIA_CACHE_SECONDS", 60.0):
+            cache = albedo_discord.MediaCache()
+            cache.put("a", b"bytes", 0.0)
+            self.assertEqual(cache.get("a", 59.0), b"bytes")
+            self.assertIsNone(cache.get("a", 61.0))
+            self.assertEqual(cache.files, {})
+            cache.put("a", b"bytes", 0.0)
+            cache.prune(61.0)
+            self.assertEqual(cache.files, {})
+
+    def test_the_download_not_asked_for_since_leaves_at_the_bound(self):
+        with patch.object(albedo_discord, "MEDIA_CACHE_FILES", 2):
+            cache = albedo_discord.MediaCache()
+            cache.put("a", b"a", 0.0)
+            cache.put("b", b"b", 1.0)
+            self.assertEqual(cache.get("a", 2.0), b"a")
+            cache.put("c", b"c", 3.0)
+            self.assertEqual(list(cache.files), ["a", "c"])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ the real bot process connects to."""
 
 import base64
 from contextlib import closing, contextmanager
+import hashlib
 import json
 import re
 import sqlite3
@@ -328,7 +329,9 @@ class DiscordTests(unittest.TestCase):
                     "attachment = row.attachments[0]\n"
                     f"assert attachment['ref'] == {ref[1]!r}\n"
                     "assert 'url' not in attachment\n"
-                    "print(await discord.show_media(attachment['ref']))"
+                    "print(await discord.show_media(attachment['ref']))\n"
+                    "data = await discord.fetch_media(attachment['ref'])\n"
+                    "print('FETCHED', len(data), hashlib.sha256(data).hexdigest())"
                 )
             return text("routed message received")
 
@@ -350,6 +353,10 @@ class DiscordTests(unittest.TestCase):
         self.app.idle(self.session, timeout=30)
         found = "data:image/png;base64," + base64.b64encode(image).decode()
         self.assertIn(found, visible(self.requests()[-1]["input"]))
+        fetched = f"FETCHED {len(image)} {hashlib.sha256(image).hexdigest()}"
+        self.assertIn(fetched, visible(self.requests()[-1]["input"]))
+        # the preview and the fetch shared one download from the fake CDN
+        self.assertEqual(len(self.fake.asset_requests), 1)
         self.assertNotIn(
             url, visible(self.requests()[self.first_seen(called)]["input"])
         )

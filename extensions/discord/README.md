@@ -52,7 +52,7 @@ request with the queued messages.
 ## Kernel binding
 
 [`discord.py`](../../python/albedo_plugins/discord.py) exposes `send`, `dm`,
-`history`, `show_media`, `react`, `channels`, and `status`.
+`history`, `show_media`, `fetch_media`, `react`, `channels`, and `status`.
 [`refs.gleam`](src/albedo_ext_discord/refs.gleam) maps short handles (`c3`) and
 channel names.
 
@@ -69,6 +69,10 @@ model's size limit scale down rather than failing. Clips follow
 holds them until the
 [cell returns](../../robot-docs/kernel.md#daemon-held-cell-media). GIF and
 Lottie stickers are unsupported.
+
+`await discord.fetch_media(ref)` returns the same ref's bytes to Python (at most
+20 MiB), paged across reply frames and joined by the binding; the helper caches
+downloads briefly so Discord serves multi-page reads once.
 
 ## Outbound routing
 

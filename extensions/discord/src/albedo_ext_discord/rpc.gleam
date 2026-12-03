@@ -16,6 +16,7 @@ import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -377,6 +378,39 @@ pub fn media(
   ref: String,
 ) -> Result(BitArray, #(String, String)) {
   fetch_media(gateway, db, session, ref) |> result.map_error(describe)
+}
+
+/// The most one reply carries: a kernel frame is at most 8 MiB, and base64
+/// holds four thirds of the bytes it encodes.
+pub const media_page_bytes = 5_242_880
+
+/// One page of a file's bytes from `offset`, and where the next page starts.
+/// A file too large for one frame takes several replies.
+pub fn media_page(
+  bytes: BitArray,
+  offset: Int,
+) -> Result(#(BitArray, Option(Int)), #(String, String)) {
+  let size = bit_array.byte_size(bytes)
+  case offset < 0 {
+    True -> Error(#("invalid", "offset must be nonnegative"))
+    False -> {
+      let take = int.min(media_page_bytes, size - offset)
+      use page <- result.try(
+        bit_array.slice(bytes, offset, take)
+        |> result.replace_error(#(
+          "invalid",
+          "offset is past the end of that discord file",
+        )),
+      )
+      let next = offset + take
+      Ok(
+        #(page, case next < size {
+          True -> Some(next)
+          False -> None
+        }),
+      )
+    }
+  }
 }
 
 const max_media_bytes = 20_971_520
