@@ -765,11 +765,17 @@ pub fn peers_support_order_independent_lookup_denial_and_retain_test() -> Nil {
   assert peers.lookup_status(reg_ab, peers.discord_gateway()) == peers.Starting
   assert peers.lookup_status(reg_ab, peers.discord_memory()) == peers.Starting
 
-  // Authorized publishers register in either order and authorized consumers see Present.
+  // Authorized publishers register in either order; registrations stay
+  // staged, and consumers see Starting, until the host settles the active set.
   let assert Ok(Nil) =
     peers.register(scoped_discord, peers.discord_gateway(), gateway)
   let assert Ok(Nil) =
     peers.register(scoped_honcho, peers.discord_memory(), memory)
+  assert peers.lookup_status(scoped_honcho, peers.discord_gateway())
+    == peers.Starting
+  assert peers.lookup_status(scoped_discord, peers.discord_memory())
+    == peers.Starting
+  peers.retain(reg_ab, ["discord", "honcho"])
   let assert peers.Present(_) =
     peers.lookup_status(scoped_honcho, peers.discord_gateway())
   let assert Some(_) = peers.lookup(scoped_honcho, peers.discord_gateway())
@@ -819,9 +825,42 @@ pub fn peers_support_order_independent_lookup_denial_and_retain_test() -> Nil {
       peers.discord_gateway(),
       gateway,
     )
+  peers.retain(reg_ba, ["discord", "honcho"])
   let assert Some(_) = peers.lookup(reg_ba, peers.discord_memory())
   let assert Some(_) = peers.lookup(reg_ba, peers.discord_gateway())
   stop_ba()
+
+  // A publisher that registers and then fails startup never becomes visible:
+  // a consumer starting in between sees Starting, then Unavailable.
+  let assert Ok(#(reg_q, stop_q)) = peers.start(["discord", "honcho"])
+  let assert Ok(Nil) =
+    peers.register(peers.scope(reg_q, "honcho"), peers.discord_memory(), memory)
+  assert peers.lookup_status(
+      peers.scope(reg_q, "discord"),
+      peers.discord_memory(),
+    )
+    == peers.Starting
+  peers.retain(reg_q, ["discord"])
+  assert peers.lookup_status(
+      peers.scope(reg_q, "discord"),
+      peers.discord_memory(),
+    )
+    == peers.Unavailable
+  stop_q()
+
+  // A stopped registry refuses instead of panicking its callers.
+  let assert Ok(#(reg_stopped, stop_stopped)) = peers.start(["discord"])
+  stop_stopped()
+  stop_stopped()
+  assert peers.lookup_status(reg_stopped, peers.discord_memory())
+    == peers.Unavailable
+  let assert Error(_) =
+    peers.register(
+      peers.scope(reg_stopped, "discord"),
+      peers.discord_gateway(),
+      gateway,
+    )
+  peers.retain(reg_stopped, ["discord"])
 
   // Uninstalled publisher reports NotInstalled before and after retain.
   let assert Ok(#(reg_no_honcho, stop_no_honcho)) = peers.start(["discord"])
@@ -953,6 +992,31 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
   let assert Ok(honcho) =
     credentials.service(home, "honcho", decode.at(["token"], decode.string))
   assert honcho == "abc"
+
+  // A nested update to another section survives the outer commit, and a
+  // nested update to the same section is refused instead of lost.
+  let assert Ok(Nil) =
+    credentials.update_section(home, "honcho", fn(s) {
+      let assert Ok(Nil) =
+        credentials.update_section(home, "other", fn(o) {
+          Ok(dict.insert(o, "key", dynamic.string("kept")))
+        })
+      Ok(dict.insert(s, "token", dynamic.string("def")))
+    })
+  let assert Ok("kept") =
+    credentials.service(home, "other", decode.at(["key"], decode.string))
+  let assert Ok("def") =
+    credentials.service(home, "honcho", decode.at(["token"], decode.string))
+  let assert Error(_) =
+    credentials.update_section(home, "honcho", fn(s) {
+      let assert Ok(Nil) =
+        credentials.update_section(home, "honcho", fn(inner) {
+          Ok(dict.insert(inner, "token", dynamic.string("inner")))
+        })
+      Ok(dict.insert(s, "token", dynamic.string("outer")))
+    })
+  let assert Ok("inner") =
+    credentials.service(home, "honcho", decode.at(["token"], decode.string))
 
   let _ = del_dir_r(home)
   Nil

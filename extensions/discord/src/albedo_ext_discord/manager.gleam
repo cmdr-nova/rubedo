@@ -21,6 +21,7 @@ import albedo_process/actor_call
 import albedo_sdk/input
 import albedo_sdk/network
 import albedo_sdk/storage
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -137,7 +138,7 @@ pub fn start(
   invalidate: Invalidate,
   enabled: fn() -> Bool,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
-  start_with(manager, db, inbox, invalidate, enabled, port.open)
+  start_with(manager, db, inbox, invalidate, enabled, port.open, None)
 }
 
 /// Starts the gateway with a consumer for approved external messages.
@@ -149,22 +150,11 @@ pub fn start_with_memory(
   enabled: fn() -> Bool,
   memory: Option(memory.Hooks),
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
-  initialise(manager, db, inbox, invalidate, enabled, port.open, memory)
+  start_with(manager, db, inbox, invalidate, enabled, port.open, memory)
 }
 
-/// `start`, with bot processes started by `open`.
+/// `start_with_memory`, with bot processes started by `open`.
 pub fn start_with(
-  manager: Manager,
-  db: storage.Storage,
-  inbox: input.Inbox,
-  invalidate: Invalidate,
-  enabled: fn() -> Bool,
-  open: port.Opener,
-) -> Result(actor.Started(Subject(Message)), actor.StartError) {
-  initialise(manager, db, inbox, invalidate, enabled, open, None)
-}
-
-fn initialise(
   manager: Manager,
   db: storage.Storage,
   inbox: input.Inbox,
@@ -385,9 +375,16 @@ pub fn changed(invalidate: Invalidate, bot: String) -> Nil {
   )
 }
 
-/// A failed read keeps every bot as it is until the next tick.
+/// A failed read keeps every bot as it is until the next tick, and so does a
+/// memory peer that has yet to settle: a bot started before then could deliver
+/// a message the peer never captures.
 fn reconciled(state: State) -> State {
   let state = State(..state, debounce_ms: config.debounce_ms())
+  let settled = case state.memory {
+    Some(hooks) -> hooks.settled()
+    None -> True
+  }
+  use <- bool.guard(!settled, state)
   case ledger.runnable(state.db) {
     Error(_) -> state
     Ok(rows) -> {

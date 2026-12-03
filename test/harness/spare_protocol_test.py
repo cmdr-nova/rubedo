@@ -2,6 +2,10 @@
 
 The daemon discards unused spares by closing their private adoption channel.
 E2E teardown does not expose the launcher's inherited stderr or exit status.
+
+A spare also preloads the modules default sessions declare. It must accept the
+same spellings session loading accepts, bare or qualified in any order, or no
+spare ever starts.
 """
 
 import json
@@ -27,6 +31,26 @@ class SpareProtocolTest(unittest.TestCase):
         self.assertIn("ready", json.loads(result.stdout))
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual(result.stderr, b"")
+
+    def test_spare_preloads_bare_and_qualified_module_names(self):
+        for modules in (
+            ["albedo_plugins.checklist", "checklist"],
+            ["checklist", "albedo_plugins.checklist"],
+        ):
+            with self.subTest(modules=modules):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(PYTHON / "albedo_spare.py"),
+                        "",
+                        json.dumps(modules),
+                    ],
+                    input=b"",
+                    capture_output=True,
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertIn("ready", json.loads(result.stdout))
 
     def test_partial_adoption_is_still_an_error(self):
         result = subprocess.run(

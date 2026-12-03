@@ -165,6 +165,10 @@ pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
 
 /// Atomically read, change, and save one section of `creds.json` under `home`'s
 /// settings lock. Unchanged sections skip committing.
+///
+/// The lock is reentrant, so `change` may update other sections. The document
+/// is read again before merging so those updates survive; a nested update to
+/// this same section is refused rather than silently overwritten.
 pub fn update_section(
   home: String,
   section: String,
@@ -175,16 +179,16 @@ pub fn update_section(
     Error("credential section name cannot be empty"),
   )
   settings_documents.with_lock(home, fn() {
-    use creds <- result.try(settings_documents.read(home, "creds.json"))
-    use document <- result.try(
-      decode.run(creds, decode.dict(decode.string, decode.dynamic))
-      |> result.replace_error("invalid settings"),
-    )
-    use current <- result.try(settings_documents.object(creds, section))
+    use #(_, current) <- result.try(read_section(home, section))
     use next <- result.try(change(current))
     case next == current {
       True -> Ok(Nil)
       False -> {
+        use #(document, latest) <- result.try(read_section(home, section))
+        use <- bool.guard(
+          latest != current,
+          Error("credential section " <> section <> " changed during update"),
+        )
         let updated = dict.insert(document, section, dyn(next))
         settings_documents.commit_group(
           home,
@@ -193,6 +197,20 @@ pub fn update_section(
       }
     }
   })
+}
+
+/// The whole `creds.json` document and its `section` object.
+fn read_section(
+  home: String,
+  section: String,
+) -> Result(#(Dict(String, Dynamic), Dict(String, Dynamic)), String) {
+  use creds <- result.try(settings_documents.read(home, "creds.json"))
+  use document <- result.try(
+    decode.run(creds, decode.dict(decode.string, decode.dynamic))
+    |> result.replace_error("invalid settings"),
+  )
+  use current <- result.try(settings_documents.object(creds, section))
+  Ok(#(document, current))
 }
 
 fn read_config(home: String) -> Result(Dynamic, Nil) {

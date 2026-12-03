@@ -536,6 +536,22 @@ lookup(Table, Key) -> ets:lookup(Table, Key).
     erlang_registrations.calls(
       "-import(gen_server, [start_link/4]).\nf() -> start_link({local, x}, m, [], []).",
     )
+  // Imports resolve by name and arity, before auto-imported BIFs: a later
+  // same-named import of another arity does not hide the earlier one, and an
+  // explicit ets:whereis/1 import is not erlang:whereis.
+  let assert [#("ets:insert", 3)] =
+    erlang_registrations.calls(
+      "-import(ets, [insert/2]).\n-import(gb_trees, [insert/3]).\nf(T) -> insert(T, {key, fun(X) -> X, ok end}).",
+    )
+  let assert [] =
+    erlang_registrations.calls(
+      "-import(ets, [insert/2]).\n-import(gb_trees, [insert/3]).\nf(T) -> insert(k, v, T).",
+    )
+  let assert [#("ets:whereis", 2)] =
+    erlang_registrations.calls(
+      "-import(ets, [whereis/1]).\nf() -> whereis(tab).",
+    )
+  let assert [] = erlang_registrations.calls("f() -> register(a, b, c).")
   let assert [] = erlang_registrations.calls("\"unterminated")
 }
 

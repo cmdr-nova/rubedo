@@ -276,6 +276,17 @@ class PythonPlugin(Protocol):
     ) -> "dict[str, object] | Awaitable[dict[str, object]]": ...
 
 
+def plugin_module(name: object) -> str:
+    """The importable module for a declared plugin name: a dotted name as given,
+    a bare one under `albedo_plugins`. Session loading and spare preloading
+    share it, so both accept exactly the same declarations."""
+    if not isinstance(name, str) or not all(
+        part.isidentifier() and not keyword.iskeyword(part) for part in name.split(".")
+    ):
+        raise ValueError(f"invalid Python plugin module: {name!r}")
+    return name if "." in name else "albedo_plugins." + name
+
+
 async def load_plugins(
     names: Sequence[str], api: PythonApi, namespace: dict[str, object]
 ) -> None:
@@ -289,12 +300,7 @@ async def load_plugins(
     """
     modules: dict[str, None] = {}
     for name in names:
-        if not isinstance(name, str) or not all(
-            part.isidentifier() and not keyword.iskeyword(part)
-            for part in name.split(".")
-        ):
-            raise ValueError(f"invalid Python plugin module: {name!r}")
-        module = name if "." in name else "albedo_plugins." + name
+        module = plugin_module(name)
         if module in modules:
             raise ValueError(f"duplicate Python plugin module: {module}")
         modules[module] = None

@@ -829,44 +829,15 @@ pub fn run(root: String) {
     "import albedo_sdk/peers\npub fn go(p, k, v) { #(peers.register(p, k, v), peers.lookup(p, k), peers.lookup_status(p, k)) }",
     0,
   )
-  // Local variable bindings shadow imported module qualifiers across scopes.
+  // A local sharing an import's qualifier does not hide the module: Gleam
+  // falls back to the module when the local's type lacks the field, and the
+  // lint cannot see types, so every such access counts.
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo_sdk/settings_store as store\npub fn f(store) { store.read }",
-    0,
-  )
-  check(
-    root,
-    extension_raw_store.rule,
-    "alpha/raw.gleam",
-    "import albedo_sdk/settings_store as store\npub fn f(make, raw, with_store) {\n  let store = make()\n  let assert Ok(s2) = raw\n  let _ = s2\n  let _ = store.read\n  use store <- with_store()\n  store.commit\n}",
-    0,
-  )
-  check_spans(
-    root,
-    extension_raw_store.rule,
-    "alpha/raw.gleam",
-    "import albedo_sdk/settings_store as store\npub fn f(x, make) {\n  #(fn(store) { store.read }, store.load)\n  case x {\n    Ok(store) -> store.read\n    Error(_) -> store.commit\n  }\n  {\n    let store = make()\n    store.read\n  }\n  store.with_lock\n}\npub fn g(x) {\n  let store = store.read(x)\n  store.read\n}",
-    [
-      #(
-        "albedo_sdk/settings_store.load is reserved for the host",
-        glance.Span(92, 102),
-      ),
-      #(
-        "albedo_sdk/settings_store.commit is reserved for the host",
-        glance.Span(159, 171),
-      ),
-      #(
-        "albedo_sdk/settings_store.with_lock is reserved for the host",
-        glance.Span(224, 239),
-      ),
-      #(
-        "albedo_sdk/settings_store.read is reserved for the host",
-        glance.Span(270, 280),
-      ),
-    ],
+    "import albedo_sdk/settings_store as store\npub fn f(store: Int) { #(store, store.load) }",
+    1,
   )
   check_errors(
     root,
@@ -1208,44 +1179,6 @@ fn check_at_errors(
         <> string.inspect(actual),
       )
       panic as "unexpected findings"
-    }
-  }
-}
-
-fn check_spans(
-  root: String,
-  make_rule: fn(index.Index) -> rule.Rule,
-  relative: String,
-  source: String,
-  expected: List(#(String, glance.Span)),
-) {
-  let path = "src/albedo_ext_" <> relative
-  write(root, path, source)
-  use indexed <- index.scoped(root)
-  let assert Ok(module) = glance.module(source)
-  let errors = rule.run_on_module(make_rule(indexed), module, source)
-  let actual =
-    errors
-    |> list.sort(fn(a, b) {
-      let sa = rule.error_location(a)
-      let sb = rule.error_location(b)
-      order.break_tie(
-        int.compare(sa.start, sb.start),
-        int.compare(sa.end, sb.end),
-      )
-    })
-    |> list.map(fn(err) { #(rule.error_message(err), rule.error_location(err)) })
-  case actual == expected {
-    True -> Nil
-    False -> {
-      io.println_error(
-        path
-        <> ": expected "
-        <> string.inspect(expected)
-        <> ", found "
-        <> string.inspect(actual),
-      )
-      panic as "unexpected finding spans"
     }
   }
 }

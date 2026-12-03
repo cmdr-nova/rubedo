@@ -118,7 +118,7 @@ type Token {
   Atom(name: String, line: Int)
   Mark(text: String, line: Int)
   Dot(line: Int)
-  Integer(line: Int)
+  Integer(value: Int, line: Int)
   Other(line: Int)
 }
 
@@ -147,10 +147,17 @@ fn token_decoder() -> decode.Decoder(Token) {
       use name <- decode.subfield([2], atom_name_decoder())
       decode.success(Atom(name, line))
     }
-    "(" | ")" | "[" | "]" | "{" | "}" | ":" | "," | "-" | "/" ->
+    "(" | ")" | "[" | "]" | "{" | "}" | "<<" | ">>" | ":" | "," | "-" | "/" ->
+      decode.success(Mark(tag, line))
+    // Reserved words that open or close an expression block, so an argument
+    // count skips the commas inside them.
+    "fun" | "begin" | "case" | "if" | "receive" | "try" | "maybe" | "end" ->
       decode.success(Mark(tag, line))
     "dot" -> decode.success(Dot(line))
-    "integer" -> decode.success(Integer(line))
+    "integer" -> {
+      use value <- decode.subfield([2], decode.int)
+      decode.success(Integer(value, line))
+    }
     _ -> decode.success(Other(line))
   }
 }
@@ -167,8 +174,8 @@ fn atom_name_decoder() -> decode.Decoder(String) {
 fn collect_imports(
   tokens: List(Token),
   at_form_start: Bool,
-  imports: Dict(String, String),
-) -> Dict(String, String) {
+  imports: Dict(#(String, Int), String),
+) -> Dict(#(String, Int), String) {
   case tokens {
     [] -> imports
     [
@@ -196,27 +203,31 @@ fn collect_imports(
 fn parse_import_list(
   tokens: List(Token),
   module: String,
-  imports: Dict(String, String),
-) -> #(Dict(String, String), List(Token)) {
+  imports: Dict(#(String, Int), String),
+) -> #(Dict(#(String, Int), String), List(Token)) {
   case tokens {
     [Mark("]", _), Mark(")", _), ..rest] -> #(imports, rest)
-    [Atom(function, _), Mark("/", _), Integer(_), Mark(",", _), ..rest] ->
-      parse_import_list(rest, module, dict.insert(imports, function, module))
+    [Atom(function, _), Mark("/", _), Integer(arity, _), Mark(",", _), ..rest] ->
+      parse_import_list(
+        rest,
+        module,
+        dict.insert(imports, #(function, arity), module),
+      )
     [
       Atom(function, _),
       Mark("/", _),
-      Integer(_),
+      Integer(arity, _),
       Mark("]", _),
       Mark(")", _),
       ..rest
-    ] -> #(dict.insert(imports, function, module), rest)
+    ] -> #(dict.insert(imports, #(function, arity), module), rest)
     _ -> #(imports, tokens)
   }
 }
 
 fn scan(
   remaining: List(Token),
-  imports: Dict(String, String),
+  imports: Dict(#(String, Int), String),
   found: List(#(String, Int)),
 ) -> List(#(String, Int)) {
   case remaining {
@@ -285,24 +296,65 @@ fn scan(
     // A remote call whose module is not a literal atom, such as
     // `?MODULE:register(x)` or `Mod:register(x)`, does not call the bare BIF.
     [Mark(":", _), Atom(_, _), ..rest] -> scan(rest, imports, found)
-    [Atom("registered", line), Mark("(", _), Mark(")", _), ..rest] ->
-      scan(rest, imports, [#("erlang:registered", line), ..found])
-    [Atom(function, line), Mark("(", _) as open, ..rest] ->
-      case function {
-        "register" | "unregister" | "whereis" ->
-          scan(rest, imports, [#("erlang:" <> function, line), ..found])
-        _ ->
-          case dict.get(imports, function) {
-            Ok(module) ->
-              scan(
-                rest,
-                imports,
-                list.append(call(module, function, line, [open, ..rest]), found),
-              )
-            Error(Nil) -> scan(rest, imports, found)
-          }
+    // A bare call resolves to an explicit import of that name and arity
+    // first, and only then to an auto-imported BIF.
+    [Atom(function, line), Mark("(", _) as open, ..rest] -> {
+      let arity = arity(rest, 0, 0, False)
+      case dict.get(imports, #(function, arity)), function, arity {
+        Ok(module), _, _ ->
+          scan(
+            rest,
+            imports,
+            list.append(call(module, function, line, [open, ..rest]), found),
+          )
+        Error(Nil), "registered", 0
+        | Error(Nil), "register", 2
+        | Error(Nil), "unregister", 1
+        | Error(Nil), "whereis", 1
+        -> scan(rest, imports, [#("erlang:" <> function, line), ..found])
+        Error(Nil), _, _ -> scan(rest, imports, found)
       }
+    }
     [_, ..rest] -> scan(rest, imports, found)
+  }
+}
+
+/// How many arguments a call passes, given the tokens after its opening
+/// parenthesis: the top-level commas before the closing one, plus one when
+/// anything precedes it.
+fn arity(tokens: List(Token), depth: Int, commas: Int, any: Bool) -> Int {
+  case tokens {
+    [] | [Dot(_), ..] ->
+      case any {
+        True -> commas + 1
+        False -> 0
+      }
+    [Mark(")", _), ..] if depth == 0 ->
+      case any {
+        True -> commas + 1
+        False -> 0
+      }
+    [Mark(",", _), ..rest] if depth == 0 -> arity(rest, depth, commas + 1, True)
+    // An anonymous `fun (...) -> ... end` opens a block closed by `end`; a
+    // `fun name/1` reference opens nothing.
+    [Mark("fun", _), Mark("(", _) as open, ..rest] ->
+      arity([open, ..rest], depth + 1, commas, True)
+    [Mark("(", _), ..rest]
+    | [Mark("[", _), ..rest]
+    | [Mark("{", _), ..rest]
+    | [Mark("<<", _), ..rest]
+    | [Mark("begin", _), ..rest]
+    | [Mark("case", _), ..rest]
+    | [Mark("if", _), ..rest]
+    | [Mark("receive", _), ..rest]
+    | [Mark("try", _), ..rest]
+    | [Mark("maybe", _), ..rest] -> arity(rest, depth + 1, commas, True)
+    [Mark(")", _), ..rest]
+    | [Mark("]", _), ..rest]
+    | [Mark("}", _), ..rest]
+    | [Mark(">>", _), ..rest]
+    | [Mark("end", _), ..rest] -> arity(rest, depth - 1, commas, True)
+    [_, ..rest] -> arity(rest, depth, commas, True)
   }
 }
 

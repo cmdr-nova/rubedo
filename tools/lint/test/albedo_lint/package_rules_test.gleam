@@ -606,60 +606,27 @@ fn clock_and_duplicate_paths(root: String) -> Nil {
 
 fn clock_shadowing(root: String) -> Nil {
   let path = helper <> "src/albedo_demo/shadow.gleam"
-  // fn parameters shadow module qualifiers.
-  check(
-    root,
-    clock.rule,
-    path,
-    "import albedo_clock as clock\nimport gleam/erlang/process\npub fn f(process, clock) { #(process.sleep, process.send_after, clock.os_system_ms) }",
-    0,
-  )
-  // Anonymous fn parameters shadow only inside the fn body.
-  check_spans(
-    root,
-    clock.rule,
-    path,
-    "import gleam/erlang/process\npub fn f() { #(fn(process) { process.sleep }, process.sleep(1)) }",
-    [#("process.sleep uses unscaled VM time", glance.Span(74, 87))],
-  )
-  // let / let assert / use bind after evaluating the RHS / callback source.
-  check(
-    root,
-    clock.rule,
-    path,
-    "import albedo_clock as clock\nimport gleam/erlang/process\npub fn f(make, raw, with_proc) {\n  let clock = make()\n  let assert Ok(process) = raw\n  let a = #(clock.os_system_ms, process.sleep)\n  use process <- with_proc()\n  #(a, process.send_after)\n}",
-    0,
-  )
-  check_spans(
-    root,
-    clock.rule,
-    path,
-    "import albedo_clock as clock\npub fn f() {\n  let clock = clock.os_system_ms\n  clock.os_system_ms\n}",
-    [
-      #(
-        "albedo_clock.os_system_ms bypasses the scaled clock",
-        glance.Span(56, 74),
-      ),
-    ],
-  )
-  // Case clause patterns shadow only in their own clause; Block scopes stay local.
-  check_spans(
-    root,
-    clock.rule,
-    path,
-    "import gleam/erlang/process\npub fn f(x, make) {\n  case x {\n    Ok(process) -> process.sleep\n    Error(_) -> process.sleep(1)\n  }\n  {\n    let process = make()\n    process.sleep\n  }\n  process.sleep(1)\n}",
-    [
-      #("process.sleep uses unscaled VM time", glance.Span(108, 121)),
-      #("process.sleep uses unscaled VM time", glance.Span(182, 195)),
-    ],
-  )
-  // Discarded bindings do not shadow.
+  // A local sharing an import's qualifier does not hide the module: Gleam
+  // falls back to the module when the local's type lacks the field, and the
+  // lint cannot see types, so every such access counts.
   check_errors(
     root,
     clock.rule,
     path,
-    "import gleam/erlang/process\npub fn f(_process) { process.sleep(1) }",
+    "import gleam/erlang/process\npub fn wait(process: Int) { #(process, process.sleep(1)) }",
     [#("process.sleep uses unscaled VM time", "process.sleep")],
+  )
+  check_errors(
+    root,
+    clock.rule,
+    path,
+    "import albedo_clock as clock\npub fn f(make) {\n  let clock = make()\n  clock.os_system_ms\n}",
+    [
+      #(
+        "albedo_clock.os_system_ms bypasses the scaled clock",
+        "clock.os_system_ms",
+      ),
+    ],
   )
 }
 
@@ -680,6 +647,8 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
   write(twin_root, "apps/albedo/test/x_test.gleam", violating)
   write(twin_root, "packages/foo/src/foo/x.gleam", violating)
   write(twin_root, "packages/foo/test/x_test.gleam", violating)
+  // A test/ directory nested under src/ is production code, not exempt.
+  write(twin_root, "packages/foo/src/foo/test/probe.gleam", violating)
 
   let twin_result = {
     use indexed <- index.scoped(twin_root)
@@ -698,6 +667,11 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     string.contains(
       twin_result.output,
       "packages/foo/src/foo/x.gleam:4: [error] albedo_clock: process.sleep uses unscaled VM time",
+    )
+  let assert True =
+    string.contains(
+      twin_result.output,
+      "packages/foo/src/foo/test/probe.gleam:4: [error] albedo_clock: process.sleep uses unscaled VM time",
     )
   let assert False = string.contains(twin_result.output, "x_test.gleam")
 
@@ -783,6 +757,42 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
       False -> {
         io.println_error("unexpected glinter output:\n" <> result.output)
         panic as "unexpected glinter findings"
+      }
+    }
+  })
+
+  // Every profile still checks a test/ directory nested under src/.
+  let nested_root = root <> "/glinter-nested"
+  write(
+    nested_root,
+    "extensions/demo/gleam.toml",
+    "name = \"albedo_ext_demo\"\n",
+  )
+  write(
+    nested_root,
+    "extensions/demo/src/albedo_ext_demo/test/probe.gleam",
+    violating,
+  )
+  list.each([root_toml, review_toml, all_toml], fn(toml) {
+    write(nested_root, "gleam.toml", toml)
+    let result = {
+      use indexed <- index.scoped(nested_root)
+      glinter.run_with_args(
+        args: ["--project", nested_root, "--format", "text"],
+        extra_rules: all_project_rules(indexed),
+      )
+    }
+    case
+      string.contains(
+        result.output,
+        "extensions/demo/src/albedo_ext_demo/test/probe.gleam:4: ",
+      )
+      && string.contains(result.output, "albedo_clock: process.sleep")
+    {
+      True -> Nil
+      False -> {
+        io.println_error("missing nested finding:\n" <> result.output)
+        panic as "nested test/ directory was not checked"
       }
     }
   })
@@ -925,44 +935,6 @@ fn check_errors(
         <> string.inspect(actual),
       )
       panic as "unexpected findings"
-    }
-  }
-}
-
-fn check_spans(
-  root: String,
-  make_rule: fn(index.Index) -> rule.Rule,
-  path: String,
-  source: String,
-  expected: List(#(String, glance.Span)),
-) -> Nil {
-  write(root, path, source)
-  use indexed <- index.scoped(root)
-  let assert Ok(module) = glance.module(source)
-  let errors = rule.run_on_module(make_rule(indexed), module, source)
-  let assert Ok(_) = simplifile.delete(root <> "/" <> path)
-  let actual =
-    errors
-    |> list.sort(fn(a, b) {
-      let sa = rule.error_location(a)
-      let sb = rule.error_location(b)
-      order.break_tie(
-        int.compare(sa.start, sb.start),
-        int.compare(sa.end, sb.end),
-      )
-    })
-    |> list.map(fn(err) { #(rule.error_message(err), rule.error_location(err)) })
-  case actual == expected {
-    True -> Nil
-    False -> {
-      io.println_error(
-        path
-        <> ": expected "
-        <> string.inspect(expected)
-        <> ", found "
-        <> string.inspect(actual),
-      )
-      panic as "unexpected finding spans"
     }
   }
 }

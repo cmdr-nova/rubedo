@@ -168,7 +168,9 @@ albedo_table_ownership = "error"
 albedo_extension_capability = "error"
 
 [tools.glinter.ignore]
-"**/test/**/*.gleam" = [
+# Only each package's top-level test/ directory is exempt; a test/ directory
+# nested under src/ is production code.
+"apps/albedo/test/**/*.gleam" = [
   "albedo_clock",
   "albedo_text_scalars",
   "albedo_text_decisions",
@@ -177,7 +179,32 @@ albedo_extension_capability = "error"
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
-  "albedo_package_external",
+  "albedo_table_ownership",
+  "albedo_runtime_marmot",
+  "albedo_extension_capability",
+]
+"packages/*/test/**/*.gleam" = [
+  "albedo_clock",
+  "albedo_text_scalars",
+  "albedo_text_decisions",
+  "albedo_token_estimates",
+  "albedo_extension_raw_store",
+  "albedo_extension_external",
+  "albedo_core_extension_import",
+  "albedo_process_registration",
+  "albedo_table_ownership",
+  "albedo_runtime_marmot",
+  "albedo_extension_capability",
+]
+"extensions/*/test/**/*.gleam" = [
+  "albedo_clock",
+  "albedo_text_scalars",
+  "albedo_text_decisions",
+  "albedo_token_estimates",
+  "albedo_extension_raw_store",
+  "albedo_extension_external",
+  "albedo_core_extension_import",
+  "albedo_process_registration",
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",

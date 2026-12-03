@@ -34,20 +34,20 @@ connect with a memory peer extension at runtime:
   ([`memory.gleam`](src/albedo_ext_discord/memory.gleam)), check reply
   permission when `discord` is enabled by default and allowed for the session,
   and send `!recall` answers through `manager.memory_reply`.
-- `memory_hooks` bridges readiness, capture, and wake signals to
-  `peers.discord_memory()` (`DiscordMemory`). When `discord` is enabled by
-  default and allowed for the session, `hooks.ready` and `hooks.capture` inspect
-  `peers.lookup_status(host.peers, peers.discord_memory())`:
-  - `Present(peer)` allows ingress and forwards accepted message events to
-    `peer.capture`.
-  - `Starting` causes `hooks.ready` to return
-    `Error("Honcho memory peer is still starting")` before storing the inbox
-    letter, consuming a `!recall` route, or committing the channel cursor,
-    aborting the outer `ingest.with_memory` transaction so catch-up retries once
-    startup settles. Post-settlement errors inside `hooks.capture` stay isolated
-    in [`ingest.gleam`](src/albedo_ext_discord/ingest.gleam)'s nested savepoint.
-  - `Unavailable` or `NotInstalled` allows ordinary ingress and returns
-    `Ok(False)` from `hooks.capture`.
+- `memory_hooks` bridges settlement, capture, and wake signals to
+  `peers.discord_memory()` (`DiscordMemory`).
+  - `hooks.settled` holds once the memory peer's status is no longer `Starting`.
+    Until then the gateway manager's reconciliation
+    ([`manager.gleam`](src/albedo_ext_discord/manager.gleam)) starts no bot, so
+    no message can arrive that Honcho would miss. Bots start on the first tick
+    after the host settles peers at the end of startup.
+  - When `discord` is enabled by default and allowed for the session,
+    `hooks.capture` inspects
+    `peers.lookup_status(host.peers, peers.discord_memory())`. `Present(peer)`
+    forwards accepted message events to `peer.capture`; `Unavailable` or
+    `NotInstalled` returns `Ok(False)` and ingress proceeds normally. Errors
+    inside `hooks.capture` stay isolated in
+    [`ingest.gleam`](src/albedo_ext_discord/ingest.gleam)'s nested savepoint.
 - `wake` looks up `peers.discord_memory()` via `peers.lookup` and signals
   `peer.wake(session)` when present.
 

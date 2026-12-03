@@ -9,6 +9,7 @@ import os
 import sys
 from typing import NotRequired, TypedDict, cast
 
+import albedo_api
 import albedo_bundle
 import albedo_cells
 import albedo_proc
@@ -27,22 +28,23 @@ class _AdoptionIdentity(TypedDict):
 
 def preload(argv: list[str]) -> list[str]:
     """The plugin modules the daemon passed as the JSON list in `argv`, the
-    ones its default sessions declare (`selection.preload_modules`); none
-    when it passed none."""
+    ones its default sessions declare (`selection.preload_modules`), resolved
+    as session loading resolves them; none when it passed none."""
     names = json.loads(argv[0]) if argv else []
-    if not isinstance(names, list) or not all(
-        isinstance(name, str) and name.isidentifier() for name in names
-    ):
+    if not isinstance(names, list):
         raise ValueError(f"invalid spare preload list: {argv[0]!r}")
-    return cast(list[str], names)
+    try:
+        return [albedo_api.plugin_module(name) for name in cast(list[object], names)]
+    except ValueError as error:
+        raise ValueError(f"invalid spare preload list: {argv[0]!r}") from error
 
 
 def preimport(modules: list[str]) -> str:
-    """Import packaged plugin modules; returns the bundle digest they came
-    from. Only imports them: setup needs the adopting session's host."""
+    """Import plugin modules, bare or qualified; returns the bundle digest they
+    came from. Only imports them: setup needs the adopting session's host."""
     bundle = albedo_bundle.digest()
     for name in modules:
-        importlib.import_module("albedo_plugins." + name)
+        importlib.import_module(albedo_api.plugin_module(name))
     return bundle
 
 

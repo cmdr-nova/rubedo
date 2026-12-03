@@ -287,9 +287,11 @@ fn fold_source_pages(
   replacements: image_fit.Replacements,
 ) -> Result(a, String) {
   let transcript = transcript_of(ledger)
+  // Image readers outlive this snapshot, so each opens its own read rather
+  // than reusing the loaned connection.
+  let read = payload_reader(ledger)
   use rows <- result.try(
     storage.snapshot(ledger, fn(db) {
-      let read = fn(hash) { payload_in(ledger, db, hash) }
       use rows <- result.try(transcript.sources(
         db,
         snapshot.session,

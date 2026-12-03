@@ -2,13 +2,17 @@
 ////
 //// Extensions with the `Providers` capability register and look up peer
 //// services by typed `Key` through `extension.Startup.peers` and
-//// `host.Context.peers`. The daemon starts one unnamed actor per runtime, tags
-//// each registration with the owner set by `scope`, and drops entries owned by
-//// any extension removed during dependency or conflict quarantine via `retain`.
+//// `host.Context.peers`. The daemon starts one unnamed actor per runtime and
+//// tags each registration with the owner set by `scope`. Registrations made
+//// during startup stay staged, and lookups report `Starting`, until the host
+//// calls `retain` with the extensions that survived quarantine. Only then do
+//// the survivors' services become visible, so no consumer can obtain a
+//// callback from a publisher that later fails startup.
 
+import albedo_process/actor_call
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/process.{type Pid, type Subject}
+import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -92,9 +96,15 @@ type State {
     installed: List(String),
     active: List(String),
     settled: Bool,
+    /// Registrations made before `retain` settles the active set.
+    staged: Dict(String, Entry),
+    /// Registrations visible to lookups.
     entries: Dict(String, Entry),
   )
 }
+
+/// How long a peer registry call may wait for the actor.
+const call_timeout = 5000
 
 type Message {
   Register(
@@ -118,7 +128,13 @@ type Message {
 /// return its stop callback.
 pub fn start(installed: List(String)) -> Result(#(Peers, fn() -> Nil), String) {
   let initial =
-    State(installed:, active: installed, settled: False, entries: dict.new())
+    State(
+      installed:,
+      active: installed,
+      settled: False,
+      staged: dict.new(),
+      entries: dict.new(),
+    )
   let started =
     actor.new(initial)
     |> actor.on_message(handle)
@@ -127,48 +143,60 @@ pub fn start(installed: List(String)) -> Result(#(Peers, fn() -> Nil), String) {
       "could not start peer registry: " <> string.inspect(err)
     })
   use started <- result.map(started)
-  let pid = started.pid
   let subject = started.data
-  let root = make_root(pid, subject, "host", False)
+  let root = make_root(subject, "host", False)
   let stop = fn() {
-    case process.is_alive(pid) {
-      True -> process.call(subject, 5000, Stop)
-      False -> Nil
-    }
+    let _ = actor_call.try_call(subject, call_timeout, Stop)
+    Nil
   }
   #(root, stop)
 }
 
-fn make_root(
-  pid: Pid,
-  subject: Subject(Message),
-  owner: String,
-  scoped: Bool,
-) -> Peers {
+// Calls go through `actor_call` so a registry that stops concurrently yields a
+// refusal instead of panicking the caller.
+fn make_root(subject: Subject(Message), owner: String, scoped: Bool) -> Peers {
   Peers(
     register: fn(key, value) {
-      case process.is_alive(pid) {
-        True ->
-          process.call(subject, 5000, Register(owner, scoped, key, value, _))
-        False -> Error("peer registry stopped")
+      case
+        actor_call.try_call(subject, call_timeout, Register(
+          owner,
+          scoped,
+          key,
+          value,
+          _,
+        ))
+      {
+        Ok(outcome) -> outcome
+        Error(actor_call.CalleeDown) -> Error("peer registry stopped")
+        Error(actor_call.TimedOut) -> Error("peer registry timed out")
       }
     },
     lookup: fn(key) {
-      case process.is_alive(pid) {
-        True -> process.call(subject, 5000, LookupStatus(owner, scoped, key, _))
-        False -> Unavailable
+      case
+        actor_call.try_call(subject, call_timeout, LookupStatus(
+          owner,
+          scoped,
+          key,
+          _,
+        ))
+      {
+        Ok(status) -> status
+        Error(_) -> Unavailable
       }
     },
     scope: fn(next_owner) {
       case scoped {
-        True -> make_root(pid, subject, owner, True)
-        False -> make_root(pid, subject, next_owner, True)
+        True -> make_root(subject, owner, True)
+        False -> make_root(subject, next_owner, True)
       }
     },
     retain: fn(active) {
-      case scoped || !process.is_alive(pid) {
+      case scoped {
         True -> Nil
-        False -> process.call(subject, 5000, Retain(active, _))
+        False -> {
+          let _ = actor_call.try_call(subject, call_timeout, Retain(active, _))
+          Nil
+        }
       }
     },
   )
@@ -181,13 +209,14 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         scoped && caller == key.publisher && list.contains(state.active, caller)
       {
         True -> {
+          let entry = Entry(caller, value)
           process.send(reply, Ok(Nil))
-          actor.continue(
-            State(
-              ..state,
-              entries: dict.insert(state.entries, key.id, Entry(caller, value)),
-            ),
-          )
+          actor.continue(case state.settled {
+            False ->
+              State(..state, staged: dict.insert(state.staged, key.id, entry))
+            True ->
+              State(..state, entries: dict.insert(state.entries, key.id, entry))
+          })
         }
         False -> {
           process.send(
@@ -225,11 +254,12 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     }
     Retain(active:, reply:) -> {
       let entries =
-        dict.filter(state.entries, fn(_, entry) {
-          list.contains(active, entry.owner)
-        })
+        dict.merge(state.entries, state.staged)
+        |> dict.filter(fn(_, entry) { list.contains(active, entry.owner) })
       process.send(reply, Nil)
-      actor.continue(State(..state, active:, settled: True, entries:))
+      actor.continue(
+        State(..state, active:, settled: True, staged: dict.new(), entries:),
+      )
     }
     Stop(reply:) -> {
       process.send(reply, Nil)

@@ -11,12 +11,10 @@
 
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
-import albedo_lint/scope
 import glance
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/set
 import gleam/string
 import glinter/rule
 
@@ -101,7 +99,10 @@ pub fn rule(index: Index) -> rule.Rule {
         _ -> {
           let library =
             list.all(paths, fn(path) { is_ok(layout.library_of(path)) })
-          list.append(blocked_imports(module), restricted_uses(module, library))
+          list.append(
+            blocked_imports(module),
+            restricted_uses(module, source, library),
+          )
         }
       }
     },
@@ -163,6 +164,7 @@ type Restriction {
 /// reader, qualified under any alias or imported unqualified.
 fn restricted_uses(
   module: glance.Module,
+  source: String,
   library: Bool,
 ) -> List(rule.RuleError) {
   let host_pairs =
@@ -208,26 +210,26 @@ fn restricted_uses(
         })
       })
     })
-  let qualified =
-    scope.visit_expressions(module, fn(expression, span, bound) {
+  // Every `qualifier.member` naming an import counts, even when a local shares
+  // the qualifier: Gleam falls back to the module when the local's type has no
+  // such field, and the lint has no types to tell the two apart.
+  let schema =
+    rule.new(name: "albedo_extension_raw_store")
+    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
       case expression {
         glance.FieldAccess(_, glance.Variable(_, qualifier), function) ->
-          case set.contains(bound, qualifier) {
-            True -> []
-            False ->
-              case list.key_find(qualifiers, qualifier) {
-                Ok(path) ->
-                  case find_restriction(restricted, path, function) {
-                    Ok(kind) -> [restriction_error(kind, path, function, span)]
-                    Error(Nil) -> []
-                  }
+          case list.key_find(qualifiers, qualifier) {
+            Ok(path) ->
+              case find_restriction(restricted, path, function) {
+                Ok(kind) -> [restriction_error(kind, path, function, span)]
                 Error(Nil) -> []
               }
+            Error(Nil) -> []
           }
         _ -> []
       }
     })
-  list.append(unqualified, qualified)
+  list.append(unqualified, rule.visit_module(module:, schema:, source:).0)
 }
 
 fn find_restriction(

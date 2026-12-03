@@ -27,7 +27,10 @@ pub type Capture =
 
 pub type Hooks {
   Hooks(
-    ready: fn(sqlight.Connection, String) -> Result(Nil, String),
+    /// False while the memory peer may still register. The gateway manager
+    /// starts no bot until this holds, so no message arrives that the peer
+    /// could miss.
+    settled: fn() -> Bool,
     capture: Capture,
     wake: fn(String) -> Nil,
   )

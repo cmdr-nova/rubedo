@@ -564,10 +564,8 @@ fn guild(
   }
 }
 
-/// Run the optional consumer after Discord has checked peer readiness and
-/// accepted the original event. A `ready` failure aborts the ingress
-/// transaction before committing the letter, `!recall` route, or channel cursor;
-/// a failing `capture` rolls back only its own writes.
+/// Run the optional consumer after Discord has accepted the original event. A
+/// failing `capture` rolls back only its own writes.
 fn approved(
   question: Option(String),
   hooks: Option(memory.Hooks),
@@ -580,10 +578,6 @@ fn approved(
   message: Message,
   debounce_ms: Int,
 ) -> Result(Accepted, String) {
-  use _ <- result.try(case hooks {
-    Some(hooks) -> hooks.ready(conn, session)
-    None -> Ok(Nil)
-  })
   use posted <- result.try(case question {
     None ->
       store_letter(

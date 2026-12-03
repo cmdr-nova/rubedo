@@ -7,12 +7,13 @@ includes `apps/albedo/src/`, `apps/albedo/test/`, and the
 excluding each package's `build/`, and promotes warnings to errors.
 [gleam.toml](../apps/albedo/gleam.toml) and the manual profiles
 ([glinter-review.toml](../test/manual/glinter-review.toml) and
-[glinter-all.toml](../test/manual/glinter-all.toml)) ignore `**/test/**/*.gleam`
-for the project's `albedo_*` rules, so glinter's standard rules still check
-tests while the project rules below target source modules in albedo's `src/` and
-each workspace package's `src/`, as
-[code in workspace packages](#code-in-workspace-packages) describes.
-[test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
+[glinter-all.toml](../test/manual/glinter-all.toml)) ignore the project's
+`albedo_*` rules, except `albedo_package_external`, in each package's top-level
+test directory (`apps/albedo/test/`, `packages/*/test/`, and
+`extensions/*/test/`). Glinter's standard rules still check tests, and the
+project rules below target source modules in albedo's `src/` and each workspace
+package's `src/`, as [code in workspace packages](#code-in-workspace-packages)
+describes. [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
 ## Profiles
 
@@ -127,10 +128,9 @@ and timer ownership outside
   whose `plan` already scales intervals once via `albedo_clock.delay_ms` against
   unscaled `albedo_clock.system_ms()` before calling `process.send_after`), it
   flags calls, value references, and unqualified imports of
-  `gleam/erlang/process.sleep` and `gleam/erlang/process.send_after` that are
-  not shadowed by a local variable. Use `albedo_clock.sleep`,
-  `albedo_clock.send_after`, or `albedo_clock.delay_ms` so simulated test time
-  applies.
+  `gleam/erlang/process.sleep` and `gleam/erlang/process.send_after`. Use
+  `albedo_clock.sleep`, `albedo_clock.send_after`, or `albedo_clock.delay_ms` so
+  simulated test time applies.
 
 ## Text and token rules
 
@@ -161,7 +161,7 @@ which owns the bytes-per-token figure.
 `albedo_clock`, `albedo_extension_raw_store`, `albedo_text_decisions`,
 `albedo_text_scalars`, and `albedo_token_estimates` all filter
 `index.paths_of(index, source)` with `layout.is_source` so test files never mask
-a `src/` finding. Meanwhile, the `**/test/**/*.gleam` ignores in
+a `src/` finding. Meanwhile, the top-level test directory ignores in
 [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
@@ -170,12 +170,16 @@ source modules through `layout.module_of` and run whenever any `src/` module
 with that source text is outside its owner or edge list (and `albedo_clock`
 enables the `process.sleep` and `process.send_after` check whenever any such
 module is outside `unscaled_edges`). Identical files in `test/` or an exempt
-module therefore never hide a `src/` finding. Owners and edges are module paths,
-and an edge ending in `/` covers all modules under it. `albedo_clock` and
-`albedo_extension_raw_store` also walk expressions with
-[`scope.visit_expressions`](../tools/lint/src/albedo_lint/scope.gleam) so local
-variable bindings that shadow an import qualifier do not trigger qualified
-module checks.
+module therefore never hide a `src/` finding. A `test/` directory nested under
+`src/` is source and gets every rule. Owners and edges are module paths, and an
+edge ending in `/` covers all modules under it.
+
+`albedo_clock` and `albedo_extension_raw_store` flag `qualifier.member` whenever
+`qualifier` names an import, even if a local variable shares that name. Gleam
+resolves such an access as record field access when the local's type has that
+field and falls back to the module otherwise; the lint has no types, so it
+cannot tell the two apart and treats every such access as the module call.
+Rename a local that collides with an import qualifier.
 
 ## Extension boundary review
 
@@ -295,11 +299,10 @@ extension modules (`layout.extension_of`) and shared library modules
   `albedo_sdk/images.read_in`, `albedo_sdk/images.store_images`,
   `albedo_sdk/images.insert`, and `albedo_sdk/follow.apply`
 
-The rule uses
-[`scope.visit_expressions`](../tools/lint/src/albedo_lint/scope.gleam) so local
-variables shadowing a module qualifier do not match, and otherwise flags calls
-and value references qualified under any module alias as well as unqualified
-imports. Only a shared library declares the owner of its tables with
+The rule flags calls and value references qualified under any module alias,
+including accesses through a local that shares the alias (see
+[code in workspace packages](#code-in-workspace-packages)), as well as
+unqualified imports. Only a shared library declares the owner of its tables with
 `storage.owned_by`
 ([shared library tables](extensions.md#shared-library-tables)).
 
@@ -630,11 +633,13 @@ returned by `index.workspace_packages`, including `apps/albedo/src` (where
 glinter in every profile. It tokenizes sources with OTP's `erl_scan`, so
 comments, strings, and character literals scan as non-atom tokens and quoted
 atoms such as `'global'` read as their atom names. It resolves
-`-import(Module, [Function/Arity, ...]).` declarations so unqualified calls to
-imported functions resolve to `Module:Function`, then matches the same `M:F`
-calls (including `ets:lookup`, `ets:insert`, `ets:whereis`, `ets:tab2list`, and
-any `pg` or `sqlight_ffi` call), bare `register(`, `unregister(`, and `whereis(`
-calls, and bare `registered()`.
+`-import(Module, [Function/Arity, ...]).` declarations by function and arity,
+counting each unqualified call's top-level arguments, so an unqualified call
+resolves to the module that imports that exact `Function/Arity`. Only a call
+with no matching import falls back to an auto-imported BIF. It then matches the
+same `M:F` calls (including `ets:lookup`, `ets:insert`, `ets:whereis`,
+`ets:tab2list`, and any `pg` or `sqlight_ffi` call), bare `register/2`,
+`unregister/1`, and `whereis/1` calls, and bare `registered()`.
 
 `ets:new` counts only when `named_table` appears in its argument list (whereas
 `ets:lookup`, `ets:insert`, `ets:whereis`, and `ets:tab2list` count

@@ -8,6 +8,7 @@ import albedo_sdk/credentials
 import albedo_sdk/http
 import gleam/bit_array
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -54,8 +55,10 @@ pub fn discover(
     False -> {
       progress("provisioning the antigravity free tier")
       let deadline = albedo_clock.monotonic_ms() + albedo_clock.delay_ms(30_000)
+      use timeouts <- result.try(within(deadline))
       use operation <- result.try(call(
         context,
+        timeouts,
         "/v1internal:onboardUser",
         Some(
           json.object([
@@ -79,6 +82,7 @@ pub fn discover(
 fn load(context: Context) -> Result(Status, String) {
   use first <- result.try(call(
     context,
+    default_timeouts,
     "/v1internal:loadCodeAssist",
     Some(
       json.object([
@@ -91,6 +95,7 @@ fn load(context: Context) -> Result(Status, String) {
     False, project if project != "" ->
       call(
         context,
+        default_timeouts,
         "/v1internal:loadCodeAssist",
         Some(
           json.object([
@@ -137,8 +142,10 @@ fn settle(
         True -> Error("onboardUser timed out")
         False -> {
           albedo_clock.sleep(1000)
+          use timeouts <- result.try(within(deadline))
           use operation <- result.try(call(
             context,
+            timeouts,
             "/v1internal/" <> name,
             None,
             operation_decoder(),
@@ -246,8 +253,25 @@ fn rows(decoder: decode.Decoder(a)) -> decode.Decoder(List(a)) {
   })
 }
 
+const default_timeouts = buffered.Timeouts(30_000, 10_000)
+
+/// Request timeouts that end by `deadline`, so onboarding cannot run past its
+/// scaled budget while a request is in flight.
+fn within(deadline: Int) -> Result(buffered.Timeouts, String) {
+  let remaining = deadline - albedo_clock.monotonic_ms()
+  case remaining > 0 {
+    False -> Error("onboardUser timed out")
+    True ->
+      Ok(buffered.Timeouts(
+        int.min(default_timeouts.request_ms, remaining),
+        int.min(default_timeouts.connect_ms, remaining),
+      ))
+  }
+}
+
 fn call(
   context: Context,
+  timeouts: buffered.Timeouts,
   path: String,
   body: Option(json.Json),
   decoder: decode.Decoder(a),
@@ -257,15 +281,8 @@ fn call(
     #("user-agent", context.user_agent),
   ]
   let response = case body {
-    None ->
-      http.get(context.base <> path, headers, buffered.Timeouts(30_000, 10_000))
-    Some(body) ->
-      http.post_json(
-        context.base <> path,
-        headers,
-        body,
-        buffered.Timeouts(30_000, 10_000),
-      )
+    None -> http.get(context.base <> path, headers, timeouts)
+    Some(body) -> http.post_json(context.base <> path, headers, body, timeouts)
   }
   use #(status, body) <- result.try(
     response

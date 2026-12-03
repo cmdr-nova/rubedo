@@ -818,10 +818,13 @@ only calls their `setup`. The runtime computes that list once at startup with
 [`selection.preload_modules`](../apps/albedo/src/albedo/composition/selection.gleam):
 the modules that the harness base and the built-in default extensions declare in
 static plugins, plus `hook`. It passes the list to `albedo_spare.py` and
-`albedo_zygote.py` as a JSON argument. Do not keep a module list in Python. A
-module outside the list loads at adoption, before the workspace enters
-`sys.path`, like a cold kernel's modules. Users' default changes are left out,
-so every spare and the one zygote import the same list for the daemon's life.
+`albedo_zygote.py` as a JSON argument. The spare resolves each name with
+`albedo_api.plugin_module`, the resolver session loading uses, so bare (`mcp`)
+and qualified (`albedo_plugins.mcp`) spellings both preload. Do not keep a
+module list in Python. A module outside the list loads at adoption, before the
+workspace enters `sys.path`, like a cold kernel's modules. Users' default
+changes are left out, so every spare and the one zygote import the same list for
+the daemon's life.
 
 The list does not cover every shipped module. A zygote exits after a minute
 without forks, and from then on each kernel it forked keeps the modules it

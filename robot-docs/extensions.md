@@ -242,12 +242,13 @@ provider contracts:
 - [`sdk/peers`](../packages/albedo_sdk/src/albedo_sdk/peers.gleam) runs the
   typed peer service registry shared across installed extensions. The runtime
   starts one unnamed registry actor with `peers.start(installed)`, stops it
-  before the store closes, and calls `peers.retain` after startup to drop
-  quarantined owners. Extensions with `Providers` register under a publisher
-  `peers.Key` and query authorized consumer services (`peers.discord_memory()`
-  and `peers.discord_gateway()`) via `peers.lookup` or `peers.lookup_status`
-  (`peers.Status`: `Present`, `Starting`, `Unavailable`, `NotInstalled`) through
-  `Startup.peers` and `host.Context.peers`.
+  before the store closes, and calls `peers.retain` after startup to publish the
+  survivors' registrations and drop quarantined owners. Extensions with
+  `Providers` register under a publisher `peers.Key` and query authorized
+  consumer services (`peers.discord_memory()` and `peers.discord_gateway()`) via
+  `peers.lookup` or `peers.lookup_status` (`peers.Status`: `Present`,
+  `Starting`, `Unavailable`, `NotInstalled`) through `Startup.peers` and
+  `host.Context.peers`.
 - [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam) defines the
   `Kernel` handle carried by a tool context and `command.KernelRead`, the live
   background `Job` projected by `command.KernelJobs`, the job book's records,
@@ -316,8 +317,11 @@ provider contracts:
   values. See [extension settings](#extension-settings).
 - [`sdk/credentials`](../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
   handles credential recovery, persistence, notifications, `mcp_secrets`, and
-  `update_section` updates to a named section in `creds.json`. `text` and
-  `lenient_text` treat missing or non-string credential fields as empty strings.
+  `update_section` updates to a named section in `creds.json`. Its `change`
+  callback may update other sections under the reentrant settings lock; the
+  document is reread before merging so those writes survive, and a nested update
+  to the same section is refused. `text` and `lenient_text` treat missing or
+  non-string credential fields as empty strings.
 - [`sdk/key_accounts`](../packages/albedo_sdk/src/albedo_sdk/key_accounts.gleam)
   builds typed snapshots of profile-bound key accounts. `fast_mode` selects the
   current connection before invoking the provider's support callback, and a
@@ -1110,9 +1114,11 @@ and `peers.discord_gateway()` (publisher `"discord"`, consumer `"honcho"`).
 `peers.Status`:
 
 - `Present(service)` when the caller is `"host"` (unscoped) or an active
-  extension listed in `key.consumers` and the entry is registered
+  extension listed in `key.consumers`, startup has settled, and the publisher
+  registered and survived quarantine
 - `NotInstalled` when `key.publisher` is not in `installed`
-- `Starting` when `key.publisher` is installed and startup has not settled
+- `Starting` when `key.publisher` is installed and startup has not settled,
+  whether or not it has registered yet
 - `Unavailable` when startup settled without an entry or when the caller is
   unauthorized or inactive
 
@@ -1121,15 +1127,22 @@ and `peers.discord_gateway()` (publisher `"discord"`, consumer `"honcho"`).
 
 During `extension.install`, the host wraps `host.peers` with
 `peers.scope(host.peers, extension.name)` before gating `Startup`, so
-`peers.register` tags each entry with its publisher. After startup plugins
-finish and dependency or conflict quarantine cascades settle,
+`peers.register` tags each entry with its publisher. Registrations made before
+startup settles stay staged and invisible to lookups, so a consumer cannot
+obtain, and keep, a callback from a publisher that later fails startup. After
+startup plugins finish and dependency or conflict quarantine cascades settle,
 `extension.install` calls `peers.retain(host.peers, active_names)` to update the
-active extension list, mark startup settled, and drop registrations owned by
-quarantined extensions. `retain` is a no-op on scoped handles. During route
-dispatch, `extension.scoped` wraps `context.peers` with
-`peers.scope(context.peers, extension.name)` before calling `gate_host`.
-`peers.start`, `peers.empty`, `peers.denied`, `peers.scope`, and `peers.retain`
-are host-only and blocked in extension and shared-library code by
+active extension list, mark startup settled, publish staged registrations owned
+by active extensions, and drop those owned by quarantined ones. Consumers that
+act on external input before then must wait for their peer to leave `Starting`;
+the Discord gateway starts no bot until it does
+([Discord extension](../extensions/discord/README.md)). `retain` is a no-op on
+scoped handles. Registry calls go through `actor_call.try_call`, so a registry
+stopping concurrently answers `Unavailable` or a registration error instead of
+crashing the caller. During route dispatch, `extension.scoped` wraps
+`context.peers` with `peers.scope(context.peers, extension.name)` before calling
+`gate_host`. `peers.start`, `peers.empty`, `peers.denied`, `peers.scope`, and
+`peers.retain` are host-only and blocked in extension and shared-library code by
 `albedo_extension_raw_store`, while `peers.register`, `peers.lookup`, and
 `peers.lookup_status` stay allowed.
 
@@ -1610,10 +1623,12 @@ a canonical module only when every contributor lists it in
 `composition.declared_python_modules` (called by `selection.preload_modules`)
 collect both fields with `extension.all_python_modules` and deduplicate them
 with `extension.unique_python_modules`, which deduplicates by canonical module
-name while keeping the first spelling so a shared module loads once. Any overlap
-where a contributor lists the canonical module in `python_modules`, or declaring
-the same canonical module in both `python_modules` and `shared_python_modules`
-even within one extension, fails installation and composition checks.
+name while keeping the first spelling so a shared module loads once. Either
+spelling is valid in a session and in a spare's preload list, because both
+resolve names with `albedo_api.plugin_module`. Any overlap where a contributor
+lists the canonical module in `python_modules`, or declaring the same canonical
+module in both `python_modules` and `shared_python_modules` even within one
+extension, fails installation and composition checks.
 
 Declare a binding's module in a static `ToolPlugin` unless loading depends on
 the session, as the editor's `mcp` does. Spares import both `python_modules` and

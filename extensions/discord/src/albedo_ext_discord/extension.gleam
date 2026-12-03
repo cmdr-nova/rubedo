@@ -224,12 +224,8 @@ pub fn memory_hooks(host: extension.Startup) -> memory.Hooks {
     }
   }
   memory.Hooks(
-    ready: fn(conn, session) {
-      use selected <- result.try(permits(conn, session))
-      case selected, peers.lookup_status(host.peers, peers.discord_memory()) {
-        True, peers.Starting -> Error("Honcho memory peer is still starting")
-        _, _ -> Ok(Nil)
-      }
+    settled: fn() {
+      peers.lookup_status(host.peers, peers.discord_memory()) != peers.Starting
     },
     capture: fn(conn, event: memory.Event) {
       use selected <- result.try(permits(conn, event.session))
