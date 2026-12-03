@@ -44,12 +44,13 @@
 
   /** Opens the chat and sends `text` there, where it is seen to go. */
   function answer(session: Session, text: string) {
-    if (layout.phone) layout.answer(session.id, text);
+    if (layout.phone) layout.open(session.id);
     else {
-      layout.queue(session.id, text);
       boards.openSession(session);
+      layout.focusSession(session.id);
     }
     onselect?.();
+    layout.queue(session.id, session.activity?.latest_answer?.message_id, text);
   }
 
   const TILES = 6;

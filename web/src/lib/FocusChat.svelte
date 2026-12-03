@@ -402,16 +402,18 @@
     {/if}
     <main>
       {#if session}
-        <Chat
-          {sessionId}
-          {session}
-          windowId="focus:{sessionId}"
-          inline
-          full
-          onopen={open}
-          onusage={(next, items) =>
-            sessions.recordReading(sessionId, next, items)}
-        />
+        {#key sessionId}
+          <Chat
+            {sessionId}
+            {session}
+            windowId="focus:{sessionId}"
+            inline
+            full
+            onopen={open}
+            onusage={(next, items) =>
+              sessions.recordReading(sessionId, next, items)}
+          />
+        {/key}
       {:else}
         <p class="gone">
           <span aria-hidden="true">(・_・;)</span> this session is no longer on the

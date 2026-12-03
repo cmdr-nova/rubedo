@@ -184,8 +184,8 @@
   }
 
   function answer(session: Session, text: string) {
-    layout.queue(session.id, text);
-    open(session);
+    focus(session);
+    layout.queue(session.id, session.activity?.latest_answer?.message_id, text);
   }
 
   // Full screen is the session as a plain chat over the canvas; the window

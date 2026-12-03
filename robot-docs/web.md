@@ -1109,6 +1109,7 @@ the summary, because the list holds only the newest sessions.
 [New session](../web/src/lib/NewSession.svelte) uses only the saved worktree
 filter when requesting [recent workspaces](workspaces.md#browsing), and does not
 filter directories you browse or paths you enter.
+
 ## Phones, tablets and foldables
 
 [`layout.svelte.ts`](../web/src/lib/layout.svelte.ts) picks the phone layout for
@@ -1142,9 +1143,13 @@ dot when another chat waits on you.
 On any coarse pointer, the rail shows the same needs-you cards (through the
 shared [`Ask.svelte`](../web/src/lib/Ask.svelte)) above its pinned and recent
 lists while it is not being filtered, and those sessions leave the lists below.
-Yes or no there queues the answer, opens the chat, and the chat sends it once
-its history has loaded. Canvas and docked chats on a coarse pointer show the
-same yes and no chips above the composer.
+A quick reply from either list opens the intended chat with the selected
+assistant message ID. [Chat](../web/src/lib/chat/Chat.svelte) checks the loaded
+transcript and fetches current session state before sending. It discards the
+reply on navigation or a failed history load, and reports when an intervening
+turn or a failed state check prevents sending. A terms confirmation checks again
+before sending. Canvas and docked chats on a coarse pointer show the same yes
+and no chips above the composer.
 
 [`keyboard.ts`](../web/src/lib/keyboard.ts) decides whether there are keys to
 press: at once for a mouse or trackpad (`any-hover: hover` or

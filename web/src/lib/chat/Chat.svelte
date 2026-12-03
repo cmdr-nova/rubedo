@@ -77,6 +77,7 @@
     ApiError,
     browse,
     copyText,
+    getSession,
     getShellCommand,
     interruptSession,
     moveWorkspace,
@@ -731,13 +732,21 @@
       untrack(() => review(end.key, end.turnId!, end.from));
   });
 
+  const replyLifetime = new AbortController();
+  let historyStatus = $state<'loading' | 'ready' | 'failed'>('loading');
   onMount(() => {
     transcript
       .load()
-      .then(restore)
+      .then(() => {
+        historyStatus = transcript.error ? 'failed' : 'ready';
+        return restore();
+      })
       .finally(() => (settled = true));
     transcript.attach();
     return () => {
+      replyLifetime.abort();
+      if (inline)
+        layout.takeReply(transcript.sessionId, full ? 'focus' : 'phone');
       keep();
       heights.delete(windowId);
       heights.set(windowId, rows.virtualizer.itemSizeCache);
@@ -1007,6 +1016,7 @@
   // client, edit puts the message back in the composer.
   type Held = {
     terms: LoginTerms;
+    answerId?: string;
     text: string;
     images: Attached[];
     files: AttachedFile[];
@@ -1025,10 +1035,13 @@
 
   function sendHeld() {
     if (!held) return;
-    const { terms: seen, text, images, files } = held;
+    const { terms: seen, answerId, text, images, files } = held;
     held = null;
-    deliver(text, images, files);
-    void terms.dismiss(seen.id);
+    if (answerId) void sendQuick(text, answerId, seen);
+    else {
+      deliver(text, images, files);
+      void terms.dismiss(seen.id);
+    }
   }
 
   function editHeld() {
@@ -1038,24 +1051,89 @@
     draftOf(sessionId).restore([{ text, images, files }]);
   }
 
-  // A yes or no picked from a list of what waits on you, sent once this chat
-  // has read its history, so it lands after the question it answers.
-  $effect(() => {
-    if (!settled || layout.reply?.session !== sessionId) return;
-    const text = layout.takeReply(sessionId);
-    if (text) untrack(() => send(text, [], []));
-  });
+  let quickFeedback = $state('');
+  let checkingReply = $state(false);
 
-  // On a phone or any touch screen a yes and a no sit over the composer while
-  // the agent's last word is a question to you, so the common answer is one
-  // tap away.
-  const asked = $derived.by(() => {
-    if (!(inline || layout.coarse) || running || !settled || session?.moved)
-      return false;
-    const said = transcript.blocks.findLast(
+  const lastQuestion = $derived.by(() => {
+    if (
+      historyStatus !== 'ready' ||
+      running ||
+      answering ||
+      transcript.pending.length ||
+      session?.moved ||
+      session?.move_pending ||
+      session?.closed ||
+      session?.status?.blocking_reason
+    )
+      return null;
+    const last = transcript.blocks.findLast(
       (block) => block.kind === 'user' || block.kind === 'assistant',
     );
-    return said?.kind === 'assistant' && asks(said.text);
+    return last?.kind === 'assistant' && asks(last.text) ? last.key : null;
+  });
+
+  async function sendQuick(
+    text: string,
+    answerId: string,
+    accepted?: LoginTerms,
+  ) {
+    if (checkingReply) return;
+    quickFeedback = '';
+    checkingReply = true;
+    const signal = replyLifetime.signal;
+    try {
+      if (historyStatus !== 'ready') {
+        quickFeedback =
+          'quick reply wasn’t sent because chat history could not load.';
+        return;
+      }
+      const current = await getSession(sessionId, signal);
+      if (signal.aborted) return;
+      if (
+        lastQuestion !== answerId ||
+        current.activity.latest_answer?.message_id !== answerId ||
+        current.status.phase !== 'idle' ||
+        current.status.blocking_reason ||
+        current.closed ||
+        current.moved ||
+        current.move_pending ||
+        current.pending_inputs.length
+      ) {
+        quickFeedback = 'quick reply wasn’t sent because the chat changed.';
+        return;
+      }
+      const owed = terms.owed(current.provider_profile);
+      if (owed && owed.id !== accepted?.id) {
+        held = { terms: owed, answerId, text, images: [], files: [] };
+      } else {
+        deliver(text, [], []);
+        if (accepted) void terms.dismiss(accepted.id);
+      }
+    } catch {
+      if (!signal.aborted)
+        quickFeedback =
+          'quick reply wasn’t sent because the current chat could not be checked.';
+    } finally {
+      checkingReply = false;
+    }
+  }
+
+  $effect(() => {
+    if (
+      !inline ||
+      historyStatus === 'loading' ||
+      transcript.sessionId !== sessionId ||
+      layout.reply?.session !== sessionId
+    )
+      return;
+    if (
+      full
+        ? layout.phone || layout.focus !== sessionId
+        : !layout.phone || layout.session !== sessionId
+    )
+      return;
+    const reply = layout.takeReply(sessionId, full ? 'focus' : 'phone');
+    if (reply) untrack(() => void sendQuick(reply.text, reply.answerId));
   });
 
   function deliver(text: string, images: Attached[], files: AttachedFile[]) {
@@ -2102,10 +2180,20 @@
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
     <QueuePanel {sessionId} {transcript} />
-    {#if asked}
+    {#if quickFeedback}
+      <p role="status">{quickFeedback}</p>
+    {/if}
+    {#if (inline || layout.coarse) && lastQuestion}
+      {@const answerId = lastQuestion}
       <div class="quick" role="group" aria-label="quick answers">
-        <button onclick={() => send('yes', [], [])}>yes</button>
-        <button onclick={() => send('no', [], [])}>no</button>
+        <button
+          disabled={checkingReply}
+          onclick={() => void sendQuick('yes', answerId)}>yes</button
+        >
+        <button
+          disabled={checkingReply}
+          onclick={() => void sendQuick('no', answerId)}>no</button
+        >
       </div>
     {/if}
     {#key composerDraft}
