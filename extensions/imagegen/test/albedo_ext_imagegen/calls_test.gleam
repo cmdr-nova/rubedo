@@ -114,7 +114,9 @@ fn track(pid: Pid) -> Pid {
 
 fn isolated(run: fn(Open) -> Nil) -> Nil {
   put(tracked(), [])
-  albedo_protect.finally(fn() { run(admit()) }, fn() {
+  let open = admit()
+  albedo_protect.finally(fn() { run(open) }, fn() {
+    open.stop()
     list.each(get(tracked()), stop)
     erase(tracked())
   })
@@ -152,7 +154,7 @@ fn links(pid: Pid) -> List(Pid) {
 }
 
 fn gate(admission: calls.Admission(String)) -> Pid {
-  let assert Ok(pid) = process.subject_owner(element(2, admission))
+  let assert Ok(pid) = calls.gate_pid(admission)
   pid
 }
 
@@ -443,14 +445,118 @@ pub fn admission_refuses_a_session_no_lease_holds_test() -> Nil {
 pub fn admissions_do_not_share_calls_test() -> Nil {
   use open <- isolated
   let other = admit()
-  let _ = lease(other.admission, open.session)
-  assert calls.begin(open.admission, open.session, "shared") == Ok(Nil)
-  assert calls.begin(other.admission, open.session, "shared") == Ok(Nil)
-  let assert Ok(Nil) = calls.cancel(other.admission, open.session, "shared")
-  assert with_call(open.admission, open.session, "shared", fn() {
-      Ok("completed")
+  albedo_protect.finally(
+    fn() {
+      let _ = lease(other.admission, open.session)
+      assert calls.begin(open.admission, open.session, "shared") == Ok(Nil)
+      assert calls.begin(other.admission, open.session, "shared") == Ok(Nil)
+      assert calls.cancel(other.admission, open.session, "shared") == Ok(Nil)
+      assert with_call(open.admission, open.session, "shared", fn() {
+          Ok("completed")
+        })
+        == Ok("completed")
+    },
+    other.stop,
+  )
+}
+
+@external(erlang, "erlang", "monotonic_time")
+fn monotonic_ms_native(unit: Atom) -> Int
+
+fn now_ms() -> Int {
+  monotonic_ms_native(atom.create("millisecond"))
+}
+
+fn await_condition(deadline_ms: Int, check: fn() -> Bool) -> Nil {
+  case check() {
+    True -> Nil
+    False -> {
+      assert now_ms() < deadline_ms
+      let _ = process.receive(process.new_subject(), 5)
+      await_condition(deadline_ms, check)
+    }
+  }
+}
+
+fn await_restarted_gate(
+  admission: calls.Admission(String),
+  previous: Pid,
+  deadline_ms: Int,
+) -> Pid {
+  case calls.gate_pid(admission) {
+    Ok(pid) if pid != previous -> track(pid)
+    _ -> {
+      assert now_ms() < deadline_ms
+      let _ = process.receive(process.new_subject(), 5)
+      await_restarted_gate(admission, previous, deadline_ms)
+    }
+  }
+}
+
+pub fn gate_restart_recovers_active_session_lease_test() -> Nil {
+  use open <- isolated
+  let running = start(open)
+  let old_gate = running.gate
+  let worker_ended = ends(running.worker)
+  let deadline = now_ms() + 10_000
+  stop(old_gate)
+  worker_ended()
+  assert reply(running) == uncertain("admission owner ended")
+  caller_ends_normally(running)
+
+  let new_gate = await_restarted_gate(open.admission, old_gate, deadline)
+  assert process.is_alive(open.lease)
+  await_condition(deadline, fn() {
+    list.contains(monitors(new_gate), open.lease)
+  })
+  assert calls.begin(open.admission, open.session, "after-restart") == Ok(Nil)
+  assert with_call(open.admission, open.session, "after-restart", fn() {
+      Ok("recovered")
     })
-    == Ok("completed")
+    == Ok("recovered")
+}
+
+/// Regression: once supervision gave up on the admission, its gate never
+/// returned, and each lease looked for it every few milliseconds until its
+/// composition closed. A lease now monitors the admission's owner, which
+/// exits with the supervision tree, and stops looking then. A process that
+/// takes the gate's name afterwards stands in for a gate: a lease still
+/// looking would find and monitor it within a few of its retries.
+pub fn a_lease_stops_looking_for_a_gate_once_supervision_gives_up_test() -> Nil {
+  use open <- isolated
+  let owner: Pid = coerce(element(3, open.admission))
+  let owner_ended = process.monitor(owner)
+  exhaust_restarts(open.admission, owner_ended, now_ms() + 4000)
+  let impostor = track(process.spawn_unlinked(process.sleep_forever))
+  let assert Ok(Nil) =
+    process.register(impostor, coerce(element(2, open.admission)))
+  let _ = process.receive(process.new_subject(), 100)
+  assert process.is_alive(open.lease)
+  assert !list.contains(monitors(open.lease), impostor)
+}
+
+/// Kill each gate the supervisor restarts until it gives up and its owner
+/// exits.
+fn exhaust_restarts(
+  admission: calls.Admission(String),
+  owner_ended: process.Monitor,
+  deadline_ms: Int,
+) -> Nil {
+  let ended =
+    process.new_selector()
+    |> process.select_specific_monitor(owner_ended, fn(_) { Nil })
+    |> process.selector_receive(2)
+  case ended {
+    Ok(Nil) -> Nil
+    Error(Nil) -> {
+      assert now_ms() < deadline_ms
+      case calls.gate_pid(admission) {
+        Ok(pid) -> process.kill(pid)
+        Error(Nil) -> Nil
+      }
+      exhaust_restarts(admission, owner_ended, deadline_ms)
+    }
+  }
 }
 
 pub fn the_session_cap_releases_cancelled_slots_test() -> Nil {

@@ -60,16 +60,12 @@ pub fn extension() -> extension.Extension {
 /// the routes of any composition reach it. The session's last lease ending
 /// stops its calls.
 fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
-  use started <- result.try(
-    calls.start(storage.owner(host.storage))
-    |> result.replace_error("image generation admission did not start"),
-  )
-  let calls.Started(admission:, stop:) = started
-  use _ <- result.map(
-    storage.stop_before_close(host.storage, stop)
+  use admission <- result.map(
+    calls.start_supervised(storage.owner(host.storage), fn(stop) {
+      storage.stop_before_close(host.storage, stop)
+    })
     |> result.map_error(fn(reason) {
-      stop()
-      "image generation admission shutdown registration failed: " <> reason
+      "image generation admission did not start: " <> reason
     }),
   )
   [

@@ -2940,9 +2940,17 @@ pub fn worktree_providers(
 
 /// Image-generation drivers from the applicable active selection, in registry order.
 pub fn imagegens(installed: List(Extension)) -> List(imagegen.Provider) {
-  plugin_values(installed, fn(_, plugin) {
+  plugin_values(installed, fn(name, plugin) {
     case plugin {
-      ImagegenPlugin(provider) -> Ok(provider)
+      ImagegenPlugin(provider) -> {
+        let generate = provider.generate
+        Ok(
+          imagegen.Provider(..provider, generate: fn(request) {
+            use <- network_context.routed(network.Extension(name))
+            generate(request)
+          }),
+        )
+      }
       _ -> Error(Nil)
     }
   })

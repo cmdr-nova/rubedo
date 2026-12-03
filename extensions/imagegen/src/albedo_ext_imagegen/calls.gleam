@@ -1,42 +1,56 @@
 //// Provider-neutral admission and resource lifetime for non-replayable image
-//// calls. The extension's startup starts one admission for the daemon's
-//// store, and each prepared composition holds a lease on its session. A call
-//// outlives the composition that admitted it while another lease holds its
-//// session, so an extension reload that keeps image generation keeps running
-//// calls. Releasing a session's last lease stops its calls. A begun call parks
-//// a coordinator; execution claims that coordinator once, and it runs the work
-//// in a linked worker that it kills before replying.
+//// calls. The extension's startup supervises one gate and an unnamed coordinator
+//// factory supervisor under `OneForAll`, and each prepared composition holds a
+//// lease on its session that monitors the gate and re-acquires if the gate
+//// restarts. A lease also monitors the tree's owner, and stops looking for a
+//// gate once the owner exits because supervision gave up or the store closed. A call outlives the composition that admitted it while another
+//// lease holds its session, so an extension reload that keeps image generation
+//// keeps running calls. Releasing a session's last lease stops its calls. A
+//// begun call parks a coordinator; execution claims that coordinator once, and
+//// it runs the work in a linked worker that it kills before replying.
 
 import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/extension
+import albedo_sdk/supervisor_owner
 import albedo_sdk/worker
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
+import gleam/otp/factory_supervisor
+import gleam/otp/static_supervisor
+import gleam/otp/supervision
+import gleam/result
 import gleam/string
 
 /// Admission for the daemon's image calls. The extension's startup creates
-/// it, and the routes and leases close over it; nothing finds it by name.
+/// it with a fresh per-admission name so callers reach the supervised gate
+/// across restarts without any global name discovery.
 pub opaque type Admission(a) {
-  Admission(gate: Subject(Gate(a)))
+  /// `owner` owns the supervision tree and outlives its restarts. It exits
+  /// once supervision gives up or the store closes, and the gate never
+  /// returns after that.
+  Admission(gate_name: process.Name(Gate(a)), owner: Pid)
 }
 
 /// One admitted call's coordinator. Only `claim` hands it out, once, and
 /// `run` requires it.
 pub opaque type Call(a) {
   Call(
-    gate: Subject(Gate(a)),
+    gate_name: process.Name(Gate(a)),
     key: Key,
     pid: Pid,
     runs: Subject(Run(a)),
     cancels: Subject(String),
+    gate_pid: Pid,
   )
 }
 
 /// A started admission and the stop its owner registers. `stop` confirms the
-/// admission process is gone; its coordinators then stop their work.
+/// admission supervision tree is gone; its coordinators then stop their work.
 pub type Started(a) {
   Started(admission: Admission(a), stop: fn() -> Nil)
 }
@@ -66,11 +80,24 @@ type Holder {
   Holder(session: String, monitor: Monitor)
 }
 
+type CoordData(a) =
+  #(Subject(Run(a)), Subject(String))
+
+type CoordFactory(a) =
+  factory_supervisor.Supervisor(#(Key, Pid), CoordData(a))
+
 type State(a) {
-  State(entries: Dict(Key, Entry(a)), leases: Dict(Pid, Holder))
+  State(
+    gate_name: process.Name(Gate(a)),
+    factory: Option(CoordFactory(a)),
+    deferred_begins: List(#(Key, Subject(Bool))),
+    entries: Dict(Key, Entry(a)),
+    leases: Dict(Pid, Holder),
+  )
 }
 
 type Gate(a) {
+  AttachFactory(factory: CoordFactory(a))
   Begin(key: Key, reply: Subject(Bool))
   Lookup(key: Key, reply: Subject(Result(Call(a), Nil)))
   Cancel(key: Key, reply: Subject(Result(Call(a), Nil)))
@@ -81,7 +108,6 @@ type Gate(a) {
   /// Answers the coordinators the release stopped.
   Release(lease: Pid, reply: Subject(List(Pid)))
   Ended(monitor: Monitor)
-  OwnerEnded
 }
 
 type Run(a) {
@@ -94,7 +120,18 @@ type Run(a) {
 
 type Parked(a) {
   Claimed(Run(a))
-  Stop
+  ParkedStop
+  ParkedTimeout
+}
+
+type LeaseState {
+  LeaseState(gate_pid: Pid, gate_monitor: Monitor)
+}
+
+type LeaseEvent {
+  LifetimeEvent(worker.Signal)
+  GateEnded(process.Down)
+  OwnerEnded(process.Down)
 }
 
 type Outcome(a) {
@@ -109,6 +146,8 @@ const caller_grace_ms = 15_000
 
 const gate_ms = 5000
 
+const lease_retry_ms = 5
+
 const parked_ms = 60_000
 
 const max_calls = 512
@@ -119,32 +158,111 @@ const cancelled = "cancelled; upstream may have completed"
 
 const owner_ended = "admission owner ended"
 
+/// The live PID of `admission`'s gate actor, or `Error(Nil)` if stopped or
+/// currently restarting under its supervisor.
+pub fn gate_pid(admission: Admission(a)) -> Result(Pid, Nil) {
+  process.named(admission.gate_name)
+}
+
+/// Start a supervised admission owned by `owner`, registering shutdown with
+/// `register` (typically `storage.stop_before_close`).
+pub fn start_supervised(
+  owner: Pid,
+  register: fn(fn() -> Nil) -> Result(Nil, String),
+) -> Result(Admission(a), String) {
+  let gate_name = process.new_name("albedo_imagegen_admission")
+  use admission_owner <- result.map(supervisor_owner.start_owned(
+    owner,
+    fn() { start_tree(gate_name) },
+    register,
+  ))
+  Admission(gate_name, admission_owner)
+}
+
 /// Start an admission that ends with `owner`, such as the store's owner.
 pub fn start(owner: Pid) -> Result(Started(a), Nil) {
-  let ready = process.new_subject()
-  let pid =
-    process.spawn_unlinked(fn() {
-      let owner = process.monitor(owner)
-      let inbox = process.new_subject()
-      process.send(ready, inbox)
-      serve(inbox, owner, process.self(), State(dict.new(), dict.new()))
-    })
-  let monitor = process.monitor(pid)
-  let outcome =
-    process.new_selector()
-    |> process.select_map(ready, Ok)
-    |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-    |> process.selector_receive(gate_ms)
-  process.demonitor_process(monitor)
-  case outcome {
-    Ok(Ok(inbox)) -> Ok(Started(Admission(inbox), fn() { stop(pid) }))
-    _ -> {
-      stop(pid)
-      // Readiness precedes this process's DOWN, so this drain is final.
-      let _ = process.receive(ready, 0)
+  let stops = process.new_subject()
+  let register = fn(stop) {
+    process.send(stops, stop)
+    Ok(Nil)
+  }
+  let outcome = case owner == process.self() {
+    False -> start_supervised(owner, register)
+    True -> {
+      let started = process.new_subject()
+      let _ =
+        process.spawn_unlinked(fn() {
+          process.send(started, start_supervised(owner, register))
+        })
+      case process.receive(started, gate_ms) {
+        Ok(outcome) -> outcome
+        Error(Nil) -> Error("admission startup timed out")
+      }
+    }
+  }
+  case outcome, process.receive(stops, 0) {
+    Ok(admission), Ok(stop) -> Ok(Started(admission, stop))
+    Ok(_), Error(Nil) | Error(_), _ -> {
+      case process.receive(stops, 0) {
+        Ok(stop) -> stop()
+        Error(Nil) -> Nil
+      }
       Error(Nil)
     }
   }
+}
+
+fn start_tree(gate_name: process.Name(Gate(a))) -> Result(Pid, String) {
+  static_supervisor.new(static_supervisor.OneForAll)
+  |> static_supervisor.restart_tolerance(intensity: 10, period: 60)
+  |> static_supervisor.add(supervision.worker(fn() { start_gate(gate_name) }))
+  |> static_supervisor.add(
+    supervision.supervisor(fn() { start_factory(gate_name) }),
+  )
+  |> static_supervisor.start
+  |> result.map(fn(started) { started.pid })
+  |> result.map_error(string.inspect)
+}
+
+fn start_gate(
+  gate_name: process.Name(Gate(a)),
+) -> actor.StartResult(Subject(Gate(a))) {
+  actor.new_with_initialiser(gate_ms, fn(self) {
+    let selector =
+      process.new_selector()
+      |> process.select(self)
+      |> process.select_monitors(fn(down) { Ended(down.monitor) })
+    let state =
+      State(
+        gate_name:,
+        factory: None,
+        deferred_begins: [],
+        entries: dict.new(),
+        leases: dict.new(),
+      )
+    Ok(
+      actor.initialised(state)
+      |> actor.selecting(selector)
+      |> actor.returning(self),
+    )
+  })
+  |> actor.named(gate_name)
+  |> actor.on_message(fn(state, message) {
+    actor.continue(step(state, message))
+  })
+  |> actor.start
+}
+
+fn start_factory(
+  gate_name: process.Name(Gate(a)),
+) -> actor.StartResult(CoordFactory(a)) {
+  let builder =
+    factory_supervisor.worker_child(start_coordinator)
+    |> factory_supervisor.restart_strategy(supervision.Temporary)
+    |> factory_supervisor.timeout(0)
+  use started <- result.map(factory_supervisor.start(builder))
+  process.send(process.named_subject(gate_name), AttachFactory(started.data))
+  started
 }
 
 /// Hold `session`'s calls for one prepared composition. The lease ends with
@@ -155,27 +273,45 @@ pub fn lease(
   owner: extension.PreparationOwner,
   session: String,
 ) -> Result(Lease, Nil) {
-  case worker.start(owner, hold, gate_ms) {
+  let gate_name = admission.gate_name
+  let admission_owner = admission.owner
+  case
+    worker.spawn_owned(
+      owner,
+      gate_ms,
+      fn() { acquire_initial_lease(gate_name, session) },
+      fn(state, lifetime) {
+        let ended = process.monitor(admission_owner)
+        run_lease(gate_name, session, state, ended, lifetime)
+      },
+      fn(state) { process.demonitor_process(state.gate_monitor) },
+    )
+  {
     Error(Nil) -> Error(Nil)
-    Ok(worker.Started(inbox, adopt, close)) -> {
-      let acquired = case process.subject_owner(inbox) {
-        Ok(pid) ->
-          case gate_call(admission.gate, Acquire(session, pid, _)) {
-            Ok(Nil) -> Ok(pid)
-            Error(_) -> Error(Nil)
-          }
-        Error(Nil) -> Error(Nil)
-      }
-      case acquired {
-        Ok(pid) ->
-          Ok(
-            Lease(adopt, fn() {
-              release(admission.gate, pid)
-              close()
-            }),
-          )
-        Error(Nil) -> {
-          close()
+    Ok(#(handle, _)) -> {
+      let pid = worker.pid(handle)
+      Ok(
+        Lease(fn() { worker.adopt_handle(handle) }, fn() {
+          release(gate_name, pid)
+          worker.close_all([handle], gate_ms)
+        }),
+      )
+    }
+  }
+}
+
+fn acquire_initial_lease(
+  gate_name: process.Name(Gate(a)),
+  session: String,
+) -> Result(#(LeaseState, Nil), Nil) {
+  case process.named(gate_name) {
+    Error(Nil) -> Error(Nil)
+    Ok(pid) -> {
+      let gate_monitor = process.monitor(pid)
+      case gate_call(gate_name, Acquire(session, process.self(), _)) {
+        Ok(Nil) -> Ok(#(LeaseState(pid, gate_monitor), Nil))
+        Error(_) -> {
+          process.demonitor_process(gate_monitor)
           Error(Nil)
         }
       }
@@ -183,18 +319,96 @@ pub fn lease(
   }
 }
 
-/// A lease does no work. It ends when its owners do, or when it is closed.
-fn hold(running: worker.Running(Nil)) -> Nil {
-  case worker.receive(running) {
-    Ok(Nil) -> hold(running)
-    Error(Nil) -> Nil
+fn run_lease(
+  gate_name: process.Name(Gate(a)),
+  session: String,
+  state: LeaseState,
+  owner: Monitor,
+  lifetime: worker.Lifetime,
+) -> Nil {
+  case process.named(gate_name) == Ok(state.gate_pid) {
+    True -> hold_lease(gate_name, session, state, owner, lifetime)
+    False -> {
+      process.demonitor_process(state.gate_monitor)
+      reacquire_lease(gate_name, session, owner, lifetime)
+    }
+  }
+}
+
+fn hold_lease(
+  gate_name: process.Name(Gate(a)),
+  session: String,
+  state: LeaseState,
+  owner: Monitor,
+  lifetime: worker.Lifetime,
+) -> Nil {
+  let selector =
+    worker.signals(lifetime)
+    |> process.map_selector(LifetimeEvent)
+    |> process.select_specific_monitor(state.gate_monitor, GateEnded)
+    |> process.select_specific_monitor(owner, OwnerEnded)
+  case process.selector_receive_forever(selector) {
+    LifetimeEvent(worker.Ended) -> process.demonitor_process(state.gate_monitor)
+    LifetimeEvent(worker.Adoption(caller, reply)) -> {
+      worker.acknowledge(lifetime, caller, reply)
+      hold_lease(gate_name, session, state, owner, lifetime)
+    }
+    GateEnded(_) -> {
+      process.demonitor_process(state.gate_monitor)
+      reacquire_lease(gate_name, session, owner, lifetime)
+    }
+    OwnerEnded(_) -> {
+      process.demonitor_process(state.gate_monitor)
+      idle_lease(lifetime)
+    }
+  }
+}
+
+fn reacquire_lease(
+  gate_name: process.Name(Gate(a)),
+  session: String,
+  owner: Monitor,
+  lifetime: worker.Lifetime,
+) -> Nil {
+  case acquire_initial_lease(gate_name, session) {
+    Ok(#(next_state, Nil)) ->
+      hold_lease(gate_name, session, next_state, owner, lifetime)
+    Error(Nil) -> {
+      let selector =
+        worker.signals(lifetime)
+        |> process.map_selector(LifetimeEvent)
+        |> process.select_specific_monitor(owner, OwnerEnded)
+      case process.selector_receive(selector, lease_retry_ms) {
+        Ok(LifetimeEvent(worker.Ended)) -> Nil
+        Ok(LifetimeEvent(worker.Adoption(caller, reply))) -> {
+          worker.acknowledge(lifetime, caller, reply)
+          reacquire_lease(gate_name, session, owner, lifetime)
+        }
+        Ok(OwnerEnded(_)) -> idle_lease(lifetime)
+        Ok(GateEnded(_)) | Error(Nil) ->
+          reacquire_lease(gate_name, session, owner, lifetime)
+      }
+    }
+  }
+}
+
+/// The admission's owner exited, so supervision gave up or the store closed,
+/// and no gate will return. The lease answers its lifetime until it ends
+/// rather than look for one.
+fn idle_lease(lifetime: worker.Lifetime) -> Nil {
+  case process.selector_receive_forever(worker.signals(lifetime)) {
+    worker.Ended -> Nil
+    worker.Adoption(caller, reply) -> {
+      worker.acknowledge(lifetime, caller, reply)
+      idle_lease(lifetime)
+    }
   }
 }
 
 /// Release one lease and wait for the coordinators that release stopped.
 /// Repeating it, or releasing after the admission ended, stops nothing.
-fn release(gate: Subject(Gate(a)), lease: Pid) -> Nil {
-  case gate_call(gate, Release(lease, _)) {
+fn release(gate_name: process.Name(Gate(a)), lease: Pid) -> Nil {
+  case gate_call(gate_name, Release(lease, _)) {
     Ok(stopped) -> list.each(stopped, await_end)
     Error(_) -> Nil
   }
@@ -210,14 +424,6 @@ fn await_end(pid: Pid) -> Nil {
     Ok(Nil) -> Nil
     Error(Nil) -> process.demonitor_process(monitor)
   }
-}
-
-fn stop(pid: Pid) -> Nil {
-  let monitor = process.monitor(pid)
-  process.kill(pid)
-  process.new_selector()
-  |> process.select_specific_monitor(monitor, fn(_) { Nil })
-  |> process.selector_receive_forever
 }
 
 /// Whether `id` is 1 to 128 ASCII letters, digits, hyphens, or underscores.
@@ -253,7 +459,7 @@ pub fn begin(
   case valid_id(call) {
     False -> Error("invalid image generation call_id")
     True ->
-      case gate_call(admission.gate, Begin(#(session, call), _)) {
+      case gate_call(admission.gate_name, Begin(#(session, call), _)) {
         Ok(True) -> Ok(Nil)
         _ -> Error("image generation admission unavailable or full")
       }
@@ -267,7 +473,7 @@ pub fn claim(
   session: String,
   call: String,
 ) -> Result(Call(a), String) {
-  case gate_call(admission.gate, Lookup(#(session, call), _)) {
+  case gate_call(admission.gate_name, Lookup(#(session, call), _)) {
     Ok(Ok(call)) -> Ok(call)
     _ ->
       Error(
@@ -294,10 +500,14 @@ pub fn run(
       process.demonitor_process(monitor)
       result
     }
-    Ok(Error(_)) -> uncertain("cancelled or expired")
+    Ok(Error(_)) ->
+      case process.is_alive(call.gate_pid) {
+        False -> uncertain(owner_ended)
+        True -> uncertain("cancelled or expired")
+      }
     Error(Nil) -> {
       process.demonitor_process(monitor)
-      let _ = cancel_key(call.gate, call.key, timeout_ms + caller_grace_ms)
+      let _ = cancel_key(call.gate_name, call.key, timeout_ms + caller_grace_ms)
       uncertain("deadline exceeded")
     }
   }
@@ -320,15 +530,15 @@ pub fn cancel_within(
   call: String,
   wait_ms: Int,
 ) -> Result(Nil, String) {
-  cancel_key(admission.gate, #(session, call), wait_ms)
+  cancel_key(admission.gate_name, #(session, call), wait_ms)
 }
 
 fn cancel_key(
-  gate: Subject(Gate(a)),
+  gate_name: process.Name(Gate(a)),
   key: Key,
   wait_ms: Int,
 ) -> Result(Nil, String) {
-  case gate_call(gate, Cancel(key, _)) {
+  case gate_call(gate_name, Cancel(key, _)) {
     Ok(Ok(call)) -> {
       let monitor = process.monitor(call.pid)
       let stopped =
@@ -337,7 +547,7 @@ fn cancel_key(
         |> process.selector_receive(wait_ms)
       case stopped {
         Ok(Nil) -> {
-          let _ = gate_call(gate, Reap(key, call.pid, _))
+          let _ = gate_call(gate_name, Reap(key, call.pid, _))
           Ok(Nil)
         }
         Error(Nil) -> {
@@ -352,74 +562,30 @@ fn cancel_key(
 }
 
 fn gate_call(
-  gate: Subject(Gate(a)),
+  gate_name: process.Name(Gate(a)),
   message: fn(Subject(reply)) -> Gate(a),
 ) -> Result(reply, actor_call.CallError) {
-  actor_call.try_call(gate, gate_ms, message)
+  actor_call.try_call(process.named_subject(gate_name), gate_ms, message)
 }
 
 /// One bounded live-slot owner. No tombstones or cancellation barriers.
-fn serve(
-  inbox: Subject(Gate(a)),
-  owner: Monitor,
-  gate: Pid,
-  state: State(a),
-) -> Nil {
-  let message =
-    process.new_selector()
-    |> process.select(inbox)
-    |> process.select_monitors(fn(down) {
-      case down.monitor == owner {
-        True -> OwnerEnded
-        False -> Ended(down.monitor)
-      }
-    })
-    |> process.selector_receive_forever
+fn step(state: State(a), message: Gate(a)) -> State(a) {
+  let State(_gate_name, factory, deferred_begins, entries, leases) = state
   case message {
-    OwnerEnded -> Nil
-    _ -> serve(inbox, owner, gate, step(inbox, gate, state, message))
-  }
-}
-
-fn step(
-  inbox: Subject(Gate(a)),
-  gate: Pid,
-  state: State(a),
-  message: Gate(a),
-) -> State(a) {
-  let State(entries, leases) = state
-  case message {
-    Begin(key, reply) -> {
-      let session_calls =
-        dict.fold(entries, 0, fn(count, other: Key, _) {
-          case other.0 == key.0 {
-            True -> count + 1
-            False -> count
-          }
-        })
-      case
-        !held(leases, key.0)
-        || dict.has_key(entries, key)
-        || dict.size(entries) >= max_calls
-        || session_calls >= max_session_calls
-      {
-        True -> {
-          process.send(reply, False)
-          state
-        }
-        False ->
-          case park(inbox, gate, key) {
-            Ok(entry) -> {
-              process.send(reply, True)
-              State(..state, entries: dict.insert(entries, key, entry))
-            }
-            Error(Nil) -> {
-              process.send(reply, False)
-              state
-            }
-          }
-      }
+    AttachFactory(attached) -> {
+      let ready_state =
+        State(..state, factory: Some(attached), deferred_begins: [])
+      list.fold(list.reverse(deferred_begins), ready_state, fn(acc, pending) {
+        let #(key, reply) = pending
+        do_begin(acc, attached, key, reply)
+      })
     }
+    Begin(key, reply) ->
+      case factory {
+        None ->
+          State(..state, deferred_begins: [#(key, reply), ..deferred_begins])
+        Some(attached) -> do_begin(state, attached, key, reply)
+      }
     Lookup(key, reply) ->
       case dict.get(entries, key) {
         Ok(Entry(call, _, Parked) as entry) -> {
@@ -511,7 +677,44 @@ fn step(
           )
       }
     }
-    OwnerEnded -> state
+  }
+}
+
+fn do_begin(
+  state: State(a),
+  factory: CoordFactory(a),
+  key: Key,
+  reply: Subject(Bool),
+) -> State(a) {
+  let State(gate_name, _, _, entries, leases) = state
+  let session_calls =
+    dict.fold(entries, 0, fn(count, other: Key, _) {
+      case other.0 == key.0 {
+        True -> count + 1
+        False -> count
+      }
+    })
+  case
+    !held(leases, key.0)
+    || dict.has_key(entries, key)
+    || dict.size(entries) >= max_calls
+    || session_calls >= max_session_calls
+  {
+    True -> {
+      process.send(reply, False)
+      state
+    }
+    False ->
+      case park(gate_name, factory, process.self(), key) {
+        Ok(entry) -> {
+          process.send(reply, True)
+          State(..state, entries: dict.insert(entries, key, entry))
+        }
+        Error(Nil) -> {
+          process.send(reply, False)
+          state
+        }
+      }
   }
 }
 
@@ -549,43 +752,75 @@ fn drain(state: State(a), session: String) -> #(State(a), List(Pid)) {
   }
 }
 
-/// Start a parked coordinator and wait for its subjects.
-fn park(inbox: Subject(Gate(a)), gate: Pid, key: Key) -> Result(Entry(a), Nil) {
-  let ready = process.new_subject()
-  let pid = process.spawn_unlinked(fn() { coordinate(gate, ready) })
-  let monitor = process.monitor(pid)
-  let subjects =
-    process.new_selector()
-    |> process.select_map(ready, Ok)
-    |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-    |> process.selector_receive_forever
-  case subjects {
-    Ok(#(runs, cancels)) ->
-      Ok(Entry(Call(inbox, key, pid, runs, cancels), monitor, Parked))
-    Error(Nil) -> Error(Nil)
+/// Start a parked coordinator under `factory` and wait for its subjects.
+fn park(
+  gate_name: process.Name(Gate(a)),
+  factory: CoordFactory(a),
+  gate: Pid,
+  key: Key,
+) -> Result(Entry(a), Nil) {
+  case factory_supervisor.start_child(factory, #(key, gate)) {
+    Ok(actor.Started(pid:, data: #(runs, cancels))) -> {
+      let monitor = process.monitor(pid)
+      Ok(Entry(Call(gate_name, key, pid, runs, cancels, gate), monitor, Parked))
+    }
+    Error(_) -> Error(Nil)
   }
 }
 
 /// Parked coordinators cannot consume quota. Their slot expires in one minute.
-fn coordinate(
-  gate: Pid,
-  ready: Subject(#(Subject(Run(a)), Subject(String))),
-) -> Nil {
-  let gate_monitor = process.monitor(gate)
-  let runs = process.new_subject()
-  let cancels = process.new_subject()
-  process.send(ready, #(runs, cancels))
-  let parked =
-    process.new_selector()
-    |> process.select_map(runs, Claimed)
-    |> process.select_map(cancels, fn(_) { Stop })
-    |> process.select_specific_monitor(gate_monitor, fn(_) { Stop })
-    |> process.selector_receive(parked_ms)
-  case parked {
-    Ok(Claimed(run)) -> execute(run, gate_monitor, cancels)
-    _ -> Nil
-  }
-  process.demonitor_process(gate_monitor)
+fn start_coordinator(arg: #(Key, Pid)) -> actor.StartResult(CoordData(a)) {
+  let #(_key, gate) = arg
+  actor.new_with_initialiser(gate_ms, fn(self) {
+    let gate_monitor = process.monitor(gate)
+    let runs = process.new_subject()
+    let cancels = process.new_subject()
+    let ready_timer = process.new_subject()
+    let coord_pid = process.self()
+    let _ =
+      process.spawn(fn() {
+        let stop_timer = process.new_subject()
+        let coord_down = process.monitor(coord_pid)
+        process.send(ready_timer, stop_timer)
+        let outcome =
+          process.new_selector()
+          |> process.select_map(stop_timer, fn(_) { Nil })
+          |> process.select_specific_monitor(coord_down, fn(_) { Nil })
+          |> process.selector_receive(parked_ms)
+        case outcome {
+          Ok(Nil) -> Nil
+          Error(Nil) -> process.send(self, ParkedTimeout)
+        }
+      })
+    let assert Ok(cancel_timer) = process.receive(ready_timer, gate_ms)
+    let selector =
+      process.new_selector()
+      |> process.select(self)
+      |> process.select_map(runs, Claimed)
+      |> process.select_map(cancels, fn(_) { ParkedStop })
+      |> process.select_specific_monitor(gate_monitor, fn(_) { ParkedStop })
+    Ok(
+      actor.initialised(#(gate_monitor, cancels, cancel_timer))
+      |> actor.selecting(selector)
+      |> actor.returning(#(runs, cancels)),
+    )
+  })
+  |> actor.on_message(fn(coord, message) {
+    let #(gate_monitor, cancels, cancel_timer) = coord
+    process.send(cancel_timer, Nil)
+    case message {
+      Claimed(run) -> {
+        execute(run, gate_monitor, cancels)
+        process.demonitor_process(gate_monitor)
+        actor.stop()
+      }
+      ParkedStop | ParkedTimeout -> {
+        process.demonitor_process(gate_monitor)
+        actor.stop()
+      }
+    }
+  })
+  |> actor.start
 }
 
 fn execute(

@@ -162,6 +162,7 @@ albedo_sdk@settings_store
 albedo_sdk@startup
 albedo_sdk@storage
 albedo_sdk@store
+albedo_sdk@supervisor_owner
 albedo_sdk@transfer
 albedo_sdk@usage_feed
 albedo_sdk@web_search
