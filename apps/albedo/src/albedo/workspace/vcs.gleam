@@ -468,7 +468,10 @@ fn run(
       cap: stdout_cap,
     ))
   {
-    Ok(local_command.Exited(0, output)) -> Ok(output)
+    // A listing past the cap is shown cut short, as this cap documents; it
+    // is never evidence for a removal.
+    Ok(local_command.Exited(0, output))
+    | Ok(local_command.Truncated(0, output)) -> Ok(output)
     _ -> Error(Nil)
   }
 }

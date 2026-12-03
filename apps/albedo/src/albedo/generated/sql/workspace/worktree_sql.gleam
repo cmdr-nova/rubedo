@@ -11,6 +11,7 @@ import sqlight
 ///   src/albedo/workspace/worktree/sql/find_without_repo.sql
 ///   src/albedo/workspace/worktree/sql/for_repo.sql
 ///   src/albedo/workspace/worktree/sql/for_session.sql
+///   src/albedo/workspace/worktree/sql/for_sessions.sql
 ///   src/albedo/workspace/worktree/sql/for_workspace.sql
 pub type WorktreeRow {
   WorktreeRow(
@@ -153,6 +154,20 @@ pub fn for_session(
     "SELECT id AS id, name, path, workspace, repo, origin, kind, revision, branch, session FROM worktrees WHERE session=@session OR workspace=@path OR path=@path OR instr(@path, path || '/') = 1 ORDER BY session=@session DESC LIMIT 1",
     on: db,
     with: [sqlight.text(session), sqlight.text(path)],
+    expecting: worktree_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo/workspace/worktree/sql/for_sessions.sql
+pub fn for_sessions(
+  db db: sqlight.Connection,
+  sessions sessions: String,
+  paths paths: String,
+) -> Result(List(WorktreeRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id AS id, name, path, workspace, repo, origin, kind, revision, branch, session FROM worktrees WHERE session IN (SELECT value FROM json_each(CAST(@sessions AS TEXT))) OR workspace IN (SELECT value FROM json_each(CAST(@paths AS TEXT))) OR path IN (SELECT value FROM json_each(CAST(@paths AS TEXT))) OR ( path <> '' AND EXISTS ( SELECT 1 FROM json_each(CAST(@paths AS TEXT)) AS p WHERE instr(p.value, worktrees.path || '/') = 1 ) )",
+    on: db,
+    with: [sqlight.text(sessions), sqlight.text(paths)],
     expecting: worktree_row_decoder(),
   )
 }

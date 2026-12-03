@@ -13,10 +13,15 @@
 
 import albedo_bytes/scalars
 import albedo_file
+import albedo_file/info
 import albedo_sdk/local_command
 import albedo_sdk/location
 import albedo_sdk/storage
 import gleam/bit_array
+import gleam/crypto
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/int
 import gleam/json.{type Json}
@@ -67,9 +72,25 @@ pub type Provider {
     create: fn(local_command.Runner, Repo, CreateSpec) ->
       Result(#(Option(String), Option(String)), String),
     list: fn(local_command.Runner, Repo) -> Result(List(VcsEntry), String),
+    /// Removes the checkout `name` at `path`, with `force` or not. Unless
+    /// the provider answers `Elsewhere`, the host then deletes `path` if it is
+    /// still the directory it found before the call (`delete_verified`); a
+    /// path that was absent then is never deleted.
     remove: fn(local_command.Runner, Repo, String, String, Bool) ->
-      Result(Nil, String),
+      Result(Nil, RemoveError),
   )
+}
+
+/// Why a provider did not remove a checkout.
+pub type RemoveError {
+  /// A check refused, or a command failed. `force` removes the checkout
+  /// anyway.
+  Unclean(String)
+  /// `path` is not confirmed to be the checkout `name` names now: it was
+  /// renamed, replaced by another repository's checkout, or what it is could
+  /// not be read. Nothing removes it, `force` included, because the directory
+  /// may be another checkout's.
+  Elsewhere(String)
 }
 
 pub type Worktree {
@@ -141,6 +162,10 @@ pub type Worktrees {
     /// The session running in a worktree, if any. `None` too when the
     /// caller does not declare `Sessions`.
     running_occupant: fn(storage.Storage, Worktree) -> Option(String),
+    /// Batched `for_session` over `#(session, cwd)` pairs, keyed by session ID.
+    /// Returns an empty dict when the caller does not declare `Sessions`.
+    for_sessions: fn(storage.Storage, List(#(String, String))) ->
+      Dict(String, Worktree),
   )
 }
 
@@ -247,7 +272,8 @@ const output_cap = 1_048_576
 
 /// Stdout and stderr of `program`, run through `run`, once it exits 0
 /// within `timeout_ms`, else why not: its trimmed output, or its exit status
-/// when it printed nothing.
+/// when it printed nothing. Output past the cap is an error, whatever the
+/// status: what was cut off could have said anything.
 pub fn exec(
   run: local_command.Runner,
   program: String,
@@ -272,6 +298,13 @@ pub fn exec(
         "" -> Error("exited with status " <> int.to_string(status))
         trimmed -> Error(trimmed)
       }
+    Ok(local_command.Truncated(..)) ->
+      Error(
+        program
+        <> " printed more than "
+        <> int.to_string(output_cap)
+        <> " bytes, so its output is incomplete",
+      )
     Ok(local_command.TimedOut) -> Error("command timed out")
     Ok(local_command.Failed(reason)) -> Error(reason)
   }
@@ -289,6 +322,336 @@ pub fn is_file(path: String) -> Bool {
 pub fn read_file(path: String) -> Result(String, Nil) {
   use bytes <- result.try(albedo_file.read(path))
   bit_array.to_string(bytes)
+}
+
+/// A file's raw bytes.
+pub fn read_bytes(path: String) -> Result(BitArray, Nil) {
+  albedo_file.read(path)
+}
+
+/// The bytes of `path` when it is a regular file of at most `limit` bytes,
+/// checked before it is opened, so a FIFO or device there is never read.
+pub fn read_regular(path: String, limit: Int) -> Result(BitArray, Nil) {
+  case info.read(path) {
+    Ok(found) if found.kind == info.Regular && found.size <= limit ->
+      albedo_file.read(path)
+    _ -> Error(Nil)
+  }
+}
+
+/// Git blob object SHA-1 of `bytes`, as lowercase hex.
+pub fn git_blob_sha1(bytes: BitArray) -> String {
+  let header = "blob " <> int.to_string(bit_array.byte_size(bytes))
+  crypto.hash(crypto.Sha1, <<header:utf8, 0, bytes:bits>>)
+  |> bit_array.base16_encode
+  |> string.lowercase
+}
+
+/// Recursively list `/`-joined relative paths of every entry under `root`
+/// that is not a directory: files, symbolic links, and special files such as
+/// FIFOs and sockets, so a caller comparing them with what a commit tracks
+/// accounts for each. Skips entries in `skip_top` at depth 0 and follows no
+/// symbolic link.
+pub fn walk_files(
+  root: String,
+  skip_top: List(String),
+) -> Result(List(String), String) {
+  walk_dir(root, "", skip_top, True, [])
+  |> result.map(list.sort(_, string.compare))
+}
+
+fn walk_dir(
+  dir: String,
+  prefix: String,
+  skip_top: List(String),
+  is_top: Bool,
+  acc: List(String),
+) -> Result(List(String), String) {
+  case list_names(dir) {
+    Error(err) -> Error(err)
+    Ok(names) ->
+      list.try_fold(names, acc, fn(acc, name) {
+        case is_top && list.contains(skip_top, name) {
+          True -> Ok(acc)
+          False -> {
+            let full = join_path(dir, name)
+            let rel = case prefix {
+              "" -> name
+              _ -> prefix <> "/" <> name
+            }
+            case info.read_link(full) {
+              Ok(entry) ->
+                case entry.kind {
+                  info.Directory -> walk_dir(full, rel, [], False, acc)
+                  info.Regular | info.Symlink | info.Device | info.Other ->
+                    Ok([rel, ..acc])
+                }
+              Error(info.Missing) -> Ok(acc)
+              Error(info.Unreadable(code)) -> Error(albedo_file.describe(code))
+            }
+          }
+        }
+      })
+  }
+}
+
+/// Every name in `dir`. A name that is not valid in the file name encoding
+/// is an error rather than skipped, as OTP's `list_dir` would skip it: a
+/// caller comparing a directory with what a commit tracks must see it.
+fn list_names(dir: String) -> Result(List(String), String) {
+  case list_dir_all(dir) {
+    Error(reason) ->
+      Error(albedo_file.describe(atom_reason(reason)) <> ": " <> dir)
+    Ok(names) ->
+      list.try_map(names, fn(name) {
+        case decode.run(name, decode.list(decode.int)) {
+          Ok(codes) ->
+            list.try_map(codes, string.utf_codepoint)
+            |> result.map(string.from_utf_codepoints)
+            |> result.replace_error("unreadable file name in " <> dir)
+          Error(_) ->
+            Error(
+              dir
+              <> " holds a file name that is not valid UTF-8, which this check cannot compare",
+            )
+        }
+      })
+  }
+}
+
+@external(erlang, "file", "list_dir_all")
+fn list_dir_all(dir: String) -> Result(List(Dynamic), Dynamic)
+
+fn atom_reason(reason: Dynamic) -> atom.Atom {
+  decode.run(reason, atom.decoder())
+  |> result.unwrap(atom.create("unknown"))
+}
+
+/// Which directory a path is, by device and inode, so a directory checked
+/// once can be told from one put in its place since.
+pub type Identity {
+  Identity(major: Int, minor: Int, inode: Int)
+}
+
+/// The directory `path` itself names: `None` only when nothing is there
+/// (`enoent`). A symbolic link or file in its place, or a path that cannot
+/// be inspected, is an error, never absence.
+pub fn dir_identity(path: String) -> Result(Option(Identity), String) {
+  case info.read_link(path) {
+    Ok(found) if found.kind == info.Directory -> Ok(Some(identity(found)))
+    Ok(_) -> Error(path <> " is not a directory")
+    Error(info.Missing) -> Ok(None)
+    Error(info.Unreadable(code)) ->
+      Error("cannot inspect " <> path <> ": " <> albedo_file.describe(code))
+  }
+}
+
+/// What `path` resolves to, following symbolic links and `..` as the file
+/// system does, of any kind.
+pub fn resolved_identity(path: String) -> Result(Identity, Nil) {
+  info.read(path) |> result.map(identity) |> result.replace_error(Nil)
+}
+
+fn identity(found: info.Info) -> Identity {
+  Identity(found.major_device, found.minor_device, found.inode)
+}
+
+/// Delete the directory at `path` only if it is still `expected`. It is first
+/// renamed to a private name beside it, so what is checked is what is
+/// deleted: a directory put at `path` after the rename is untouched, and one
+/// put there before it fails the check and is renamed back. A deletion that
+/// fails part way, as on a read-only subdirectory, renames what remains back
+/// to `path` too, so a retry finds it where it was. Only when that rename
+/// fails does anything stay under the private name, which the error names
+/// and `set_aside` finds. Nothing at `path` is success. A swap and a swap
+/// back between a caller's checks and this call goes unseen; OTP has no
+/// `openat` to hold the directory open.
+pub fn delete_verified(
+  path: String,
+  expected: Identity,
+) -> Result(Nil, String) {
+  let held = quarantine_path(path)
+  case albedo_file.move(path, held) {
+    Error(albedo_file.WriteError(reason:)) ->
+      case reason == atom.create("enoent") {
+        True -> Ok(Nil)
+        False ->
+          Error(
+            "could not set "
+            <> path
+            <> " aside: "
+            <> albedo_file.describe(reason),
+          )
+      }
+    Ok(Nil) ->
+      case dir_identity(held) {
+        Ok(Some(found)) if found == expected ->
+          case delete_tree(held) {
+            Ok(Nil) -> Ok(Nil)
+            Error(reason) ->
+              case albedo_file.move(held, path) {
+                Ok(Nil) ->
+                  Error(
+                    "could not delete "
+                    <> path
+                    <> ": "
+                    <> reason
+                    <> "; what remains is still there",
+                  )
+                Error(_) ->
+                  Error(
+                    "could not delete "
+                    <> path
+                    <> ": "
+                    <> reason
+                    <> "; what remains is at "
+                    <> held,
+                  )
+              }
+          }
+        _ ->
+          case albedo_file.move(held, path) {
+            Ok(Nil) ->
+              Error(path <> " changed after it was checked; it was not deleted")
+            Error(_) ->
+              Error(
+                path
+                <> " changed after it was checked; it was not deleted and is now at "
+                <> held,
+              )
+          }
+      }
+  }
+}
+
+fn quarantine_path(path: String) -> String {
+  let suffix =
+    crypto.strong_random_bytes(8) |> bit_array.base16_encode |> string.lowercase
+  quarantine_prefix(path) <> suffix
+}
+
+fn quarantine_prefix(path: String) -> String {
+  case parent_dir(path) {
+    Some(parent) -> join_path(parent, "." <> base_name(path) <> ".removing-")
+    None -> path <> ".removing-"
+  }
+}
+
+/// What `delete_verified` set aside for `path` and could neither delete nor
+/// rename back: the private names beside it. A caller keeps its record of
+/// `path` while any remain, so the files are never left unrecorded.
+pub fn set_aside(path: String) -> Result(List(String), String) {
+  let prefix = quarantine_prefix(path)
+  case parent_dir(prefix) {
+    None -> Ok([])
+    Some(parent) -> {
+      use there <- result.try(dir_identity(parent))
+      case there {
+        None -> Ok([])
+        Some(_) ->
+          list_names(parent)
+          |> result.map(fn(names) {
+            names
+            |> list.map(join_path(parent, _))
+            |> list.filter(string.starts_with(_, prefix))
+          })
+      }
+    }
+  }
+}
+
+fn base_name(path: String) -> String {
+  string.split(path, "/") |> list.last |> result.unwrap(path)
+}
+
+/// Undo a checkout a creation made at `path` when it cannot be kept: after
+/// the provider's forced removal, unless it answers that the directory now
+/// belongs elsewhere, delete it if it is still the directory the creation
+/// made (`made`). An unknown `made` deletes nothing.
+pub fn discard_created(
+  removed: Result(Nil, RemoveError),
+  path: String,
+  made: Result(Option(Identity), String),
+) -> Nil {
+  case removed, made {
+    Error(Elsewhere(_)), _ -> Nil
+    _, Ok(Some(expected)) -> {
+      let _ = delete_verified(path, expected)
+      Nil
+    }
+    _, _ -> Nil
+  }
+}
+
+/// What `path` itself is, or `None` when nothing is there (`enoent`); any
+/// other failure to inspect it is an error, never absence.
+pub fn lookup(path: String) -> Result(Option(DiskEntry), String) {
+  case info.read_link(path) {
+    Error(info.Missing) -> Ok(None)
+    Error(info.Unreadable(code)) ->
+      Error("cannot inspect " <> path <> ": " <> albedo_file.describe(code))
+    Ok(_) ->
+      disk_entry(path)
+      |> result.map(Some)
+      |> result.replace_error("cannot inspect " <> path)
+  }
+}
+
+/// What a checkout holds at a path, read without following a symbolic link.
+pub type DiskEntry {
+  /// A regular file, and whether any of its execute bits is set.
+  DiskFile(executable: Bool)
+  /// A symbolic link and the raw bytes of its target.
+  DiskLink(target: BitArray)
+  /// A directory, a device, or anything else.
+  DiskOther
+}
+
+/// What `path` itself is, for comparing a checkout with what its commit
+/// records: a file's execute bit, a link's target.
+pub fn disk_entry(path: String) -> Result(DiskEntry, Nil) {
+  case info.read_link(path) {
+    Ok(found) ->
+      case found.kind {
+        info.Regular -> Ok(DiskFile(int.bitwise_and(found.mode, 0o111) != 0))
+        info.Symlink -> link_target(path) |> result.map(DiskLink)
+        info.Directory | info.Device | info.Other -> Ok(DiskOther)
+      }
+    Error(_) -> Error(Nil)
+  }
+}
+
+fn link_target(path: String) -> Result(BitArray, Nil) {
+  use target <- result.try(read_link_all(path) |> result.replace_error(Nil))
+  // OTP answers a target that is valid in the file name encoding as
+  // characters, and any other as raw bytes.
+  case decode.run(target, decode.bit_array) {
+    Ok(bytes) -> Ok(bytes)
+    Error(_) ->
+      decode.run(characters_to_binary(target), decode.bit_array)
+      |> result.replace_error(Nil)
+  }
+}
+
+@external(erlang, "file", "read_link_all")
+fn read_link_all(path: String) -> Result(Dynamic, Dynamic)
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(characters: Dynamic) -> Dynamic
+
+/// Whether `left` and `right` name one directory: the same path, or the
+/// same device and inode, so a home reached through a symbolic link still
+/// matches the resolved root a version-control tool reports.
+pub fn same_dir(left: String, right: String) -> Bool {
+  left == right
+  || case info.read(left), info.read(right) {
+    Ok(a), Ok(b) ->
+      a.kind == info.Directory
+      && a.inode == b.inode
+      && a.major_device == b.major_device
+      && a.minor_device == b.minor_device
+    _, _ -> False
+  }
 }
 
 /// Create `dir` and every missing parent.

@@ -1506,6 +1506,10 @@ fn gated_worktrees(
         let _ = refusal()
         None
       },
+      for_sessions: fn(_, _) {
+        let _ = refusal()
+        dict.new()
+      },
       list: fn(_, _, _, _) { Error(refusal()) },
       remove: fn(_, _, _, _) { Error(refusal()) },
       running_occupant: fn(_, _) {

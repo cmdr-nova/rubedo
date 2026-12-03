@@ -27,7 +27,9 @@ import albedo_sdk/worktree.{
 import albedo_sqlite
 import gleam/bit_array
 import gleam/bool
+import gleam/dict.{type Dict}
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -67,6 +69,7 @@ pub fn capability(
       remove(ledger, providers, followers, cwd, target, force)
     },
     running_occupant:,
+    for_sessions:,
   )
 }
 
@@ -248,6 +251,7 @@ pub fn create(
     repo,
     spec,
   ))
+  let made = contract.dir_identity(path)
   let wt =
     Worktree(
       id: id,
@@ -264,9 +268,15 @@ pub fn create(
     )
   case record(ledger, followers, wt, created_by) {
     Ok(Nil) -> Ok(wt)
+    // The checkout is undone as `remove` would undo it, bound to the
+    // directory this creation made: a workspace renamed in the meantime is
+    // no longer this one, and a directory put in its place is not it.
     Error(err) -> {
-      let _ = provider.remove(local_run.run, repo, chosen_name, path, True)
-      let _ = contract.delete_tree(path)
+      contract.discard_created(
+        provider.remove(local_run.run, repo, chosen_name, path, True),
+        path,
+        made,
+      )
       Error(err)
     }
   }
@@ -376,6 +386,58 @@ pub fn for_session(
   |> result.unwrap(None)
 }
 
+pub fn for_sessions(
+  ledger: storage.Storage,
+  pairs: List(#(String, String)),
+) -> Dict(String, Worktree) {
+  case storage.permit(ledger, module, "for_sessions"), pairs {
+    Error(_), _ | Ok(Nil), [] -> dict.new()
+    Ok(Nil), _ -> {
+      let normalized =
+        list.map(pairs, fn(pair) { #(pair.0, normalise(pair.1)) })
+      let sessions =
+        list.map(normalized, fn(pair) { pair.0 })
+        |> list.unique
+        |> json.array(json.string)
+        |> json.to_string
+      let paths =
+        list.map(normalized, fn(pair) { pair.1 })
+        |> list.unique
+        |> json.array(json.string)
+        |> json.to_string
+      case
+        query_rows(ledger, worktree_sql.for_sessions(db: _, sessions:, paths:))
+      {
+        Error(_) -> dict.new()
+        Ok(rows) ->
+          list.filter_map(normalized, fn(pair) {
+            let #(session, at) = pair
+            resolve_for_session(rows, session, at)
+            |> option.map(fn(wt) { #(session, wt) })
+            |> option.to_result(Nil)
+          })
+          |> dict.from_list
+      }
+    }
+  }
+}
+
+fn resolve_for_session(
+  rows: List(Worktree),
+  session: String,
+  at: String,
+) -> Option(Worktree) {
+  list.find(rows, fn(wt) { wt.session == Some(session) })
+  |> result.lazy_or(fn() { list.find(rows, fn(wt) { wt.workspace == at }) })
+  |> result.lazy_or(fn() {
+    list.find(rows, fn(wt) {
+      wt.path == at
+      || { wt.path != "" && string.starts_with(at, wt.path <> "/") }
+    })
+  })
+  |> option.from_result
+}
+
 pub fn for_workspace(
   ledger: storage.Storage,
   workspace: String,
@@ -451,25 +513,58 @@ pub fn remove(
     wt.path == wt.repo,
     Error("cannot remove the main repository checkout: " <> wt.repo),
   )
-  let on_disk = contract.is_dir(wt.path)
-  use _ <- result.try(case list.find(providers, fn(p) { p.kind == wt.kind }) {
-    Ok(p) ->
-      case
-        p.remove(
-          local_run.run,
-          Repo(wt.kind, wt.repo, wt.repo, ""),
-          wt.name,
-          wt.path,
-          force,
+  // What is at the path before the provider looks: the checkout it checks,
+  // and the only directory this removal deletes. A path absent now is
+  // never deleted, whatever appears there later.
+  use found <- result.try(contract.dir_identity(wt.path))
+  use _ <- result.try(
+    case list.find(providers, fn(p) { p.kind == wt.kind }), found {
+      Ok(p), _ ->
+        case
+          p.remove(
+            local_run.run,
+            Repo(wt.kind, wt.repo, wt.repo, ""),
+            wt.name,
+            wt.path,
+            force,
+          )
+        {
+          Error(contract.Elsewhere(err)) -> Error(err)
+          Error(contract.Unclean(err)) if !force && found != None -> Error(err)
+          _ -> Ok(Nil)
+        }
+      // Without its provider nothing can say whose checkout this is or what
+      // it holds, so it stays, force or not; only a record whose checkout is
+      // gone is dropped.
+      Error(_), Some(_) ->
+        Error(
+          "the "
+          <> wt.kind
+          <> " worktree provider is not enabled, so "
+          <> wt.path
+          <> " cannot be checked before it is deleted; enable it and remove again",
         )
-      {
-        Error(err) if !force && on_disk -> Error(err)
-        _ -> Ok(Nil)
-      }
-    Error(_) -> Ok(Nil)
-  })
+      Error(_), None -> Ok(Nil)
+    },
+  )
   // jj forget leaves the directory on disk.
-  use _ <- result.try(contract.delete_tree(wt.path))
+  use _ <- result.try(case found {
+    Some(checked) -> contract.delete_verified(wt.path, checked)
+    None -> Ok(Nil)
+  })
+  // The record goes only with the files: what an earlier removal set aside
+  // and could neither delete nor put back keeps it.
+  use left <- result.try(contract.set_aside(wt.path))
+  use <- bool.guard(
+    left != [],
+    Error(
+      "an earlier removal of "
+      <> wt.path
+      <> " left its files at "
+      <> string.join(left, ", ")
+      <> "; delete them, then remove again",
+    ),
+  )
   use _ <- result.try(
     storage.query(ledger, fn(db) {
       store.transaction(db, fn() {

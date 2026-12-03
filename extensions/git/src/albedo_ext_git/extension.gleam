@@ -66,34 +66,53 @@ fn git(run: Runner, args: List(String), cwd: String) -> Result(String, String) {
   worktree.exec(run, "git", ["--no-optional-locks", ..args], cwd, 10_000)
 }
 
+fn safe_ref(value: String) -> Result(String, String) {
+  case value {
+    "-" <> _ -> Error("git ref or revision cannot start with '-': " <> value)
+    _ -> Ok(value)
+  }
+}
+
 fn create(
   run: Runner,
   repo: worktree.Repo,
   spec: worktree.CreateSpec,
 ) -> Result(#(Option(String), Option(String)), String) {
-  let branch = worktree.present(spec.branch)
-  let revision = case worktree.present(spec.revision) {
-    Some(rev) -> [rev]
-    None -> []
-  }
+  use branch <- result.try(case worktree.present(spec.branch) {
+    Some(name) -> safe_ref(name) |> result.map(Some)
+    None -> Ok(None)
+  })
+  use revision <- result.try(case worktree.present(spec.revision) {
+    Some(rev) -> safe_ref(rev) |> result.map(fn(clean) { [clean] })
+    None -> Ok([])
+  })
   let args = case branch, revision {
     Some(name), [] ->
       case
         git(
           run,
-          ["show-ref", "--verify", "--quiet", "refs/heads/" <> name],
+          ["show-ref", "--verify", "--quiet", "--", "refs/heads/" <> name],
           repo.checkout,
         )
       {
-        Ok(_) -> ["worktree", "add", spec.path, name]
-        Error(_) -> ["worktree", "add", "-b", name, spec.path]
+        Ok(_) -> ["worktree", "add", "--", spec.path, name]
+        Error(_) -> ["worktree", "add", "-b", name, "--", spec.path]
       }
-    Some(name), _ -> ["worktree", "add", "-b", name, spec.path, ..revision]
-    None, _ -> ["worktree", "add", "--detach", spec.path, ..revision]
+    Some(name), _ -> [
+      "worktree",
+      "add",
+      "-b",
+      name,
+      "--",
+      spec.path,
+      ..revision
+    ]
+    None, _ -> ["worktree", "add", "--detach", "--", spec.path, ..revision]
   }
   use _ <- result.try(worktree.exec(run, "git", args, repo.checkout, 30_000))
   let head =
-    git(run, ["rev-parse", "--short", "HEAD"], spec.path) |> option.from_result
+    git(run, ["rev-parse", "--short", "HEAD", "--"], spec.path)
+    |> option.from_result
   Ok(#(worktree.present(head), branch))
 }
 
@@ -172,20 +191,24 @@ fn remove(
   _name: String,
   path: String,
   force: Bool,
-) -> Result(Nil, String) {
-  use <- bool.guard(
-    !worktree.is_dir(path),
-    git(run, ["worktree", "prune"], repo.root) |> result.replace(Nil),
-  )
-  use _ <- result.try(case force {
-    True -> Ok(Nil)
-    False -> guard_detached_commits(run, path)
-  })
-  let args = case force {
-    True -> ["worktree", "remove", "--force", path]
-    False -> ["worktree", "remove", path]
+) -> Result(Nil, worktree.RemoveError) {
+  // git removes by path, so the path is always the checkout it names.
+  {
+    use <- bool.guard(
+      !worktree.is_dir(path),
+      git(run, ["worktree", "prune"], repo.root) |> result.replace(Nil),
+    )
+    use _ <- result.try(case force {
+      True -> Ok(Nil)
+      False -> guard_detached_commits(run, path)
+    })
+    let args = case force {
+      True -> ["worktree", "remove", "--force", "--", path]
+      False -> ["worktree", "remove", "--", path]
+    }
+    worktree.exec(run, "git", args, repo.root, 15_000) |> result.replace(Nil)
   }
-  worktree.exec(run, "git", args, repo.root, 15_000) |> result.replace(Nil)
+  |> result.map_error(worktree.Unclean)
 }
 
 /// git worktree remove silently drops commits that only a detached HEAD points at.
@@ -198,6 +221,7 @@ fn guard_detached_commits(run: Runner, path: String) -> Result(Nil, String) {
         "--contains",
         "HEAD",
         "--format=%(refname)",
+        "--",
         "refs/heads",
         "refs/tags",
       ],
@@ -212,6 +236,7 @@ fn guard_detached_commits(run: Runner, path: String) -> Result(Nil, String) {
           )
         _ -> Ok(Nil)
       }
-    Error(_) -> Ok(Nil)
+    Error(reason) ->
+      Error("could not verify branch containment for worktree HEAD: " <> reason)
   }
 }

@@ -11,18 +11,20 @@ version-control checkouts through the host's worktree service:
   `remove` with followers, `observation/bus` running-session lookup, and
   `worktree_sql.forget_session` cleanup.
 
-| Function                                                                                 | Owner                                                      |
-| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `Repo`, `VcsEntry`, `CreateSpec`, `Provider`, `Worktree`, `to_json`                      | SDK                                                        |
-| `Worktrees`, `Request`, `Origins`, `no_origins`                                          | SDK capability and origin types                            |
-| `join_path`, `relative_subdir`, `parent_dir`, `find_checkout`, `present`, `strip_suffix` | SDK path helpers                                           |
-| `exec`, `is_dir`, `is_file`, `read_file`, `ensure_dir`, `delete_tree`                    | SDK (`exec` uses host `Runner`)                            |
-| `initialise`, `worktree_sql.forget_session`                                              | Core schema setup and `runtime.cleaners` cleanup           |
-| `valid_name`, `repo_slug`, `sanitize_slug`, `base_dir`, `worktree_path`, `worktree_id`   | Core checkout placement and naming under `$ALBEDO_HOME/wt` |
-| `detect`                                                                                 | Core provider selection (first matching enabled provider)  |
-| `create`, `create_for_agent`, `attach_session`                                           | Core creation and attachment through the capability        |
-| `get`, `for_session`, `for_workspace`, `list`, `remove`, `running_occupant`              | Core reads and removal gated under `Sessions`              |
-| `capability`, `origins`                                                                  | Core capability builder and origin lookup                  |
+| Function                                                                                        | Owner                                                      |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `Repo`, `VcsEntry`, `CreateSpec`, `Provider`, `RemoveError`, `Worktree`, `to_json`              | SDK                                                        |
+| `Worktrees`, `Request`, `Origins`, `no_origins`                                                 | SDK capability and origin types                            |
+| `join_path`, `relative_subdir`, `parent_dir`, `find_checkout`, `present`, `strip_suffix`        | SDK path helpers                                           |
+| `exec`, `is_dir`, `is_file`, `read_file`, `ensure_dir`, `delete_tree`                           | SDK (`exec` uses host `Runner`)                            |
+| `walk_files`, `read_bytes`, `read_regular`, `disk_entry`, `lookup`, `git_blob_sha1`, `same_dir` | SDK checkout comparison before removal                     |
+| `Identity`, `dir_identity`, `resolved_identity`, `delete_verified`, `discard_created`           | SDK directory identity and deletion bound to it            |
+| `initialise`, `worktree_sql.forget_session`                                                     | Core schema setup and `runtime.cleaners` cleanup           |
+| `valid_name`, `repo_slug`, `sanitize_slug`, `base_dir`, `worktree_path`, `worktree_id`          | Core checkout placement and naming under `$ALBEDO_HOME/wt` |
+| `detect`                                                                                        | Core provider selection (first matching enabled provider)  |
+| `create`, `create_for_agent`, `attach_session`                                                  | Core creation and attachment through the capability        |
+| `get`, `for_session`, `for_workspace`, `list`, `remove`, `running_occupant`                     | Core reads and removal gated under `Sessions`              |
+| `capability`, `origins`                                                                         | Core capability builder and origin lookup                  |
 
 ## Layout
 
@@ -41,6 +43,49 @@ providers never spawn OS processes directly. `create` cleans up the checkout if
 recording in SQLite fails. `Request.kind` matches provider kinds
 case-insensitively.
 
+Providers follow these rules:
+
+- Pass `--` before every path or ref argument, and refuse a ref or revision that
+  starts with `-`.
+- Fail closed when a check cannot run. Git refuses removal when `for-each-ref`
+  cannot confirm that a branch contains the checkout's `HEAD`.
+- Keep reads read-only. `jj` inspects changes with `jj diff` and a disk walk
+  against `@` rather than `jj status` or `workspace update-stale`, which rewrite
+  the working-copy snapshot.
+- Count everything on disk that the commit does not track as a change, so
+  removal without `force` refuses a checkout that holds untracked or ignored
+  files, a special file such as a FIFO, a file name that is not UTF-8, or a
+  `.git` directory. `walk_files` lists every entry that is not a directory for
+  this reason, reads names with OTP's `list_dir_all`, and fails on a name it
+  cannot compare rather than skipping it. Compare each tracked entry's type and
+  execute bit as well as its contents, and a symbolic link's target rather than
+  what it points to. `jj` reads all of these from one `jj file list -T` and, in
+  a git-backed store, compares object ids with the git blob id of each file or
+  link target. Only the `.git` pointer file that links a colocated workspace to
+  its own git worktree is not a change, and that worktree's index must hold
+  nothing staged; see the [jj provider](../extensions/jj/README.md).
+- Never read incomplete output as evidence. The runner ends a command whose
+  output passed its cap `Truncated`, and `worktree.exec` answers that as an
+  error whatever the exit status.
+- Check an entry's type before reading it (`read_regular`), so a FIFO is never
+  opened, and tell a path that is gone (`enoent`) from one that cannot be
+  inspected (`dir_identity`, `lookup`). Only the first is absence.
+- Read state the tool owns from the tool, not from a cache. `jj` reads every
+  workspace's raw name and recorded root from one `jj workspace list`, because a
+  rename, a forget, or a recreated name changes a root without telling the
+  daemon.
+- Confirm what a directory is from the directory before removing it, not from a
+  name. A `jj` name can move to another directory, another workspace can take
+  the recorded directory, and a directory can be replaced by another repository.
+  `jj` removes `path` only when its `.jj/repo` resolves, as jj resolves it, to
+  the same directory as this repository's store, its working copy names the
+  workspace being removed, and jj records `path` as that workspace's root.
+  Compare directories by device and inode, not path strings: `..` after a
+  symbolic link leaves the link's target.
+- Answer `Elsewhere`, which `force` cannot override, when `path` is not
+  confirmed to be the checkout being removed, including when the provider cannot
+  read what it is. Answer `Unclean` for every other refusal.
+
 ## The worktrees capability
 
 Extensions use `worktrees` on `host.Context` and `extension.Preparation` instead
@@ -50,11 +95,29 @@ operation. Denied capabilities refuse mutations and return `None` for
 capability.
 
 `remove` refuses main checkouts, paths outside `$ALBEDO_HOME/wt`, and occupied
-running sessions unless `force` is set. Removal deletes the checkout and runs
-all declared `WorktreeRemoved` [followers](plugins.md#daemon-contributions) in
-the deletion transaction. Creation runs `WorktreeCreated` in the insertion
-transaction, where `links` reconciles membership and `work` moves work-ledger
-items to origin on removal. Closing an agent does not remove its worktree.
+running sessions unless `force` is set. With `force`, it deletes the checkout
+even when the provider answers `Unclean`, but never when it answers `Elsewhere`.
+When the worktree's provider is not enabled, nothing can check whose the
+checkout is or what it holds, so `remove` refuses while the checkout is on disk,
+`force` included, and only drops the record of one that is gone.
+
+Core deletes only the directory it found at the path before the provider looked
+([`delete_verified`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam)): it
+records the directory's device and inode, renames the path to a private name in
+the same parent, checks the renamed directory is that one, and only then deletes
+it. A directory put in its place since is renamed back and the removal fails. A
+path that was absent authorizes only dropping the record. A creation whose
+record fails undoes its checkout the same way, bound to the directory the
+creation made (`discard_created`): it removes the checkout with `force` and
+leaves it when the provider answers `Elsewhere`, as when the workspace was
+renamed in the meantime. OTP has no `openat`, so a directory swapped out and
+back again between the provider's checks and the rename goes unseen. Removal
+deletes the checkout and runs all declared `WorktreeRemoved`
+[followers](plugins.md#daemon-contributions) in the deletion transaction.
+Creation runs `WorktreeCreated` in the insertion transaction, where `links`
+reconciles membership and `work` moves work-ledger items to origin on removal.
+`personas` deletes the persona heads, baselines, and definitions scoped to the
+removed workspace. Closing an agent does not remove its worktree.
 
 ## Agents
 

@@ -478,6 +478,7 @@ fn tool_context(
       list: fn(_, _, _, _) { Error("unused") },
       remove: fn(_, _, _, _) { Error("unused") },
       running_occupant: fn(_, _) { None },
+      for_sessions: fn(_, _) { dict.new() },
     ),
     imagegens: [],
     progress: fn(_) { Nil },
