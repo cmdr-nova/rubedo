@@ -59,7 +59,8 @@ handles declared extension settings across the seven `settings.Kind` variants in
 - `Capped` accepts a bounded integer or `no_limit`.
 - `Toggle` (`settings.toggle`) accepts JSON booleans and requires a default.
   Missing or null values use the default. A null patch clears the override. The
-  wire kind is `boolean`.
+  wire kind is `boolean`. An explicit `false` overrides the default just as
+  `true` does.
 - `Pairs` (`settings.map`) accepts a string map up to `map_entries`.
 - `Choices` (`settings.choices`) maps rows to `fixed` options or to keys from a
   `Pairs` field.

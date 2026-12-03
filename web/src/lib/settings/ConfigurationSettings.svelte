@@ -353,7 +353,7 @@
                       />
                       <span>{field.label}</span>
                     </label>
-                    {#if field.value !== null || (Object.hasOwn(booleanDrafts, key) && booleanDrafts[key] !== null)}
+                    {#if (Object.hasOwn(booleanDrafts, key) ? booleanDrafts[key] : field.value) !== null}
                       <button
                         class="reset"
                         onclick={() => (booleanDrafts[key] = null)}
