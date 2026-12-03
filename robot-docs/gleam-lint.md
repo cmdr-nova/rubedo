@@ -651,12 +651,13 @@ considers every import of its name, and the BIF of that name. The call counts
 when any candidate module's call registers. A `name(` that starts a function
 clause, at the start of a form or after `;`, is a head rather than a call. A
 local function that `-compile({no_auto_import, [Function/Arity]})` lets shadow a
-BIF is not that BIF. Only an import, `no_auto_import`, or function outside every
-`-ifdef`, `-ifndef`, and `-if` block can hide a BIF, because a conditional one
-may be missing from the build. It then matches the same `M:F` calls (including
-`ets:lookup`, `ets:insert`, `ets:whereis`, `ets:tab2list`, and any `pg` or
-`sqlight_ffi` call), bare `register/2`, `unregister/1`, and `whereis/1` calls,
-and bare `registered()`.
+BIF is not that BIF. An import, `no_auto_import`, or function inside an
+`-ifdef`, `-ifndef`, `-if`, `-elif`, or `-else` branch hides a BIF only from
+calls in that branch or nested inside it, because another build may compile the
+call without it. It then matches the same `M:F` calls (including `ets:lookup`,
+`ets:insert`, `ets:whereis`, `ets:tab2list`, and any `pg` or `sqlight_ffi`
+call), bare `register/2`, `unregister/1`, and `whereis/1` calls, and bare
+`registered()`.
 
 `ets:new` counts only when `named_table` appears in its argument list (whereas
 `ets:lookup`, `ets:insert`, `ets:whereis`, and `ets:tab2list` count

@@ -1065,8 +1065,8 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
   let assert Ok(Nil) =
     credentials.update_section(absolute, "honcho", fn(s) {
       let assert Error(_) =
-        credentials.update_section(relative, "honcho", fn(inner) {
-          Ok(dict.insert(inner, "token", dynamic.string("aliased")))
+        credentials.update_section(relative, "honcho", fn(_) {
+          panic as "a refused nested update must not run its change"
         })
       Ok(dict.insert(s, "token", dynamic.string("outer")))
     })

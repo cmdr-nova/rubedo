@@ -11,8 +11,9 @@
 //// a name and arity counts, including one in an inactive `-ifdef` branch. A
 //// function clause's head is not a call, and a local function that
 //// `-compile({no_auto_import, [...]})` lets shadow a BIF is not that BIF.
-//// Only declarations outside every `-ifdef`, `-ifndef`, and `-if` block can
-//// hide a BIF, since a conditional one may be absent from the build.
+//// A declaration inside an `-ifdef`, `-ifndef`, or `-if` branch hides a BIF
+//// only from calls in that same branch or nested inside it, since another
+//// build may compile the call without the declaration.
 //// `ets:new` counts only when `named_table` appears in its argument list, and
 //// an OTP start only when its first argument is a `{local, _}`, `{global, _}`,
 //// or `{via, _, _}` name. `apply/3`,
@@ -31,7 +32,6 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/set.{type Set}
 import gleam/string
 import simplifile
 
@@ -139,14 +139,13 @@ type Declarations {
     /// Every module imported under each name and arity, from every
     /// `-import`, whichever conditional branch holds it.
     imports: Dict(#(String, Int), List(String)),
-    /// Names and arities imported outside any conditional block.
-    unconditional_imports: Set(#(String, Int)),
-    /// Names and arities listed in `-compile({no_auto_import, [...]})`
-    /// outside any conditional block.
-    no_auto_import: Set(#(String, Int)),
-    /// Names and arities of the module's own functions defined outside any
-    /// conditional block.
-    locals: Set(#(String, Int)),
+    /// The conditional branches holding an `-import` of each name and arity.
+    import_branches: Dict(#(String, Int), List(Branch)),
+    /// The branches holding a `-compile({no_auto_import, [...]})` of each
+    /// name and arity.
+    no_auto_import: Dict(#(String, Int), List(Branch)),
+    /// The branches defining each of the module's own functions.
+    locals: Dict(#(String, Int), List(Branch)),
   )
 }
 
@@ -155,21 +154,21 @@ type Declarations {
 pub fn calls(source: String) -> List(#(String, Int)) {
   case decode.run(erl_scan_string(to_charlist(source), 1), scanned_decoder()) {
     Ok(tokens) -> {
-      let depth = conditional_depth(tokens, 0)
-      let #(tokens, locals) = drop_heads(tokens, True, depth, [], set.new())
+      let branches = branch_starts(tokens, True, 0, [], [#(0, [])])
+      let #(tokens, locals) = drop_heads(tokens, True, branches, [], dict.new())
       let declarations =
         collect_declarations(
           tokens,
           True,
-          depth,
+          branches,
           Declarations(
             imports: dict.new(),
-            unconditional_imports: set.new(),
-            no_auto_import: set.new(),
+            import_branches: dict.new(),
+            no_auto_import: dict.new(),
             locals:,
           ),
         )
-      scan(tokens, declarations, [])
+      scan(tokens, branches, declarations, [])
     }
     Error(_) -> []
   }
@@ -209,6 +208,9 @@ fn token_decoder() -> decode.Decoder(Token) {
     // count skips the commas inside them.
     "fun" | "begin" | "case" | "if" | "receive" | "try" | "maybe" | "end" ->
       decode.success(Mark(tag, line))
+    // `else` is reserved where the `maybe` feature is enabled, and also
+    // names the `-else` directive.
+    "else" -> decode.success(Mark(tag, line))
     "dot" -> decode.success(Dot(line))
     "var" -> decode.success(Variable(line))
     "integer" -> {
@@ -228,16 +230,85 @@ fn atom_name_decoder() -> decode.Decoder(String) {
   })
 }
 
-/// The conditional-compilation nesting inside the form that `tokens` starts,
-/// given the nesting `depth` before it. `-else` and `-elif` stay inside the
-/// block.
-fn conditional_depth(tokens: List(Token), depth: Int) -> Int {
-  case tokens {
-    [Mark("-", _), Atom("ifdef", _), ..]
-    | [Mark("-", _), Atom("ifndef", _), ..]
-    | [Mark("-", _), Mark("if", _), ..] -> depth + 1
-    [Mark("-", _), Atom("endif", _), ..] -> int.max(depth - 1, 0)
-    _ -> depth
+/// The conditional-compilation branches enclosing a line, innermost first.
+/// Each `-ifdef`, `-ifndef`, `-if`, `-elif`, and `-else` opens a branch with
+/// its own number.
+type Branch =
+  List(Int)
+
+/// Where each branch starts: the line of the directive that opens or leaves
+/// it, latest first, with the branch that holds the lines after it.
+fn branch_starts(
+  tokens: List(Token),
+  at_form_start: Bool,
+  opened: Int,
+  open: Branch,
+  starts: List(#(Int, Branch)),
+) -> List(#(Int, Branch)) {
+  case tokens, at_form_start {
+    [], _ -> starts
+    [Mark("-", line), Atom("ifdef", _), ..rest], True
+    | [Mark("-", line), Atom("ifndef", _), ..rest], True
+    | [Mark("-", line), Mark("if", _), ..rest], True
+    -> {
+      let open = [opened + 1, ..open]
+      branch_starts(rest, False, opened + 1, open, [#(line, open), ..starts])
+    }
+    [Mark("-", line), Atom("elif", _), ..rest], True
+    | [Mark("-", line), Atom("else", _), ..rest], True
+    | [Mark("-", line), Mark("else", _), ..rest], True
+    -> {
+      let open = [opened + 1, ..list.drop(open, 1)]
+      branch_starts(rest, False, opened + 1, open, [#(line, open), ..starts])
+    }
+    [Mark("-", line), Atom("endif", _), ..rest], True -> {
+      let open = list.drop(open, 1)
+      branch_starts(rest, False, opened, open, [#(line, open), ..starts])
+    }
+    [Dot(_), ..rest], _ -> branch_starts(rest, True, opened, open, starts)
+    [_, ..rest], _ -> branch_starts(rest, False, opened, open, starts)
+  }
+}
+
+/// The branch holding `line`.
+fn branch_at(starts: List(#(Int, Branch)), line: Int) -> Branch {
+  case list.find(starts, fn(start) { start.0 <= line }) {
+    Ok(#(_, branch)) -> branch
+    Error(Nil) -> []
+  }
+}
+
+/// Whether a declaration in branch `declared` is compiled into every build
+/// that compiles a call in branch `called`: the call's branch is the
+/// declaration's or nested inside it.
+fn covers(declared: Branch, called: Branch) -> Bool {
+  let extra = list.length(called) - list.length(declared)
+  extra >= 0 && list.drop(called, extra) == declared
+}
+
+/// Record that `key` is declared in `branch`.
+fn declared(
+  declarations: Dict(#(String, Int), List(Branch)),
+  key: #(String, Int),
+  branch: Branch,
+) -> Dict(#(String, Int), List(Branch)) {
+  dict.upsert(declarations, key, fn(branches) {
+    case branches {
+      Some(branches) -> [branch, ..branches]
+      None -> [branch]
+    }
+  })
+}
+
+/// Whether `key` is declared in a branch that covers a call in `called`.
+fn declared_for(
+  declarations: Dict(#(String, Int), List(Branch)),
+  key: #(String, Int),
+  called: Branch,
+) -> Bool {
+  case dict.get(declarations, key) {
+    Ok(branches) -> list.any(branches, covers(_, called))
+    Error(Nil) -> False
   }
 }
 
@@ -247,43 +318,37 @@ fn conditional_depth(tokens: List(Token), depth: Int) -> Int {
 fn drop_heads(
   tokens: List(Token),
   at_clause_start: Bool,
-  depth: Int,
+  branches: List(#(Int, Branch)),
   kept: List(Token),
-  locals: Set(#(String, Int)),
-) -> #(List(Token), Set(#(String, Int))) {
+  locals: Dict(#(String, Int), List(Branch)),
+) -> #(List(Token), Dict(#(String, Int), List(Branch))) {
   case tokens {
     [] -> #(list.reverse(kept), locals)
     [Atom(name, line), Mark("(", _) as open, ..rest] if at_clause_start -> {
-      let locals = case depth, arity(rest, 0, 0, False) {
-        0, Some(arity) -> set.insert(locals, #(name, arity))
-        _, _ -> locals
+      let locals = case arity(rest, 0, 0, False) {
+        Some(arity) ->
+          declared(locals, #(name, arity), branch_at(branches, line))
+        None -> locals
       }
-      drop_heads(rest, False, depth, [open, Other(line), ..kept], locals)
+      drop_heads(rest, False, branches, [open, Other(line), ..kept], locals)
     }
-    [Dot(_) as token, ..rest] ->
-      drop_heads(
-        rest,
-        True,
-        conditional_depth(rest, depth),
-        [token, ..kept],
-        locals,
-      )
-    [Mark(";", _) as token, ..rest] ->
-      drop_heads(rest, True, depth, [token, ..kept], locals)
-    [token, ..rest] -> drop_heads(rest, False, depth, [token, ..kept], locals)
+    [Dot(_) as token, ..rest] | [Mark(";", _) as token, ..rest] ->
+      drop_heads(rest, True, branches, [token, ..kept], locals)
+    [token, ..rest] ->
+      drop_heads(rest, False, branches, [token, ..kept], locals)
   }
 }
 
 fn collect_declarations(
   tokens: List(Token),
   at_form_start: Bool,
-  depth: Int,
+  branches: List(#(Int, Branch)),
   declarations: Declarations,
 ) -> Declarations {
   case tokens {
     [] -> declarations
     [
-      Mark("-", _),
+      Mark("-", line),
       Atom("import", _),
       Mark("(", _),
       Atom(module, _),
@@ -307,31 +372,22 @@ fn collect_declarations(
             }
           })
         })
-      let unconditional_imports = case depth {
-        0 ->
-          set.union(
-            declarations.unconditional_imports,
-            set.from_list(functions),
-          )
-        _ -> declarations.unconditional_imports
-      }
+      let branch = branch_at(branches, line)
+      let import_branches =
+        list.fold(functions, declarations.import_branches, fn(found, function) {
+          declared(found, function, branch)
+        })
       collect_declarations(
         remaining,
         False,
-        depth,
-        Declarations(..declarations, imports:, unconditional_imports:),
+        branches,
+        Declarations(..declarations, imports:, import_branches:),
       )
     }
     [Mark("-", _), Atom("compile", _), ..rest] if at_form_start ->
-      compile_options(rest, depth, declarations)
-    [Dot(_), ..rest] ->
-      collect_declarations(
-        rest,
-        True,
-        conditional_depth(rest, depth),
-        declarations,
-      )
-    [_, ..rest] -> collect_declarations(rest, False, depth, declarations)
+      compile_options(rest, branches, declarations)
+    [Dot(_), ..rest] -> collect_declarations(rest, True, branches, declarations)
+    [_, ..rest] -> collect_declarations(rest, False, branches, declarations)
   }
 }
 
@@ -339,37 +395,32 @@ fn collect_declarations(
 /// then go on with the next form.
 fn compile_options(
   tokens: List(Token),
-  depth: Int,
+  branches: List(#(Int, Branch)),
   declarations: Declarations,
 ) -> Declarations {
   case tokens {
     [] -> declarations
-    [Dot(_), ..rest] ->
-      collect_declarations(
-        rest,
-        True,
-        conditional_depth(rest, depth),
-        declarations,
-      )
+    [Dot(_), ..rest] -> collect_declarations(rest, True, branches, declarations)
     [
       Mark("{", _),
-      Atom("no_auto_import", _),
+      Atom("no_auto_import", line),
       Mark(",", _),
       Mark("[", _),
       ..rest
     ] -> {
       let #(functions, remaining) = function_list(rest, [])
-      let no_auto_import = case depth {
-        0 -> set.union(declarations.no_auto_import, set.from_list(functions))
-        _ -> declarations.no_auto_import
-      }
+      let branch = branch_at(branches, line)
+      let no_auto_import =
+        list.fold(functions, declarations.no_auto_import, fn(found, function) {
+          declared(found, function, branch)
+        })
       compile_options(
         remaining,
-        depth,
+        branches,
         Declarations(..declarations, no_auto_import:),
       )
     }
-    [_, ..rest] -> compile_options(rest, depth, declarations)
+    [_, ..rest] -> compile_options(rest, branches, declarations)
   }
 }
 
@@ -416,22 +467,23 @@ fn imported(
 }
 
 /// Whether an unqualified call to `function` may reach the auto-imported
-/// registration BIF of that name: the call may have the BIF's arity, no
-/// unconditional `-import` takes that name and arity, and no unconditional
-/// local function shadows it.
+/// registration BIF of that name: the call may have the BIF's arity, and
+/// in some build that compiles the call in `branch`, no `-import` takes that
+/// name and arity and no local function shadows it.
 fn reaches_bif(
   declarations: Declarations,
   function: String,
   arity: Option(Int),
+  branch: Branch,
 ) -> Bool {
   case bif_arity(function) {
     Ok(bif) -> {
       let key = #(function, bif)
       let shadowed =
-        set.contains(declarations.no_auto_import, key)
-        && set.contains(declarations.locals, key)
+        declared_for(declarations.no_auto_import, key, branch)
+        && declared_for(declarations.locals, key, branch)
       { arity == Some(bif) || arity == None }
-      && !set.contains(declarations.unconditional_imports, key)
+      && !declared_for(declarations.import_branches, key, branch)
       && !shadowed
     }
     Error(Nil) -> False
@@ -450,6 +502,7 @@ fn bif_arity(function: String) -> Result(Int, Nil) {
 
 fn scan(
   remaining: List(Token),
+  branches: List(#(Int, Branch)),
   declarations: Declarations,
   found: List(#(String, Int)),
 ) -> List(#(String, Int)) {
@@ -465,7 +518,7 @@ fn scan(
       ..rest
     ] -> {
       let #(_, remaining) = function_list(rest, [])
-      scan(remaining, declarations, found)
+      scan(remaining, branches, declarations, found)
     }
     // apply/3 with literal atoms makes the call it names. Its arguments
     // follow as a list.
@@ -491,6 +544,7 @@ fn scan(
       ] ->
       scan(
         rest,
+        branches,
         declarations,
         list.append(call(module, function, line, rest), found),
       )
@@ -507,18 +561,21 @@ fn scan(
     ] ->
       scan(
         rest,
+        branches,
         declarations,
         list.append(call(module, function, line, [open, ..rest]), found),
       )
     [Atom(module, line), Mark(":", _), Atom(function, _), ..rest] ->
       scan(
         rest,
+        branches,
         declarations,
         list.append(call(module, function, line, rest), found),
       )
     // A remote call whose module is not a literal atom, such as
     // `?MODULE:register(x)` or `Mod:register(x)`, does not call the bare BIF.
-    [Mark(":", _), Atom(_, _), ..rest] -> scan(rest, declarations, found)
+    [Mark(":", _), Atom(_, _), ..rest] ->
+      scan(rest, branches, declarations, found)
     // A bare call resolves to an explicit import of that name and arity
     // first, and only then to an auto-imported BIF. A call of unknown arity
     // counts every import of its name.
@@ -527,17 +584,20 @@ fn scan(
       let via_imports =
         imported(declarations, function, arity)
         |> list.flat_map(call(_, function, line, [open, ..rest]))
-      let via_bif = case reaches_bif(declarations, function, arity) {
+      let via_bif = case
+        reaches_bif(declarations, function, arity, branch_at(branches, line))
+      {
         True -> [#("erlang:" <> function, line)]
         False -> []
       }
       scan(
         rest,
+        branches,
         declarations,
         list.append(list.reverse(list.append(via_imports, via_bif)), found),
       )
     }
-    [_, ..rest] -> scan(rest, declarations, found)
+    [_, ..rest] -> scan(rest, branches, declarations, found)
   }
 }
 

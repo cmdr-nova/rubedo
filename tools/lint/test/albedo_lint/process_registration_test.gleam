@@ -589,6 +589,16 @@ lookup(Table, Key) -> ets:lookup(Table, Key).
     erlang_registrations.calls(
       "-ifdef(TEST).\n-define(X, 1).\n-endif.\n-compile({no_auto_import, [whereis/1]}).\nwhereis(_) -> undefined.\nf(Name) -> whereis(Name).",
     )
+  // A shadow covers calls in its own branch and those nested inside it, but
+  // not those in a sibling branch.
+  let assert [] =
+    erlang_registrations.calls(
+      "-ifdef(TEST).\n-compile({no_auto_import, [whereis/1]}).\nwhereis(_) -> undefined.\n-ifdef(DEEP).\n-endif.\nf(Name) -> whereis(Name).\n-ifndef(X).\ng(Name) -> whereis(Name).\n-endif.\n-endif.",
+    )
+  let assert [#("erlang:whereis", 6)] =
+    erlang_registrations.calls(
+      "-ifdef(TEST).\n-compile({no_auto_import, [whereis/1]}).\nwhereis(_) -> undefined.\n-else.\n-define(Y, 1).\nf(Name) -> whereis(Name).\n-endif.",
+    )
   let assert [] = erlang_registrations.calls("f() -> register(a, b, c).")
   let assert [] = erlang_registrations.calls("\"unterminated")
 }
