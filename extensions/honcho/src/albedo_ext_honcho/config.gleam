@@ -27,7 +27,7 @@ pub type Destination {
   )
 }
 
-type Config {
+pub opaque type Config {
   Config(destination: Destination, allow_discord_owner_memory: Bool)
 }
 
@@ -58,7 +58,7 @@ fn section() -> settings.Section(Config) {
     settings.toggle(
       "allowDiscordOwnerMemory",
       "owner memory on Discord",
-      "Discord readers may receive private operator memories. Enables owner recall and transcript export for all Honcho-enabled attached sessions. Run /honcho bind after attachment. Turning this back on resumes pending export.",
+      "Discord readers may receive private operator memories. Enables owner recall and transcript export for all Honcho-enabled attached sessions. Run /honcho bind after attachment. After re-enabling, a turn or /honcho retry can resume pending export.",
       False,
     )
   let decoder = {
@@ -120,17 +120,25 @@ pub fn endpoint() -> String {
   }
 }
 
-pub fn owner_memory_allowed(discord_attached: Bool) -> Result(Bool, String) {
-  case discord_attached {
-    False -> Ok(True)
-    True ->
-      settings.load_section(section())
-      |> result.map(fn(config) { config.allow_discord_owner_memory })
-  }
+pub fn owner_memory_allowed(config: Config, discord_attached: Bool) -> Bool {
+  !discord_attached || config.allow_discord_owner_memory
+}
+
+pub fn owner_config() -> Result(Config, String) {
+  use config <- result.try(settings.load_section(section()))
+  use _ <- result.try(validate_owner(config))
+  Ok(config)
 }
 
 pub fn load() -> Result(Destination, String) {
-  use config <- result.try(settings.load_section(section()))
+  settings.load_section(section()) |> result.try(validate_owner)
+}
+
+pub fn owner_destination(config: Config) -> Destination {
+  config.destination
+}
+
+fn validate_owner(config: Config) -> Result(Destination, String) {
   let dest = config.destination
   case dest.workspace, dest.human {
     "", _ | _, "" ->

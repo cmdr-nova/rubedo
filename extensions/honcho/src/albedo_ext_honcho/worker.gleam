@@ -328,10 +328,10 @@ fn run_active(
   use <- bool.lazy_guard(row.clone_requested == 0, fn() {
     deliver_batch(access, row)
   })
+  use d <- result.try(config.owner_config())
   use step <- result.try(
     ledger.with_default(access, fn(conn, enabled) {
       use <- storage.transaction(conn)
-      let d = ledger.dest(row)
       use current <- result.try(ledger.current_in(
         access,
         enabled,
@@ -501,7 +501,7 @@ fn claim(
   message: sql.PendingRow,
   attempted: Int,
 ) -> Result(Nil, String) {
-  use d <- result.try(config.load())
+  use d <- result.try(config.owner_config())
   use conn, enabled <- ledger.with_default(access)
   use <- storage.transaction(conn)
   use current <- result.try(ledger.current_in(

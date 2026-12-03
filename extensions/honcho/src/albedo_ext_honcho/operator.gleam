@@ -126,7 +126,7 @@ fn change(
       ledger.bind(access, session, o, True)
     }
     "clone" | "cancel-clone" | "backfill" | "retry" | "resend" -> {
-      use d <- result.try(config.load())
+      use d <- result.try(config.owner_config())
       use conn, enabled <- ledger.with_default(access)
       use <- storage.transaction(conn)
       use row <- result.try(ledger.current_in(access, enabled, conn, session, d))

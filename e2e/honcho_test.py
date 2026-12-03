@@ -394,6 +394,11 @@ class HonchoTests(unittest.TestCase):
             )
             setting(None)
             self.assertIn("disabled", status()["paused"])
+            setting(True)
+            self.select(app, session, False)
+            self.assertIn("revoked", status()["paused"])
+            self.select(app, session, True)
+            self.assertIsNone(status()["paused"])
 
     def test_discord_recall_is_scoped_to_its_sender_and_reply_channel(self):
         discord = FakeDiscord()

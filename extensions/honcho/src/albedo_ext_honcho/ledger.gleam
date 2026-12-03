@@ -89,10 +89,13 @@ pub type Access {
   Access(storage: storage.Storage, attachment: Lookup)
 }
 
-fn owner_epoch(access: Access, session: String) -> Result(String, String) {
+fn owner_epoch(
+  access: Access,
+  session: String,
+  loaded: config.Config,
+) -> Result(String, String) {
   use #(bot, epoch) <- result.try(access.attachment(session))
-  use allowed <- result.try(config.owner_memory_allowed(bot != None))
-  case allowed {
+  case config.owner_memory_allowed(loaded, bot != None) {
     False -> Error("Owner memory is disabled while a Discord bot is attached")
     True -> Ok(epoch)
   }
@@ -137,7 +140,8 @@ pub fn opening_at(
   session: String,
   upper: Int,
 ) -> Result(Opening, String) {
-  use dest <- result.try(config.load())
+  use loaded <- result.try(config.owner_config())
+  let dest = config.owner_destination(loaded)
   use #(token, epoch) <- result.try(
     with_default(access, fn(conn, enabled) {
       use <- storage.transaction(conn)
@@ -146,7 +150,7 @@ pub fn opening_at(
         !selection.deliverable_in(access.storage, conn, session, "honcho"),
         Error("Enable Honcho for this session or in the daemon defaults"),
       )
-      use epoch <- result.try(owner_epoch(access, session))
+      use epoch <- result.try(owner_epoch(access, session, loaded))
       use token <- result.map(selection.acquire_effective_grant_in(
         access.storage,
         conn,
@@ -200,7 +204,8 @@ pub fn bind(
   opening: Opening,
   explicit: Bool,
 ) -> Result(Nil, String) {
-  use now <- result.try(config.load())
+  use loaded <- result.try(config.owner_config())
+  let now = config.owner_destination(loaded)
   use <- bool.guard(
     now != opening.dest,
     Error("Honcho destination changed; use /honcho bind"),
@@ -222,7 +227,7 @@ pub fn bind(
     token != Some(opening.token),
     Error("Session enrollment has changed"),
   )
-  use epoch <- result.try(owner_epoch(access, session))
+  use epoch <- result.try(owner_epoch(access, session, loaded))
   use <- bool.guard(
     epoch != opening.epoch,
     Error("Discord attachment changed during enrollment"),
@@ -319,7 +324,7 @@ fn inspect_in(
   enabled: Bool,
   conn: sqlight.Connection,
   session: String,
-  dest_result: Result(Destination, String),
+  loaded: Result(config.Config, String),
 ) -> Result(Inspection, String) {
   use status <- result.try(sessions.standing_in(access.storage, conn, session))
   use <- bool.guard(
@@ -338,13 +343,12 @@ fn inspect_in(
     use _ <- result.map(retire_session(conn, session))
     Inactive("Honcho session enrollment was revoked")
   })
-  case dest_result {
+  case loaded {
     Error(reason) -> Ok(Inactive(reason))
-    Ok(config) -> {
+    Ok(snapshot) -> {
       use #(bot, epoch) <- result.try(access.attachment(session))
-      use allowed <- result.try(config.owner_memory_allowed(bot != None))
       use <- bool.guard(
-        !allowed,
+        !config.owner_memory_allowed(snapshot, bot != None),
         Ok(Inactive("Owner memory is disabled while a Discord bot is attached")),
       )
       use previous <- result.try(bound_epoch(conn, session))
@@ -358,7 +362,10 @@ fn inspect_in(
       case rows {
         [] -> Ok(Inactive("Honcho session has no binding"))
         [row, ..] ->
-          case grant == Some(row.grant_token), dest(row) == config {
+          case
+            grant == Some(row.grant_token),
+            dest(row) == config.owner_destination(snapshot)
+          {
             False, _ -> Ok(Inactive("Honcho session enrollment was revoked"))
             _, False ->
               Ok(Inactive("Honcho destination changed; use /honcho bind"))
@@ -380,7 +387,7 @@ pub fn inspection(
   access: Access,
   session: String,
 ) -> Result(Inspection, String) {
-  let loaded = config.load()
+  let loaded = config.owner_config()
   with_default(access, fn(conn, enabled) {
     use <- storage.transaction(conn)
     inspect_in(access, enabled, conn, session, loaded)
@@ -392,7 +399,7 @@ pub fn current_in(
   enabled: Bool,
   conn: sqlight.Connection,
   session: String,
-  config: Destination,
+  config: config.Config,
 ) -> Result(sql.BindingRow, String) {
   inspect_in(access, enabled, conn, session, Ok(config))
   |> result.try(required)
@@ -424,7 +431,7 @@ pub fn capture(access: Access, row: sql.BindingRow) -> Result(Bool, String) {
   ))
   let messages =
     list.map(page.messages, fn(m) { #(m, scalars.chunks(m.text, 25_000)) })
-  use d <- result.try(config.load())
+  use d <- result.try(config.owner_config())
   use conn, enabled <- with_default(access)
   use <- storage.transaction(conn)
   use current <- result.try(current_in(access, enabled, conn, row.session, d))

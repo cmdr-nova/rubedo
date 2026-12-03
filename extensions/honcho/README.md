@@ -138,9 +138,15 @@ continue independently.
 
 Run `/honcho bind` after an attachment change to start ordinary sync at a new
 transcript boundary. Turning the setting off pauses owner sync and recall.
-Requests already sent may complete. Turning it back on resumes pending export
-for an unchanged attachment and grant. Disable Honcho for the session to revoke
-its grant and discard pending work.
+Operations that already read the enabled setting may complete. Malformed Honcho
+settings leave owner memory inactive and show the configuration error in
+`/honcho status`.
+
+Re-enabling the toggle allows pending export for an unchanged attachment and
+grant the next time the worker runs, such as on a session turn, an already
+scheduled retry, or daemon startup. Run `/honcho retry` to wake the worker
+without a turn. Disable Honcho for the session to revoke its grant and discard
+pending work.
 
 See [Discord extension](../discord/README.md).
 

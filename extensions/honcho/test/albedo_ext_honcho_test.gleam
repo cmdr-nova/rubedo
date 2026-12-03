@@ -540,14 +540,8 @@ pub fn owner_memory_ledger_fails_closed_when_discord_attachment_is_unavailable_t
   let assert Ok(#([installed], [])) =
     extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup)
   let scope = extension.storage_of(installed, db)
-  let dest =
-    config.Destination(
-      "https://api.honcho.dev",
-      "w",
-      "h",
-      "albedo",
-      config.Operator,
-    )
+  let assert Ok(loaded) = config.owner_config()
+  let dest = config.owner_destination(loaded)
   let assert Ok(row) =
     storage.writing(scope, fn(conn) {
       use grant <- result.try(selection.acquire_effective_grant_in(
@@ -571,7 +565,7 @@ pub fn owner_memory_ledger_fails_closed_when_discord_attachment_is_unavailable_t
       ))
       // With no Discord bot attached (epoch = ""), attachment Ok(#(None, "")) permits export.
       let ok_access = ledger.Access(scope, fn(_) { Ok(#(None, "")) })
-      let assert Ok(row) = ledger.current_in(ok_access, True, conn, "s", dest)
+      let assert Ok(row) = ledger.current_in(ok_access, True, conn, "s", loaded)
       assert row.session == "s"
 
       // When Discord attachment state is unavailable, owner memory fails closed.
@@ -580,7 +574,7 @@ pub fn owner_memory_ledger_fails_closed_when_discord_attachment_is_unavailable_t
           Error("Discord attachment state is unavailable")
         })
       let assert Error("Discord attachment state is unavailable") =
-        ledger.current_in(unavailable_access, True, conn, "s", dest)
+        ledger.current_in(unavailable_access, True, conn, "s", loaded)
       Ok(row)
     })
   // Owner-memory export capture also refuses to enqueue when attachment is unavailable.
