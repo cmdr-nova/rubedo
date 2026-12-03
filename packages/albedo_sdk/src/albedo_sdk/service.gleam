@@ -22,21 +22,29 @@ pub fn json(
     },
     handle: fn(daemon, path, req, _live) {
       let outcome = {
-        use events <- result.try(http_api.wants_events(req))
-        case events {
-          True ->
-            Error(http_api.Failure(
-              406,
-              "not_acceptable",
-              "This service returns JSON",
-            ))
-          False -> handle(daemon, path, req)
-        }
+        use _ <- result.try(http_api.accepts_json(req))
+        handle(daemon, path, req)
       }
       case outcome {
         Ok(reply) -> reply
         Error(failure) -> http_api.fail(failure)
       }
+    },
+  )
+}
+
+/// A buffered service authenticated with the daemon token and dispatched
+/// against declarative `http_api.Route` definitions.
+pub fn routes(
+  body_limit: Int,
+  build: fn(extension.Daemon) -> List(http_api.Route(extension.Daemon)),
+) -> extension.Service {
+  extension.Service(
+    admission: fn(_, _) {
+      extension.Admission(extension.DaemonToken, body_limit)
+    },
+    handle: fn(daemon, path, req, _live) {
+      http_api.dispatch(build(daemon), daemon, path, req)
     },
   )
 }

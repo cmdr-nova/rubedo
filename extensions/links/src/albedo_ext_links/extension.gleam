@@ -78,7 +78,7 @@ pub fn extension() -> extension.Extension {
           ),
         ),
       ]),
-      extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
+      extension.ServicePlugin(http_service.routes(65_536, service.routes)),
       extension.ManagedPlugin(fn(preparation) {
         Ok(
           extension.Managed(

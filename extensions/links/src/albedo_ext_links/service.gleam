@@ -5,7 +5,7 @@ import albedo_sdk/extension
 import albedo_sdk/http_api as api
 import albedo_sdk/input
 import albedo_sdk/location
-import albedo_sdk/storage
+import albedo_sdk/sessions
 import albedo_web/etag
 import gleam/dict
 import gleam/dynamic/decode
@@ -51,19 +51,39 @@ fn workspace(text: String) -> Result(String, api.Failure) {
   |> result.map_error(api.invalid)
 }
 
-pub fn dispatch(
+pub fn routes(_daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
+  [
+    api.Route(
+      method: Get,
+      path: [api.Lit("groups")],
+      representation: api.JsonRepresentation,
+      query: api.Query(["workspace", "view", "limit", "next"]),
+      body: api.EmptyBody,
+      handle: get_group,
+    ),
+    api.Route(
+      method: Post,
+      path: [api.Lit("groups")],
+      representation: api.JsonRepresentation,
+      query: api.Query(["workspace", "view"]),
+      body: api.JsonBody,
+      handle: merge_groups,
+    ),
+    api.Route(
+      method: Delete,
+      path: [api.Lit("groups")],
+      representation: api.JsonRepresentation,
+      query: api.Query(["workspace", "view", "member"]),
+      body: api.EmptyBody,
+      handle: unlink_member,
+    ),
+  ]
+}
+
+fn read_group(
   daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
-) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use query <- result.try(
-    api.parameters(req, case req.method {
-      Get -> ["workspace", "view", "limit", "next"]
-      Post -> ["workspace", "view"]
-      Delete -> ["workspace", "view", "member"]
-      _ -> []
-    }),
-  )
+  query: List(#(String, String)),
+) -> Result(#(String, ledger.Group), api.Failure) {
   use own <- result.try(
     list.key_find(query, "workspace")
     |> result.replace_error(api.invalid("workspace is required"))
@@ -73,174 +93,186 @@ pub fn dispatch(
     ledger.read(daemon.storage, daemon.origins, own)
     |> result.map_error(failure),
   )
-  case req.method, path {
-    Get, ["groups"] -> {
-      use limit <- result.try(api.integer_parameter(query, "limit", 50, 200))
-      use _ <- result.try(case limit > 0 {
-        True -> Ok(Nil)
-        False -> Error(api.invalid("limit must be positive"))
-      })
-      let binding =
-        "links:" <> group.workspace <> ":" <> int.to_string(group.revision)
-      use offset <- result.try(case list.key_find(query, "next") {
-        Error(_) -> Ok(0)
-        Ok(token) ->
-          api.page_state(daemon.home, binding, token)
-          |> result.replace_error(api.invalid("invalid page token"))
-          |> result.try(fn(text) {
-            int.parse(text)
-            |> result.replace_error(api.invalid("invalid page token"))
-          })
-      })
-      use group <- result.try(
-        ledger.page(daemon.storage, daemon.origins, own, group, offset, limit)
-        |> result.map_error(failure),
-      )
-      let members =
-        api.bounded_items(group.members, 100_000, 0, json.string)
-        |> list.map(fn(item) { item.0 })
-      let next = case group.total > offset + list.length(members) {
-        True ->
-          json.string(api.page_token(
-            daemon.home,
-            binding,
-            int.to_string(offset + list.length(members)),
-          ))
-        False -> json.null()
-      }
-      case list.key_find(query, "view") {
-        Ok("configuration") ->
-          Ok(
-            api.reply(200, configuration(group, members, next))
-            |> response.set_header("etag", ledger.etag(group)),
-          )
-        Error(_) -> {
-          let observations = presence.presences(daemon.hosts, members, 5000)
-          let sessions = daemon.sessions()
-          let rows =
-            list.map2(members, observations, fn(member, observation) {
-              let host =
-                location.parse(member)
-                |> result.replace_error(Nil)
-                |> result.try(location.ssh_target)
-                |> option.from_result
-              json.object([
-                #("workspace", json.string(member)),
-                #(
-                  "session_count",
-                  json.int(
-                    list.count(sessions, fn(info) { info.cwd == member }),
-                  ),
-                ),
-                #(
-                  "host",
-                  json.nullable(host, fn(target) {
-                    api.host(daemon.hosts.observe(target, False))
-                  }),
-                ),
-                #("exists", case observation {
-                  presence.Here -> json.bool(True)
-                  presence.Gone -> json.bool(False)
-                  presence.Unknown(..) -> json.null()
-                }),
-              ])
-            })
-          use client_page <- result.try(
-            descriptor(group, members)
-            |> result.map_error(api.Failure(
-              500,
-              "invalid_client_declaration",
-              _,
-            )),
-          )
-          Ok(api.reply(
-            200,
-            json.object([
-              #("configuration_resource", resource(group, members, next)),
-              #("page", client_page),
-              #("presence", json.array(rows, fn(row) { row })),
-              #("next", next),
-            ]),
-          ))
-        }
-        _ -> Error(api.invalid("unsupported links view"))
-      }
-    }
-    Post, ["groups"] -> {
-      use _ <- result.try(configuration_view(query))
-      use _ <- result.try(api.require_match(req, ledger.etag(group)))
-      use fields <- result.try(
-        api.body(req, ["other_workspace", "other_etag"], {
-          use other <- decode.field("other_workspace", decode.string)
-          use etag <- decode.field("other_etag", decode.string)
-          decode.success(#(other, etag))
-        }),
-      )
-      use other <- result.try(workspace(fields.0))
-      use _ <- result.try(
-        daemon.hosts.workspace(other)
-        |> result.map_error(fn(failure) { api.invalid(failure.detail) }),
-      )
-      use changed <- result.try(
-        ledger.merge(
-          daemon.storage,
-          daemon.origins,
-          own,
-          ledger.etag(group),
-          other,
-          fields.1,
-        )
-        |> result.map_error(failure),
-      )
-      let notifications =
-        joined(changed.0.members, changed.1.members)
-        |> list.append(joined(changed.1.members, changed.0.members))
-      Ok(api.reply(200, change(daemon, changed.2, notifications)))
-    }
-    Delete, ["groups"] -> {
-      use _ <- result.try(configuration_view(query))
-      use _ <- result.try(api.require_match(req, ledger.etag(group)))
-      use member <- result.try(
-        list.key_find(query, "member")
-        |> result.replace_error(api.invalid("member is required"))
-        |> result.try(workspace),
-      )
-      use changed <- result.try(
-        ledger.unlink(
-          daemon.storage,
-          daemon.origins,
-          own,
-          ledger.etag(group),
-          member,
-        )
-        |> result.map_error(failure),
-      )
-      let member = changed.2
-      let rest = list.filter(changed.0.members, fn(value) { value != member })
-      let notes = [
-        Note(
-          member,
-          "The user unlinked this workspace from "
-            <> string.join(rest, ", ")
-            <> ": memory and the work ledger cover only this workspace again. Nothing was deleted.",
-          [],
-        ),
-        ..list.map(rest, fn(value) {
-          Note(
-            value,
-            "The user unlinked "
-              <> member
-              <> " from this workspace's group: its memory and work items are no longer read here. Nothing was deleted.",
-            [],
-          )
-        })
-      ]
-      Ok(api.reply(200, change(daemon, changed.1, notes)))
-    }
-    _, ["groups"] ->
-      Error(api.Failure(405, "method_not_allowed", "unsupported links method"))
-    _, _ -> Error(api.Failure(404, "not_found", "links resource not found"))
+  Ok(#(own, group))
+}
+
+fn get_group(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  let query = matched.query
+  use #(own, group) <- result.try(read_group(daemon, query))
+  use limit <- result.try(api.limit_parameter(query, 50, 200))
+  let binding =
+    "links:" <> group.workspace <> ":" <> int.to_string(group.revision)
+  use cursor <- result.try(api.page_cursor(daemon.home, query, binding))
+  use offset <- result.try(case cursor {
+    None -> Ok(0)
+    Some(text) ->
+      int.parse(text)
+      |> result.replace_error(api.page_failure(api.ContinuationInvalid))
+  })
+  use group <- result.try(
+    ledger.page(daemon.storage, daemon.origins, own, group, offset, limit)
+    |> result.map_error(failure),
+  )
+  let members =
+    api.bounded_items(group.members, 100_000, 0, json.string)
+    |> list.map(fn(item) { item.0 })
+  let next = case group.total > offset + list.length(members) {
+    True ->
+      json.string(api.page_token(
+        daemon.home,
+        binding,
+        int.to_string(offset + list.length(members)),
+      ))
+    False -> json.null()
   }
+  case list.key_find(query, "view") {
+    Ok("configuration") ->
+      Ok(api.reply_with_etag(
+        200,
+        ledger.etag(group),
+        configuration(group, members, next),
+      ))
+    Error(_) -> {
+      let observations = presence.presences(daemon.hosts, members, 5000)
+      use session_counts <- result.try(
+        sessions.counts_by_cwd(daemon.storage, members)
+        |> result.map_error(api.Failure(503, "storage_failed", _)),
+      )
+      let rows =
+        list.map2(members, observations, fn(member, observation) {
+          let host =
+            location.parse(member)
+            |> result.replace_error(Nil)
+            |> result.try(location.ssh_target)
+            |> option.from_result
+          json.object([
+            #("workspace", json.string(member)),
+            #(
+              "session_count",
+              json.int(dict.get(session_counts, member) |> result.unwrap(0)),
+            ),
+            #(
+              "host",
+              json.nullable(host, fn(target) {
+                api.host(daemon.hosts.observe(target, False))
+              }),
+            ),
+            #("exists", case observation {
+              presence.Here -> json.bool(True)
+              presence.Gone -> json.bool(False)
+              presence.Unknown(..) -> json.null()
+            }),
+          ])
+        })
+      use client_page <- result.try(
+        descriptor(group, members)
+        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+      )
+      Ok(api.reply(
+        200,
+        json.object([
+          #("configuration_resource", resource(group, members, next)),
+          #("page", client_page),
+          #("presence", json.array(rows, fn(row) { row })),
+          #("next", next),
+        ]),
+      ))
+    }
+    _ -> Error(api.invalid("unsupported links view"))
+  }
+}
+
+fn merge_groups(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  let query = matched.query
+  use #(own, group) <- result.try(read_group(daemon, query))
+  use _ <- result.try(configuration_view(query))
+  use _ <- result.try(api.require_match(req, ledger.etag(group)))
+  use raw <- result.try(option.to_result(
+    matched.body,
+    api.invalid("request body is required"),
+  ))
+  use fields <- result.try(
+    api.body_from(raw, ["other_workspace", "other_etag"], {
+      use other <- decode.field("other_workspace", decode.string)
+      use etag <- decode.field("other_etag", decode.string)
+      decode.success(#(other, etag))
+    }),
+  )
+  use other <- result.try(workspace(fields.0))
+  use _ <- result.try(
+    daemon.hosts.workspace(other)
+    |> result.map_error(fn(failure) { api.invalid(failure.detail) }),
+  )
+  use changed <- result.try(
+    ledger.merge(
+      daemon.storage,
+      daemon.origins,
+      own,
+      ledger.etag(group),
+      other,
+      fields.1,
+    )
+    |> result.map_error(failure),
+  )
+  let notifications =
+    joined(changed.0.members, changed.1.members)
+    |> list.append(joined(changed.1.members, changed.0.members))
+  Ok(api.reply(200, change(daemon, changed.2, notifications)))
+}
+
+fn unlink_member(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  let query = matched.query
+  use #(own, group) <- result.try(read_group(daemon, query))
+  use _ <- result.try(configuration_view(query))
+  use _ <- result.try(api.require_match(req, ledger.etag(group)))
+  use member <- result.try(
+    list.key_find(query, "member")
+    |> result.replace_error(api.invalid("member is required"))
+    |> result.try(workspace),
+  )
+  use changed <- result.try(
+    ledger.unlink(
+      daemon.storage,
+      daemon.origins,
+      own,
+      ledger.etag(group),
+      member,
+    )
+    |> result.map_error(failure),
+  )
+  let member = changed.2
+  let rest = list.filter(changed.0.members, fn(value) { value != member })
+  let notes = [
+    Note(
+      member,
+      "The user unlinked this workspace from "
+        <> string.join(rest, ", ")
+        <> ": memory and the work ledger cover only this workspace again. Nothing was deleted.",
+      [],
+    ),
+    ..list.map(rest, fn(value) {
+      Note(
+        value,
+        "The user unlinked "
+          <> member
+          <> " from this workspace's group: its memory and work items are no longer read here. Nothing was deleted.",
+        [],
+      )
+    })
+  ]
+  Ok(api.reply(200, change(daemon, changed.1, notes)))
 }
 
 fn configuration_view(
@@ -315,24 +347,14 @@ fn notification_targets(
   daemon: extension.Daemon,
   notes: List(Note),
 ) -> List(#(String, Note)) {
-  let sessions = daemon.sessions()
   let notes =
     dict.from_list(list.map(notes, fn(note) { #(note.workspace, note) }))
-  let origins = daemon.origins
-  let by_workspace = {
-    use db <- storage.snapshot(daemon.storage)
-    sessions
-    |> list.map(fn(info) { info.cwd })
-    |> list.unique
-    |> list.filter_map(fn(workspace) {
-      dict.get(notes, origins.origin(db, workspace))
-      |> result.map(fn(note) { #(workspace, note) })
-    })
-    |> dict.from_list
-  }
-  list.filter_map(sessions, fn(info) {
-    dict.get(by_workspace, info.cwd)
-    |> result.map(fn(note) { #(info.id, note) })
+  let matched =
+    sessions.in_origins(daemon.storage, dict.keys(notes))
+    |> result.unwrap([])
+  list.filter_map(matched, fn(row) {
+    dict.get(notes, row.1)
+    |> result.map(fn(note) { #(row.0, note) })
   })
 }
 
