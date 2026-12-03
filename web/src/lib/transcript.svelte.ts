@@ -1,4 +1,5 @@
 import {
+  ApiError,
   dropQueued,
   editInput,
   getShellCommand,
@@ -300,6 +301,7 @@ interface Pending {
   files: AttachedFile[];
   at: number;
   continuation?: boolean;
+  observedAnswer?: string;
   /** The daemon has it, waiting for the loop to take it into the conversation. */
   accepted?: boolean;
   error?: string;
@@ -591,6 +593,7 @@ function errorText(error: unknown): string {
 export class Transcript {
   entries = $state.raw<HistoryEntry[]>([]);
   pending = $state.raw<Pending[]>([]);
+  quickReplyFeedback = $state('');
   loading = $state(true);
   /** Whether the session is busy, so its newest turn is not signed off yet. */
   running = $state(false);
@@ -1123,8 +1126,13 @@ export class Transcript {
     text: string,
     images: Attached[] = [],
     files: AttachedFile[] = [],
+    observedAnswer?: string,
   ) {
-    const continuation = text.trim() === '.' && !images.length && !files.length;
+    const continuation =
+      observedAnswer === undefined &&
+      text.trim() === '.' &&
+      !images.length &&
+      !files.length;
     const send: Pending = {
       id: uuidv7(),
       text: continuation ? '.' : text,
@@ -1132,9 +1140,10 @@ export class Transcript {
       files,
       at: Date.now(),
       continuation,
+      observedAnswer,
     };
     this.pending = [...this.pending, send];
-    await this.#deliver(send);
+    return this.#deliver(send);
   }
 
   async retry(id: string) {
@@ -1482,15 +1491,27 @@ export class Transcript {
           send.text,
           await this.#upload(send.images),
           send.files.map(({ name, data }) => ({ name, data })),
+          send.observedAnswer,
         );
       this.pending = this.pending.map((candidate) =>
         candidate.id === send.id ? { ...candidate, accepted: true } : candidate,
       );
+      return true;
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.code === 'observed_answer_changed'
+      ) {
+        this.discard(send.id);
+        this.quickReplyFeedback =
+          'quick reply wasn’t sent because the chat changed.';
+        return false;
+      }
       const message = String((error as Error).message ?? error);
       this.pending = this.pending.map((candidate) =>
         candidate.id === send.id ? { ...candidate, error: message } : candidate,
       );
+      return false;
     }
   }
 

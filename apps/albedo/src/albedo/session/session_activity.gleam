@@ -99,6 +99,7 @@ pub type Projection {
     observed_at: Int,
     latest_input: Option(Input),
     latest_answer: Option(Answer),
+    answer_current: Bool,
     streamed_answer: Bool,
     current_request: Option(mail.Request),
     latest_progress: Option(String),
@@ -106,7 +107,7 @@ pub type Projection {
 }
 
 pub fn new(now: Int) -> Projection {
-  Projection([], 0, 0, now, None, None, False, None, None)
+  Projection([], 0, 0, now, None, None, False, False, None, None)
 }
 
 pub fn status(
@@ -189,6 +190,7 @@ pub fn answer(projection: Projection, id: String, text: String) -> Projection {
   Projection(
     ..completed,
     latest_answer: Some(Answer(id, string.byte_size(text))),
+    answer_current: True,
     streamed_answer: False,
   )
 }
@@ -214,6 +216,7 @@ pub fn append(
   Projection(
     ..projection,
     lines: list.drop(lines, int.max(0, list.length(lines) - 12)),
+    answer_current: projection.answer_current && kind != InputLine,
   )
 }
 

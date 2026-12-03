@@ -12,6 +12,9 @@ import { render } from 'svelte/server';
 const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
+  export class ApiError extends Error {
+    constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+  }
   export let page, fields, reads, batches = 0, shells = new Map(), shellReads = [], continues = [], nextId = 0, history, inputs = [], uploads = [], inputError = null;
   export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; batches = 0; shells = new Map(); shellReads = []; continues = []; nextId = 0; history = null; inputs = []; uploads = []; inputError = null; }
   export function failInput(error) { inputError = error; }
@@ -35,7 +38,10 @@ const apiURL = moduleURL(`
   export function clearQueue() {}
   export function moveQueuedFirst() {}
   export async function sendContinue(session, id) { continues.push({ session, id }); }
-  export async function sendMessage(session, id, text, images, files) { inputs.push({ session, id, text, images, files }); if (inputError) throw inputError; }
+  export async function sendMessage(session, id, text, images, files, observedAnswer) {
+    inputs.push({ session, id, text, images, files, ...(observedAnswer === undefined ? {} : { observedAnswer }) });
+    if (inputError) throw inputError;
+  }
   export async function uploadMedia(session, id, bytes, mime) { uploads.push({ session, id, mime, bytes: [...new Uint8Array(await bytes.arrayBuffer())] }); }
   export function uuidv7() { return 'input-' + (++nextId); }
   export const held = [], released = [], edits = [], drops = [];
@@ -225,6 +231,23 @@ test('retry keeps file bytes, upload and input identity; cancellation hands both
     [{ text, images: [image], files: [file] }],
   );
   assert.equal(transcript.pending.length, 0);
+});
+
+test('a quick reply keeps its precondition on retry and drops a stale rejection', async () => {
+  api.reset([]);
+  api.failInput(new Error('offline'));
+  const transcript = new Transcript('session', () => false);
+  await transcript.send('yes', [], [], 'answer-1');
+
+  assert.equal(api.inputs[0].observedAnswer, 'answer-1');
+  api.failInput(
+    new api.ApiError(409, 'observed_answer_changed', 'chat changed'),
+  );
+  await transcript.retry(api.inputs[0].id);
+
+  assert.deepEqual(api.inputs[1], api.inputs[0]);
+  assert.deepEqual(transcript.pending, []);
+  assert.match(transcript.quickReplyFeedback, /chat changed/);
 });
 
 test('history shows file cards only from entry metadata and keeps label-like words', async () => {

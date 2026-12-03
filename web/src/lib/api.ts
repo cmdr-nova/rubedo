@@ -2256,11 +2256,15 @@ export async function sendMessage(
   text: string,
   images: MessageImage[] = [],
   files: FileUpload[] = [],
+  observedAnswer?: string,
 ): Promise<unknown> {
   return unwrap(
     await apiClient.PUT('/sessions/{session_id}/inputs/{input_id}', {
       params: { path: { session_id: sessionId, input_id: inputId } },
-      body: messageBody(text, images, files),
+      body: {
+        ...messageBody(text, images, files),
+        observed_answer: observedAnswer,
+      } satisfies components['schemas']['MessageInputRequest'],
     }),
   );
 }

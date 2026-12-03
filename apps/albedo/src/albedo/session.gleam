@@ -553,6 +553,7 @@ pub type Message {
   AdmitOperation(
     operations.Request,
     Submission,
+    Option(String),
     Subject(Result(operations.Receipt, Refusal)),
     Subject(Admission),
   )
@@ -2232,14 +2233,21 @@ fn handle(
           )
         _ -> actor.continue(state)
       }
-    AdmitOperation(operation, submission, committed, reply) ->
-      admit_operation(state, operation, submission, committed, reply)
+    AdmitOperation(operation, submission, observed_answer, committed, reply) ->
+      admit_operation(
+        state,
+        operation,
+        submission,
+        observed_answer,
+        committed,
+        reply,
+      )
     AdmitACP(operation, submission, digest, committed, reply) ->
       case acp_attachments.holds(state.info.id, digest), editor_ready(state) {
         False, _ -> answer(state, reply, Decided(Error(refusal.AttachmentLost)))
         True, Error(reason) -> answer(state, reply, Decided(Error(reason)))
         True, Ok(_) ->
-          admit_operation(state, operation, submission, committed, reply)
+          admit_operation(state, operation, submission, None, committed, reply)
       }
     AdmissionCommitted(submission, result, committed) ->
       admission_committed(state, submission, result, committed)
@@ -6676,9 +6684,16 @@ pub fn admit_durable(
   worker: Session,
   operation: operations.Request,
   submission: Submission,
+  observed_answer: Option(String),
 ) -> Result(operations.Receipt, Refusal) {
   let committed = process.new_subject()
-  actor.call(worker, 15_000, AdmitOperation(operation, submission, committed, _))
+  actor.call(worker, 15_000, AdmitOperation(
+    operation,
+    submission,
+    observed_answer,
+    committed,
+    _,
+  ))
   |> admitted(worker, committed)
 }
 
@@ -6753,10 +6768,35 @@ pub fn continuation(client: String, operation_id: String) -> Submission {
   )
 }
 
+// Actor state covers admitted writes that have yet to appear in the inbox.
+fn observed_answer_matches(
+  state: State,
+  observed_answer: String,
+) -> Result(Bool, Refusal) {
+  let status = session_state.current_status(state)
+  case state.live_activity.latest_answer {
+    Some(answer)
+      if answer.id == observed_answer
+      && state.live_activity.answer_current
+      && status.phase == session_activity.Idle
+      && status.blocking_reason == None
+      && state.admitting == 0
+      && state.writing == 0
+      && !state.finishing
+      && !state.closing
+    ->
+      inbox.waiting(runtime.ledger(state.host), state.info.id, [], False)
+      |> result.map(list.is_empty)
+      |> result.map_error(refusal.Unavailable)
+    _ -> Ok(False)
+  }
+}
+
 fn admit_operation(
   state: State,
   operation: operations.Request,
   submission: Submission,
+  observed_answer: Option(String),
   committed: Subject(Result(operations.Receipt, Refusal)),
   reply: Subject(Admission),
 ) -> actor.Next(State, Message) {
@@ -6765,6 +6805,28 @@ fn admit_operation(
     Error(error) -> answer(state, reply, Decided(Error(error)))
     Ok(Some(receipt)) -> answer(state, reply, Decided(Ok(receipt)))
     Ok(None) -> {
+      let matches = case observed_answer {
+        None -> Ok(True)
+        Some(id) -> observed_answer_matches(state, id)
+      }
+      use <- bool.lazy_guard(matches != Ok(True), fn() {
+        case matches {
+          Error(error) -> answer(state, reply, Decided(Error(error)))
+          Ok(_) -> {
+            operations.reject_then(
+              db,
+              operation,
+              operations.Rejection(
+                409,
+                "observed_answer_changed",
+                "the session no longer waits for a reply to the observed answer",
+              ),
+              process.send(committed, _),
+            )
+            answer(state, reply, Committing(db))
+          }
+        }
+      })
       let #(state, image_error) = refused_media(state, submission)
       // Preparation saved the files for a local workspace; the actor orders
       // this check after any workspace change that won the race.

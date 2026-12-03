@@ -138,6 +138,54 @@ class InputScenario(unittest.TestCase):
 
 
 class OperationsTests(InputScenario):
+    def test_observed_answer_admits_one_simultaneous_reply(self):
+        session = self.app.session()
+        self.app.prompt(session, "first turn").close()
+        self.app.idle(session)
+        with self.app.api(f"/sessions/{session}?tail=0") as response:
+            answer = json.load(response)["activity"]["latest_answer"]["message_id"]
+
+        intent = {"kind": "message", "text": "yes", "observed_answer": answer}
+        ids = [operation_id(), operation_id()]
+        start = threading.Barrier(len(ids))
+
+        def reply(input_id):
+            start.wait(timeout=10)
+            try:
+                return self.put_input(session, input_id, intent)
+            except urllib.error.HTTPError as failure:
+                self.assertEqual(failure.code, 409)
+                problem = json.load(failure)
+                self.assertEqual(problem["code"], "observed_answer_changed")
+                return problem["decision"]["input"]
+
+        with ThreadPoolExecutor(max_workers=len(ids)) as executor:
+            results = list(executor.map(reply, ids))
+        self.assertCountEqual(
+            [outcome["admission"] for outcome in results], ["accepted", "rejected"]
+        )
+        winner = next(
+            outcome for outcome in results if outcome["admission"] == "accepted"
+        )
+        self.app.idle(session)
+
+        replay = self.put_input(session, winner["id"], intent)
+        self.assertEqual(replay["acceptance_order"], winner["acceptance_order"])
+        self.conflict(session, winner["id"], {**intent, "observed_answer": "different"})
+
+        with self.assertRaises(urllib.error.HTTPError) as stale:
+            self.put_input(session, operation_id(), intent)
+        self.assertEqual(stale.exception.code, 409)
+        self.assertEqual(json.load(stale.exception)["code"], "observed_answer_changed")
+
+        ordinary = operation_id()
+        self.put_input(session, ordinary, {"kind": "message", "text": "ordinary send"})
+        self.app.idle(session)
+        self.assertEqual(
+            [entry["input_id"] for entry in self.users(session)][1:],
+            [winner["id"], ordinary],
+        )
+
     def test_targeted_cancel_preserves_shared_turn_and_cannot_interrupt_a_later_turn(
         self,
     ):

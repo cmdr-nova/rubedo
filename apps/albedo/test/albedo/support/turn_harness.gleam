@@ -561,6 +561,7 @@ pub fn say_from(harness: Harness, text: String, source: turn.Source) -> String {
       harness.session,
       operations.Request(input, input, operations.Message, harness.id, None),
       submission,
+      None,
     )
   input
 }

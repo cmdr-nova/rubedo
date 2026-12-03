@@ -401,6 +401,7 @@ Documented HTTP problem codes:
 - `identity_invalid`
 - `id_conflict`
 - `input_conflict`
+- `observed_answer_changed`
 - `identity_expired`
 - `session_busy`
 - `session_not_found`

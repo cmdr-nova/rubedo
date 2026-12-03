@@ -2421,6 +2421,9 @@ type MessageInputRequest struct {
 	Images []MessageImage `json:"images,omitempty"`
 	Kind   string         `json:"kind"`
 
+	// ObservedAnswer Assistant message ID from session activity. Input admission requires the session to remain idle and waiting on that answer. A mismatch returns 409 observed_answer_changed. Supply only when admitting a new input.
+	ObservedAnswer *string `json:"observed_answer,omitempty"`
+
 	// Pastes Pasted text the text marks by number; a long one is saved to a file the model reads.
 	Pastes []string `json:"pastes,omitempty"`
 	Text   string   `json:"text"`

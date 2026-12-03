@@ -975,7 +975,9 @@ pub fn input(
             // moment the input is taken.
             http_api.AcpPromptInput(..), Some(digest) ->
               session.admit_acp(worker, request, prepared, digest)
-            _, _ -> session.admit_durable(worker, request, prepared)
+            http_api.MessageInput(observed_answer:, ..), _ ->
+              session.admit_durable(worker, request, prepared, observed_answer)
+            _, _ -> session.admit_durable(worker, request, prepared, None)
           }
         }
         case prepared {
@@ -1033,7 +1035,7 @@ fn prepare_input(
     http_api.AcpPromptInput(_) -> ""
   }
   case input {
-    http_api.MessageInput(text, uploaded, pasted, files, _) -> {
+    http_api.MessageInput(text, uploaded, pasted, files, _, _) -> {
       use images <- result.try(
         list.try_map(uploaded, fn(uploaded) {
           case uploaded {
@@ -1456,7 +1458,7 @@ pub fn edit(
   let outcome = {
     use input <- result.try(http_api.input(req))
     use _ <- result.try(case input {
-      http_api.MessageInput(..) -> Ok(Nil)
+      http_api.MessageInput(observed_answer: None, ..) -> Ok(Nil)
       _ -> Error(refusal.failure(refusal.InputNotEditable))
     })
     use worker <- result.try(waiting_input(registry, id, input_id, req))

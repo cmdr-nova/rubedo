@@ -132,7 +132,7 @@ pub fn input_and_cancellation_follow_the_ownership_table_test() -> Nil {
   let holder = acp.Digest(<<7>>)
   let assert Ok(Ok(_)) = attachments.attach(ledger, "editor", holder)
   let prompt = http_api.AcpPromptInput([])
-  let message = http_api.MessageInput("hi", [], [], [], None)
+  let message = http_api.MessageInput("hi", [], [], [], None, None)
   list.each(["editor", "plain"], fn(session) {
     let assert Ok(marker) = history.acp_marker(storage.host(ledger), session)
     assert option.is_some(marker) == { session == "editor" }

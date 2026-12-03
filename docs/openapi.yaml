@@ -3623,6 +3623,7 @@ paths:
         - identity_invalid
         - id_conflict
         - input_conflict
+        - observed_answer_changed
         - identity_expired
         - session_busy
         - session_not_found
@@ -16173,6 +16174,15 @@ components:
         text:
           type: string
           maxLength: 1048576
+        observed_answer:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: >
+            Assistant message ID from session activity. Input admission requires
+            the session to remain idle and waiting on that answer. A mismatch
+            returns 409 observed_answer_changed. Supply only when admitting a
+            new input.
         images:
           type: array
           description:

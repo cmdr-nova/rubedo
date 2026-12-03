@@ -284,6 +284,14 @@ attempt. Deletion has no automatic replay after transport loss.
 
 ## Input admission and outcomes
 
+A new message can include `observed_answer`, the assistant message ID from
+`activity.latest_answer.message_id`. The session actor checks that the answer
+still awaits a reply, the session is idle, and no input is waiting or being
+admitted. A failed check records a 409 `observed_answer_changed` rejection. The
+field is part of the input's immutable intent. Repeating an identical request
+returns its retained decision, and the input edit endpoint does not accept the
+field.
+
 [`operations.gleam`](../apps/albedo/src/albedo/storage/operations.gleam) owns
 durable admission, delivery, retention, and cancellation.
 

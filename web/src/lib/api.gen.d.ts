@@ -5137,6 +5137,8 @@ export interface components {
             /** @constant */
             kind: "message";
             text: string;
+            /** @description Assistant message ID from session activity. Input admission requires the session to remain idle and waiting on that answer. A mismatch returns 409 observed_answer_changed. Supply only when admitting a new input. */
+            observed_answer?: string;
             /** @description Attached in order; the text's numbered image markers say where each was attached. */
             images?: components["schemas"]["MessageImage"][];
             /** @description Local-workspace files, appended as quoted filename and saved-path pairs to the model's text only. The text stays as sent; history reports each file's name and size in HistoryEntry.files. At most 20 MiB decoded in total. */

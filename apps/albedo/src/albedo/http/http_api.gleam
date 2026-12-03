@@ -61,6 +61,7 @@ pub type Input {
     pastes: List(String),
     files: List(uploads.Upload),
     client_id: Option(String),
+    observed_answer: Option(String),
   )
   ContinueInput(client_id: Option(String))
   SkillInput(
@@ -917,7 +918,7 @@ pub fn input(
     req,
     [
       "kind", "text", "images", "pastes", "files", "client_id", "candidate_id",
-      "catalog_revision", "arguments", "command_id", "blocks",
+      "catalog_revision", "arguments", "command_id", "blocks", "observed_answer",
     ],
     decode.field("kind", decode.string, decode.success),
   ))
@@ -930,7 +931,15 @@ pub fn input(
     "message" ->
       sdk_http_api.body(
         req,
-        ["kind", "text", "images", "pastes", "files", "client_id"],
+        [
+          "kind",
+          "text",
+          "images",
+          "pastes",
+          "files",
+          "client_id",
+          "observed_answer",
+        ],
         {
           use text <- decode.field("text", decode.string)
           use images <- decode.optional_field(
@@ -975,7 +984,19 @@ pub fn input(
               }),
             ),
           )
-          decode.success(MessageInput(text, images, pastes, files, client_id))
+          use observed_answer <- decode.optional_field(
+            "observed_answer",
+            None,
+            decode.map(sdk_http_api.bounded_string(512, True), Some),
+          )
+          decode.success(MessageInput(
+            text,
+            images,
+            pastes,
+            files,
+            client_id,
+            observed_answer,
+          ))
         },
       )
       |> result.try(fn(input) {
@@ -1084,7 +1105,7 @@ pub fn interrupt(
 
 pub fn input_intent(input: Input) -> json.Json {
   case input {
-    MessageInput(text, images, pastes, files, _) -> {
+    MessageInput(text, images, pastes, files, _, observed_answer) -> {
       let message =
         operations.message_intent(
           text,
@@ -1100,7 +1121,7 @@ pub fn input_intent(input: Input) -> json.Json {
             }
           }),
         )
-      case files {
+      let intent = case files {
         [] -> message
         _ ->
           json.object([
@@ -1114,6 +1135,14 @@ pub fn input_intent(input: Input) -> json.Json {
                 ])
               }),
             ),
+          ])
+      }
+      case observed_answer {
+        None -> intent
+        Some(id) ->
+          json.object([
+            #("intent", intent),
+            #("observed_answer", json.string(id)),
           ])
       }
     }

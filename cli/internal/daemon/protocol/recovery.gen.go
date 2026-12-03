@@ -431,6 +431,7 @@ const (
 	ProblemIrohRelayUnreachable  = "iroh_relay_unreachable"
 	ProblemIrohUnavailable       = "iroh_unavailable"
 	ProblemLinkMigrationConflict = "link_migration_conflict"
+	ProblemObservedAnswerChanged = "observed_answer_changed"
 	ProblemPreconditionFailed    = "precondition_failed"
 	ProblemPreconditionRequired  = "precondition_required"
 	ProblemRequestUnavailable    = "request_unavailable"

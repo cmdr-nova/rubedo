@@ -1145,11 +1145,12 @@ shared [`Ask.svelte`](../web/src/lib/Ask.svelte)) above its pinned and recent
 lists while it is not being filtered, and those sessions leave the lists below.
 A quick reply from either list opens the intended chat with the selected
 assistant message ID. [Chat](../web/src/lib/chat/Chat.svelte) checks the loaded
-transcript and fetches current session state before sending. It discards the
-reply on navigation or a failed history load, and reports when an intervening
-turn or a failed state check prevents sending. A terms confirmation checks again
-before sending. Canvas and docked chats on a coarse pointer show the same yes
-and no chips above the composer.
+transcript and fetches current session state before sending. The session actor
+checks the observed answer again when it admits the input. The browser discards
+the reply on navigation or a failed history load, and reports when an
+intervening turn or a failed state check prevents sending. A terms confirmation
+checks again before sending. Canvas and docked chats on a coarse pointer show
+the same yes and no chips above the composer.
 
 [`keyboard.ts`](../web/src/lib/keyboard.ts) decides whether there are keys to
 press: at once for a mouse or trackpad (`any-hover: hover` or

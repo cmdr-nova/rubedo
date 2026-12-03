@@ -1049,7 +1049,6 @@
     draftOf(sessionId).restore([{ text, images, files }]);
   }
 
-  let quickFeedback = $state('');
   let checkingReply = $state(false);
 
   const lastQuestion = $derived.by(() => {
@@ -1076,12 +1075,12 @@
     accepted?: LoginTerms,
   ) {
     if (checkingReply) return;
-    quickFeedback = '';
+    transcript.quickReplyFeedback = '';
     checkingReply = true;
     const signal = replyLifetime.signal;
     try {
       if (historyStatus !== 'ready') {
-        quickFeedback =
+        transcript.quickReplyFeedback =
           'quick reply wasn’t sent because chat history could not load.';
         return;
       }
@@ -1097,19 +1096,20 @@
         current.move_pending ||
         current.pending_inputs.length
       ) {
-        quickFeedback = 'quick reply wasn’t sent because the chat changed.';
+        transcript.quickReplyFeedback =
+          'quick reply wasn’t sent because the chat changed.';
         return;
       }
       const owed = terms.owed(current.provider_profile);
       if (owed && owed.id !== accepted?.id) {
         held = { terms: owed, answerId, text, images: [], files: [] };
       } else {
-        deliver(text, [], []);
-        if (accepted) void terms.dismiss(accepted.id);
+        const sent = await deliver(text, [], [], answerId);
+        if (sent && accepted) void terms.dismiss(accepted.id);
       }
     } catch {
       if (!signal.aborted)
-        quickFeedback =
+        transcript.quickReplyFeedback =
           'quick reply wasn’t sent because the current chat could not be checked.';
     } finally {
       checkingReply = false;
@@ -1134,13 +1134,30 @@
     if (reply) untrack(() => void sendQuick(reply.text, reply.answerId));
   });
 
-  function deliver(text: string, images: Attached[], files: AttachedFile[]) {
+  function deliver(
+    text: string,
+    images: Attached[],
+    files: AttachedFile[],
+    observedAnswer?: string,
+  ) {
     pinned = true;
     const board = boards.board;
     if (!board || !going.length)
-      return void transcript.send(text, images, files);
-    transcript.send(compose(board, going, text), images, files);
-    finishNotes(board, going);
+      return transcript.send(text, images, files, observedAnswer);
+    const notes = going;
+    const sending = transcript.send(
+      compose(board, notes, text),
+      images,
+      files,
+      observedAnswer,
+    );
+    if (observedAnswer === undefined) finishNotes(board, notes);
+    else
+      return sending.then((sent) => {
+        if (sent) finishNotes(board, notes);
+        return sent;
+      });
+    return sending;
   }
 
   /** Up arrow in an empty composer: edits the newest message still waiting. */
@@ -2178,8 +2195,8 @@
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
     <QueuePanel {sessionId} {transcript} />
-    {#if quickFeedback}
-      <p role="status">{quickFeedback}</p>
+    {#if transcript.quickReplyFeedback}
+      <p role="status">{transcript.quickReplyFeedback}</p>
     {/if}
     {#if (inline || layout.coarse) && lastQuestion}
       {@const answerId = lastQuestion}
