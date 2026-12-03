@@ -8,9 +8,9 @@
 
 import albedo_model as types
 import albedo_sdk/conversation_text
-import albedo_sdk/core_tables
+import albedo_sdk/core_tables.{Bytes, Text}
+import albedo_sdk/image_codec
 import albedo_sdk/image_fit
-import albedo_sdk/images
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/transcript.{Continue, ImageBefore, ImageFound, Stop}
@@ -20,6 +20,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import sqlight
 
 pub type Info =
   session_info.Info
@@ -42,6 +43,24 @@ fn sessions_of(ledger: storage.Storage) -> core_tables.Sessions {
 
 fn transcript_of(ledger: storage.Storage) -> core_tables.Transcript {
   storage.core(ledger).transcript
+}
+
+fn payload_in(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+  hash: String,
+) -> Result(String, Nil) {
+  case storage.core(ledger).images.payload(db, hash) {
+    Ok(Some(Text(data))) -> Ok(data)
+    Ok(Some(Bytes(data))) -> Ok(image_codec.encode_base64(data))
+    _ -> Error(Nil)
+  }
+}
+
+fn payload_reader(
+  ledger: storage.Storage,
+) -> fn(String) -> Result(String, Nil) {
+  fn(hash) { storage.snapshot(ledger, fn(db) { payload_in(ledger, db, hash) }) }
 }
 
 /// Session metadata without allocating or waking a runtime.
@@ -226,7 +245,7 @@ pub fn fold_sources(
 ) -> Result(a, String) {
   use _ <- result.try(permitted(ledger, "fold_sources", snapshot.session))
   use <- bool.guard(first > int.min(last, snapshot.upper), Ok(acc))
-  let read = images.reader(ledger)
+  let read = payload_reader(ledger)
   use fits <- result.try(
     storage.reading(ledger, transcript_of(ledger).image_fits(
       _,
@@ -270,7 +289,7 @@ fn fold_source_pages(
   let transcript = transcript_of(ledger)
   use rows <- result.try(
     storage.snapshot(ledger, fn(db) {
-      let read = fn(hash) { images.read_in(ledger, db, hash) }
+      let read = fn(hash) { payload_in(ledger, db, hash) }
       use rows <- result.try(transcript.sources(
         db,
         snapshot.session,
@@ -356,7 +375,11 @@ pub fn read_input(
   ledger: storage.Storage,
   payload: BitArray,
 ) -> Result(types.Input, Nil) {
-  transcript_codec.unpack(payload, images.reader(ledger))
+  use _ <- result.try(
+    storage.permit(ledger, "albedo_sdk/history", "read_input")
+    |> result.replace_error(Nil),
+  )
+  transcript_codec.unpack(payload, payload_reader(ledger))
 }
 
 /// Rows per page of the uploaded image search.
@@ -468,7 +491,10 @@ fn user_images(
   ledger: storage.Storage,
   payload: BitArray,
 ) -> Result(List(types.Image), Nil) {
-  use input <- result.try(read_input(ledger, payload))
+  use input <- result.try(transcript_codec.unpack(
+    payload,
+    payload_reader(ledger),
+  ))
   case input {
     types.UserImage(_, [_, ..] as images) -> Ok(images)
     _ -> Error(Nil)

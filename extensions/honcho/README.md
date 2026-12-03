@@ -8,15 +8,23 @@ extension dependencies, declares `Selection`, `History`, `Sessions`, and
 `honcho_owner_epochs`, and `honcho_receipts`.
 
 - [`albedo_ext_honcho.gleam`](src/albedo_ext_honcho.gleam) exports `extension()`
-  with zero arguments. At startup, `start` registers `peers.discord_memory()`
-  and looks up `peers.discord_gateway()` through
+  with zero arguments. In built-in extension order
+  ([`extensions.gleam`](../../apps/albedo/src/albedo/composition/extensions.gleam)),
+  `honcho` starts before `discord`. At startup, `start` registers
+  `peers.discord_memory()` and looks up `peers.discord_gateway()` through
   [`albedo_sdk/peers`](../../packages/albedo_sdk/src/albedo_sdk/peers.gleam).
 - [`config.gleam`](src/albedo_ext_honcho/config.gleam),
   [`sign_in.gleam`](src/albedo_ext_honcho/sign_in.gleam), and
   [`oauth.gleam`](src/albedo_ext_honcho/oauth.gleam) manage settings (`honcho`:
   `workspace`, `humanPeer`, `assistantPeer`, optional `endpoint`), device OAuth
-  login, and single-use refresh token rotation under a file lock. They also read
-  `honcho.apiKey` from `creds.json`. Give each daemon its own sign-in.
+  login, and single-use refresh token rotation. Signed-in accounts renew through
+  `credentials.renew` in
+  [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
+  under the settings lock. Legacy saved-section credentials refresh under the
+  `honcho-oauth` file lock and persist via
+  `credentials.update_section(home, "honcho", ...)` under the settings lock.
+  They also read `honcho.apiKey` from `creds.json`. Give each daemon its own
+  sign-in.
 
 ## Enrollment and operator commands
 
@@ -60,19 +68,38 @@ runtime through
 [`albedo_sdk/peers`](../../packages/albedo_sdk/src/albedo_sdk/peers.gleam)
 instead of wiring in
 [`extensions.gleam`](../../apps/albedo/src/albedo/composition/extensions.gleam).
-Startup registers `peers.discord_memory()` (`DiscordMemory`) so a Discord
-extension can call `capture` and `wake`, and looks up `peers.discord_gateway()`
-(`DiscordGateway`) to check bot attachment (`attachment`), verify reply
-permission (`allowed`), and send `!recall` answers (`reply`). When no gateway
-peer is registered, sessions appear unattached and Discord delivery fails with
-`"Discord is unavailable"`.
+Because `honcho` starts before `discord` in built-in extension order, startup
+registers `peers.discord_memory()` (`DiscordMemory` with `capture` and `wake`)
+before `discord` starts reconciling.
+
+Honcho checks `peers.lookup_status(host.peers, peers.discord_gateway())` for
+attachment state and uses `peers.lookup` for allowance and reply delivery:
+
+- `Present(peer)` queries Discord bot attachment and epoch (`peer.attachment`),
+  checks reply permission (`peer.allowed`), and sends `!recall` answers
+  (`peer.reply`).
+- `NotInstalled` treats sessions as unattached (`Ok(#(None, ""))`).
+- `Starting` or `Unavailable` (such as when `discord` is quarantined) fails
+  `attachment` closed with `Error("Discord attachment state is unavailable")` so
+  owner-memory export, operator recall, `honcho.ask`, and `honcho.status` cannot
+  resume with an empty epoch, and pending Discord jobs retry instead of being
+  discarded.
+
+In [`worker.gleam`](src/albedo_ext_honcho/worker.gleam) (`discord.step` in
+[`discord.gleam`](src/albedo_ext_honcho/discord.gleam)), unauthorized jobs
+(`Ok(False)` from `authorized`) are discarded before calling `reply`. For
+`!recall` jobs, `deliver` consumes the job before calling `reply`, and
+`"Discord is unavailable"` applies when `discord_gateway` is no longer present
+at delivery time.
 
 When attached to a Discord bot, each channel, DM, and thread uses a separate
-Honcho peer per `(bot, credentials, channel, user_id)` and supports
-`!recall <question>` directly in Discord. While a bot is attached, ordinary
-transcript export, operator recall, and `honcho.ask` pause so operator memory
-does not leak into shared channels. Attaching keeps the session's existing
-transcript and notes. Run `/honcho bind` after detaching a bot to resume.
+Honcho peer per `(bot, epoch, channel, user_id)` (where `epoch` rotates on bot
+attach, detach, or token change, and remote sessions also key by `grant_token`)
+and supports `!recall <question>` directly in Discord. While a bot is attached,
+ordinary transcript export, operator recall, and `honcho.ask` pause so operator
+memory does not leak into shared channels. Attaching keeps the session's
+existing transcript and notes. Run `/honcho bind` after detaching a bot to
+resume.
 
 See [Discord extension](../discord/README.md).
 

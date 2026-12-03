@@ -20,9 +20,10 @@ import albedo_file
 import albedo_http/buffered
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/credentials
 import albedo_sdk/http
 import albedo_sdk/oauth
-import albedo_sdk/settings_documents
+import albedo_sdk/settings
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -455,17 +456,15 @@ const no_pkce =
   Failed("the authorization server does not support PKCE with S256")
 
 fn server_url(home: String, name: String) -> Result(String, Failure) {
-  use extensions <- result.try(
-    settings_documents.read(home, "extensions.json")
-    |> result.replace_error(Broken),
-  )
   use mcp <- result.try(
-    settings_documents.object(extensions, "mcp") |> result.replace_error(Broken),
-  )
-  use servers <- result.try(
-    settings_documents.object(to_dynamic(mcp), "servers")
+    settings.read_extension_section(home, "mcp")
     |> result.replace_error(Broken),
   )
+  use servers <- result.try(case dict.get(mcp, "servers") {
+    Error(Nil) -> Ok(dict.new())
+    Ok(value) ->
+      decode.run(value, object_decoder()) |> result.replace_error(Broken)
+  })
   case dict.get(servers, name) {
     Error(Nil) -> Error(Failed("no MCP server is named " <> name))
     Ok(server) ->
@@ -766,7 +765,7 @@ fn client_source(
 fn configured_client(home: String, name: String) -> Option(ClientSource) {
   let configured = {
     use servers <- result.try(
-      settings_documents.mcp_secrets(home) |> result.replace_error(Nil),
+      credentials.mcp_secrets(home) |> result.replace_error(Nil),
     )
     use secrets <- result.try(dict.get(servers, name))
     use configured <- result.try(
@@ -1097,7 +1096,10 @@ pub fn account(name: String, credential: Dynamic) -> oauth.Account {
 /// the settings lock.
 pub fn signed_in(creds: Dynamic, name: String, credential: Dynamic) -> Dynamic {
   let assert Ok(document) = decode.run(creds, object_decoder())
-  let assert Ok(servers) = settings_documents.object(creds, "mcp")
+  let assert Ok(servers) = case dict.get(document, "mcp") {
+    Error(Nil) -> Ok(dict.new())
+    Ok(value) -> decode.run(value, object_decoder())
+  }
   let assert Ok(secrets) =
     dict.get(servers, name)
     |> result.unwrap(to_dynamic(dict.new()))
@@ -1257,7 +1259,7 @@ fn fetch_json(
 fn record(home: String, name: String, url: String) -> Option(Object) {
   {
     use servers <- result.try(
-      settings_documents.mcp_secrets(home) |> result.replace_error(Nil),
+      credentials.mcp_secrets(home) |> result.replace_error(Nil),
     )
     use secrets <- result.try(dict.get(servers, name))
     owned(secrets, url)
@@ -1286,14 +1288,8 @@ fn update(
   change: fn(Object) -> Object,
 ) -> Nil {
   let _ =
-    settings_documents.with_lock(home, fn() {
-      use creds <- result.try(settings_documents.read(home, "creds.json"))
-      use document <- result.try(
-        decode.run(creds, object_decoder())
-        |> result.replace_error("invalid settings"),
-      )
-      use servers <- result.try(settings_documents.object(creds, "mcp"))
-      use secrets <- result.try(
+    credentials.update_section(home, "mcp", fn(servers) {
+      use secrets <- result.map(
         dict.get(servers, name)
         |> result.unwrap(to_dynamic(dict.new()))
         |> decode.run(object_decoder())
@@ -1309,15 +1305,10 @@ fn update(
       }
       let next = change(current)
       case next == current {
-        True -> Ok(Nil)
+        True -> servers
         False -> {
           let secrets = dict.insert(secrets, "oauth", to_dynamic(next))
-          let servers = dict.insert(servers, name, to_dynamic(secrets))
-          let document = dict.insert(document, "mcp", to_dynamic(servers))
-          settings_documents.commit_group(
-            home,
-            dict.from_list([#("creds.json", to_dynamic(document))]),
-          )
+          dict.insert(servers, name, to_dynamic(secrets))
         }
       }
     })

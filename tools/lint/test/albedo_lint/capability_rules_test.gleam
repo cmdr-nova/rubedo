@@ -9,9 +9,11 @@ import albedo_lint/layout
 import albedo_lint/rules/extension_capability
 import argv
 import glance
+import gleam/bit_array
 import gleam/int
 import gleam/io
 import gleam/list
+import gleam/order
 import gleam/string
 import glinter/rule
 import simplifile
@@ -219,31 +221,24 @@ pub fn run(root: String) {
     "import albedo_sdk/family\npub fn go(db, id) { family.role(db, id) }",
     0,
   )
-  // An extension package, under either module naming, is held to its
-  // declaration as an extension in albedo's `src/` is.
+  // An extension package is held to its declaration as an extension in
+  // albedo's `src/` is.
   write(root, "extensions/alpha/gleam.toml", "name = \"albedo_ext_alpha\"\n")
-  list.each(
-    [
-      "extensions/alpha/src/albedo_ext_alpha/",
-      "extensions/alpha/src/albedo_ext_alpha/",
-    ],
-    fn(directory) {
-      check_at(
-        root,
-        directory <> "sessions.gleam",
-        "import albedo_sdk/history as conversation\npub fn go(db) { conversation.sessions(db, \"\") }",
-        1,
-      )
-      check_at(
-        root,
-        directory <> "sessions.gleam",
-        sdk
-          <> declare
-          <> "import albedo_sdk/history as conversation\npub const uses = [capability.Sessions]\npub fn go(db) { conversation.sessions(db, \"\") }\n"
-          <> build("alpha", "alpha", "", "uses:"),
-        0,
-      )
-    },
+  let extension_dir = "extensions/alpha/src/albedo_ext_alpha/"
+  check_at(
+    root,
+    extension_dir <> "sessions.gleam",
+    "import albedo_sdk/history as conversation\npub fn go(db) { conversation.sessions(db, \"\") }",
+    1,
+  )
+  check_at(
+    root,
+    extension_dir <> "sessions.gleam",
+    sdk
+      <> declare
+      <> "import albedo_sdk/history as conversation\npub const uses = [capability.Sessions]\npub fn go(db) { conversation.sessions(db, \"\") }\n"
+      <> build("alpha", "alpha", "", "uses:"),
+    0,
   )
   let assert Ok(_) = simplifile.delete(root <> "/extensions/alpha/gleam.toml")
   // A lookup that answers another session's ID is a Sessions read too,
@@ -771,12 +766,21 @@ pub fn run(root: String) {
   )
   // The registry installs extensions as built: the update and the
   // `.plugins` read are each a move.
-  check_at(
+  check_at_errors(
     root,
     "src/albedo/composition/extensions.gleam",
     sdk
       <> "import albedo_ext_alpha/extension as alpha\npub fn installed() { [extension.Extension(..alpha.beta(), plugins: alpha.alpha().plugins)] }",
-    2,
+    [
+      #(
+        "the extension registry moves plugins between extension values",
+        "extension.Extension(..alpha.beta(), plugins: alpha.alpha().plugins)",
+      ),
+      #(
+        "the extension registry moves plugins between extension values",
+        "alpha.alpha().plugins",
+      ),
+    ],
   )
 
   // Code another extension directory reaches runs under that extension's
@@ -855,19 +859,39 @@ pub fn run(root: String) {
   // case finds the argument, the undeclared read, and the unpassed constant.
   let local =
     sdk <> declare <> "pub const caps = [capability.EditorOverlay]\n" <> prepare
-  check(
+  check_errors(
     root,
     "alpha/extension.gleam",
     local
       <> "pub fn alpha() { let caps = [] extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], uses: caps) }",
-    3,
+    [
+      #("no extension passes caps as its uses", "capability.EditorOverlay"),
+      #(
+        "extension.Preparation.editor_overlay is the EditorOverlay capability, which the alpha extension does not declare",
+        "preparation.editor_overlay",
+      ),
+      #(
+        "the alpha extension's uses is not [] or a capability constant in its directory",
+        "caps",
+      ),
+    ],
   )
-  check(
+  check_errors(
     root,
     "alpha/extension.gleam",
     local
       <> "pub fn alpha(caps) { extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], uses: caps) }",
-    3,
+    [
+      #("no extension passes caps as its uses", "capability.EditorOverlay"),
+      #(
+        "extension.Preparation.editor_overlay is the EditorOverlay capability, which the alpha extension does not declare",
+        "preparation.editor_overlay",
+      ),
+      #(
+        "the alpha extension's uses is not [] or a capability constant in its directory",
+        "caps",
+      ),
+    ],
   )
   check(
     root,
@@ -970,12 +994,21 @@ pub fn run(root: String) {
     "import albedo_sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.kernel_jobs.list(\"s\", None) }) }",
     1,
   )
-  check(
+  check_errors(
     root,
     "alpha/extension.gleam",
     sdk
       <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })]) }",
-    2,
+    [
+      #(
+        "host.Context.kernel_resources is the KernelResources capability, and no extension in the alpha directory declares it",
+        "context.kernel_resources",
+      ),
+      #(
+        "host.Context.kernel_resources is the Sessions capability, and no extension in the alpha directory declares it",
+        "context.kernel_resources",
+      ),
+    ],
   )
   check(
     root,
@@ -1037,12 +1070,21 @@ pub fn run(root: String) {
   // The worktree service is a capability on a route's `host.Context` and on
   // a preparation, and a worktree names the session in it, so it needs
   // `Sessions` as well as `Worktrees`. Its origins are plain.
-  check(
+  check_errors(
     root,
     "alpha/extension.gleam",
     sdk
       <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.worktrees.get(context.storage, \"/\", \"x\") })]) }",
-    2,
+    [
+      #(
+        "host.Context.worktrees is the Worktrees capability, and no extension in the alpha directory declares it",
+        "context.worktrees",
+      ),
+      #(
+        "host.Context.worktrees is the Sessions capability, and no extension in the alpha directory declares it",
+        "context.worktrees",
+      ),
+    ],
   )
   check(
     root,
@@ -1174,6 +1216,67 @@ fn check_at(root: String, path: String, source: String, count: Int) {
       )
       panic as "unexpected finding count"
     }
+  }
+}
+
+fn check_errors(
+  root: String,
+  relative: String,
+  source: String,
+  expected: List(#(String, String)),
+) {
+  check_at_errors(root, "src/albedo_ext_" <> relative, source, expected)
+}
+
+fn check_at_errors(
+  root: String,
+  path: String,
+  source: String,
+  expected: List(#(String, String)),
+) {
+  write(root, path, source)
+  use indexed <- index.scoped(root)
+  let assert Ok(module) = glance.module(source)
+  let errors =
+    rule.run_on_module(extension_capability.rule(indexed), module, source)
+  let assert Ok(_) = simplifile.delete(root <> "/" <> path)
+  let actual =
+    errors
+    |> list.sort(fn(a, b) {
+      let sa = rule.error_location(a)
+      let sb = rule.error_location(b)
+      order.break_tie(
+        int.compare(sa.start, sb.start),
+        int.compare(sa.end, sb.end),
+      )
+    })
+    |> list.map(fn(err) {
+      #(rule.error_message(err), slice_span(source, rule.error_location(err)))
+    })
+  case actual == expected {
+    True -> Nil
+    False -> {
+      io.println_error(
+        path
+        <> ": expected "
+        <> string.inspect(expected)
+        <> ", found "
+        <> string.inspect(actual),
+      )
+      panic as "unexpected findings"
+    }
+  }
+}
+
+fn slice_span(source: String, span: glance.Span) -> String {
+  let bytes = bit_array.from_string(source)
+  case bit_array.slice(bytes, span.start, span.end - span.start) {
+    Ok(sliced) ->
+      case bit_array.to_string(sliced) {
+        Ok(text) -> text
+        Error(_) -> ""
+      }
+    Error(_) -> ""
   }
 }
 

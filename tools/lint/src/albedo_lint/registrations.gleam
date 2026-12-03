@@ -85,6 +85,12 @@ pub const reviewed = [
     "fixed SQL overrides populated once by the isolated schema bootstrap VM",
   ),
   Allowed(
+    "apps/albedo/src/albedo/runtime/albedo_runtime_admission.erl",
+    "ets:lookup",
+    Facility,
+    "the admission pool reads its own unnamed ETS table inside a badarg guard",
+  ),
+  Allowed(
     honcho_worker,
     "gleam/otp/actor.named",
     HandleName,

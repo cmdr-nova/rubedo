@@ -3,9 +3,11 @@
 
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
+import albedo_lint/scope
 import glance
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/set
 import glinter/rule
 
 const owner = "albedo_clock"
@@ -37,6 +39,7 @@ pub fn rule(index: Index) -> rule.Rule {
     run: fn(module, source) {
       let modules =
         index.paths_of(index, source)
+        |> list.filter(layout.is_source)
         |> list.filter_map(layout.module_of)
         |> list.unique
         |> list.filter(fn(path) { path != owner })
@@ -51,7 +54,7 @@ pub fn rule(index: Index) -> rule.Rule {
             |> rule.with_simple_function_visitor(visitor: on_function)
           list.append(
             rule.visit_module(module:, schema: checked, source:).0,
-            unscaled_calls(module, source, check_unscaled),
+            unscaled_calls(module, check_unscaled),
           )
         }
       }
@@ -61,7 +64,6 @@ pub fn rule(index: Index) -> rule.Rule {
 
 fn unscaled_calls(
   module: glance.Module,
-  source: String,
   check_process: Bool,
 ) -> List(rule.RuleError) {
   let process_qualifiers = case check_process {
@@ -93,29 +95,32 @@ fn unscaled_calls(
           }
       }
     })
-  let schema =
-    rule.new(name: "albedo_clock")
-    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
+  let qualified =
+    scope.visit_expressions(module, fn(expression, span, bound) {
       case expression {
         glance.FieldAccess(_, glance.Variable(_, qualifier), function) ->
-          case
-            function == "os_system_ms"
-            && list.contains(clock_qualifiers, qualifier)
-          {
-            True -> [os_clock_error(span)]
+          case set.contains(bound, qualifier) {
+            True -> []
             False ->
               case
-                list.contains(unscaled_process_functions, function)
-                && list.contains(process_qualifiers, qualifier)
+                function == "os_system_ms"
+                && list.contains(clock_qualifiers, qualifier)
               {
-                True -> [process_error(function, span)]
-                False -> []
+                True -> [os_clock_error(span)]
+                False ->
+                  case
+                    list.contains(unscaled_process_functions, function)
+                    && list.contains(process_qualifiers, qualifier)
+                  {
+                    True -> [process_error(function, span)]
+                    False -> []
+                  }
               }
           }
         _ -> []
       }
     })
-  list.append(unqualified, rule.visit_module(module:, schema:, source:).0)
+  list.append(unqualified, qualified)
 }
 
 fn import_qualifiers(

@@ -9,9 +9,11 @@ import albedo_lint/rules/table_ownership
 import albedo_lint/sql.{Drop, Read, Write}
 import argv
 import glance
+import gleam/bit_array
 import gleam/int
 import gleam/io
 import gleam/list
+import gleam/order
 import gleam/string
 import glinter/rule
 import simplifile
@@ -101,19 +103,45 @@ pub fn run(root: String) {
     "pub fn load() { \"SELECT id FROM sessions\" }",
     1,
   )
-  check_at(
+  check_at_errors(
     root,
     table_ownership.runtime_sql_rule,
     "src/albedo/storage/probe.gleam",
-    "import albedo_sqlite as db\nimport albedo_sqlite.{run_native as raw}\npub fn raw_script() { db.exec }\npub fn raw_run() { raw }",
-    2,
+    "import albedo_sqlite as db\npub fn raw_script() { db.exec }",
+    [
+      #(
+        "Call an owner-local Marmot operation instead of raw SQLite execution.",
+        "db.exec",
+      ),
+    ],
   )
-  check_at(
+  check_at_errors(
+    root,
+    table_ownership.runtime_sql_rule,
+    "src/albedo/storage/probe.gleam",
+    "import albedo_sqlite.{run_native as raw}\npub fn raw_run() { raw }",
+    [
+      #(
+        "Call an owner-local Marmot operation instead of raw SQLite execution.",
+        "raw",
+      ),
+    ],
+  )
+  check_at_errors(
     root,
     table_ownership.runtime_sql_rule,
     "src/albedo/storage/probe.gleam",
     "import albedo_sqlite/schema\nimport albedo_sqlite/statement.{prepare as raw_prepare}\npub fn raw_alter() { schema.add_columns }\npub fn raw_statement() { raw_prepare }",
-    2,
+    [
+      #(
+        "Call an owner-local Marmot operation instead of raw SQLite execution.",
+        "schema.add_columns",
+      ),
+      #(
+        "Call an owner-local Marmot operation instead of raw SQLite execution.",
+        "raw_prepare",
+      ),
+    ],
   )
   check_at(
     root,
@@ -329,34 +357,82 @@ pub fn run(root: String) {
     "pub const schema = \"CREATE TABLE IF NOT EXISTS delta_items(id)\"\npub const tables = [\"delta_items\"]",
     0,
   )
-  check(
+  check_errors(
     root,
     table_ownership.rule,
     "delta/ledger.gleam",
     "pub fn read(db) { storage.rows(db, \"SELECT * FROM delta_items JOIN sessions ON 1 WHERE EXISTS (SELECT 1 FROM session_family)\", [], d) }\npub fn copy(db) { storage.run(db, \"INSERT INTO delta_items SELECT id FROM sessions\", []) }",
-    3,
+    [
+      #(
+        "sessions is not a table the delta extension declares",
+        "\"SELECT * FROM delta_items JOIN sessions ON 1 WHERE EXISTS (SELECT 1 FROM session_family)\"",
+      ),
+      #(
+        "session_family is not a table the delta extension declares",
+        "\"SELECT * FROM delta_items JOIN sessions ON 1 WHERE EXISTS (SELECT 1 FROM session_family)\"",
+      ),
+      #(
+        "sessions is not a table the delta extension declares",
+        "\"INSERT INTO delta_items SELECT id FROM sessions\"",
+      ),
+    ],
   )
-  check(
+  check_errors(
     root,
     table_ownership.rule,
     "delta/ledger.gleam",
     "pub fn add(db) { storage.run(db, \"INSERT INTO sessions(id) VALUES (?)\", []) }\npub fn drop(db) { storage.run(db, \"DELETE FROM session_family WHERE child = ?\", []) }\npub fn set(db) { storage.run(db, \"UPDATE sessions SET a = 1\", []) }",
-    3,
+    [
+      #(
+        "sessions is not a table the delta extension declares",
+        "\"INSERT INTO sessions(id) VALUES (?)\"",
+      ),
+      #(
+        "session_family is not a table the delta extension declares",
+        "\"DELETE FROM session_family WHERE child = ?\"",
+      ),
+      #(
+        "sessions is not a table the delta extension declares",
+        "\"UPDATE sessions SET a = 1\"",
+      ),
+    ],
   )
-  check(
+  check_errors(
     root,
     table_ownership.rule,
     "delta/ledger.gleam",
     "pub fn clean(db, s) { storage.run(db, \"DELETE FROM sessions\", []) }\npub fn grow(db) { storage.exec(db, \"ALTER TABLE session_family ADD COLUMN added TEXT\") }\npub fn drop(db) { storage.exec(db, \"DROP TABLE sessions\") }",
-    3,
+    [
+      #(
+        "sessions is not a table the delta extension declares",
+        "\"DELETE FROM sessions\"",
+      ),
+      #(
+        "session_family is not a table the delta extension declares",
+        "\"ALTER TABLE session_family ADD COLUMN added TEXT\"",
+      ),
+      #(
+        "sessions is not a table the delta extension declares",
+        "\"DROP TABLE sessions\"",
+      ),
+    ],
   )
   // A WITH name or a quoted name does not hide a core table.
-  check(
+  check_errors(
     root,
     table_ownership.rule,
     "delta/ledger.gleam",
     "pub fn go(db) { storage.run(db, \"WITH sessions AS (SELECT 1) DELETE FROM main.sessions\", []) }\npub fn drop(db) { storage.run(db, \"DELETE FROM 'session_family'\", []) }",
-    2,
+    [
+      #(
+        "sessions is not a table the delta extension declares",
+        "\"WITH sessions AS (SELECT 1) DELETE FROM main.sessions\"",
+      ),
+      #(
+        "session_family is not a table the delta extension declares",
+        "\"DELETE FROM 'session_family'\"",
+      ),
+    ],
   )
   check(
     root,
@@ -393,9 +469,8 @@ pub fn run(root: String) {
     "pub const tables = [\"delta_items\"]",
     0,
   )
-  // The links extension declares the adopted workspace_links schema it
-  // initialises via links.create_in, while other extensions cannot declare it
-  // without creating it.
+  // Adopted shared-schema exception allows links to declare workspace_links
+  // without owning its CREATE TABLE, while unrelated extensions cannot.
   check_with(
     root,
     table_ownership.rule,
@@ -404,13 +479,18 @@ pub fn run(root: String) {
     "pub const tables = [\"workspace_links\"]",
     0,
   )
-  check_with(
+  check_with_errors(
     root,
     table_ownership.rule,
     [],
     "src/albedo_ext_delta/extension.gleam",
     "pub const tables = [\"workspace_links\"]",
-    1,
+    [
+      #(
+        "workspace_links is not a table the delta extension creates",
+        "\"workspace_links\"",
+      ),
+    ],
   )
 
   // Core code is not limited to an extension's declarations.
@@ -428,21 +508,37 @@ pub fn run(root: String) {
     "src/albedo/session/ledger.gleam",
     "const schema = \"CREATE TABLE IF NOT EXISTS core_rows(id); CREATE VIRTUAL TABLE core_text USING fts5(t)\"",
   )
-  check_with(
+  check_with_errors(
     root,
     table_ownership.rule,
     [core],
     "src/albedo_sdk/rows.gleam",
     "pub fn read(db) { sqlite.rows(db, \"SELECT * FROM core_rows JOIN core_text ON 1\", [], d) }",
-    2,
+    [
+      #(
+        "core_rows is a core table",
+        "\"SELECT * FROM core_rows JOIN core_text ON 1\"",
+      ),
+      #(
+        "core_text is a core table",
+        "\"SELECT * FROM core_rows JOIN core_text ON 1\"",
+      ),
+    ],
   )
-  check_with(
+  check_with_errors(
     root,
     table_ownership.rule,
     [core],
     "src/albedo_sdk/rows.gleam",
     "pub fn clean(db, s) { sqlite.run(db, \"DELETE FROM core_rows\", []) }\npub fn g(db) { sqlite.exec(db, \"ALTER TABLE core_rows ADD COLUMN added TEXT\") }\npub fn set(db) { sqlite.run(db, \"UPDATE core_rows SET a = 1\", []) }",
-    3,
+    [
+      #("core_rows is a core table", "\"DELETE FROM core_rows\""),
+      #(
+        "core_rows is a core table",
+        "\"ALTER TABLE core_rows ADD COLUMN added TEXT\"",
+      ),
+      #("core_rows is a core table", "\"UPDATE core_rows SET a = 1\""),
+    ],
   )
   // Core's schema is found however it is spelled: a quoted name, a line
   // break after TABLE, a schema prefix, or a TEMP table.
@@ -450,13 +546,26 @@ pub fn run(root: String) {
     "src/albedo/session/spelled.gleam",
     "const a = \"CREATE TABLE \\\"quoted_rows\\\"(id)\"\nconst b = \"create table\nbroken_rows (id)\"\nconst c = \"CREATE TEMP TABLE IF NOT EXISTS main.prefixed_rows(id)\"",
   )
-  check_with(
+  check_with_errors(
     root,
     table_ownership.rule,
     [spelled],
     "src/albedo_sdk/rows.gleam",
     "pub fn read(db) { sqlite.rows(db, \"SELECT * FROM quoted_rows JOIN broken_rows ON 1 JOIN prefixed_rows ON 1\", [], d) }",
-    3,
+    [
+      #(
+        "quoted_rows is a core table",
+        "\"SELECT * FROM quoted_rows JOIN broken_rows ON 1 JOIN prefixed_rows ON 1\"",
+      ),
+      #(
+        "broken_rows is a core table",
+        "\"SELECT * FROM quoted_rows JOIN broken_rows ON 1 JOIN prefixed_rows ON 1\"",
+      ),
+      #(
+        "prefixed_rows is a core table",
+        "\"SELECT * FROM quoted_rows JOIN broken_rows ON 1 JOIN prefixed_rows ON 1\"",
+      ),
+    ],
   )
   // A table name kept in a string constant is read through the chain.
   check_with(
@@ -518,70 +627,269 @@ pub fn run(root: String) {
   )
   // The shared store does not leak through the handle, under an alias, as
   // a function reference, or imported unqualified.
-  check(
+  check_errors(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo_sdk/storage as scoped\nimport albedo_sdk/storage.{ledger}\npub fn go(s) { list.map(s, scoped.ledger) }",
-    2,
+    "import albedo_sdk/storage as scoped\npub fn go(s) { list.map(s, scoped.ledger) }",
+    [#("storage.ledger gives an extension the shared store", "scoped.ledger")],
+  )
+  check_errors(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/storage.{ledger}\npub fn go(s) { list.map(s, ledger) }",
+    [
+      #(
+        "storage.ledger gives an extension the shared store",
+        "import albedo_sdk/storage.{ledger}",
+      ),
+    ],
   )
   // Only the host builds a host handle or sets a handle's capabilities.
-  check(
+  check_errors(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
     "import albedo_sdk/storage\npub fn go(s, store) { #(storage.host(store), storage.declare(s, [])) }",
-    2,
+    [
+      #("storage.host builds a storage handle outside the host", "storage.host"),
+      #(
+        "storage.declare sets a handle's capabilities outside the host",
+        "storage.declare",
+      ),
+    ],
   )
   // The operations over core's tables run without the SDK's capability
   // checks, so only the host and the SDK reach them.
-  check(
+  check_errors(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
     "import albedo_sdk/storage.{core as tables}\npub fn go(s) { tables(s).family.member }",
-    1,
+    [
+      #(
+        "storage.core builds a storage handle outside the host",
+        "import albedo_sdk/storage.{core as tables}",
+      ),
+    ],
   )
   // The SDK readers that take a raw connection read any session's data
   // with no handle to check, so extension code may not use them, under any
   // alias, imported unqualified, or as a value. Their handle-taking
   // neighbours stay open.
-  check(
+  check_errors(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
     "import albedo_sdk/images as imgs\npub fn go(s, db) { storage.snapshot(s, fn(db) { imgs.read_in(s, db, \"h\") }) }",
-    1,
+    [
+      #(
+        "albedo_sdk/images.read_in reads a session's stored data through a raw connection",
+        "imgs.read_in",
+      ),
+    ],
   )
-  check(
+  check_errors(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
     "import albedo_sdk/images.{store_images}\nimport albedo_sdk/request_history\npub fn go(db, s) { #(store_images, request_history.last_turn(s, \"b\")) }",
-    1,
+    [
+      #(
+        "albedo_sdk/images.store_images reads a session's stored data through a raw connection",
+        "import albedo_sdk/images.{store_images}",
+      ),
+    ],
   )
-  check(
+  check_errors(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
     "import albedo_sdk/history\nimport albedo_sdk/follow\nimport albedo_sdk/images\npub fn go(db, s) { #(follow.apply, images.insert, history.get(s, \"b\")) }",
-    2,
+    [
+      #(
+        "albedo_sdk/follow.apply reads a session's stored data through a raw connection",
+        "follow.apply",
+      ),
+      #(
+        "albedo_sdk/images.insert reads a session's stored data through a raw connection",
+        "images.insert",
+      ),
+    ],
   )
   // Internal and generated SDK modules and host-only SDK entry points stay
   // blocked in extension code.
+  check_errors(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/core_tables\nimport albedo_sdk/extension/grants\nimport albedo_sdk/oauth_flows\nimport albedo_sdk/settings_documents\nimport albedo_sdk/generated/sql/links_sql\npub fn go(a, b, c, d, e) { #(a, b, c, d, e) }",
+    [
+      #(
+        "albedo_sdk/core_tables is internal to the daemon host",
+        "import albedo_sdk/core_tables",
+      ),
+      #(
+        "albedo_sdk/extension/grants is internal to the daemon host",
+        "import albedo_sdk/extension/grants",
+      ),
+      #(
+        "albedo_sdk/oauth_flows is internal to the daemon host",
+        "import albedo_sdk/oauth_flows",
+      ),
+      #(
+        "albedo_sdk/settings_documents is internal to the daemon host",
+        "import albedo_sdk/settings_documents",
+      ),
+      #(
+        "albedo_sdk/generated/sql/links_sql is internal to the daemon host",
+        "import albedo_sdk/generated/sql/links_sql",
+      ),
+    ],
+  )
+  check_errors(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/extension\nimport albedo_sdk/peers\nimport albedo_sdk/host_resources\nimport albedo_sdk/migration\nimport albedo_sdk/credential_store\nimport albedo_sdk/settings_store\nimport albedo_sdk/storage\npub fn go() { #(extension.transfers, extension.rename_session_choices, extension.session_searches, peers.start, peers.empty, peers.denied, peers.scope, peers.retain, host_resources.install, migration.back_up, credential_store.migrate, credential_store.mcp, settings_store.recover, settings_store.load, settings_store.commit, settings_store.with_lock, storage.require_host) }",
+    [
+      #(
+        "albedo_sdk/extension.transfers is reserved for the host",
+        "extension.transfers",
+      ),
+      #(
+        "albedo_sdk/extension.rename_session_choices is reserved for the host",
+        "extension.rename_session_choices",
+      ),
+      #(
+        "albedo_sdk/extension.session_searches is reserved for the host",
+        "extension.session_searches",
+      ),
+      #("albedo_sdk/peers.start is reserved for the host", "peers.start"),
+      #("albedo_sdk/peers.empty is reserved for the host", "peers.empty"),
+      #("albedo_sdk/peers.denied is reserved for the host", "peers.denied"),
+      #("albedo_sdk/peers.scope is reserved for the host", "peers.scope"),
+      #("albedo_sdk/peers.retain is reserved for the host", "peers.retain"),
+      #(
+        "albedo_sdk/host_resources.install is reserved for the host",
+        "host_resources.install",
+      ),
+      #(
+        "albedo_sdk/migration.back_up is reserved for the host",
+        "migration.back_up",
+      ),
+      #(
+        "albedo_sdk/credential_store.migrate is reserved for the host",
+        "credential_store.migrate",
+      ),
+      #(
+        "albedo_sdk/credential_store.mcp is reserved for the host",
+        "credential_store.mcp",
+      ),
+      #(
+        "albedo_sdk/settings_store.recover is reserved for the host",
+        "settings_store.recover",
+      ),
+      #(
+        "albedo_sdk/settings_store.load is reserved for the host",
+        "settings_store.load",
+      ),
+      #(
+        "albedo_sdk/settings_store.commit is reserved for the host",
+        "settings_store.commit",
+      ),
+      #(
+        "albedo_sdk/settings_store.with_lock is reserved for the host",
+        "settings_store.with_lock",
+      ),
+      #(
+        "storage.require_host builds a storage handle outside the host",
+        "storage.require_host",
+      ),
+    ],
+  )
+  check_errors(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/extension.{gate_host}\npub fn go() { gate_host }",
+    [
+      #(
+        "albedo_sdk/extension.gate_host is reserved for the host",
+        "import albedo_sdk/extension.{gate_host}",
+      ),
+    ],
+  )
+  // Peers registration and lookup remain open to extensions.
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo_sdk/core_tables\nimport albedo_sdk/extension/grants\nimport albedo_sdk/oauth_flows\nimport albedo_sdk/generated/sql/links_sql\npub fn go(a, b, c, d) { #(a, b, c, d) }",
-    4,
+    "import albedo_sdk/peers\npub fn go(p, k, v) { #(peers.register(p, k, v), peers.lookup(p, k), peers.lookup_status(p, k)) }",
+    0,
+  )
+  // Local variable bindings shadow imported module qualifiers across scopes.
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/settings_store as store\npub fn f(store) { store.read }",
+    0,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo_sdk/extension\nimport albedo_sdk/extension.{gate_host}\nimport albedo_sdk/peers\nimport albedo_sdk/host_resources\nimport albedo_sdk/migration\nimport albedo_sdk/credential_store\nimport albedo_sdk/settings_store\nimport albedo_sdk/storage\npub fn go() { #(extension.transfers, peers.start, host_resources.install, migration.back_up, credential_store.migrate, settings_store.recover, storage.require_host) }",
-    8,
+    "import albedo_sdk/settings_store as store\npub fn f(make, raw, with_store) {\n  let store = make()\n  let assert Ok(s2) = raw\n  let _ = s2\n  let _ = store.read\n  use store <- with_store()\n  store.commit\n}",
+    0,
+  )
+  check_spans(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/settings_store as store\npub fn f(x, make) {\n  #(fn(store) { store.read }, store.load)\n  case x {\n    Ok(store) -> store.read\n    Error(_) -> store.commit\n  }\n  {\n    let store = make()\n    store.read\n  }\n  store.with_lock\n}\npub fn g(x) {\n  let store = store.read(x)\n  store.read\n}",
+    [
+      #(
+        "albedo_sdk/settings_store.load is reserved for the host",
+        glance.Span(92, 102),
+      ),
+      #(
+        "albedo_sdk/settings_store.commit is reserved for the host",
+        glance.Span(159, 171),
+      ),
+      #(
+        "albedo_sdk/settings_store.with_lock is reserved for the host",
+        glance.Span(224, 239),
+      ),
+      #(
+        "albedo_sdk/settings_store.read is reserved for the host",
+        glance.Span(270, 280),
+      ),
+    ],
+  )
+  check_errors(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/settings_store as store\npub fn f(_store) { store.read }",
+    [
+      #("albedo_sdk/settings_store.read is reserved for the host", "store.read"),
+    ],
+  )
+  // An identical test/ file must not cause an exempt core module to fail.
+  check_with(
+    root,
+    extension_raw_store.rule,
+    [
+      #(
+        "extensions/alpha/test/twin_test.gleam",
+        "import albedo_sdk/store\npub fn go(s) { s }",
+      ),
+    ],
+    "apps/albedo/src/albedo/core_twin.gleam",
+    "import albedo_sdk/store\npub fn go(s) { s }",
+    0,
   )
   // Only the host binds a handle to a session: rebinding one would let it
   // read another session's history as its own.
@@ -606,12 +914,24 @@ pub fn run(root: String) {
     "import albedo_sdk/storage\npub fn go(s) { storage.new(s, \"beta\", [\"beta_things\"]) }",
     1,
   )
-  check(
+  check_errors(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo_sdk/storage as scoped\nimport albedo_sdk/storage.{new}\npub fn go(s) { scoped.new(s, \"beta\", []) }",
-    2,
+    "import albedo_sdk/storage as scoped\npub fn go(s) { scoped.new(s, \"beta\", []) }",
+    [#("storage.new builds a storage handle outside the host", "scoped.new")],
+  )
+  check_errors(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/storage.{new}\npub fn go(s) { new(s, \"beta\", []) }",
+    [
+      #(
+        "storage.new builds a storage handle outside the host",
+        "import albedo_sdk/storage.{new}",
+      ),
+    ],
   )
   // Only the host grants a handle a feature owner, and only a shared
   // library declares the owner of its tables.
@@ -663,12 +983,21 @@ pub fn run(root: String) {
     "import albedo_sdk/store\npub fn go(ledger, run) { store.query(ledger, run) }",
     1,
   )
-  check(
+  check_errors(
     root,
     table_ownership.rule,
     "alpha/ingest.gleam",
     "pub fn read(db) { storage.rows(db, \"SELECT 1 FROM mail WHERE id=?1 UNION ALL SELECT 1 FROM transfer_occurrences WHERE key=?1\", [], d) }",
-    2,
+    [
+      #(
+        "mail is not a table the alpha extension declares",
+        "\"SELECT 1 FROM mail WHERE id=?1 UNION ALL SELECT 1 FROM transfer_occurrences WHERE key=?1\"",
+      ),
+      #(
+        "transfer_occurrences is not a table the alpha extension declares",
+        "\"SELECT 1 FROM mail WHERE id=?1 UNION ALL SELECT 1 FROM transfer_occurrences WHERE key=?1\"",
+      ),
+    ],
   )
 
   // Identical files are each checked as their own extension's module, and
@@ -758,13 +1087,22 @@ pub fn run(root: String) {
     clean,
     0,
   )
-  check_with(
+  check_with_errors(
     root,
     table_ownership.rule,
     [library],
     "src/albedo_ext_snapcompact/extension.gleam",
     "pub fn read(db) { storage.rows(db, \"SELECT * FROM rolling_compaction_state\", [], d) }",
-    2,
+    [
+      #(
+        "rolling_compaction_state belongs to the rolling extension",
+        "\"SELECT * FROM rolling_compaction_state\"",
+      ),
+      #(
+        "rolling_compaction_state is not a table the snapcompact extension declares",
+        "\"SELECT * FROM rolling_compaction_state\"",
+      ),
+    ],
   )
   // A library that owns no tables names none, and creates no core table.
   check_at(
@@ -800,6 +1138,128 @@ fn check_with(
   })
   let assert Ok(_) = simplifile.delete(root <> "/" <> path)
   Nil
+}
+
+fn check_with_errors(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  others: List(#(String, String)),
+  path: String,
+  source: String,
+  expected: List(#(String, String)),
+) {
+  list.each(others, fn(other) { write(root, other.0, other.1) })
+  check_at_errors(root, make_rule, path, source, expected)
+  list.each(others, fn(other) {
+    let assert Ok(_) = simplifile.delete(root <> "/" <> other.0)
+  })
+  let assert Ok(_) = simplifile.delete(root <> "/" <> path)
+  Nil
+}
+
+fn check_errors(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  relative: String,
+  source: String,
+  expected: List(#(String, String)),
+) {
+  check_at_errors(
+    root,
+    make_rule,
+    "src/albedo_ext_" <> relative,
+    source,
+    expected,
+  )
+}
+
+fn check_at_errors(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  path: String,
+  source: String,
+  expected: List(#(String, String)),
+) {
+  write(root, path, source)
+  use indexed <- index.scoped(root)
+  let assert Ok(module) = glance.module(source)
+  let errors = rule.run_on_module(make_rule(indexed), module, source)
+  let actual =
+    errors
+    |> list.sort(fn(a, b) {
+      let sa = rule.error_location(a)
+      let sb = rule.error_location(b)
+      order.break_tie(
+        int.compare(sa.start, sb.start),
+        int.compare(sa.end, sb.end),
+      )
+    })
+    |> list.map(fn(err) {
+      #(rule.error_message(err), slice_span(source, rule.error_location(err)))
+    })
+  case actual == expected {
+    True -> Nil
+    False -> {
+      io.println_error(
+        path
+        <> ": expected "
+        <> string.inspect(expected)
+        <> ", found "
+        <> string.inspect(actual),
+      )
+      panic as "unexpected findings"
+    }
+  }
+}
+
+fn check_spans(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  relative: String,
+  source: String,
+  expected: List(#(String, glance.Span)),
+) {
+  let path = "src/albedo_ext_" <> relative
+  write(root, path, source)
+  use indexed <- index.scoped(root)
+  let assert Ok(module) = glance.module(source)
+  let errors = rule.run_on_module(make_rule(indexed), module, source)
+  let actual =
+    errors
+    |> list.sort(fn(a, b) {
+      let sa = rule.error_location(a)
+      let sb = rule.error_location(b)
+      order.break_tie(
+        int.compare(sa.start, sb.start),
+        int.compare(sa.end, sb.end),
+      )
+    })
+    |> list.map(fn(err) { #(rule.error_message(err), rule.error_location(err)) })
+  case actual == expected {
+    True -> Nil
+    False -> {
+      io.println_error(
+        path
+        <> ": expected "
+        <> string.inspect(expected)
+        <> ", found "
+        <> string.inspect(actual),
+      )
+      panic as "unexpected finding spans"
+    }
+  }
+}
+
+fn slice_span(source: String, span: glance.Span) -> String {
+  let bytes = bit_array.from_string(source)
+  case bit_array.slice(bytes, span.start, span.end - span.start) {
+    Ok(sliced) ->
+      case bit_array.to_string(sliced) {
+        Ok(text) -> text
+        Error(_) -> ""
+      }
+    Error(_) -> ""
+  }
 }
 
 fn write(root: String, path: String, source: String) {

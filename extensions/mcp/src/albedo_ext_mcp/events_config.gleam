@@ -9,7 +9,6 @@ import albedo_ext_mcp/secrets
 import albedo_ext_mcp/servers
 import albedo_protect
 import albedo_sdk/settings
-import albedo_sdk/settings_documents
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -22,11 +21,10 @@ pub type Config {
 }
 
 pub fn read(server: String) -> Result(Config, String) {
-  use document <- result.try(settings_documents.read(
+  use section <- result.try(settings.read_extension_section(
     settings.home(),
-    "extensions.json",
+    "mcp",
   ))
-  use section <- result.try(settings_documents.object(document, "mcp"))
   use definitions <- result.try(
     dict.get(section, "servers")
     |> result.replace_error("no configured MCP servers")

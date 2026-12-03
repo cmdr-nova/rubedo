@@ -1,16 +1,36 @@
 import albedo_ext_honcho
+import albedo_ext_honcho/config
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/oauth
 import albedo_ext_honcho/sign_in
+import albedo_file
+import albedo_sdk/command
+import albedo_sdk/conversation_text
+import albedo_sdk/core_tables
+import albedo_sdk/extension
 import albedo_sdk/follow
+import albedo_sdk/host
+import albedo_sdk/input
+import albedo_sdk/kernel
+import albedo_sdk/mail
+import albedo_sdk/peers
+import albedo_sdk/selection
+import albedo_sdk/session_control
+import albedo_sdk/session_info
+import albedo_sdk/storage
+import albedo_sdk/store
+import albedo_sdk/transcript
 import albedo_sdk/worktree
+import albedo_sqlite
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
 import gleeunit
 import sqlight
@@ -246,4 +266,407 @@ pub fn recall_note_elides_only_the_leading_timestamp_minute_test() -> Nil {
       ],
       "\r\n",
     )
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b
+
+@external(erlang, "erlang", "unique_integer")
+fn unique_integer() -> Int
+
+@external(erlang, "file", "del_dir_r")
+fn del_dir_r(path: String) -> dynamic.Dynamic
+
+@external(erlang, "os", "getenv")
+fn raw_getenv(name: List(Int)) -> dynamic.Dynamic
+
+@external(erlang, "os", "putenv")
+fn raw_putenv(name: List(Int), value: List(Int)) -> Bool
+
+@external(erlang, "os", "unsetenv")
+fn raw_unsetenv(name: List(Int)) -> Bool
+
+@external(erlang, "unicode", "characters_to_list")
+fn to_charlist(text: String) -> List(Int)
+
+@external(erlang, "unicode", "characters_to_binary")
+fn from_charlist(chars: dynamic.Dynamic) -> String
+
+fn lookup_env(name: String) -> Option(String) {
+  let value = raw_getenv(to_charlist(name))
+  case value == coerce(False) {
+    True -> None
+    False -> Some(from_charlist(value))
+  }
+}
+
+fn with_home(settings_json: String, body: fn(String) -> Nil) -> Nil {
+  let previous = lookup_env("ALBEDO_HOME")
+  let home = "/tmp/albedo-honcho-test-" <> int_string(unique_integer())
+  let _ = raw_putenv(to_charlist("ALBEDO_HOME"), to_charlist(home))
+  let assert Ok(Nil) =
+    albedo_file.replace(
+      albedo_file.join(home, "extensions.json"),
+      bit_array.from_string(settings_json),
+      sync: False,
+      mode: None,
+    )
+  body(home)
+  let _ = del_dir_r(home)
+  case previous {
+    Some(value) -> {
+      let _ = raw_putenv(to_charlist("ALBEDO_HOME"), to_charlist(value))
+      Nil
+    }
+    None -> {
+      let _ = raw_unsetenv(to_charlist("ALBEDO_HOME"))
+      Nil
+    }
+  }
+}
+
+@external(erlang, "erlang", "integer_to_binary")
+fn int_string(value: Int) -> String
+
+fn test_store() -> store.Store {
+  let tables =
+    core_tables.Tables(
+      sessions: core_tables.Sessions(
+        names: fn(_, _) { Error("unused") },
+        summaries: fn(_, _) { Error("unused") },
+        find: fn(_, _) { Error("unused") },
+        all: fn(_) { Error("unused") },
+        occupied: fn(_, _) { Error("unused") },
+        standing: fn(_, session) {
+          case session {
+            "s" -> Ok(Some(session_info.Standing(False, False)))
+            _ -> Ok(None)
+          }
+        },
+        importing: fn(_, _) { Error("unused") },
+        info: fn(_, _) { Error("unused") },
+        listing: fn(_, _, _, _) { Error("unused") },
+        acp_marker: fn(_, _) { Error("unused") },
+        context_use: fn(_, _) { Error("unused") },
+        prompts_metadata: fn(_, _) { Error("unused") },
+        prompt_snapshot: fn(_, _) { Error("unused") },
+        assistant_name: fn(_, _) { Error("unused") },
+      ),
+      family: core_tables.Family(
+        member: fn(_, _) { Error("unused") },
+        children: fn(_, _) { Error("unused") },
+        named: fn(_, _, _) { Error("unused") },
+        address: fn(_, _) { Error("unused") },
+        remote: fn(_, _, _) { Error("unused") },
+        started_by: fn(_, _) { Error("unused") },
+        role: fn(_, _) { Error("unused") },
+        set_role: fn(_, _, _) { Error("unused") },
+        verifier: fn(_, _) { Error("unused") },
+        set_verifier: fn(_, _, _) { Error("unused") },
+        peer_closed: fn(_, _) { Error("unused") },
+      ),
+      transcript: core_tables.Transcript(
+        snapshot: fn(_, session) { Ok(transcript.Snapshot(session, 1, 0)) },
+        source_stats: fn(_, _, _) { Error("unused") },
+        latest_user_seq: fn(_, _, _, _) { Error("unused") },
+        rows_before: fn(_, _, _) { Error("unused") },
+        seqs: fn(_, _, _, _) { Error("unused") },
+        span: fn(_, _, _) { Error("unused") },
+        image_fits: fn(_, _, _, _) { Error("unused") },
+        sources: fn(_, _, _, _, _) { Error("unused") },
+        conversation_page: fn(_, _, _, _) {
+          Ok(
+            conversation_text.Page(through: 1, messages: [
+              conversation_text.Message(
+                1,
+                None,
+                conversation_text.Human,
+                "secret",
+              ),
+            ]),
+          )
+        },
+        user_payload: fn(_, _, _) { Error("unused") },
+        uploads: fn(_, _, _, _) { Error("unused") },
+        newest: fn(_, _, _) { Error("unused") },
+        bounds: fn(_, _) { Error("unused") },
+        window: fn(_, _) { Error("unused") },
+        candidates: fn(_, _, _) { Error("unused") },
+      ),
+      mail: core_tables.Mail(
+        statuses: fn(_, _) { Error("unused") },
+        queued: fn(_, _) { Error("unused") },
+        filed: fn(_, _, _, _, _) { Error("unused") },
+        unfiled_recipients: fn(_, _) { Error("unused") },
+        file: fn(_, _, _) { Error("unused") },
+        requested: fn(_, _) { Error("unused") },
+      ),
+      images: core_tables.Images(
+        payload: fn(_, _) { Error("unused") },
+        insert: fn(_, _) { Error("unused") },
+      ),
+      requests: core_tables.Requests(
+        last_turn: fn(_, _) { Error("unused") },
+        outputs: fn(_, _, _) { Error("unused") },
+      ),
+      transfers: core_tables.Transfers(occurrence: fn(_, _, _, _) {
+        Error("unused")
+      }),
+    )
+  let assert Ok(db) =
+    store.start(
+      ":memory:",
+      fn(conn) {
+        albedo_sqlite.exec(
+          "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY); INSERT INTO sessions VALUES('s');",
+          on: conn,
+        )
+      },
+      tables,
+    )
+  db
+}
+
+fn dummy_inbox() -> input.Inbox {
+  input.Inbox(
+    initialise: fn(_) { Ok(Nil) },
+    post: fn(_, _) { Ok(False) },
+    post_in: fn(_, _) { Ok(False) },
+    post_image_event_in: fn(_, _) { Ok(False) },
+    defer_events_in: fn(_, _, _, _) { Ok(Nil) },
+    withdraw: fn(_, _, _) { Ok(False) },
+    waiting: fn(_, _, _) { Ok([]) },
+  )
+}
+
+fn honcho_selection() -> selection.Selection {
+  selection.Selection(
+    enabled_by_default: fn(name) { name == "honcho" },
+    session_allows: fn(_, _, name) { name == "honcho" },
+    raised_caps: fn() { [] },
+    raise_cap: fn(_, _) { Ok(Nil) },
+  )
+}
+
+fn tool_context(
+  scoped: storage.Storage,
+  peer_registry: peers.Peers,
+  session: String,
+) -> host.Context {
+  host.Context(
+    inbox: dummy_inbox(),
+    letters: mail.Letters(
+      owed_requesters: fn(_, _) { Error("unused") },
+      owes_reply: fn(_, _, _) { Error("unused") },
+      crossed: fn(_, _, _) { Error("unused") },
+      open_json: fn(_, _) { Error("unused") },
+    ),
+    session:,
+    workspace: "/tmp",
+    searches: [],
+    worktrees: worktree.Worktrees(
+      create: fn(_, _) { Error("unused") },
+      create_for_agent: fn(_, _, _, _) { Error("unused") },
+      attach_session: fn(_, _, _) { Error("unused") },
+      get: fn(_, _, _) { Error("unused") },
+      for_session: fn(_, _, _) { None },
+      list: fn(_, _, _, _) { Error("unused") },
+      remove: fn(_, _, _, _) { Error("unused") },
+      running_occupant: fn(_, _) { None },
+    ),
+    imagegens: [],
+    progress: fn(_) { Nil },
+    read_shell_output: fn(_, _, _) { Error("unused") },
+    send_mail: fn(_, _, _) { Error("unused") },
+    ask_moved: fn(_, _, _) { Error("unused") },
+    correspondents: fn(_, _) { Error("unused") },
+    session_state: command.Context(
+      fn(_) { Error(command.Other("unused")) },
+      session,
+    ),
+    control: fn(_) { Ok(session_control.RunningState(False)) },
+    stage_media: fn(_, _) { Error("unused") },
+    kernel_resources: kernel.Resources(recorded: fn(_) { Error("unused") }),
+    origins: worktree.no_origins(),
+    peers: peer_registry,
+    storage: scoped,
+  )
+}
+
+fn honcho_route(
+  ext: extension.Extension,
+) -> fn(host.Context, String, dynamic.Dynamic) ->
+  Result(json.Json, #(String, String)) {
+  let assert Ok(route) =
+    list.find_map(ext.plugins, fn(plugin) {
+      case plugin {
+        extension.ToolPlugin(routes:, ..) -> list.key_find(routes, "honcho")
+        _ -> Error(Nil)
+      }
+    })
+  route
+}
+
+pub fn owner_memory_ledger_fails_closed_when_discord_attachment_is_unavailable_test() -> Nil {
+  use _ <- with_home("{\"honcho\":{\"workspace\":\"w\",\"humanPeer\":\"h\"}}")
+  let db = test_store()
+  let host_handle = storage.host(db)
+  let assert Ok(#(reg, stop_peers)) = peers.start(["honcho"])
+  let startup =
+    extension.Startup(
+      dummy_inbox(),
+      fn(_, _, _) { Nil },
+      honcho_selection(),
+      reg,
+      host_handle,
+    )
+  let assert Ok(#([installed], [])) =
+    extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup)
+  let scope = extension.storage_of(installed, db)
+  let dest =
+    config.Destination(
+      "https://api.honcho.dev",
+      "w",
+      "h",
+      "albedo",
+      config.Operator,
+    )
+  let assert Ok(row) =
+    storage.writing(scope, fn(conn) {
+      use grant <- result.try(selection.acquire_effective_grant_in(
+        scope,
+        conn,
+        "s",
+        True,
+      ))
+      let assert Some(token) = grant
+      use _ <- result.try(sql.bind(
+        conn,
+        "s",
+        token,
+        dest.endpoint,
+        dest.workspace,
+        dest.human,
+        dest.assistant,
+        "remote-1",
+        0,
+        0,
+      ))
+      // With no Discord bot attached (epoch = ""), attachment Ok(#(None, "")) permits export.
+      let ok_access =
+        ledger.Access(scope, fn() { True }, fn(_) { Ok(#(None, "")) })
+      let assert Ok(row) = ledger.current_in(ok_access, True, conn, "s", dest)
+      assert row.session == "s"
+
+      // When Discord attachment state is unavailable, owner memory fails closed.
+      let unavailable_access =
+        ledger.Access(scope, fn() { True }, fn(_) {
+          Error("Discord attachment state is unavailable")
+        })
+      let assert Error("Discord attachment state is unavailable") =
+        ledger.current_in(unavailable_access, True, conn, "s", dest)
+      Ok(row)
+    })
+  // Owner-memory export capture also refuses to enqueue when attachment is unavailable.
+  let unavailable_access =
+    ledger.Access(scope, fn() { True }, fn(_) {
+      Error("Discord attachment state is unavailable")
+    })
+  let assert Error("Discord attachment state is unavailable") =
+    ledger.capture(unavailable_access, row)
+  let assert Ok(None) =
+    storage.reading(scope, fn(conn) {
+      sql.pending(conn, "s") |> albedo_sqlite.optional_first
+    })
+  stop_peers()
+  store.close(db)
+}
+
+pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
+  use _ <- with_home("{\"honcho\":{\"workspace\":\"w\",\"humanPeer\":\"h\"}}")
+
+  // Discord is installed alongside Honcho, then quarantined (excluded from retain).
+  let db = test_store()
+  let assert Ok(#(reg, stop_peers)) = peers.start(["honcho", "discord"])
+  let startup =
+    extension.Startup(
+      dummy_inbox(),
+      fn(_, _, _) { Nil },
+      honcho_selection(),
+      reg,
+      storage.host(db),
+    )
+  let assert Ok(#([installed], [])) =
+    extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup)
+  peers.retain(reg, ["honcho"])
+  assert peers.lookup_status(
+      peers.scope(reg, "honcho"),
+      peers.discord_gateway(),
+    )
+    == peers.Unavailable
+
+  let route = honcho_route(installed)
+  let ctx =
+    tool_context(extension.session_storage_of(installed, db, "s"), reg, "s")
+  let assert Error(#("honcho", "Discord attachment state is unavailable")) =
+    route(ctx, "honcho.status", dynamic.properties([]))
+  let assert Error(#("honcho", "Discord attachment state is unavailable")) =
+    route(
+      ctx,
+      "honcho.ask",
+      dynamic.properties([
+        #(dynamic.string("question"), dynamic.string("hello")),
+      ]),
+    )
+  let assert Some(memory) = peers.lookup(reg, peers.discord_memory())
+  let assert Error("Discord attachment state is unavailable") =
+    memory.capture(peers.DiscordEvent(
+      "s",
+      "bot",
+      "author",
+      "chan",
+      "msg",
+      "hello",
+      None,
+      None,
+    ))
+  stop_peers()
+  store.close(db)
+
+  // When Discord is not installed at all, Honcho sees NotInstalled and proceeds.
+  let db2 = test_store()
+  let assert Ok(#(reg2, stop_peers2)) = peers.start(["honcho"])
+  let startup2 =
+    extension.Startup(
+      dummy_inbox(),
+      fn(_, _, _) { Nil },
+      honcho_selection(),
+      reg2,
+      storage.host(db2),
+    )
+  let assert Ok(#([installed2], [])) =
+    extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup2)
+  assert peers.lookup_status(
+      peers.scope(reg2, "honcho"),
+      peers.discord_gateway(),
+    )
+    == peers.NotInstalled
+  let route2 = honcho_route(installed2)
+  let ctx2 =
+    tool_context(extension.session_storage_of(installed2, db2, "s"), reg2, "s")
+  let assert Ok(_) = route2(ctx2, "honcho.status", dynamic.properties([]))
+  let assert Some(memory2) = peers.lookup(reg2, peers.discord_memory())
+  let assert Ok(False) =
+    memory2.capture(peers.DiscordEvent(
+      "s",
+      "bot",
+      "author",
+      "chan",
+      "msg",
+      "hello",
+      None,
+      None,
+    ))
+  stop_peers2()
+  store.close(db2)
 }

@@ -27,6 +27,7 @@ pub fn rule(index: Index) -> rule.Rule {
     run: fn(module, source) {
       let unchecked =
         index.paths_of(index, source)
+        |> list.filter(layout.is_source)
         |> list.filter_map(layout.module_of)
         |> list.unique
         |> list.any(fn(path) { path != owner })

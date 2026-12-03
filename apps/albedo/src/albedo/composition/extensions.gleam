@@ -134,9 +134,10 @@ pub fn declared() -> Config {
     albedo_ext_view.extension(),
     albedo_ext_proxy.extension(),
     albedo_ext_webhooks.extension(),
+    // `honcho` registers `discord.memory` before `discord` starts reconciling.
+    albedo_ext_honcho.extension(),
     albedo_ext_discord.extension(),
     albedo_ext_photon.extension(),
-    albedo_ext_honcho.extension(),
     albedo_ext_hooks.extension(),
     albedo_ext_warm.extension(),
     albedo_ext_exa.extension(),

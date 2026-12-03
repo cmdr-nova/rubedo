@@ -9,7 +9,6 @@ import albedo_file
 import albedo_http/buffered
 import albedo_sdk/credentials
 import albedo_sdk/http
-import albedo_sdk/settings_documents
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -390,19 +389,8 @@ pub fn granted(
 
 fn persist(home: String, stored: Stored) -> Nil {
   let _ =
-    settings_documents.with_lock(home, fn() {
-      use creds <- result.try(settings_documents.read(home, "creds.json"))
-      use document <- result.try(
-        decode.run(creds, decode.dict(decode.string, decode.dynamic))
-        |> result.replace_error("invalid settings"),
-      )
-      use section <- result.try(settings_documents.object(creds, "honcho"))
-      let section = dict.merge(section, encode(stored))
-      let document = dict.insert(document, "honcho", to_dynamic(section))
-      settings_documents.commit_group(
-        home,
-        dict.from_list([#("creds.json", to_dynamic(document))]),
-      )
+    credentials.update_section(home, "honcho", fn(section) {
+      Ok(dict.merge(section, encode(stored)))
     })
   Nil
 }

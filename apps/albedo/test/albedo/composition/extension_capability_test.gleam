@@ -63,6 +63,7 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/tool
 import albedo_sdk/transcript
+import albedo_sdk/transcript_codec
 import albedo_sdk/transfer
 import albedo_sdk/worktree as sdk_worktree
 import gleam/bit_array
@@ -465,7 +466,8 @@ fn world() -> World {
       #(id, parent)
     })
     |> dict.from_list
-  let assert Ok(#(peer_registry, stop_peers)) = peers.start()
+  let assert Ok(#(peer_registry, stop_peers)) =
+    peers.start(["discord", "honcho"])
   let assert Ok(Nil) = store.stop_before_close(ledger, stop_peers)
   World(ledger, parents, recorded, process.new_subject(), peer_registry)
 }
@@ -740,6 +742,24 @@ fn selection_answers(selection: sdk_selection.Selection) -> Outcome {
   outcome(selection.raise_cap("model", True))
 }
 
+fn register_discord_gateway(registry: peers.Peers) -> Outcome {
+  case
+    peers.register(
+      registry,
+      peers.discord_gateway(),
+      peers.DiscordGateway(
+        attachment: fn(_) { Ok(#(option.None, "")) },
+        allowed: fn(_, _, _, _, _) { Ok(True) },
+        reply: fn(_, _, _, _, _) { Ok(Nil) },
+      ),
+    )
+  {
+    Ok(Nil) -> Allowed
+    Error("discord does not declare " <> capability) -> Refused(capability)
+    Error(reason) -> Refused("unexpected: " <> reason)
+  }
+}
+
 // --- The table --------------------------------------------------------------
 
 /// Every host call, with what it needs, from robot-docs/extensions.md.
@@ -819,16 +839,14 @@ fn field_calls(world: World) -> List(Call) {
       [capability.KernelResources, capability.Sessions],
       fn(c) { outcome(c.kernel_resources.recorded(storage.host(world.ledger))) },
     ),
-    on_host("peers", [capability.Providers], fn(c) {
-      outcome(peers.register(
-        c.peers,
-        peers.discord_gateway(),
-        peers.DiscordGateway(
-          attachment: fn(_) { Ok(#(option.None, "")) },
-          allowed: fn(_, _, _, _, _) { Ok(True) },
-          reply: fn(_, _, _, _, _) { Ok(Nil) },
-        ),
-      ))
+    field("host.Context", "peers", [capability.Providers], fn(fixture) {
+      let discord = extension.Extension(..fixture, name: "discord")
+      let context =
+        host.Context(
+          ..host_context(world),
+          peers: peers.scope(world.peers, "discord"),
+        )
+      register_discord_gateway(extension.gate_host(context, discord).peers)
     }),
     on_daemon("inbox", [capability.Inbox], fn(d) { inbox_answer(d.inbox) }),
     on_daemon("upstream", [capability.Upstream], fn(d) {
@@ -899,16 +917,14 @@ fn field_calls(world: World) -> List(Call) {
     on_startup("selection", [capability.Selection], fn(s) {
       selection_answers(s.selection)
     }),
-    on_startup("peers", [capability.Providers], fn(s) {
-      outcome(peers.register(
-        s.peers,
-        peers.discord_gateway(),
-        peers.DiscordGateway(
-          attachment: fn(_) { Ok(#(option.None, "")) },
-          allowed: fn(_, _, _, _, _) { Ok(True) },
-          reply: fn(_, _, _, _, _) { Ok(Nil) },
-        ),
-      ))
+    field("extension.Startup", "peers", [capability.Providers], fn(fixture) {
+      let discord = extension.Extension(..fixture, name: "discord")
+      let context =
+        extension.Startup(
+          ..startup(world),
+          peers: peers.scope(world.peers, "discord"),
+        )
+      register_discord_gateway(extension.gate_startup(context, discord).peers)
     }),
     field("extension.Setup", "inbox", [capability.Inbox], fn(fixture) {
       inbox_answer(extension.gate_setup(setup(world), fixture).inbox)
@@ -1149,9 +1165,17 @@ fn function_calls(world: World) -> List(Call) {
     reads("albedo_sdk/request_history.outputs", fn(h, s) {
       outcome(requests.outputs(h, s, [2]))
     }),
-    bound_reads("albedo_sdk/images.reader", fn(h) {
+    beyond("albedo_sdk/images.reader", [capability.History], fn(h) {
       let hash = digest.hex(digest.sha256(<<"aGVsbG8=":utf8>>))
       present(result.is_ok(sdk_images.reader(h)(hash)))
+    }),
+    beyond("albedo_sdk/history.read_input", [capability.History], fn(h) {
+      present(
+        result.is_ok(history.read_input(
+          h,
+          transcript_codec.pack(types.User("hi")),
+        )),
+      )
     }),
     bound_reads("albedo_sdk/images.bytes", fn(h) {
       let assert Ok(image) = types.image("image/png", "aGVsbG8=", 1, 1, 5)

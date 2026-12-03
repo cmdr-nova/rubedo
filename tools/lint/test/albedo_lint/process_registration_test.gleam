@@ -4,11 +4,15 @@
 
 import albedo_lint/erlang_registrations.{Stale, Unreviewed}
 import albedo_lint/index
-import albedo_lint/registrations.{Allowed, Cache, Lock}
+import albedo_lint/registrations.{Allowed, Cache, Facility, Lock}
 import albedo_lint/rules/process_registration
 import argv
 import glance
+import gleam/bit_array
+import gleam/int
+import gleam/io
 import gleam/list
+import gleam/order
 import gleam/string
 import glinter/rule
 import simplifile
@@ -41,12 +45,50 @@ fn gleam_rule(root: String) {
     ),
   ]
   // Bindings to each facility, including ets:new whose options are not visible.
-  gleam(
+  gleam_errors(
     root,
     allowed,
     extension <> "bindings.gleam",
     "@external(erlang, \"erlang\", \"register\")\nfn a() -> Nil\n@external(erlang, \"erlang\", \"whereis\")\nfn b() -> Nil\n@external(erlang, \"global\", \"whereis_name\")\nfn c() -> Nil\n@external(erlang, \"persistent_term\", \"put\")\nfn d() -> Nil\n@external(erlang, \"ets\", \"new\")\nfn e() -> Nil\n@external(erlang, \"application\", \"get_env\")\nfn f() -> Nil\n@external(erlang, \"albedo_process@registry\", \"lookup\")\nfn g() -> Nil\n@external(erlang, \"gen_server\", \"start_link\")\nfn h() -> Nil\n@external(erlang, \"supervisor\", \"start_link\")\nfn i() -> Nil\n@external(erlang, \"erlang\", \"registered\")\nfn j() -> Nil\n@external(erlang, \"ets\", \"lookup\")\nfn k() -> Nil\n@external(erlang, \"ets\", \"insert\")\nfn l() -> Nil\n@external(erlang, \"ets\", \"whereis\")\nfn m() -> Nil\n@external(erlang, \"ets\", \"tab2list\")\nfn n() -> Nil\n@external(erlang, \"pg\", \"join\")\nfn o() -> Nil\n@external(erlang, \"sqlight_ffi\", \"exec\")\nfn p() -> Nil",
-    16,
+    [
+      #("erlang:register reaches a process-wide registration", "fn a() -> Nil"),
+      #("erlang:whereis reaches a process-wide registration", "fn b() -> Nil"),
+      #(
+        "global:whereis_name reaches a process-wide registration",
+        "fn c() -> Nil",
+      ),
+      #(
+        "persistent_term:put reaches a process-wide registration",
+        "fn d() -> Nil",
+      ),
+      #("ets:new reaches a process-wide registration", "fn e() -> Nil"),
+      #(
+        "application:get_env reaches a process-wide registration",
+        "fn f() -> Nil",
+      ),
+      #(
+        "albedo_process@registry:lookup reaches a process-wide registration",
+        "fn g() -> Nil",
+      ),
+      #(
+        "gen_server:start_link reaches a process-wide registration",
+        "fn h() -> Nil",
+      ),
+      #(
+        "supervisor:start_link reaches a process-wide registration",
+        "fn i() -> Nil",
+      ),
+      #(
+        "erlang:registered reaches a process-wide registration",
+        "fn j() -> Nil",
+      ),
+      #("ets:lookup reaches a process-wide registration", "fn k() -> Nil"),
+      #("ets:insert reaches a process-wide registration", "fn l() -> Nil"),
+      #("ets:whereis reaches a process-wide registration", "fn m() -> Nil"),
+      #("ets:tab2list reaches a process-wide registration", "fn n() -> Nil"),
+      #("pg:join reaches a process-wide registration", "fn o() -> Nil"),
+      #("sqlight_ffi:exec reaches a process-wide registration", "fn p() -> Nil"),
+    ],
   )
   // Ordinary natives and process-dictionary access are not registrations.
   gleam(
@@ -58,20 +100,74 @@ fn gleam_rule(root: String) {
   )
   // gleam_erlang and gleam_otp naming APIs, through aliases and unqualified
   // imports.
-  gleam(
+  gleam_errors(
     root,
     allowed,
     "src/albedo_sdk/names.gleam",
-    "import gleam/erlang/process\nimport gleam/otp/actor as otp\nimport gleam/erlang/process.{named} as p\npub fn a(n) { process.named_subject(n) }\npub fn b(n, builder) { builder |> otp.named(n) }\npub fn c(n) { p.register(process.self(), n) }",
-    4,
+    "import gleam/erlang/process\nimport gleam/otp/actor as otp\npub fn a(n) { process.named_subject(n) }\npub fn b(n, builder) { builder |> otp.named(n) }",
+    [
+      #(
+        "gleam/erlang/process.named_subject reaches a process-wide registration",
+        "process.named_subject",
+      ),
+      #(
+        "gleam/otp/actor.named reaches a process-wide registration",
+        "otp.named",
+      ),
+    ],
+  )
+  gleam_errors(
+    root,
+    allowed,
+    "src/albedo_sdk/names_alias.gleam",
+    "import gleam/erlang/process.{named} as p\npub fn c(n) { p.register(p.self(), n) }",
+    [
+      #(
+        "gleam/erlang/process.named reaches a process-wide registration",
+        "import gleam/erlang/process.{named} as p",
+      ),
+      #(
+        "gleam/erlang/process.register reaches a process-wide registration",
+        "p.register",
+      ),
+    ],
   )
   // Every keyed registry operation counts; building a handle does not.
-  gleam(
+  gleam_errors(
     root,
     allowed,
     "src/albedo_sdk/keyed.gleam",
-    "import albedo_process/registry.{call_with}\nimport albedo_process/registry as keyed\npub fn a(t) { keyed.new(t) }\npub fn b(r, k) { keyed.register(r, k, 1) }\npub fn c(r, k) { keyed.lookup(r, k) }\npub fn d(r, k) { keyed.forget(r, k) }\npub fn e(r, k) { keyed.call(r, k, missing: 0, crashed: 0) }",
-    5,
+    "import albedo_process/registry as keyed\npub fn a(t) { keyed.new(t) }\npub fn b(r, k) { keyed.register(r, k, 1) }\npub fn c(r, k) { keyed.lookup(r, k) }\npub fn d(r, k) { keyed.forget(r, k) }\npub fn e(r, k) { keyed.call(r, k, missing: 0, crashed: 0) }",
+    [
+      #(
+        "albedo_process/registry.register reaches a process-wide registration",
+        "keyed.register",
+      ),
+      #(
+        "albedo_process/registry.lookup reaches a process-wide registration",
+        "keyed.lookup",
+      ),
+      #(
+        "albedo_process/registry.forget reaches a process-wide registration",
+        "keyed.forget",
+      ),
+      #(
+        "albedo_process/registry.call reaches a process-wide registration",
+        "keyed.call",
+      ),
+    ],
+  )
+  gleam_errors(
+    root,
+    allowed,
+    "src/albedo_sdk/keyed_unqualified.gleam",
+    "import albedo_process/registry.{call_with}\npub fn a() { call_with }",
+    [
+      #(
+        "albedo_process/registry.call_with reaches a process-wide registration",
+        "import albedo_process/registry.{call_with}",
+      ),
+    ],
   )
   // factory_supervisor.get_by_name builds a handle from a registered name.
   gleam(
@@ -171,6 +267,62 @@ fn gleam(
   let assert True = list.length(errors) == count
 }
 
+fn gleam_errors(
+  root: String,
+  allowed: List(registrations.Allowed),
+  path: String,
+  source: String,
+  expected: List(#(String, String)),
+) {
+  write(root, path, source)
+  let assert Ok(module) = glance.module(source)
+  use indexed <- index.scoped(root)
+  let errors =
+    rule.run_on_module(
+      process_registration.rule_with(indexed, allowed),
+      module,
+      source,
+    )
+  let actual =
+    errors
+    |> list.sort(fn(a, b) {
+      let sa = rule.error_location(a)
+      let sb = rule.error_location(b)
+      order.break_tie(
+        int.compare(sa.start, sb.start),
+        int.compare(sa.end, sb.end),
+      )
+    })
+    |> list.map(fn(err) {
+      #(rule.error_message(err), slice_span(source, rule.error_location(err)))
+    })
+  case actual == expected {
+    True -> Nil
+    False -> {
+      io.println_error(
+        path
+        <> ": expected "
+        <> string.inspect(expected)
+        <> ", found "
+        <> string.inspect(actual),
+      )
+      panic as "unexpected findings"
+    }
+  }
+}
+
+fn slice_span(source: String, span: glance.Span) -> String {
+  let bytes = bit_array.from_string(source)
+  case bit_array.slice(bytes, span.start, span.end - span.start) {
+    Ok(sliced) ->
+      case bit_array.to_string(sliced) {
+        Ok(text) -> text
+        Error(_) -> ""
+      }
+    Error(_) -> ""
+  }
+}
+
 fn erlang_check(root: String) {
   write(root, "extensions/alpha/gleam.toml", "name = \"albedo_ext_alpha\"\n")
   // The SDK is a workspace package, so its natives are read there.
@@ -262,10 +414,42 @@ start() ->
     global:trans(lock, fun() -> ok end).
 ",
   )
-  // Out of scope: daemon natives may register names.
+  // Unqualified calls resolved via -import(Module, [Function/Arity, ...]).
   write(
     root,
-    "src/albedo/session/daemon_native.erl",
+    extension <> "imports.erl",
+    "-module(imports).
+-import(ets, [lookup/2, new/2]).
+-import('albedo_process@registry', [insert/3]).
+-import(lists, [reverse/1]).
+start(T, K, V) ->
+    lookup(T, K),
+    new(T, [set, named_table]),
+    new(T, [set, private]),
+    insert(T, K, V),
+    reverse([K]),
+    Mod:lookup(T, K),
+    ?MODULE:lookup(T, K),
+    register(owner, self()),
+    unregister(owner),
+    whereis(owner),
+    registered().
+",
+  )
+  // apps/albedo/src Erlang natives are scanned too; reviewed uses pass.
+  let admission = "apps/albedo/src/albedo/runtime/albedo_runtime_admission.erl"
+  let daemon_native = "apps/albedo/src/albedo/runtime/daemon_native.erl"
+  write(root, "apps/albedo/gleam.toml", "name = \"albedo\"\n")
+  write(
+    root,
+    admission,
+    "-module(albedo_runtime_admission).
+lookup(Table, Key) -> ets:lookup(Table, Key).
+",
+  )
+  write(
+    root,
+    daemon_native,
     "-module(daemon_native).\nstart() -> register(x, self()).\n",
   )
   // A workspace package's natives are in scope; what its build/ holds is not.
@@ -284,13 +468,16 @@ start() ->
     Allowed(sdk <> "reviewed.erl", "persistent_term:get", Cache, "test"),
     Allowed(sdk <> "reviewed.erl", "global:trans", Lock, "test"),
     Allowed(sdk <> "reviewed.erl", "persistent_term:put", Cache, "test"),
+    Allowed(admission, "ets:lookup", Facility, "test"),
     Allowed(extension <> "alpha.gleam", "gleam/otp/actor.named", Cache, "test"),
   ]
   let findings = erlang_registrations.check(root, allowed)
   let calls = extension <> "calls.erl"
+  let imports = extension <> "imports.erl"
   let assert True =
     findings
     == [
+      Unreviewed(daemon_native, 2, "erlang:register"),
       Unreviewed(calls, 3, "erlang:register"),
       Unreviewed(calls, 4, "erlang:whereis"),
       Unreviewed(calls, 5, "erlang:unregister"),
@@ -319,6 +506,13 @@ start() ->
       Unreviewed(calls, 29, "ets:tab2list"),
       Unreviewed(calls, 30, "pg:join"),
       Unreviewed(calls, 31, "sqlight_ffi:exec"),
+      Unreviewed(imports, 6, "ets:lookup"),
+      Unreviewed(imports, 7, "ets:new"),
+      Unreviewed(imports, 9, "albedo_process@registry:insert"),
+      Unreviewed(imports, 13, "erlang:register"),
+      Unreviewed(imports, 14, "erlang:unregister"),
+      Unreviewed(imports, 15, "erlang:whereis"),
+      Unreviewed(imports, 16, "erlang:registered"),
       Unreviewed(extension <> "proc.erl", 4, "erlang:register"),
       Unreviewed(package <> "src/beta_ffi.erl", 2, "erlang:register"),
       Stale(Allowed(sdk <> "reviewed.erl", "persistent_term:put", Cache, "test")),
@@ -334,6 +528,14 @@ start() ->
   // evaluates to a literal backslash; scan errors return [].
   let assert [#("global:register_name", 1)] =
     erlang_registrations.calls("'glob\\al':register_name(x).")
+  let assert [#("albedo_process@registry:lookup", 2)] =
+    erlang_registrations.calls(
+      "-import('albedo_process@registry', ['lookup'/2]).\nf(T, K) -> lookup(T, K).",
+    )
+  let assert [#("gen_server:start_link", 2)] =
+    erlang_registrations.calls(
+      "-import(gen_server, [start_link/4]).\nf() -> start_link({local, x}, m, [], []).",
+    )
   let assert [] = erlang_registrations.calls("\"unterminated")
 }
 

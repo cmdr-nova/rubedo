@@ -52,14 +52,6 @@ pub fn create_in(
   }
 }
 
-/// Workspaces directly linked with `root`.
-pub fn linked(
-  db: sqlight.Connection,
-  root: String,
-) -> Result(List(String), String) {
-  links_sql.linked_workspaces(db:, root:)
-}
-
 fn explicit_members(
   db: sqlight.Connection,
   origins: Origins,
@@ -67,7 +59,7 @@ fn explicit_members(
 ) -> List(String) {
   let root = origins.origin(db, workspace)
   let linked =
-    linked(db, root)
+    links_sql.linked_workspaces(db:, root:)
     |> result.unwrap([])
     |> list.filter(fn(member) { origins.origin(db, member) == member })
   [root, ..linked]

@@ -53,7 +53,7 @@ pub fn discover(
     True -> Ok(Nil)
     False -> {
       progress("provisioning the antigravity free tier")
-      let deadline = albedo_clock.monotonic_ms() + 30_000
+      let deadline = albedo_clock.monotonic_ms() + albedo_clock.delay_ms(30_000)
       use operation <- result.try(call(
         context,
         "/v1internal:onboardUser",
@@ -131,7 +131,9 @@ fn settle(
     Complete -> Ok(Nil)
     Failed(reason) -> Error(reason)
     Pending(name) ->
-      case albedo_clock.monotonic_ms() + 1000 > deadline {
+      case
+        albedo_clock.monotonic_ms() + albedo_clock.delay_ms(1000) > deadline
+      {
         True -> Error("onboardUser timed out")
         False -> {
           albedo_clock.sleep(1000)

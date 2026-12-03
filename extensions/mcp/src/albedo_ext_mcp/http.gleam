@@ -12,6 +12,7 @@ import albedo_http
 import albedo_sdk/network_context
 import albedo_sse as sse
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree.{type BytesTree}
 import gleam/int
 import gleam/list
@@ -150,11 +151,14 @@ fn resume(
 ) -> Outcome {
   let assert Some(deadline) = exchange.deadline
   let wait = option.unwrap(progress.retry, resume_ms) |> int.min(max_retry_ms)
-  let left = deadline - albedo_clock.monotonic_ms() - wait
-  case progress.last_event, misses >= max_resumes || left <= 0 {
+  let scaled_wait = albedo_clock.delay_ms(wait)
+  let remaining = deadline - albedo_clock.monotonic_ms() - scaled_wait
+  case progress.last_event, misses >= max_resumes || remaining <= 0 {
     "", _ | _, True -> Failed(ended_early)
     last_event, False -> {
       albedo_clock.sleep(wait)
+      let left = deadline - albedo_clock.monotonic_ms()
+      use <- bool.guard(left <= 0, Failed(ended_early))
       let headers = stream_headers(exchange.headers, last_event)
       case
         albedo_http.open_method(

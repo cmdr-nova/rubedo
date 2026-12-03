@@ -44,7 +44,7 @@ pub const tables = [
 pub fn initialise(handle: storage.Storage) -> Result(Nil, String) {
   storage.query(handle, fn(db) {
     use _ <- result.try(links.create_in(handle, db))
-    ledger_sql.initialise_schema(db: db)
+    ledger_sql.initialise_schema(db:)
   })
 }
 
@@ -99,7 +99,7 @@ fn metadata(
 
 fn capture(db: sqlight.Connection, workspace: String) -> Result(Group, String) {
   use group <- result.try(metadata(db, workspace))
-  use linked <- result.try(links.linked(db, workspace))
+  use linked <- result.try(ledger_sql.linked_workspaces(db:, root: workspace))
   Ok(Group(..group, members: [workspace, ..linked]))
 }
 

@@ -57,6 +57,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 import mist
 import sqlight
@@ -909,6 +910,7 @@ pub type DataMigrationContext {
     home: String,
     backup: String,
     origins: worktree.Origins,
+    rename_migrated_choices: fn() -> Result(Int, String),
   )
 }
 
@@ -1124,17 +1126,11 @@ pub fn rename_session_choices(
   former: String,
   name: String,
 ) -> Result(Int, String) {
-  let allowed =
-    former != ""
-    && name != ""
-    && former != name
-    && {
-      storage.is_host(ledger)
-      || {
-        storage.extension(ledger) == name && storage.session(ledger) == None
-      }
-    }
-  case allowed {
+  use _ <- result.try(storage.require_host(
+    ledger,
+    "extension.rename_session_choices",
+  ))
+  case former != "" && name != "" && former != name {
     False ->
       Error(
         storage.extension(ledger)
@@ -2068,6 +2064,8 @@ pub fn conflict(selected: List(Extension)) -> Option(String) {
   }
 }
 
+const approved_choice_renames = [#("lcm", "coding-lcm")]
+
 /// Installed extensions' data upgrades, in registry/plugin order, not session
 /// selection order. Each migration owns its markers and transaction boundaries.
 pub fn migrate(
@@ -2082,11 +2080,26 @@ pub fn migrate(
       MigrationPlugin(DataMigration(name, compatibility, run)) ->
         Ok(
           #(name, compatibility, fn() {
+            let rename_migrated_choices = case
+              list.find(approved_choice_renames, fn(entry) {
+                entry.1 == extension.name
+              })
+            {
+              Ok(#(former, current)) -> fn() {
+                rename_session_choices(storage.host(ledger), former, current)
+              }
+              Error(Nil) -> fn() {
+                Error(
+                  extension.name <> " has no approved session choice rename",
+                )
+              }
+            }
             run(DataMigrationContext(
               storage_of(extension, ledger),
               home,
               backup,
               origins,
+              rename_migrated_choices,
             ))
           }),
         )
@@ -2814,19 +2827,55 @@ pub fn searches(
   installed: List(Extension),
   ledger: store.Store,
 ) -> List(web_search.Provider) {
+  search_providers(installed, fn(extension, provider, query) {
+    run_search(extension, provider, ledger, query.session, query)
+  })
+}
+
+/// Every web search the extensions answer for `session`, in registry order.
+/// Each provider's `search` rejects queries for another session and binds its
+/// `storage` handle to `session`.
+pub fn session_searches(
+  installed: List(Extension),
+  ledger: store.Store,
+  session: String,
+) -> List(web_search.Provider) {
+  search_providers(installed, fn(extension, provider, query) {
+    case query.session == session {
+      False -> Error("search query session mismatch")
+      True -> run_search(extension, provider, ledger, session, query)
+    }
+  })
+}
+
+fn search_providers(
+  installed: List(Extension),
+  run: fn(Extension, web_search.Provider, web_search.Query) ->
+    Result(web_search.Answer, String),
+) -> List(web_search.Provider) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
       SearchPlugin(provider) ->
         Ok(
           web_search.Provider(..provider, search: fn(query: web_search.Query) {
-            let scope = session_storage_of(extension, ledger, query.session)
-            use <- network_context.routed(network.Extension(extension.name))
-            provider.search(web_search.Query(..query, storage: scope))
+            run(extension, provider, query)
           }),
         )
       _ -> Error(Nil)
     }
   })
+}
+
+fn run_search(
+  extension: Extension,
+  provider: web_search.Provider,
+  ledger: store.Store,
+  session: String,
+  query: web_search.Query,
+) -> Result(web_search.Answer, String) {
+  let scope = session_storage_of(extension, ledger, session)
+  use <- network_context.routed(network.Extension(extension.name))
+  provider.search(web_search.Query(..query, storage: scope))
 }
 
 /// Collect worktree providers in the supplied extension order.
@@ -3148,6 +3197,21 @@ pub fn module_clash(contributions: List(Prepared)) -> Option(String) {
     }
   })
   |> option.from_result
+}
+
+/// Deduplicate `modules` by canonical module name while preserving the first
+/// occurrence's spelling.
+pub fn unique_python_modules(modules: List(String)) -> List(String) {
+  let #(kept, _) =
+    list.fold(modules, #([], set.new()), fn(acc, module) {
+      let #(kept, seen) = acc
+      let canonical = canonical_module(module)
+      case set.contains(seen, canonical) {
+        True -> acc
+        False -> #([module, ..kept], set.insert(seen, canonical))
+      }
+    })
+  list.reverse(kept)
 }
 
 fn canonical_module(name: String) -> String {

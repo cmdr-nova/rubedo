@@ -310,7 +310,7 @@ pub fn start_with_options(
       }),
     )
     use #(peer_registry, stop_peers) <- result.try(
-      peers.start()
+      peers.start(list.map(installed, fn(item) { item.name }))
       |> result.map_error(fn(error) {
         store.close(ledger)
         error

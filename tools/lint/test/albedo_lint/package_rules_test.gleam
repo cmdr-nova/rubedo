@@ -8,6 +8,7 @@ import albedo_lint/index
 import albedo_lint/layout
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
+import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/package_external
@@ -18,11 +19,14 @@ import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
 import argv
 import glance
+import gleam/bit_array
 import gleam/dict
 import gleam/int
 import gleam/io
 import gleam/list
+import gleam/order
 import gleam/string
+import glinter
 import glinter/rule
 import simplifile
 
@@ -89,6 +93,8 @@ pub fn run(root: String) {
   moved_sdk(root)
   text_and_tokens(root)
   clock_and_duplicate_paths(root)
+  clock_shadowing(root)
+  glinter_test_ignores_and_twins(root)
   capability_table_moves()
   real_extension_packages()
 }
@@ -189,12 +195,21 @@ fn moved_extensions(root: String) -> Nil {
     )
   })
   // Only the registry may import an extension top module.
-  check(
+  check_errors(
     root,
     core_extension_import.rule,
     "src/albedo/session/reach.gleam",
     "import albedo_ext_demo\nimport albedo_ext_demo/feature",
-    2,
+    [
+      #(
+        "albedo_ext_demo is an extension module imported from core",
+        "import albedo_ext_demo",
+      ),
+      #(
+        "albedo_ext_demo/feature is an extension module imported from core",
+        "import albedo_ext_demo/feature",
+      ),
+    ],
   )
   check(
     root,
@@ -277,12 +292,21 @@ fn moved_extension_rules(root: String) -> Nil {
       read("sessions"),
       1,
     )
-    check(
+    check_errors(
       root,
       table_ownership.rule,
       directory <> "ledger.gleam",
       read("beta_things"),
-      2,
+      [
+        #(
+          "beta_things belongs to the beta extension",
+          "\"SELECT * FROM beta_things\"",
+        ),
+        #(
+          "beta_things is not a table the demo extension declares",
+          "\"SELECT * FROM beta_things\"",
+        ),
+      ],
     )
     let assert Ok(_) =
       simplifile.delete(root <> "/" <> directory <> "schema.gleam")
@@ -465,12 +489,53 @@ fn clock_and_duplicate_paths(root: String) -> Nil {
   // Unscaled process timers and raw os_system_ms reads are caught outside
   // albedo_clock across qualified, aliased, and unqualified uses, while
   // sleep_forever stays allowed.
-  check(
+  check_errors(
     root,
     clock.rule,
     helper <> "src/albedo_demo/timers.gleam",
-    "import albedo_clock\nimport albedo_clock as clk\nimport albedo_clock.{os_system_ms}\nimport gleam/erlang/process\nimport gleam/erlang/process as p\nimport gleam/erlang/process.{send_after, sleep, sleep_forever}\npub fn wait(s) { process.sleep(1) p.send_after(s, 1, Nil) sleep_forever() #(albedo_clock.os_system_ms, clk.os_system_ms) }",
-    7,
+    "import albedo_clock\nimport gleam/erlang/process\npub fn wait(s) { process.sleep(1) process.send_after(s, 1, Nil) process.sleep_forever() albedo_clock.os_system_ms }",
+    [
+      #("process.sleep uses unscaled VM time", "process.sleep"),
+      #("process.send_after uses unscaled VM time", "process.send_after"),
+      #(
+        "albedo_clock.os_system_ms bypasses the scaled clock",
+        "albedo_clock.os_system_ms",
+      ),
+    ],
+  )
+  check_errors(
+    root,
+    clock.rule,
+    helper <> "src/albedo_demo/timers_alias.gleam",
+    "import albedo_clock as clk\nimport gleam/erlang/process as p\npub fn wait(s) { p.sleep(1) p.send_after(s, 1, Nil) clk.os_system_ms }",
+    [
+      #("process.sleep uses unscaled VM time", "p.sleep"),
+      #("process.send_after uses unscaled VM time", "p.send_after"),
+      #(
+        "albedo_clock.os_system_ms bypasses the scaled clock",
+        "clk.os_system_ms",
+      ),
+    ],
+  )
+  check_errors(
+    root,
+    clock.rule,
+    helper <> "src/albedo_demo/timers_unqualified.gleam",
+    "import albedo_clock.{os_system_ms}\nimport gleam/erlang/process.{send_after, sleep, sleep_forever}\npub fn wait(s) { sleep(1) send_after(s, 1, Nil) sleep_forever() os_system_ms }",
+    [
+      #(
+        "albedo_clock.os_system_ms bypasses the scaled clock",
+        "import albedo_clock.{os_system_ms}",
+      ),
+      #(
+        "process.send_after uses unscaled VM time",
+        "import gleam/erlang/process.{send_after, sleep, sleep_forever}",
+      ),
+      #(
+        "process.sleep uses unscaled VM time",
+        "import gleam/erlang/process.{send_after, sleep, sleep_forever}",
+      ),
+    ],
   )
   // Unscaled boundary edges exempt process.sleep and process.send_after,
   // while still refusing albedo_clock.os_system_ms.
@@ -481,15 +546,21 @@ fn clock_and_duplicate_paths(root: String) -> Nil {
     "import albedo_clock\nimport gleam/erlang/process\npub fn wait(s) { process.sleep(1) let _ = process.send_after(s, 1, Nil) albedo_clock.system_ms() }",
     0,
   )
-  check(
+  check_errors(
     root,
     clock.rule,
     "src/albedo/session.gleam",
     "import albedo_clock\nimport gleam/erlang/process\npub fn wait() { process.sleep(1) albedo_clock.os_system_ms() }",
-    1,
+    [
+      #(
+        "albedo_clock.os_system_ms bypasses the scaled clock",
+        "albedo_clock.os_system_ms",
+      ),
+    ],
   )
 
-  // Identical test and src sources must not hide a src/ finding behind test/.
+  // Identical test and src sources must not hide a src/ finding behind test/,
+  // and an exempt src/ module stays exempt even with a test/ twin.
   write(root, "apps/albedo/gleam.toml", "name = \"albedo\"\n")
   check_twin(
     root,
@@ -498,6 +569,14 @@ fn clock_and_duplicate_paths(root: String) -> Nil {
     "apps/albedo/src/albedo/dup_clock.gleam",
     "import gleam/erlang/process\npub fn wait() { process.sleep(1) }",
     1,
+  )
+  check_twin(
+    root,
+    clock.rule,
+    "apps/albedo/test/albedo/session_test.gleam",
+    "apps/albedo/src/albedo/session.gleam",
+    "import gleam/erlang/process\npub fn wait() { process.sleep(1) }",
+    0,
   )
   check_twin(
     root,
@@ -523,6 +602,207 @@ fn clock_and_duplicate_paths(root: String) -> Nil {
     "import gleam/string\npub fn count(text: String) { string.byte_size(text) / 4 }",
     1,
   )
+}
+
+fn clock_shadowing(root: String) -> Nil {
+  let path = helper <> "src/albedo_demo/shadow.gleam"
+  // fn parameters shadow module qualifiers.
+  check(
+    root,
+    clock.rule,
+    path,
+    "import albedo_clock as clock\nimport gleam/erlang/process\npub fn f(process, clock) { #(process.sleep, process.send_after, clock.os_system_ms) }",
+    0,
+  )
+  // Anonymous fn parameters shadow only inside the fn body.
+  check_spans(
+    root,
+    clock.rule,
+    path,
+    "import gleam/erlang/process\npub fn f() { #(fn(process) { process.sleep }, process.sleep(1)) }",
+    [#("process.sleep uses unscaled VM time", glance.Span(74, 87))],
+  )
+  // let / let assert / use bind after evaluating the RHS / callback source.
+  check(
+    root,
+    clock.rule,
+    path,
+    "import albedo_clock as clock\nimport gleam/erlang/process\npub fn f(make, raw, with_proc) {\n  let clock = make()\n  let assert Ok(process) = raw\n  let a = #(clock.os_system_ms, process.sleep)\n  use process <- with_proc()\n  #(a, process.send_after)\n}",
+    0,
+  )
+  check_spans(
+    root,
+    clock.rule,
+    path,
+    "import albedo_clock as clock\npub fn f() {\n  let clock = clock.os_system_ms\n  clock.os_system_ms\n}",
+    [
+      #(
+        "albedo_clock.os_system_ms bypasses the scaled clock",
+        glance.Span(56, 74),
+      ),
+    ],
+  )
+  // Case clause patterns shadow only in their own clause; Block scopes stay local.
+  check_spans(
+    root,
+    clock.rule,
+    path,
+    "import gleam/erlang/process\npub fn f(x, make) {\n  case x {\n    Ok(process) -> process.sleep\n    Error(_) -> process.sleep(1)\n  }\n  {\n    let process = make()\n    process.sleep\n  }\n  process.sleep(1)\n}",
+    [
+      #("process.sleep uses unscaled VM time", glance.Span(108, 121)),
+      #("process.sleep uses unscaled VM time", glance.Span(182, 195)),
+    ],
+  )
+  // Discarded bindings do not shadow.
+  check_errors(
+    root,
+    clock.rule,
+    path,
+    "import gleam/erlang/process\npub fn f(_process) { process.sleep(1) }",
+    [#("process.sleep uses unscaled VM time", "process.sleep")],
+  )
+}
+
+fn glinter_test_ignores_and_twins(root: String) -> Nil {
+  let assert Ok(root_toml) = simplifile.read("../../apps/albedo/gleam.toml")
+  let assert Ok(review_toml) =
+    simplifile.read("../../test/manual/glinter-review.toml")
+  let assert Ok(all_toml) =
+    simplifile.read("../../test/manual/glinter-all.toml")
+
+  let twin_root = root <> "/glinter-twins"
+  write(twin_root, "gleam.toml", root_toml)
+  write(twin_root, "apps/albedo/gleam.toml", "name = \"albedo\"\n")
+  write(twin_root, "packages/foo/gleam.toml", "name = \"foo\"\n")
+  let violating =
+    "import gleam/erlang/process\n\npub fn wait() -> Nil {\n  process.sleep(1)\n}\n"
+  write(twin_root, "apps/albedo/src/albedo/x.gleam", violating)
+  write(twin_root, "apps/albedo/test/x_test.gleam", violating)
+  write(twin_root, "packages/foo/src/foo/x.gleam", violating)
+  write(twin_root, "packages/foo/test/x_test.gleam", violating)
+
+  let twin_result = {
+    use indexed <- index.scoped(twin_root)
+    glinter.run_with_args(
+      args: ["--project", twin_root, "--format", "text"],
+      extra_rules: all_project_rules(indexed),
+    )
+  }
+  let assert 1 = twin_result.exit_code
+  let assert True =
+    string.contains(
+      twin_result.output,
+      "apps/albedo/src/albedo/x.gleam:4: [error] albedo_clock: process.sleep uses unscaled VM time",
+    )
+  let assert True =
+    string.contains(
+      twin_result.output,
+      "packages/foo/src/foo/x.gleam:4: [error] albedo_clock: process.sleep uses unscaled VM time",
+    )
+  let assert False = string.contains(twin_result.output, "x_test.gleam")
+
+  // An exempt src/ + test/ twin and test files breaking every src/-only rule
+  // get 0 errors across the default, review, and audit profiles.
+  let exempt_root = root <> "/glinter-exempt"
+  write(exempt_root, "apps/albedo/gleam.toml", "name = \"albedo\"\n")
+  write(exempt_root, "packages/foo/gleam.toml", "name = \"foo\"\n")
+  write(
+    exempt_root,
+    "packages/albedo_clock/gleam.toml",
+    "name = \"albedo_clock\"\n",
+  )
+  write(
+    exempt_root,
+    "extensions/alpha/gleam.toml",
+    "name = \"albedo_ext_alpha\"\n",
+  )
+  write(
+    exempt_root,
+    "packages/albedo_clock/src/albedo_clock.gleam",
+    "import gleam/erlang/process\n\npub fn main() -> Nil {\n  process.sleep(1)\n}\n",
+  )
+  write(
+    exempt_root,
+    "packages/albedo_clock/test/albedo_clock_test.gleam",
+    "import gleam/erlang/process\n\npub fn main() -> Nil {\n  process.sleep(1)\n}\n",
+  )
+  let test_only_violations =
+    "import albedo_ext_alpha/feature\n"
+    <> "import albedo_sdk/store\n"
+    <> "import gleam/erlang/process\n"
+    <> "import gleam/string\n\n"
+    <> "@external(erlang, \"erlang\", \"register\")\n"
+    <> "fn register_raw(name: String, pid: Int) -> Bool\n\n"
+    <> "fn estimate_size(text: String) -> Int {\n"
+    <> "  string.byte_size(text) / 4\n"
+    <> "}\n\n"
+    <> "fn check_sql() -> String {\n"
+    <> "  \"SELECT * FROM sessions\"\n"
+    <> "}\n\n"
+    <> "pub fn main() -> #(\n"
+    <> "  Bool,\n"
+    <> "  Int,\n"
+    <> "  Int,\n"
+    <> "  String,\n"
+    <> "  Bool,\n"
+    <> "  a,\n"
+    <> "  b,\n"
+    <> "  Nil,\n"
+    <> ") {\n"
+    <> "  let error = \"boom\"\n"
+    <> "  #(\n"
+    <> "    error == \"boom\",\n"
+    <> "    string.length(\"abc\"),\n"
+    <> "    estimate_size(\"abc\"),\n"
+    <> "    check_sql(),\n"
+    <> "    register_raw(\"name\", 1),\n"
+    <> "    feature.run(),\n"
+    <> "    store.empty(),\n"
+    <> "    process.sleep(1),\n"
+    <> "  )\n"
+    <> "}\n"
+  write(exempt_root, "apps/albedo/test/x_test.gleam", test_only_violations)
+  write(exempt_root, "packages/foo/test/x_test.gleam", test_only_violations)
+  write(exempt_root, "extensions/alpha/test/x_test.gleam", test_only_violations)
+
+  list.each([root_toml, review_toml, all_toml], fn(toml) {
+    write(exempt_root, "gleam.toml", toml)
+    let result = {
+      use indexed <- index.scoped(exempt_root)
+      glinter.run_with_args(
+        args: ["--project", exempt_root, "--format", "text"],
+        extra_rules: all_project_rules(indexed),
+      )
+    }
+    case
+      result.exit_code == 0
+      && !string.contains(result.output, "x_test.gleam")
+      && !string.contains(result.output, "albedo_clock")
+    {
+      True -> Nil
+      False -> {
+        io.println_error("unexpected glinter output:\n" <> result.output)
+        panic as "unexpected glinter findings"
+      }
+    }
+  })
+}
+
+fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
+  [
+    text_scalars.rule(indexed),
+    text_decisions.rule(indexed),
+    token_estimates.rule(indexed),
+    clock.rule(indexed),
+    extension_external.rule(indexed),
+    core_extension_import.rule(indexed),
+    process_registration.rule(indexed),
+    package_external.rule(indexed),
+    extension_raw_store.rule(indexed),
+    table_ownership.rule(indexed),
+    table_ownership.runtime_sql_rule(indexed),
+    extension_capability.rule(indexed),
+  ]
 }
 
 fn check_twin(
@@ -606,6 +886,96 @@ fn check(
       )
       panic as "unexpected finding count"
     }
+  }
+}
+
+fn check_errors(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  path: String,
+  source: String,
+  expected: List(#(String, String)),
+) -> Nil {
+  write(root, path, source)
+  use indexed <- index.scoped(root)
+  let assert Ok(module) = glance.module(source)
+  let errors = rule.run_on_module(make_rule(indexed), module, source)
+  let assert Ok(_) = simplifile.delete(root <> "/" <> path)
+  let actual =
+    errors
+    |> list.sort(fn(a, b) {
+      let sa = rule.error_location(a)
+      let sb = rule.error_location(b)
+      order.break_tie(
+        int.compare(sa.start, sb.start),
+        int.compare(sa.end, sb.end),
+      )
+    })
+    |> list.map(fn(err) {
+      #(rule.error_message(err), slice_span(source, rule.error_location(err)))
+    })
+  case actual == expected {
+    True -> Nil
+    False -> {
+      io.println_error(
+        path
+        <> ": expected "
+        <> string.inspect(expected)
+        <> ", found "
+        <> string.inspect(actual),
+      )
+      panic as "unexpected findings"
+    }
+  }
+}
+
+fn check_spans(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  path: String,
+  source: String,
+  expected: List(#(String, glance.Span)),
+) -> Nil {
+  write(root, path, source)
+  use indexed <- index.scoped(root)
+  let assert Ok(module) = glance.module(source)
+  let errors = rule.run_on_module(make_rule(indexed), module, source)
+  let assert Ok(_) = simplifile.delete(root <> "/" <> path)
+  let actual =
+    errors
+    |> list.sort(fn(a, b) {
+      let sa = rule.error_location(a)
+      let sb = rule.error_location(b)
+      order.break_tie(
+        int.compare(sa.start, sb.start),
+        int.compare(sa.end, sb.end),
+      )
+    })
+    |> list.map(fn(err) { #(rule.error_message(err), rule.error_location(err)) })
+  case actual == expected {
+    True -> Nil
+    False -> {
+      io.println_error(
+        path
+        <> ": expected "
+        <> string.inspect(expected)
+        <> ", found "
+        <> string.inspect(actual),
+      )
+      panic as "unexpected finding spans"
+    }
+  }
+}
+
+fn slice_span(source: String, span: glance.Span) -> String {
+  let bytes = bit_array.from_string(source)
+  case bit_array.slice(bytes, span.start, span.end - span.start) {
+    Ok(sliced) ->
+      case bit_array.to_string(sliced) {
+        Ok(text) -> text
+        Error(_) -> ""
+      }
+    Error(_) -> ""
   }
 }
 

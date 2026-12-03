@@ -14,6 +14,7 @@ import albedo_sdk/core_tables
 import albedo_sdk/history
 import albedo_sdk/storage
 import albedo_sdk/tool
+import albedo_sdk/transcript_codec
 import gleam/bool
 import gleam/int
 import gleam/json
@@ -236,7 +237,7 @@ pub fn running_call(
   let assistant =
     list.find_map(rows, fn(row) {
       let text =
-        history.read_input(ledger, row.1)
+        transcript_codec.unpack(row.1, fn(_) { Error(Nil) })
         |> result.map(tool.row_text)
         |> result.unwrap("")
       case string.starts_with(text, "[assistant]\n") {
@@ -257,7 +258,7 @@ fn visit(scan: Scan(a), acc: a, row: #(Int, BitArray)) -> a {
   let #(seq, payload) = row
   use <- bool.guard(!scan.wants(acc), acc)
   let text =
-    history.read_input(scan.ledger, payload)
+    transcript_codec.unpack(payload, fn(_) { Error(Nil) })
     |> result.map(tool.row_text)
     |> result.unwrap("")
   case string.contains(string.lowercase(text), scan.needle) {

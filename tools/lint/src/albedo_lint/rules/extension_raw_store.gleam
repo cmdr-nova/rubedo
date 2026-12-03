@@ -11,10 +11,12 @@
 
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
+import albedo_lint/scope
 import glance
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 import glinter/rule
 
@@ -28,6 +30,7 @@ const blocked_modules = [
   "albedo_sdk/core_tables",
   "albedo_sdk/extension/grants",
   "albedo_sdk/oauth_flows",
+  "albedo_sdk/settings_documents",
 ]
 
 const blocked_sql_prefix = "albedo_sdk/generated/sql/"
@@ -39,10 +42,12 @@ const host_only_modules = [
     "require_host", "reads_any_session_or_bound",
   ]),
   #("albedo_sdk/peers", ["start", "empty", "denied", "scope", "retain"]),
-  #("albedo_sdk/credential_store", ["migrate", "migrated", "config", "profile"]),
+  #("albedo_sdk/credential_store", [
+    "migrate", "migrated", "config", "profile", "mcp",
+  ]),
   #("albedo_sdk/settings_store", [
     "recover", "read_capabilities", "guarded", "read", "read_dynamic", "object",
-    "commit_group", "check",
+    "commit_group", "check", "load", "commit", "with_lock",
   ]),
   #("albedo_sdk/migration", [
     "apply", "record", "recorded", "unknown", "back_up", "read_waiting",
@@ -65,7 +70,7 @@ const host_only_modules = [
     "imagegens", "logins", "resolve_login", "mcp_servers", "editor_mcp_probe",
     "fast_mode", "cyber_catalog", "cyber_access", "upstream", "declare",
     "declared", "contribution_routes", "invoke", "recover", "owned_value",
-    "preparation_owner",
+    "preparation_owner", "rename_session_choices", "session_searches",
   ]),
 ]
 
@@ -87,6 +92,7 @@ pub fn rule(index: Index) -> rule.Rule {
     run: fn(module, source) {
       let paths =
         index.paths_of(index, source)
+        |> list.filter(layout.is_source)
         |> list.filter(fn(path) {
           is_ok(layout.extension_of(path)) || is_ok(layout.library_of(path))
         })
@@ -95,10 +101,7 @@ pub fn rule(index: Index) -> rule.Rule {
         _ -> {
           let library =
             list.all(paths, fn(path) { is_ok(layout.library_of(path)) })
-          list.append(
-            blocked_imports(module),
-            restricted_uses(module, source, library),
-          )
+          list.append(blocked_imports(module), restricted_uses(module, library))
         }
       }
     },
@@ -160,7 +163,6 @@ type Restriction {
 /// reader, qualified under any alias or imported unqualified.
 fn restricted_uses(
   module: glance.Module,
-  source: String,
   library: Bool,
 ) -> List(rule.RuleError) {
   let host_pairs =
@@ -206,23 +208,26 @@ fn restricted_uses(
         })
       })
     })
-  let schema =
-    rule.new(name: "albedo_extension_raw_store")
-    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
+  let qualified =
+    scope.visit_expressions(module, fn(expression, span, bound) {
       case expression {
         glance.FieldAccess(_, glance.Variable(_, qualifier), function) ->
-          case list.key_find(qualifiers, qualifier) {
-            Ok(path) ->
-              case find_restriction(restricted, path, function) {
-                Ok(kind) -> [restriction_error(kind, path, function, span)]
+          case set.contains(bound, qualifier) {
+            True -> []
+            False ->
+              case list.key_find(qualifiers, qualifier) {
+                Ok(path) ->
+                  case find_restriction(restricted, path, function) {
+                    Ok(kind) -> [restriction_error(kind, path, function, span)]
+                    Error(Nil) -> []
+                  }
                 Error(Nil) -> []
               }
-            Error(Nil) -> []
           }
         _ -> []
       }
     })
-  list.append(unqualified, rule.visit_module(module:, schema:, source:).0)
+  list.append(unqualified, qualified)
 }
 
 fn find_restriction(

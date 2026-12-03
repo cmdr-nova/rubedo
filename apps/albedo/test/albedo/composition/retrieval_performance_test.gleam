@@ -56,7 +56,7 @@ fn measure_locked(owner: process.Pid, run: fn() -> a) -> #(a, Counts) {
   let processes = list.unique([process.self(), owner])
   let patterns = [
     #(atom.create("albedo_sdk@search"), atom.create("pages"), 3),
-    #(atom.create("albedo_sdk@history"), atom.create("read_input"), 2),
+    #(atom.create("albedo_sdk@transcript_codec"), atom.create("unpack"), 2),
     #(
       atom.create("albedo_sdk@transcript_codec"),
       atom.create("sourced_entry"),
@@ -196,7 +196,7 @@ fn called(message: Dynamic) -> Traced {
   case decode.run(message, call) {
     Ok(#(_, "albedo_sdk@search", "pages", [_, _, accumulated])) ->
       Page(page_size(accumulated))
-    Ok(#(_, "albedo_sdk@history", "read_input", _)) -> Read
+    Ok(#(_, "albedo_sdk@transcript_codec", "unpack", _)) -> Read
     Ok(#(_, "albedo_sdk@transcript_codec", "sourced_entry", _)) -> Sourced
     Ok(#(pid, "sqlight", "query", [sql, _, _, _])) ->
       case decode.run(sql, decode.string) {

@@ -196,6 +196,8 @@ pub const functions = [
   #("albedo_sdk/mail", "file_in", Inbox),
   #("albedo_sdk/family", "set_role", SessionControl),
   #("albedo_sdk/family", "set_verifier", SessionControl),
+  #("albedo_sdk/images", "reader", History),
+  #("albedo_sdk/history", "read_input", History),
 ]
 
 /// SDK functions that take a session ID, or a value that names one, and
@@ -208,8 +210,10 @@ pub const functions = [
 /// read of the capability, but flags a missing declaration only where the
 /// handle comes from a context that carries no session, since it cannot
 /// tell which session a variable names. Family facts, such as a role or a
-/// name, are not listed; image payload reads require a session-bound
-/// handle or `History`. One entry
+/// name, are not listed; `images.reader` and `history.read_input` are in
+/// `functions` and require `History` across sessions, while `images.bytes`
+/// stays here and works on session-authorized `StoredData.read` closures or
+/// with `History`. One entry
 /// reads no history: `sessions.describe` answers a session's workspace,
 /// which every `Sessions` listing shows, so it is listed under `Sessions`.
 /// The `sdk/mail` reads of letters in the inbox, and `file_in`, which files
@@ -250,7 +254,6 @@ pub const session_functions = [
   #("albedo_sdk/tool", "source_page", History),
   #("albedo_sdk/request_history", "last_turn", History),
   #("albedo_sdk/request_history", "outputs", History),
-  #("albedo_sdk/images", "reader", History),
   #("albedo_sdk/images", "bytes", History),
   #("albedo/kernel/journal", "get", History),
   #("albedo/kernel/journal", "find_call", History),

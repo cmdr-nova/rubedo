@@ -23,9 +23,9 @@ fn rows(ledger: storage.Storage) -> core_tables.Images {
 
 /// Fetch each payload in a separate snapshot. Do not call inside a store callback.
 pub fn reader(ledger: storage.Storage) -> fn(String) -> Result(String, Nil) {
-  case storage.reads_any_session_or_bound(ledger, capability.History) {
+  case storage.permit(ledger, "albedo_sdk/images", "reader") {
     Ok(Nil) -> fn(hash) {
-      storage.snapshot(ledger, fn(db) { read_in(ledger, db, hash) })
+      storage.snapshot(ledger, fn(db) { payload_in(ledger, db, hash) })
     }
     Error(_) -> fn(_) { Error(Nil) }
   }
@@ -38,9 +38,17 @@ pub fn read_in(
   hash: String,
 ) -> Result(String, Nil) {
   use _ <- result.try(
-    storage.reads_any_session_or_bound(ledger, capability.History)
+    storage.require_host(ledger, "images.read_in")
     |> result.replace_error(Nil),
   )
+  payload_in(ledger, db, hash)
+}
+
+fn payload_in(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+  hash: String,
+) -> Result(String, Nil) {
   case rows(ledger).payload(db, hash) {
     Ok(Some(Text(data))) -> Ok(data)
     Ok(Some(Bytes(data))) -> Ok(image_codec.encode_base64(data))
@@ -59,7 +67,15 @@ pub fn bytes(
   )
   case types.image_data(image) {
     types.InlineData(data) -> image_codec.decode_legacy_base64(data)
-    types.StoredData(hash: hash, ..) -> stored_bytes(ledger, hash)
+    types.StoredData(hash:, read:, ..) ->
+      case read() |> result.try(image_codec.decode_legacy_base64) {
+        Ok(bytes) -> Ok(bytes)
+        Error(_) ->
+          case storage.permit(ledger, "albedo_sdk/images", "reader") {
+            Ok(Nil) -> stored_bytes(ledger, hash)
+            Error(_) -> Error(Nil)
+          }
+      }
   }
 }
 

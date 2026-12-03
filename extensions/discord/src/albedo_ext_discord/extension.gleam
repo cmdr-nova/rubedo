@@ -181,32 +181,7 @@ fn start_manager(
       },
     ),
   ))
-  let hooks =
-    memory.Hooks(
-      capture: fn(conn, event: memory.Event) {
-        use selected <- result.try(permits(conn, event.session))
-        case selected, peers.lookup(host.peers, peers.discord_memory()) {
-          True, Some(peer) ->
-            peer.capture(peers.DiscordEvent(
-              session: event.session,
-              bot: event.bot,
-              author: event.author,
-              channel: event.channel,
-              message: event.message,
-              content: event.content,
-              question: event.question,
-              created_at: event.created_at,
-            ))
-          _, _ -> Ok(False)
-        }
-      },
-      wake: fn(session) {
-        case peers.lookup(host.peers, peers.discord_memory()) {
-          Some(peer) -> peer.wake(session)
-          None -> Nil
-        }
-      },
-    )
+  let hooks = memory_hooks(host)
   use _ <- result.map(
     owner.start(
       storage.owner(db),
@@ -236,6 +211,55 @@ fn start_manager(
     ),
   )
   plugins(gateway)
+}
+
+/// Memory capture and wake hooks bridged to a peer memory extension.
+pub fn memory_hooks(host: extension.Startup) -> memory.Hooks {
+  let db = host.storage
+  let selection = host.selection
+  let permits = fn(conn, session) {
+    case selection.enabled_by_default("discord") {
+      False -> Ok(False)
+      True -> sdk_selection.session_allows_in(db, conn, session)
+    }
+  }
+  memory.Hooks(
+    ready: fn(conn, session) {
+      use selected <- result.try(permits(conn, session))
+      case selected, peers.lookup_status(host.peers, peers.discord_memory()) {
+        True, peers.Starting -> Error("Honcho memory peer is still starting")
+        _, _ -> Ok(Nil)
+      }
+    },
+    capture: fn(conn, event: memory.Event) {
+      use selected <- result.try(permits(conn, event.session))
+      case selected {
+        False -> Ok(False)
+        True ->
+          case peers.lookup_status(host.peers, peers.discord_memory()) {
+            peers.Present(peer) ->
+              peer.capture(peers.DiscordEvent(
+                session: event.session,
+                bot: event.bot,
+                author: event.author,
+                channel: event.channel,
+                message: event.message,
+                content: event.content,
+                question: event.question,
+                created_at: event.created_at,
+              ))
+            peers.Starting -> Error("Honcho memory peer is still starting")
+            peers.Unavailable | peers.NotInstalled -> Ok(False)
+          }
+      }
+    },
+    wake: fn(session) {
+      case peers.lookup(host.peers, peers.discord_memory()) {
+        Some(peer) -> peer.wake(session)
+        None -> Nil
+      }
+    },
+  )
 }
 
 /// The host capabilities this extension uses: it posts Discord messages to bot

@@ -1,10 +1,12 @@
 //// The Erlang half of the process-wide registration check. glinter reads only
-//// Gleam, so this scans the `.erl` and `.hrl` files under the extensions in
-//// each workspace package's `src/`, the SDK's included,
+//// Gleam, so this scans the `.erl` and `.hrl` files in each workspace
+//// package's `src/` (`apps/albedo`, the SDK, and extensions included)
 //// for calls to the facilities in `albedo_lint/registrations`.
 //// It tokenizes sources with OTP's `erl_scan`. Comments, strings, and
 //// character literals scan as non-atom tokens so they cannot match, and quoted
-//// atoms read as their atom names. `ets:new` counts only when `named_table`
+//// atoms read as their atom names. Unqualified calls to functions listed in
+//// `-import(Module, [Function/Arity, ...]).` declarations resolve to
+//// `Module:Function`. `ets:new` counts only when `named_table`
 //// appears in its argument list, and an OTP start only when its first argument
 //// is a `{local, _}`, `{global, _}`, or `{via, _, _}` name. `apply/3`,
 //// `erlang:apply/3`, and a `{M, F, [Args]}` tuple such as a child spec's start
@@ -16,6 +18,7 @@
 
 import albedo_lint/index
 import albedo_lint/registrations.{type Allowed}
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -37,7 +40,6 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
   }
   let package_sources =
     index.workspace_packages(prefix)
-    |> list.filter(fn(package) { package != "apps/albedo" })
     |> list.map(fn(package) { package <> "/src" })
   let found =
     list.flat_map(package_sources, fn(directory) {
@@ -115,6 +117,8 @@ fn atom_to_binary(atom: Dynamic) -> String
 type Token {
   Atom(name: String, line: Int)
   Mark(text: String, line: Int)
+  Dot(line: Int)
+  Integer(line: Int)
   Other(line: Int)
 }
 
@@ -122,7 +126,7 @@ type Token {
 /// line it starts on.
 pub fn calls(source: String) -> List(#(String, Int)) {
   case decode.run(erl_scan_string(to_charlist(source), 1), scanned_decoder()) {
-    Ok(tokens) -> scan(tokens, [])
+    Ok(tokens) -> scan(tokens, collect_imports(tokens, True, dict.new()), [])
     Error(_) -> []
   }
 }
@@ -143,8 +147,10 @@ fn token_decoder() -> decode.Decoder(Token) {
       use name <- decode.subfield([2], atom_name_decoder())
       decode.success(Atom(name, line))
     }
-    "(" | ")" | "[" | "]" | "{" | "}" | ":" | "," ->
+    "(" | ")" | "[" | "]" | "{" | "}" | ":" | "," | "-" | "/" ->
       decode.success(Mark(tag, line))
+    "dot" -> decode.success(Dot(line))
+    "integer" -> decode.success(Integer(line))
     _ -> decode.success(Other(line))
   }
 }
@@ -158,12 +164,75 @@ fn atom_name_decoder() -> decode.Decoder(String) {
   })
 }
 
+fn collect_imports(
+  tokens: List(Token),
+  at_form_start: Bool,
+  imports: Dict(String, String),
+) -> Dict(String, String) {
+  case tokens {
+    [] -> imports
+    [
+      Mark("-", _),
+      Atom("import", _),
+      Mark("(", _),
+      Atom(module, _),
+      Mark(",", _),
+      Mark("[", _),
+      ..rest
+    ]
+      if at_form_start
+    -> {
+      let #(imports, remaining) = parse_import_list(rest, module, imports)
+      case remaining {
+        [Dot(_), ..after_dot] -> collect_imports(after_dot, True, imports)
+        _ -> collect_imports(remaining, False, imports)
+      }
+    }
+    [Dot(_), ..rest] -> collect_imports(rest, True, imports)
+    [_, ..rest] -> collect_imports(rest, False, imports)
+  }
+}
+
+fn parse_import_list(
+  tokens: List(Token),
+  module: String,
+  imports: Dict(String, String),
+) -> #(Dict(String, String), List(Token)) {
+  case tokens {
+    [Mark("]", _), Mark(")", _), ..rest] -> #(imports, rest)
+    [Atom(function, _), Mark("/", _), Integer(_), Mark(",", _), ..rest] ->
+      parse_import_list(rest, module, dict.insert(imports, function, module))
+    [
+      Atom(function, _),
+      Mark("/", _),
+      Integer(_),
+      Mark("]", _),
+      Mark(")", _),
+      ..rest
+    ] -> #(dict.insert(imports, function, module), rest)
+    _ -> #(imports, tokens)
+  }
+}
+
 fn scan(
   remaining: List(Token),
+  imports: Dict(String, String),
   found: List(#(String, Int)),
 ) -> List(#(String, Int)) {
   case remaining {
     [] -> list.reverse(found)
+    [
+      Mark("-", _),
+      Atom("import", _),
+      Mark("(", _),
+      Atom(module, _),
+      Mark(",", _),
+      Mark("[", _),
+      ..rest
+    ] -> {
+      let #(_, remaining) = parse_import_list(rest, module, dict.new())
+      scan(remaining, imports, found)
+    }
     // apply/3 with literal atoms makes the call it names. Its arguments
     // follow as a list.
     [
@@ -185,7 +254,12 @@ fn scan(
         Atom(function, _),
         Mark(",", _),
         ..rest
-      ] -> scan(rest, list.append(call(module, function, line, rest), found))
+      ] ->
+      scan(
+        rest,
+        imports,
+        list.append(call(module, function, line, rest), found),
+      )
     // A `{Module, Function, Arguments}` tuple, such as a child spec's start,
     // makes the call it names.
     [
@@ -199,22 +273,36 @@ fn scan(
     ] ->
       scan(
         rest,
+        imports,
         list.append(call(module, function, line, [open, ..rest]), found),
       )
     [Atom(module, line), Mark(":", _), Atom(function, _), ..rest] ->
-      scan(rest, list.append(call(module, function, line, rest), found))
+      scan(
+        rest,
+        imports,
+        list.append(call(module, function, line, rest), found),
+      )
     // A remote call whose module is not a literal atom, such as
     // `?MODULE:register(x)` or `Mod:register(x)`, does not call the bare BIF.
-    [Mark(":", _), Atom(_, _), ..rest] -> scan(rest, found)
+    [Mark(":", _), Atom(_, _), ..rest] -> scan(rest, imports, found)
     [Atom("registered", line), Mark("(", _), Mark(")", _), ..rest] ->
-      scan(rest, [#("erlang:registered", line), ..found])
-    [Atom(function, line), Mark("(", _), ..rest] ->
+      scan(rest, imports, [#("erlang:registered", line), ..found])
+    [Atom(function, line), Mark("(", _) as open, ..rest] ->
       case function {
         "register" | "unregister" | "whereis" ->
-          scan(rest, [#("erlang:" <> function, line), ..found])
-        _ -> scan(rest, found)
+          scan(rest, imports, [#("erlang:" <> function, line), ..found])
+        _ ->
+          case dict.get(imports, function) {
+            Ok(module) ->
+              scan(
+                rest,
+                imports,
+                list.append(call(module, function, line, [open, ..rest]), found),
+              )
+            Error(Nil) -> scan(rest, imports, found)
+          }
       }
-    [_, ..rest] -> scan(rest, found)
+    [_, ..rest] -> scan(rest, imports, found)
   }
 }
 

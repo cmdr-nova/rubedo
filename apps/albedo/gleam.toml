@@ -166,3 +166,19 @@ albedo_text_decisions = "error"
 albedo_token_estimates = "error"
 albedo_table_ownership = "error"
 albedo_extension_capability = "error"
+
+[tools.glinter.ignore]
+"**/test/**/*.gleam" = [
+  "albedo_clock",
+  "albedo_text_scalars",
+  "albedo_text_decisions",
+  "albedo_token_estimates",
+  "albedo_extension_raw_store",
+  "albedo_extension_external",
+  "albedo_core_extension_import",
+  "albedo_process_registration",
+  "albedo_package_external",
+  "albedo_table_ownership",
+  "albedo_runtime_marmot",
+  "albedo_extension_capability",
+]

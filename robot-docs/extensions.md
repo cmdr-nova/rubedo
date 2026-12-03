@@ -241,9 +241,13 @@ provider contracts:
   context and routes for kernel host calls.
 - [`sdk/peers`](../packages/albedo_sdk/src/albedo_sdk/peers.gleam) runs the
   typed peer service registry shared across installed extensions. The runtime
-  starts one unnamed registry actor with `peers.start` and stops it before the
-  store closes. Extensions with `Providers` register and look up services by
-  typed `peers.Key` through `Startup.peers` and `host.Context.peers`.
+  starts one unnamed registry actor with `peers.start(installed)`, stops it
+  before the store closes, and calls `peers.retain` after startup to drop
+  quarantined owners. Extensions with `Providers` register under a publisher
+  `peers.Key` and query authorized consumer services (`peers.discord_memory()`
+  and `peers.discord_gateway()`) via `peers.lookup` or `peers.lookup_status`
+  (`peers.Status`: `Present`, `Starting`, `Unavailable`, `NotInstalled`) through
+  `Startup.peers` and `host.Context.peers`.
 - [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam) defines the
   `Kernel` handle carried by a tool context and `command.KernelRead`, the live
   background `Job` projected by `command.KernelJobs`, the job book's records,
@@ -287,7 +291,9 @@ provider contracts:
 - [`sdk/web_search`](../packages/albedo_sdk/src/albedo_sdk/web_search.gleam)
   defines web search provider contracts and selection.
 - [`sdk/search`](../packages/albedo_sdk/src/albedo_sdk/search.gleam) searches
-  transcripts with bounded database reads.
+  transcripts with bounded database reads. It unpacks transcript rows with a
+  no-op image reader (`fn(_) { Error(Nil) }`) because `tool.row_text` formats
+  image metadata and prose without loading stored image payloads.
 - [`sdk/sessions`](../packages/albedo_sdk/src/albedo_sdk/sessions.gleam) reads
   what the `sessions` table records about sessions, including their names,
   workspaces, and whether a transfer is importing or has moved them. See
@@ -303,12 +309,14 @@ provider contracts:
   non-2xx responses. `failure` formats status errors, and `locations` follows
   redirect locations concurrently under the caller's route.
 - [`sdk/settings`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam) handles
-  extension settings declarations and decoding.
+  extension settings declarations, decoding, and `read_extension_section` reads
+  of a named section in `extensions.json`.
 - [`sdk/settings/declared`](../packages/albedo_sdk/src/albedo_sdk/settings/declared.gleam)
   maintains the registry of declared extension settings and validates their
   values. See [extension settings](#extension-settings).
 - [`sdk/credentials`](../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
-  handles credential recovery, persistence, and notifications. `text` and
+  handles credential recovery, persistence, notifications, `mcp_secrets`, and
+  `update_section` updates to a named section in `creds.json`. `text` and
   `lenient_text` treat missing or non-string credential fields as empty strings.
 - [`sdk/key_accounts`](../packages/albedo_sdk/src/albedo_sdk/key_accounts.gleam)
   builds typed snapshots of profile-bound key accounts. `fast_mode` selects the
@@ -356,9 +364,12 @@ The SDK also provides these helpers:
   [`sdk/settings_store`](../packages/albedo_sdk/src/albedo_sdk/settings_store.gleam)
   across a read and the write that depends on it.
 - [`sdk/settings_documents`](../packages/albedo_sdk/src/albedo_sdk/settings_documents.gleam)
-  reads and commits whole settings documents such as `creds.json` as a group
-  through the settings store. Hold `with_lock` across a read and the commit that
-  depends on it. `mcp_secrets` reads the `mcp` section of `creds.json`.
+  is an internal whole-document helper over `settings_store` used by host and
+  SDK modules (`read`, `object`, `with_lock`, `commit_group`, `mcp_secrets`).
+  `albedo_extension_raw_store` blocks `albedo_sdk/settings_documents` in
+  extension and shared-library code, which instead uses
+  `settings.read_extension_section`, `credentials.mcp_secrets`, and
+  `credentials.update_section`.
 - [`sdk/host_resources`](../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam)
   exposes what the host lends the SDK outside any session. That includes
   Albedo's `priv` directory, the two Python launch policies (`open_python` for a
@@ -399,11 +410,14 @@ The SDK also provides these helpers:
   [`capability_preferences`](../apps/albedo/src/albedo/settings/capability_preferences.gleam)
   reads `capabilities.json` and the session's saved choices, and a preparing
   extension reads its session's choices through `Preparation.preferences`.
-- [`sdk/links`](../packages/albedo_sdk/src/albedo_sdk/links.gleam) reads linked
-  workspace groups and initialises `workspace_links`. Each group read takes the
-  `worktree.Origins` carried by the caller's context, and `links.create_in`
-  creates `workspace_links` only for a host handle or an extension handle that
-  declares the table. See [linked workspaces](workspaces.md#linked-workspaces).
+- [`sdk/links`](../packages/albedo_sdk/src/albedo_sdk/links.gleam) provides
+  read-only workspace group and origin lookups (`members`, `explicit_group`,
+  `origin`, `group`) and `links.create_in` for initialising `workspace_links`.
+  Each group read takes the `worktree.Origins` carried by the caller's context,
+  and `links.create_in` checks
+  `storage.declares_table(ledger, "workspace_links")` so only a host handle or
+  an extension handle that declares `workspace_links` can create the table. See
+  [linked workspaces](workspaces.md#linked-workspaces).
 - [`sdk/skills/catalog`](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam)
   provides the Agent Skills catalog behind each session's `skills`
   configuration, with its scanner, frontmatter policy, and prompt mentions.
@@ -565,8 +579,9 @@ names only the extension's own tables. Read or change a core table through a
 typed core or SDK operation that takes the extension's handle, never through
 extension SQL. Those operations enforce the capability and session rules
 ([extension capabilities](#extension-capabilities)), which no lint rule can
-check in SQL. For example, a renamed extension moves sessions' choices of its
-former name with `extension.rename_session_choices`, which owns the write to
+check in SQL. For example, an extension data migration moves sessions' choices
+for approved renames through `context.rename_migrated_choices()`, which calls
+the host-only `extension.rename_session_choices` helper that owns the write to
 `session_extensions`. Reach another extension's tables through the
 [shared library](#shared-library-tables) that owns them.
 
@@ -672,7 +687,10 @@ tables. The host replaces it before an extension's callback runs:
 - `extension.upstream`, `fast_mode`, `cyber_catalog`, and `cyber_access` scope
   the `ModelContext` for the provider they ask.
 - `extension.compaction` and `extension.notes` scope the `compaction.Context`.
-- `extension.searches` scopes each provider's `web_search.Query`.
+- `extension.searches` scopes each provider's `web_search.Query`, while
+  `extension.session_searches` scopes kernel web search callbacks to the bound
+  kernel session with `session_storage_of` and rejects any mismatched
+  `query.session`.
 - `extension.transfers` scopes each adapter's `BindingsContext`, its
   `Activation`, and the handle its `disarm`, `occurrences`, and `refuse`
   receive, and gates the inbox in the `Activation`. The daemon passes them
@@ -725,8 +743,9 @@ or a reader's. Two lint rules enforce the contract in extension code:
 
 - `albedo_extension_raw_store` flags imports of internal and generated SDK
   modules (`albedo_sdk/store`, `albedo_sdk/core_tables`,
-  `albedo_sdk/extension/grants`, `albedo_sdk/oauth_flows`, and
-  `albedo_sdk/generated/sql/*`), host-only functions in
+  `albedo_sdk/extension/grants`, `albedo_sdk/oauth_flows`,
+  `albedo_sdk/settings_documents`, and `albedo_sdk/generated/sql/*`), host-only
+  functions in
   `albedo_sdk/{storage,peers,credential_store,settings_store,migration,host_resources,extension}`,
   raw-connection data functions
   (`albedo_sdk/images.{read_in,store_images,insert}` and
@@ -773,17 +792,16 @@ The SDK also enforces host boundaries at run time when a caller passes a
   `storage.require_host` (`fast_mode` returns `FastUnknown(reason)`, while the
   other three return `Error(reason)`).
 - **Session choice renames.**
-  `extension.rename_session_choices(ledger, former, name)` permits a host
-  handle, or an unbound extension handle belonging to `name`
-  (`storage.extension(ledger) == name` and `storage.session(ledger) == None`),
-  provided `former` and `name` are non-empty and distinct. It refuses any other
-  handle or invalid arguments with an error.
-- **Image writes and connection reads in `sdk/images`.** `images.store_images`
-  and `images.insert` check `storage.require_host` on `ledger` before writing
-  image payloads. `images.read_in` checks
-  `storage.reads_any_session_or_bound(ledger, capability.History)` on the
-  caller's connection, and `albedo_extension_raw_store` blocks `store_images`,
-  `insert`, and `read_in` in extension and shared-library code.
+  `extension.rename_session_choices(ledger, former, name)` is host-only
+  (`storage.require_host`), requires non-empty distinct names, and is blocked in
+  extensions by `albedo_extension_raw_store`. During `extension.migrate`, a
+  `DataMigration` moves session choices through
+  `context.rename_migrated_choices()`, which runs only approved renames (`"lcm"`
+  to `"coding-lcm"`) on the host handle and rejects other extensions.
+- **Image writes and connection reads in `sdk/images`.** `images.store_images`,
+  `images.insert`, and `images.read_in` all require a host handle via
+  `storage.require_host` on `ledger`, and `albedo_extension_raw_store` blocks
+  all three in extension and shared-library code.
 
 ### Core table operations
 
@@ -868,8 +886,10 @@ take a `name` and a
   names in the schema migration callback on the same connection.
 - `DataMigration(name, compatibility, run)` runs after core data migrations with
   a `DataMigrationContext` holding `storage` (the extension's handle), `home`
-  (the daemon home path), `backup` (the pre-upgrade backup path), and `origins`
-  (`worktree.Origins`). It returns the rows it rewrote.
+  (the daemon home path), `backup` (the pre-upgrade backup path), `origins`
+  (`worktree.Origins`), and `rename_migrated_choices`
+  (`fn() -> Result(Int, String)`), which runs only approved session choice
+  renames (`"lcm"` to `"coding-lcm"`). It returns the rows it rewrote.
 
 Mark a migration `Breaking` when a build without it would misread or lose the
 extension's data, for example after a rename or a format rewrite. The host
@@ -1058,8 +1078,10 @@ with a stand-in of the same type:
 - On `host.Context`, a denied `Providers` capability passes empty lists for
   `searches` and `imagegens` without logging because reading a list calls
   nothing. On `Startup.peers` and `host.Context.peers`, a denied `Providers`
-  capability passes `peers.denied`, whose `register` returns the refusal error
-  and whose `lookup` logs the refusal once per hour and returns `None`.
+  capability passes `peers.denied`, whose `register` returns the refusal error,
+  whose `lookup_status` logs the refusal once per hour and returns
+  `Unavailable`, and whose `lookup` therefore logs once per hour and returns
+  `None`.
 - A denied `worktrees` capability (missing `Worktrees` or `Sessions`) returns
   the refusal on every operation, and returns `None` from `for_session` and
   `running_occupant`.
@@ -1074,24 +1096,42 @@ unchanged.
 ### Peer service registry
 
 The runtime starts one unnamed peer registry actor per runtime with
-[`peers.start`](../packages/albedo_sdk/src/albedo_sdk/peers.gleam) and registers
-its stop callback with `storage.stop_before_close`. The host exposes this
-`peers.Peers` handle on `Startup.peers` and `host.Context.peers`, both gated
-under `capability.Providers`.
+[`peers.start(installed)`](../packages/albedo_sdk/src/albedo_sdk/peers.gleam)
+and registers its stop callback with `storage.stop_before_close`. Passing
+`installed` lets lookups distinguish a missing publisher from one that has not
+registered yet. The host exposes this `peers.Peers` handle on `Startup.peers`
+and `host.Context.peers`, both gated under `capability.Providers`.
+
+Each service is identified by an opaque `peers.Key(id, publisher, consumers)`,
+such as `peers.discord_memory()` (publisher `"honcho"`, consumer `"discord"`)
+and `peers.discord_gateway()` (publisher `"discord"`, consumer `"honcho"`).
+`peers.register` succeeds only on a scoped handle whose owner equals
+`key.publisher` and remains active. `peers.lookup_status` returns
+`peers.Status`:
+
+- `Present(service)` when the caller is `"host"` (unscoped) or an active
+  extension listed in `key.consumers` and the entry is registered
+- `NotInstalled` when `key.publisher` is not in `installed`
+- `Starting` when `key.publisher` is installed and startup has not settled
+- `Unavailable` when startup settled without an entry or when the caller is
+  unauthorized or inactive
+
+`peers.lookup` maps `Present(service)` to `Some(service)` and every other
+`Status` to `None`.
 
 During `extension.install`, the host wraps `host.peers` with
 `peers.scope(host.peers, extension.name)` before gating `Startup`, so
-`peers.register` tags each registered entry with that owning extension. After
-startup plugins finish and dependency or conflict quarantine cascades settle,
-`extension.install` calls `peers.retain(host.peers, active_names)` to drop
-registrations owned by any quarantined extension while keeping active
-extensions' entries. During route dispatch, `extension.scoped` wraps
-`context.peers` with `peers.scope(context.peers, extension.name)` before calling
-`gate_host`, so routes with `Providers` can register and look up typed services
-under `peers.Key` values such as `peers.discord_gateway()` and
-`peers.discord_memory()`. `peers.start`, `peers.empty`, `peers.denied`,
-`peers.scope`, and `peers.retain` are host-only and blocked in extension code by
-`albedo_extension_raw_store`.
+`peers.register` tags each entry with its publisher. After startup plugins
+finish and dependency or conflict quarantine cascades settle,
+`extension.install` calls `peers.retain(host.peers, active_names)` to update the
+active extension list, mark startup settled, and drop registrations owned by
+quarantined extensions. `retain` is a no-op on scoped handles. During route
+dispatch, `extension.scoped` wraps `context.peers` with
+`peers.scope(context.peers, extension.name)` before calling `gate_host`.
+`peers.start`, `peers.empty`, `peers.denied`, `peers.scope`, and `peers.retain`
+are host-only and blocked in extension and shared-library code by
+`albedo_extension_raw_store`, while `peers.register`, `peers.lookup`, and
+`peers.lookup_status` stay allowed.
 
 ### Capability-checked SDK functions
 
@@ -1116,7 +1156,10 @@ of a session other than one its caller passed in requires `Sessions`:
 `sessions.occupied` returns no ID, yet it reveals whether any session works in a
 workspace, so it requires `Sessions` too. `family.set_role` and
 `family.set_verifier` change another session's family row, so they require
-`SessionControl`.
+`SessionControl`. `images.reader` and `history.read_input` are also in
+`capability.functions` under `History` (`storage.permit`) because reading
+arbitrary image payloads by hash or unpacking arbitrary input payloads is not
+scoped to one session.
 
 Several functions require multiple capabilities. `search.candidates` requires
 both `Sessions` and `History` because it finds other sessions by what their
@@ -1140,25 +1183,29 @@ stored history:
 - **Transcript:** `history.snapshot`, `source_stats`, `latest_user_seq`,
   `rows_before`, `fold_sources`, `conversation_page`, `uploaded_image`, `seqs`,
   `spans`, `tool.transcript_read`, `tool.source_page`, `search.newest`, `page`,
-  `page_without`, `running_call`, and `transcript_grep`.
+  `page_without`, `running_call`, and `transcript_grep`. (`sdk/search` unpacks
+  transcript rows with a no-op image hash reader because `tool.row_text` formats
+  image metadata and prose.)
 - **Request history:** `request_history.last_turn` and
   `request_history.outputs`.
-- **Images:** `images.reader` and `images.bytes`.
+- **Images:** `images.bytes`.
 - **Kernel journal:** `journal.get`, `find_call`, `draft`, `prepare`,
   `unfinished`, `recent`, `trace`, and `saved_trace`.
 
 Each per-session reader calls `storage.permit_session` with the session it
-reads, and `images.reader` and `images.bytes` call
-`storage.reads_any_session_or_bound(ledger, capability.History)` because they
-read stored payloads by content hash without a session ID. Both checks apply
-these rules:
+reads, while `images.bytes` calls
+`storage.reads_any_session_or_bound(ledger, capability.History)` and checks
+authorization in two steps:
 
-- A host handle reads any session.
-- A handle bound to a session reads that session (and any content-hashed image
-  payload) without a capability.
-- An unbound extension handle reads any session or image payload only when its
-  extension declares `History` (`images.reader` and `images.bytes` return
-  `Error(Nil)` when an unbound handle lacks `History`).
+- A host handle or an unbound extension handle declaring `History` reads any
+  session (`images.bytes` returns `Error(Nil)` when an unbound handle lacks
+  `History`).
+- A handle bound to a session reads that session's rows (`history.fold_sources`
+  and `history.uploaded_image` attach session-scoped `StoredData.read` closures
+  only after `storage.permit_session` succeeds). On `StoredData`, `images.bytes`
+  decodes that `read` closure first and only falls back to a content-hash lookup
+  when `storage.permit(ledger, "albedo_sdk/images", "reader")` passes (host
+  handle or declared `History`).
 
 The same rule covers a session's letters under `Correspondence` instead of
 `History`. The [`sdk/mail`](../packages/albedo_sdk/src/albedo_sdk/mail.gleam)
@@ -1248,11 +1295,14 @@ Family facts such as `family.role`, `family.closed`, `family.owns`, and
 `family.name_of` stay plain because they address a session without reading its
 history. So do `sessions.names`, `standing`, `standing_in`, and `importing`,
 which report only on sessions named by their caller, and `transfer.occurred_in`,
-which reads no session's data. `images.bytes` and `images.reader` check
-`storage.reads_any_session_or_bound(ledger, capability.History)` because they
-read stored image payloads by content hash without a session ID. A host handle,
-a session-bound handle, or an unbound handle declaring `History` passes, while
-an unbound handle without `History` receives `Error(Nil)`. Finding another
+which reads no session's data. `images.reader` and `history.read_input` check
+`storage.permit` under `capability.History`, so a host handle or an extension
+handle declaring `History` passes. `images.bytes` checks
+`storage.reads_any_session_or_bound(ledger, capability.History)`: a host handle,
+a session-bound handle (via its `StoredData.read` closure), or an unbound handle
+declaring `History` passes, while an unbound handle without `History` receives
+`Error(Nil)`, and hash fallback requires `History` via
+`storage.permit(ledger, "albedo_sdk/images", "reader")`. Finding another
 session's ID still takes a `Sessions` function, and reading its history takes
 `History`.
 
@@ -1260,14 +1310,17 @@ Callbacks that hold only a connection (from `storage.snapshot`, `storage.query`,
 or a connection-receiving plugin) have no handle to check. Readers that take a
 connection and read a session's stored data therefore stay in core, such as
 `session_rows.read_info`, `transcript_rows.snapshot`, `journal.traces_in`, and
-`cell_storage.session_hashes`, which extension code cannot import. The
-`albedo_extension_raw_store` lint rule also refuses SDK raw-connection functions
-(`images.read_in`, `images.store_images`, `images.insert`, and `follow.apply`)
-in extension and shared-library code. Read through handle-taking counterparts
-instead, such as `history.get`, `history.snapshot`, `request_history.last_turn`,
-`images.reader`, or `images.bytes`. Transfer exports collect the images named by
-moved sessions' kernel cells in core (`cell_storage.export_image_hashes` in
-`transfers.images`), not in the kernel's transfer adapter.
+`cell_storage.session_hashes`, which extension code cannot import.
+`images.read_in`, `images.store_images`, and `images.insert` also enforce
+`storage.require_host` at runtime, and `albedo_extension_raw_store` refuses SDK
+raw-connection functions (`images.read_in`, `images.store_images`,
+`images.insert`, and `follow.apply`) in extension and shared-library code. Read
+through handle-taking counterparts instead, such as `history.get`,
+`history.snapshot`, `request_history.last_turn`, or `images.bytes` (plus
+`images.reader` when `History` is declared). Transfer exports collect the images
+named by moved sessions' kernel cells in core
+(`cell_storage.export_image_hashes` in `transfers.images`), not in the kernel's
+transfer adapter.
 
 `History` is separate from `Sessions` so discovery does not imply reading.
 `links` and `worktrees` list sessions and their metadata without reading
@@ -1401,17 +1454,19 @@ whole row and its pings.
   and has open.
 - **Images and codecs (`sdk/images`, `sdk/image_codec`).**
   [`sdk/images`](../packages/albedo_sdk/src/albedo_sdk/images.gleam) owns image
-  payload reads and inserts. `images.reader` and `images.bytes` check
-  `storage.reads_any_session_or_bound(ledger, capability.History)` so only a
-  host handle, a session-bound handle, or an unbound handle declaring `History`
-  can read payloads (`Error(Nil)` otherwise). `images.read_in` enforces the same
-  check on the caller's connection, while `images.store_images` and
-  `images.insert` require a host handle through `storage.require_host` (and
-  `insert` validates 64-character lowercase hex SHA-256 hashes and canonical
-  padded base64 payloads). `albedo_extension_raw_store` refuses `read_in`,
-  `store_images`, and `insert` in extension and shared-library code. The daemon
-  keeps the `images` schema, release, and elision, and runs every statement on
-  the table ([core table operations](#core-table-operations)).
+  payload reads and inserts. `images.reader` requires a host handle or `History`
+  via `storage.permit(ledger, "albedo_sdk/images", "reader")`. `images.bytes`
+  checks `storage.reads_any_session_or_bound(ledger, capability.History)` (so an
+  unbound extension handle without `History` receives `Error(Nil)`), decodes
+  `InlineData` or a session row's `StoredData.read` closure first, and only
+  falls back to a hash lookup when `storage.permit` grants `images.reader`.
+  `images.read_in`, `images.store_images`, and `images.insert` require a host
+  handle through `storage.require_host` (and `insert` validates 64-character
+  lowercase hex SHA-256 hashes, canonical padded base64 payloads, and hash
+  digests). `albedo_extension_raw_store` refuses `read_in`, `store_images`, and
+  `insert` in extension and shared-library code. The daemon keeps the `images`
+  schema, release, and elision, and runs every statement on the table
+  ([core table operations](#core-table-operations)).
   [`sdk/image_codec`](../packages/albedo_sdk/src/albedo_sdk/image_codec.gleam)
   owns historical image row packing, validated loading with lazy readers, legacy
   compaction fingerprints, image externalization, referenced-hash scans, and
@@ -1547,13 +1602,17 @@ an interface to its host routes, not a separate permission grant. Its module is
 Use `python_modules` for modules owned by one contribution and
 `shared_python_modules` for modules intentionally shared across contributions or
 extensions (such as `"mcp"` shared by configured servers, the editor overlay,
-and MCP events). `extension.module_clash` allows multiple extensions or plugins
-to name the same module only when every contributor lists it in
+and MCP events). `extension.module_clash` normalizes names canonically
+(prefixing undotted names with `"albedo_plugins."`, so `"mcp"` and
+`"albedo_plugins.mcp"` match) and allows multiple extensions or plugins to share
+a canonical module only when every contributor lists it in
 `shared_python_modules`. `composition.python_modules` and
-`selection.preload_modules` collect both fields with
-`extension.all_python_modules` and deduplicate them so a shared module loads
-once. Any overlap where a contributor lists the module in `python_modules`, or
-declaring the same module in both `python_modules` and `shared_python_modules`
+`composition.declared_python_modules` (called by `selection.preload_modules`)
+collect both fields with `extension.all_python_modules` and deduplicate them
+with `extension.unique_python_modules`, which deduplicates by canonical module
+name while keeping the first spelling so a shared module loads once. Any overlap
+where a contributor lists the canonical module in `python_modules`, or declaring
+the same canonical module in both `python_modules` and `shared_python_modules`
 even within one extension, fails installation and composition checks.
 
 Declare a binding's module in a static `ToolPlugin` unless loading depends on

@@ -571,7 +571,7 @@ pub fn python_modules(composition: Composition) -> List(String) {
     list.flat_map(contributions(composition), fn(item) {
       extension.all_python_modules(item.value)
     })
-    |> list.unique
+    |> extension.unique_python_modules
   case hooked(composition) {
     False -> modules
     True -> list.append(modules, ["hook"])
@@ -590,7 +590,7 @@ pub fn declared_python_modules(
   extensions
   |> list.flat_map(extension.declared)
   |> list.flat_map(extension.all_python_modules)
-  |> list.unique
+  |> extension.unique_python_modules
   |> list.append(["hook"])
 }
 

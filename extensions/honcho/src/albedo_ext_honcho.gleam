@@ -51,9 +51,11 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   let manager = worker.new()
   let gateway = fn() { peers.lookup(host.peers, peers.discord_gateway()) }
   let attachment: ledger.Lookup = fn(session) {
-    case gateway() {
-      Some(peer) -> peer.attachment(session)
-      None -> Ok(#(None, ""))
+    case peers.lookup_status(host.peers, peers.discord_gateway()) {
+      peers.Present(peer) -> peer.attachment(session)
+      peers.NotInstalled -> Ok(#(None, ""))
+      peers.Starting | peers.Unavailable ->
+        Error("Discord attachment state is unavailable")
     }
   }
   let allowed: discord.Allowed = fn(session, bot, channel, author, message) {

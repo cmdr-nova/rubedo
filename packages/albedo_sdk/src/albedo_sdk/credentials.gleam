@@ -10,9 +10,11 @@ import albedo_sdk/credential_store.{type Object}
 import albedo_sdk/key_accounts
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/rotation
+import albedo_sdk/settings_documents
 import albedo_sdk/settings_store
 import gleam/bit_array
-import gleam/dict
+import gleam/bool
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -153,6 +155,44 @@ pub fn service(
   )
   decode.run(saved, decode.at([section], decoder))
   |> result.replace_error("Service credential is invalid")
+}
+
+/// The `mcp` section of `creds.json`: each server's saved secrets. An absent
+/// file has none.
+pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
+  credential_store.mcp(home) |> result.map_error(atom.to_dynamic)
+}
+
+/// Atomically read, change, and save one section of `creds.json` under `home`'s
+/// settings lock. Unchanged sections skip committing.
+pub fn update_section(
+  home: String,
+  section: String,
+  change: fn(Dict(String, Dynamic)) -> Result(Dict(String, Dynamic), String),
+) -> Result(Nil, String) {
+  use <- bool.guard(
+    section == "",
+    Error("credential section name cannot be empty"),
+  )
+  settings_documents.with_lock(home, fn() {
+    use creds <- result.try(settings_documents.read(home, "creds.json"))
+    use document <- result.try(
+      decode.run(creds, decode.dict(decode.string, decode.dynamic))
+      |> result.replace_error("invalid settings"),
+    )
+    use current <- result.try(settings_documents.object(creds, section))
+    use next <- result.try(change(current))
+    case next == current {
+      True -> Ok(Nil)
+      False -> {
+        let updated = dict.insert(document, section, dyn(next))
+        settings_documents.commit_group(
+          home,
+          dict.from_list([#("creds.json", dyn(updated))]),
+        )
+      }
+    }
+  })
 }
 
 fn read_config(home: String) -> Result(Dynamic, Nil) {

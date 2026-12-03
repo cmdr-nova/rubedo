@@ -6,7 +6,9 @@ import albedo_sdk/capability
 import albedo_sdk/command
 import albedo_sdk/compaction
 import albedo_sdk/core_tables
+import albedo_sdk/credentials
 import albedo_sdk/extension
+import albedo_sdk/history
 import albedo_sdk/hosts
 import albedo_sdk/images
 import albedo_sdk/input
@@ -14,22 +16,29 @@ import albedo_sdk/kernel
 import albedo_sdk/key_environment
 import albedo_sdk/links
 import albedo_sdk/location
+import albedo_sdk/migration
 import albedo_sdk/peers
 import albedo_sdk/selection
 import albedo_sdk/session_control
+import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript_codec
 import albedo_sdk/transfer
+import albedo_sdk/web_search
 import albedo_sdk/worktree
 import albedo_sqlite
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/http
 import gleam/http/request
 import gleam/http/response
+import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -253,31 +262,85 @@ pub fn images_reader_and_bytes_gate_unbound_extension_handles_test() -> Nil {
   let raw = <<"hello-image":utf8>>
   let b64 = bit_array.base64_encode(raw, True)
   let hash = digest.hex(digest.sha256(<<b64:utf8>>))
+  let raw_b = <<"session-b-image":utf8>>
+  let b64_b = bit_array.base64_encode(raw_b, True)
+  let hash_b = digest.hex(digest.sha256(<<b64_b:utf8>>))
   let assert Ok(Nil) =
-    storage.query(host, fn(db) { images.insert(host, db, [#(hash, b64)]) })
+    storage.query(host, fn(db) {
+      images.insert(host, db, [#(hash, b64), #(hash_b, b64_b)])
+    })
   let assert Ok(img) = types.image("image/png", b64, 1, 1, 11)
+  let assert Ok(stored_a) =
+    types.stored_image(
+      "image/png",
+      hash,
+      string.byte_size(b64),
+      fn() { Ok(b64) },
+      1,
+      1,
+      bit_array.byte_size(raw),
+    )
+  let assert Ok(stored_b_raw) =
+    types.stored_image(
+      "image/png",
+      hash_b,
+      string.byte_size(b64_b),
+      fn() { Error(Nil) },
+      1,
+      1,
+      bit_array.byte_size(raw_b),
+    )
 
   let unbound_denied = storage.declare(storage.new(ledger, "ext", []), [])
-  let bound = storage.bind(unbound_denied, "session-1")
+  let bound = storage.bind(unbound_denied, "session-a")
   let unbound_history =
     storage.declare(storage.new(ledger, "ext", []), [capability.History])
+  let bound_history = storage.bind(unbound_history, "session-a")
 
+  // images.reader requires History across sessions and refuses unprivileged bound handles.
   assert images.reader(unbound_denied)(hash) == Error(Nil)
-  assert images.bytes(unbound_denied, img) == Error(Nil)
-  assert images.reader(bound)(hash) == Ok(b64)
-  assert images.bytes(bound, img) == Ok(raw)
+  assert images.reader(bound)(hash) == Error(Nil)
   assert images.reader(unbound_history)(hash) == Ok(b64)
+  assert images.reader(bound_history)(hash) == Ok(b64)
+
+  // images.read_in is host-only.
+  assert storage.query(host, fn(db) { images.read_in(host, db, hash) })
+    == Ok(b64)
+  assert storage.query(unbound_denied, fn(db) {
+      images.read_in(unbound_denied, db, hash)
+    })
+    == Error(Nil)
+  assert storage.query(bound, fn(db) { images.read_in(bound, db, hash) })
+    == Error(Nil)
+  assert storage.query(unbound_history, fn(db) {
+      images.read_in(unbound_history, db, hash)
+    })
+    == Error(Nil)
+
+  // images.bytes enforces two-session isolation for StoredData.
+  assert images.bytes(unbound_denied, img) == Error(Nil)
+  assert images.bytes(unbound_denied, stored_a) == Error(Nil)
+  assert images.bytes(bound, img) == Ok(raw)
+  assert images.bytes(bound, stored_a) == Ok(raw)
+  assert images.bytes(bound, stored_b_raw) == Error(Nil)
   assert images.bytes(unbound_history, img) == Ok(raw)
+  assert images.bytes(unbound_history, stored_b_raw) == Ok(raw_b)
+
+  // history.read_input requires History across sessions.
+  let packed = transcript_codec.pack(types.User("hello"))
+  assert history.read_input(unbound_denied, packed) == Error(Nil)
+  assert history.read_input(bound, packed) == Error(Nil)
+  assert history.read_input(unbound_history, packed) == Ok(types.User("hello"))
+  assert history.read_input(host, packed) == Ok(types.User("hello"))
   store.close(ledger)
 }
 
 pub fn links_create_in_requires_host_or_declared_table_test() -> Nil {
   let ledger = test_store()
   let host = storage.host(ledger)
-  let without_table = storage.declare(storage.new(ledger, "other", []), [])
+  let without_table = storage.declare(storage.new(ledger, "ext", []), [])
   let with_table =
     storage.declare(storage.new(ledger, "links", ["workspace_links"]), [])
-
   let assert Error(_) =
     storage.query(without_table, fn(db) { links.create_in(without_table, db) })
   let assert Ok(Nil) =
@@ -420,6 +483,10 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
   let assert Error(_) = adapter.occurrences(declared, ["s"], 0)
   let assert Error(_) =
     adapter.refuse(declared, transfer.Arrival(transfer.Webhook, "id", "s"))
+  let assert Error(_) =
+    storage.query(host, fn(db) {
+      adapter.activate(transfer.Activation(["s"], dummy_inbox(), declared), db)
+    })
 
   let assert Some(comp) = extension.compaction(installed)
   let comp_ctx =
@@ -513,22 +580,147 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
   // Ensure none of the gated extension callbacks ran.
   assert process.receive(reached, 0) == Error(Nil)
 
-  // rename_session_choices checks host vs owning-unbound vs bad arguments.
+  // rename_session_choices requires host and valid distinct non-empty names.
   let host_startup = extension.Startup(..startup, storage: host)
   let assert Ok(#(_, [])) = extension.install([], [], [], host_startup)
   let assert Error(_) =
     extension.rename_session_choices(declared, "old", "other")
+  let assert Error(_) = extension.rename_session_choices(declared, "old", "ext")
   let assert Error(_) = extension.rename_session_choices(bound, "old", "ext")
   let assert Error(_) = extension.rename_session_choices(host, "ext", "ext")
   let assert Error(_) = extension.rename_session_choices(host, "", "ext")
   let assert Error(_) = extension.rename_session_choices(host, "old", "")
-  let assert Ok(0) = extension.rename_session_choices(declared, "old", "ext")
   let assert Ok(0) = extension.rename_session_choices(host, "old", "ext")
   store.close(ledger)
 }
 
+pub fn extension_migrate_gates_session_choice_renames_test() -> Nil {
+  let ledger = test_store()
+  let host = storage.host(ledger)
+  let startup =
+    extension.Startup(
+      dummy_inbox(),
+      fn(_, _, _) { Nil },
+      dummy_selection(),
+      peers.empty(),
+      host,
+    )
+  let assert Ok(#(_, [])) = extension.install([], [], [], startup)
+  let assert Ok(Nil) =
+    storage.query(host, fn(db) {
+      use _ <- result.try(
+        albedo_sqlite.run(
+          "INSERT INTO session_extensions(session, name, enabled) VALUES(?1, ?2, ?3)",
+          on: db,
+          with: [sqlight.text("s1"), sqlight.text("lcm"), sqlight.int(1)],
+        ),
+      )
+      use _ <- result.try(
+        albedo_sqlite.run(
+          "INSERT INTO session_extensions(session, name, enabled) VALUES(?1, ?2, ?3)",
+          on: db,
+          with: [sqlight.text("s2"), sqlight.text("lcm"), sqlight.int(0)],
+        ),
+      )
+      use _ <- result.try(
+        albedo_sqlite.run(
+          "INSERT INTO session_extensions(session, name, enabled) VALUES(?1, ?2, ?3)",
+          on: db,
+          with: [sqlight.text("s1"), sqlight.text("other"), sqlight.int(1)],
+        ),
+      )
+      albedo_sqlite.run(
+        "INSERT INTO session_extensions(session, name, enabled) VALUES(?1, ?2, ?3)",
+        on: db,
+        with: [sqlight.text("s2"), sqlight.text("other"), sqlight.int(0)],
+      )
+    })
+
+  let read_choices = fn() {
+    storage.query(host, fn(db) {
+      albedo_sqlite.rows(
+        "SELECT session, name, enabled FROM session_extensions ORDER BY session, name",
+        on: db,
+        with: [],
+        expecting: {
+          use session <- decode.field(0, decode.string)
+          use name <- decode.field(1, decode.string)
+          use enabled <- decode.field(2, decode.int)
+          decode.success(#(session, name, enabled))
+        },
+      )
+    })
+  }
+  let migrate_ext = fn(ext_name, migration_name) {
+    extension.Extension(
+      ext_name,
+      ext_name,
+      [],
+      [
+        extension.MigrationPlugin(
+          extension.DataMigration(
+            migration_name,
+            migration.Additive,
+            fn(ctx: extension.DataMigrationContext) {
+              ctx.rename_migrated_choices()
+            },
+          ),
+        ),
+      ],
+      extension.no_initialise,
+      tables: [],
+      uses: [],
+    )
+  }
+
+  // Unapproved extension is refused and leaves all session_extensions rows intact.
+  let assert Error(_) =
+    extension.migrate(
+      [migrate_ext("unapproved", "unapproved-rename")],
+      ledger,
+      "/tmp",
+      worktree.no_origins(),
+      "/tmp/backup",
+    )
+  assert read_choices()
+    == Ok([
+      #("s1", "lcm", 1),
+      #("s1", "other", 1),
+      #("s2", "lcm", 0),
+      #("s2", "other", 0),
+    ])
+
+  // Approved coding-lcm extension renames enabled=1 and enabled=0 "lcm" rows while preserving "other".
+  let assert Ok([#("coding-lcm-rename", 2)]) =
+    extension.migrate(
+      [migrate_ext("coding-lcm", "coding-lcm-rename")],
+      ledger,
+      "/tmp",
+      worktree.no_origins(),
+      "/tmp/backup",
+    )
+  assert read_choices()
+    == Ok([
+      #("s1", "coding-lcm", 1),
+      #("s1", "other", 1),
+      #("s2", "coding-lcm", 0),
+      #("s2", "other", 0),
+    ])
+
+  // Re-running is idempotent.
+  let assert Ok([#("coding-lcm-rename", 0)]) =
+    extension.migrate(
+      [migrate_ext("coding-lcm", "coding-lcm-rename")],
+      ledger,
+      "/tmp",
+      worktree.no_origins(),
+      "/tmp/backup",
+    )
+  store.close(ledger)
+}
+
 pub fn peers_support_order_independent_lookup_denial_and_retain_test() -> Nil {
-  let assert Ok(#(reg_ab, stop_ab)) = peers.start()
+  let assert Ok(#(reg_ab, stop_ab)) = peers.start(["discord", "honcho"])
   let gateway =
     peers.DiscordGateway(
       attachment: fn(_) { Ok(#(None, "")) },
@@ -538,37 +730,248 @@ pub fn peers_support_order_independent_lookup_denial_and_retain_test() -> Nil {
   let memory =
     peers.DiscordMemory(capture: fn(_) { Ok(True) }, wake: fn(_) { Nil })
 
-  // Gateway first, then memory.
   let scoped_discord = peers.scope(reg_ab, "discord")
   let scoped_honcho = peers.scope(reg_ab, "honcho")
+  let scoped_other = peers.scope(reg_ab, "other")
+  let scoped_imposter = peers.scope(scoped_discord, "honcho")
+
+  // Before registration while unsettled, authorized consumers and host see Starting;
+  // unauthorized callers see Unavailable.
+  assert peers.lookup_status(scoped_discord, peers.discord_memory())
+    == peers.Starting
+  assert peers.lookup(scoped_discord, peers.discord_memory()) == None
+  assert peers.lookup_status(scoped_honcho, peers.discord_gateway())
+    == peers.Starting
+  assert peers.lookup(scoped_honcho, peers.discord_gateway()) == None
+  assert peers.lookup_status(reg_ab, peers.discord_memory()) == peers.Starting
+  assert peers.lookup_status(reg_ab, peers.discord_gateway()) == peers.Starting
+  assert peers.lookup_status(scoped_discord, peers.discord_gateway())
+    == peers.Unavailable
+  assert peers.lookup(scoped_discord, peers.discord_gateway()) == None
+  assert peers.lookup_status(scoped_other, peers.discord_memory())
+    == peers.Unavailable
+  assert peers.lookup(scoped_other, peers.discord_memory()) == None
+
+  // Unauthorized registration fails without modifying entries.
+  let assert Error(_) = peers.register(reg_ab, peers.discord_gateway(), gateway)
+  let assert Error(_) =
+    peers.register(scoped_discord, peers.discord_memory(), memory)
+  let assert Error(_) =
+    peers.register(scoped_honcho, peers.discord_gateway(), gateway)
+  let assert Error(_) =
+    peers.register(scoped_imposter, peers.discord_memory(), memory)
+  let assert Error(_) =
+    peers.register(scoped_other, peers.discord_gateway(), gateway)
+  assert peers.lookup_status(reg_ab, peers.discord_gateway()) == peers.Starting
+  assert peers.lookup_status(reg_ab, peers.discord_memory()) == peers.Starting
+
+  // Authorized publishers register in either order and authorized consumers see Present.
   let assert Ok(Nil) =
     peers.register(scoped_discord, peers.discord_gateway(), gateway)
   let assert Ok(Nil) =
     peers.register(scoped_honcho, peers.discord_memory(), memory)
+  let assert peers.Present(_) =
+    peers.lookup_status(scoped_honcho, peers.discord_gateway())
+  let assert Some(_) = peers.lookup(scoped_honcho, peers.discord_gateway())
+  let assert peers.Present(_) =
+    peers.lookup_status(scoped_discord, peers.discord_memory())
+  let assert Some(_) = peers.lookup(scoped_discord, peers.discord_memory())
   let assert Some(_) = peers.lookup(reg_ab, peers.discord_gateway())
   let assert Some(_) = peers.lookup(reg_ab, peers.discord_memory())
+  assert peers.lookup_status(scoped_other, peers.discord_gateway())
+    == peers.Unavailable
+  assert peers.lookup(scoped_other, peers.discord_gateway()) == None
+  assert peers.lookup_status(scoped_discord, peers.discord_gateway())
+    == peers.Unavailable
 
-  // Retain prunes quarantined owner's registrations while keeping survivors.
+  // Scoped retain is ignored; host retain prunes quarantined owners and settles status.
+  peers.retain(scoped_discord, ["honcho"])
+  let assert Some(_) = peers.lookup(reg_ab, peers.discord_gateway())
   peers.retain(reg_ab, ["honcho"])
-  let assert None = peers.lookup(reg_ab, peers.discord_gateway())
+  assert peers.lookup_status(reg_ab, peers.discord_gateway())
+    == peers.Unavailable
+  assert peers.lookup(reg_ab, peers.discord_gateway()) == None
+  assert peers.lookup_status(scoped_honcho, peers.discord_gateway())
+    == peers.Unavailable
+  assert peers.lookup(scoped_honcho, peers.discord_gateway()) == None
+  let assert peers.Present(_) =
+    peers.lookup_status(reg_ab, peers.discord_memory())
   let assert Some(_) = peers.lookup(reg_ab, peers.discord_memory())
+  // Quarantined caller can no longer look up or register.
+  assert peers.lookup_status(scoped_discord, peers.discord_memory())
+    == peers.Unavailable
+  assert peers.lookup(scoped_discord, peers.discord_memory()) == None
+  let assert Error(_) =
+    peers.register(scoped_discord, peers.discord_gateway(), gateway)
   stop_ab()
 
   // Memory first, then gateway.
-  let assert Ok(#(reg_ba, stop_ba)) = peers.start()
-  let assert Ok(Nil) = peers.register(reg_ba, peers.discord_memory(), memory)
-  let assert Ok(Nil) = peers.register(reg_ba, peers.discord_gateway(), gateway)
+  let assert Ok(#(reg_ba, stop_ba)) = peers.start(["discord", "honcho"])
+  let assert Ok(Nil) =
+    peers.register(
+      peers.scope(reg_ba, "honcho"),
+      peers.discord_memory(),
+      memory,
+    )
+  let assert Ok(Nil) =
+    peers.register(
+      peers.scope(reg_ba, "discord"),
+      peers.discord_gateway(),
+      gateway,
+    )
   let assert Some(_) = peers.lookup(reg_ba, peers.discord_memory())
   let assert Some(_) = peers.lookup(reg_ba, peers.discord_gateway())
   stop_ba()
 
-  // Denied peers refuses register and lookup.
+  // Uninstalled publisher reports NotInstalled before and after retain.
+  let assert Ok(#(reg_no_honcho, stop_no_honcho)) = peers.start(["discord"])
+  let discord_only = peers.scope(reg_no_honcho, "discord")
+  assert peers.lookup_status(discord_only, peers.discord_memory())
+    == peers.NotInstalled
+  assert peers.lookup(discord_only, peers.discord_memory()) == None
+  assert peers.lookup_status(reg_no_honcho, peers.discord_memory())
+    == peers.NotInstalled
+  let assert Error(_) =
+    peers.register(
+      peers.scope(reg_no_honcho, "honcho"),
+      peers.discord_memory(),
+      memory,
+    )
+  peers.retain(reg_no_honcho, ["discord"])
+  assert peers.lookup_status(discord_only, peers.discord_memory())
+    == peers.NotInstalled
+  stop_no_honcho()
+
+  // Empty and denied peers report Unavailable/None.
+  assert peers.lookup_status(peers.empty(), peers.discord_gateway())
+    == peers.Unavailable
+  assert peers.lookup(peers.empty(), peers.discord_gateway()) == None
   let refused = peers.denied(fn() { "denied" })
   let assert Error("denied") =
     peers.register(refused, peers.discord_gateway(), gateway)
+  assert peers.lookup_status(refused, peers.discord_gateway())
+    == peers.Unavailable
   let assert None = peers.lookup(refused, peers.discord_gateway())
   Nil
 }
+
+pub fn extension_session_searches_reject_mismatch_and_bind_session_test() -> Nil {
+  let ledger = test_store()
+  let host = storage.host(ledger)
+  let declared = storage.declare(storage.new(ledger, "ext", []), [])
+  let reached = process.new_subject()
+  let search_ext =
+    extension.Extension(
+      "search-ext",
+      "search-ext",
+      [],
+      [
+        extension.SearchPlugin(
+          web_search.Provider("fake", "Fake", fn(query: web_search.Query) {
+            process.send(reached, storage.session(query.storage))
+            Ok(web_search.Answer("ok", []))
+          }),
+        ),
+      ],
+      extension.no_initialise,
+      tables: [],
+      uses: [],
+    )
+  let assert [provider] =
+    extension.session_searches([search_ext], ledger, "session-a")
+  let assert Error("search query session mismatch") =
+    provider.search(web_search.Query("q", 5, "session-b", host))
+  assert process.receive(reached, 0) == Error(Nil)
+
+  let assert Ok(answer) =
+    provider.search(web_search.Query("q", 5, "session-a", declared))
+  assert answer.text == "ok"
+  assert process.receive(reached, 0) == Ok(Some("session-a"))
+  store.close(ledger)
+}
+
+pub fn unique_python_modules_deduplicates_canonical_names_test() -> Nil {
+  assert extension.unique_python_modules(["mcp", "albedo_plugins.mcp"])
+    == ["mcp"]
+  assert extension.unique_python_modules(["albedo_plugins.mcp", "mcp"])
+    == ["albedo_plugins.mcp"]
+  assert extension.unique_python_modules([
+      "alpha",
+      "albedo_plugins.beta",
+      "albedo_plugins.alpha",
+      "beta",
+    ])
+    == ["alpha", "albedo_plugins.beta"]
+  Nil
+}
+
+pub fn settings_and_credentials_section_helpers_test() -> Nil {
+  let home =
+    "/tmp/albedo-sdk-boundary-test-"
+    <> int.to_string(int.absolute_value(unique_integer()))
+  let _ = make_dir(home)
+
+  // Missing documents read as empty; empty section names fail.
+  let assert Error(_) = settings.read_extension_section(home, "")
+  assert settings.read_extension_section(home, "mcp") == Ok(dict.new())
+  assert credentials.mcp_secrets(home) == Ok(dict.new())
+  let assert Error(_) = credentials.update_section(home, "", fn(s) { Ok(s) })
+
+  // Unchanged section update does not write creds.json.
+  let assert Ok(Nil) =
+    credentials.update_section(home, "honcho", fn(s) { Ok(s) })
+  assert read_file(home <> "/creds.json") |> result.is_error
+
+  // Changed section writes creds.json and preserves other sections.
+  let _ =
+    write_file(
+      home <> "/extensions.json",
+      json.object([
+        #("mcp", json.object([#("servers", json.object([]))])),
+      ])
+        |> json.to_string,
+    )
+  let assert Ok(ext_sec) = settings.read_extension_section(home, "mcp")
+  assert dict.has_key(ext_sec, "servers")
+
+  let assert Ok(Nil) =
+    credentials.update_section(home, "honcho", fn(s) {
+      Ok(dict.insert(s, "token", dynamic.string("abc")))
+    })
+  let assert Ok(Nil) =
+    credentials.update_section(home, "mcp", fn(s) {
+      Ok(dict.insert(
+        s,
+        "srv",
+        dynamic.properties([
+          #(dynamic.string("bearerToken"), dynamic.string("tok")),
+        ]),
+      ))
+    })
+  let assert Ok(mcp) = credentials.mcp_secrets(home)
+  assert dict.has_key(mcp, "srv")
+  let assert Ok(honcho) =
+    credentials.service(home, "honcho", decode.at(["token"], decode.string))
+  assert honcho == "abc"
+
+  let _ = del_dir_r(home)
+  Nil
+}
+
+@external(erlang, "erlang", "unique_integer")
+fn unique_integer() -> Int
+
+@external(erlang, "file", "make_dir")
+fn make_dir(path: String) -> Dynamic
+
+@external(erlang, "file", "write_file")
+fn write_file(path: String, text: String) -> Dynamic
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(String, Dynamic)
+
+@external(erlang, "file", "del_dir_r")
+fn del_dir_r(path: String) -> Dynamic
 
 pub fn shared_python_modules_allow_shared_overlap_but_refuse_mixed_test() -> Nil {
   let shared_a =

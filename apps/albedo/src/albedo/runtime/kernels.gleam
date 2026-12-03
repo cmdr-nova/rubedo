@@ -96,7 +96,7 @@ pub fn kernel_routes(
       mail.letters(),
       id,
       workspace,
-      extension.searches(composition.extensions(composed), owner),
+      extension.session_searches(composition.extensions(composed), owner, id),
       worktree.capability(
         extension.worktree_providers(composition.extensions(composed)),
         followers,

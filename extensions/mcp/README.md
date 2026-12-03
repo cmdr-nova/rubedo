@@ -39,8 +39,13 @@ The daemon saves server definitions in `extensions.json` and secrets in
 server names, the URL rule, and client transports. Validation never resolves
 environment references. Instead, the transport resolves them when it starts.
 [`secrets.gleam`](src/albedo_ext_mcp/secrets.gleam) reads a server's
-`creds.json` entry and refuses files that are not regular files, exceed 1 MiB,
-or grant group or other permissions.
+`creds.json` entry through `credentials.mcp_secrets` in
+[`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
+and refuses files that are not regular files, exceed 1 MiB, or grant group or
+other permissions.
+[`events_config.gleam`](src/albedo_ext_mcp/events_config.gleam) reads configured
+server definitions through `settings.read_extension_section` in
+[`albedo_sdk/settings`](../../packages/albedo_sdk/src/albedo_sdk/settings.gleam).
 
 [`settings.gleam`](../../apps/albedo/src/albedo/settings/settings.gleam) calls
 `validate` for each changed server, `check` when `validate_connection` is true,
@@ -56,10 +61,15 @@ HTTP OAuth sign-in uses `sign_in.resolve` and `sign_in.keep` (see
 checks the grant's `issuer` against the authorization server.
 
 [`oauth.gleam`](src/albedo_ext_mcp/oauth.gleam) owns discovery, client
-registration, token exchange, and request tokens. Token responses must use
-`bearer` (case-insensitive) or omit `token_type`, and refreshes per server are
-single-flight. Record updates hold the settings lock through
-[`settings_documents.gleam`](../../packages/albedo_sdk/src/albedo_sdk/settings_documents.gleam).
+registration, token exchange, and request tokens. It reads server definitions
+through `settings.read_extension_section` in
+[`albedo_sdk/settings`](../../packages/albedo_sdk/src/albedo_sdk/settings.gleam)
+and reads saved secrets through `credentials.mcp_secrets` in
+[`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam).
+Token responses must use `bearer` (case-insensitive) or omit `token_type`, and
+refreshes per server are single-flight. Record updates hold the settings lock
+through `credentials.update_section` in
+[`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam).
 
 ## Tools and lifecycle
 

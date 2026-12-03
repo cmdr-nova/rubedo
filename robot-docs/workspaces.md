@@ -64,20 +64,31 @@ from `Remote`, which reaches sessions on other daemons.
 
 ## Linked workspaces
 
-[`links`](../packages/albedo_sdk/src/albedo_sdk/links.gleam) stores workspace
-group membership. Linked workspaces retain their own data while group readers
-can include the other members. Linking and unlinking are separate from creating
-a [worktree](worktrees.md).
+[`links`](../packages/albedo_sdk/src/albedo_sdk/links.gleam) provides read-only
+workspace group and origin lookups (`members`, `explicit_group`, `origin`, and
+`group`) plus `create_in` over the `workspace_links` table. Linked workspaces
+retain their own data while group readers can include the other members. Linking
+and unlinking are separate from creating a [worktree](worktrees.md).
 
-The links extension owns membership changes and session notifications. See its
-[service](../extensions/links/src/albedo_ext_links/service.gleam) and
-[ledger](../extensions/links/src/albedo_ext_links/ledger.gleam). The ledger
-declares `workspace_links` with its revision tables, initialises the table
-through [`links.create_in`](../packages/albedo_sdk/src/albedo_sdk/links.gleam)
-(which checks `storage.declares_table` and runs
+The links extension owns membership changes, session notifications, and
+`capture` queries through `ledger_sql.linked_workspaces`. See its
+[service](../extensions/links/src/albedo_ext_links/service.gleam),
+[ledger](../extensions/links/src/albedo_ext_links/ledger.gleam), and
+[linked_workspaces](../extensions/links/src/albedo_ext_links/ledger/sql/linked_workspaces.sql).
+The ledger declares `workspace_links` as an adopted table alongside its revision
+tables (`link_revision_clock`, `link_revisions`, and
+`link_migration_conflicts`). During `ledger.initialise`, it calls
+`links.create_in` before running
+[`initialise_schema.sql`](../extensions/links/src/albedo_ext_links/ledger/sql/initialise_schema.sql).
 [`create_workspace_links`](../packages/albedo_sdk/src/albedo_sdk/links/sql/create_workspace_links.sql)
-for a host handle or an extension handle declaring `workspace_links`), and
-writes the table.
+and `links.create_in` stay in `albedo_sdk/links` under
+`albedo_table_ownership`'s `adopted` exemption so SDK's own
+`linked_workspaces.sql` read query can access `workspace_links` without
+violating the foreign-table check. `links.create_in` checks
+`storage.declares_table(ledger, "workspace_links")` so only a host handle or an
+extension handle declaring `workspace_links` can create the table, and
+extensions query linked rows through `links` group reads or extension-local SQL
+rather than an SDK `links.linked` helper.
 
 Group reads also include managed worktrees of each origin, as `links.members`
 shows. Which worktree a workspace is and what was made from an origin are core's

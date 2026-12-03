@@ -12,10 +12,11 @@ import albedo/runtime
 import albedo/session/session_fixture
 import albedo/workspace/linked_summaries
 import albedo_clock
+import albedo_ext_links
+import albedo_ext_links/ledger as albedo_ext_links_ledger
 import albedo_sdk/context_block
 import albedo_sdk/extension
 import albedo_sdk/links
-import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -48,11 +49,11 @@ fn start(installed: List(extension.Extension)) -> runtime.Runtime {
       ),
     )
   session_fixture.initialise(host)
-  let host_storage = storage.host(runtime.ledger(host))
-  let assert Ok(_) =
-    store.query(runtime.ledger(host), fn(db) {
-      links.create_in(host_storage, db)
-    })
+  let assert Ok(Nil) =
+    albedo_ext_links_ledger.initialise(extension.storage_of(
+      albedo_ext_links.extension(),
+      runtime.ledger(host),
+    ))
   host
 }
 

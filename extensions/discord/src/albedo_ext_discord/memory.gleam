@@ -26,7 +26,11 @@ pub type Capture =
   fn(sqlight.Connection, Event) -> Result(Bool, String)
 
 pub type Hooks {
-  Hooks(capture: Capture, wake: fn(String) -> Nil)
+  Hooks(
+    ready: fn(sqlight.Connection, String) -> Result(Nil, String),
+    capture: Capture,
+    wake: fn(String) -> Nil,
+  )
 }
 
 pub fn attachment(

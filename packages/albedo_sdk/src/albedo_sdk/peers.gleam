@@ -16,7 +16,23 @@ import gleam/result
 import gleam/string
 
 pub opaque type Key(service) {
-  Key(id: String)
+  Key(id: String, publisher: String, consumers: List(String))
+}
+
+type KeySpec {
+  KeySpec(id: String, publisher: String, consumers: List(String))
+}
+
+fn spec(key: Key(service)) -> KeySpec {
+  KeySpec(key.id, key.publisher, key.consumers)
+}
+
+/// Availability of a peer service for the caller.
+pub type Status(service) {
+  Present(service)
+  Starting
+  Unavailable
+  NotInstalled
 }
 
 /// Ingress payload passed from the Discord gateway to a listening memory peer.
@@ -51,17 +67,17 @@ pub type DiscordGateway {
 }
 
 pub fn discord_memory() -> Key(DiscordMemory) {
-  Key("discord.memory")
+  Key("discord.memory", "honcho", ["discord"])
 }
 
 pub fn discord_gateway() -> Key(DiscordGateway) {
-  Key("discord.gateway")
+  Key("discord.gateway", "discord", ["honcho"])
 }
 
 pub opaque type Peers {
   Peers(
-    register: fn(String, Dynamic) -> Result(Nil, String),
-    lookup: fn(String) -> Option(Dynamic),
+    register: fn(KeySpec, Dynamic) -> Result(Nil, String),
+    lookup: fn(KeySpec) -> Status(Dynamic),
     scope: fn(String) -> Peers,
     retain: fn(List(String)) -> Nil,
   )
@@ -71,17 +87,40 @@ type Entry {
   Entry(owner: String, value: Dynamic)
 }
 
+type State {
+  State(
+    installed: List(String),
+    active: List(String),
+    settled: Bool,
+    entries: Dict(String, Entry),
+  )
+}
+
 type Message {
-  Register(owner: String, id: String, value: Dynamic, reply: Subject(Nil))
-  Lookup(id: String, reply: Subject(Option(Dynamic)))
+  Register(
+    caller: String,
+    scoped: Bool,
+    key: KeySpec,
+    value: Dynamic,
+    reply: Subject(Result(Nil, String)),
+  )
+  LookupStatus(
+    caller: String,
+    scoped: Bool,
+    key: KeySpec,
+    reply: Subject(Status(Dynamic)),
+  )
   Retain(active: List(String), reply: Subject(Nil))
   Stop(reply: Subject(Nil))
 }
 
-/// Start an unnamed runtime peer registry actor and return its stop callback.
-pub fn start() -> Result(#(Peers, fn() -> Nil), String) {
+/// Start an unnamed runtime peer registry actor for `installed` extensions and
+/// return its stop callback.
+pub fn start(installed: List(String)) -> Result(#(Peers, fn() -> Nil), String) {
+  let initial =
+    State(installed:, active: installed, settled: False, entries: dict.new())
   let started =
-    actor.new(dict.new())
+    actor.new(initial)
     |> actor.on_message(handle)
     |> actor.start
     |> result.map_error(fn(err) {
@@ -107,19 +146,17 @@ fn make_root(
   scoped: Bool,
 ) -> Peers {
   Peers(
-    register: fn(id, value) {
+    register: fn(key, value) {
       case process.is_alive(pid) {
-        True -> {
-          process.call(subject, 5000, Register(owner, id, value, _))
-          Ok(Nil)
-        }
+        True ->
+          process.call(subject, 5000, Register(owner, scoped, key, value, _))
         False -> Error("peer registry stopped")
       }
     },
-    lookup: fn(id) {
+    lookup: fn(key) {
       case process.is_alive(pid) {
-        True -> process.call(subject, 5000, Lookup(id, _))
-        False -> None
+        True -> process.call(subject, 5000, LookupStatus(owner, scoped, key, _))
+        False -> Unavailable
       }
     },
     scope: fn(next_owner) {
@@ -137,28 +174,62 @@ fn make_root(
   )
 }
 
-fn handle(
-  state: Dict(String, Entry),
-  message: Message,
-) -> actor.Next(Dict(String, Entry), Message) {
+fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
-    Register(owner:, id:, value:, reply:) -> {
-      process.send(reply, Nil)
-      actor.continue(dict.insert(state, id, Entry(owner:, value:)))
-    }
-    Lookup(id:, reply:) -> {
-      let found = case dict.get(state, id) {
-        Ok(entry) -> Some(entry.value)
-        Error(Nil) -> None
+    Register(caller:, scoped:, key:, value:, reply:) ->
+      case
+        scoped && caller == key.publisher && list.contains(state.active, caller)
+      {
+        True -> {
+          process.send(reply, Ok(Nil))
+          actor.continue(
+            State(
+              ..state,
+              entries: dict.insert(state.entries, key.id, Entry(caller, value)),
+            ),
+          )
+        }
+        False -> {
+          process.send(
+            reply,
+            Error(register_refusal(caller, scoped, key, state.active)),
+          )
+          actor.continue(state)
+        }
       }
-      process.send(reply, found)
+    LookupStatus(caller:, scoped:, key:, reply:) -> {
+      let authorized =
+        { !scoped && caller == "host" }
+        || {
+          list.contains(key.consumers, caller)
+          && list.contains(state.active, caller)
+        }
+      let status = case authorized {
+        False -> Unavailable
+        True ->
+          case dict.get(state.entries, key.id) {
+            Ok(entry) -> Present(entry.value)
+            Error(Nil) ->
+              case
+                list.contains(state.installed, key.publisher),
+                state.settled
+              {
+                False, _ -> NotInstalled
+                True, False -> Starting
+                True, True -> Unavailable
+              }
+          }
+      }
+      process.send(reply, status)
       actor.continue(state)
     }
     Retain(active:, reply:) -> {
-      let kept =
-        dict.filter(state, fn(_, entry) { list.contains(active, entry.owner) })
+      let entries =
+        dict.filter(state.entries, fn(_, entry) {
+          list.contains(active, entry.owner)
+        })
       process.send(reply, Nil)
-      actor.continue(kept)
+      actor.continue(State(..state, active:, settled: True, entries:))
     }
     Stop(reply:) -> {
       process.send(reply, Nil)
@@ -167,11 +238,32 @@ fn handle(
   }
 }
 
+fn register_refusal(
+  caller: String,
+  scoped: Bool,
+  key: KeySpec,
+  active: List(String),
+) -> String {
+  case scoped, caller == key.publisher, list.contains(active, caller) {
+    False, _, _ -> "unscoped peer handle cannot register " <> key.id
+    True, False, _ ->
+      "extension "
+      <> caller
+      <> " cannot register peer service "
+      <> key.id
+      <> " owned by "
+      <> key.publisher
+    True, True, False ->
+      "inactive extension " <> caller <> " cannot register " <> key.id
+    True, True, True -> "cannot register " <> key.id
+  }
+}
+
 /// An empty peer registry whose registrations fail and lookups find nothing.
 pub fn empty() -> Peers {
   Peers(
     register: fn(_, _) { Error("peer registry is unavailable") },
-    lookup: fn(_) { None },
+    lookup: fn(_) { Unavailable },
     scope: fn(_) { empty() },
     retain: fn(_) { Nil },
   )
@@ -183,7 +275,7 @@ pub fn denied(refusal: fn() -> String) -> Peers {
     register: fn(_, _) { Error(refusal()) },
     lookup: fn(_) {
       let _ = refusal()
-      None
+      Unavailable
     },
     scope: fn(_) { denied(refusal) },
     retain: fn(_) { Nil },
@@ -206,12 +298,25 @@ pub fn register(
   key: Key(service),
   service: service,
 ) -> Result(Nil, String) {
-  peers.register(key.id, to_dynamic(service))
+  peers.register(spec(key), to_dynamic(service))
 }
 
 /// Look up a peer service registered under typed `key`.
 pub fn lookup(peers: Peers, key: Key(service)) -> Option(service) {
-  option.map(peers.lookup(key.id), from_dynamic)
+  case lookup_status(peers, key) {
+    Present(service) -> Some(service)
+    Starting | Unavailable | NotInstalled -> None
+  }
+}
+
+/// Look up the availability status of a peer service under typed `key`.
+pub fn lookup_status(peers: Peers, key: Key(service)) -> Status(service) {
+  case peers.lookup(spec(key)) {
+    Present(value) -> Present(from_dynamic(value))
+    Starting -> Starting
+    Unavailable -> Unavailable
+    NotInstalled -> NotInstalled
+  }
 }
 
 @external(erlang, "gleam_stdlib", "identity")

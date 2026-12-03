@@ -5,11 +5,10 @@
 
 import albedo_file
 import albedo_file/info
+import albedo_sdk/credentials
 import albedo_sdk/settings
-import albedo_sdk/settings_documents
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom
 import gleam/int
 
 const max_bytes = 1_048_576
@@ -35,17 +34,13 @@ pub fn server_at(home: String, name: String) -> Result(Dynamic, String) {
 const unsafe_file = "creds.json must be a regular 0600 file under ~/.albedo"
 
 fn saved(home: String, name: String) -> Result(Dynamic, String) {
-  case settings_documents.mcp_secrets(home) {
+  case credentials.mcp_secrets(home) {
     Ok(servers) ->
       case dict.get(servers, name) {
         Ok(secrets) -> Ok(secrets)
         Error(Nil) -> Ok(empty())
       }
-    Error(reason) ->
-      case reason == atom.to_dynamic(atom.create("enoent")) {
-        True -> Ok(empty())
-        False -> Error("invalid creds.json")
-      }
+    Error(_) -> Error("invalid creds.json")
   }
 }
 

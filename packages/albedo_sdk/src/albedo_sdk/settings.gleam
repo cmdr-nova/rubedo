@@ -10,8 +10,10 @@ import albedo_file/info as file_info
 import albedo_json
 import albedo_protect
 import albedo_sdk/credential_store
+import albedo_sdk/settings_documents
 import albedo_sdk/settings_store
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -590,6 +592,20 @@ pub fn load(
       decode.run(value, decoder)
       |> result.replace_error("invalid settings in section " <> name)
   }
+}
+
+/// One object section of `extensions.json` under `home`. Missing files or
+/// missing sections read as an empty object.
+pub fn read_extension_section(
+  home: String,
+  section: String,
+) -> Result(Dict(String, Dynamic), String) {
+  use <- bool.guard(
+    section == "",
+    Error("settings section name cannot be empty"),
+  )
+  use document <- result.try(settings_documents.read(home, "extensions.json"))
+  settings_documents.object(document, section)
 }
 
 fn sections(home: String) -> Result(Dict(String, Dynamic), String) {

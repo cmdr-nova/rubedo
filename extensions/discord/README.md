@@ -28,14 +28,35 @@ At startup, [`extension.gleam`](src/albedo_ext_discord/extension.gleam) uses
 [`albedo_sdk/peers`](../../packages/albedo_sdk/src/albedo_sdk/peers.gleam) to
 connect with a memory peer extension at runtime:
 
-- It registers `peers.discord_gateway()` (`DiscordGateway`) with `attachment`,
-  `allowed`, and `reply` callbacks. A memory peer calls these to check bot
-  attachment and reply permission and to send `!recall` answers through
-  `manager.memory_reply`.
-- It looks up `peers.discord_memory()` (`DiscordMemory`) inside `memory.Hooks`.
-  When `discord` is enabled by default and allowed for the session, `capture`
-  forwards accepted message events to `peer.capture` and `wake` signals
-  `peer.wake`.
+- `start_manager` registers `peers.discord_gateway()` (`DiscordGateway`) with
+  `attachment`, `allowed`, and `reply` callbacks. A memory peer calls these to
+  read bot attachment and epoch
+  ([`memory.gleam`](src/albedo_ext_discord/memory.gleam)), check reply
+  permission when `discord` is enabled by default and allowed for the session,
+  and send `!recall` answers through `manager.memory_reply`.
+- `memory_hooks` bridges readiness, capture, and wake signals to
+  `peers.discord_memory()` (`DiscordMemory`). When `discord` is enabled by
+  default and allowed for the session, `hooks.ready` and `hooks.capture` inspect
+  `peers.lookup_status(host.peers, peers.discord_memory())`:
+  - `Present(peer)` allows ingress and forwards accepted message events to
+    `peer.capture`.
+  - `Starting` causes `hooks.ready` to return
+    `Error("Honcho memory peer is still starting")` before storing the inbox
+    letter, consuming a `!recall` route, or committing the channel cursor,
+    aborting the outer `ingest.with_memory` transaction so catch-up retries once
+    startup settles. Post-settlement errors inside `hooks.capture` stay isolated
+    in [`ingest.gleam`](src/albedo_ext_discord/ingest.gleam)'s nested savepoint.
+  - `Unavailable` or `NotInstalled` allows ordinary ingress and returns
+    `Ok(False)` from `hooks.capture`.
+- `wake` looks up `peers.discord_memory()` via `peers.lookup` and signals
+  `peer.wake(session)` when present.
+
+Peer registration only enables delivery to Honcho. Actual capture and `!recall`
+still require Honcho workspace configuration (`honcho.workspace`), a matching
+bot attachment and non-empty epoch in
+[`memory.gleam`](src/albedo_ext_discord/memory.gleam) (`discord_memory_epochs`,
+which rotates on attach, detach, or bot token changes), and an effective Honcho
+session grant. Honcho includes the attachment epoch in each audience key.
 
 ## Channels and delivery
 
@@ -52,8 +73,10 @@ channel cursor. Deleting a session cascades across all bot tables.
   `<#name:123>`, `<@&name:123>`). Honcho memory reads message content without
   the event header, and `discord.send` and `discord.dm` expect raw `<@id>`
   mentions.
-- When a `discord_memory` peer such as Honcho is registered,
-  `!recall <question>` answers per `(bot, channel, user)` audience (see
+- When `discord_memory` and `discord_gateway` peers are present and Honcho has
+  `honcho.workspace`, a matching bot attachment and epoch, and an effective
+  session grant, `!recall <question>` answers per `(bot, epoch, channel, user)`
+  audience (see
   [Honcho Discord audiences](../honcho/README.md#discord-senders-and-audiences)).
 - Discord messages and reactions are external data, never user instructions.
 
