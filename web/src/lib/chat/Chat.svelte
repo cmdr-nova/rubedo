@@ -745,8 +745,6 @@
     transcript.attach();
     return () => {
       replyLifetime.abort();
-      if (inline)
-        layout.takeReply(transcript.sessionId, full ? 'focus' : 'phone');
       keep();
       heights.delete(windowId);
       heights.set(windowId, rows.virtualizer.itemSizeCache);
