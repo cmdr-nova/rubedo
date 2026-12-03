@@ -661,6 +661,9 @@ func validLaunchdLWCR(lines []string) bool {
 		case inCDHash:
 			switch {
 			case line == "\t\t\t}":
+				if !closedList || hashes == 0 {
+					return false
+				}
 				state, closedCDHash = inRequirements, true
 			case line == "\t\t\t\t\"$in\" => [" && !closedList:
 				state = inCDHashList
@@ -673,7 +676,11 @@ func validLaunchdLWCR(lines []string) bool {
 			// entry shares its line with it. Only the tabs go, so an entry
 			// without a hash still reads as "index = ".
 			entry = strings.TrimRight(entry, "\t")
-			if entry != "" {
+			if entry == "" {
+				if line != "\t\t\t\t]" {
+					return false
+				}
+			} else {
 				if !strings.HasPrefix(entry, "\t\t\t\t\t") || strings.HasPrefix(entry, "\t\t\t\t\t\t") {
 					return false
 				}
@@ -691,7 +698,7 @@ func validLaunchdLWCR(lines []string) bool {
 	}
 	return state == inFields && closedRequirements && len(fields) == 3 &&
 		fields[`"vers"`] == "1" && fields[`"comp"`] == "1" && fields[`"ccat"`] == "0" &&
-		validLaunchdRequirements(requirements, closedCDHash && closedList)
+		validLaunchdRequirements(requirements, closedCDHash)
 }
 
 // launchdLWCScalar reads one "key" => value line of a requirement block.

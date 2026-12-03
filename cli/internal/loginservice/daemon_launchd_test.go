@@ -466,3 +466,28 @@ func TestLaunchdDeclarativeFileIsNotRead(t *testing.T) {
 		t.Fatalf("declarative unit offered for install: %v", err)
 	}
 }
+
+func TestLaunchdRejectsMalformedCDHashRequirement(t *testing.T) {
+	base := nativeCapture(t, "lwcr-cdhash")
+	const entry = "\t\t\t\t\t0 = \t\t\t\t]"
+	const openList = "\t\t\t\t\"$in\" => [\n"
+	const shellScalars = "\t\t\t\"signing-identifier\" => \"com.apple.sh\"\n" +
+		"\t\t\t\"validation-category\" => 1\n"
+	for name, input := range map[string]string{
+		"missing list with shell scalars": strings.Replace(base, openList+entry+"\n\t\t\t}\n", "\t\t\t}\n"+shellScalars, 1),
+		"closed list with zero entries":   strings.Replace(base, entry, "\t\t\t\t]", 1),
+		"blank line in list":              strings.Replace(base, entry, "\n"+entry, 1),
+		"tabs-only line in list":          strings.Replace(base, entry, "\t\t\t\t\n"+entry, 1),
+		"unindented standalone close":     strings.Replace(base, entry, "\t\t\t\t\t0 = \n]", 1),
+		"over-indented standalone close":  strings.Replace(base, entry, "\t\t\t\t\t0 = \n\t\t\t\t\t]", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if input == base {
+				t.Fatal("fixture edit did not match")
+			}
+			if _, err := fixtureUnit.parseLaunchd(input); err == nil {
+				t.Fatal("incomplete cdhash requirement accepted")
+			}
+		})
+	}
+}

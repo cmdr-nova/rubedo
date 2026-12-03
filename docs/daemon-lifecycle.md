@@ -344,6 +344,11 @@ and contain no control characters or braces. Other inherited environment keys
 refuse service changes. These inherited values are not part of the captured
 service definition.
 
+The same parser accepts the shell signing requirement or a complete `cdhash`
+requirement with at least one indexed list entry. An indexed entry may have a
+blank hash, as in the native capture. A missing or empty list makes the
+registration unsupported, even if shell signing fields are present.
+
 #### Stopping and GUI session limits
 
 `albedo daemon --stop` sends the authenticated shutdown to that one daemon
