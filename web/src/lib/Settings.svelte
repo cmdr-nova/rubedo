@@ -512,10 +512,10 @@
             {#if pane.hasAccount && pane.owner && auth}
               <ToolSignIns owner={pane.owner} {auth} onrefresh={refreshPanes} />
             {/if}
-            {#if pane.screen}<pane.screen
-                active={selected === pane.id}
-                onopen={choose}
-              />{/if}
+            {#if pane.screen}{#key pane.off}<pane.screen
+                  active={selected === pane.id}
+                  onopen={choose}
+                />{/key}{/if}
           </section>
         {/if}
       {/each}
