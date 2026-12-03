@@ -37,7 +37,7 @@ pub fn explicit_group(
   origins: Origins,
   workspace: String,
 ) -> List(String) {
-  storage.query(ledger, explicit_members(_, origins, workspace))
+  storage.snapshot(ledger, explicit_members(_, origins, workspace))
 }
 
 /// Initialise `workspace_links` on `db` when `ledger` is a host handle or
@@ -72,7 +72,7 @@ pub fn origin(
   origins: Origins,
   workspace: String,
 ) -> String {
-  storage.query(ledger, origins.origin(_, workspace))
+  storage.snapshot(ledger, origins.origin(_, workspace))
 }
 
 /// `members` through `ledger`.
@@ -81,5 +81,5 @@ pub fn group(
   origins: Origins,
   workspace: String,
 ) -> List(String) {
-  storage.query(ledger, members(_, origins, workspace))
+  storage.snapshot(ledger, members(_, origins, workspace))
 }
