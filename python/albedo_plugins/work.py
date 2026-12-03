@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from albedo_api import Host, PythonApi, Record
 import builtins
 from typing import cast
+
+from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
 
 class WorkItem(Record):
@@ -68,7 +69,11 @@ class Work:
         )
 
 
+class WorkError(HostError):
+    pass
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     global host
-    host = api.host
-    return {"work": Work(), "WorkError": api.HostError}
+    host = scoped_host(api.host, WorkError)
+    return {"work": Work(), "WorkError": WorkError}

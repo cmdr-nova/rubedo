@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from typing import cast
 
-from albedo_api import Host, PythonApi, Record
-from albedo_plugins import hook
+import albedo_hook as hook
+from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
 
 class Receipt(Record):
@@ -73,7 +73,11 @@ class Mail:
         )
 
 
+class MailError(HostError):
+    pass
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     global host
-    host = api.host
-    return {"mail": Mail(), "MailError": api.HostError}
+    host = scoped_host(api.host, MailError)
+    return {"mail": Mail(), "MailError": MailError}

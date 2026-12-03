@@ -2,7 +2,7 @@
 
 from typing import cast
 
-from albedo_api import Host, PythonApi
+from albedo_api import Host, HostError, PythonApi, scoped_host
 
 
 class Honcho:
@@ -18,5 +18,12 @@ class Honcho:
         return cast(dict[str, object], await self._host("honcho.status", {}))
 
 
+class HonchoError(HostError):
+    pass
+
+
 def setup(api: PythonApi) -> dict[str, object]:
-    return {"honcho": Honcho(api.host), "HonchoError": api.HostError}
+    return {
+        "honcho": Honcho(scoped_host(api.host, HonchoError)),
+        "HonchoError": HonchoError,
+    }

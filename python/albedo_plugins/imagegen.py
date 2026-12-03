@@ -10,17 +10,17 @@ import asyncio
 import base64
 import binascii
 import os
-from pathlib import Path
 import re
 import stat
 import tempfile
-from typing import TypedDict, cast
 import uuid
+from pathlib import Path
+from typing import TypedDict, cast
 
-from albedo_api import Host, PythonApi, Record
-from albedo_capture import image_size
-from albedo_plugins import hook
+import albedo_hook as hook
 import albedo_trace
+from albedo_api import Host, HostError, PythonApi, Record, scoped_host
+from albedo_capture import image_size
 
 _INPUT_BYTES = 5 * 1024 * 1024
 _OUTPUT_BYTES = 5 * 1024 * 1024
@@ -326,5 +326,12 @@ class Imagegen:
                     pass
 
 
+class ImagegenError(HostError):
+    pass
+
+
 def setup(api: PythonApi) -> dict[str, object]:
-    return {"imagegen": Imagegen(api.host), "ImagegenError": api.HostError}
+    return {
+        "imagegen": Imagegen(scoped_host(api.host, ImagegenError)),
+        "ImagegenError": ImagegenError,
+    }
