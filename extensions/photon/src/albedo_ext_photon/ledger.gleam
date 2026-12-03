@@ -1,6 +1,7 @@
 //// The checkpoint and the corresponding session input commit together.
 
 import albedo_bytes/ids
+import albedo_bytes/scalars
 import albedo_ext_photon/generated/sql/ledger_sql
 import albedo_sdk/image
 import albedo_sdk/input
@@ -10,7 +11,6 @@ import albedo_sdk/session_info
 import albedo_sdk/sessions
 import albedo_sdk/storage
 import albedo_sqlite
-import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
@@ -305,27 +305,13 @@ pub fn claim_queued(
   }
 }
 
-// A prefix can end inside a multibyte code point. Remove only that suffix.
-fn valid_prefix(bytes: BitArray, size: Int) -> String {
-  case bytes {
-    <<prefix:bytes-size(size), _:bytes>> ->
-      case bit_array.to_string(prefix) {
-        Ok(text) -> text
-        Error(_) -> valid_prefix(bytes, size - 1)
-      }
-    _ -> ""
-  }
-}
-
-fn bounded_body(body: String) -> String {
+@internal
+pub fn bounded_body(body: String) -> String {
   case string.byte_size(body) <= input.max_body_bytes {
     True -> body
     False -> {
       let suffix = "\n[iMessage text truncated]"
-      valid_prefix(
-        bit_array.from_string(body),
-        input.max_body_bytes - string.byte_size(suffix),
-      )
+      scalars.take_bytes(body, input.max_body_bytes - string.byte_size(suffix))
       <> suffix
     }
   }

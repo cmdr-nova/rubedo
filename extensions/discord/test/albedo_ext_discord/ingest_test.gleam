@@ -243,5 +243,5 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
       hooks_missing.capture(conn, event)
     })
   stop_missing()
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }

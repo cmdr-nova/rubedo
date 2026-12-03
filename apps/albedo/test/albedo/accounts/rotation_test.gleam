@@ -1172,14 +1172,16 @@ fn claude_credential(
 
 fn claude_sign_in(creds: Dynamic, credential: Dynamic) -> #(String, Dynamic) {
   let login = claude_login()
-  auth_accounts.signed_in(
-    creds,
-    login.store,
-    credential,
-    login.account,
-    login.account(credential).id,
-    "claude",
-  )
+  let assert Ok(signed_in) =
+    auth_accounts.signed_in(
+      creds,
+      login.store,
+      credential,
+      login.account,
+      login.account(credential).id,
+      "claude",
+    )
+  signed_in
 }
 
 fn claude_labels(creds: Dynamic) -> List(#(String, String)) {

@@ -92,7 +92,7 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   kept |> should.equal(Some(overlay))
   process.unlink(started.pid)
   process.kill(started.pid)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn interrupted_cleanup_releases_its_committed_claim_test() -> Nil {
@@ -111,7 +111,7 @@ pub fn interrupted_cleanup_releases_its_committed_claim_test() -> Nil {
   attachments.claim_unused("session", ledger, 1, "cleanup") |> should.be_error
   store.query(ledger, family.open_in(_, "session"))
   |> should.equal(Ok(Nil))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// Who may send input to, and cancel input in, a session: robot-docs/acp.md
@@ -167,7 +167,7 @@ pub fn input_and_cancellation_follow_the_ownership_table_test() -> Nil {
     })
   })
   stop(started.pid)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// A creation attaches the token it carries, and only that token; and an
@@ -203,7 +203,7 @@ pub fn creation_attaches_and_a_failed_attach_leaves_no_writer_test() -> Nil {
   assert !attachments.holds("session", creator)
   let assert Ok(Ok(_)) = attachments.attach(ledger, "session", other)
   stop(started.pid)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 fn session_store() -> store.Store {

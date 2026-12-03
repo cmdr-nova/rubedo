@@ -56,7 +56,7 @@ pub fn saved_extra_low_efforts_become_minimal_once_test() -> Nil {
     store_fixture.write(ledger, "UPDATE sessions SET effort='extra-low'", [])
   let assert Ok(Nil) = effort_names.run(ledger)
   assert effort(ledger) == "extra-low"
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -135,7 +135,7 @@ pub fn user_rows_written_before_kinds_record_theirs_once_test() -> Nil {
     |> list.map(normalise)
   let assert Ok(Nil) = transcript_kinds.run(ledger)
   assert kinds(ledger) == first
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -245,7 +245,7 @@ pub fn waiting_mail_is_numbered_only_when_positions_are_added_test() -> Nil {
     })
   let assert Ok(Nil) = mail.initialise(ledger)
   assert queue(ledger) == ["earlier", "prepended"]
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -338,7 +338,7 @@ pub fn waiting_inputs_move_from_their_old_table_into_the_inbox_once_test() -> Ni
   let moved = letters(ledger, "*")
   let assert Ok(Nil) = startup(ledger)
   assert letters(ledger, "*") == moved
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -431,7 +431,7 @@ pub fn session_prompts_leave_the_session_row_with_their_contexts_test() -> Nil {
   assert mentions(pin, "FIRST_VERSION") && !mentions(pin, "SECOND_VERSION")
   let assert Ok(Some(#(known, _))) = conversation.known_prompt(ledger, session)
   assert mentions(known, "SECOND_VERSION") && !mentions(known, "FIRST_VERSION")
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -475,8 +475,7 @@ pub fn full_legacy_prompt_clears_update_each_row_once_across_restart_test() -> N
     )
   let assert Ok(Nil) =
     store_fixture.write(ledger, "DROP TRIGGER fail_prompt_clear", [])
-  store.close(ledger)
-
+  assert store.close(ledger) == Ok(Nil)
   let assert Ok(reopened) = store_fixture.start(path, core_store.tables())
   let assert Ok(Nil) = session_prompts.run(reopened)
   let completed = prompt_clear_updates(reopened)
@@ -490,7 +489,7 @@ pub fn full_legacy_prompt_clears_update_each_row_once_across_restart_test() -> N
     )
   let assert Ok(Nil) = session_prompts.run(reopened)
   assert prompt_clear_updates(reopened) == completed
-  store.close(reopened)
+  assert store.close(reopened) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -562,8 +561,7 @@ fn check_prompt_clear_subset(columns: List(#(String, String, String))) -> Nil {
   let copied = prompts(ledger)
   let assert Ok(Nil) =
     store_fixture.write(ledger, "DROP INDEX legacy_prompt_drop_blocker", [])
-  store.close(ledger)
-
+  assert store.close(ledger) == Ok(Nil)
   let assert Ok(reopened) = store_fixture.start(path, core_store.tables())
   let assert Ok(Nil) = session_prompts.run(reopened)
   assert prompt_clear_updates(reopened) == expected
@@ -576,7 +574,7 @@ fn check_prompt_clear_subset(columns: List(#(String, String, String))) -> Nil {
       decode.field(0, decode.string, decode.success),
     )
   assert !list.any(names, list.contains(installed, _))
-  store.close(reopened)
+  assert store.close(reopened) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -633,7 +631,7 @@ pub fn partial_legacy_prompt_columns_resume_after_drop_failure_test() -> Nil {
   let cleared = prompt_clear_updates(ledger)
   assert cleared == [session]
   let expected = prompts(ledger)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   let assert Ok(reopened) = store_fixture.start(path, core_store.tables())
   let assert Ok(Nil) = session_prompts.run(reopened)
   assert prompt_clear_updates(reopened) == cleared
@@ -646,7 +644,7 @@ pub fn partial_legacy_prompt_columns_resume_after_drop_failure_test() -> Nil {
       [],
       decode.field(0, decode.string, decode.success),
     )
-  store.close(reopened)
+  assert store.close(reopened) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -680,14 +678,14 @@ pub fn context_pages_cross_bad_rows_and_resume_after_a_failed_page_test() -> Nil
     store.query(ledger, fn(db) {
       albedo_sqlite.exec("DROP TRIGGER stop_context_page", on: db)
     })
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   let assert Ok(reopened) = store_fixture.start(path, core_store.tables())
   let assert Ok(Nil) = session_context_blocks.run(reopened)
   assert context_formats(reopened) == #(33, 16)
   let upgraded = prompts(reopened)
   let assert Ok(Nil) = session_context_blocks.run(reopened)
   assert prompts(reopened) == upgraded
-  store.close(reopened)
+  assert store.close(reopened) == Ok(Nil)
   scratch.remove_database(path)
 }
 

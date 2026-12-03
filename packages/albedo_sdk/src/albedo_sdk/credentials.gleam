@@ -658,12 +658,15 @@ fn stored_reread(
   account: NativeStored,
   identity: fn(Dynamic) -> Result(String, String),
 ) -> Result(NativeStored, String) {
-  let assert SavedAccount(home, store, _) = account
-  case credential_store.accounts(credential_store.path(home)) {
-    Ok(data) ->
-      locate(account, credential_store.values(data, store), identity)
-      |> result.map(SavedAccount(home, store, _))
-    Error(_) -> Error(unreadable)
+  case account {
+    SavedAccount(home, store, _) ->
+      case credential_store.accounts(credential_store.path(home)) {
+        Ok(data) ->
+          locate(account, credential_store.values(data, store), identity)
+          |> result.map(SavedAccount(home, store, _))
+        Error(_) -> Error(unreadable)
+      }
+    InlineKey(..) | EnvironmentKey(..) -> Error(unavailable)
   }
 }
 
@@ -696,31 +699,36 @@ fn stored_renew(
   identity: fn(Dynamic) -> Result(String, String),
   update: fn(Dynamic) -> Result(String, String),
 ) -> Result(NativeStored, String) {
-  let assert SavedAccount(home, store, _) = account
-  settings_store.lock(
-    home,
-    fn() {
-      use reread <- result.try(stored_reread(account, identity))
-      let current = native_value(reread)
-      use encoded <- result.try(update(dyn(current)))
-      use patch <- result.try(
-        json.parse(encoded, decode.dict(decode.string, decode.dynamic))
-        |> result.replace_error("Credential patch is invalid"),
+  case account {
+    SavedAccount(home, store, _) ->
+      settings_store.lock(
+        home,
+        fn() {
+          use reread <- result.try(stored_reread(account, identity))
+          let current = native_value(reread)
+          use encoded <- result.try(update(dyn(current)))
+          use patch <- result.try(
+            json.parse(encoded, decode.dict(decode.string, decode.dynamic))
+            |> result.replace_error("Credential patch is invalid"),
+          )
+          let updated = dict.merge(current, patch)
+          let same_id =
+            dict.get(current, "_albedo_account_id")
+            == dict.get(updated, "_albedo_account_id")
+          case same_id, identity(dyn(updated)) {
+            True, Ok(_) -> {
+              use _ <- result.map(replace_current(home, store, current, updated))
+              SavedAccount(home, store, updated)
+            }
+            _, _ -> Error("Credential patch is invalid")
+          }
+        },
+        fn(failure) {
+          Error(settings_store.reason(failure, busy: credential_busy))
+        },
       )
-      let updated = dict.merge(current, patch)
-      let same_id =
-        dict.get(current, "_albedo_account_id")
-        == dict.get(updated, "_albedo_account_id")
-      case same_id, identity(dyn(updated)) {
-        True, Ok(_) -> {
-          use _ <- result.map(replace_current(home, store, current, updated))
-          SavedAccount(home, store, updated)
-        }
-        _, _ -> Error("Credential patch is invalid")
-      }
-    },
-    fn(failure) { Error(settings_store.reason(failure, busy: credential_busy)) },
-  )
+    InlineKey(..) | EnvironmentKey(..) -> Error(unavailable)
+  }
 }
 
 /// Reread after the callback as it may call another operation reentrantly.
@@ -809,13 +817,16 @@ fn stored_mark(
         home,
         fn() {
           use current <- result.try(credential_store.profile(home, profile))
-          let assert Ok(current) = credential_store.object(current)
-          note_exact(
-            store,
-            original,
-            dict.get(current, "apiKey") |> result.unwrap(dyn("")),
-            until,
-          )
+          case credential_store.object(current) {
+            Ok(current) ->
+              note_exact(
+                store,
+                original,
+                dict.get(current, "apiKey") |> result.unwrap(dyn("")),
+                until,
+              )
+            Error(_) -> Error(unavailable)
+          }
         },
         fn(failure) {
           Error(settings_store.reason(failure, busy: credential_busy))
@@ -826,8 +837,10 @@ fn stored_mark(
         credential_store.path(home),
         store,
         fn(current) {
-          let assert Ok(current) = credential_store.object(current)
-          same_material(original, current)
+          case credential_store.object(current) {
+            Ok(current) -> same_material(original, current)
+            Error(_) -> False
+          }
         },
         until,
         meter,
@@ -843,11 +856,14 @@ fn note_exact(
   until: Int,
 ) -> Result(Nil, String) {
   case Ok(current) == dict.get(original, "apiKey") {
-    True -> {
-      let assert Ok(id) = credential_store.text(original, "_albedo_account_id")
-      accounts.note(store, id, until)
-      Ok(Nil)
-    }
+    True ->
+      case credential_store.text(original, "_albedo_account_id") {
+        Ok(id) -> {
+          accounts.note(store, id, until)
+          Ok(Nil)
+        }
+        Error(_) -> Error(unavailable)
+      }
     False -> Error(unavailable)
   }
 }

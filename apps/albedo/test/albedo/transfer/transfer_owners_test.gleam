@@ -617,7 +617,7 @@ pub fn memory_installs_into_the_destination_once_test() -> Nil {
   should.be_true(string.contains(text, "a note that moves"))
   list.each(staged, fn(file) { delete(file.path) })
   list.each([from, to], fn(workspace) {
-    delete_tree(settings.home() <> "/memories/" <> workspace)
+    delete_tree(memory_files.directory(workspace))
   })
 }
 

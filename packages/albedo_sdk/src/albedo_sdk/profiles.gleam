@@ -278,10 +278,15 @@ pub fn select_default(
   use config <- result.try(
     validate_saved_config(settings_store.read_dynamic(home, "config.json")),
   )
-  let profiles = settings_store.object("providers", config)
-  let assert Ok(selected) = dict.get(profiles, provider)
-  let assert Ok(selected) =
-    decode.run(selected, decode.dict(decode.string, decode.dynamic))
+  use profiles <- result.try(settings_store.section(config, "providers"))
+  use selected_raw <- result.try(
+    dict.get(profiles, provider)
+    |> result.replace_error(explain(ActiveMissing)),
+  )
+  use selected <- result.try(
+    decode.run(selected_raw, decode.dict(decode.string, decode.dynamic))
+    |> result.replace_error(explain(InvalidConfig)),
+  )
   let selected =
     dict.insert(selected, "model", settings_store.to_dynamic(model))
   let config =
@@ -451,9 +456,14 @@ pub fn validate_saved_config(
   config: Dynamic,
 ) -> Result(Dict(String, Dynamic), String) {
   use named <- result.try(named_config(config))
-  let assert Ok(providers) = dict.get(named, "providers")
-  let assert Ok(profiles) =
+  use providers <- result.try(
+    dict.get(named, "providers")
+    |> result.replace_error("invalid settings section"),
+  )
+  use profiles <- result.try(
     decode.run(providers, decode.dict(decode.string, decode.dynamic))
+    |> result.replace_error("invalid settings section"),
+  )
   use _ <- result.try(
     list.try_each(dict.to_list(profiles), fn(entry) {
       validate_profile(entry.0, entry.1)

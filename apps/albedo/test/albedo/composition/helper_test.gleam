@@ -140,3 +140,27 @@ pub fn descendants_are_stopped_after_the_command_leader_exits_test() -> Nil {
   let assert Ok(pid) = int.parse(string.trim(text))
   assert gone(pid, 10_000)
 }
+
+/// A helper that writes past the cap is reported as overflowed with its
+/// status, never as an exit with part of its output; under the cap its
+/// whole output is kept.
+pub fn output_past_the_cap_overflows_test() -> Nil {
+  use #(cap, overflows) <- list.each([#(1000, True), #(1_000_000, False)])
+  let request =
+    json.object([
+      #("command", json.string("head -c 5000 /dev/zero | tr '\\0' a; exit 3")),
+    ])
+    |> json.to_string
+  case
+    helper.run_capped("albedo_verifier.py", "verifier", request, 30_000, cap)
+  {
+    helper.Overflowed(1) -> {
+      assert overflows
+    }
+    helper.Exited(1, output) -> {
+      assert !overflows
+      assert string.byte_size(output) > 1000
+    }
+    _ -> panic as "verifier helper did not exit with its failure"
+  }
+}

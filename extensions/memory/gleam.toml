@@ -16,4 +16,8 @@ albedo_file = { path = "../../packages/albedo_file" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
 
 [dev_dependencies]
+albedo_env = { path = "../../packages/albedo_env" }
+albedo_property = { path = "../../packages/albedo_property" }
+albedo_protect = { path = "../../packages/albedo_protect" }
 gleeunit = ">= 1.0.0 and < 2.0.0"
+qcheck = ">= 1.0.5 and < 2.0.0"

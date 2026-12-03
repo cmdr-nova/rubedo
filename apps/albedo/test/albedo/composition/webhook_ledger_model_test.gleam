@@ -356,6 +356,6 @@ pub fn the_ledger_matches_a_model_test_() -> albedo_property.Timed {
     check(db, model)
     model
   })
-  store.close(storage.ledger(db))
+  assert store.close(storage.ledger(db)) == Ok(Nil)
   Nil
 }

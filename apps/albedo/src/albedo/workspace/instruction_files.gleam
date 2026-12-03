@@ -83,7 +83,7 @@ fn inspect_file(
   let inspected = fn(valid, diagnostic) {
     InspectedFile(id, key, file.display, absolute, valid, diagnostic)
   }
-  case read_text(file, Some(max_file_bytes)) {
+  case read_text(file, Instructions) {
     Ok(text) -> #(
       inspected(True, None),
       #(
@@ -239,8 +239,8 @@ type ReadLimit {
 
 /// Project root, project .agents/, project .albedo/, then the two home
 /// directories, in that order. `First` selects the highest-priority match;
-/// `All` concatenates matches. Missing files return `None`. Named prompt files
-/// have no size limit; ordinary instruction files retain their 1 MiB limit.
+/// `All` concatenates matches. Missing files return `None`. A named prompt
+/// file over 1 MiB fails the read rather than being skipped.
 pub fn named(
   project: Result(String, String),
   home: String,
@@ -385,7 +385,8 @@ fn render_group(header: String, files: List(#(Candidate, String))) -> String {
   }
 }
 
-/// Instruction files above this size are skipped with a warning.
+/// Instruction files above this size are skipped with a warning; named prompt
+/// files above it fail the read.
 const max_file_bytes = 1_048_576
 
 /// More files than this in one discovery is an error.
@@ -537,24 +538,26 @@ type Unread {
   Failed(message: String)
 }
 
-/// Read every file, oldest to newest priority. Ordinary instruction files
-/// keep their 1 MiB limit; named prompt files have none.
+/// Read every file, oldest to newest priority. Both kinds stop at 1 MiB. An
+/// oversized instruction file is skipped with a warning; an oversized named
+/// prompt file fails the read, because `named` has no warning channel and
+/// dropping `SYSTEM.md` silently would change the system prompt unseen.
 fn read(
   files: List(Candidate),
   limit: ReadLimit,
 ) -> Result(#(List(#(Candidate, String)), List(String)), String) {
-  let #(max_bytes, kind) = case limit {
-    Instructions -> #(Some(max_file_bytes), "instruction")
-    Prompts -> #(None, "prompt")
+  let kind = case limit {
+    Instructions -> "instruction"
+    Prompts -> "prompt"
   }
-  albedo_protect.attempt(fn() { read_all(files, max_bytes, [], []) })
+  albedo_protect.attempt(fn() { read_all(files, limit, [], []) })
   |> result.replace_error(kind <> " file discovery failed")
   |> result.flatten
 }
 
 fn read_all(
   files: List(Candidate),
-  limit: Option(Int),
+  limit: ReadLimit,
   loaded: List(#(Candidate, String)),
   warnings: List(String),
 ) -> Result(#(List(#(Candidate, String)), List(String)), String) {
@@ -570,37 +573,30 @@ fn read_all(
   }
 }
 
-fn read_text(file: Candidate, limit: Option(Int)) -> Result(String, Unread) {
-  let oversized = Skipped(file.display <> " exceeds 1 MiB and was not loaded")
+fn read_text(file: Candidate, limit: ReadLimit) -> Result(String, Unread) {
+  let oversized_message = file.display <> " exceeds 1 MiB and was not loaded"
+  let oversized = case limit {
+    Instructions -> Skipped(oversized_message)
+    Prompts -> Failed(oversized_message)
+  }
   let failed = fn(message) { Failed(file.display <> " " <> message) }
   case file_info.read(file.path) {
-    Ok(file_info.Info(kind: file_info.Regular, size:, ..)) ->
-      case limit {
-        Some(limit) if size > limit -> Error(oversized)
-        _ ->
-          case read_contents(file.path, limit) {
-            Error(Nil) -> Error(failed("cannot be read"))
-            Ok(contents) -> {
-              let size = bit_array.byte_size(contents)
-              case limit {
-                Some(limit) if limit < size -> Error(oversized)
-                _ ->
-                  bit_array.to_string(contents)
-                  |> result.replace_error(failed("must be UTF-8 text"))
-              }
-            }
+    Ok(file_info.Info(kind: file_info.Regular, size:, ..))
+      if size > max_file_bytes
+    -> Error(oversized)
+    Ok(file_info.Info(kind: file_info.Regular, ..)) ->
+      // One byte past the limit shows a file that grew after the stat.
+      case albedo_file.read_prefix(file.path, max_file_bytes + 1) {
+        Error(_) -> Error(failed("cannot be read"))
+        Ok(contents) ->
+          case bit_array.byte_size(contents) > max_file_bytes {
+            True -> Error(oversized)
+            False ->
+              bit_array.to_string(contents)
+              |> result.replace_error(failed("must be UTF-8 text"))
           }
       }
     _ -> Error(failed("is no longer a regular file"))
-  }
-}
-
-/// The whole file, or at most one byte past `limit` so growth shows.
-fn read_contents(path: String, limit: Option(Int)) -> Result(BitArray, Nil) {
-  case limit {
-    None -> albedo_file.read(path)
-    Some(limit) ->
-      albedo_file.read_prefix(path, limit + 1) |> result.replace_error(Nil)
   }
 }
 

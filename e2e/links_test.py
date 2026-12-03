@@ -7,7 +7,6 @@ unlinking deletes nothing.
 """
 
 import json
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -15,6 +14,7 @@ import unittest
 import urllib.error
 import urllib.parse
 
+from memory_support import memory_dir
 from harness import (
     Albedo,
     Provider,
@@ -100,8 +100,7 @@ class LinkTests(unittest.TestCase):
             return json.load(response)
 
     def memory_file(self, workspace):
-        slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
-        return self.app.home / "memories" / slug / "memory.md"
+        return memory_dir(self.app.home, str(workspace)) / "memory.md"
 
     def test_linked_workspaces_read_each_other_and_write_their_own(self):
         laptop, server = self.app.root / "laptop", self.app.root / "server"

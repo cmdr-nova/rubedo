@@ -72,7 +72,7 @@ pub fn a_large_host_clip_resolves_only_for_its_own_unfinished_cell_test() -> Nil
   let assert [_] = outcome.image_errors
   let assert Ok(Nil) = journal.finish(scope, cell, Error(python.Lost))
   assert result.is_error(cell_media.read(db, "owner", cell, media.id))
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 @external(erlang, "crypto", "strong_rand_bytes")
@@ -148,7 +148,7 @@ pub fn an_oversized_image_is_scaled_down_to_fit_test() -> Nil {
   let assert Ok(inspected) =
     albedo_image.inspect_media_bytes(bytes, types.max_image_bytes)
   assert inspected == image
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn an_image_within_the_limit_is_staged_as_it_is_test() -> Nil {
@@ -157,5 +157,5 @@ pub fn an_image_within_the_limit_is_staged_as_it_is_test() -> Nil {
   let assert Ok(#(bytes, image)) = shown
   assert bytes == original
   assert #(image.mime_type, image.width, image.height) == #("image/png", 64, 48)
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }

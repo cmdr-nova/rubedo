@@ -383,9 +383,8 @@ fn real_extension_packages() -> Nil {
   let assert [#(_, Ok(["Sessions", "Worktrees"]))] =
     index.extensions_in(indexed, "worktrees")
   let assert [#(_, Ok([]))] = index.extensions_in(indexed, "git")
-  // Memory's binding moved to its package's src/ under the package's name,
-  // so only memory may bind it, and its old name is nobody's.
-  let assert Ok("memory") = index.native_owner(indexed, "albedo_ext_memory_ffi")
+  // Memory no longer has an Erlang FFI module, so neither name is owned.
+  let assert Error(Nil) = index.native_owner(indexed, "albedo_ext_memory_ffi")
   let assert Error(Nil) = index.native_owner(indexed, "albedo_memory")
   Nil
 }

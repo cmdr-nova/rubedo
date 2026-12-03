@@ -4,8 +4,13 @@
 //// mention losing its mark, and a second identical report changing the
 //// result. `reconcile_marks` is the pure policy the heal applies.
 
+import albedo_bytes/ids
+import albedo_clock
 import albedo_ext_antigravity/accounts
+import albedo_file
 import albedo_property
+import albedo_sdk/usage_feed
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -166,4 +171,52 @@ fn result_or(result: Result(Int, Nil), default: Int) -> Int {
     Ok(value) -> value
     Error(Nil) -> default
   }
+}
+
+pub fn heal_leaves_creds_untouched_when_limited_meters_is_malformed_test() -> Nil {
+  let home = "/tmp/albedo-antigravity-heal-" <> ids.random_hex(16)
+  assert albedo_file.ensure_directory(home) == Ok(Nil)
+  let creds_path = albedo_file.join(home, "creds.json")
+  let future_reset = albedo_clock.system_ms() + 600_000
+  let limits = [
+    usage_feed.Limit(
+      id: "claude",
+      label: "Claude",
+      used_percent: Some(100.0),
+      window_label: None,
+      window_seconds: None,
+      resets_at: Some(future_reset),
+      scope: None,
+      status: "limited",
+    ),
+  ]
+
+  // First verify a valid matching entry is healed and updates creds.json.
+  let valid_raw =
+    "{\"accounts\":{\"google-antigravity\":[{\"type\":\"oauth\",\"access\":\"a\",\"refresh\":\"r\",\"expires\":1,\"projectId\":\"p\",\"email\":\"ana@example.com\",\"limitedUntil\":"
+    <> int.to_string(future_reset)
+    <> "}]}}"
+  assert albedo_file.write(creds_path, <<valid_raw:utf8>>) == Ok(Nil)
+  accounts.heal(home, "ana@example.com", limits)
+  let assert Ok(healed_bytes) = albedo_file.read(creds_path)
+  assert healed_bytes != <<valid_raw:utf8>>
+
+  // Malformed limitedMeters (array, string, or mixed with an earlier valid
+  // matching account) must abort without panicking or rewriting creds.json.
+  let malformed_cases = [
+    "{\"accounts\":{\"google-antigravity\":{\"type\":\"oauth\",\"access\":\"a\",\"refresh\":\"r\",\"expires\":1,\"projectId\":\"p\",\"email\":\"ana@example.com\",\"limitedMeters\":[]}}}",
+    "{\"accounts\":{\"google-antigravity\":{\"type\":\"oauth\",\"access\":\"a\",\"refresh\":\"r\",\"expires\":1,\"projectId\":\"p\",\"email\":\"ana@example.com\",\"limitedMeters\":\"bad\"}}}",
+    "{\"accounts\":{\"google-antigravity\":[{\"type\":\"oauth\",\"access\":\"a\",\"refresh\":\"r1\",\"expires\":1,\"projectId\":\"p\",\"email\":\"ana@example.com\",\"limitedUntil\":"
+      <> int.to_string(future_reset)
+      <> "},{\"type\":\"oauth\",\"access\":\"a\",\"refresh\":\"r2\",\"expires\":1,\"projectId\":\"p\",\"email\":\"ana@example.com\",\"limitedMeters\":[]}]}}",
+  ]
+  list.each(malformed_cases, fn(raw_json) {
+    let raw_bytes = bit_array.from_string(raw_json)
+    assert albedo_file.write(creds_path, raw_bytes) == Ok(Nil)
+    accounts.heal(home, "ana@example.com", limits)
+    assert albedo_file.read(creds_path) == Ok(raw_bytes)
+  })
+
+  let _ = albedo_file.delete_tree(home)
+  Nil
 }

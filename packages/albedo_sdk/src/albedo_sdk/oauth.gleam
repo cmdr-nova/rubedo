@@ -53,11 +53,11 @@ pub type Login {
 }
 
 /// Puts a completed sign-in's credential into creds.json: given the current
-/// document and the credential, the next document. It runs under the
-/// settings lock, so it must be pure. A sign-in without one is stored as a
-/// provider account under its login's `store` key.
+/// document and the credential, the next document, or an error. It runs under
+/// the settings lock, so it must be pure. A sign-in without one is stored as
+/// a provider account under its login's `store` key.
 pub type Keep =
-  fn(Dynamic, Dynamic) -> Dynamic
+  fn(Dynamic, Dynamic) -> Result(Dynamic, String)
 
 /// A provider's terms warning. `about` names the account it concerns, and
 /// clients record its dismissal under the notice id `terms:<provider>`.

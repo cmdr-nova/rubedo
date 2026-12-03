@@ -125,7 +125,7 @@ pub fn zen_reused_upstream_selects_the_lane_for_each_sent_model_test() -> Nil {
   let requests = process.new_subject()
   let server = process.spawn_unlinked(fn() { serve(listener, requests) })
   use <- albedo_protect.finally(after: fn() {
-    store.close(ledger)
+    assert store.close(ledger) == Ok(Nil)
     process.kill(server)
     tcp.close(listener)
     scratch.cleanup(home)

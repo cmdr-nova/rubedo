@@ -160,7 +160,7 @@ fn count(connection: sqlight.Connection) -> Result(Int, String) {
 
 pub fn a_query_on_a_stopped_store_fails_at_once_test() -> Nil {
   let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
   let caller =
     process.spawn_unlinked(fn() {
       store.query(db, fn(_) { Nil })
@@ -186,7 +186,7 @@ pub fn memory_snapshot_is_read_only_and_serialized_test() -> Nil {
   store_fixture.write(database, "INSERT INTO samples VALUES(2)", [])
   |> should.equal(Ok(Nil))
   store.snapshot(database, count) |> should.equal(Ok(2))
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
 }
 
 type TransactionFailure {
@@ -222,7 +222,7 @@ pub fn typed_refusal_rolls_back_a_savepoint_without_committing_callbacks_test() 
   outcome |> should.equal(Ok(2))
   store.snapshot(database, count) |> should.equal(Ok(2))
   process.receive(notified, 0) |> should.equal(Error(Nil))
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
 }
 
 pub fn file_snapshot_keeps_one_read_transaction_test() -> Nil {
@@ -259,14 +259,14 @@ pub fn file_snapshot_keeps_one_read_transaction_test() -> Nil {
   process.send(gate, Nil)
   let assert Ok(#(1, 1)) = process.receive(result, 30_000)
   let assert Ok(Nil) = process.receive(finished, 30_000)
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
   scratch.remove_database(path)
 }
 
 pub fn stopped_file_store_ends_snapshot_waiter_test() -> Nil {
   let path = scratch.database()
   let assert Ok(database) = store_fixture.start(path, core_store.tables())
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
   let caller =
     process.spawn_unlinked(fn() {
       store.snapshot(database, fn(_) { Nil })
@@ -300,7 +300,7 @@ pub fn a_closing_store_stops_its_users_before_reads_fail_test() -> Nil {
     process.send(seen, answer)
   })
   |> should.equal(Ok(Nil))
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
   process.receive(seen, 0) |> should.equal(Ok(Ok([1])))
   read() |> should.be_error
   store_fixture.write(database, "INSERT INTO samples VALUES(2)", [])
@@ -370,7 +370,7 @@ pub fn file_uri_uses_the_same_database_for_readers_test() -> Nil {
     decode.field(0, decode.int, decode.success),
   )
   |> should.equal(Ok([1]))
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -395,7 +395,7 @@ pub fn a_closed_store_leaves_only_its_database_file_test() -> Nil {
     decode.field(0, decode.int, decode.success),
   )
   |> should.equal(Ok([2]))
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
   list.filter(["-wal", "-shm"], fn(suffix) { is_file(path <> suffix) })
   |> should.equal([])
   scratch.remove_database(path)
@@ -441,7 +441,7 @@ pub fn schema_batch_rolls_back_a_failed_owner_and_nested_transaction_test() -> N
       Error("batch failed")
     })
   store.query(database, count) |> should.equal(Ok(2))
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
 }
 
 /// Starts `body` when the caller sends to the returned subject. The worker
@@ -481,7 +481,7 @@ pub fn registration_behind_a_batch_runs_before_close_test() -> Nil {
   let closed = process.new_subject()
   let #(closer, closer_go) =
     spawn_gated(fn() {
-      store.close(database)
+      assert store.close(database) == Ok(Nil)
       process.send(closed, Nil)
     })
   suspend(writer)
@@ -520,7 +520,7 @@ pub fn stop_callbacks_run_newest_first_when_one_raises_test() -> Nil {
   |> should.equal(Ok(Nil))
   store.stop_before_close(database, fn() { process.send(events, "newest") })
   |> should.equal(Ok(Nil))
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
   process.receive(events, 30_000) |> should.equal(Ok("newest"))
   process.receive(events, 30_000) |> should.equal(Ok("middle"))
   process.receive(events, 30_000) |> should.equal(Ok("oldest"))
@@ -534,7 +534,7 @@ pub fn registration_queued_behind_close_is_refused_test() -> Nil {
   let closed = process.new_subject()
   let #(closer, closer_go) =
     spawn_gated(fn() {
-      store.close(database)
+      assert store.close(database) == Ok(Nil)
       process.send(closed, Nil)
     })
   let registered = process.new_subject()
@@ -599,7 +599,7 @@ pub fn registration_from_the_writer_is_refused_test() -> Nil {
     "the store writer cannot register its own stop callback",
   ))
   store.query(database, count) |> should.equal(Ok(1))
-  store.close(database)
+  assert store.close(database) == Ok(Nil)
   process.receive(stopped, 0) |> should.be_error
 }
 

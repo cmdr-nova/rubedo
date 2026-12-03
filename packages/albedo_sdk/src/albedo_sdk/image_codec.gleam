@@ -14,6 +14,7 @@
 //// are the ones earlier daemons wrote. Golden rows in
 //// `test/fixtures/transcript-codec-golden.txt` pin them.
 
+import albedo_bytes
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_image
@@ -281,7 +282,8 @@ fn legacy(term: Dynamic) -> Result(Dynamic, Nil) {
   transform(term, fn(parts) {
     let #(mime, payload, width, height, bytes) = parts
     case payload {
-      Inline(data) -> Ok(coerce(Image(mime, data, width, height, bytes)))
+      Inline(data) ->
+        Ok(coerce(Image(mime, dynamic.string(data), width, height, bytes)))
       Stored(_, read) ->
         case term_codec.tagged(read()) {
           Ok(#("ok", [data])) ->
@@ -300,8 +302,8 @@ pub fn canonical(term: a) -> Dynamic {
     transform(coerce(term), fn(parts) {
       let #(mime, payload, width, height, bytes) = parts
       let hash = case payload {
-        Inline(data) -> payload_hash(coerce(data))
-        Stored(hash, _) -> coerce(hash)
+        Inline(data) -> payload_hash(data)
+        Stored(hash, _) -> hash
       }
       Ok(coerce(Image(mime, coerce(Sha256(hash)), width, height, bytes)))
     })
@@ -313,8 +315,8 @@ pub fn canonical(term: a) -> Dynamic {
 
 /// An in-memory image payload found while walking a term.
 type Payload {
-  Inline(data: Dynamic)
-  Stored(hash: Dynamic, read: fn() -> Dynamic)
+  Inline(data: String)
+  Stored(hash: String, read: fn() -> Dynamic)
 }
 
 /// Rebuilds a term with every image payload mapped through `replace`.
@@ -394,8 +396,9 @@ fn single(value: Dynamic) -> Result(Dynamic, Nil) {
 /// `{inline_data, Data}` or `{stored_data, Hash, Size, Read}`.
 fn payload(data: Dynamic) -> Result(Payload, Nil) {
   case term_codec.tagged(data) {
-    Ok(#("inline_data", [inline])) -> Ok(Inline(inline))
-    Ok(#("stored_data", [hash, _, read])) -> Ok(Stored(hash, coerce(read)))
+    Ok(#("inline_data", [inline])) -> binary_text(inline) |> result.map(Inline)
+    Ok(#("stored_data", [hash, _, read])) ->
+      binary_text(hash) |> result.map(Stored(_, coerce(read)))
     _ -> Error(Nil)
   }
 }
@@ -454,7 +457,7 @@ fn stored_hashes(images: Dynamic) -> List(String) {
 pub fn stored_hash(image: Dynamic) -> Result(String, Nil) {
   use #(_, data, _, _, _, _) <- result.try(image_fields(image))
   case term_codec.tagged(data) {
-    Ok(#("stored_data", [hash, _])) -> Ok(coerce(hash))
+    Ok(#("stored_data", [hash, _])) -> binary_text(hash)
     _ -> Error(Nil)
   }
 }
@@ -509,9 +512,9 @@ pub fn version_one(term: Dynamic) -> Result(Dynamic, Nil) {
   }
 }
 
-/// A binary, as Erlang's `is_binary/1` accepts it, typed as text.
+/// A binary, as Erlang's `is_binary/1` accepts it, validated as UTF-8 text.
 fn binary_text(value: Dynamic) -> Result(String, Nil) {
-  term_codec.binary(value) |> result.map(coerce)
+  term_codec.binary(value) |> result.try(albedo_bytes.utf8)
 }
 
 fn integer(value: Dynamic) -> Result(Int, Nil) {

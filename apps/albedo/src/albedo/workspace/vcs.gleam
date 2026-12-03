@@ -40,7 +40,8 @@ pub type Repo {
     branch: Option(String),
     /// The short HEAD id; None in an unborn repository.
     commit: Option(String),
-    /// Entries `git status` reports, untracked included.
+    /// Entries `git status` reports, untracked included, counting those
+    /// whose path is not usable as one.
     changed: Option(Int),
     /// The last commit's time, in unix seconds.
     touched: Option(Int),
@@ -183,8 +184,8 @@ pub fn tracked(
 ) -> Result(List(String), Nil) {
   case checkout {
     GitCheckout(_) ->
-      shell.run(git_tracked, dir) |> result.map(lines(_, "\u{0}"))
-    JjCheckout(_) -> shell.run(jj_tracked, dir) |> result.map(lines(_, "\n"))
+      shell.run(git_tracked, dir) |> result.map(paths(_, "\u{0}"))
+    JjCheckout(_) -> shell.run(jj_tracked, dir) |> result.map(paths(_, "\n"))
   }
 }
 
@@ -212,7 +213,7 @@ pub fn changes(shell: Shell, checkout: Checkout) -> Result(List(String), Nil) {
     GitCheckout(root) ->
       status(shell, root) |> result.map(fn(status) { status.paths })
     JjCheckout(root) ->
-      shell.run(jj_changes, root) |> result.map(lines(_, "\n"))
+      shell.run(jj_changes, root) |> result.map(paths(_, "\n"))
   }
 }
 
@@ -232,11 +233,13 @@ pub fn ignored(
       }
     GitCheckout(_) -> shell.run(git_ignored, dir)
   }
-  |> result.map(lines(_, "\u{0}"))
+  |> result.map(paths(_, "\u{0}"))
 }
 
+/// `git status` as read: `paths` holds the usable paths of the `changed`
+/// records it reported, which counts every one.
 type Status {
-  Status(branch: Option(String), born: Bool, paths: List(String))
+  Status(branch: Option(String), born: Bool, paths: List(String), changed: Int)
 }
 
 fn git_repo(shell: Shell, root: String) -> Repo {
@@ -255,7 +258,7 @@ fn git_repo(shell: Shell, root: String) -> Repo {
       |> option.flatten,
     commit: head |> result.map(pair.first) |> option.from_result,
     changed: status
-      |> result.map(fn(status) { list.length(status.paths) })
+      |> result.map(fn(status) { status.changed })
       |> option.from_result,
     touched: head
       |> result.try(fn(head) { int.parse(head.1) })
@@ -266,16 +269,22 @@ fn git_repo(shell: Shell, root: String) -> Repo {
 fn status(shell: Shell, root: String) -> Result(Status, Nil) {
   shell.run(git_status, root)
   |> result.map(fn(out) {
-    parse_status(string.split(out, "\u{0}"), Status(None, True, []))
+    parse_status(string.split(out, "\u{0}"), Status(None, True, [], 0))
   })
 }
 
 /// Porcelain v2 records, NUL-terminated: `# ` headers, then one record per
 /// changed path, the path after a fixed number of fields for its kind. A
-/// rename (`2`) carries its original path as the next record.
+/// rename (`2`) carries its original path as the next record. A record whose
+/// path is not usable still counts as a change.
 fn parse_status(records: List(String), status: Status) -> Status {
   let changed = fn(path, rest) {
-    parse_status(rest, Status(..status, paths: [path, ..status.paths]))
+    let status = Status(..status, changed: status.changed + 1)
+    case is_path(path) {
+      True ->
+        parse_status(rest, Status(..status, paths: [path, ..status.paths]))
+      False -> parse_status(rest, status)
+    }
   }
   case records {
     [] -> Status(..status, paths: list.reverse(status.paths))
@@ -395,6 +404,22 @@ fn fork_bookmark(changes: List(List(String))) -> Result(String, Nil) {
   |> list.sort(fn(a, b) { int.compare(b.1, a.1) })
   |> list.first
   |> result.map(pair.first)
+}
+
+/// The paths in `out`, one record per `separator`. Output reaches here
+/// decoded lossily, which turns each invalid UTF-8 sequence of a file name
+/// into U+FFFD, so such a record may spell another file's name. Splitting
+/// after the decode finds the same records as splitting the bytes, since a
+/// separator is never part of a replaced sequence.
+fn paths(out: String, separator: String) -> List(String) {
+  lines(out, separator) |> list.filter(is_path)
+}
+
+/// Whether `record` can name a file: it holds no U+FFFD, which a lossy decode
+/// may have put there. A name that really holds U+FFFD is left out too, so
+/// it shows as untracked and unchanged rather than as another file's state.
+fn is_path(record: String) -> Bool {
+  !string.contains(record, "\u{FFFD}")
 }
 
 fn lines(out: String, separator: String) -> List(String) {

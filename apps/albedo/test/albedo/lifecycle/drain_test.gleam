@@ -81,7 +81,7 @@ pub fn a_drain_halts_once_by_its_deadline_and_says_why_test_() -> albedo_propert
   albedo_property.run(60, steps(), fn(steps) {
     let halts = process.new_subject()
     let began = albedo_clock.monotonic_ms()
-    drain.within(deadline_ms, process.send(halts, _), fn(step) {
+    drain.within(deadline_ms, process.send(halts, _), fn(step, _ends) {
       list.index_map(steps, fn(kind, index) {
         step(name(index), fn() {
           case kind {
@@ -125,7 +125,7 @@ pub fn a_drain_that_ends_at_once_is_a_finished_drain_test_() -> albedo_property.
   let failed =
     list.repeat(Nil, 20_000)
     |> list.filter(fn(_) {
-      drain.within(deadline_ms, process.send(halts, _), fn(_) { Nil })
+      drain.within(deadline_ms, process.send(halts, _), fn(_, _) { Nil })
       process.receive(halts, 0) != Ok("shutdown: ")
     })
     |> list.length

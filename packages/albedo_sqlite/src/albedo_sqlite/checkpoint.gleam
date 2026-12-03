@@ -36,7 +36,7 @@ pub opaque type Checkpoint {
 
 type Message {
   Tick
-  Close(Subject(Nil))
+  Close(Subject(Result(Nil, String)))
   WriterStopped
 }
 
@@ -201,8 +201,10 @@ pub fn start(
       }
       Close(reply) -> {
         let _ = backfill(state.db)
-        let _ = albedo_sqlite.close(state.db)
-        process.send(reply, Nil)
+        process.send(
+          reply,
+          albedo_sqlite.close(state.db) |> result.map_error(string.inspect),
+        )
         actor.stop()
       }
       WriterStopped -> {
@@ -290,8 +292,8 @@ pub fn owner(checkpoint: Checkpoint) -> process.Pid {
 }
 
 /// Backfill what is left, close the connection, and stop. The connection is
-/// closed when this returns.
-pub fn close(checkpoint: Checkpoint) -> Nil {
+/// closed when this returns, or the error says SQLite refused the close.
+pub fn close(checkpoint: Checkpoint) -> Result(Nil, String) {
   let Checkpoint(subject) = checkpoint
   let reply = process.new_subject()
   process.send(subject, Close(reply))

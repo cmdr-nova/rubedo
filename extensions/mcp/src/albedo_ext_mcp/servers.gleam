@@ -90,14 +90,24 @@ pub fn url_allowed(url: String) -> Bool {
 /// is only trusted for the setup that produced it. A sign-in's tokens change
 /// on every refresh, so they are left out, and so is the `tools` class,
 /// which changes how a catalogue is shown, not what it is.
-pub fn fingerprint(config: Dynamic, secrets: Dynamic) -> String {
-  let assert Ok(config) = decode.run(config, native_map())
-  let assert Ok(secrets) = decode.run(secrets, native_map())
+pub fn fingerprint(
+  config: Dynamic,
+  secrets: Dynamic,
+) -> Result(String, String) {
+  use config <- result.try(
+    decode.run(config, native_map())
+    |> result.replace_error("MCP server entry must be an object"),
+  )
+  use secrets <- result.try(
+    decode.run(secrets, native_map())
+    |> result.replace_error("MCP server entry must be an object"),
+  )
   let server = dict.delete(config, dynamic.string("tools")) |> from_map
   let stable = dict.delete(secrets, dynamic.string("oauth")) |> from_map
   term_codec.encode_deterministic(#(server, stable))
   |> digest.sha256
   |> digest.hex
+  |> Ok
 }
 
 /// Checks saved transport references and a secrets patch without resolving

@@ -53,7 +53,8 @@ pub fn read(server: String) -> Result(Config, String) {
         Some(definition),
         secret,
       ))
-      Ok(Config(definition, secret, servers.fingerprint(definition, secret)))
+      use fingerprint <- result.map(servers.fingerprint(definition, secret))
+      Config(definition, secret, fingerprint)
     }
   }
 }

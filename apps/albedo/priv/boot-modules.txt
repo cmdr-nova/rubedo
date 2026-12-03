@@ -70,7 +70,6 @@ albedo_ext_instructions@extension
 albedo_ext_links@extension
 albedo_ext_memory@extension
 albedo_ext_memory@files
-albedo_ext_memory_ffi
 albedo_ext_mistral@extension
 albedo_ext_openai@fast
 albedo_ext_opencode_go@catalog

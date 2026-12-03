@@ -55,7 +55,7 @@ nix fmt
   extensions.declared().extensions
   |> list.sort(fn(a, b) { string.compare(a.name, b.name) })
   |> list.each(section(_, storage.host(ledger)))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 fn section(owner: extension.Extension, db: storage.Storage) -> Nil {

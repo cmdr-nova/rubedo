@@ -142,7 +142,7 @@ pub fn outbound_send_ledger_matches_model_test_() -> albedo_property.Timed {
     list.fold(ops, Model(dict.new(), set.new(), set.new()), fn(model, op) {
       step(db, model, op)
     })
-  store.close(ledger_store)
+  assert store.close(ledger_store) == Ok(Nil)
 }
 
 fn step(db: storage.Storage, model: Model, op: Op) -> Model {
@@ -282,7 +282,7 @@ pub fn duplicate_reply_refusal_names_photon_send_test() -> Nil {
   let assert Error(reason) =
     ledger.reserve_reply(db, pair, "incoming-1", "second answer")
   assert string.contains(reason, "photon.send")
-  store.close(ledger_store)
+  assert store.close(ledger_store) == Ok(Nil)
 }
 
 /// Moved, importing, and missing sessions cannot reserve outbound sends.
@@ -294,5 +294,5 @@ pub fn inactive_sessions_cannot_reserve_outbound_sends_test() -> Nil {
       ledger.reserve_send(db, pair, Some("alert-1"), "hello")
     let assert Error(_) = ledger.reserve_send(db, pair, None, "hello")
   })
-  store.close(ledger_store)
+  assert store.close(ledger_store) == Ok(Nil)
 }

@@ -61,11 +61,12 @@ whereas async reporting waits without that timeout. Ordinary errors fail open.
 ## Command hooks
 
 The [hooks extension](../extensions/hooks/README.md) reads
-`$ALBEDO_HOME/hooks.json` and maps events to `UserPromptSubmit`, `PreToolUse`,
-`PostToolUse`, and `Stop`. It runs matching shell commands via
-[`albedo_hook_command.py`](../python/albedo_hook_command.py) with process-group
-cleanup (600 s per-command default timeout, 660 s extension helper timeout) and
-fails open on non-2 errors or invalid output.
+`$ALBEDO_HOME/hooks.json`, at most 1 MiB of UTF-8 JSON, and maps events to
+`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `Stop`. It runs matching
+shell commands via [`albedo_hook_command.py`](../python/albedo_hook_command.py)
+with process-group cleanup (600 s per-command default timeout, 660 s extension
+helper timeout) and fails open on non-2 errors or invalid output. It fails
+closed, ending the turn, when the helper's verdict is too large to read whole.
 
 ## Related pages
 

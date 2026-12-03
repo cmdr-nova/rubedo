@@ -269,7 +269,7 @@ pub fn the_ledger_matches_a_model_across_workspaces_and_sessions_test() -> Nil {
       check(scope, model)
       model
     })
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// Two writes at one revision force the race a sequence cannot: exactly one
@@ -298,7 +298,7 @@ pub fn only_one_concurrent_edit_wins_test() -> Nil {
   let assert Ok(b) = process.receive(reply, 5000)
   let wins = list.count([a, b], fn(result) { result != Error(work.Conflict) })
   assert wins == 1
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 fn must(holds: Bool) -> Nil {
@@ -338,5 +338,5 @@ pub fn forgetting_a_session_keeps_another_sessions_child_test() -> Nil {
   let assert Ok([kept]) = work.list(scope, origins, "/a", 0, 200)
   assert kept.id == child.id
   assert kept.parent == None
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }

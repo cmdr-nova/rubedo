@@ -493,7 +493,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
   process.receive(closed, 0) |> should.equal(Error(Nil))
   composition.close(composed)
   process.receive(closed, 0) |> should.equal(Error(Nil))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
@@ -530,7 +530,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
   composition.extensions(composed) |> should.equal([])
   process.receive(prepared, 0) |> should.equal(Error(Nil))
   composition.close(composed)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
@@ -592,7 +592,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
   process.receive(closed, 100) |> should.equal(Ok(Nil))
   composition.close(composed)
   process.receive(closed, 0) |> should.equal(Error(Nil))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// A module name is its file, so only a module listed as shared may come from
@@ -633,7 +633,7 @@ pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
   )
   |> should.be_true
   composition.close(composed)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> Nil {
@@ -717,7 +717,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
     )
   })
   |> should.equal(Ok(0))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// A startup callback runs after its extension's schema commits, so a
@@ -813,7 +813,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
     )
   })
   |> should.equal(Ok(2))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// An explicit reload that cannot prepare a selected extension must fail
@@ -1077,7 +1077,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
   resource_down(resource) |> should.be_true
   composition.adopt(composed) |> should.equal(Ok(Nil))
   process.receive(adopted, 0) |> should.equal(Error(Nil))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> Nil {
@@ -1119,7 +1119,7 @@ pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> N
   process.receive(adopted, 0) |> should.equal(Error(Nil))
   resource_down(first) |> should.be_true
   resource_down(last) |> should.be_true
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
@@ -1150,7 +1150,7 @@ pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
   composition.adopt(composed) |> should.equal(Ok(Nil))
   process.receive(adopted, 0) |> should.equal(Error(Nil))
   resource_down(collision) |> should.be_true
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// Killing preparation while its next plugin is blocked loses accumulated
@@ -1200,7 +1200,7 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
   kill_preparer(preparer)
   resource_down(resource) |> should.be_true
   process.receive(adopted, 0) |> should.equal(Error(Nil))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn malformed_client_commands_quarantine_the_owner_before_initialisation_test() -> Nil {
@@ -1353,7 +1353,7 @@ pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
   |> should.equal(["from_startup"])
   list.map(quarantined, fn(item) { item.name })
   |> should.equal(["clashing"])
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// A startup context whose notifications go nowhere.
@@ -1485,7 +1485,7 @@ pub fn composition_matches_the_dependency_model_for_every_small_selection_test()
   list.each(selections, fn(specs) {
     #(specs, composed(specs, ledger)) |> should.equal(#(specs, expected(specs)))
   })
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// A requirement listed after its dependent is composed first, so its
@@ -1499,5 +1499,5 @@ pub fn a_dependent_of_a_failed_requirement_claims_no_name_test() -> Nil {
   |> should.equal(#(["b"], ["x", "b"], ["t"]))
   composed([dependent, rival, failed], ledger)
   |> should.equal(#(["b"], ["b", "x"], ["t"]))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }

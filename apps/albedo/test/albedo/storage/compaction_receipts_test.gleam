@@ -328,7 +328,7 @@ pub fn receipts_follow_admission_terminal_writes_and_interruption_test_() -> alb
     })
     model
   })
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// At most 64 compactions run at once, across every session.
@@ -349,7 +349,7 @@ pub fn admission_is_capped_across_sessions_test() -> Nil {
   let assert Ok(_) = finish(ledger, identity(now, 0), "cap-0", False)
   admit(ledger, identity(now, 64), "cap-64", "rolling")
   |> should.equal(Ok(True))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 fn int_range(count: Int) -> List(Int) {
@@ -369,5 +369,5 @@ pub fn a_late_terminal_write_leaves_an_interrupted_receipt_test() -> Nil {
   let assert Ok(_) = finish(ledger, id, session(0), False)
   stored(ledger, id)
   |> should.equal(Some(Receipt(session(0), "rolling", "interrupted", False)))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }

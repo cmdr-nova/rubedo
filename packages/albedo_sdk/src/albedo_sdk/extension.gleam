@@ -749,7 +749,7 @@ pub type Plugin {
   /// the settings lock, so it must be pure.
   LoginResolverPlugin(
     resolve: fn(String, String) -> Option(Result(oauth.Login, String)),
-    keep: fn(Dynamic, String, Dynamic) -> Dynamic,
+    keep: fn(Dynamic, String, Dynamic) -> Result(Dynamic, String),
   )
   /// HTTP routes the daemon serves under `/extensions/<extension>/` while the extension
   /// is enabled globally.

@@ -178,7 +178,7 @@ pub fn admissions_follow_the_ledger_model_test_() -> albedo_property.Timed {
       })
       model
     })
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 fn step(ledger: store.Store, base: Int, model: Model, operation: Op) -> Model {

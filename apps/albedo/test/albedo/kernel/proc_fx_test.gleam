@@ -264,7 +264,7 @@ pub fn python_tool_timeout_errors_coordinate_and_name_offending_values_test() ->
   let assert Ok(saved2) = cells.get(storage.host(ledger), id2)
   should.equal(saved2.source, "y = 2")
 
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 fn detached_driver() -> Pid {

@@ -427,7 +427,7 @@ pub fn the_stored_queue_matches_a_list_test_() -> albedo_property.Timed {
       })
     Nil
   }
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 @external(erlang, "erlang", "unique_integer")

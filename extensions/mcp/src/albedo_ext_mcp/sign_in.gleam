@@ -30,10 +30,14 @@ pub fn resolve(
 
 /// creds.json with a completed sign-in's credential for `provider`'s server
 /// in place, keeping the registration an earlier sign-in made.
-pub fn keep(creds: Dynamic, provider: String, credential: Dynamic) -> Dynamic {
+pub fn keep(
+  creds: Dynamic,
+  provider: String,
+  credential: Dynamic,
+) -> Result(Dynamic, String) {
   case provider {
     "mcp:" <> name -> mcp_oauth.signed_in(creds, name, credential)
-    _ -> creds
+    _ -> Ok(creds)
   }
 }
 

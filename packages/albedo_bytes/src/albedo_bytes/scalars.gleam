@@ -24,6 +24,34 @@ pub fn take(text: String, count: Int) -> String {
   copied_text(prefix)
 }
 
+/// Return the longest prefix of `text` of at most `max_bytes` UTF-8 bytes
+/// ending on a Unicode scalar boundary, copied so it does not keep `text`
+/// alive.
+pub fn take_bytes(text: String, max_bytes: Int) -> String {
+  case max_bytes <= 0 {
+    True -> ""
+    False ->
+      case string.byte_size(text) <= max_bytes {
+        True -> copy_text(text)
+        False -> {
+          let end = scalar_boundary_at_or_before(text, max_bytes)
+          copied_text(binary_part(text, 0, end))
+        }
+      }
+  }
+}
+
+fn scalar_boundary_at_or_before(text: String, index: Int) -> Int {
+  case index > 0 && is_continuation(byte_at(text, index)) {
+    True -> scalar_boundary_at_or_before(text, index - 1)
+    False -> index
+  }
+}
+
+fn is_continuation(byte: Int) -> Bool {
+  int.bitwise_and(byte, 0xC0) == 0x80
+}
+
 /// `count` scalars starting `from` scalars in, copied so the slice does not
 /// keep `text` alive.
 pub fn slice(text: String, from: Int, count: Int) -> String {
@@ -79,3 +107,9 @@ fn copied_text(bytes: BitArray) -> String
 
 @external(erlang, "binary", "copy")
 fn copy_text(text: String) -> String
+
+@external(erlang, "binary", "at")
+fn byte_at(text: String, index: Int) -> Int
+
+@external(erlang, "binary", "part")
+fn binary_part(text: String, start: Int, length: Int) -> BitArray

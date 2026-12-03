@@ -90,6 +90,9 @@ type TokenAnswer {
   Refused(String)
   /// The authorization server could not be asked.
   Unasked(String)
+  /// The saved client metadata names no usable token endpoint or client
+  /// ID, so no refresh can ever be asked.
+  MetadataInvalid(String)
 }
 
 // ---- tokens for requests ------------------------------------------------
@@ -187,7 +190,10 @@ fn refresh(
       let resource =
         dict.get(saved, "resourceParameter")
         |> result.unwrap(dynamic.string(url))
-      let assert Ok(resource) = decode.run(resource, decode.string)
+      use resource <- result.try(
+        decode.run(resource, decode.string)
+        |> result.replace_error("MCP OAuth resourceParameter must be a string"),
+      )
       let form = [
         #("grant_type", "refresh_token"),
         #("refresh_token", refresh_token),
@@ -211,6 +217,8 @@ fn refresh(
             None, Some(token) -> Ok(Some(token))
             _, _ -> Error("could not refresh the sign-in: " <> reason)
           }
+        // No refresh can succeed, so the expired token is not sent.
+        MetadataInvalid(reason) -> Error(reason)
       }
     }
     None -> {
@@ -1001,7 +1009,7 @@ pub fn exchange(
         Ok(with_tokens(base, tokens, requested))
       }
       Refused(reason) -> Error(Failed(reason))
-      Unasked(reason) -> Error(Failed(reason))
+      Unasked(reason) | MetadataInvalid(reason) -> Error(Failed(reason))
     }
   })
 }
@@ -1094,82 +1102,120 @@ pub fn account(name: String, credential: Dynamic) -> oauth.Account {
 /// Creds with this server's signed-in credential in place, keeping the
 /// registration an earlier sign-in made. The sign-in service calls it under
 /// the settings lock.
-pub fn signed_in(creds: Dynamic, name: String, credential: Dynamic) -> Dynamic {
-  let assert Ok(document) = decode.run(creds, object_decoder())
-  let assert Ok(servers) = case dict.get(document, "mcp") {
+pub fn signed_in(
+  creds: Dynamic,
+  name: String,
+  credential: Dynamic,
+) -> Result(Dynamic, String) {
+  let invalid = "invalid MCP credential store"
+  use document <- result.try(
+    decode.run(creds, object_decoder()) |> result.replace_error(invalid),
+  )
+  use servers <- result.try(case dict.get(document, "mcp") {
     Error(Nil) -> Ok(dict.new())
-    Ok(value) -> decode.run(value, object_decoder())
-  }
-  let assert Ok(secrets) =
+    Ok(value) ->
+      decode.run(value, object_decoder()) |> result.replace_error(invalid)
+  })
+  use secrets <- result.try(
     dict.get(servers, name)
     |> result.unwrap(to_dynamic(dict.new()))
     |> decode.run(object_decoder())
+    |> result.replace_error(invalid),
+  )
   let previous =
     dict.get(secrets, "oauth")
     |> result.try(fn(value) {
       decode.run(value, object_decoder()) |> result.replace_error(Nil)
     })
     |> result.unwrap(dict.new())
-  let assert Ok(credential) = decode.run(credential, object_decoder())
+  use credential <- result.try(
+    decode.run(credential, object_decoder()) |> result.replace_error(invalid),
+  )
   let kept = dict.take(previous, ["registration", "challengeScope"])
   let secrets =
     dict.insert(secrets, "oauth", to_dynamic(dict.merge(kept, credential)))
   let servers = dict.insert(servers, name, to_dynamic(secrets))
-  dict.insert(document, "mcp", to_dynamic(servers)) |> to_dynamic
+  Ok(dict.insert(document, "mcp", to_dynamic(servers)) |> to_dynamic)
 }
 
 // ---- token endpoint -----------------------------------------------------
 
 fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
-  let assert Ok(endpoint) = decode_field(client, "tokenEndpoint", decode.string)
-  let assert Ok(id) = decode_field(client, "clientId", decode.string)
-  let method =
-    dict.get(client, "authMethod") |> result.unwrap(dynamic.string("none"))
-  let secret = text(client, "clientSecret")
-  let #(form, headers) = case decode.run(method, decode.string), secret {
-    Ok("client_secret_basic"), Some(secret) -> {
-      let basic =
-        bit_array.base64_encode(
-          bit_array.from_string(
-            oauth.form_component(id) <> ":" <> oauth.form_component(secret),
-          ),
-          True,
+  case client_metadata(client) {
+    Ok(#(endpoint, id)) -> {
+      let method =
+        dict.get(client, "authMethod") |> result.unwrap(dynamic.string("none"))
+      let secret = text(client, "clientSecret")
+      let #(form, headers) = case decode.run(method, decode.string), secret {
+        Ok("client_secret_basic"), Some(secret) -> {
+          let basic =
+            bit_array.base64_encode(
+              bit_array.from_string(
+                oauth.form_component(id) <> ":" <> oauth.form_component(secret),
+              ),
+              True,
+            )
+          #(form, [#("authorization", "Basic " <> basic)])
+        }
+        Ok("client_secret_post"), Some(secret) -> #(
+          list.append(form, [#("client_id", id), #("client_secret", secret)]),
+          [],
         )
-      #(form, [#("authorization", "Basic " <> basic)])
-    }
-    Ok("client_secret_post"), Some(secret) -> #(
-      list.append(form, [#("client_id", id), #("client_secret", secret)]),
-      [],
-    )
-    _, _ -> #(list.append(form, [#("client_id", id)]), [])
-  }
-  let body =
-    buffered.Body(
-      "application/x-www-form-urlencoded",
-      bit_array.from_string(oauth.form_query(form)),
-    )
-  case fetch_json("post", endpoint, headers, Some(body)) {
-    Ok(#(200, Some(answer))) ->
-      case decode.run(answer, object_decoder()) {
-        Ok(tokens) ->
-          case text(tokens, "access_token") {
-            Some(_) ->
-              case sendable(tokens) {
-                True -> Tokens(tokens)
-                False ->
-                  Refused(
-                    "the authorization server issued a token albedo cannot send",
-                  )
-              }
-            None -> Unasked(described("the token request", 200, Some(answer)))
-          }
-        Error(_) -> Unasked(described("the token request", 200, Some(answer)))
+        _, _ -> #(list.append(form, [#("client_id", id)]), [])
       }
-    Ok(#(status, answer)) if status >= 400 && status < 500 ->
-      Refused(described("the token request", status, answer))
-    Ok(#(status, answer)) ->
-      Unasked(described("the token request", status, answer))
-    Error(reason) -> Unasked(reason)
+      let body =
+        buffered.Body(
+          "application/x-www-form-urlencoded",
+          bit_array.from_string(oauth.form_query(form)),
+        )
+      case fetch_json("post", endpoint, headers, Some(body)) {
+        Ok(#(200, Some(answer))) ->
+          case decode.run(answer, object_decoder()) {
+            Ok(tokens) ->
+              case text(tokens, "access_token") {
+                Some(_) ->
+                  case sendable(tokens) {
+                    True -> Tokens(tokens)
+                    False ->
+                      Refused(
+                        "the authorization server issued a token albedo cannot send",
+                      )
+                  }
+                None ->
+                  Unasked(described("the token request", 200, Some(answer)))
+              }
+            Error(_) ->
+              Unasked(described("the token request", 200, Some(answer)))
+          }
+        Ok(#(status, answer)) if status >= 400 && status < 500 ->
+          Refused(described("the token request", status, answer))
+        Ok(#(status, answer)) ->
+          Unasked(described("the token request", status, answer))
+        Error(reason) -> Unasked(reason)
+      }
+    }
+    Error(Nil) -> MetadataInvalid("MCP OAuth client metadata is invalid")
+  }
+}
+
+/// The token endpoint and client ID a token request uses: an http(s) URL
+/// with a host, and a nonempty ID. Anything else can never be asked, so it
+/// is refused as invalid metadata rather than as a request that failed.
+fn client_metadata(client: Object) -> Result(#(String, String), Nil) {
+  use endpoint <- result.try(decode_field(
+    client,
+    "tokenEndpoint",
+    decode.string,
+  ))
+  use id <- result.try(decode_field(client, "clientId", decode.string))
+  case uri.parse(endpoint), id {
+    _, "" -> Error(Nil)
+    Ok(uri.Uri(scheme: Some(scheme), host: Some(host), ..)), _ if host != "" ->
+      case string.lowercase(scheme) {
+        "https" | "http" -> Ok(#(endpoint, id))
+        _ -> Error(Nil)
+      }
+    _, _ -> Error(Nil)
   }
 }
 

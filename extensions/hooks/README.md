@@ -4,6 +4,14 @@
 default) runs Claude Code compatible command hooks configured in
 `$ALBEDO_HOME/hooks.json`.
 
+The file is limited to 1 MiB. A larger file fails open with a note naming it,
+without starting the helper. The helper bounds its own read too, so a file that
+grows past the limit after the extension's check also fails open. The helper
+decodes the file strictly as UTF-8 before parsing it, because Python's
+`json.loads` would otherwise accept UTF-16 or UTF-32 bytes and strip a
+byte-order mark. A file in another encoding, or with a byte-order mark, fails
+open.
+
 - **Requires**: `[]`
 - **Uses**: `[]`
 - **Tables**: `[]`
@@ -20,8 +28,19 @@ the workspace is missing). The default per-command timeout is 600 s. Exit status
 2 blocks, while other failures and invalid output fail open with a note, so
 command hooks are not a fail-closed security boundary.
 
+The merged verdict is kept within 8 MiB. When it would be larger, the helper
+keeps the decision fields (`block`, `halt`, `arguments`) whole. It then keeps
+context, then notes, in order while they fit, and adds a note counting what it
+dropped. When the decision fields alone do not fit, the verdict halts the turn.
+The extension reads at most 16 MiB of the helper's output. Past that it sees
+`Overflowed` rather than part of an answer and ends the turn, because the part
+it dropped may have held a block. This is the one failure that fails closed. A
+helper that overflowed stays `Overflowed` when it then outlives the wait or its
+cancellation cleanup fails.
+
 Commands run in separate process groups cleaned up on completion or timeout. The
 extension stops waiting for the helper after 660 s, using the SDK helper owner's
-5 s cancellation handshake and returning `StartFailed` on cleanup failure.
+5 s cancellation handshake and returning `StartFailed` on cleanup failure,
+unless the helper had already overflowed.
 
 See [the core hooks contract](../../robot-docs/hooks.md).

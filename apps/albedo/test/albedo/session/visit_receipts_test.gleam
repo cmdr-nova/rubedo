@@ -86,7 +86,7 @@ pub fn visits_count_once_per_identity_and_keep_their_receipt_test_() -> albedo_p
   )
   let path = "/tmp/albedo-visit-receipts-" <> uuid.v7() <> ".db"
   let #(ledger, _) = replay(open(path), path, history)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   let _ = delete_file(path)
   Nil
 }
@@ -103,7 +103,7 @@ pub fn a_visit_to_a_missing_session_is_not_found_test() -> Nil {
   create(ledger, session)
   let assert Ok(#(config.Visit(_, _, 1), True)) =
     config.visit(ledger, session, visit)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   let _ = delete_file(path)
   Nil
 }
@@ -122,7 +122,7 @@ fn replay(
     let #(ledger, model) = state
     let #(ledger, model) = case op {
       Reopen -> {
-        store.close(ledger)
+        assert store.close(ledger) == Ok(Nil)
         #(open(path), count(model, "reopen"))
       }
       Delete(index) -> {

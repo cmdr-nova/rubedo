@@ -508,6 +508,63 @@ fn fetch(url: String) -> #(Int, String) {
 }
 
 /// A sign-in service of its own for one test.
+/// A new sign-in has created no accounts, so describing it reads no saved
+/// profile. A `providers` section that is not an object once failed that
+/// description after the flow had started and its record was saved, and the
+/// running flow was left untracked: a later read reported it stopped.
+pub fn a_sign_in_starts_beside_a_malformed_providers_section_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let _ = write_file(home <> "/config.json", "{\"providers\":\"bad\"}")
+  let flows = service()
+  let login = ephemeral()
+  let #(id, flow) = start(flows, home, login)
+  assert field(flow, "state") == "waiting"
+  let assert Ok(read) = oauth_flows.get_identified(flows, home, id, [login])
+  assert field(read, "state") == "waiting"
+  let assert Ok(cancelled) =
+    oauth_flows.cancel_identified(flows, home, id, [login])
+  assert field(cancelled, "state") != "waiting"
+  scratch.cleanup(root)
+}
+
+/// A sign-in whose credential its owner keeps, as MCP keeps a server's
+/// tokens, records the store key as its account id. With no saved accounts it
+/// created none, so a malformed providers section cannot fail its polling.
+pub fn a_kept_sign_in_completes_beside_a_malformed_providers_section_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let _ = write_file(home <> "/config.json", "{\"providers\":\"bad\"}")
+  let flows = service()
+  let login = ephemeral()
+  let id = uuid.v7()
+  let assert Ok(#(True, flow)) =
+    oauth_flows.start_identified(
+      flows,
+      home,
+      id,
+      "fake",
+      Some(login),
+      Some(fn(creds, _credential) { Ok(creds) }),
+      "{\"provider\":\"fake\"}",
+      fn() { None },
+    )
+  let assert Ok(state) = list.key_find(query(field(flow, "url")), "state")
+  let assert Ok(_) =
+    oauth_flows.input_identified(
+      flows,
+      home,
+      id,
+      etag.strong(flow),
+      "http://127.0.0.1:9/cb?code=kept&state=" <> state,
+      [login],
+    )
+  let complete = settle(flows, home, id, login, soon())
+  assert field(complete, "state") == "complete"
+  assert account_ids(complete) == []
+  let assert Ok(read) = oauth_flows.get_identified(flows, home, id, [login])
+  assert read == complete
+  scratch.cleanup(root)
+}
+
 fn service() -> oauth_flows.Service {
   let assert Ok(service) = oauth_flows.start()
   service

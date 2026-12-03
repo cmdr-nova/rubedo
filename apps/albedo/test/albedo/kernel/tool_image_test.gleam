@@ -164,7 +164,7 @@ pub fn old_cell_images_migrate_without_losing_their_readers_test() -> Nil {
       decode.field(0, decode.string, decode.success),
     )
   kind |> should.equal("blob")
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(path)
   scratch.remove_database(backup)
 }

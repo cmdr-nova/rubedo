@@ -1,92 +1,16 @@
-//// Skill metadata policy: bounded frontmatter extraction, yamerl parsing, and
-//// the name and description rules.
+//// Skill metadata policy: bounded frontmatter extraction, failsafe YAML
+//// parsing via `sdk/yaml`, and the name and description rules.
 
 import albedo_bytes/scalars
 import albedo_file
-import albedo_protect
+import albedo_sdk/yaml
 import gleam/bit_array
-import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
 const max_frontmatter_bytes = 65_536
-
-/// The lossless subset of yamerl's failsafe terms needed at this boundary.
-/// Lists deliberately retain the distinction between characters and pairs:
-/// yamerl uses lists for strings, sequences, and mappings, including empty ones.
-pub type Yaml {
-  Items(List(Yaml))
-  Pair(Yaml, Yaml)
-  Character(Int)
-  Other
-}
-
-/// The YAML documents in `yaml`, parsed with yamerl's failsafe schema so every
-/// scalar stays a string. A parse failure raises inside yamerl, so it is
-/// caught here.
-fn parse_yaml(yaml: BitArray) -> Result(List(Yaml), String) {
-  let _ = ensure_all_started(atom.create("yamerl"))
-  let options = [
-    Schema(atom.create("failsafe")),
-    NodeMods([]),
-    KeepDuplicateKeys(True),
-    IgnoreUnrecognizedTags(False),
-  ]
-  albedo_protect.attempt(fn() { construct(yaml, options) })
-  |> result.map(list.map(_, yaml_node))
-  |> result.replace_error("invalid YAML frontmatter")
-}
-
-/// yamerl's failsafe terms: a list for a string, sequence or mapping, a
-/// two-element tuple for a mapping pair, an integer for a character.
-fn yaml_node(value: Dynamic) -> Yaml {
-  // `decode.list` also accepts tuples, so the list check is OTP's own.
-  case is_list(value) {
-    True -> Items(list.map(as_list(value), yaml_node))
-    False ->
-      case is_tuple(value) && tuple_size(value) == 2 {
-        True -> Pair(yaml_node(element(1, value)), yaml_node(element(2, value)))
-        False ->
-          case decode.run(value, decode.int) {
-            Ok(character) -> Character(character)
-            Error(_) -> Other
-          }
-      }
-  }
-}
-
-/// yamerl_constr options, spelled as its `{Name, Value}` tuples.
-type ConstructOption {
-  Schema(atom.Atom)
-  NodeMods(List(Dynamic))
-  KeepDuplicateKeys(Bool)
-  IgnoreUnrecognizedTags(Bool)
-}
-
-@external(erlang, "application", "ensure_all_started")
-fn ensure_all_started(application: atom.Atom) -> Dynamic
-
-@external(erlang, "yamerl_constr", "string")
-fn construct(yaml: BitArray, options: List(ConstructOption)) -> List(Dynamic)
-
-@external(erlang, "erlang", "is_list")
-fn is_list(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn as_list(value: Dynamic) -> List(Dynamic)
-
-@external(erlang, "erlang", "is_tuple")
-fn is_tuple(value: Dynamic) -> Bool
-
-@external(erlang, "erlang", "tuple_size")
-fn tuple_size(value: Dynamic) -> Int
-
-@external(erlang, "erlang", "element")
-fn element(position: Int, tuple: Dynamic) -> Dynamic
 
 /// Read one resolved instruction file, using the installed directory when name
 /// is absent. Both discovery and selected-skill revalidation use this policy.
@@ -107,11 +31,21 @@ pub fn parse(
   bytes: BitArray,
   directory_name: String,
 ) -> Result(#(String, String), String) {
-  use yaml <- result.try(extract(bytes))
-  use documents <- result.try(parse_yaml(yaml))
-  case documents {
-    [Items(document)] -> metadata(document, directory_name)
-    _ -> Error("frontmatter must contain one YAML mapping")
+  use raw_yaml <- result.try(extract(bytes))
+  use yaml_text <- result.try(
+    bit_array.to_string(raw_yaml)
+    |> result.replace_error("frontmatter strings must be valid UTF-8"),
+  )
+  case yaml.parse_document(yaml_text) {
+    Ok(yaml.Items(document)) -> metadata(document, directory_name)
+    Ok(_) -> Error("frontmatter must be a YAML mapping")
+    Error(yaml.AnchorsUnsupported) -> Error("YAML anchors are not supported")
+    Error(yaml.AliasesUnsupported) -> Error("YAML aliases are not supported")
+    Error(yaml.Invalid) ->
+      case string.trim(yaml_text) == "" {
+        True -> Error("frontmatter must contain one YAML mapping")
+        False -> Error("invalid YAML frontmatter")
+      }
   }
 }
 
@@ -173,13 +107,13 @@ fn find_end(
 }
 
 fn metadata(
-  document: List(Yaml),
+  document: List(yaml.Node),
   directory_name: String,
 ) -> Result(#(String, String), String) {
   use fields <- result.try(
     list.try_map(document, fn(node) {
       case node {
-        Pair(key, value) -> Ok(#(key, value))
+        yaml.Pair(key, value) -> Ok(#(key, value))
         _ -> Error("frontmatter must be a YAML mapping")
       }
     }),
@@ -187,11 +121,9 @@ fn metadata(
   let names = values(fields, "name")
   let descriptions = values(fields, "description")
   use #(name, description) <- result.try(case names, descriptions {
-    [Items(name)], [Items(description)] ->
-      validate(Some(Items(name)), Items(description))
+    [name], [description] -> validate(Some(name), description)
     _, [] -> Error("frontmatter is missing description")
-    [], [Items(description)] -> validate(None, Items(description))
-    [_], [_] -> Error("name and description must be YAML strings")
+    [], [description] -> validate(None, description)
     _, _ -> Error("frontmatter has duplicate name or description fields")
   })
   case name {
@@ -204,27 +136,25 @@ fn metadata(
   }
 }
 
-fn values(fields: List(#(Yaml, Yaml)), name: String) -> List(Yaml) {
-  let key =
-    Items(
-      name
-      |> string.to_utf_codepoints
-      |> list.map(fn(point) { Character(string.utf_codepoint_to_int(point)) }),
-    )
+fn values(
+  fields: List(#(yaml.Node, yaml.Node)),
+  name: String,
+) -> List(yaml.Node) {
+  let key = yaml.Text(name)
   fields
   |> list.filter(fn(field) { field.0 == key })
   |> list.map(fn(field) { field.1 })
 }
 
 fn validate(
-  name: Option(Yaml),
-  description: Yaml,
+  name: Option(yaml.Node),
+  description: yaml.Node,
 ) -> Result(#(Option(String), String), String) {
   use name <- result.try(case name {
     None -> Ok(None)
-    Some(value) -> characters(value) |> result.map(Some)
+    Some(value) -> scalar_text(value) |> result.map(Some)
   })
-  use description <- result.try(characters(description))
+  use description <- result.try(scalar_text(description))
   let description = string.trim(description)
   let name_valid = case name {
     None -> True
@@ -238,14 +168,13 @@ fn validate(
 }
 
 // Preserve yamerl's chardata compatibility, including nested string lists.
-fn characters(node: Yaml) -> Result(String, String) {
+fn scalar_text(node: yaml.Node) -> Result(String, String) {
   case node {
-    Character(value) ->
-      string.utf_codepoint(value)
-      |> result.map(fn(point) { string.from_utf_codepoints([point]) })
-      |> result.replace_error("frontmatter strings must be valid UTF-8")
-    Items(items) -> list.try_map(items, characters) |> result.map(string.concat)
-    _ -> Error("frontmatter strings must be valid UTF-8")
+    yaml.Text(text) -> Ok(text)
+    yaml.Items(items) ->
+      list.try_map(items, scalar_text) |> result.map(string.concat)
+    yaml.Pair(_, _) | yaml.Null | yaml.Other ->
+      Error("name and description must be YAML strings")
   }
 }
 

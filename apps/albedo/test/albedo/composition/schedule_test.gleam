@@ -45,7 +45,7 @@ pub fn schedules_are_session_scoped_and_advance_once_test() -> Nil {
   })
   |> should.be_ok
   ledger.list(db, "a", 200) |> should.equal(Ok([]))
-  store.close(ledger_store)
+  assert store.close(ledger_store) == Ok(Nil)
 }
 
 /// The dispatcher leaves a job due when its session cannot be reached or its
@@ -71,5 +71,5 @@ pub fn due_jobs_past_the_oldest_25_are_still_offered_test() -> Nil {
   let assert Ok(due) = ledger.due(db, healthy.next_at)
   assert list.length(due) == list.length(stuck) + 1
   assert list.contains(due, healthy)
-  store.close(ledger_store)
+  assert store.close(ledger_store) == Ok(Nil)
 }

@@ -147,9 +147,9 @@ fn is_held(key: LockKey) -> Bool {
 /// track per-home state under the lock agree with it on which home is which.
 pub fn directory(home: String) -> String {
   let home = characters_to_binary(home)
-  case pathtype(home) == atom.create("absolute") {
+  case albedo_file.is_absolute(home) {
     True -> home
-    False -> characters_to_binary(absname(home))
+    False -> characters_to_binary(albedo_file.absolute(home))
   }
 }
 
@@ -277,9 +277,9 @@ const locked_files = [
 /// content that is not JSON.
 pub fn read_json(path: String) -> Result(Dynamic, Atom) {
   let path = characters_to_binary(path)
-  case list.contains(locked_files, basename(path)) {
+  case list.contains(locked_files, albedo_file.basename(path)) {
     True ->
-      lock(dirname(path), fn() { read_json_unlocked(path) }, fn(_) {
+      lock(albedo_file.dirname(path), fn() { read_json_unlocked(path) }, fn(_) {
         Error(atom.create("busy"))
       })
     False -> read_json_unlocked(path)
@@ -287,11 +287,11 @@ pub fn read_json(path: String) -> Result(Dynamic, Atom) {
 }
 
 fn read_json_unlocked(path: String) -> Result(Dynamic, Atom) {
-  case read_file(path) {
+  case albedo_file.read_detailed(path) {
     Ok(bytes) ->
       json.parse_bits(bytes, decode.dynamic)
       |> result.replace_error(atom.create("invalid"))
-    Error(reason) -> Error(reason)
+    Error(err) -> Error(file_info.reason(err))
   }
 }
 
@@ -319,7 +319,7 @@ pub fn load(
       }
     }
     _ -> {
-      let path = join(home, file)
+      let path = albedo_file.join(home, file)
       case file_info.read(path) {
         Error(file_info.Missing) -> Ok(dict.new())
         Error(file_info.Unreadable(_)) ->
@@ -346,7 +346,7 @@ pub fn read_capabilities(home: String) -> Result(BitArray, String) {
 
 fn read_capabilities_locked(home: String) -> Result(BitArray, String) {
   let unreadable = Error("could not read capabilities.json")
-  let path = join(home, "capabilities.json")
+  let path = albedo_file.join(home, "capabilities.json")
   case file_info.read(path) {
     Error(file_info.Missing) -> Ok(<<"{}">>)
     Error(file_info.Unreadable(_)) -> unreadable
@@ -513,21 +513,3 @@ fn is_map(value: Dynamic) -> Bool
 
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(path: String) -> String
-
-@external(erlang, "filename", "pathtype")
-fn pathtype(path: String) -> Atom
-
-@external(erlang, "filename", "absname")
-fn absname(path: String) -> String
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "basename")
-fn basename(path: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Atom)

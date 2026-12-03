@@ -9,12 +9,11 @@
 
 import albedo_clock
 import albedo_file
+import albedo_file/info as file_info
 import albedo_sdk/generated/sql/migration_sql
 import albedo_sdk/store
 import albedo_sqlite
 import albedo_sqlite/generated/sql/backup_sql
-import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -143,7 +142,7 @@ pub fn back_up(
 ) -> Result(Nil, String) {
   let partial = backup <> partial_suffix
   albedo_file.ensure_parent(backup)
-  use _ <- result.try(private(dirname(backup), 0o700))
+  use _ <- result.try(private(albedo_file.dirname(backup), 0o700))
   let copied =
     alone(backup_timeout_ms, fn() {
       use db <- result.try(open(database, "?mode=rw"))
@@ -180,31 +179,14 @@ const read_timeout_ms = 30_000
 const backup_timeout_ms = 1_800_000
 
 fn private(path: String, mode: Int) -> Result(Nil, String) {
-  case change_mode(path, mode) == ok() {
-    True -> Ok(Nil)
-    False -> Error("could not make " <> path <> " private")
-  }
+  albedo_file.change_mode(path, mode)
+  |> result.replace_error("could not make " <> path <> " private")
 }
 
 fn rename(from: String, to: String) -> Result(Nil, String) {
-  case move(from, to) == ok() {
-    True -> Ok(Nil)
-    False -> Error("backup could not be put in place")
-  }
+  albedo_file.move(from, to)
+  |> result.replace_error("backup could not be put in place")
 }
-
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
-}
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "file", "change_mode")
-fn change_mode(path: String, mode: Int) -> Dynamic
-
-@external(erlang, "file", "rename")
-fn move(from: String, to: String) -> Dynamic
 
 fn open(
   database: String,
@@ -304,14 +286,11 @@ fn read_record(db: sqlight.Connection) -> Result(List(String), String) {
 /// Whether anything is at `path`. Only `enoent` means nothing is: a path that
 /// cannot even be looked up counts as there, so the check fails closed.
 fn exists(path: String) -> Bool {
-  case link_info(path) {
-    Error(reason) -> reason != atom.to_dynamic(atom.create("enoent"))
-    Ok(_) -> True
+  case file_info.read_link(path) {
+    Error(file_info.Missing) -> False
+    Error(file_info.Unreadable(_)) | Ok(_) -> True
   }
 }
-
-@external(erlang, "file", "read_link_info")
-fn link_info(path: String) -> Result(Dynamic, Dynamic)
 
 pub fn refusal(names: List(String)) -> String {
   "This home was upgraded by a newer albedo ("

@@ -340,7 +340,7 @@ fn step(opened: Open, path: String, model: Model, op: Op) -> #(Open, Model) {
       #(opened, model)
     }
     Reopen -> {
-      store.close(opened.db)
+      assert store.close(opened.db) == Ok(Nil)
       #(open(path), model)
     }
   }
@@ -366,7 +366,7 @@ pub fn the_ledger_keeps_what_each_vent_and_decision_says_test() -> Nil {
       check(opened.handle, model)
       #(opened, model)
     })
-  store.close(opened.db)
+  assert store.close(opened.db) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -393,7 +393,7 @@ pub fn a_model_resolution_leaves_the_users_decision_test() -> Nil {
     #(after.status, after.resolution, after.resolved_by)
     |> should.equal(#(decided, "", None))
   })
-  store.close(opened.db)
+  assert store.close(opened.db) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -443,6 +443,6 @@ pub fn the_tool_refuses_a_bad_vent_and_resolves_with_a_note_test() -> Nil {
   let assert Ok(closed) = ledger.get(opened.handle, filed.id)
   #(closed.status, closed.resolution, closed.resolved_by)
   |> should.equal(#(ledger.Resolved, "fixed the job state", Some("s1")))
-  store.close(opened.db)
+  assert store.close(opened.db) == Ok(Nil)
   scratch.remove_database(path)
 }

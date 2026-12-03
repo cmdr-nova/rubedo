@@ -31,7 +31,11 @@ and a reason body.
 [`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) with a 30-second
 timeout. It moves the `content-type` header into the request body and defaults
 it to `application/json`. A method that `sdk/http` does not send returns status
-0 with the body `invalid_method`.
+0 with the body `invalid_method`. A response body must be UTF-8. Any other body
+returns status 0 with a reason that quotes, lossily decoded, at most its first
+200 bytes. Do not decode the whole body lossily: the time and memory that takes
+grow with every invalid byte, so a hostile server could make them as large as
+the body it sends.
 
 Command requests receive an environment limited to `PATH`, `HOME`, locale,
 timezone, and proxy variables. Their timeout defaults to 15 seconds and is

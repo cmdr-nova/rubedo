@@ -88,7 +88,7 @@ fn unwrap(result: Result(a, Nil), default: a) -> a {
 
 /// The journal files `documents` reads back for `workspace`.
 fn journals(workspace: String) -> Dict(String, String) {
-  let #(documents, cut) = files.documents([workspace])
+  let assert Ok(#(documents, cut)) = files.documents([workspace])
   cut |> should.be_false
   list.filter_map(documents, fn(document) {
     let #(_, relative, text) = document

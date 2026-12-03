@@ -29,7 +29,6 @@ pub type Error {
 /// Parse one failsafe YAML document, rejecting anchors and aliases before
 /// constructing values.
 pub fn parse_document(data: String) -> Result(Node, Error) {
-  let _ = ensure_all_started(atom.create("yamerl"))
   use _ <- result.try(reject_anchors_and_aliases(data))
   let options = [
     StrNodeAsBinary(True),
@@ -44,7 +43,10 @@ pub fn parse_document(data: String) -> Result(Node, Error) {
   }
 }
 
-fn reject_anchors_and_aliases(data: String) -> Result(Nil, Error) {
+/// Tokenize `data` and reject YAML anchors or aliases before value
+/// construction.
+pub fn reject_anchors_and_aliases(data: String) -> Result(Nil, Error) {
+  let _ = ensure_all_started(atom.create("yamerl"))
   let alias = atom.create("yamerl_alias")
   let anchor = atom.create("yamerl_anchor")
   let ok = atom.create("ok")

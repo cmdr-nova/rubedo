@@ -4,15 +4,18 @@
 //// cannot collide. Snapcompact renders frames through it, and requests fit
 //// oversized images with `fit`.
 
+import albedo_bytes
+import albedo_clock
 import albedo_env
+import albedo_file
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_protect
 import albedo_sdk/priv
 import gleam/bit_array
-import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/port.{type Port}
 import gleam/int
 import gleam/list
 import gleam/option
@@ -50,10 +53,10 @@ pub fn available() -> Bool {
 /// The built binary under priv, else `albedo-render` on PATH.
 fn executable() -> Result(String, Nil) {
   let built = case priv.directory() {
-    Ok(directory) -> join(directory, "bin/albedo-render")
+    Ok(directory) -> albedo_file.join(directory, "bin/albedo-render")
     Error(Nil) -> ""
   }
-  case is_file(built) {
+  case albedo_file.is_file(built) {
     True -> Ok(built)
     False -> subprocess.on_path("albedo-render")
   }
@@ -124,11 +127,10 @@ fn fit_with_flags(
 ) -> Result(#(String, BitArray, Int, Int, Int), String) {
   let crashed = "the image could not be fitted"
   use scratch <- in_scratch("albedo-fit-", crashed)
-  let input = join(scratch, "in")
-  use Nil <- result.try(case write_bytes(input, bytes) == ok() {
-    True -> Ok(Nil)
-    False -> Error(crashed)
-  })
+  let input = albedo_file.join(scratch, "in")
+  use Nil <- result.try(
+    albedo_file.write(input, bytes) |> result.replace_error(crashed),
+  )
   let args =
     list.append(
       ["--fit", int.to_string(edge), input, "--out", scratch],
@@ -137,7 +139,7 @@ fn fit_with_flags(
   use output <- result.try(run(args))
   case parse_line(first_line(output)) {
     Image(path:, width:, height:) ->
-      case read_file(path) {
+      case albedo_file.read(path) {
         Ok(image) ->
           Ok(#(mime(path), image, width, height, bit_array.byte_size(image)))
         Error(_) -> Error(crashed)
@@ -154,7 +156,7 @@ fn first_line(output: BitArray) -> BitArray {
 }
 
 fn mime(path: String) -> String {
-  case extension(path) {
+  case albedo_file.extension(path) {
     ".jpg" -> "image/jpeg"
     ".webp" -> "image/webp"
     _ -> "image/png"
@@ -171,14 +173,14 @@ pub fn in_scratch(
   render: fn(String) -> Result(a, e),
 ) -> Result(a, e) {
   let directory = scratch(prefix)
-  case make_dir(directory) == ok() {
-    False -> Error(crashed)
-    True -> {
+  case albedo_file.make_directory(directory) {
+    Error(_) -> Error(crashed)
+    Ok(Nil) -> {
       let outcome =
         albedo_protect.attempt(fn() { render(directory) })
         |> result.map_error(fn(_) { crashed })
         |> result.flatten
-      let _ = del_dir_r(directory)
+      let _ = albedo_file.delete_tree(directory)
       outcome
     }
   }
@@ -187,7 +189,7 @@ pub fn in_scratch(
 /// unique_integer restarts in every VM. the pid keeps daemons apart
 fn scratch(prefix: String) -> String {
   let temporary = option.unwrap(albedo_env.lookup("TMPDIR"), "/tmp")
-  join(
+  albedo_file.join(
     temporary,
     prefix
       <> charlist.to_string(os_pid())
@@ -198,30 +200,67 @@ fn scratch(prefix: String) -> String {
 
 /// Makes the directory at `path`. Its parent must exist.
 pub fn make_directory(path: String) -> Result(Nil, Nil) {
-  case make_dir(path) == ok() {
-    True -> Ok(Nil)
-    False -> Error(Nil)
-  }
+  albedo_file.make_directory(path) |> result.replace_error(Nil)
 }
 
-/// Writes `text` to a renderer input file, replacing it. A failed write
-/// surfaces as the renderer's own error about the missing input.
-pub fn write_input(path: String, text: String) -> Nil {
-  let _ = write_file(path, text)
-  Nil
+/// Writes `text` to a renderer input file, replacing it.
+pub fn write_input(path: String, text: String) -> Result(Nil, Nil) {
+  albedo_file.write(path, bit_array.from_string(text))
+  |> result.replace_error(Nil)
 }
 
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
-}
+/// How much of a failed renderer's output its error quotes. A document the
+/// renderer rejects may be echoed back at any size.
+const failure_bytes = 2048
+
+/// How much output a render may report: one short line per frame. The rest
+/// is read and dropped, and a successful render past it is an error, since
+/// its report would be cut.
+const output_bytes = 4_194_304
 
 /// The binary's stdout, with stderr merged in so failures explain
-/// themselves. `timeout_ms` bounds each wait for output.
-fn run_port(
+/// themselves. `timeout_ms` bounds the whole run, not each wait for output.
+@internal
+pub fn run_port(
   executable: String,
   args: List(String),
   timeout_ms: Int,
 ) -> Result(BitArray, String) {
+  case collect(executable, args, output_bytes, timeout_ms) {
+    Finished(0, output, False) -> Ok(output)
+    Finished(0, _, True) ->
+      Error(
+        "renderer output exceeds " <> int.to_string(output_bytes) <> " bytes",
+      )
+    Finished(_, output, _) ->
+      Error(
+        "renderer failed: "
+        <> albedo_bytes.utf8_lossy_prefix(output, failure_bytes),
+      )
+    Unfinished -> Error("the renderer timed out")
+  }
+}
+
+/// How a collected run ended.
+@internal
+pub type Collected {
+  /// The program exited with `status`. `kept` is the start of its output, at
+  /// most the budget, and `overflowed` says whether more was dropped.
+  Finished(status: Int, kept: BitArray, overflowed: Bool)
+  /// The program was still running at the deadline and was killed.
+  Unfinished
+}
+
+/// Runs `executable` with stderr merged into stdout, keeping at most
+/// `budget` bytes of its output and dropping the rest as it arrives, and
+/// kills it when it has not exited `timeout_ms` from now.
+@internal
+pub fn collect(
+  executable: String,
+  args: List(String),
+  budget: Int,
+  timeout_ms: Int,
+) -> Collected {
   let port =
     albedo_ports.open(executable, [
       albedo_ports.Args(args),
@@ -230,27 +269,70 @@ fn run_port(
       albedo_ports.Hide,
       albedo_ports.StderrToStdout,
     ])
-  case albedo_ports.collect(port, timeout_ms) {
-    Ok(#(0, output)) -> Ok(output)
-    Ok(#(_, output)) ->
-      Error(unchecked_text(<<"renderer failed: ":utf8, output:bits>>))
-    Error(Nil) -> Error("the renderer timed out")
+  collect_port(port, budget, albedo_clock.monotonic_ms() + timeout_ms)
+}
+
+/// `collect` from `port`, which this process owns, until the monotonic time
+/// `deadline`. The clock is read before each message: a message already
+/// queued when the deadline passes is not taken, so output that arrives
+/// faster than it is read cannot carry the run past its deadline.
+@internal
+pub fn collect_port(port: Port, budget: Int, deadline: Int) -> Collected {
+  collect_loop(port, deadline, Kept([], 0, int.max(budget, 0), False))
+}
+
+/// The start of a program's output: `parts`, newest first, holding `size`
+/// bytes of at most `budget`, and whether more was dropped.
+@internal
+pub type Kept {
+  Kept(parts: List(BitArray), size: Int, budget: Int, overflowed: Bool)
+}
+
+/// `kept` with as much of `data` as fits its budget. Once the budget is
+/// full, `data` is dropped without adding a part.
+@internal
+pub fn keep(kept: Kept, data: BitArray) -> Kept {
+  let room = kept.budget - kept.size
+  let length = bit_array.byte_size(data)
+  case length <= room, room > 0 {
+    _, _ if length == 0 -> kept
+    True, _ ->
+      Kept(..kept, parts: [data, ..kept.parts], size: kept.size + length)
+    False, True -> {
+      let assert Ok(part) = bit_array.slice(data, 0, room)
+      Kept(
+        ..kept,
+        parts: [part, ..kept.parts],
+        size: kept.budget,
+        overflowed: True,
+      )
+    }
+    False, False -> Kept(..kept, overflowed: True)
   }
 }
 
-/// The renderer's report as text. It is not checked: callers have always
-/// read the bytes it wrote.
-@external(erlang, "gleam_stdlib", "identity")
-fn unchecked_text(bytes: BitArray) -> String
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "extension")
-fn extension(path: String) -> String
-
-@external(erlang, "filelib", "is_file")
-fn is_file(path: String) -> Bool
+fn collect_loop(port: Port, deadline: Int, kept: Kept) -> Collected {
+  let remaining = deadline - albedo_clock.monotonic_ms()
+  let next = case remaining > 0 {
+    True -> albedo_ports.next(port, remaining)
+    False -> Error(Nil)
+  }
+  case next {
+    Ok(albedo_ports.Data(data)) ->
+      collect_loop(port, deadline, keep(kept, data))
+    Ok(albedo_ports.Exited(status)) ->
+      Finished(
+        status,
+        bit_array.concat(list.reverse(kept.parts)),
+        kept.overflowed,
+      )
+    Ok(_) -> collect_loop(port, deadline, kept)
+    Error(Nil) -> {
+      albedo_ports.kill(port)
+      Unfinished
+    }
+  }
+}
 
 @external(erlang, "binary", "split")
 fn binary_split(subject: BitArray, pattern: BitArray) -> List(BitArray)
@@ -260,18 +342,3 @@ fn unique_integer(options: List(Atom)) -> Int
 
 @external(erlang, "os", "getpid")
 fn os_pid() -> Charlist
-
-@external(erlang, "file", "make_dir")
-fn make_dir(path: String) -> Dynamic
-
-@external(erlang, "file", "del_dir_r")
-fn del_dir_r(path: String) -> Dynamic
-
-@external(erlang, "file", "write_file")
-fn write_file(path: String, text: String) -> Dynamic
-
-@external(erlang, "file", "write_file")
-fn write_bytes(path: String, bytes: BitArray) -> Dynamic
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)

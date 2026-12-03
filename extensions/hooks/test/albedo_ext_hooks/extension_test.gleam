@@ -5,9 +5,13 @@
 //// not an object) are pinned here.
 
 import albedo_ext_hooks/extension as hooks
+import albedo_sdk/helper
+import albedo_sdk/hook
 import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/list
+import gleam/option.{None, Some}
+import gleam/string
 
 pub fn configured_cases_test() -> Nil {
   let directory = temporary_workspace()
@@ -41,6 +45,40 @@ pub fn configured_cases_test() -> Nil {
   assert unreadable == False
 }
 
+pub fn oversized_config_is_configured_and_fails_open_without_spawning_helper_test() -> Nil {
+  let directory = temporary_workspace()
+  let path = directory <> "/hooks.json"
+  let base = "{\"hooks\":{\"Stop\":[]}}"
+  let exact_pad = 1_048_576 - string.byte_size(base)
+  let exact_payload = base <> string.repeat(" ", exact_pad)
+  let over_payload = base <> string.repeat(" ", exact_pad + 1)
+  let large_payload = base <> string.repeat(" ", 2_000_000)
+
+  // Missing and empty-hook files proceed without starting the helper.
+  assert hooks.evaluate(directory <> "/missing.json", "Stop", "{}")
+    == hook.proceed
+
+  write_file(path, exact_payload)
+  assert hooks.configured(path, "Stop") == False
+  assert hooks.evaluate(path, "Stop", "{}") == hook.proceed
+
+  write_file(path, over_payload)
+  assert hooks.configured(path, "Stop") == True
+  assert hooks.evaluate(path, "Stop", "{}")
+    == hook.Verdict(..hook.proceed, notes: [
+      "hooks failed open: " <> path <> " exceeds 1048576 bytes",
+    ])
+
+  write_file(path, large_payload)
+  assert hooks.configured(path, "Stop") == True
+  assert hooks.evaluate(path, "Stop", "{}")
+    == hook.Verdict(..hook.proceed, notes: [
+      "hooks failed open: " <> path <> " exceeds 1048576 bytes",
+    ])
+
+  cleanup_workspace(directory)
+}
+
 fn temporary_workspace() -> String {
   let directory = "/tmp/albedo-hooks-" <> int.to_string(unique())
   let _ = ensure_dir(directory <> "/")
@@ -64,3 +102,17 @@ fn unique() -> Int
 /// Answers `ok`, which Gleam has no type for.
 @external(erlang, "file", "write_file")
 fn write_file(path: String, text: String) -> Dynamic
+
+/// A helper answer the extension cannot read in full ends the turn, whatever
+/// the helper's status: the part it dropped may have held a block. Answers it
+/// could not ask or parse still fail open, and a whole answer is used as is.
+pub fn an_overflowed_helper_fails_closed_test() -> Nil {
+  use status <- list.each([0, 1, 2])
+  let verdict = hooks.answer(helper.Overflowed(status))
+  assert option.is_some(verdict.halt)
+  assert verdict.block == None
+  let open = hooks.answer(helper.Exited(status, "not a verdict"))
+  assert open.halt == None && open.block == None
+  assert hooks.answer(helper.Exited(0, "{\"block\":\"no\"}")).block
+    == Some("no")
+}

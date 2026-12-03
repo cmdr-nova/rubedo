@@ -6,8 +6,11 @@
 
 import albedo_bytes/scalars
 import albedo_ext_snapcompact/extension as snapcompact
+import albedo_file
 import albedo_model as types
 import albedo_property
+import albedo_sdk/renderer
+import gleam/bit_array
 import gleam/list
 import gleam/string
 import gleeunit/should
@@ -181,4 +184,76 @@ pub fn a_bound_keeps_the_first_and_newest_pages_test() -> Nil {
       { scalars.length(kept) + dropped } |> should.equal(scalars.length(text))
     }
   }
+}
+
+pub fn split_line_splits_first_newline_and_avoids_partial_bit_panic_test() -> Nil {
+  let line_gen =
+    qcheck.generic_list(
+      pick(["a", "b", "image path 10x20", "é", ""]),
+      qcheck.bounded_int(0, 4),
+    )
+    |> qcheck.map(string.concat)
+  let lines_gen =
+    qcheck.tuple2(
+      qcheck.generic_list(line_gen, qcheck.bounded_int(0, 5)),
+      qcheck.bool(),
+    )
+
+  albedo_property.run(120, lines_gen, fn(sample) {
+    let #(parts, trailing_nl) = sample
+    let joined =
+      string.join(parts, "\n")
+      <> case trailing_nl {
+        True -> "\n"
+        False -> ""
+      }
+    let bytes = bit_array.from_string(joined)
+    let got = snapcompact.split_line(bytes, 0)
+    case string.split_once(joined, "\n") {
+      Ok(#(head, rest)) ->
+        got
+        |> should.equal(#(
+          bit_array.from_string(head),
+          bit_array.from_string(rest),
+          True,
+        ))
+      Error(Nil) -> got |> should.equal(#(bytes, <<>>, False))
+    }
+  })
+
+  // Non-byte-aligned tail after `\n` returns cleanly instead of crashing.
+  let partial = <<65, 10, 66, 1:size(1)>>
+  snapcompact.split_line(partial, 0) |> should.equal(#(partial, <<>>, False))
+}
+
+pub fn write_render_inputs_reports_write_errors_test() -> Nil {
+  let assert Ok(Nil) =
+    renderer.in_scratch("snapcompact-write-", "unexpected panic", fn(dir) {
+      let file = albedo_file.join(dir, "not-a-dir")
+      let assert Ok(Nil) = albedo_file.write(file, <<"occupied":utf8>>)
+      snapcompact.write_render_inputs(file, ["frame 1"])
+      |> should.equal(Error("frame rendering failed"))
+      Ok(Nil)
+    })
+  Nil
+}
+
+/// A report must name one frame per chunk. One with fewer frames than
+/// chunks fails rather than archiving part of the text.
+pub fn a_report_with_fewer_frames_than_chunks_fails_test() -> Nil {
+  let assert Ok(Nil) =
+    renderer.in_scratch("snapcompact-frames-", "unexpected panic", fn(dir) {
+      let report =
+        list.map(["1", "2"], fn(n) {
+          let path = albedo_file.join(dir, "snap-" <> n <> ".png")
+          let assert Ok(Nil) = albedo_file.write(path, <<"png", n:utf8>>)
+          "image " <> path <> " 4x3\n"
+        })
+        |> string.concat
+      let assert Ok(frames) = snapcompact.frames_from(<<report:utf8>>, 2)
+      assert list.length(frames) == 2
+      let assert Error(_) = snapcompact.frames_from(<<report:utf8>>, 3)
+      Ok(Nil)
+    })
+  Nil
 }

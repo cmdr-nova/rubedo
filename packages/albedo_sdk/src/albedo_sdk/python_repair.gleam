@@ -11,12 +11,12 @@
 //// Lines split and trim by bytes and Unicode characters exactly as OTP's
 //// `binary` and `string` modules do, so the verdict matches across releases.
 
+import albedo_bytes/scalars
 import albedo_json/fields
 import albedo_model.{type Input, type ReplayItem} as types
 import albedo_model/replay
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/int
 import gleam/list
 import gleam/result
 import gleam/string
@@ -141,7 +141,8 @@ fn elided_code(code: String) -> String {
   }
 }
 
-// The first non-blank line when it is a comment, cut to 200 bytes.
+// The first non-blank line when it is a comment, cut to at most 200 bytes on
+// a scalar boundary.
 fn first_comment_line(lines: List(String)) -> String {
   case lines {
     [line, ..rest] -> {
@@ -151,8 +152,7 @@ fn first_comment_line(lines: List(String)) -> String {
         "#" <> _ ->
           case has_bytes(comment, "\u{0}") {
             True -> ""
-            False ->
-              binary_part(comment, 0, int.min(string.byte_size(comment), 200))
+            False -> scalars.take_bytes(comment, 200)
           }
         _ -> ""
       }
@@ -201,9 +201,6 @@ fn string_trim(
   direction: Direction,
   characters: List(UtfCodepoint),
 ) -> String
-
-@external(erlang, "binary", "part")
-fn binary_part(text: String, start: Int, length: Int) -> String
 
 @external(erlang, "re", "replace")
 fn re_replace(

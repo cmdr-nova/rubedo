@@ -72,7 +72,7 @@ pub fn staged_lookup_does_not_decode_another_sessions_record_test() -> Nil {
     store.query(ledger, albedo_sqlite.exec("DROP TABLE kernel_stages", on: _))
   assert link.staged_if_available(ledger, record.session) == Ok(None)
   link.staged(ledger, record.session) |> should.be_error
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn only_the_same_named_call_can_replay_a_cell_start_test() -> Nil {
@@ -91,7 +91,7 @@ pub fn only_the_same_named_call_can_replay_a_cell_start_test() -> Nil {
   let assert Ok(Nil) = journal.finish(scope, named, Error(python.Lost))
   journal.mark_started(scope, named, Some("first")) |> should.be_error
   journal.mark_started(scope, "absent", None) |> should.be_error
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn a_replayed_call_is_answered_not_run_again_test() -> Nil {
@@ -107,7 +107,7 @@ pub fn a_replayed_call_is_answered_not_run_again_test() -> Nil {
   // Once the kernel has the reply, the call and its frame are gone.
   let assert Ok(_) = link.ack(ledger, record, 1)
   link.pending(ledger, record) |> should.equal(Ok([]))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn the_replay_limit_counts_utf8_bytes_test() -> Nil {
@@ -132,7 +132,7 @@ pub fn the_replay_limit_counts_utf8_bytes_test() -> Nil {
       [],
       decode.field(0, decode.int, decode.success),
     )
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn a_replayed_call_whose_reply_the_outbox_dropped_is_not_answered_test() -> Nil {
@@ -162,7 +162,7 @@ pub fn a_replayed_call_whose_reply_the_outbox_dropped_is_not_answered_test() -> 
   // must not read as answered, which would leave the cell waiting for good,
   // and it must not run a second time either.
   link.call(ledger, record, "c1") |> should.equal(link.Dropped)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn a_call_an_earlier_daemon_never_answered_is_unknown_test() -> Nil {
@@ -170,7 +170,7 @@ pub fn a_call_an_earlier_daemon_never_answered_is_unknown_test() -> Nil {
   link.call(ledger, record, "c1") |> should.equal(link.Fresh)
   // The daemon restarted before answering: a replay must not run it again.
   link.call(ledger, record, "c1") |> should.equal(link.Unknown)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn a_restarted_daemon_resends_and_keeps_counting_test() -> Nil {
@@ -185,7 +185,7 @@ pub fn a_restarted_daemon_resends_and_keeps_counting_test() -> Nil {
   link.pending(ledger, found) |> should.equal(Ok([#(2, "{\"a\":2}")]))
   let assert Ok(_) = link.forget(ledger, found)
   link.find(ledger, "s") |> should.equal(option.None)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn failed_renumber_restore_preserves_frames_claim_and_counter_test() -> Nil {
@@ -213,7 +213,7 @@ pub fn failed_renumber_restore_preserves_frames_claim_and_counter_test() -> Nil 
       [sqlight.text(record.kernel)],
       decode.field(0, decode.int, decode.success),
     )
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   frames |> should.equal([#(1, "reply"), #(2, "output")])
   claims |> should.equal(Ok([1]))
   let assert option.Some(found) = counter
@@ -243,7 +243,7 @@ pub fn the_jobs_of_a_kernel_found_gone_are_named_until_the_next_one_boots_test()
   let assert Ok(_) =
     link.create(ledger, link_sql.KernelRow(..record, kernel: "k2"))
   link.lost_with_reason(ledger, "s").0 |> should.equal([])
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn failed_claim_and_persistence_return_unavailable_or_error_test() -> Nil {
@@ -265,7 +265,7 @@ pub fn failed_claim_and_persistence_return_unavailable_or_error_test() -> Nil {
   bound.call("c1") |> should.equal(link.Unavailable)
   let assert Error(_) = bound.persist(1, "{}", 0, option.None)
   let assert Error(_) = bound.reply("c1", 1, "{}", 0)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 // The driver's call, reply, and execute paths with failing link persistence:
@@ -437,7 +437,7 @@ pub fn a_restarted_daemon_numbers_past_an_unsaved_reply_test() -> Nil {
   link.pending(ledger, record) |> should.equal(Ok([]))
   let assert option.Some(restarted) = link.find(ledger, "s")
   assert restarted.out_seq == 1
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// The sequenced frames a driver wrote to its relay (this process), oldest
@@ -561,7 +561,7 @@ pub fn unreadable_outbox_defers_attach_until_pending_frames_replay_test() -> Nil
   assert recovered.retries == 0
   assert recovered.give_up == None
   assert written() == [#(2, "first"), #(3, "second")]
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn stale_protocol_discards_pending_frames_without_replaying_test() -> Nil {
@@ -585,7 +585,7 @@ pub fn stale_protocol_discards_pending_frames_without_replaying_test() -> Nil {
   assert stale.stale == Some(driver.Protocol)
   assert link.pending(ledger, record) == Ok([])
   assert written() == []
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn frames_numbered_before_a_late_hello_go_past_what_the_kernel_saw_test() -> Nil {
@@ -640,7 +640,7 @@ pub fn frames_numbered_before_a_late_hello_go_past_what_the_kernel_saw_test() ->
   assert state.out == 4
   let assert option.Some(restarted) = link.find(ledger, "s")
   assert restarted.out_seq == 4
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn a_replayable_reply_before_the_hello_waits_for_it_test() -> Nil {
@@ -684,5 +684,5 @@ pub fn a_replayable_reply_before_the_hello_waits_for_it_test() -> Nil {
   let _ = stepped(replied, driver.FromKernel(native.Data(hello)))
   assert list.filter(written(), fn(frame) { frame.1 == "reply" })
     == [#(1, "reply")]
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }

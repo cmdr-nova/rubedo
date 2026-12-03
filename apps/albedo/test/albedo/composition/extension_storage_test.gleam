@@ -182,7 +182,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
   heard(seen) |> should.equal(#("alpha schedule", "alpha", ["alpha_items"]))
   heard(seen) |> should.equal(#("beta schedule", "beta", ["beta_items"]))
   composition.close(composed)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// The shipped dependents declare the owners of the features they call, and
@@ -207,7 +207,7 @@ pub fn dependents_are_granted_the_owners_they_declare_test() -> Nil {
   // A grant names one owner, not every shared library.
   as_owner(snapcompact.extension(), graph.owner()) |> should.be_error
   as_owner(persistent_agent.extension(), rolling.owner()) |> should.be_error
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn compaction_owners_clean_deleted_sessions_with_foreign_keys_test() -> Nil {
@@ -401,7 +401,7 @@ pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
     )
   string.contains(string.inspect(quarantined), "FeaturePlugin")
   |> should.be_true
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// What a callback saw as its `storage`: the handle's extension and
@@ -550,7 +550,7 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
     })
   })
   composition.close(composed)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// An extension whose hook reports the session and handle its context
@@ -648,7 +648,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
     beta |> should.equal(wanted("beta", ["beta_items"], False))
   })
   composition.close(composed)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// An extension whose hook blocks every event with its own name, as a
@@ -715,5 +715,5 @@ pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
     answer.by |> should.equal("first")
     composition.close(composed)
   })
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }

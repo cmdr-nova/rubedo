@@ -26,6 +26,7 @@ pub fn policy_export_is_importable_with_exact_text_and_null_defaults_test() -> N
     compaction_prompt.Policy(mode, "é\n" <> string.repeat("\u{0000}", count))
   let assert Ok(definition) =
     parser.edit(
+      "",
       root,
       root <> "/guide.md",
       "guide",
@@ -40,7 +41,7 @@ pub fn policy_export_is_importable_with_exact_text_and_null_defaults_test() -> N
       ),
     )
   let path = scratch.write(root, "guide.md", parser.export(definition))
-  let assert Ok(imported) = parser.load(root, path)
+  let assert Ok(imported) = parser.load("", root, path)
   assert imported.compaction == Some(policy)
   assert imported.instructions == definition.instructions
   list.each(["", "compaction: null\n"], fn(field) {
@@ -50,7 +51,7 @@ pub fn policy_export_is_importable_with_exact_text_and_null_defaults_test() -> N
         "guide.md",
         "---\n" <> field <> "---\nmain instructions",
       )
-    let assert Ok(plain) = parser.load(root, path)
+    let assert Ok(plain) = parser.load("", root, path)
     assert plain.compaction == None
   })
   scratch.cleanup(root)
@@ -73,7 +74,7 @@ pub fn malformed_policy_headers_reject_instead_of_overwriting_test() -> Nil {
           "guide.md",
           "---\ncompaction:\n" <> fields <> "---\nmain",
         )
-      let result = parser.load(root, path)
+      let result = parser.load("", root, path)
       let assert Error(_) = result
       Nil
     },
@@ -93,13 +94,13 @@ pub fn multi_file_export_above_256k_roundtrips_through_import_test() -> Nil {
       "combined.md",
       "---\nname: Combined\nincludes:\n  - part-one.md\n  - part-two.md\n---\nTail.",
     )
-  let assert Ok(definition) = parser.load(root, source)
+  let assert Ok(definition) = parser.load("", root, source)
   assert catalog.validate(definition) == Ok(Nil)
   let exported = parser.export(definition)
   assert string.byte_size(exported) > 262_144
   assert string.byte_size(exported) <= parser.max_file_bytes
   let copy = scratch.write(root, "reimported.md", exported)
-  let assert Ok(reimported) = parser.load(root, copy)
+  let assert Ok(reimported) = parser.load("", root, copy)
   assert reimported.name == definition.name
   assert reimported.instructions == definition.instructions
   assert reimported.includes == []
@@ -110,6 +111,6 @@ pub fn multi_file_export_above_256k_roundtrips_through_import_test() -> Nil {
       "oversized.md",
       string.repeat("x", parser.max_file_bytes + 1),
     )
-  let assert Error(_) = parser.load(root, oversized)
+  let assert Error(_) = parser.load("", root, oversized)
   scratch.cleanup(root)
 }

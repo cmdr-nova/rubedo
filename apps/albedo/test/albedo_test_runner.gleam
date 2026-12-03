@@ -18,6 +18,8 @@ import gleam/string
 const timed = [
   "albedo@http@listener_test",
   "albedo@runtime@runtime_test",
+  // Stops runtimes against deadlines of about a second with storage held.
+  "albedo@runtime@runtime_stop_test",
   "albedo@composition@stream_http_test",
   // Writes a sealed extension cache, which swaps HOME, PATH and TMPDIR.
   "albedo@composition@extension_cache_test",

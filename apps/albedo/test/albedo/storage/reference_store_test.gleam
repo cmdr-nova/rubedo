@@ -123,7 +123,7 @@ pub fn a_store_from_before_the_totals_is_backfilled_and_counts_on_test() -> Nil 
   let after = turn_total(ledger)
   #(after.calls, after.input_tokens, after.output_tokens)
   |> should.equal(#(6, 507, 83))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -174,7 +174,7 @@ pub fn rows_from_before_stamping_keep_their_prefix_test() -> Nil {
     && string.ends_with(text, "]\nafter the upgrade")
   }
   |> should.be_true
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(path)
 }
 

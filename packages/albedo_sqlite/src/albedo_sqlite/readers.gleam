@@ -23,14 +23,14 @@ pub opaque type Pool {
 type Message {
   Read(run: fn(sqlight.Connection) -> Nil)
   Available(Subject(ReaderMessage))
-  Close(Subject(Nil))
+  Close(Subject(Result(Nil, String)))
   OwnerStopped
   ReaderStopped
 }
 
 type ReaderMessage {
   Run(run: fn(sqlight.Connection) -> Nil, completed: fn() -> Nil)
-  Stop(Subject(Nil))
+  Stop(Subject(Result(Nil, String)))
 }
 
 type State {
@@ -40,7 +40,7 @@ type State {
     idle: List(Subject(ReaderMessage)),
     front: List(fn(sqlight.Connection) -> Nil),
     back: List(fn(sqlight.Connection) -> Nil),
-    closing: Option(Subject(Nil)),
+    closing: Option(Subject(Result(Nil, String))),
   )
 }
 
@@ -131,8 +131,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
 fn settle(state: State) -> actor.Next(State, Message) {
   case state.closing, list.length(state.idle) == list.length(state.readers) {
     Some(reply), True -> {
-      close_readers(state.readers)
-      process.send(reply, Nil)
+      process.send(reply, close_readers(state.readers))
       actor.stop()
     }
     _, _ -> actor.continue(state)
@@ -174,11 +173,12 @@ pub fn run(pool: Pool, run: fn(sqlight.Connection) -> a) -> Result(a, Nil) {
 }
 
 /// Run the callbacks already queued, then close every connection and stop.
-/// Each connection is closed when this returns.
+/// Each connection is closed when this returns. The error is the first
+/// connection whose close SQLite refused.
 /// A callback queued after `close` never runs, and its `run` answers
 /// `Error(Nil)` once the pool stops. The caller waits at most five seconds
 /// and crashes after that.
-pub fn close(pool: Pool) -> Nil {
+pub fn close(pool: Pool) -> Result(Nil, String) {
   let Pool(subject) = pool
   actor.call(subject, 5000, Close)
 }
@@ -194,7 +194,7 @@ fn open(
       case start_reader(path) {
         Ok(reader) -> open(path, remaining - 1, [reader, ..started])
         Error(reason) -> {
-          close_readers(started)
+          let _ = close_readers(started)
           Error(reason)
         }
       }
@@ -221,8 +221,10 @@ fn start_reader(path: String) -> Result(Subject(ReaderMessage), String) {
         actor.continue(db)
       }
       Stop(reply) -> {
-        let _ = albedo_sqlite.close(db)
-        process.send(reply, Nil)
+        process.send(
+          reply,
+          albedo_sqlite.close(db) |> result.map_error(string.inspect),
+        )
         actor.stop()
       }
     }
@@ -232,12 +234,16 @@ fn start_reader(path: String) -> Result(Subject(ReaderMessage), String) {
   |> result.map_error(string.inspect)
 }
 
-fn close_readers(readers: List(Subject(ReaderMessage))) -> Nil {
+/// Stops every reader and answers the first close that failed, once all
+/// have stopped.
+fn close_readers(readers: List(Subject(ReaderMessage))) -> Result(Nil, String) {
   let replies =
     list.map(readers, fn(reader) {
       let reply = process.new_subject()
       process.send(reader, Stop(reply))
       reply
     })
-  list.each(replies, fn(reply) { process.receive_forever(reply) })
+  list.map(replies, process.receive_forever)
+  |> result.all
+  |> result.replace(Nil)
 }

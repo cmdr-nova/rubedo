@@ -7,6 +7,7 @@ import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/int
+import gleam/list
 import gleam/result
 
 /// Copy a small sub-binary only when retaining it would pin a much larger
@@ -27,6 +28,101 @@ pub fn utf8(bytes: BitArray) -> Result(String, Nil) {
   case is_binary(characters_to_binary(bytes)) {
     True -> Ok(unchecked_text(bytes))
     False -> Error(Nil)
+  }
+}
+
+const replacement_bytes = <<0xEF, 0xBF, 0xBD>>
+
+/// Decode `bytes` as UTF-8, replacing each maximal ill-formed subpart and
+/// any trailing partial byte with U+FFFD. Valid byte-aligned UTF-8 is returned
+/// without copying.
+pub fn utf8_lossy(bytes: BitArray) -> String {
+  case bit_array.bit_size(bytes) % 8 {
+    0 -> utf8_lossy_aligned(bytes, [])
+    _ -> {
+      let whole = bit_array.bit_size(bytes) / 8
+      let assert <<aligned:bytes-size(whole), _:bits>> = bytes
+      utf8_lossy_aligned(aligned, []) <> "\u{FFFD}"
+    }
+  }
+}
+
+/// `utf8_lossy` of at most the first `limit` bytes of `bytes`. Decode output a
+/// program or peer controls through this, not `utf8_lossy`: replacing every
+/// invalid byte of an unbounded hostile input costs time and memory in
+/// proportion to all of it. A cut inside a multibyte character becomes U+FFFD.
+pub fn utf8_lossy_prefix(bytes: BitArray, limit: Int) -> String {
+  // A partial trailing byte counts as one more byte against the limit.
+  let whole = bit_array.bit_size(bytes) / 8
+  let limit = int.max(limit, 0)
+  case limit > whole {
+    True -> utf8_lossy(bytes)
+    False -> {
+      let assert <<prefix:bytes-size(limit), _:bits>> = bytes
+      utf8_lossy(prefix)
+    }
+  }
+}
+
+fn utf8_lossy_aligned(bytes: BitArray, acc: List(BitArray)) -> String {
+  let converted = characters_to_binary(bytes)
+  case is_binary(converted), acc {
+    True, [] -> unchecked_text(bytes)
+    True, _ -> unchecked_text(bit_array.concat(list.reverse([bytes, ..acc])))
+    False, _ -> {
+      let valid = tuple_bytes_at(2, converted)
+      let bad = tuple_bytes_at(3, converted)
+      let rest = drop_ill_formed(bad)
+      let next_acc = case valid {
+        <<>> -> [replacement_bytes, ..acc]
+        _ -> [replacement_bytes, valid, ..acc]
+      }
+      case rest {
+        <<>> -> unchecked_text(bit_array.concat(list.reverse(next_acc)))
+        _ -> utf8_lossy_aligned(rest, next_acc)
+      }
+    }
+  }
+}
+
+/// Drop one maximal ill-formed subpart from `bytes`, which starts at an error
+/// or incomplete sequence reported by `unicode:characters_to_binary`.
+fn drop_ill_formed(bytes: BitArray) -> BitArray {
+  case bytes {
+    // 3-byte lead with valid 2nd byte, missing or invalid 3rd byte: consume 2.
+    <<0xE0, b2, rest:bytes>> if b2 >= 0xA0 && b2 <= 0xBF -> rest
+    <<0xED, b2, rest:bytes>> if b2 >= 0x80 && b2 <= 0x9F -> rest
+    <<b1, b2, rest:bytes>>
+      if b1 >= 0xE1 && b1 <= 0xEC && b2 >= 0x80 && b2 <= 0xBF
+    -> rest
+    <<b1, b2, rest:bytes>>
+      if b1 >= 0xEE && b1 <= 0xEF && b2 >= 0x80 && b2 <= 0xBF
+    -> rest
+    // 4-byte lead with valid 2nd and 3rd bytes, missing/invalid 4th: consume 3.
+    <<0xF0, b2, b3, rest:bytes>>
+      if b2 >= 0x90 && b2 <= 0xBF && b3 >= 0x80 && b3 <= 0xBF
+    -> rest
+    <<0xF4, b2, b3, rest:bytes>>
+      if b2 >= 0x80 && b2 <= 0x8F && b3 >= 0x80 && b3 <= 0xBF
+    -> rest
+    <<b1, b2, b3, rest:bytes>>
+      if b1 >= 0xF1
+      && b1 <= 0xF3
+      && b2 >= 0x80
+      && b2 <= 0xBF
+      && b3 >= 0x80
+      && b3 <= 0xBF
+    -> rest
+    // 4-byte lead with valid 2nd byte, missing/invalid 3rd byte: consume 2.
+    <<0xF0, b2, rest:bytes>> if b2 >= 0x90 && b2 <= 0xBF -> rest
+    <<0xF4, b2, rest:bytes>> if b2 >= 0x80 && b2 <= 0x8F -> rest
+    <<b1, b2, rest:bytes>>
+      if b1 >= 0xF1 && b1 <= 0xF3 && b2 >= 0x80 && b2 <= 0xBF
+    -> rest
+    // Any other ill-formed byte (lone continuation, C0..C1, F5..FF,
+    // 2-byte lead without continuation, or 3/4-byte lead with invalid 2nd byte).
+    <<_, rest:bytes>> -> rest
+    _ -> <<>>
   }
 }
 
@@ -89,6 +185,9 @@ fn binary_copy(bytes: BitArray) -> BitArray
 
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(bytes: BitArray) -> Dynamic
+
+@external(erlang, "erlang", "element")
+fn tuple_bytes_at(index: Int, value: Dynamic) -> BitArray
 
 @external(erlang, "erlang", "is_binary")
 fn is_binary(value: Dynamic) -> Bool

@@ -17,6 +17,11 @@ from albedo_helper_lifetime import Commands, read_request
 
 CONTEXT_LIMIT = 10_000
 OUTPUT_LIMIT = 1 << 20
+# The extension reads at most 16 MiB of this helper's output and fails closed
+# past it, so the printed verdict stays well under that.
+VERDICT_LIMIT = 8 << 20
+# Room kept for the note that says what was dropped.
+DROPPED_NOTE_ROOM = 256
 
 
 class VerdictFields(TypedDict, total=False):
@@ -53,6 +58,37 @@ def merge(into: Verdict, extra: Verdict) -> None:
             into[key] = extra[key]
     for key in ("context", "notes"):
         into[key] += extra[key]
+
+
+def bounded(result: Verdict, limit: int = VERDICT_LIMIT) -> Verdict:
+    """`result` if its JSON fits `limit` bytes. Otherwise the decision fields
+    (block, halt, arguments) are kept whole and context, then notes, are kept
+    in order while they fit, with a note saying how many entries were
+    dropped. When the decision fields alone do not fit, the verdict halts the
+    turn: dropping any of them could drop a denial."""
+    if len(json.dumps(result)) <= limit:
+        return result
+    kept = verdict(
+        block=result["block"], halt=result["halt"], arguments=result["arguments"]
+    )
+    size = len(json.dumps(kept)) + DROPPED_NOTE_ROOM
+    if size > limit:
+        return verdict(halt=f"the hooks' verdict exceeds {limit} bytes")
+    dropped = 0
+    for key in ("context", "notes"):
+        for item in result[key]:
+            # The item and, after the list's first, the ", " json.dumps puts
+            # before it; ASCII-only JSON, so characters are bytes.
+            cost = len(json.dumps(item)) + (len(", ") if kept[key] else 0)
+            if size + cost <= limit:
+                kept[key].append(item)
+                size += cost
+            else:
+                dropped += 1
+    kept["notes"].append(
+        f"{dropped} hook outputs were dropped to keep the verdict within {limit} bytes"
+    )
+    return kept
 
 
 def matches(matcher: str, subject: str) -> bool:
@@ -145,13 +181,30 @@ def answer(event: str, output: object) -> Verdict:
     return result
 
 
+# The extension refuses a larger file before starting this helper; this bounds
+# a file that grew after its check.
+CONFIG_LIMIT = 1_048_576
+
+
+def read_config(path: Path) -> str:
+    """The config as text. `json.loads` would detect UTF-16 and UTF-32 in
+    bytes and strip a byte-order mark, so the bytes are decoded strictly as
+    UTF-8 first: the extension reads the same file as UTF-8 JSON, and a
+    `str` starting with a byte-order mark is refused by `json.loads`."""
+    with path.open("rb") as file:
+        data = file.read(CONFIG_LIMIT + 1)
+    if len(data) > CONFIG_LIMIT:
+        raise ValueError(f"exceeds {CONFIG_LIMIT} bytes")
+    return data.decode("utf-8")
+
+
 def main() -> None:
     request = json.loads(read_request())
     commands = Commands()
     event, payload = request["event"], request["input"]
     result = verdict()
     try:
-        config = json.loads(Path(request["config"]).read_text())
+        config = json.loads(read_config(Path(request["config"])))
         definitions = [
             definition
             for group in config["hooks"].get(event, [])
@@ -167,7 +220,7 @@ def main() -> None:
     # These blocks reach the model as input of their own, not as a refusal.
     if result["block"] is not None and event in ("PostToolUse", "Stop"):
         result["block"] = f"[{event} hook] {result['block']}"
-    print(json.dumps(result))
+    print(json.dumps(bounded(result)))
 
 
 if __name__ == "__main__":

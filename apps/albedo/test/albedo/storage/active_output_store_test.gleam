@@ -3,7 +3,8 @@
 //// even after its owner releases it, then reads as expired and the sweep
 //// removes it; a deleted session's spills and draft go at once; a spill that
 //// cannot be read or created makes the capture unavailable rather than
-//// wrong; and recovery survives an unreadable neighbour's metadata.
+//// wrong; recovery survives an unreadable neighbour's metadata; and a read
+//// from inside a character is refused as an invalid offset.
 ////
 //// The end-to-end tests waited out or corrupted these through a daemon. The
 //// store takes `now` through its `*_at` variants and runs on a temporary
@@ -12,11 +13,16 @@
 import albedo/observation/active_output
 import albedo/storage/active_output_store.{SegmentOrigin, Text}
 import albedo/support/scratch
+import albedo_property
+import albedo_protect
+import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/charlist.{type Charlist}
+import gleam/int
 import gleam/list
 import gleam/option.{None}
 import gleam/string
+import qcheck
 
 @external(erlang, "file", "write_file")
 fn write_file(path: String, bytes: BitArray) -> Dynamic
@@ -178,4 +184,43 @@ pub fn recovery_reads_a_spilled_tail_past_an_unreadable_neighbour_test() -> Nil 
   active_output.finish_recovery(home, "session", recovered.ids)
   assert files(home, ".data") == []
   scratch.cleanup(home)
+}
+
+/// A page starts at any offset on a character boundary. An offset inside a
+/// character, which a signed `next` token can still carry, is refused as
+/// such, not reported as unavailable content.
+pub fn an_offset_inside_a_character_is_refused_test() -> Nil {
+  let home = scratch.directory("active-output-offsets-")
+  use <- albedo_protect.finally(after: fn() { scratch.cleanup(home) })
+  let now = system_time(Millisecond)
+  let scalar =
+    qcheck.from_generators(qcheck.return("a"), [
+      qcheck.return("é"),
+      qcheck.return("€"),
+      qcheck.return("🙂"),
+    ])
+  use scalars <- albedo_property.run(
+    24,
+    albedo_property.sequence([#(1, scalar)], 1, 12),
+  )
+  let text = string.concat(scalars)
+  let size = string.byte_size(text)
+  let id = spill(home, "session", text)
+  let assert Ok(Nil) = active_output_store.lease_at(home, "session", id, now)
+  let starts =
+    list.scan(scalars, 0, fn(at, scalar) { at + string.byte_size(scalar) })
+  use _, offset <- int.range(from: 0, to: size + 1, with: Nil)
+  let read =
+    active_output_store.read_at(home, "session", id, offset, 4096, size, now)
+  case list.contains([0, ..starts], offset) {
+    True -> {
+      let assert Ok(rest) =
+        bit_array.slice(<<text:utf8>>, offset, size - offset)
+      let assert Ok(rest) = bit_array.to_string(rest)
+      assert read == Ok(#(rest, size, True))
+    }
+    False -> {
+      assert read == Error(active_output_store.InsideCharacter)
+    }
+  }
 }

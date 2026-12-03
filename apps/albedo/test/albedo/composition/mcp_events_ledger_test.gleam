@@ -192,7 +192,7 @@ pub fn polls_replay_once_and_keep_cursor_and_gap_across_restart_test_() -> albed
         let #(db, scope, model) = state
         let #(db, scope, model) = case op {
           Restart -> {
-            store.close(db)
+            assert store.close(db) == Ok(Nil)
             let #(db, scope) = open(path)
             #(db, scope, model)
           }
@@ -232,7 +232,7 @@ pub fn polls_replay_once_and_keep_cursor_and_gap_across_restart_test_() -> albed
         #(db, scope, model)
       },
     )
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -261,7 +261,7 @@ pub fn repeated_ids_in_one_batch_and_empty_gap_do_not_duplicate_or_wake_test() -
     )
   assert bodies(db) == [#(["a"], True)]
   assert !current(scope).truncated
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn removed_moved_importing_and_stale_polls_cannot_post_test() -> Nil {
@@ -310,7 +310,7 @@ pub fn removed_moved_importing_and_stale_polls_cannot_post_test() -> Nil {
       assert current(scope).cursor == Some("start")
     }
   }
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn limits_reserve_paused_entries_and_repeated_create_is_idempotent_test() -> Nil {
@@ -339,7 +339,7 @@ pub fn limits_reserve_paused_entries_and_repeated_create_is_idempotent_test() ->
   assert ledger.due_pairs(scope, albedo_clock.system_ms() + 60_000)
     == Ok([#("second", "server")])
   assert ledger.polling(scope, session, "server") == Ok([])
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn failed_cursor_write_rolls_back_the_new_inbox_letter_test() -> Nil {
@@ -372,7 +372,7 @@ pub fn failed_cursor_write_rolls_back_the_new_inbox_letter_test() -> Nil {
       batch([occurrence(int.to_string(id))], "next", False),
     )
   assert bodies(db) == [#([int.to_string(id)], False)]
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn a_full_inbox_keeps_cursor_and_dedup_unchanged_test() -> Nil {
@@ -404,7 +404,7 @@ pub fn a_full_inbox_keeps_cursor_and_dedup_unchanged_test() -> Nil {
       batch([occurrence("a")], "next", gap),
     )
   assert bodies(db) == [#(["a"], gap)]
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn old_letter_replay_does_not_consume_an_undelivered_gap_test() -> Nil {
@@ -423,7 +423,7 @@ pub fn old_letter_replay_does_not_consume_an_undelivered_gap_test() -> Nil {
     )
   assert current(scope).truncated
   assert bodies(db) == []
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn recent_ids_are_bounded_by_count_and_encoded_bytes_test() -> Nil {
@@ -469,7 +469,7 @@ pub fn recent_ids_are_bounded_by_count_and_encoded_bytes_test() -> Nil {
     assert bodies(db) == before
     assert current(scope).truncated
   })
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn failures_back_off_quota_and_pause_invalid_requests_test() -> Nil {
@@ -491,7 +491,7 @@ pub fn failures_back_off_quota_and_pause_invalid_requests_test() -> Nil {
   let assert Ok(_) =
     ledger.fail(scope, current(scope), client.Rejected(-32_602, "invalid"))
   assert current(scope).status == ledger.Paused
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn bootstrap_gap_is_durable_and_bootstrap_occurrences_are_refused_test() -> Nil {
@@ -533,7 +533,7 @@ pub fn bootstrap_gap_is_durable_and_bootstrap_occurrences_are_refused_test() -> 
   assert current(scope) == sub
   assert bodies(db) == []
   assert ledger.remove(scope, "another-session", sub.id) == Ok(False)
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn arguments_and_replay_age_are_bounded_at_storage_admission_test() -> Nil {
@@ -567,7 +567,7 @@ pub fn arguments_and_replay_age_are_bounded_at_storage_admission_test() -> Nil {
     == {
       string.byte_size(arguments) <= 16_384 && age >= 0 && age <= 2_678_400_000
     }
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 /// Transfers write rows without ledger.create; the hard storage ceiling must
@@ -597,7 +597,7 @@ pub fn transfer_style_inserts_cannot_exceed_hard_storage_bounds_test() -> Nil {
     assert fill(owner) == Ok(Nil)
   })
   assert result.is_error(overflow("capacity-5"))
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 /// A paused subscription could only come back through unsubscribe and
@@ -627,7 +627,7 @@ pub fn resume_keeps_the_cursor_and_refuses_another_configuration_test() -> Nil {
   assert resumed.detail == None
   assert ledger.due_pairs(scope, albedo_clock.system_ms())
     == Ok([#(session, "server")])
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 /// A closed session's subscriptions, paused ones included, held their daemon
@@ -653,7 +653,7 @@ pub fn an_ended_session_frees_its_capacity_and_takes_no_late_reply_test() -> Nil
     batch([occurrence("a")], "late", False),
   ))
   assert bodies(db) == []
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 /// An event type without replay answers a null cursor, so there is no
@@ -683,5 +683,5 @@ pub fn a_type_without_replay_reports_no_gap_test() -> Nil {
     )
   assert bodies(db) == [#(["a"], False)]
   assert !current(scope).truncated
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }

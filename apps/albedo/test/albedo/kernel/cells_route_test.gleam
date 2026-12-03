@@ -48,5 +48,5 @@ pub fn both_end_turn_and_no_reply_routes_quiet_a_running_turn_test() -> Nil {
     )
     |> should.equal(Error(#("cell", "no turn is running")))
   })
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }

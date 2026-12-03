@@ -5,10 +5,10 @@ readable) is checked against a model in
 apps/albedo/test/albedo/composition/memory_journal_test.gleam."""
 
 import json
-import re
 import unittest
 
 from harness import Albedo, Provider, python, strip_timestamp, text, system_prompt
+from memory_support import memory_dir
 
 
 class MemoryTests(unittest.TestCase):
@@ -47,9 +47,8 @@ class MemoryTests(unittest.TestCase):
             self.assertIn("memory.md:3:", output)
             self.assertRegex(output, r"journal/\d{4}-\d{2}-\d{2}\.md:1:")
             self.assertIn("VioletStore supports durable receipts", output)
-            slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
-            root = app.home / "memories" / slug
-            self.assertIn(slug, [entry.name for entry in root.parent.iterdir()])
+            root = memory_dir(app.home, str(workspace))
+            self.assertIn(root.name, [entry.name for entry in root.parent.iterdir()])
             self.assertEqual(
                 (root / "memory.md").read_text(),
                 "Prefer narrow adapters for VioletStore.\n\n"

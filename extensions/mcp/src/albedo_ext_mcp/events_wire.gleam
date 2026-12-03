@@ -10,12 +10,12 @@
 //// a server that speaks an older revision, or does not advertise the
 //// extension, is refused rather than asked.
 
+import albedo_bytes/scalars
 import albedo_clock
 import albedo_env/log
 import albedo_ext_mcp/client
 import albedo_ext_mcp/param_headers
 import albedo_model
-import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -259,6 +259,14 @@ fn complete(method: String, answer: Dynamic) -> Result(Nil, client.Failure) {
   }
 }
 
+/// Public so descriptor policy and truncation can be checked without a
+/// connection.
+pub fn decode_descriptor(
+  value: Dynamic,
+) -> Result(Option(Descriptor), client.Failure) {
+  descriptor(value)
+}
+
 /// A descriptor with the poll wire's needs: a bounded name, a bounded
 /// description, at least one of the three delivery modes, and annotations a
 /// poll can mirror. A descriptor whose `x-mcp-header` annotations are invalid
@@ -306,7 +314,10 @@ fn descriptor(value: Dynamic) -> Result(Option(Descriptor), client.Failure) {
           Ok(
             Some(Descriptor(
               name:,
-              description: bounded(description, max_description_bytes),
+              description: scalars.take_bytes(
+                description,
+                max_description_bytes,
+              ),
               delivery: modes,
               input_schema: input,
               payload_schema: payload,
@@ -543,30 +554,6 @@ fn encode(value: Dynamic) -> json.Json {
 
 fn encoded_size(value: Dynamic) -> Int {
   encode(value) |> json.to_string |> string.byte_size
-}
-
-/// The longest prefix of `value` that is at most `limit` bytes and ends on a
-/// character boundary.
-fn bounded(value: String, limit: Int) -> String {
-  case string.byte_size(value) <= limit {
-    True -> value
-    False -> byte_prefix(value, limit)
-  }
-}
-
-fn byte_prefix(value: String, limit: Int) -> String {
-  case limit <= 0 {
-    True -> ""
-    False ->
-      case
-        bit_array.slice(bit_array.from_string(value), 0, limit)
-        |> result.try(bit_array.to_string)
-      {
-        Ok(prefix) -> prefix
-        // The cut fell inside a character: take one byte less.
-        Error(Nil) -> byte_prefix(value, limit - 1)
-      }
-  }
 }
 
 /// A cursor the client may pass back. An empty or oversized one is refused

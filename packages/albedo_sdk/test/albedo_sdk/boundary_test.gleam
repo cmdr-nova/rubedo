@@ -254,7 +254,7 @@ pub fn images_insert_validates_digests_base64_and_host_handle_test() -> Nil {
       Nil
     },
   )
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn images_reader_and_bytes_gate_unbound_extension_handles_test() -> Nil {
@@ -333,7 +333,7 @@ pub fn images_reader_and_bytes_gate_unbound_extension_handles_test() -> Nil {
   assert history.read_input(bound, packed) == Error(Nil)
   assert history.read_input(unbound_history, packed) == Ok(types.User("hello"))
   assert history.read_input(host, packed) == Ok(types.User("hello"))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn links_create_in_requires_host_or_declared_table_test() -> Nil {
@@ -347,7 +347,7 @@ pub fn links_create_in_requires_host_or_declared_table_test() -> Nil {
   let assert Ok(Nil) =
     storage.query(with_table, fn(db) { links.create_in(with_table, db) })
   let assert Ok(Nil) = storage.query(host, fn(db) { links.create_in(host, db) })
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
@@ -592,7 +592,7 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
   let assert Error(_) = extension.rename_session_choices(host, "", "ext")
   let assert Error(_) = extension.rename_session_choices(host, "old", "")
   let assert Ok(0) = extension.rename_session_choices(host, "old", "ext")
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn extension_migrate_gates_session_choice_renames_test() -> Nil {
@@ -717,7 +717,7 @@ pub fn extension_migrate_gates_session_choice_renames_test() -> Nil {
       worktree.no_origins(),
       "/tmp/backup",
     )
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn peers_support_order_independent_lookup_denial_and_retain_test() -> Nil {
@@ -942,7 +942,7 @@ pub fn extension_session_searches_reject_mismatch_and_bind_session_test() -> Nil
     provider.search(web_search.Query("q", 5, "session-a", declared))
   assert answer.text == "ok"
   assert process.receive(reached, 0) == Ok(Some("session-a"))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn unique_python_modules_deduplicates_canonical_names_test() -> Nil {

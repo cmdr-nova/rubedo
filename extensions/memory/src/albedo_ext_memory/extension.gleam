@@ -26,7 +26,8 @@ pub fn extension() -> extension.Extension {
     [
       extension.TransferPlugin(transfer_adapter()),
       extension.ToolPlugin(
-        "Project memory lives under ~/.albedo/memories/<workspace>/memory.md. "
+        "Project memory is one memory.md and a dated journal per workspace, kept on the daemon's host "
+          <> "and reached only through these calls, not by path. "
           <> "The conversation opens with your notes: a bounded snapshot of it from when this session opened; use memory.read() "
           <> "for the current file. memory.append(text) adds a lasting note, memory.save(text) "
           <> "replaces the curated memory, and memory.journal(text) appends to "
@@ -102,24 +103,22 @@ fn handle(
           journal(own, date, entry) |> path
         }
         "memory.documents" -> {
-          let #(found, truncated) = documents(group)
-          Ok(
-            json.object([
-              #(
-                "documents",
-                json.array(found, fn(document) {
-                  let #(workspace, relative, content) = document
-                  json.object([
-                    #("workspace", json.string(workspace)),
-                    #("path", json.string(relative)),
-                    #("text", json.string(content)),
-                  ])
-                }),
-              ),
-              #("truncated", json.bool(truncated)),
-              #("own", json.string(own)),
-            ]),
-          )
+          use #(found, truncated) <- result.map(documents(group))
+          json.object([
+            #(
+              "documents",
+              json.array(found, fn(document) {
+                let #(workspace, relative, content) = document
+                json.object([
+                  #("workspace", json.string(workspace)),
+                  #("path", json.string(relative)),
+                  #("text", json.string(content)),
+                ])
+              }),
+            ),
+            #("truncated", json.bool(truncated)),
+            #("own", json.string(own)),
+          ])
         }
         _ -> Error("unknown memory operation")
       }
@@ -156,7 +155,9 @@ fn journal(
   files.journal(workspace, date, text)
 }
 
-fn documents(group: List(String)) -> #(List(#(String, String, String)), Bool) {
+fn documents(
+  group: List(String),
+) -> Result(#(List(#(String, String, String)), Bool), String) {
   files.documents(group)
 }
 
@@ -197,6 +198,8 @@ fn transfer_adapter() -> transfer.Adapter {
   )
 }
 
+const max_staged_file = 1_048_576
+
 /// Imports the staged files as the origin workspace's snapshot. A retry of
 /// the same transfer skips what an earlier attempt committed.
 fn install(
@@ -211,9 +214,13 @@ fn install(
         name -> Error("not a memory file: " <> name)
       })
       use bytes <- result.try(
-        albedo_file.read(file.path)
+        albedo_file.read_prefix(file.path, max_staged_file + 1)
         |> result.replace_error("cannot read staged " <> file.name),
       )
+      use _ <- result.try(case bit_array.byte_size(bytes) > max_staged_file {
+        True -> Error("staged " <> file.name <> " exceeds 1 MiB")
+        False -> Ok(Nil)
+      })
       bit_array.to_string(bytes)
       |> result.map(fn(text) { #(relative, text) })
       |> result.replace_error("staged " <> file.name <> " is not UTF-8")

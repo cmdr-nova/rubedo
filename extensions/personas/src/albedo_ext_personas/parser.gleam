@@ -1,7 +1,6 @@
 import albedo_file
 import albedo_file/info
 import albedo_sdk/compaction_prompt
-import albedo_sdk/location
 import albedo_sdk/personas as ledger
 import albedo_sdk/yaml
 import gleam/bit_array
@@ -97,8 +96,22 @@ pub fn scan(
 }
 
 pub fn load(
+  home: String,
   workspace: String,
   path: String,
+) -> Result(ledger.Definition, String) {
+  load_racing(home, workspace, path, fn() { Nil })
+}
+
+/// `load` with `after_pin` run once the persona's root has resolved, before
+/// the source or any include is read, so a test can retarget a link in the
+/// root then.
+@internal
+pub fn load_racing(
+  home: String,
+  workspace: String,
+  path: String,
+  after_pin: fn() -> Nil,
 ) -> Result(ledger.Definition, String) {
   use _ <- result.try(validate_text(workspace, 4096))
   use _ <- result.try(validate_text(path, 4096))
@@ -112,9 +125,13 @@ pub fn load(
     "persona must be a .md file",
   ))
   use id <- result.try(file_id(path))
-  use data <- result.try(read_file(path, max_file_bytes))
+  let root = pin_root(home, workspace, albedo_file.dirname(path))
+  after_pin()
+  use source <- result.try(pinned_path(root, path))
+  use data <- result.try(read_file(source, max_file_bytes))
   use #(fields, body) <- result.try(frontmatter(data))
-  edit(
+  compose(
+    root,
     workspace,
     path,
     id,
@@ -132,6 +149,7 @@ pub fn load(
 
 /// Resolve includes before entering the store writer. Edits never write files.
 pub fn edit(
+  home: String,
   workspace: String,
   path: String,
   id: String,
@@ -143,6 +161,93 @@ pub fn edit(
     is_absolute(path),
     "persona source must be absolute",
   ))
+  let root = pin_root(home, workspace, albedo_file.dirname(path))
+  compose(root, workspace, path, id, input)
+}
+
+/// The directory includes must stay inside, as the source spells it and as
+/// it resolved once for this composition. Every read of one composition goes
+/// through the pinned directory, so retargeting a link in the root while it
+/// runs cannot mix files from two checkouts.
+type Root {
+  Root(lexical: String, pinned: String)
+}
+
+/// A root that does not resolve, such as a personal root not created yet,
+/// stays as spelled: every read under it then fails as missing.
+fn pin_root(home: String, workspace: String, dir: String) -> Root {
+  let lexical = include_root(home, workspace, dir)
+  Root(lexical, result.unwrap(albedo_file.canonicalize(lexical), lexical))
+}
+
+/// `path`, which is spelled under the root, under its pinned directory, its
+/// `..` components folded as `fold` allows.
+fn pinned_path(root: Root, path: String) -> Result(String, String) {
+  case strip_prefix(segments(path), segments(root.lexical)) {
+    Ok(relative) ->
+      case fold(root.pinned, relative) {
+        Ok(relative) -> Ok(albedo_file.join_all([root.pinned, ..relative]))
+        Error(error) -> Error("persona source " <> unfolded(error))
+      }
+    Error(Nil) -> Ok(path)
+  }
+}
+
+/// Why `fold` refused a path.
+type Unfolded {
+  /// A `..` climbs above the root.
+  AboveRoot
+  /// A `..` follows a symbolic link.
+  ThroughLink
+  /// A component before a `..` could not be looked at.
+  Unchecked
+}
+
+/// The components `parts` names under the directory `pinned`, each `..`
+/// folded into the component before it. The OS resolves `link/..` to the
+/// parent of the link's target, not to the directory holding the link, so a
+/// `..` after a symbolic link is refused rather than folded into the wrong
+/// file. A missing component folds, as a not yet created `.albedo/personas`
+/// does: nothing there can redirect the walk.
+fn fold(pinned: String, parts: List(String)) -> Result(List(String), Unfolded) {
+  fold_under(pinned, parts, [])
+}
+
+fn fold_under(
+  pinned: String,
+  parts: List(String),
+  above: List(String),
+) -> Result(List(String), Unfolded) {
+  case parts, above {
+    [], _ -> Ok(list.reverse(above))
+    ["..", ..], [] -> Error(AboveRoot)
+    ["..", ..rest], [_, ..parent] ->
+      case
+        info.read_link(albedo_file.join_all([pinned, ..list.reverse(above)]))
+      {
+        Ok(found) if found.kind == info.Symlink -> Error(ThroughLink)
+        Ok(_) | Error(info.Missing) -> fold_under(pinned, rest, parent)
+        Error(info.Unreadable(_)) -> Error(Unchecked)
+      }
+    [name, ..rest], _ -> fold_under(pinned, rest, [name, ..above])
+  }
+}
+
+fn unfolded(error: Unfolded) -> String {
+  case error {
+    AboveRoot -> "escapes persona root"
+    ThroughLink -> "uses .. after a symbolic link"
+    Unchecked -> "cannot be read"
+  }
+}
+
+fn compose(
+  root: Root,
+  workspace: String,
+  path: String,
+  id: String,
+  input: Edit,
+) -> Result(ledger.Definition, String) {
   use _ <- result.try(check(valid_id(id), "invalid persona ID"))
   use _ <- result.try(validate_text(input.name, 128))
   use _ <- result.try(check(string.trim(input.name) != "", "name is empty"))
@@ -173,7 +278,7 @@ pub fn edit(
         allowed >= 0,
         "composed persona exceeds 1048576 bytes",
       ))
-      use part <- result.try(read_include(dir, include, allowed))
+      use part <- result.try(read_include(root, dir, include, allowed))
       Ok(#([part, ..parts], allowed - string.byte_size(part)))
     }),
   )
@@ -345,6 +450,7 @@ fn valid_model(model: Option(String)) -> Bool {
 }
 
 fn read_include(
+  root: Root,
   dir: String,
   path: String,
   remaining: Int,
@@ -358,12 +464,13 @@ fn read_include(
     extension(path) == ".md",
     "includes must be .md files",
   ))
+  use bytes <- result.try(
+    read_contained_include(root, dir, path, remaining)
+    |> result.map_error(fn(err) { "include " <> path <> ": " <> err }),
+  )
   use data <- result.try(
-    read_file(
-      location.normalise_absolute_path(albedo_file.join(dir, path)),
-      remaining,
-    )
-    |> result.map_error(fn(reason) { "include " <> path <> ": " <> reason }),
+    bit_array.to_string(bytes)
+    |> result.replace_error("include " <> path <> ": persona must be UTF-8"),
   )
   let first = case string.split_once(data, "\n") {
     Ok(#(line, _)) -> line
@@ -374,6 +481,102 @@ fn read_include(
     "includes are plain Markdown, not frontmatter",
   ))
   Ok(data)
+}
+
+/// The directory an include must stay inside: the scope's root (the
+/// workspace, or `home` for personal personas) when the source's directory
+/// is spelled under it without a `..` climbing out of it, and otherwise the
+/// source's own directory, so an explicitly imported file reaches only what
+/// sits beside or below it. The source's own spelling decides, so a source
+/// spelled `/a/link/../ws/...` is not under the workspace `/a/ws` when
+/// `link` is a symbolic link elsewhere.
+fn include_root(home: String, workspace: String, dir: String) -> String {
+  let scope = case workspace {
+    "" -> home
+    _ -> workspace
+  }
+  case scope != "" && is_absolute(scope) {
+    True ->
+      case strip_prefix(segments(dir), segments(scope)) {
+        Ok(rest) ->
+          case stays_below(rest, 0) {
+            True -> scope
+            False -> dir
+          }
+        Error(Nil) -> dir
+      }
+    False -> dir
+  }
+}
+
+/// Whether `parts` never climbs above where it starts, `depth` deep.
+fn stays_below(parts: List(String), depth: Int) -> Bool {
+  case parts {
+    [] -> True
+    ["..", ..] if depth == 0 -> False
+    ["..", ..rest] -> stays_below(rest, depth - 1)
+    [_, ..rest] -> stays_below(rest, depth + 1)
+  }
+}
+
+/// The include joined to the source's directory as spelled, its `..`
+/// components folded under the pinned root as `fold` allows, then read
+/// through `albedo_file.read_within` from the pinned root, which resolves
+/// every component and symbolic link inside it.
+fn read_contained_include(
+  root: Root,
+  dir: String,
+  path: String,
+  remaining: Int,
+) -> Result(BitArray, String) {
+  let target = segments(albedo_file.join(dir, path))
+  case strip_prefix(target, segments(root.lexical)) {
+    Ok(relative) ->
+      case fold(root.pinned, relative) {
+        Ok([_, ..] as relative) ->
+          albedo_file.read_within(
+            root.pinned,
+            albedo_file.join_all(relative),
+            remaining,
+          )
+          |> result.map_error(contained_error)
+        Ok([]) | Error(AboveRoot) -> Error("include escapes persona root")
+        Error(error) -> Error("include " <> unfolded(error))
+      }
+    Error(Nil) -> Error("include escapes persona root")
+  }
+}
+
+fn contained_error(error: albedo_file.ContainedError) -> String {
+  case error {
+    albedo_file.OutsideRoot -> "include escapes persona root"
+    albedo_file.Missing | albedo_file.NotRegular ->
+      "persona source must be a regular file"
+    albedo_file.TooLarge -> "persona file exceeds byte limit"
+    albedo_file.Unreadable(_) -> "cannot read persona file"
+  }
+}
+
+/// The components of an absolute path as spelled, without empty and `.`
+/// components. `..` is kept here and folded only by `fold`, which looks at
+/// the component it cancels: when `link` is a symbolic link,
+/// `ws/link/../rune.md` names `rune.md` beside the link's target, not
+/// `ws/rune.md`.
+fn segments(path: String) -> List(String) {
+  path
+  |> string.split("/")
+  |> list.filter(fn(segment) { segment != "" && segment != "." })
+}
+
+fn strip_prefix(
+  parts: List(String),
+  prefix: List(String),
+) -> Result(List(String), Nil) {
+  case prefix, parts {
+    [], rest -> Ok(rest)
+    [p, ..p_rest], [part, ..rest] if p == part -> strip_prefix(rest, p_rest)
+    _, _ -> Error(Nil)
+  }
 }
 
 fn frontmatter(data: String) -> Result(#(Fields, String), String) {

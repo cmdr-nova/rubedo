@@ -337,7 +337,7 @@ pub fn conversation_text_follows_admissions_across_empty_pages_test() -> Nil {
       ]),
     ),
   )
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// A transfer's staging session stays hidden until activation and remains
@@ -429,7 +429,7 @@ pub fn peer_creation_rolls_back_when_origin_is_refused_test() -> Nil {
     },
   )
   |> should.equal(Ok([#(caller.id, "reviewer")]))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// Moving a pair through each other's positions also moves their saved
@@ -492,5 +492,5 @@ pub fn moving_rows_rolls_back_metadata_and_releases_its_worktable_test() -> Nil 
   read(markers) |> should.equal(Ok(["second", "first"]))
   read(quarantine) |> should.equal(Ok(["62", "61"]))
   assert_no_worktable()
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }

@@ -7,7 +7,6 @@ import albedo_bytes/ids
 import albedo_ext_memory/files.{Snapshot}
 import albedo_file
 import albedo_protect
-import albedo_sdk/settings
 import gleam/int
 import gleam/list
 import gleam/string
@@ -58,10 +57,12 @@ pub fn recovery_test() -> Nil {
   scratch.write_bytes(receipt, pending)
   let assert Ok(_) = files.save(w, "curated")
   assert files.read(w) == Ok("curated")
-  // An external edit must not be overwritten during recovery.
+  // An external edit must not be overwritten during recovery, and a read
+  // reports the conflict rather than guessing.
   scratch.write_bytes(receipt, pending)
   let assert Error(_) = files.save(w, "lost")
-  assert files.read(w) == Ok("curated")
+  let assert Error(_) = files.read(w)
+  assert albedo_file.read(path) == Ok(<<"curated">>)
   scratch.write_bytes(receipt, <<"corrupt">>)
   let assert Error(_) = files.append(w, "lost")
   Nil
@@ -132,29 +133,9 @@ fn import_(
 /// for it under the shared home, removed afterwards.
 fn fixture(run: fn(String, String) -> Nil) -> Nil {
   let w = "snapshot-test-host:/missing/" <> ids.random_hex(8)
-  let root =
-    albedo_file.join(albedo_file.join(settings.home(), "memories"), slug(w))
+  let root = files.directory(w)
   use <- albedo_protect.finally(after: fn() { scratch.cleanup(root) })
   run(w, root)
-}
-
-/// The extension's directory name for a workspace: every character other
-/// than an ASCII letter or digit becomes `-`.
-fn slug(workspace: String) -> String {
-  workspace
-  |> string.to_graphemes
-  |> list.map(fn(c) {
-    case
-      string.contains(
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-        c,
-      )
-    {
-      True -> c
-      False -> "-"
-    }
-  })
-  |> string.concat
 }
 
 /// Bytes that are not UTF-8, as the String a snapshot carries off the wire.

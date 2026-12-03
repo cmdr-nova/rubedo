@@ -2,6 +2,7 @@
 //// transcript writes. Packed rows are foreign data. Decoding validates them and
 //// attaches lazy image payload readers; it does not fetch stored images.
 
+import albedo_bytes
 import albedo_bytes/term_codec
 import albedo_model as types
 import albedo_protect
@@ -289,9 +290,9 @@ fn guarded(run: fn() -> Result(a, Nil)) -> Result(a, Nil) {
   albedo_protect.attempt(run) |> result.unwrap(Error(Nil))
 }
 
-/// A binary, as Erlang's `is_binary/1` accepts it, typed as text.
+/// A binary, as Erlang's `is_binary/1` accepts it, validated as UTF-8 text.
 fn binary_text(value: Dynamic) -> Result(String, Nil) {
-  term_codec.binary(value) |> result.map(coerce)
+  term_codec.binary(value) |> result.try(albedo_bytes.utf8)
 }
 
 fn list_of(value: Dynamic) -> Result(List(Dynamic), Nil) {

@@ -5,8 +5,10 @@
 //// `directory` answers an error and `path` resolves under a relative `priv`
 //// directory instead, while `shipped` answers that there is no such file.
 
+import albedo_file
+import albedo_file/info as file_info
 import albedo_sdk/host_resources
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
@@ -24,7 +26,7 @@ pub fn path(parts: List(String)) -> String {
 /// than one under a relative `priv` directory.
 pub fn shipped(name: String) -> Option(String) {
   case directory() {
-    Ok(dir) -> Some(join(dir, name))
+    Ok(dir) -> Some(albedo_file.join(dir, name))
     Error(Nil) -> None
   }
 }
@@ -39,15 +41,11 @@ pub fn directory() -> Result(String, Nil) {
 /// naming the file error.
 pub fn read(parts: List(String)) -> Result(BitArray, String) {
   let path = path(parts)
-  case read_file(path) {
+  case albedo_file.read_detailed(path) {
     Ok(bytes) -> Ok(bytes)
-    Error(reason) ->
-      Error("cannot read " <> path <> ": " <> atom.to_string(reason))
+    Error(err) ->
+      Error(
+        "cannot read " <> path <> ": " <> atom.to_string(file_info.reason(err)),
+      )
   }
 }
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Atom)
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String

@@ -23,7 +23,6 @@ import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
 import gleam/json
@@ -305,28 +304,30 @@ fn save(entry: String, owner: String, ids: List(String)) -> Nil {
       #("owner", json.string(owner)),
     ])
     |> json.to_string
+  let dir = albedo_file.dirname(path(entry))
   let _ =
-    albedo_file.write_private(
-      albedo_file.join(dirname(path(entry)), entry <> ".json"),
-      <<saved:utf8>>,
-    )
+    albedo_file.write_private(albedo_file.join(dir, entry <> ".json"), <<
+      saved:utf8,
+    >>)
   registry.register(saved_lists(), Saved(entry), Ok(ids))
-  let listed = charlist.from_string(dirname(path(entry)))
-  wildcard(join_charlist([listed, charlist.from_string("*.json")]))
-  |> list.each(fn(saved_file) {
-    case stale(saved_file) {
-      True -> {
-        let _ = delete_file(saved_file)
-        Nil
-      }
-      False -> Nil
-    }
-  })
+  case file_info.list(dir) {
+    Ok(entries) ->
+      entries
+      |> list.filter(string.ends_with(_, ".json"))
+      |> list.each(fn(name) {
+        let saved_file = albedo_file.join(dir, name)
+        case stale(saved_file) {
+          True -> albedo_file.delete(saved_file)
+          False -> Nil
+        }
+      })
+    Error(_) -> Nil
+  }
 }
 
 /// Whether a saved list is not a regular file modified within `unused_ms`.
-fn stale(path: Charlist) -> Bool {
-  case file_info.read(charlist.to_string(path)) {
+fn stale(path: String) -> Bool {
+  case file_info.read(path) {
     Ok(info) if info.kind == file_info.Regular ->
       albedo_clock.system_ms() - info.mtime * 1000 >= unused_ms
     _ -> True
@@ -334,7 +335,7 @@ fn stale(path: Charlist) -> Bool {
 }
 
 fn path(entry: String) -> String {
-  join([settings.home(), directory, entry <> ".json"])
+  albedo_file.join_all([settings.home(), directory, entry <> ".json"])
 }
 
 /// The process fetching this entry: the one already fetching, or a new one
@@ -450,18 +451,3 @@ fn select_delete(
 
 @external(erlang, "gleam_stdlib", "identity")
 fn reference_tag(reference: Reference) -> Dynamic
-
-@external(erlang, "filename", "join")
-fn join(parts: List(String)) -> String
-
-@external(erlang, "filename", "join")
-fn join_charlist(parts: List(Charlist)) -> Charlist
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "filelib", "wildcard")
-fn wildcard(pattern: Charlist) -> List(Charlist)
-
-@external(erlang, "file", "delete")
-fn delete_file(path: Charlist) -> Dynamic

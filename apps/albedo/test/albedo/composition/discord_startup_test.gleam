@@ -68,7 +68,7 @@ pub fn a_failed_startup_leaves_nothing_running_test() -> Nil {
     process.is_alive(supervisor) |> should.be_false
     manager.pid(gateway) |> should.equal(Error(Nil))
   })
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn startup_answers_once_the_manager_is_owned_test() -> Nil {
@@ -120,7 +120,7 @@ pub fn startup_answers_once_the_manager_is_owned_test() -> Nil {
   // A suspended manager finishes no store work. Closing must still confirm
   // its termination before returning.
   suspend(running)
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
   process.is_alive(supervisor) |> should.be_false
   process.is_alive(running) |> should.be_false
   manager.pid(gateway) |> should.equal(Error(Nil))
@@ -138,10 +138,10 @@ pub fn each_store_gets_its_own_manager_test() -> Nil {
   owner.start(store.owner(second), tree(two, second, started), register(second))
   |> should.equal(Ok(Nil))
   let assert Ok(kept) = manager.pid(two)
-  store.close(first)
+  assert store.close(first) == Ok(Nil)
   manager.pid(one) |> should.equal(Error(Nil))
   manager.pid(two) |> should.equal(Ok(kept))
-  store.close(second)
+  assert store.close(second) == Ok(Nil)
   manager.pid(two) |> should.equal(Error(Nil))
 }
 

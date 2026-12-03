@@ -54,10 +54,13 @@ package's name, so the module `albedo_process/memo` compiles to the atom
   and the package reads no environment variables. See
   [clocks](runtime.md#clocks).
 - [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) compacts,
-  validates, and searches binaries for protocol decoders. Its submodules
-  `albedo_bytes/scalars`, `text`, `digest`, `ids`, `zlib`, `term`, and
-  `term_codec` provide scalar-bounded text, native character data, hashes and
-  encodings, random and seeded IDs, bounded inflation, term ordering, and safe
+  validates, and searches binaries for protocol decoders, and provides
+  `utf8_lossy` for lossy UTF-8 decoding with `U+FFFD` replacement, and
+  `utf8_lossy_prefix` to decode only a bounded prefix of untrusted output. Its
+  submodules `albedo_bytes/scalars`, `text`, `digest`, `ids`, `zlib`, `term`,
+  and `term_codec` provide scalar-bounded slicing and byte-bounded scalar
+  prefixes (`scalars.take_bytes`), native character data, hashes and encodings,
+  random and seeded IDs, bounded inflation, term ordering, and safe
   external-term decoding.
 - [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam) reads and edits
   environment variables. `lookup` distinguishes an unset variable from an empty
@@ -91,15 +94,22 @@ package's name, so the module `albedo_process/memo` compiles to the atom
   deadline kills. `albedo_ports/subprocess` runs a bounded command with an
   environment allowlist.
 - [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) provides whole,
-  optional, and byte-bounded reads by path, atomic replacement (`replace` and
-  synced 0600 `write_private`) through an exclusive temporary file whose mode is
-  set before writing, `with_lock` (per absolute path waiting `Forever` or
-  `Within` a limit), and `join`, `dirname`, and `absolute`. A failed write
-  returns a typed `WriteError`, and `describe` formats its reason (or an
+  optional, reason-preserving (`read_detailed`), and byte-bounded reads by path,
+  plus `read_link` for symbolic link targets. It also provides canonical
+  root-contained resolution and bounded reads (`canonicalize`, `resolve_within`,
+  and `read_within`), and `with_lock` per absolute path waiting `Forever` or
+  `Within` a limit. For writes, it provides `write`, `append`, and atomic
+  replacement (`replace` and synced 0600 `write_private`) through an exclusive
+  temporary file whose mode is set before writing. It also provides directory,
+  permission, and file helpers (`ensure_directory`, `make_parent`,
+  `make_directory`, `change_mode`, `move`, `copy`, and `delete_tree`), plus path
+  helpers such as `join`, `dirname`, and `absolute`. A failed write returns a
+  typed `WriteError`, and `describe` formats its reason (or an
   `albedo_file/info` error's reason) as OTP does.
   - [`albedo_file/info`](../packages/albedo_file/src/albedo_file/info.gleam)
     performs one OTP metadata lookup per read, with or without following
-    symbolic links, and lists directories. A
+    symbolic links, and lists directories (`list` decodes valid UTF-8 entry
+    names and skips entries whose bytes are not valid UTF-8). A
     [thin binding](../packages/albedo_file/src/albedo_file_info_ffi.erl)
     extracts named fields from OTP's `#file_info{}` record. OTP's `enoent` maps
     to `Missing`, while other failures return `Unreadable(reason)`.
@@ -283,10 +293,12 @@ The SDK enforces albedo's network policy and wraps its host services:
   deferred part, and Claude's billing digest is a digest part (see
   [provider requests](provider-requests.md#transport)).
 - [`sdk/store`](../packages/albedo_sdk/src/albedo_sdk/store.gleam) owns the
-  writer, the schema, and the store's lifecycle, and starts `albedo_sqlite`'s
+  writer, grouped commits, post-commit `after_commit` callbacks, schema-batch
+  initialisation (`initialise`), and the store's lifecycle (`stop_before_close`
+  and `close`), carries `sdk/core_tables`, and starts `albedo_sqlite`'s reader
   pools and checkpointer.
 - [`sdk/image`](../packages/albedo_sdk/src/albedo_sdk/image.gleam) applies the
-  provider image limit to `albedo_image` and builds the request's
+  provider image and clip limits to `albedo_image` and builds the request's
   `albedo_model.Image`.
 - [`sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam) decides
   which representations a route offers and returns its problems, preconditions,
@@ -432,11 +444,11 @@ Every extension uses its package's module prefix. For example,
 rename updates the boot and ready lists, probes, and lint paths while preserving
 constructor tags, field order, arity, and preloads. Run the
 [persisted-term checks](migrations.md#persisted-terms) without re-recording
-fixtures. An extension's Erlang binding is the exception, sitting at the top of
-its package's `src/` under the package's name, as memory's
-[`albedo_ext_memory_ffi`](../extensions/memory/src/albedo_ext_memory_ffi.erl)
-does, so it cannot collide with another application's module. The boot list
-names that atom.
+fixtures. An extension's Erlang binding is the exception. Any extension Erlang
+binding sits at the top of its package's `src/` under `albedo_ext_<dir>_ffi`, so
+it cannot collide with another application's module, and the
+[boot manifest](../apps/albedo/priv/boot-modules.txt) lists that atom if boot
+loads it.
 
 An extension package that serves HTTP routes, such as `webhooks`, `links`, or
 `artifacts`, depends on the patched mist under `vendor/` for the request and

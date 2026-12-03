@@ -8,7 +8,6 @@ import albedo_env
 import albedo_file
 import albedo_file/info as file_info
 import albedo_json
-import albedo_protect
 import albedo_sdk/credential_store
 import albedo_sdk/settings_documents
 import albedo_sdk/settings_store
@@ -381,42 +380,52 @@ fn update_section(
 ) -> Result(a, String) {
   use <- settings_store.with_lock(home)
   use <- settings_store.guarded
-  let read = read_locked(home)
-  settings_store.check(read)
-  let assert Ok(bytes) = read
-  let sections = json_object(bytes)
+  use bytes <- result.try(read_locked(home))
+  use sections <- result.try(json_object(
+    bytes,
+    "extensions.json must contain a JSON object",
+  ))
   let saved = settings_store.object(name, sections)
   use #(encoded, removed) <- result.try(
     prepare(settings_store.to_dynamic(saved)),
   )
-  let fields = json_object(<<encoded:utf8>>)
-  let assert True = list.all(removed, fn(key) { !dict.has_key(fields, key) })
-  let candidate = dict.merge(dict.drop(saved, removed), fields)
-  use value <- result.try(validate(settings_store.to_dynamic(candidate)))
-  let updated =
-    dict.insert(sections, name, settings_store.to_dynamic(candidate))
-  case
-    string.byte_size(albedo_json.encode(settings_store.to_dynamic(updated)))
-    <= max_bytes
-  {
-    False -> Error("extensions.json exceeds 1 MiB")
+  use fields <- result.try(json_object(
+    <<encoded:utf8>>,
+    "invalid settings in section " <> name,
+  ))
+  case list.all(removed, fn(key) { !dict.has_key(fields, key) }) {
+    False -> Error("cannot set and remove the same key in section " <> name)
     True -> {
-      settings_store.commit_group(
-        home,
-        dict.from_list([
-          #("extensions.json", settings_store.to_dynamic(updated)),
-        ]),
-      )
-      Ok(value)
+      let candidate = dict.merge(dict.drop(saved, removed), fields)
+      use value <- result.try(validate(settings_store.to_dynamic(candidate)))
+      let updated =
+        dict.insert(sections, name, settings_store.to_dynamic(candidate))
+      case
+        string.byte_size(albedo_json.encode(settings_store.to_dynamic(updated)))
+        <= max_bytes
+      {
+        False -> Error("extensions.json exceeds 1 MiB")
+        True -> {
+          settings_store.commit_group(
+            home,
+            dict.from_list([
+              #("extensions.json", settings_store.to_dynamic(updated)),
+            ]),
+          )
+          Ok(value)
+        }
+      }
     }
   }
 }
 
-/// A decoded JSON object. Crashes on invalid JSON or any other JSON value.
-fn json_object(bytes: BitArray) -> Dict(String, Dynamic) {
-  let assert Ok(object) =
-    json.parse_bits(bytes, decode.dict(decode.string, decode.dynamic))
-  object
+/// A decoded JSON object.
+fn json_object(
+  bytes: BitArray,
+  invalid: String,
+) -> Result(Dict(String, Dynamic), String) {
+  json.parse_bits(bytes, decode.dict(decode.string, decode.dynamic))
+  |> result.replace_error(invalid)
 }
 
 /// `section`'s config from a saved value, checked as `load_section` checks
@@ -621,7 +630,7 @@ pub fn home() -> String {
     Some(home) -> home
     None ->
       case albedo_env.lookup("HOME") {
-        Some(home) -> join(home, ".albedo")
+        Some(home) -> albedo_file.join(home, ".albedo")
         None -> ".albedo"
       }
   }
@@ -634,7 +643,7 @@ fn read(home: String) -> Result(BitArray, String) {
 }
 
 fn read_locked(home: String) -> Result(BitArray, String) {
-  let path = join(home, "extensions.json")
+  let path = albedo_file.join(home, "extensions.json")
   case file_info.read(path) {
     Error(file_info.Missing) -> Ok(<<"{}">>)
     Error(file_info.Unreadable(_)) ->
@@ -671,11 +680,7 @@ pub fn rename_key(
 ) -> Result(Bool, String) {
   settings_store.lock(
     home,
-    fn() {
-      albedo_protect.attempt(fn() { rename_locked(home, scope, old, new) })
-      |> result.replace_error("extensions.json is not a valid settings object")
-      |> result.flatten
-    },
+    fn() { rename_locked(home, scope, old, new) },
     fn(failure) {
       Error(settings_store.reason(failure, busy: "settings store is busy"))
     },
@@ -688,11 +693,11 @@ fn rename_locked(
   old: String,
   new: String,
 ) -> Result(Bool, String) {
-  let assert Ok(bytes) = read_locked(home)
-  let sections = case bytes {
-    <<>> -> dict.new()
-    _ -> json_object(bytes)
-  }
+  use bytes <- result.try(read_locked(home))
+  use sections <- result.try(case bytes {
+    <<>> -> Ok(dict.new())
+    _ -> json_object(bytes, "extensions.json is not a valid settings object")
+  })
   let entries = case scope {
     Root -> sections
     NamedSection(name) ->
@@ -713,7 +718,7 @@ fn rename_locked(
       }
       case
         credential_store.write(
-          join(home, "extensions.json"),
+          albedo_file.join(home, "extensions.json"),
           settings_store.to_dynamic(updated),
         )
         == Ok(Nil)
@@ -725,6 +730,3 @@ fn rename_locked(
     _, _ -> Ok(False)
   }
 }
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String

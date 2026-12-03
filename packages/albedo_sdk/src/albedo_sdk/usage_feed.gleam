@@ -12,7 +12,9 @@
 //// `max_rounds` rounds. A provider failure (a 4xx, an unknown provider, a
 //// flaky CLI) is data: it comes back as `Ok(Report(error: Some(..)))`.
 
+import albedo_bytes
 import albedo_env
+import albedo_file
 import albedo_http/buffered
 import albedo_http/route
 import albedo_ports/subprocess
@@ -171,18 +173,18 @@ fn advance(envelope: String) -> Result(String, String) {
 fn resolve() -> Result(String, Nil) {
   case albedo_env.lookup("ALBEDO_USAGE_CORE") {
     Some(override) if override != "" ->
-      case is_file(override) {
+      case albedo_file.is_file(override) {
         True -> Ok(override)
         False -> subprocess.on_path(override)
       }
     _ -> {
       let shipped = case priv.directory() {
-        Ok(priv) -> Ok(join(priv, "bin/usage"))
+        Ok(priv) -> Ok(albedo_file.join(priv, "bin/usage"))
         _ -> Error(Nil)
       }
       case shipped {
         Ok(path) ->
-          case is_file(path) {
+          case albedo_file.is_file(path) {
             True -> Ok(path)
             False -> subprocess.on_path("usage")
           }
@@ -229,20 +231,29 @@ pub fn http_request(
           buffered.Timeouts(30_000, 10_000),
         )
       {
-        Ok(response) -> #(response.status, unchecked_text(response.body))
+        Ok(response) -> response_text(response.status, response.body)
         Error(reason) -> #(0, reason)
       }
   }
 }
 
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
+/// Bytes of a refused body quoted in its error.
+const preview_bytes = 200
 
-@external(erlang, "filelib", "is_file")
-fn is_file(path: String) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unchecked_text(bytes: BitArray) -> String
+/// A quota response as the core reads it: its status and body when the body
+/// is UTF-8, else status 0, the core's transport failure, with a short lossy
+/// preview. Only the preview is decoded lossily: replacing every invalid byte
+/// of a large hostile body costs far more time and memory than refusing it.
+@internal
+pub fn response_text(status: Int, body: BitArray) -> #(Int, String) {
+  case bit_array.to_string(body) {
+    Ok(text) -> #(status, text)
+    Error(Nil) -> {
+      let preview = albedo_bytes.utf8_lossy_prefix(body, preview_bytes)
+      #(0, "quota response is not UTF-8: " <> preview)
+    }
+  }
+}
 
 /// Runs a provider's feed to completion. Each round is one `usage advance -`
 /// process fed one envelope line on stdin (never argv: it carries the

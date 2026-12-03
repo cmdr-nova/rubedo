@@ -39,7 +39,7 @@ pub fn a_commit_does_not_wait_for_a_backfill_held_in_sync_test() -> Nil {
   let committed = process.receive(done, 5000)
   sync_gate.release(gate, sync_gate.Main)
   assert committed == Ok(Ok(Nil))
-  checkpoint.close(worker)
+  let assert Ok(Nil) = checkpoint.close(worker)
   let _ = albedo_sqlite.close(writer)
   Nil
 }

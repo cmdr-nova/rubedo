@@ -4,12 +4,14 @@
 //// on stdin and collects its stdout until it exits. The helper is tied to
 //// the calling process: if the caller dies or the wait runs out first, the
 //// owner requests cancellation and waits up to five seconds for the Python
-//// helper to kill its registered command groups. Cleanup failure is StartFailed.
+//// helper to kill its registered command groups. Cleanup failure is
+//// StartFailed, unless the helper had already overflowed its output.
 ////
 //// A lifetime owner process holds the port. It watches the caller before
 //// opening the port, so a caller that dies at any point cancels the helper.
 //// Cancellation is one NUL byte on the helper's control stream.
 
+import albedo_bytes
 import albedo_clock
 import albedo_ports
 import albedo_protect
@@ -26,13 +28,25 @@ import gleam/list
 
 /// How a helper run ended.
 pub type Outcome {
-  /// The helper exited with `status`, having written `output` to stdout.
+  /// The helper exited with `status`, having written `output` to stdout,
+  /// decoded with U+FFFD for ill-formed UTF-8.
   Exited(status: Int, output: String)
+  /// The helper wrote more than 16 MiB to stdout. Its output is dropped,
+  /// not cut: a caller must not act on part of an answer. A run that
+  /// overflowed answers this however it ends, including when it is then
+  /// cancelled. `status` is the helper's exit status, or 125, the status of
+  /// failed cleanup, when no exit status arrived.
+  Overflowed(status: Int)
   /// Startup or cancellation cleanup failed.
   StartFailed(reason: String)
   /// The helper did not exit within the wait.
   TimedOut
 }
+
+/// How much stdout a helper may write. The helpers bound what they print,
+/// so this only guards against one that does not: past it the owner drops
+/// what it kept and what arrives, and answers `Overflowed`.
+const max_output_bytes = 16_777_216
 
 /// How long cancellation waits for the helper to exit.
 const cancel_wait_ms = 5000
@@ -47,13 +61,25 @@ pub fn run(
   request request: String,
   wait wait: Int,
 ) -> Outcome {
+  run_capped(script, label, request, wait, max_output_bytes)
+}
+
+/// `run` with `cap` bytes of stdout in place of 16 MiB.
+@internal
+pub fn run_capped(
+  script: String,
+  label: String,
+  request: String,
+  wait: Int,
+  cap: Int,
+) -> Outcome {
   let caller = process.self()
   let reply = process.new_subject()
   let owner =
     process.spawn_unlinked(fn() {
       process.trap_exits(True)
       let watched = process.monitor(caller)
-      process.send(reply, run_owned(script, label, request, wait, watched))
+      process.send(reply, run_owned(script, label, request, wait, cap, watched))
     })
   let owned = process.monitor(owner)
   let answer =
@@ -72,6 +98,7 @@ fn run_owned(
   label: String,
   request: String,
   wait: Int,
+  cap: Int,
   caller: Monitor,
 ) -> Outcome {
   case
@@ -85,11 +112,64 @@ fn run_owned(
     )
   {
     Error(error) -> StartFailed(host_resources.describe(error))
-    Ok(port) ->
-      case command(port, bit_array.from_string(request <> "\n")) {
-        Error(reason) -> cancel(port, StartFailed(reason))
-        Ok(Nil) -> collect(port, caller, [], albedo_clock.monotonic_ms() + wait)
+    Ok(port) -> drive(port, request, wait, cap, caller)
+  }
+}
+
+/// Sends `request` to the helper on `port`, which this process owns, and
+/// collects its answer as `run_capped` does, cancelling it if `caller` goes
+/// down.
+@internal
+pub fn drive(
+  port: Port,
+  request: String,
+  wait: Int,
+  cap: Int,
+  caller: Monitor,
+) -> Outcome {
+  case command(port, bit_array.from_string(request <> "\n")) {
+    Error(reason) -> cancel(port, Within([], 0), StartFailed(reason))
+    Ok(Nil) ->
+      collect(
+        port,
+        caller,
+        Within([], 0),
+        cap,
+        albedo_clock.monotonic_ms() + wait,
+      )
+  }
+}
+
+/// What the owner keeps of the helper's stdout: all of it while it is within
+/// the cap, and only that it overflowed once it is past it.
+type Collected {
+  Within(output: List(BitArray), size: Int)
+  Overflow
+}
+
+/// `collected` with `data` added, or `Overflow` once past `cap`.
+fn take(collected: Collected, data: BitArray, cap: Int) -> Collected {
+  case collected {
+    Overflow -> Overflow
+    Within(output, size) -> {
+      let size = size + bit_array.byte_size(data)
+      case size > cap {
+        True -> Overflow
+        False -> Within([data, ..output], size)
       }
+    }
+  }
+}
+
+/// `outcome`, unless the helper overflowed: then `Overflowed` with `status`.
+fn unless_overflowed(
+  collected: Collected,
+  status: Int,
+  outcome: Outcome,
+) -> Outcome {
+  case collected {
+    Overflow -> Overflowed(status)
+    Within(..) -> outcome
   }
 }
 
@@ -144,7 +224,8 @@ fn port_message() -> decode.Decoder(Event) {
 fn collect(
   port: Port,
   caller: Monitor,
-  output: List(BitArray),
+  collected: Collected,
+  cap: Int,
   deadline: Int,
 ) -> Outcome {
   case
@@ -153,42 +234,77 @@ fn collect(
       int.max(0, deadline - albedo_clock.monotonic_ms()),
     )
   {
-    Ok(Data(data)) -> collect(port, caller, [data, ..output], deadline)
+    Ok(Data(data)) ->
+      collect(port, caller, take(collected, data, cap), cap, deadline)
     Ok(Status(status)) ->
-      Exited(status, unchecked_text(bit_array.concat(list.reverse(output))))
-    Ok(CallerDown) -> cancel(port, TimedOut)
-    Ok(PortExited(reason)) -> StartFailed(describe(reason))
-    Ok(Other) -> collect(port, caller, output, deadline)
-    Error(Nil) -> cancel(port, TimedOut)
+      case collected {
+        Overflow -> Overflowed(status)
+        Within(output, _) ->
+          Exited(
+            status,
+            albedo_bytes.utf8_lossy(bit_array.concat(list.reverse(output))),
+          )
+      }
+    Ok(CallerDown) | Error(Nil) -> cancel(port, collected, TimedOut)
+    Ok(PortExited(reason)) ->
+      unless_overflowed(
+        collected,
+        cleanup_failed,
+        StartFailed(describe(reason)),
+      )
+    Ok(Other) -> collect(port, caller, collected, cap, deadline)
   }
 }
 
+/// The status a helper exits with when its command cleanup failed.
+const cleanup_failed = 125
+
 /// Asks the helper to cancel, then waits for it to exit. Status 125 means its
-/// command cleanup failed.
-fn cancel(port: Port, outcome: Outcome) -> Outcome {
+/// command cleanup failed. A helper that had overflowed answers `Overflowed`
+/// whatever its cancellation gives.
+fn cancel(port: Port, collected: Collected, outcome: Outcome) -> Outcome {
   let _ = command(port, <<0>>)
-  settle(port, outcome, albedo_clock.monotonic_ms() + cancel_wait_ms)
+  settle(port, collected, outcome, albedo_clock.monotonic_ms() + cancel_wait_ms)
 }
 
-fn settle(port: Port, outcome: Outcome, deadline: Int) -> Outcome {
+fn settle(
+  port: Port,
+  collected: Collected,
+  outcome: Outcome,
+  deadline: Int,
+) -> Outcome {
   case
     process.selector_receive(
       events(port, Error(Nil)),
       int.max(0, deadline - albedo_clock.monotonic_ms()),
     )
   {
-    Ok(Data(_)) | Ok(Other) -> settle(port, outcome, deadline)
-    Ok(Status(125)) -> StartFailed("helper command cleanup failed")
-    Ok(Status(_)) -> outcome
+    Ok(Data(_)) | Ok(Other) | Ok(CallerDown) ->
+      settle(port, collected, outcome, deadline)
+    Ok(Status(status)) if status == cleanup_failed ->
+      unless_overflowed(
+        collected,
+        status,
+        StartFailed("helper command cleanup failed"),
+      )
+    Ok(Status(status)) -> unless_overflowed(collected, status, outcome)
     Ok(PortExited(reason)) ->
       case reason == atom.to_dynamic(atom.create("normal")) {
-        True -> settle(port, outcome, deadline)
-        False -> StartFailed(describe(reason))
+        True -> settle(port, collected, outcome, deadline)
+        False ->
+          unless_overflowed(
+            collected,
+            cleanup_failed,
+            StartFailed(describe(reason)),
+          )
       }
-    Ok(CallerDown) -> settle(port, outcome, deadline)
     Error(Nil) -> {
       close(port)
-      StartFailed("helper cleanup did not acknowledge cancellation")
+      unless_overflowed(
+        collected,
+        cleanup_failed,
+        StartFailed("helper cleanup did not acknowledge cancellation"),
+      )
     }
   }
 }
@@ -214,9 +330,6 @@ fn command(port: Port, data: BitArray) -> Result(Nil, String) {
 fn close(port: Port) -> Nil {
   albedo_ports.close(port)
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unchecked_text(bytes: BitArray) -> String
 
 @external(erlang, "gleam_stdlib", "identity")
 fn to_dynamic(value: a) -> Dynamic

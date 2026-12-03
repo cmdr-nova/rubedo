@@ -267,6 +267,8 @@ fn release_unlocked(home: String, id: String, now: Int) -> Nil {
 pub type ReadFailure {
   /// Its lease ended, or it belongs to another session.
   Expired
+  /// `offset` falls inside a character, so no page starts there.
+  InsideCharacter
   Unreadable
 }
 
@@ -323,13 +325,19 @@ pub fn read_at(
           bytes
         }
       }
-      let assert Ok(#(text, next, _)) =
+      // The store holds whole characters, so only an offset inside one
+      // starts on a continuation byte.
+      case
         http_api.content_slice(
           bytes,
           0,
           int.min(limit, string.byte_size(bytes)),
         )
-      Ok(#(text, offset + next, offset + next == cutoff))
+      {
+        Ok(#(text, next, _)) ->
+          Ok(#(text, offset + next, offset + next == cutoff))
+        Error(_) -> Error(InsideCharacter)
+      }
     })
   case outcome {
     Ok(Ok(slice)) -> Ok(slice)

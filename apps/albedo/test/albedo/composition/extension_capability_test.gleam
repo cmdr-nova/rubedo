@@ -1525,7 +1525,7 @@ pub fn each_host_call_needs_exactly_its_capabilities_test_() -> albedo_property.
     })
   bus_queues.mark_running(own, False)
   assert mismatches == []
-  store.close(world.ledger)
+  assert store.close(world.ledger) == Ok(Nil)
 }
 
 /// The table names every host call: every capability, every gated context
@@ -1599,7 +1599,7 @@ pub fn every_host_call_is_classified_test() -> Nil {
       list.filter(fields, fn(key) { string.starts_with(key, name <> ".") })
     assert list.sort(changed, string.compare) == gated
   })
-  store.close(world.ledger)
+  assert store.close(world.ledger) == Ok(Nil)
 }
 
 /// The constructors `command.StateOp` declares, read from its source: each
@@ -1671,7 +1671,7 @@ pub fn a_refused_letter_change_leaves_the_inbox_as_it_was_test() -> Nil {
     == no_correspondence()
   assert inbox.extension_inbox().waiting(host, other, [other <> "-loose"])
     == Ok([other <> "-loose"])
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// Each place the host hands an extension a context gates it for that
@@ -1748,7 +1748,7 @@ pub fn every_entry_point_gates_its_extension_test() -> Nil {
     == #("closed service history", refused("closed", "history"))
 
   composition.close(composed)
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// An extension whose startup, route, preparation, and service each use a

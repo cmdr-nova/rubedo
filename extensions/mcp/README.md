@@ -67,8 +67,11 @@ through `settings.read_extension_section` in
 and reads saved secrets through `credentials.mcp_secrets` in
 [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam).
 Token responses must use `bearer` (case-insensitive) or omit `token_type`, and
-refreshes per server are single-flight. Record updates hold the settings lock
-through `credentials.update_section` in
+refreshes per server are single-flight. A token request needs a saved
+`tokenEndpoint` that is an `http` or `https` URL with a host and a nonempty
+`clientId`. Saved metadata without them can never refresh, so an expired token
+fails with the metadata error instead of being sent. Record updates hold the
+settings lock through `credentials.update_section` in
 [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam).
 
 ## Tools and lifecycle

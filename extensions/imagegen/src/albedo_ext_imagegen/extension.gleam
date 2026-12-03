@@ -145,8 +145,8 @@ fn handle(
         decode.field("call_id", decode.string, decode.success),
         "call_id required",
       ))
-      calls.cancel(admission, context.session, call_id)
-      Ok(json.null())
+      use _ <- result.try(calls.cancel(admission, context.session, call_id))
+      Ok(json.object([#("cancelled", json.bool(True))]))
     }
     "imagegen.generate" -> {
       use request <- result.try(rpc.args(

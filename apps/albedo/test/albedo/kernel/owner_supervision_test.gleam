@@ -54,7 +54,7 @@ pub fn owner_death_still_ends_reported_job_groups_test() -> Nil {
     )
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
-  store.close(store)
+  assert store.close(store) == Ok(Nil)
 }
 
 pub fn kernel_death_ends_unregistered_children_in_its_own_group_test() -> Nil {
@@ -83,7 +83,7 @@ except ProcessLookupError:
 state", 30_000)
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
-  store.close(store)
+  assert store.close(store) == Ok(Nil)
 }
 
 pub fn shutdown_keeps_ownership_of_late_job_registrations_test() -> Nil {
@@ -121,7 +121,7 @@ except ProcessLookupError:
 state", 30_000)
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
-  store.close(store)
+  assert store.close(store) == Ok(Nil)
 }
 
 pub fn owner_loss_terminates_a_kernel_held_in_native_code_test() -> Nil {
@@ -129,7 +129,9 @@ pub fn owner_loss_terminates_a_kernel_held_in_native_code_test() -> Nil {
   // Leaving this block closes the owning store, the owner loss under test,
   // once the cell is inside native code. A failed step still closes it.
   let #(pid, reply) = {
-    use <- with_cleanup(fn() { store.close(store) })
+    use <- with_cleanup(fn() {
+      assert store.close(store) == Ok(Nil)
+    })
     use marker <- with_marker
     let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
     let assert Ok(started) =
@@ -155,7 +157,9 @@ native_sleep(30)", 60_000))
   }
   process.receive(reply, 30_000) |> should.equal(Ok(Error(python.Lost)))
   let assert Ok(other) = store_fixture.start(":memory:", core_store.tables())
-  use <- with_cleanup(fn() { store.close(other) })
+  use <- with_cleanup(fn() {
+    assert store.close(other) == Ok(Nil)
+  })
   let assert Ok(probe) = kernel_fixture.local(other, "/tmp")
   let assert Ok(checked) = python.execute(probe, "check", "import os
 state = 'alive'
@@ -175,7 +179,9 @@ pub fn owner_loss_runs_the_kernels_cleanup_callbacks_test() -> Nil {
   let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   use marker <- with_marker
   {
-    use <- with_cleanup(fn() { store.close(store) })
+    use <- with_cleanup(fn() {
+      assert store.close(store) == Ok(Nil)
+    })
     let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
     let assert Ok(_) =
       python.execute(kernel, "register", "import albedo_cells as kernel

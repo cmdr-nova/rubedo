@@ -187,6 +187,8 @@ pub fn content(
       |> result.map_error(fn(error) {
         case error {
           active_output_store.Expired -> expired()
+          active_output_store.InsideCharacter ->
+            sdk_http_api.invalid("active output offset is inside a character")
           active_output_store.Unreadable ->
             refusal.failure(refusal.ActiveOutputUnavailable)
         }

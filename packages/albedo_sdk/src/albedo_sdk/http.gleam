@@ -6,9 +6,9 @@
 //// albedo's trusted roots. This module words failures for albedo's callers;
 //// requests, bodies, responses and timeouts are the package's types.
 
+import albedo_bytes
 import albedo_http/buffered.{type Body, type Response, type Timeouts}
 import albedo_sdk/network_context
-import gleam/bit_array
 import gleam/int
 import gleam/json
 import gleam/option.{type Option, None, Some}
@@ -96,18 +96,14 @@ pub fn request(
 }
 
 /// Format a failed status with at most the first 2 KiB of response bytes.
-/// The bytes are kept as received, so a cut can end inside a character.
+/// Ill-formed UTF-8 bytes or a cut inside a multibyte character are replaced
+/// with U+FFFD.
 pub fn failure(what: String, status: Int, body: BitArray) -> String {
-  let size = bit_array.byte_size(body)
-  let prefix = case bit_array.slice(body, 0, int.min(size, 2048)) {
-    Ok(prefix) -> prefix
-    Error(Nil) -> body
-  }
-  bit_array.concat([
-    bit_array.from_string(what <> " failed (" <> int.to_string(status) <> "): "),
-    prefix,
-  ])
-  |> unchecked_text
+  what
+  <> " failed ("
+  <> int.to_string(status)
+  <> "): "
+  <> albedo_bytes.utf8_lossy_prefix(body, 2048)
 }
 
 /// Resolve redirect locations concurrently under the caller's route,
@@ -153,6 +149,3 @@ fn send(
 fn unreachable(error: buffered.Error) -> String {
   "could not reach endpoint: " <> buffered.describe(error)
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unchecked_text(bytes: BitArray) -> String

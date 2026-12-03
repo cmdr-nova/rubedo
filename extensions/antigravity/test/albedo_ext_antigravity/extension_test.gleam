@@ -112,7 +112,7 @@ pub fn signing_in_again_clears_a_suspension_test() -> Nil {
       decode.dynamic,
     )
   let login = antigravity.login(antigravity.Endpoints("", "", ""))
-  let #(id, next) =
+  let assert Ok(#(id, next)) =
     auth_accounts.signed_in(
       creds,
       "google-antigravity",

@@ -305,14 +305,14 @@ pub fn start_with_options(
     use _ <- result.try(
       startup.measure("kernel storage", fn() { prepare_kernel_storage(ledger) })
       |> result.map_error(fn(error) {
-        store.close(ledger)
+        close_after_failed_start(ledger)
         error
       }),
     )
     use #(peer_registry, stop_peers) <- result.try(
       peers.start(list.map(installed, fn(item) { item.name }))
       |> result.map_error(fn(error) {
-        store.close(ledger)
+        close_after_failed_start(ledger)
         error
       }),
     )
@@ -320,7 +320,7 @@ pub fn start_with_options(
       storage.stop_before_close(storage.host(ledger), stop_peers)
       |> result.map_error(fn(error) {
         stop_peers()
-        store.close(ledger)
+        close_after_failed_start(ledger)
         error
       }),
     )
@@ -340,7 +340,7 @@ pub fn start_with_options(
         )
       })
       |> result.map_error(fn(error) {
-        store.close(ledger)
+        close_after_failed_start(ledger)
         error
       }),
     )
@@ -370,6 +370,7 @@ pub fn start_with_options(
         runtime_state.CancelSubmitted,
       )
     process.send(subject, runtime_state.FillSpares)
+    release_on_exit(installed)
     Ok(
       actor.initialised(runtime_state.State(
         ledger: ledger,
@@ -895,11 +896,64 @@ fn refusal_reason(refusal: admission.Refusal) -> String {
   }
 }
 
+/// Closes the ledger of a runtime that failed to start. The start's own error
+/// is what its caller gets, so a close that did not finish is logged.
+fn close_after_failed_start(ledger: store.Store) -> Nil {
+  case store.close(ledger) {
+    Ok(Nil) -> Nil
+    Error(_) ->
+      io.println_error(
+        "runtime start: storage did not finish closing after the failure",
+      )
+  }
+}
+
+/// Releases `installed` once the calling process, the runtime actor, exits
+/// however it ends. A shutdown releases it before answering; this covers a
+/// crash, which nobody answers.
+fn release_on_exit(installed: shared.Shared(runtime_state.Installed)) -> Nil {
+  let owner = process.self()
+  let _ =
+    process.spawn_unlinked(fn() {
+      let watched = process.monitor(owner)
+      process.new_selector()
+      |> process.select_specific_monitor(watched, fn(_) { Nil })
+      |> process.selector_receive_forever
+      shared.release(installed)
+    })
+  Nil
+}
+
+/// `stop_by` ten seconds from now, for callers with no deadline of their own.
 pub fn stop(runtime: Runtime) -> Nil {
-  call(runtime, admission.Control, "", runtime_state.Stop, 10_000, fn(reason) {
-    panic as reason
-  })
-  shared.release(runtime.installed)
+  stop_by(runtime, albedo_clock.monotonic_ms() + runtime_state.stop_call_ms)
+}
+
+/// Drains the runtime and closes its storage, answering by the monotonic
+/// `deadline`. The storage close must finish `stop_reply_margin_ms` before
+/// it, so the answer arrives in time. A caller with its own deadline, such as
+/// the daemon's shutdown drain, passes it down so this wait ends first.
+///
+/// Panics with the reason when the storage close was not confirmed, so the
+/// drain reports the step as failed instead of halting as if the database
+/// were whole. The runtime releases its installed extensions itself as it
+/// stops, whether or not the caller is still waiting: one that did not
+/// answer may still be running, and its callers still read them.
+pub fn stop_by(runtime: Runtime, deadline: Int) -> Nil {
+  let answer =
+    call(
+      runtime,
+      admission.Control,
+      "",
+      runtime_state.Stop(_, deadline - runtime_state.stop_reply_margin_ms),
+      int.max(0, deadline - albedo_clock.monotonic_ms()),
+      runtime_state.Unanswered,
+    )
+  case answer {
+    runtime_state.RuntimeStopped(Ok(Nil)) -> Nil
+    runtime_state.RuntimeStopped(Error(reason)) -> panic as reason
+    runtime_state.Unanswered(reason) -> panic as reason
+  }
 }
 
 /// From now on, closing a session or stopping the runtime lets its kernel go
@@ -1090,7 +1144,7 @@ fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
       ),
   )
   case state.shutdown {
-    Some(reply) if !state.closing ->
+    Some(runtime_state.ShutdownRequest(reply, deadline)) if !state.closing ->
       case
         dict.size(state.booting) == 0
         && dict.size(state.stopping) == 0
@@ -1099,7 +1153,10 @@ fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
       {
         True ->
           actor.continue(
-            runtime_state.State(..boot.shutdown(state, reply), closing: True),
+            runtime_state.State(
+              ..boot.shutdown(state, reply, deadline),
+              closing: True,
+            ),
           )
         False -> actor.continue(state)
       }
@@ -1846,28 +1903,43 @@ fn serve(
       continue(
         kernels.stopped(state, id, generation, outcome) |> boot.boot_next,
       )
-    runtime_state.Stop(reply) ->
+    runtime_state.Stop(reply, deadline) ->
       case state.shutdown {
         None ->
           continue(
-            runtime_state.State(..state, shutdown: Some(reply))
+            runtime_state.State(
+              ..state,
+              shutdown: Some(runtime_state.ShutdownRequest(
+                reply,
+                runtime_state.stop_deadline(deadline),
+              )),
+            )
             |> boot.boot_next,
           )
-        Some(_) ->
+        // A later stop joins the shutdown under the earlier of the two
+        // deadlines, which the shutdown worker reads at each wait.
+        Some(request) -> {
+          runtime_state.tighten(request.deadline, deadline)
           continue(
             runtime_state.State(..state, shutdown_waiters: [
               reply,
               ..state.shutdown_waiters
             ]),
           )
+        }
       }
     runtime_state.ShutdownComplete(reply, outcome) -> {
       case outcome {
         Error(reason) -> io.println_error("runtime stop: " <> reason)
         Ok(_) -> Nil
       }
-      process.send(reply, Nil)
-      list.each(state.shutdown_waiters, process.send(_, Nil))
+      // Released before anyone hears the answer: a caller that has it may
+      // rely on the extensions being gone. One that gave up waiting still
+      // gets them released, here or by the watcher if the actor crashes.
+      shared.release(state.installed)
+      let answer = runtime_state.RuntimeStopped(outcome)
+      process.send(reply, answer)
+      list.each(state.shutdown_waiters, process.send(_, answer))
       actor.stop()
     }
     runtime_state.Detach(reply) -> {

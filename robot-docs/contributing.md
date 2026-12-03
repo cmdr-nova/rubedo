@@ -140,9 +140,46 @@ test timer and the deadline it checks consistent.
 
 Use
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam)
-for scalar-bounded previews and names. Do not allocate a codepoint list for the
-entire input just to truncate a prefix. Scalar limits and grapheme limits serve
-different purposes.
+for scalar-bounded previews and names, and use `scalars.take_bytes` for
+byte-bounded UTF-8 prefixes that stop on a scalar boundary and release the
+source binary. Do not allocate a codepoint list for the entire input just to
+truncate a prefix. Scalar limits and grapheme limits serve different purposes.
+
+Use [`albedo_bytes.utf8_lossy`](../packages/albedo_bytes/src/albedo_bytes.gleam)
+for lossy UTF-8 decoding at untrusted binary boundaries. It replaces each
+maximal ill-formed subpart and any trailing partial byte with `U+FFFD`, and
+returns valid byte-aligned UTF-8 without copying. Its cost grows with every
+invalid byte, so decode output that a program or peer controls with
+`albedo_bytes.utf8_lossy_prefix`, which decodes at most a byte limit. Bound the
+bytes a collector keeps as well, as `local_command.collect` and the helper
+runner do.
+
+Use [`albedo_file.read_within`](../packages/albedo_file/src/albedo_file.gleam)
+for canonical root-contained bounded file reads. It resolves every path
+component and symbolic link inside the canonical root, requires a regular file,
+and returns `TooLarge` when the file exceeds the byte limit. OTP opens files
+only by name, with no `openat` or `O_NOFOLLOW`, so `read_within` reads from the
+descriptor it opened, checks that the descriptor is the file the containment
+walk found, and walks the path again after opening. A component swapped for a
+symbolic link before the open is refused. Each walk still checks components by
+name, one at a time, so a writer that times repeated swaps of a parent directory
+against each walk's individual steps and the open is not detected. The walk
+looks at the final name immediately before the open. A link there is
+`OutsideRoot`, and anything else that is not a regular file, or an opened
+descriptor that is not one, is `NotRegular`. A FIFO swapped in after that look
+cannot hang the caller: the read gives up after 10 seconds. The blocked open
+still holds a dirty I/O scheduler thread, as the
+[package README](../packages/albedo_file/README.md#limits-of-read_within)
+explains, so a lock held across `read_within` can be held for those 10 seconds.
+Do not resolve a path with `resolve_within` and then open the result by name
+yourself.
+
+Keep a path's identity out of lossily decoded text. A lossy decode turns each
+invalid UTF-8 sequence into U+FFFD, so a decoded name can spell another file's
+name. [`vcs`](../apps/albedo/src/albedo/workspace/vcs.gleam) leaves a record
+that holds U+FFFD out of tracked, ignored, and changed paths for that reason. It
+still counts such a record in a repository's `changed` count, so a checkout
+whose only change has such a name does not look clean.
 
 Take a token estimate from
 [`size`](../packages/albedo_model/src/albedo_model/size.gleam). The
@@ -178,8 +215,8 @@ Use
 [`albedo_process/actor_call.try_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam)
 for finite monitored waits. A timeout does not cancel accepted work. Keep inner
 waits within their callers' deadlines so the inner operation can return its
-failure. Use a lifetime protocol when the caller must wait for a definite
-outcome or owner death.
+failure. Use `actor_call.await_reply` or a lifetime protocol when the caller
+must hold an ordering boundary until a definite outcome or owner death.
 
 Use
 [`albedo_process/within.run`](../packages/albedo_process/src/albedo_process/within.gleam)
@@ -244,7 +281,11 @@ Use
 [`store.reading` or `snapshot`](../packages/albedo_sdk/src/albedo_sdk/store.gleam)
 for pure observations. Keep mutations and read-modify-write work on the writer
 through `query`. Use `query_then` when an actor must remain responsive while a
-write commits. Publish the result after commit, not after enqueueing.
+write commits. Publish the result after commit, not after enqueueing. Call
+`store.after_commit` inside a `query` or `query_then` run to send post-commit
+notifications on the writer. A rolled-back transaction drops registered
+callbacks. A run that returns an error without rolling back keeps them, because
+what it wrote has committed. Each callback must only send.
 
 Keep SDK mail insertion and stored-image writes on the connection supplied by
 the feature transaction. Notify clients after that transaction commits.
@@ -274,9 +315,35 @@ schedule. The stop callback runs on the writer and must not call the store. Keep
 resource shutdown within the store's lifecycle. See
 [`store.gleam`](../packages/albedo_sdk/src/albedo_sdk/store.gleam).
 
-`store.close` returns once every connection of the store is closed, so the next
-open or the [startup check](migrations.md#refusal) finds the database files in
-their final state. Close a SQLite connection you open yourself with
+`store.close` stops registered `stop_before_close` users and returns `Ok(Nil)`
+once every connection of the store is closed, so the next open or the
+[startup check](migrations.md#refusal) finds the database files in their final
+state. It waits five seconds, and `store.close_within` takes the caller's bound.
+Both return `Error(CloseTimedOut)` when the writer has not confirmed in time.
+The close is then still queued, and the files are not yet final. A caller that
+depends on them, such as runtime shutdown before the daemon halts, reports the
+timeout instead of carrying on. Closing a store that has already closed its
+connections returns `Ok(Nil)`. A writer that stopped without closing them, by
+crashing or being killed, returns `Error(CloseFailed)`, because nothing proves
+the files are final. So does a close that SQLite refuses for any of the store's
+connections. Only the writer's confirmation, or the marker it sets once every
+connection closed, counts as closed.
+
+The daemon drain hands its deadline down instead of each layer keeping its own.
+`drain.within` passes the end of the drain to its steps, and the registry stops
+the runtime with `runtime.stop_by`, a step margin before that end. A stop that
+arrives while shutdown is running moves its deadline earlier, never later. The
+runtime stops its spares, kernels, and compositions, then closes its store in
+short slices, all within what is left of that deadline, and answers before it.
+The inner wait therefore ends, and reports why, before the outer one gives up.
+Teardown runs in a process of its own. The runtime does not close storage under
+teardown that is still running past the deadline. That process closes the store
+once teardown ends, even after the runtime has answered and exited. The wait for
+in-flight boots and stops to settle before shutdown begins is not bounded by
+that deadline. The runtime releases the installed extensions when it answers a
+stop, or when its actor exits without answering, never while the actor may still
+use them. A `runtime.stop_by` that gets no answer fails without releasing them.
+Close a SQLite connection you open yourself with
 [`albedo_sqlite.close`](workspace-packages.md) from the process that ran its
 queries. If a process runs queries on a connection owned by another process,
 such as a session actor running a capture on a lent reader, call

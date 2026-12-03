@@ -9,6 +9,7 @@ import albedo_clock
 import albedo_ext_snapcompact/generated/sql/extension_sql
 import albedo_sqlite
 
+import albedo_bytes
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_ext_snapcompact/transcript
@@ -94,13 +95,11 @@ fn render_frames(
     "frame rendering failed",
   )
   let out = albedo_file.join(scratch, "out")
-  let assert Ok(Nil) = renderer.make_directory(out)
-  // Names sort in chunk order: two digits, more when there are more chunks.
-  let digits = int.max(2, string.byte_size(int.to_string(list.length(chunks))))
-  list.index_map(chunks, fn(chunk, index) {
-    let name = string.pad_start(int.to_string(index + 1), digits, "0")
-    renderer.write_input(albedo_file.join(scratch, name <> ".txt"), chunk)
-  })
+  use _ <- result.try(
+    renderer.make_directory(out)
+    |> result.replace_error("frame rendering failed"),
+  )
+  use _ <- result.try(write_render_inputs(scratch, chunks))
   let args = [
     "--snapcompact-dir",
     scratch,
@@ -114,7 +113,38 @@ fn render_frames(
     int.to_string(width),
   ]
   use output <- result.try(renderer.run(args))
-  collect_frames(output, [])
+  frames_from(output, list.length(chunks))
+}
+
+/// The frames a renderer report names, which must be one per chunk: a
+/// report with fewer would drop archived text without saying so.
+@internal
+pub fn frames_from(
+  output: BitArray,
+  chunks: Int,
+) -> Result(List(#(Int, Int, Int, String)), String) {
+  use frames <- result.try(collect_frames(output, []))
+  case list.length(frames) == chunks {
+    True -> Ok(frames)
+    False -> Error("frame rendering failed")
+  }
+}
+
+/// Writes each chunk as `NN.txt` in `scratch`, ordered for the renderer.
+@internal
+pub fn write_render_inputs(
+  scratch: String,
+  chunks: List(String),
+) -> Result(Nil, String) {
+  // Names sort in chunk order: two digits, more when there are more chunks.
+  let digits = int.max(2, string.byte_size(int.to_string(list.length(chunks))))
+  list.index_map(chunks, fn(chunk, index) {
+    let name = string.pad_start(int.to_string(index + 1), digits, "0")
+    renderer.write_input(albedo_file.join(scratch, name <> ".txt"), chunk)
+  })
+  |> result.all
+  |> result.replace(Nil)
+  |> result.replace_error("frame rendering failed")
 }
 
 fn collect_frames(
@@ -155,14 +185,14 @@ fn collect_frames(
 
 /// The bytes before the first newline at or after `at`, the bytes after it,
 /// and whether there was a newline.
-fn split_line(bytes: BitArray, at: Int) -> #(BitArray, BitArray, Bool) {
+@internal
+pub fn split_line(bytes: BitArray, at: Int) -> #(BitArray, BitArray, Bool) {
   case bit_array.slice(bytes, at, 1) {
-    Ok(<<"\n">>) -> {
-      let size = bit_array.byte_size(bytes)
-      let assert Ok(line) = bit_array.slice(bytes, 0, at)
-      let assert Ok(rest) = bit_array.slice(bytes, at + 1, size - at - 1)
-      #(line, rest, True)
-    }
+    Ok(<<"\n">>) ->
+      case bytes {
+        <<line:bytes-size(at), "\n", rest:bytes>> -> #(line, rest, True)
+        _ -> #(bytes, <<>>, False)
+      }
     Ok(_) -> split_line(bytes, at + 1)
     Error(Nil) -> #(bytes, <<>>, False)
   }
@@ -1015,8 +1045,7 @@ fn paginate_bytes(
 
 // Both scanners emit only complete scalars, replacing malformed legacy bytes.
 fn archive_text(bytes: BitArray) -> String {
-  let assert Ok(text) = bit_array.to_string(bytes)
-  text
+  albedo_bytes.utf8_lossy(bytes)
 }
 
 /// Keeps archive text within `limit` frames: the first frame, where the

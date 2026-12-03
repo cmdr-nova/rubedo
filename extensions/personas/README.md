@@ -29,9 +29,39 @@ Optional YAML frontmatter supports `name` (default slug), `description` (default
 empty), `model` (`provider/model`), `effort`, ordered `includes`, and optional
 `compaction` (`{mode, instructions}`). Unknown or duplicate fields, custom tags,
 anchors, and aliases are rejected. `includes` are relative `.md` paths resolved
-lexically from the source filename (up to 32 plain-Markdown files, no nested
-frontmatter), joined with the body by two newlines. Composed instructions must
-be nonempty.
+from the source filename (up to 32 plain-Markdown files, no nested frontmatter),
+joined with the body by two newlines. Composed instructions must be nonempty.
+
+A `..` in a source path or an include folds into the component before it only
+when that component is not a symbolic link. The OS resolves `ws/link/../rune.md`
+to `rune.md` beside the link's target, not to `ws/rune.md`, so folding through a
+link would open a file the path does not name. Such a path is refused, whether
+the link leads out of the root or stays inside it. A missing component still
+folds, so a new persona can include `../persona-blocks/coding.md` before
+`.albedo/personas` exists. Components after the root are checked under the
+pinned root described below. A `..` in the root's own spelling resolves as the
+OS resolves it, because pinning the root resolves every link in it.
+
+An include must stay inside its persona's root. A source inside its workspace
+uses the workspace as its root, and a personal source inside `$ALBEDO_HOME` uses
+the home. Any other explicitly imported file uses its own directory. The
+source's own spelling decides whether it is inside: its directory must start
+with the workspace or home path, component by component, without a `..` that
+climbs back out. Do not widen the root to reach shared blocks elsewhere. Copy
+them inside it instead.
+
+Each load or edit resolves its root to a canonical directory once. A load reads
+the source and every include under that directory. An edit takes the body from
+its input and reads every include under that directory. A workspace link
+retargeted while a persona loads therefore cannot mix files from two checkouts.
+[`albedo_file.read_within`](../../packages/albedo_file/src/albedo_file.gleam)
+reads each include and resolves every component and symbolic link inside the
+pinned root, so a link that leaves the root is refused even when it leads back
+in. It reads from the file it opened and checks that file against the
+containment walk before and after opening. OTP opens files only by name, so
+these checks still walk names: a writer that swaps a directory inside the root
+in step with both walks and the open is not detected. The source file itself may
+be a link, as a discovered or imported file always could be.
 
 ```markdown
 ---

@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import pickle
-import re
 import shlex
 import shutil
 import signal
@@ -28,6 +27,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from memory_support import memory_dir
 from harness import (
     Albedo,
     alive,
@@ -801,8 +801,7 @@ class RemoteKernelTests(unittest.TestCase):
             "sys.orig_argv[0] == str(Path(sys.prefix, 'bin', 'albedo-kernel'))",
         )
         self.assertEqual(result.get("value"), "True", result)
-        slug = re.sub(r"[^A-Za-z0-9]", "-", remote)
-        written = self.app.home / "memories" / slug / "memory.md"
+        written = memory_dir(self.app.home, remote) / "memory.md"
         self.assertEqual(written.read_text(), "the gate runs on fakehost\n")
         self.assertFalse((self.remote_home / ".albedo").exists())
 

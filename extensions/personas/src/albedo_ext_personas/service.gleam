@@ -143,7 +143,8 @@ pub fn dispatch(
         }),
       )
       use d <- result.try(
-        parser.load(input.0, input.1) |> result.map_error(api.invalid),
+        parser.load(daemon.home, input.0, input.1)
+        |> result.map_error(api.invalid),
       )
       use _ <- result.try(catalog.validate(d) |> result.map_error(api.invalid))
       store.query(daemon.storage, fn(db) {
@@ -285,7 +286,7 @@ fn resolve_author(
     Error(error) -> Error(failure(error))
   })
   use definition <- result.try(
-    parser.edit(workspace, source, id, input)
+    parser.edit(home, workspace, source, id, input)
     |> result.map_error(api.invalid),
   )
   use _ <- result.try(

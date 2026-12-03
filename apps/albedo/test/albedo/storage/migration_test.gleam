@@ -150,7 +150,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       },
     )
   rows |> should.equal([#("owner", "/backup"), #("sibling", "/backup")])
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn a_mixed_historical_schema_upgrades_after_a_rolled_back_batch_test() -> Nil {
@@ -216,7 +216,7 @@ pub fn a_mixed_historical_schema_upgrades_after_a_rolled_back_batch_test() -> Ni
       [],
       decode.field(0, decode.string, decode.success),
     )
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(path)
 }
 
@@ -272,7 +272,7 @@ pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
     )
   let assert Error(_) =
     extension.migrate(installed, ledger, "", worktree.origins(), "/backup")
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   migration.unknown(path, extension.migration_names(installed))
   |> should.equal(Ok([]))
   migration.unknown(path, ["owner-added"])
@@ -326,7 +326,7 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
       "PRAGMA wal_checkpoint(TRUNCATE)",
       on: _,
     ))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.remove_database(crashed)
 
   // Without its index the log cannot be read unwritten: the check fails

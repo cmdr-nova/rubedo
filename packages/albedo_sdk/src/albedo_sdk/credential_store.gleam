@@ -16,6 +16,7 @@ import albedo_file
 import albedo_file/info as file_info
 import albedo_json
 import albedo_process/pinned
+import albedo_protect
 import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -31,34 +32,35 @@ pub type Object =
 
 /// `$home/creds.json`.
 pub fn path(home: String) -> String {
-  join(home, "creds.json")
+  albedo_file.join(home, "creds.json")
 }
 
 /// The directory holding `$home/creds.json`, which names the settings lock
 /// that guards it.
 pub fn directory(home: String) -> String {
-  dirname(path(home))
+  albedo_file.dirname(path(home))
 }
 
 fn config_path(home: String) -> String {
-  join(home, "config.json")
+  albedo_file.join(home, "config.json")
 }
 
 // ---- files ------------------------------------------------------------------
 
 /// Replace a file with `data`, readable only by its owner, synced before it
-/// is renamed into place. `data` is written as is when it is a binary or an
-/// iolist, and encoded as JSON otherwise. An error is the file module's
-/// reason, such as `enospc`.
+/// is renamed into place. `data` is written as is when it is a binary, and
+/// encoded as JSON otherwise. An error is the file module's reason, such as
+/// `enospc`, or `invalid` when `data` cannot be JSON-encoded.
 pub fn write(path: String, data: Dynamic) -> Result(Nil, Dynamic) {
-  let bytes = case decode.run(data, decode.bit_array) {
-    Ok(bytes) -> bytes
-    Error(_) ->
-      case is_list(data) {
-        True -> iolist_to_binary(data)
-        False -> bit_array.from_string(albedo_json.encode(data))
-      }
+  let encoded = case is_binary(data) {
+    True -> Ok(as_bytes(data))
+    False ->
+      albedo_protect.attempt(fn() {
+        bit_array.from_string(albedo_json.encode(data))
+      })
+      |> result.replace_error(atom.to_dynamic(atom.create("invalid")))
   }
+  use bytes <- result.try(encoded)
   albedo_file.write_private(text_path(path), bytes)
   |> result.map_error(fn(error) { atom.to_dynamic(error.reason) })
 }
@@ -175,21 +177,23 @@ fn config_locked(home: String) -> Result(Object, Atom) {
     }
     Error(_) -> {
       let key = dict.get(provider_keys(home), "default") |> result.unwrap("")
-      let assert Ok(flat) = object(with_key(to_dynamic(config), key))
-      flat
+      with_object_key(config, key)
     }
   }
 }
 
 fn with_key(profile: Dynamic, key: String) -> Dynamic {
   case object(profile) {
-    Ok(fields) ->
-      case text(fields, "apiKey"), key {
-        Ok(saved), _ if saved != "" -> profile
-        _, "" -> profile
-        _, _ -> to_dynamic(dict.insert(fields, "apiKey", to_dynamic(key)))
-      }
+    Ok(fields) -> to_dynamic(with_object_key(fields, key))
     Error(_) -> profile
+  }
+}
+
+fn with_object_key(fields: Object, key: String) -> Object {
+  case text(fields, "apiKey"), key {
+    Ok(saved), _ if saved != "" -> fields
+    _, "" -> fields
+    _, _ -> dict.insert(fields, "apiKey", to_dynamic(key))
   }
 }
 
@@ -291,15 +295,21 @@ fn bind(
   profile: String,
   values: List(Object),
 ) -> Result(#(List(Object), Rotation), String) {
-  let saved = case dict.get(config, "providers") {
-    Ok(profiles) -> {
-      let assert Ok(profiles) = object(profiles)
-      dict.get(profiles, profile) |> result.unwrap(to_dynamic(dict.new()))
-    }
-    Error(_) if profile == "default" -> to_dynamic(config)
-    Error(_) -> to_dynamic(dict.new())
-  }
-  let assert Ok(saved) = object(saved)
+  use saved <- result.try(case dict.get(config, "providers") {
+    Ok(profiles) ->
+      case object(profiles) {
+        Ok(profiles) ->
+          case dict.get(profiles, profile) {
+            Ok(found) ->
+              object(found)
+              |> result.replace_error("provider configuration is invalid")
+            Error(_) -> Ok(dict.new())
+          }
+        Error(_) -> Error("provider configuration is invalid")
+      }
+    Error(_) if profile == "default" -> Ok(config)
+    Error(_) -> Ok(dict.new())
+  })
   let null = null()
   let id_of = fn(value: Object) { field(value, "_albedo_account_id") }
   let account_id = field(saved, "accountId")
@@ -427,7 +437,7 @@ pub fn migrate(
 ) -> Result(List(String), String) {
   let creds = path(home)
   settings_store.lock(
-    dirname(creds),
+    albedo_file.dirname(creds),
     fn() {
       let moved = case settings_store.read_object(creds) {
         Ok(document) -> move_secrets(home, stamp, document)
@@ -455,7 +465,7 @@ fn move_secrets(
   let legacy =
     [#("auth.json", "accounts"), #("mcp-credentials.json", "mcp")]
     |> list.filter_map(fn(entry) {
-      let file = join(home, entry.0)
+      let file = albedo_file.join(home, entry.0)
       settings_store.read_object(file)
       |> result.map(fn(found) { #(file, entry.1, found) })
     })
@@ -529,14 +539,18 @@ fn retire(
   config: Object,
   saved_keys: Dict(String, String),
 ) -> List(String) {
-  let _ = ensure_path(join(home, "backups"))
+  let backups = albedo_file.join(home, "backups")
+  let _ = albedo_file.ensure_directory(backups)
   let backup = fn(file) {
-    join(join(home, "backups"), basename(file) <> "-before-creds-" <> stamp)
+    albedo_file.join(
+      backups,
+      albedo_file.basename(file) <> "-before-creds-" <> stamp,
+    )
   }
   let moved =
     list.filter_map(files, fn(file) {
       case move(file, backup(file)) {
-        True -> Ok(basename(file))
+        True -> Ok(albedo_file.basename(file))
         False -> Error(Nil)
       }
     })
@@ -564,9 +578,9 @@ fn migrated_store() -> pinned.Pinned(List(String)) {
 }
 
 fn move(file: String, to: String) -> Bool {
-  case rename(file, to) == atom.to_dynamic(atom.create("ok")) {
-    True -> seal(to)
-    False -> False
+  case albedo_file.move(file, to) {
+    Ok(Nil) -> seal(to)
+    Error(_) -> False
   }
 }
 
@@ -574,13 +588,13 @@ fn move(file: String, to: String) -> Bool {
 /// reading, so tools and agents running as the user never read the secrets
 /// by accident. Deleting it needs only the folder, so rm -f still works.
 fn seal(backup: String) -> Bool {
-  let _ = change_mode(backup, 0)
+  let _ = albedo_file.change_mode(backup, 0)
   True
 }
 
 fn strip_keys(home: String, config: Object, backup: String) -> Bool {
-  case copy(config_path(home), backup) {
-    Ok(_) ->
+  case albedo_file.copy(config_path(home), backup) {
+    Ok(Nil) ->
       seal(backup)
       && write(config_path(home), to_dynamic(without_keys(config))) == Ok(Nil)
     Error(_) -> False
@@ -679,29 +693,8 @@ pub fn to_dynamic(value: a) -> Dynamic
 @external(erlang, "unicode", "characters_to_binary")
 fn text_path(path: String) -> String
 
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
+@external(erlang, "erlang", "is_binary")
+fn is_binary(value: Dynamic) -> Bool
 
-@external(erlang, "filename", "basename")
-fn basename(path: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "filelib", "ensure_path")
-fn ensure_path(path: String) -> Dynamic
-
-@external(erlang, "file", "change_mode")
-fn change_mode(path: String, mode: Int) -> Dynamic
-
-@external(erlang, "file", "rename")
-fn rename(from: String, to: String) -> Dynamic
-
-@external(erlang, "file", "copy")
-fn copy(from: String, to: String) -> Result(Int, Dynamic)
-
-@external(erlang, "erlang", "is_list")
-fn is_list(value: Dynamic) -> Bool
-
-@external(erlang, "erlang", "iolist_to_binary")
-fn iolist_to_binary(iodata: Dynamic) -> BitArray
+@external(erlang, "gleam_stdlib", "identity")
+fn as_bytes(value: Dynamic) -> BitArray

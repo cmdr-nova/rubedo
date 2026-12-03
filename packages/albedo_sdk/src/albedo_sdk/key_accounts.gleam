@@ -13,7 +13,6 @@ import albedo_sdk/profiles
 import albedo_sdk/rotation
 import albedo_sdk/settings_store
 import albedo_sdk/token_count
-import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -409,10 +408,11 @@ fn referenced_environment(
     Error(_) -> []
     Ok(config) -> {
       let saved = case dict.get(config, "providers") {
-        Ok(profiles) -> {
-          let assert Ok(profiles) = credential_store.object(profiles)
-          dict.values(profiles)
-        }
+        Ok(profiles) ->
+          case credential_store.object(profiles) {
+            Ok(profiles) -> dict.values(profiles)
+            Error(_) -> []
+          }
         Error(_) -> [credential_store.to_dynamic(config)]
       }
       saved
@@ -473,16 +473,23 @@ fn resolve_values(
       case credential_store.config(home) {
         Error(_) -> Error("Provider profile is unavailable; run /login")
         Ok(config) -> {
-          let saved = case dict.get(config, "providers") {
-            Ok(profiles) -> {
-              let assert Ok(profiles) = credential_store.object(profiles)
-              dict.get(profiles, profile)
-              |> result.try(credential_store.object)
-              |> result.unwrap(dict.new())
-            }
-            Error(_) if profile == "default" -> config
-            Error(_) -> dict.new()
-          }
+          use saved <- result.try(case dict.get(config, "providers") {
+            Ok(profiles) ->
+              case credential_store.object(profiles) {
+                Ok(profiles) ->
+                  case dict.get(profiles, profile) {
+                    Ok(found) ->
+                      credential_store.object(found)
+                      |> result.replace_error(
+                        "Provider configuration is invalid",
+                      )
+                    Error(_) -> Ok(dict.new())
+                  }
+                Error(_) -> Error("Provider configuration is invalid")
+              }
+            Error(_) if profile == "default" -> Ok(config)
+            Error(_) -> Ok(dict.new())
+          })
           let endpoint = text_or(saved, "baseUrl", "") |> result.unwrap("")
           let stored = case
             credential_store.accounts(credential_store.path(home))
@@ -564,13 +571,7 @@ fn root(url: Dynamic) -> String {
 
 fn trim_slashes(url: String) -> String {
   case string.ends_with(url, "/") {
-    True -> {
-      let bytes = <<url:utf8>>
-      let assert Ok(prefix) =
-        bit_array.slice(bytes, 0, bit_array.byte_size(bytes) - 1)
-      let assert Ok(prefix) = bit_array.to_string(prefix)
-      trim_slashes(prefix)
-    }
+    True -> trim_slashes(string.remove_suffix(url, "/"))
     False -> url
   }
 }
@@ -684,64 +685,74 @@ fn mark_selected(
           False -> 30_000
         }
       let id = identity(account)
-      let assert Ok(key) = credential_store.text(account, "apiKey")
-      let endpoint = endpoint_of(account)
-      let marked = case text_or(account, "source", "saved") {
-        Ok("saved") ->
-          accounts.mark_exact(
-            credential_store.path(home),
-            store,
-            fn(value) {
-              let assert Ok(value) = credential_store.object(value)
-              credential_store.text(value, "type") == Ok("key")
-              && credential_store.text(value, "apiKey") == Ok(key)
-              && identity(value) == id
-              && endpoint_of(value) == endpoint
-            },
-            until,
-            None,
-          )
-          |> result.replace(Nil)
-        Ok("env") -> {
-          let assert Ok("env:" <> variable) = id
-          case albedo_env.lookup(variable) {
-            None -> Error(unavailable)
-            Some(raw) -> {
-              // Direct fallback trims. Catalog environment accounts retain
-              // raw values.
-              let current = case credential_store.flag(account, "trimmed_env") {
-                True -> string.trim(raw)
-                False -> raw
+      let marked = case credential_store.text(account, "apiKey") {
+        Error(_) -> Error(unavailable)
+        Ok(key) -> {
+          let endpoint = endpoint_of(account)
+          case text_or(account, "source", "saved") {
+            Ok("saved") ->
+              accounts.mark_exact(
+                credential_store.path(home),
+                store,
+                fn(value) {
+                  case credential_store.object(value) {
+                    Ok(value) ->
+                      credential_store.text(value, "type") == Ok("key")
+                      && credential_store.text(value, "apiKey") == Ok(key)
+                      && identity(value) == id
+                      && endpoint_of(value) == endpoint
+                    Error(_) -> False
+                  }
+                },
+                until,
+                None,
+              )
+              |> result.replace(Nil)
+            Ok("env") ->
+              case id {
+                Ok("env:" <> variable) ->
+                  case albedo_env.lookup(variable) {
+                    None -> Error(unavailable)
+                    Some(raw) -> {
+                      // Direct fallback trims. Catalog environment accounts retain
+                      // raw values.
+                      let current = case
+                        credential_store.flag(account, "trimmed_env")
+                      {
+                        True -> string.trim(raw)
+                        False -> raw
+                      }
+                      case current == key {
+                        True -> {
+                          accounts.note(store, "env:" <> variable, until)
+                          Ok(Nil)
+                        }
+                        False -> Error(unavailable)
+                      }
+                    }
+                  }
+                _ -> Error(unavailable)
               }
-              case current == key {
-                True -> {
-                  accounts.note(store, "env:" <> variable, until)
-                  Ok(Nil)
-                }
-                False -> Error(unavailable)
-              }
-            }
-          }
-        }
-        Ok("inline") ->
-          case resolve_values(home, store, profile, keys) {
-            Ok(#([current], _)) ->
-              case
-                credential_store.text(current, "source") == Ok("inline")
-                && identity(current) == id
-                && credential_store.text(current, "apiKey") == Ok(key)
-                && endpoint_of(current) == endpoint
-              {
-                True -> {
-                  let assert Ok(id) = id
-                  accounts.note(store, id, until)
-                  Ok(Nil)
-                }
-                False -> Error(unavailable)
+            Ok("inline") ->
+              case id, resolve_values(home, store, profile, keys) {
+                Ok(expected_id), Ok(#([current], _)) ->
+                  case
+                    credential_store.text(current, "source") == Ok("inline")
+                    && identity(current) == Ok(expected_id)
+                    && credential_store.text(current, "apiKey") == Ok(key)
+                    && endpoint_of(current) == endpoint
+                  {
+                    True -> {
+                      accounts.note(store, expected_id, until)
+                      Ok(Nil)
+                    }
+                    False -> Error(unavailable)
+                  }
+                _, _ -> Error(unavailable)
               }
             _ -> Error(unavailable)
           }
-        _ -> panic as "unknown key account source"
+        }
       }
       use _ <- result.try(marked)
       summary(home, store, profile, keys, account, lasting, until)

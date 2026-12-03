@@ -35,6 +35,7 @@ pub opaque type Store {
     readers: Option(readers.Pool),
     captures: Option(readers.Pool),
     tables: core_tables.Tables,
+    closed: Closed,
   )
 }
 
@@ -54,9 +55,9 @@ type Message {
     caller: process.Pid,
     callback: String,
     alone: Bool,
-    run: fn(sqlight.Connection) -> fn() -> Nil,
+    run: fn(sqlight.Connection) -> #(Bool, fn() -> Nil),
   )
-  Close(Subject(Nil))
+  Close(Subject(Result(Nil, String)))
   StopBeforeClose(reply: Subject(Nil), stop: fn() -> Nil)
   ReaderStopped
   CheckpointStopped
@@ -68,6 +69,7 @@ type State {
     resources: Option(FileConnections),
     subject: Subject(Message),
     users: List(fn() -> Nil),
+    closed: Closed,
   )
 }
 
@@ -81,6 +83,7 @@ pub fn start(
   configure: fn(sqlight.Connection) -> Result(Nil, String),
   tables: core_tables.Tables,
 ) -> Result(Store, actor.StartError) {
+  let closed = new_closed()
   actor.new_with_initialiser(60_000, fn(subject) {
     albedo_process.label("albedo_store", path)
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
@@ -126,13 +129,14 @@ pub fn start(
             )
         }
         Ok(
-          actor.initialised(State(db, resources, subject, []))
+          actor.initialised(State(db, resources, subject, [], closed))
           |> actor.selecting(selector)
           |> actor.returning(Store(
             subject,
             pool,
             option.map(resources, fn(connections) { connections.captures }),
             tables,
+            closed,
           )),
         )
       }
@@ -147,7 +151,7 @@ fn handle_message(
   state: State,
   message: Message,
 ) -> actor.Next(State, Message) {
-  let State(db, resources, subject, users) = state
+  let State(db, resources, subject, users, closed) = state
   case message {
     Run(..) as first ->
       case group(db, subject, first) {
@@ -155,13 +159,13 @@ fn handle_message(
         Some(leftover) -> handle_message(state, leftover)
       }
     StopBeforeClose(reply, stop) -> {
-      let updated = State(db, resources, subject, [stop, ..users])
+      let updated = State(db, resources, subject, [stop, ..users], closed)
       process.send(reply, Nil)
       actor.continue(updated)
     }
     ReaderStopped -> actor.stop_abnormal("storage reader stopped")
     CheckpointStopped -> actor.stop_abnormal("storage checkpoint stopped")
-    Close(reply) -> close_connections(db, resources, users, reply)
+    Close(reply) -> close_connections(db, resources, users, closed, reply)
   }
 }
 
@@ -169,26 +173,67 @@ fn handle_message(
 /// that the first caller is not kept waiting behind a long queue.
 const batch_runs = 64
 
-/// Stops the store's users, latest first, then closes its connections.
+/// Stops the store's users, latest first, then closes its connections and
+/// records that they are closed, so a later close of the stopped store can
+/// tell this exit from a crash.
 fn close_connections(
   db: sqlight.Connection,
   resources: Option(FileConnections),
   users: List(fn() -> Nil),
-  reply: Subject(Nil),
+  closed: Closed,
+  reply: Subject(Result(Nil, String)),
 ) -> actor.Next(State, Message) {
   list.each(users, fn(stop) {
     let _ = albedo_protect.guarded(fn() { Ok(stop()) })
     Nil
   })
-  option.map(resources, fn(connections) {
-    readers.close(connections.captures)
-    readers.close(connections.readers)
-    checkpoint.close(connections.checkpoint)
-  })
-  let _ = albedo_sqlite.close(db)
-  process.send(reply, Nil)
+  // Every connection is closed, whatever an earlier one answered, and the
+  // first refusal is the answer. Only a close every connection accepted
+  // marks the store closed.
+  let pools = case resources {
+    Some(connections) -> [
+      readers.close(connections.captures),
+      readers.close(connections.readers),
+      checkpoint.close(connections.checkpoint),
+    ]
+    None -> []
+  }
+  let writer = albedo_sqlite.close(db) |> result.map_error(string.inspect)
+  let outcome =
+    list.append(pools, [writer]) |> result.all |> result.replace(Nil)
+  case outcome {
+    Ok(Nil) -> mark_closed(closed)
+    Error(_) -> Nil
+  }
+  process.send(reply, outcome)
   actor.stop()
 }
+
+/// Whether the writer finished closing every connection: one cell shared by
+/// every copy of the `Store`, set by the writer as its last step.
+type Closed
+
+fn new_closed() -> Closed {
+  atomics_new(1, [])
+}
+
+fn mark_closed(closed: Closed) -> Nil {
+  let _ = atomics_put(closed, 1, 1)
+  Nil
+}
+
+fn is_closed(closed: Closed) -> Bool {
+  atomics_get(closed, 1) == 1
+}
+
+@external(erlang, "atomics", "new")
+fn atomics_new(arity: Int, options: List(Nil)) -> Closed
+
+@external(erlang, "atomics", "put")
+fn atomics_put(cell: Closed, index: Int, value: Int) -> dynamic.Dynamic
+
+@external(erlang, "atomics", "get")
+fn atomics_get(cell: Closed, index: Int) -> Int
 
 /// Runs `first` and every run already queued behind it in one transaction,
 /// then delivers their results: a burst of writes pays for one commit, and
@@ -266,13 +311,16 @@ fn run_one(db: sqlight.Connection, message: Message) -> fn() -> Nil {
     Run(caller, callback, _, run) -> {
       let began = albedo_clock.monotonic_ms()
       let _ = take_committed()
-      let delivery = run(db)
+      let #(keep_committed, delivery) = run(db)
       let committed = take_committed()
       log_duration(caller, callback, began)
       albedo_process.collect_over(131_072)
       fn() {
         delivery()
-        list.each(committed, fn(callback) { callback() })
+        case keep_committed {
+          True -> list.each(committed, fn(callback) { callback() })
+          False -> Nil
+        }
       }
     }
     _ -> fn() { Nil }
@@ -303,7 +351,7 @@ fn open_connections(
           )
           case readers.start(read_only, 1) |> result.map_error(string.inspect) {
             Error(error) -> {
-              readers.close(pool)
+              let _ = readers.close(pool)
               Error(error)
             }
             Ok(captures) ->
@@ -313,8 +361,8 @@ fn open_connections(
               {
                 Ok(worker) -> Ok(Some(FileConnections(pool, captures, worker)))
                 Error(error) -> {
-                  readers.close(captures)
-                  readers.close(pool)
+                  let _ = readers.close(captures)
+                  let _ = readers.close(pool)
                   Error(error)
                 }
               }
@@ -371,13 +419,49 @@ pub fn owner(store: Store) -> process.Pid {
   pid
 }
 
+/// Why a close returned before the store confirmed it.
+pub type CloseError {
+  /// The writer did not finish closing within the wait. The close stays
+  /// queued behind the writer's earlier work and still happens, but the
+  /// database files are not yet in their final state.
+  CloseTimedOut
+  /// The writer stopped without closing its connections, such as a crash
+  /// while waiting for a read pool to close, or SQLite refused to close one
+  /// of them. Connections may still be open.
+  CloseFailed
+}
+
 /// Stops the store's users, then closes its read pools, its checkpointer and
-/// its writer, and returns once every connection is closed. A file database
-/// with no other connection is then whole: its last close moved the log into
-/// it and removed the `-wal` and `-shm` files.
-pub fn close(store: Store) -> Nil {
-  let Store(subject, ..) = store
-  actor.call(subject, 5000, Close)
+/// its writer, and returns `Ok(Nil)` once every connection is closed. A file
+/// database with no other connection is then whole: its last close moved the
+/// log into it and removed the `-wal` and `-shm` files. Waits at most five
+/// seconds; see `close_within`.
+pub fn close(store: Store) -> Result(Nil, CloseError) {
+  close_within(store, 5000)
+}
+
+/// `close`, waiting at most `milliseconds` for the writer to confirm it.
+/// A store that an earlier close already finished answers `Ok(Nil)`, so
+/// closing twice is safe. `Error(CloseTimedOut)` means the close is still
+/// queued, and `Error(CloseFailed)` that the writer stopped without closing
+/// its connections. A caller that must leave the files whole, such as a
+/// shutdown about to halt, has to report either rather than carry on as if
+/// the store were closed.
+pub fn close_within(
+  store: Store,
+  milliseconds: Int,
+) -> Result(Nil, CloseError) {
+  let Store(subject, closed:, ..) = store
+  case actor_call.try_call(subject, waiting: milliseconds, sending: Close) {
+    Ok(Ok(Nil)) -> Ok(Nil)
+    Ok(Error(_)) -> Error(CloseFailed)
+    Error(actor_call.TimedOut) -> Error(CloseTimedOut)
+    Error(actor_call.CalleeDown) ->
+      case is_closed(closed) {
+        True -> Ok(Nil)
+        False -> Error(CloseFailed)
+      }
+  }
 }
 
 /// Runs `stop` when the store closes, before its connections close, so a
@@ -497,7 +581,7 @@ fn run_message(
 ) -> Message {
   Run(process.self(), albedo_process.callback_name(run), alone, fn(db) {
     let value = run(db)
-    fn() { delivered(value) }
+    #(True, fn() { delivered(value) })
   })
 }
 
@@ -572,9 +656,47 @@ pub fn writing(
   store: Store,
   run: fn(sqlight.Connection) -> Result(a, String),
 ) -> Result(a, String) {
-  try_submit(store, False, run)
+  try_submit_writing(store, False, run)
   |> result.replace_error(closed)
   |> result.flatten
+}
+
+/// Runs `run` on the writer. A run that fails keeps the notifications it
+/// asked for: outside a transaction, what it wrote before failing commits
+/// all the same, and a `transaction` it rolled back has already dropped its
+/// own. A notification is a wake-up to read again, so a spare one costs a
+/// read, while a lost one leaves a committed write unannounced.
+fn run_writing(
+  db: sqlight.Connection,
+  run: fn(sqlight.Connection) -> Result(a, String),
+) -> Result(a, String) {
+  run(db)
+}
+
+fn try_submit_writing(
+  store: Store,
+  alone: Bool,
+  run: fn(sqlight.Connection) -> Result(a, String),
+) -> Result(Result(a, String), Nil) {
+  let Store(writer, ..) = store
+  case process.subject_owner(writer) == Ok(process.self()), held_connection() {
+    True, Ok(db) -> Ok(run_writing(db, run))
+    _, _ ->
+      call_subject(writer, fn(reply) {
+        fallible_run_message(alone, run, process.send(reply, _))
+      })
+  }
+}
+
+fn fallible_run_message(
+  alone: Bool,
+  run: fn(sqlight.Connection) -> Result(a, String),
+  delivered: fn(Result(a, String)) -> Nil,
+) -> Message {
+  Run(process.self(), albedo_process.callback_name(run), alone, fn(db) {
+    let value = run_writing(db, run)
+    #(True, fn() { delivered(value) })
+  })
 }
 
 /// Runs a fallible operation on a reader, or returns an error if it closed.
@@ -593,8 +715,11 @@ pub fn reading(
 }
 
 /// Runs `callback` on the writer once the write `db` belongs to commits, right
-/// after that write's caller has its answer; a rolled-back transaction drops
-/// it. Call it inside a `query` or `query_then` run. `callback` must only send.
+/// after that write's caller has its answer. Only a rollback drops it: a
+/// rolled-back `transaction`, or a batch commit that failed before its runs
+/// are retried. A `writing` run that answers `Error` without rolling back
+/// keeps it, because what it wrote commits. Call it inside a `query`,
+/// `query_then` or `writing` run. `callback` must only send.
 pub fn after_commit(_db: sqlight.Connection, callback: fn() -> Nil) -> Nil {
   register_committed(callback)
 }

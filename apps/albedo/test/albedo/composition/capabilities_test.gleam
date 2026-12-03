@@ -63,6 +63,6 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
   let assert Ok(unscoped) = capability_preferences.load(home, None)
   capabilities.enabled(unscoped, capabilities.Skills, "demo")
   |> should.equal(Ok(True))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.cleanup(root)
 }

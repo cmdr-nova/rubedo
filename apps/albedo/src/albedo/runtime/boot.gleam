@@ -23,6 +23,7 @@ import albedo_sdk/store
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
+import gleam/int
 import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -739,9 +740,12 @@ pub fn reattached(
 }
 
 /// Drain resources only after all admitted work, including stops, has settled.
+/// The storage close must be confirmed by the monotonic `deadline`; one still
+/// queued then is reported as the shutdown's failure, not taken as done.
 pub fn shutdown(
   state: runtime_state.State,
-  reply: Subject(Nil),
+  reply: Subject(runtime_state.StopAnswer),
+  deadline: runtime_state.StopDeadline,
 ) -> runtime_state.State {
   let sessions = dict.values(state.sessions)
   let compositions = dict.values(state.compositions)
@@ -752,23 +756,23 @@ pub fn shutdown(
     state,
     None,
     fn() {
-      list.each(spares, fn(spare) {
-        case python.stop_spare(spare) {
-          Error(reason) -> io.println_error("spare shutdown: " <> reason)
-          Ok(_) -> Nil
-        }
+      teardown_then_close(ledger, deadline, fn() {
+        list.each(spares, fn(spare) {
+          case python.stop_spare(spare) {
+            Error(reason) -> io.println_error("spare shutdown: " <> reason)
+            Ok(_) -> Nil
+          }
+        })
+        list.each(sessions, fn(session) {
+          case detach {
+            True -> python.detach(session.kernel)
+            False -> kernels.drop_kernel("runtime stop", session.kernel)
+          }
+        })
+        list.each(compositions, fn(cached) {
+          composition.close(cached.composition)
+        })
       })
-      list.each(sessions, fn(session) {
-        case detach {
-          True -> python.detach(session.kernel)
-          False -> kernels.drop_kernel("runtime stop", session.kernel)
-        }
-      })
-      list.each(compositions, fn(cached) {
-        composition.close(cached.composition)
-      })
-      store.close(ledger)
-      Ok(Nil)
     },
     Report(
       runtime_state.ShutdownComplete(reply, _),
@@ -779,6 +783,96 @@ pub fn shutdown(
       ),
     ),
   )
+}
+
+/// Runs `teardown` (kernels and extensions) in a process of its own, then
+/// closes `ledger`, answering by `deadline`. A detach or close that blocks
+/// cannot keep the answer past the deadline, and storage is not closed under
+/// teardown that may still be writing to it. The teardown process closes the
+/// store itself once teardown finishes, so a teardown that ends after the
+/// deadline, when nobody waits for it any more, still leaves the store closed
+/// rather than its writer, readers, and checkpointer running.
+@internal
+pub fn teardown_then_close(
+  ledger: store.Store,
+  deadline: runtime_state.StopDeadline,
+  teardown: fn() -> Nil,
+) -> Result(Nil, String) {
+  use _ <- result.try(
+    before_deadline(deadline, teardown, then: fn() {
+      // A close `close_storage` already queued makes this one find the
+      // store closed.
+      let _ = store.close(ledger)
+      Nil
+    }),
+  )
+  close_storage(ledger, deadline)
+}
+
+/// Closes `ledger` by `deadline`, in waits of at most 100 ms so a deadline a
+/// later stop tightened applies. A close that timed out stays queued, and
+/// queueing another is harmless: the first to reach the writer closes the
+/// store, and the rest find it closed.
+fn close_storage(
+  ledger: store.Store,
+  deadline: runtime_state.StopDeadline,
+) -> Result(Nil, String) {
+  let left =
+    runtime_state.stop_deadline_at(deadline) - albedo_clock.monotonic_ms()
+  case store.close_within(ledger, int.max(0, int.min(left, 100))) {
+    Ok(Nil) -> Ok(Nil)
+    Error(store.CloseFailed) ->
+      Error("storage stopped without closing its connections")
+    Error(store.CloseTimedOut) if left <= 100 ->
+      Error("storage did not finish closing before the runtime stop deadline")
+    Error(store.CloseTimedOut) -> close_storage(ledger, deadline)
+  }
+}
+
+/// Runs `phase` in a process of its own and waits for it until `deadline`,
+/// rereading the deadline at least every 100 ms in case a later stop
+/// tightened it. The phase keeps running past the deadline; the error says
+/// it did not finish. The same process runs `afterwards` once the phase is
+/// done, whether or not anyone still waits for it.
+fn before_deadline(
+  deadline: runtime_state.StopDeadline,
+  phase: fn() -> Nil,
+  then afterwards: fn() -> Nil,
+) -> Result(Nil, String) {
+  let done = process.new_subject()
+  let phase =
+    process.spawn_unlinked(fn() {
+      phase()
+      process.send(done, Nil)
+      afterwards()
+    })
+  let watched = process.monitor(phase)
+  let selector =
+    process.new_selector()
+    |> process.select_map(done, fn(_) { Ok(Nil) })
+    |> process.select_specific_monitor(watched, fn(_) {
+      Error("kernel and extension shutdown crashed")
+    })
+  await_phase(selector, deadline)
+}
+
+fn await_phase(
+  selector: process.Selector(Result(Nil, String)),
+  deadline: runtime_state.StopDeadline,
+) -> Result(Nil, String) {
+  let left =
+    runtime_state.stop_deadline_at(deadline) - albedo_clock.monotonic_ms()
+  case left <= 0 {
+    True ->
+      Error(
+        "kernels and extensions did not finish stopping before the runtime stop deadline",
+      )
+    False ->
+      case process.selector_receive(selector, int.min(left, 100)) {
+        Ok(outcome) -> outcome
+        Error(Nil) -> await_phase(selector, deadline)
+      }
+  }
 }
 
 /// Reserve a ready spare before the worker starts. A ticket is never returned.

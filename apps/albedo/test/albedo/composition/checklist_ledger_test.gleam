@@ -131,7 +131,7 @@ pub fn the_ledger_matches_a_model_over_long_histories_test_() -> albedo_property
     compare(scope, model, 1)
     model
   })
-  store.close(opened)
+  assert store.close(opened) == Ok(Nil)
 }
 
 fn book(model: Model, session: Int) -> Book {
@@ -270,5 +270,5 @@ pub fn retention_follows_completion_order_test() -> Nil {
   assert list.contains(kept, old.id)
   assert !list.contains(kept, first_done)
   assert list.length(kept) == ledger.max_done
-  store.close(opened)
+  assert store.close(opened) == Ok(Nil)
 }

@@ -1,9 +1,12 @@
 //// What the file system says about a path, typed from OTP's `#file_info{}`
 //// record, and directory listings. Times are POSIX seconds.
 
+import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/erlang/charlist.{type Charlist}
 import gleam/list
+import gleam/result
 
 pub type Kind {
   Regular
@@ -53,12 +56,39 @@ pub fn read_link(path: String) -> Result(Info, Error) {
   answer(read_link_info(path, [Time(Posix)]))
 }
 
-/// The names in a directory, unsorted.
+/// What an open file is, through its descriptor rather than a name. `handle`
+/// is the raw device `file:open` returned, which only `albedo_file` holds;
+/// `file:read_file_info` reads such a device with `fstat`.
+@internal
+pub fn read_handle(handle: handle) -> Result(Info, Error) {
+  answer(read_handle_info(handle, [Time(Posix)]))
+}
+
+/// The names in a directory, unsorted. Entries whose bytes are not valid UTF-8
+/// are skipped so one unencodable entry does not hide the rest.
 pub fn list(directory: String) -> Result(List(String), Error) {
-  case list_dir(directory) {
-    Ok(names) -> Ok(list.map(names, charlist.to_string))
-    Error(reason) -> Error(error(reason))
+  case list_dir_all(directory) {
+    Ok(entries) -> Ok(list.filter_map(entries, decode_entry))
+    Error(reason) -> Error(error(decode_reason(reason)))
   }
+}
+
+fn decode_entry(entry: Dynamic) -> Result(String, Nil) {
+  case is_list(entry) || is_binary(entry) {
+    False -> Error(Nil)
+    True -> {
+      let converted = characters_to_binary(entry)
+      case is_binary(converted) {
+        True -> bit_array.to_string(to_bit_array(converted))
+        False -> Error(Nil)
+      }
+    }
+  }
+}
+
+fn decode_reason(reason: Dynamic) -> Atom {
+  decode.run(reason, atom.decoder())
+  |> result.unwrap(atom.create("unknown"))
 }
 
 fn answer(found: Result(FileInfo, Atom)) -> Result(Info, Error) {
@@ -122,8 +152,26 @@ fn read_link_info(
   options: List(InfoOption),
 ) -> Result(FileInfo, Atom)
 
-@external(erlang, "file", "list_dir")
-fn list_dir(directory: String) -> Result(List(Charlist), Atom)
+@external(erlang, "file", "read_file_info")
+fn read_handle_info(
+  handle: handle,
+  options: List(InfoOption),
+) -> Result(FileInfo, Atom)
+
+@external(erlang, "file", "list_dir_all")
+fn list_dir_all(directory: String) -> Result(List(Dynamic), Dynamic)
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(data: Dynamic) -> Dynamic
+
+@external(erlang, "erlang", "is_list")
+fn is_list(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_binary")
+fn is_binary(value: Dynamic) -> Bool
+
+@external(erlang, "gleam_stdlib", "identity")
+fn to_bit_array(value: Dynamic) -> BitArray
 
 @external(erlang, "albedo_file_info_ffi", "fields")
 fn file_info_fields(

@@ -11,7 +11,7 @@ pub fn a_date_with_a_final_newline_writes_that_days_file_test() -> Nil {
   let workspace = "/tmp/journal-date-newline"
   let assert Ok(_) = files.journal(workspace, "2026-11-19", "first")
   let assert Ok(_) = files.journal(workspace, "2026-11-19\n", "second")
-  let #(documents, _) = files.documents([workspace])
+  let assert Ok(#(documents, _)) = files.documents([workspace])
   list.map(documents, fn(document) { #(document.1, document.2) })
   |> should.equal([#("journal/2026-11-19.md", "first\n\nsecond\n")])
   let assert Ok(snapshot) = files.export_snapshot(workspace)

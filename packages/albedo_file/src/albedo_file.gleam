@@ -1,24 +1,62 @@
-//// Files by path: whole and bounded reads, atomic replacement through a
-//// temporary file with its mode set before any byte is written, and a lock
-//// per path that serializes callers within the VM. Callers own decoding,
-//// file names, and error messages. `albedo_file/info` describes a path and
-//// lists a directory, and `albedo_file/revision` reads and sets a file's
-//// size and modification time.
+//// Files by path: whole and bounded reads, canonicalization and root-contained
+//// bounded reads, direct and atomic replacement writes (through a temporary
+//// file with its mode set before any byte is written), directory and path
+//// helpers, and a lock per path that serializes callers within the VM. Callers
+//// own decoding, file names, and error messages. `albedo_file/info` describes
+//// a path and lists a directory, and `albedo_file/revision` reads and sets a
+//// file's size and modification time.
 
+import albedo_file/info
 import albedo_process/lock
 import albedo_protect
+import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/process
 import gleam/int
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
+
+const max_link_hops = 40
 
 /// Read the entire file as bytes. Any file error, including absence, is
 /// `Error(Nil)`; the caller supplies a useful diagnostic and decodes the bytes.
 pub fn read(path: String) -> Result(BitArray, Nil) {
   read_file(path) |> result.replace_error(Nil)
+}
+
+/// Read the entire file as bytes, keeping the POSIX failure kind.
+pub fn read_detailed(path: String) -> Result(BitArray, info.Error) {
+  case read_file(path) {
+    Ok(bytes) -> Ok(bytes)
+    Error(reason) -> Error(info_error(reason))
+  }
+}
+
+/// Read the target stored in the symbolic link at `path` as UTF-8 text.
+/// Returns `Unreadable(eilseq)` when the link target is not valid UTF-8.
+pub fn read_link(path: String) -> Result(String, info.Error) {
+  case read_link_raw(path) {
+    Error(reason) -> Error(info_error(reason))
+    Ok(target) ->
+      case is_list(target) || is_binary(target) {
+        False -> Error(info.Unreadable(atom.create("eilseq")))
+        True -> {
+          let converted = characters_to_binary_dynamic(target)
+          case is_binary(converted) {
+            False -> Error(info.Unreadable(atom.create("eilseq")))
+            True ->
+              bit_array.to_string(to_bit_array(converted))
+              |> result.replace_error(info.Unreadable(atom.create("eilseq")))
+          }
+        }
+      }
+  }
 }
 
 /// Read the entire file, telling a missing file, `Ok(None)`, from one that
@@ -157,7 +195,7 @@ pub fn replace(
     Ok(device) -> {
       let written = {
         use _ <- result.try(case mode {
-          Some(mode) -> posix(change_mode(temporary, mode))
+          Some(mode) -> posix(change_file_mode(temporary, mode))
           None -> Ok(Nil)
         })
         use _ <- result.try(posix(write_file(device, bytes)))
@@ -165,7 +203,7 @@ pub fn replace(
           True -> posix(sync_file(device))
           False -> Ok(Nil)
         })
-        posix(rename(temporary, path))
+        posix(rename_file(temporary, path))
       }
       let _ = close_file(device)
       let _ = delete_file(temporary)
@@ -195,21 +233,365 @@ pub fn ensure_parent(path: String) -> Nil {
   Nil
 }
 
+/// Write `bytes` directly to `path`, creating or truncating the file.
+pub fn write(path: String, bytes: BitArray) -> Result(Nil, WriteError) {
+  posix(write_file_bytes(path, bytes))
+}
+
+/// Append `bytes` to `path`, creating the file if it does not exist.
+pub fn append(path: String, bytes: BitArray) -> Result(Nil, WriteError) {
+  posix(write_file_modes(path, bytes, [Append]))
+}
+
+/// Ensure `directory` and all missing parent directories exist.
+pub fn ensure_directory(directory: String) -> Result(Nil, WriteError) {
+  posix(ensure_path(directory))
+}
+
+/// Ensure the parent directories of `path` exist.
+pub fn make_parent(path: String) -> Result(Nil, WriteError) {
+  posix(ensure_dir(path))
+}
+
+/// Exclusively create `directory`, failing with `eexist` if it already exists.
+pub fn make_directory(directory: String) -> Result(Nil, WriteError) {
+  posix(make_dir(directory))
+}
+
+/// Set the POSIX permission mode bits of `path`.
+pub fn change_mode(path: String, mode: Int) -> Result(Nil, WriteError) {
+  posix(change_file_mode(path, mode))
+}
+
+/// Rename or move `from` to `to`.
+pub fn move(from: String, to: String) -> Result(Nil, WriteError) {
+  posix(rename_file(from, to))
+}
+
+/// Copy file contents from `from` to `to`.
+pub fn copy(from: String, to: String) -> Result(Nil, WriteError) {
+  case copy_file(from, to) {
+    Ok(_) -> Ok(Nil)
+    Error(reason) -> Error(write_error(reason))
+  }
+}
+
+/// Remove `path` and, if it is a directory, all of its contents recursively.
+pub fn delete_tree(path: String) -> Result(Nil, WriteError) {
+  posix(del_dir_r(path))
+}
+
 /// `name` joined to `directory` as one path.
 @external(erlang, "filename", "join")
 pub fn join(directory: String, name: String) -> String
+
+/// All `parts` joined into one path, or `""` when `parts` is empty.
+pub fn join_all(parts: List(String)) -> String {
+  case parts {
+    [] -> ""
+    _ -> join_list(parts)
+  }
+}
 
 /// The directory portion of `path`.
 @external(erlang, "filename", "dirname")
 pub fn dirname(path: String) -> String
 
+/// The final component of `path`.
+@external(erlang, "filename", "basename")
+pub fn basename(path: String) -> String
+
+/// The file extension of `path`, including the leading `.`, or `""`.
+@external(erlang, "filename", "extension")
+pub fn extension(path: String) -> String
+
+/// `path` split into its path components.
+@external(erlang, "filename", "split")
+pub fn split(path: String) -> List(String)
+
 /// `path` resolved to an absolute path against the working directory.
 @external(erlang, "filename", "absname")
 pub fn absolute(path: String) -> String
 
-/// Whether a path names a regular file.
+/// Whether `path` is an absolute path.
+pub fn is_absolute(path: String) -> Bool {
+  pathtype(path) == atom.create("absolute")
+}
+
+/// Whether `path` names a regular file.
 @external(erlang, "filelib", "is_regular")
 pub fn is_regular(path: String) -> Bool
+
+/// Whether `path` names an existing directory (following symbolic links).
+@external(erlang, "filelib", "is_dir")
+pub fn is_directory(path: String) -> Bool
+
+/// Whether `path` names an existing regular file or directory (per
+/// `filelib:is_file/1`, following symbolic links).
+@external(erlang, "filelib", "is_file")
+pub fn is_file(path: String) -> Bool
+
+/// Failures from root-contained path resolution and bounded reads.
+pub type ContainedError {
+  OutsideRoot
+  Missing
+  NotRegular
+  TooLarge
+  Unreadable(reason: Atom)
+}
+
+/// Resolve `path` to a canonical absolute path with `.`, `..`, and symbolic
+/// links resolved one component at a time (up to 40 symlink hops).
+pub fn canonicalize(path: String) -> Result(String, info.Error) {
+  case path == "", string.contains(path, "\u{0}") {
+    True, _ -> Error(info.Missing)
+    _, True -> Error(info.Unreadable(atom.create("einval")))
+    False, False -> {
+      let #(root, parts) = split_absolute(absolute(path))
+      let parts = case path != "/" && string.ends_with(path, "/") {
+        True -> list.append(parts, ["."])
+        False -> parts
+      }
+      canonical_parts(root, parts, max_link_hops)
+    }
+  }
+}
+
+/// Resolve `path` relative to `root`, verifying that every component and
+/// symbolic link remains inside the canonical `root` and names a regular file.
+pub fn resolve_within(
+  root: String,
+  path: String,
+) -> Result(String, ContainedError) {
+  case path == "", is_absolute(path), string.contains(path, "\u{0}") {
+    True, _, _ -> Error(NotRegular)
+    _, True, _ -> Error(OutsideRoot)
+    _, _, True -> Error(Unreadable(atom.create("einval")))
+    False, False, False -> {
+      use canonical_root <- result.try(
+        canonicalize(root) |> result.map_error(contained_info_error),
+      )
+      use root_info <- result.try(
+        info.read_link(canonical_root)
+        |> result.map_error(contained_info_error),
+      )
+      case root_info.kind {
+        info.Directory -> {
+          use target_path <- result.try(resolve_within_parts(
+            canonical_root,
+            canonical_root,
+            split_path(path),
+            max_link_hops,
+          ))
+          case
+            target_path != canonical_root
+            && is_within_root(canonical_root, target_path)
+          {
+            True -> Ok(target_path)
+            False -> Error(OutsideRoot)
+          }
+        }
+        _ -> Error(NotRegular)
+      }
+    }
+  }
+}
+
+/// Resolve `path` within `root` and read up to `limit` bytes, returning
+/// `TooLarge` if the file exceeds `limit`.
+///
+/// OTP opens files only by name, with no `openat` or `O_NOFOLLOW`, so the
+/// name is checked twice around the open and the bytes come from the opened
+/// descriptor: the file opened must be the regular file the containment walk
+/// found (same device and inode), and walking `path` again after the open
+/// must still reach that same file inside `root`. A component swapped for a
+/// symbolic link before the open, whether or not it is swapped back after,
+/// is refused as `OutsideRoot`. Each walk still checks components by name,
+/// one at a time, so a writer that times repeated swaps of a parent
+/// directory against each walk's individual steps and the open is not
+/// detected.
+///
+/// The walk ends by reading what `path` names without following a final
+/// link, immediately before the open. It refuses a link there as
+/// `OutsideRoot` and anything else that is not a regular file as
+/// `NotRegular`. OTP has no non-blocking open, so a FIFO
+/// swapped in between that look and the open blocks the open until
+/// something writes to it. The walk, the open, the checks, and the read run
+/// in a process of their own: past `open_wait_ms` the read is refused as
+/// `Unreadable(etimedout)` and that process is killed, but its blocked open
+/// still holds a dirty I/O scheduler thread until the FIFO gets a writer.
+/// An opened file that is not a regular file is refused as `NotRegular`.
+pub fn read_within(
+  root: String,
+  path: String,
+  limit: Int,
+) -> Result(BitArray, ContainedError) {
+  read_within_racing(
+    root,
+    path,
+    limit,
+    open_wait_ms,
+    fn() { Nil },
+    fn() { Nil },
+    fn() { Nil },
+  )
+}
+
+/// How long `read_within` waits for its walk, open, checks and read.
+const open_wait_ms = 10_000
+
+/// `read_within` with `after_walk` run between the first containment walk
+/// and its look at the file it found, `before_open` between that look and
+/// the open, and `after_open` between the open and the second check, so a
+/// test can change the file system in each window. A parent swapped for a
+/// link in the `after_walk` window makes the first check record the outside
+/// file, which the open then matches: only the second walk refuses it.
+/// Nothing but `before_open` runs between that look and the open.
+@internal
+pub fn read_within_racing(
+  root: String,
+  path: String,
+  limit: Int,
+  wait: Int,
+  after_walk: fn() -> Nil,
+  before_open: fn() -> Nil,
+  after_open: fn() -> Nil,
+) -> Result(BitArray, ContainedError) {
+  case limit < 0 {
+    True -> Error(Unreadable(atom.create("einval")))
+    False ->
+      within(wait, fn() {
+        use #(target, checked) <- result.try(contained_regular(
+          root,
+          path,
+          after_walk,
+        ))
+        before_open()
+        read_opened(root, path, limit, target, checked, after_open)
+      })
+  }
+}
+
+/// `run` in a process of its own, or `Unreadable(etimedout)` when it has not
+/// answered within `wait`. The process owns any file it opens, so killing it
+/// closes that file once its open returns.
+fn within(
+  wait: Int,
+  run: fn() -> Result(BitArray, ContainedError),
+) -> Result(BitArray, ContainedError) {
+  let reply = process.new_subject()
+  let worker = process.spawn_unlinked(fn() { process.send(reply, run()) })
+  let monitor = process.monitor(worker)
+  let answer =
+    process.new_selector()
+    |> process.select(reply)
+    |> process.select_specific_monitor(monitor, fn(_) {
+      Error(Unreadable(atom.create("eio")))
+    })
+    |> process.selector_receive(wait)
+  process.demonitor_process(monitor)
+  case answer {
+    Ok(answer) -> answer
+    Error(Nil) -> {
+      process.kill(worker)
+      // An answer sent just before the kill.
+      let _ = process.receive(reply, 0)
+      Error(Unreadable(atom.create("etimedout")))
+    }
+  }
+}
+
+/// Opens the checked `target`, confirms it is the file both walks find, and
+/// reads it.
+fn read_opened(
+  root: String,
+  path: String,
+  limit: Int,
+  target: String,
+  checked: info.Info,
+  after_open: fn() -> Nil,
+) -> Result(BitArray, ContainedError) {
+  case open_file(target, [Read, Binary, Raw]) {
+    Error(reason) -> Error(contained_info_error(info_error(reason)))
+    Ok(file) ->
+      albedo_protect.finally(
+        run: fn() {
+          after_open()
+          use opened <- result.try(
+            info.read_handle(file) |> result.map_error(contained_info_error),
+          )
+          use _ <- result.try(same_file(checked, opened))
+          use #(again, rechecked) <- result.try(
+            contained_regular(root, path, fn() { Nil }),
+          )
+          use _ <- result.try(case again == target {
+            True -> same_file(rechecked, opened)
+            False -> Error(OutsideRoot)
+          })
+          read_open(file, limit)
+        },
+        after: fn() { close_file(file) },
+      )
+  }
+}
+
+/// The canonical path `path` names within `root` and what that path itself
+/// is, which must be a regular file. `after_walk` runs between the two.
+fn contained_regular(
+  root: String,
+  path: String,
+  after_walk: fn() -> Nil,
+) -> Result(#(String, info.Info), ContainedError) {
+  use target <- result.try(resolve_within(root, path))
+  after_walk()
+  use found <- result.try(
+    info.read_link(target) |> result.map_error(contained_info_error),
+  )
+  case found.kind {
+    info.Regular -> Ok(#(target, found))
+    // A link here was swapped in after the walk saw a regular file.
+    info.Symlink -> Error(OutsideRoot)
+    _ -> Error(NotRegular)
+  }
+}
+
+/// The opened file is the one a containment walk found: a regular file,
+/// else `NotRegular`, with the same device and inode, else `OutsideRoot`.
+fn same_file(
+  checked: info.Info,
+  opened: info.Info,
+) -> Result(Nil, ContainedError) {
+  use <- bool.guard(opened.kind != info.Regular, Error(NotRegular))
+  case
+    opened.major_device == checked.major_device
+    && opened.minor_device == checked.minor_device
+    && opened.inode == checked.inode
+  {
+    True -> Ok(Nil)
+    False -> Error(OutsideRoot)
+  }
+}
+
+/// Up to `limit` bytes from an open file, or `TooLarge` past them.
+fn read_open(file: File, limit: Int) -> Result(BitArray, ContainedError) {
+  // `file:pread` raises `badarg` for a range the OS cannot address.
+  case albedo_protect.attempt(fn() { pread(file, 0, limit + 1) }) {
+    Error(_) -> Error(Unreadable(atom.create("einval")))
+    Ok(answer) ->
+      case answer == atom.to_dynamic(atom.create("eof")) {
+        True -> Ok(<<>>)
+        False ->
+          case decode.run(answer, ok_bytes()) {
+            Error(_) -> Error(Unreadable(atom.create("eio")))
+            Ok(bytes) ->
+              case bit_array.byte_size(bytes) > limit {
+                True -> Error(TooLarge)
+                False -> Ok(bytes)
+              }
+          }
+      }
+  }
+}
 
 /// How long `with_lock` waits for its turn.
 pub type Wait {
@@ -254,10 +636,302 @@ fn posix(outcome: Dynamic) -> Result(Nil, WriteError) {
 /// A reason that is not an atom, which the raw binary file calls used here
 /// do not give, reads as `unknown`.
 fn write_error(reason: Dynamic) -> WriteError {
-  WriteError(
-    decode.run(reason, atom.decoder())
-    |> result.unwrap(atom.create("unknown")),
-  )
+  WriteError(decode_atom_reason(reason))
+}
+
+fn info_error(reason: Dynamic) -> info.Error {
+  let atom_reason = decode_atom_reason(reason)
+  case atom_reason == atom.create("enoent") {
+    True -> info.Missing
+    False -> info.Unreadable(atom_reason)
+  }
+}
+
+fn decode_atom_reason(reason: Dynamic) -> Atom {
+  decode.run(reason, atom.decoder())
+  |> result.unwrap(atom.create("unknown"))
+}
+
+fn contained_info_error(err: info.Error) -> ContainedError {
+  case err {
+    info.Missing -> Missing
+    info.Unreadable(reason) -> Unreadable(reason)
+  }
+}
+
+fn split_path(path: String) -> List(String) {
+  case path != "/" && string.ends_with(path, "/") {
+    True -> list.append(split(path), ["."])
+    False -> split(path)
+  }
+}
+
+fn split_absolute(path: String) -> #(String, List(String)) {
+  case split_path(path) {
+    ["/", ..rest] -> #("/", rest)
+    [head, ..rest] -> #(head, rest)
+    [] -> #("/", [])
+  }
+}
+
+fn is_within_root(canonical_root: String, candidate: String) -> Bool {
+  candidate == canonical_root
+  || canonical_root == "/"
+  || string.starts_with(candidate, canonical_root <> "/")
+}
+
+fn is_strict_ancestor(candidate: String, canonical_root: String) -> Bool {
+  candidate == "/" || string.starts_with(canonical_root, candidate <> "/")
+}
+
+fn canonical_parts(
+  current: String,
+  parts: List(String),
+  hops: Int,
+) -> Result(String, info.Error) {
+  case parts {
+    [] ->
+      case current == "/" {
+        True ->
+          case info.read_link("/") {
+            Ok(_) -> Ok("/")
+            Error(err) -> Error(err)
+          }
+        False -> Ok(current)
+      }
+    ["", ..rest] | [".", ..rest] -> canonical_parts(current, rest, hops)
+    ["..", ..rest] -> canonical_parts(dirname(current), rest, hops)
+    [name, ..rest] -> {
+      let candidate = join(current, name)
+      case info.read_link(candidate) {
+        Error(err) -> Error(err)
+        Ok(info.Info(kind: info.Symlink, ..)) ->
+          case hops <= 0 {
+            True -> Error(info.Unreadable(atom.create("eloop")))
+            False -> {
+              use target <- result.try(read_link(candidate))
+              follow_canonical_link(current, target, rest, hops - 1)
+            }
+          }
+        Ok(info.Info(kind: info.Directory, ..)) ->
+          case rest {
+            [] -> Ok(candidate)
+            _ -> canonical_parts(candidate, rest, hops)
+          }
+        Ok(_) ->
+          case rest {
+            [] -> Ok(candidate)
+            _ -> Error(info.Unreadable(atom.create("enotdir")))
+          }
+      }
+    }
+  }
+}
+
+fn follow_canonical_link(
+  current: String,
+  target: String,
+  rest: List(String),
+  hops: Int,
+) -> Result(String, info.Error) {
+  case target == "", string.contains(target, "\u{0}") {
+    True, _ -> Error(info.Missing)
+    _, True -> Error(info.Unreadable(atom.create("einval")))
+    False, False -> {
+      let #(base, target_parts) = case is_absolute(target) {
+        True -> split_absolute(target)
+        False -> #(current, split_path(target))
+      }
+      canonical_parts(base, list.append(target_parts, rest), hops)
+    }
+  }
+}
+
+fn resolve_within_parts(
+  canonical_root: String,
+  current: String,
+  parts: List(String),
+  hops: Int,
+) -> Result(String, ContainedError) {
+  case parts {
+    [] -> Error(NotRegular)
+    ["", ..rest] | [".", ..rest] ->
+      resolve_within_parts(canonical_root, current, rest, hops)
+    ["..", ..rest] ->
+      case current == canonical_root {
+        True -> Error(OutsideRoot)
+        False ->
+          resolve_within_parts(canonical_root, dirname(current), rest, hops)
+      }
+    [name, ..rest] -> {
+      let candidate = join(current, name)
+      case info.read_link(candidate) {
+        Error(err) -> Error(contained_info_error(err))
+        Ok(info.Info(kind: info.Symlink, ..)) ->
+          case hops <= 0 {
+            True -> Error(Unreadable(atom.create("eloop")))
+            False -> {
+              use target <- result.try(
+                read_link(candidate) |> result.map_error(contained_info_error),
+              )
+              follow_within_link(
+                canonical_root,
+                current,
+                target,
+                rest,
+                hops - 1,
+              )
+            }
+          }
+        Ok(found) -> step_resolved(canonical_root, candidate, found, rest, hops)
+      }
+    }
+  }
+}
+
+fn step_resolved(
+  canonical_root: String,
+  candidate: String,
+  found: info.Info,
+  rest: List(String),
+  hops: Int,
+) -> Result(String, ContainedError) {
+  case found.kind {
+    info.Directory ->
+      case rest {
+        [] -> Error(NotRegular)
+        _ -> resolve_within_parts(canonical_root, candidate, rest, hops)
+      }
+    info.Regular ->
+      case rest {
+        [] -> Ok(candidate)
+        _ -> Error(Unreadable(atom.create("enotdir")))
+      }
+    _ ->
+      case rest {
+        [] -> Error(NotRegular)
+        _ -> Error(Unreadable(atom.create("enotdir")))
+      }
+  }
+}
+
+fn follow_within_link(
+  canonical_root: String,
+  current: String,
+  target: String,
+  rest: List(String),
+  hops: Int,
+) -> Result(String, ContainedError) {
+  case target == "", string.contains(target, "\u{0}") {
+    True, _ -> Error(Missing)
+    _, True -> Error(Unreadable(atom.create("einval")))
+    False, False ->
+      case is_absolute(target) {
+        False ->
+          resolve_within_parts(
+            canonical_root,
+            current,
+            list.append(split_path(target), rest),
+            hops,
+          )
+        True -> {
+          let #(base, target_parts) = split_absolute(target)
+          resolve_abs_to_root(canonical_root, base, target_parts, rest, hops)
+        }
+      }
+  }
+}
+
+/// Walk an absolute symlink target down the ancestor prefix of `canonical_root`.
+/// Once it reaches `canonical_root`, remaining components stay bounded inside
+/// `canonical_root`; any non-symlink branch outside the ancestor chain is
+/// rejected immediately as `OutsideRoot`.
+fn resolve_abs_to_root(
+  canonical_root: String,
+  current: String,
+  target_parts: List(String),
+  after_parts: List(String),
+  hops: Int,
+) -> Result(String, ContainedError) {
+  case current == canonical_root {
+    True ->
+      resolve_within_parts(
+        canonical_root,
+        canonical_root,
+        list.append(target_parts, after_parts),
+        hops,
+      )
+    False ->
+      case target_parts {
+        [] -> Error(OutsideRoot)
+        ["", ..rest] | [".", ..rest] ->
+          resolve_abs_to_root(canonical_root, current, rest, after_parts, hops)
+        ["..", ..rest] ->
+          resolve_abs_to_root(
+            canonical_root,
+            dirname(current),
+            rest,
+            after_parts,
+            hops,
+          )
+        [name, ..rest] -> {
+          let candidate = join(current, name)
+          case info.read_link(candidate) {
+            Error(err) ->
+              case is_strict_ancestor(candidate, canonical_root) {
+                True -> Error(contained_info_error(err))
+                False -> Error(OutsideRoot)
+              }
+            Ok(info.Info(kind: info.Symlink, ..)) ->
+              case hops <= 0 {
+                True -> Error(Unreadable(atom.create("eloop")))
+                False -> {
+                  use next_target <- result.try(
+                    read_link(candidate)
+                    |> result.map_error(contained_info_error),
+                  )
+                  case
+                    next_target == "",
+                    string.contains(next_target, "\u{0}")
+                  {
+                    True, _ -> Error(Missing)
+                    _, True -> Error(Unreadable(atom.create("einval")))
+                    False, False -> {
+                      let #(base, next_parts) = case is_absolute(next_target) {
+                        True -> split_absolute(next_target)
+                        False -> #(current, split_path(next_target))
+                      }
+                      resolve_abs_to_root(
+                        canonical_root,
+                        base,
+                        list.append(next_parts, rest),
+                        after_parts,
+                        hops - 1,
+                      )
+                    }
+                  }
+                }
+              }
+            Ok(info.Info(kind: info.Directory, ..)) ->
+              case
+                candidate == canonical_root
+                || is_strict_ancestor(candidate, canonical_root)
+              {
+                True ->
+                  resolve_abs_to_root(
+                    canonical_root,
+                    candidate,
+                    rest,
+                    after_parts,
+                    hops,
+                  )
+                False -> Error(OutsideRoot)
+              }
+            Ok(_) -> Error(OutsideRoot)
+          }
+        }
+      }
+  }
 }
 
 /// `{ok, Bytes}` from `file:pread`.
@@ -272,7 +946,7 @@ fn ok_bytes() -> decode.Decoder(BitArray) {
 
 type File
 
-/// `file:open` modes, which these constructors spell as Erlang atoms.
+/// `file:open` and `file:write_file` modes, spelled as Erlang atoms.
 type Mode {
   Read
   Write
@@ -280,10 +954,14 @@ type Mode {
   Raw
   Exclusive
   Directory
+  Append
 }
 
 @external(erlang, "file", "read_file")
 fn read_file(path: String) -> Result(BitArray, Dynamic)
+
+@external(erlang, "file", "read_link_all")
+fn read_link_raw(path: String) -> Result(Dynamic, Dynamic)
 
 @external(erlang, "file", "format_error")
 fn format_error(reason: Atom) -> Charlist
@@ -291,11 +969,38 @@ fn format_error(reason: Atom) -> Charlist
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(characters: Charlist) -> String
 
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary_dynamic(data: Dynamic) -> Dynamic
+
+@external(erlang, "erlang", "is_list")
+fn is_list(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_binary")
+fn is_binary(value: Dynamic) -> Bool
+
+@external(erlang, "gleam_stdlib", "identity")
+fn to_bit_array(value: Dynamic) -> BitArray
+
+@external(erlang, "filename", "join")
+fn join_list(parts: List(String)) -> String
+
+@external(erlang, "filename", "pathtype")
+fn pathtype(path: String) -> Atom
+
+@external(erlang, "filelib", "ensure_path")
+fn ensure_path(directory: String) -> Dynamic
+
 @external(erlang, "filelib", "ensure_dir")
 fn ensure_dir(path: String) -> Dynamic
 
+@external(erlang, "file", "make_dir")
+fn make_dir(directory: String) -> Dynamic
+
 @external(erlang, "file", "delete")
 fn delete_file(path: String) -> Dynamic
+
+@external(erlang, "file", "del_dir_r")
+fn del_dir_r(path: String) -> Dynamic
 
 @external(erlang, "file", "open")
 fn open_file(path: String, modes: List(Mode)) -> Result(File, Dynamic)
@@ -307,16 +1012,25 @@ fn close_file(file: File) -> Dynamic
 fn pread(file: File, at: Int, size: Int) -> Dynamic
 
 @external(erlang, "file", "change_mode")
-fn change_mode(path: String, mode: Int) -> Dynamic
+fn change_file_mode(path: String, mode: Int) -> Dynamic
 
 @external(erlang, "file", "write")
 fn write_file(file: File, bytes: BitArray) -> Dynamic
+
+@external(erlang, "file", "write_file")
+fn write_file_bytes(path: String, bytes: BitArray) -> Dynamic
+
+@external(erlang, "file", "write_file")
+fn write_file_modes(path: String, bytes: BitArray, modes: List(Mode)) -> Dynamic
 
 @external(erlang, "file", "sync")
 fn sync_file(file: File) -> Dynamic
 
 @external(erlang, "file", "rename")
-fn rename(from: String, to: String) -> Dynamic
+fn rename_file(from: String, to: String) -> Dynamic
+
+@external(erlang, "file", "copy")
+fn copy_file(from: String, to: String) -> Result(Int, Dynamic)
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(modifiers: List(Atom)) -> Int

@@ -4,8 +4,10 @@ The defects: a group run for a subject its matcher does not match, a later
 block, halt or argument replacement winning over an earlier one, context or
 notes lost or reordered, a command that crashes, prints nonsense or outlives
 its timeout failing closed instead of open with a note, plain output from a
-prompt hook not taken as context, and a block from a PostToolUse or Stop
-hook not marked as that hook's input. The runner is its own process with
+prompt hook not taken as context, a block from a PostToolUse or Stop
+hook not marked as that hook's input, a verdict past its byte budget printed
+whole or with a decision field dropped, and a hooks.json at its 1 MiB bound
+refused or one past it read. The runner is its own process with
 the request on stdin, as the hooks extension starts it, so the test starts
 it the same way; a daemon adds nothing.
 """
@@ -21,8 +23,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))
+sys.path.insert(0, str(ROOT / "python"))
 import hypothesis_profiles  # noqa: E402
 from hypothesis import given, settings, strategies as st  # noqa: E402
+from albedo_hook_command import VERDICT_LIMIT, bounded, verdict  # noqa: E402
 
 RUNNER = ROOT / "python" / "albedo_hook_command.py"
 EVENTS = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"]
@@ -116,8 +120,17 @@ groups = st.lists(
 
 
 def run(config: object, event: str, subject: str, cwd: str) -> dict:
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as file:
-        json.dump(config, file)
+    return run_bytes(json.dumps(config).encode(), event, subject, cwd)
+
+
+def run_bytes(config: bytes, event: str, subject: str, cwd: str) -> dict:
+    return json.loads(run_line(config, event, subject, cwd))
+
+
+def run_line(config: bytes, event: str, subject: str, cwd: str) -> bytes:
+    """The runner's output line for `config`."""
+    with tempfile.NamedTemporaryFile("wb", suffix=".json", delete=False) as file:
+        file.write(config)
     request = {
         "event": event,
         "subject": subject,
@@ -139,7 +152,7 @@ def run(config: object, event: str, subject: str, cwd: str) -> dict:
         process.stdin.close()
         process.stdout.close()
         process.wait(timeout=30)
-        return json.loads(line)
+        return line
     finally:
         Path(file.name).unlink()
 
@@ -193,6 +206,120 @@ class HookCommandTests(unittest.TestCase):
         self.assertIsNone(verdict["block"])
         self.assertEqual(len(verdict["notes"]), 1)
         self.assertIn("failed open", verdict["notes"][0])
+
+    @settings(max_examples=hypothesis_profiles.cases(10))
+    @given(st.sampled_from(["utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-8-sig"]))
+    def test_a_config_that_is_not_plain_utf8_fails_open(self, encoding):
+        # Valid JSON in another encoding, or behind a byte-order mark, that
+        # would block if it were read. The runner reads the file as bounded
+        # bytes; handing those to `json.loads` would detect UTF-16 and UTF-32
+        # and strip the mark.
+        config = {
+            "hooks": {
+                "Stop": [
+                    {"hooks": [{"type": "command", "command": "echo NO >&2; exit 2"}]}
+                ]
+            }
+        }
+        with tempfile.TemporaryDirectory() as cwd:
+            verdict = run_bytes(json.dumps(config).encode(encoding), "Stop", "", cwd)
+        self.assertIsNone(verdict["block"])
+        self.assertEqual(len(verdict["notes"]), 1)
+        self.assertIn("failed open", verdict["notes"][0])
+
+    @settings(max_examples=hypothesis_profiles.cases(200))
+    @given(
+        st.one_of(st.none(), st.text(max_size=300)),
+        st.one_of(st.none(), st.text(max_size=300)),
+        st.one_of(st.none(), st.text(max_size=300)),
+        st.lists(st.text(max_size=200), max_size=12),
+        st.lists(st.text(max_size=200), max_size=12),
+        st.integers(300, 4000),
+    )
+    def test_a_verdict_keeps_its_decisions_within_its_budget(
+        self, block, halt, arguments, context, notes, limit
+    ):
+        whole = verdict(
+            block=block, halt=halt, arguments=arguments, context=context, notes=notes
+        )
+        out = bounded(whole, limit)
+        self.assertLessEqual(len(json.dumps(out)), limit)
+        if len(json.dumps(whole)) <= limit:
+            self.assertEqual(out, whole)
+            return
+        decisions = verdict(block=block, halt=halt, arguments=arguments)
+        if len(json.dumps(decisions)) + 256 <= limit:
+            self.assertEqual(
+                (out["block"], out["halt"], out["arguments"]), (block, halt, arguments)
+            )
+            self.assertTrue(is_subsequence(out["context"], context))
+            self.assertTrue(is_subsequence(out["notes"][:-1], notes))
+        else:
+            self.assertIsNotNone(out["halt"])
+            self.assertIsNone(out["block"])
+
+    @settings(max_examples=hypothesis_profiles.cases(100))
+    @given(
+        st.lists(st.text(max_size=6), max_size=6),
+        st.lists(st.text(max_size=6), max_size=6),
+        st.integers(0, 150),
+        st.integers(0, 2000),
+    )
+    def test_a_verdict_of_many_entries_stays_within_its_budget(
+        self, context, notes, repeats, over
+    ):
+        # Hundreds of small entries, each budgeted with the ", " before it, at
+        # a limit from the whole verdict's own size down to 2000 bytes under.
+        whole = verdict(context=context * repeats, notes=notes * repeats)
+        limit = max(300, len(json.dumps(whole)) - over)
+        out = bounded(whole, limit)
+        self.assertLessEqual(len(json.dumps(out)), limit)
+        if over == 0:
+            self.assertEqual(out, whole)
+
+    def test_five_thousand_empty_notes_stay_within_their_budget(self):
+        # A regression: budgeting one byte per ", " printed 1,034 bytes here.
+        out = bounded(verdict(notes=[""] * 5000), 1000)
+        self.assertLessEqual(len(json.dumps(out)), 1000)
+
+    def test_a_block_survives_notes_past_the_budget(self):
+        # Nine hooks each print a 1 MiB message beside one that blocks.
+        big = (
+            f"{sys.executable} -c "
+            '"import json; print(json.dumps({\\"systemMessage\\": \\"x\\" * 1000000}))"'
+        )
+        hooks = [{"type": "command", "command": big} for _ in range(9)]
+        hooks.append({"type": "command", "command": "echo NO >&2; exit 2"})
+        config = {"hooks": {"PreToolUse": [{"hooks": hooks}]}}
+        with tempfile.TemporaryDirectory() as cwd:
+            line = run_line(json.dumps(config).encode(), "PreToolUse", "x", cwd)
+        self.assertLessEqual(len(line), VERDICT_LIMIT + 1)
+        self.assertEqual(json.loads(line)["block"], "NO")
+
+    @settings(max_examples=hypothesis_profiles.cases(4))
+    @given(st.sampled_from([0, 1]))
+    def test_a_config_is_read_up_to_its_bound(self, over):
+        config = {
+            "hooks": {
+                "Stop": [
+                    {"hooks": [{"type": "command", "command": "echo NO >&2; exit 2"}]}
+                ]
+            }
+        }
+        text = json.dumps(config).encode()
+        padded = text + b" " * (1_048_576 + over - len(text))
+        with tempfile.TemporaryDirectory() as cwd:
+            verdict_ = run_bytes(padded, "Stop", "", cwd)
+        if over:
+            self.assertIsNone(verdict_["block"])
+            self.assertEqual(len(verdict_["notes"]), 1)
+        else:
+            self.assertEqual(verdict_["block"], "[Stop hook] NO")
+
+
+def is_subsequence(part: list[str], whole: list[str]) -> bool:
+    items = iter(whole)
+    return all(any(item == candidate for candidate in items) for item in part)
 
 
 if __name__ == "__main__":

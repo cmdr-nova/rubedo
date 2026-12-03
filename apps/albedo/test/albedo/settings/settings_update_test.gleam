@@ -199,7 +199,7 @@ fn verify_global_choices() -> Nil {
   )
   json.parse(read(), decode.at(["unrelated", "keep"], decode.bool))
   |> should.equal(Ok(True))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 fn each_invalid(

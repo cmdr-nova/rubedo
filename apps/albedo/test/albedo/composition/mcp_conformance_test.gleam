@@ -1149,7 +1149,7 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
     == after_first.cursor
   assert events_ledger.remove(scope, owner, subscription.id) == Ok(True)
   end_manager(second.pid)
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
   stop(fake)
 }
 
@@ -1290,7 +1290,7 @@ pub fn events_manager_ends_a_closed_session_and_leaves_idle_ones_alone_test() ->
   assert events_ledger.list(scope, "disabled")
     == Ok([events_ledger.Subscription(..disabled, next_at: 0)])
   end_manager(manager.pid)
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 /// A pair held its lease for all of its due subscriptions, so nine pairs on
@@ -1322,7 +1322,7 @@ pub fn events_manager_shares_leases_between_pairs_poll_by_poll_test() -> Nil {
   let early = poll_owners(fake) |> list.take(18) |> list.unique
   assert list.length(early) == 9
   end_manager(manager.pid)
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
   stop(fake)
 }
 
@@ -1372,7 +1372,7 @@ pub fn a_header_mismatch_lists_the_event_types_again_and_asks_once_more_test() -
   assert sub.failures == 0
   assert sub.detail == None
   end_manager(manager.pid)
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
   stop(fake)
 }
 

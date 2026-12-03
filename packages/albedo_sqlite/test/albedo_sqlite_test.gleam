@@ -238,7 +238,7 @@ pub fn the_pool_reads_and_refuses_writes_test() -> Nil {
     readers.run(pool, fn(db) {
       sqlight.exec("INSERT INTO items VALUES (4)", db)
     })
-  readers.close(pool)
+  let assert Ok(Nil) = readers.close(pool)
   assert readers.run(pool, fn(db) { count(db) }) == Error(Nil)
   let _ = albedo_sqlite.close(writer)
   Nil
@@ -255,7 +255,7 @@ pub fn closing_backfills_every_commit_test() -> Nil {
   let assert Ok(worker) = checkpoint.start("file:" <> path <> "?mode=rw", path)
   let assert Ok(Nil) =
     sqlight.exec("INSERT INTO items VALUES (1), (2), (3)", writer)
-  checkpoint.close(worker)
+  let assert Ok(Nil) = checkpoint.close(worker)
   // An immutable connection reads the database file alone, never the WAL.
   let assert Ok(file) = sqlight.open("file:" <> path <> "?immutable=1")
   assert count(file) == Ok(3)

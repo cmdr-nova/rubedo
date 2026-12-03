@@ -367,7 +367,7 @@ pub fn the_kernel_reads_clips_the_way_the_daemon_does_test() -> Nil {
   )
   |> should.equal(list.map(expected, fn(pair) { #(pair.0, mime_json(pair.1)) }))
   let assert Ok(_) = python.stop(kernel)
-  store.close(store)
+  assert store.close(store) == Ok(Nil)
 }
 
 fn mime_json(mime: Option(String)) -> String {

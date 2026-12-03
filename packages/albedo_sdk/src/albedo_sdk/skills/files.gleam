@@ -17,7 +17,6 @@ import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
-import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -178,7 +177,7 @@ fn selected(
   source: String,
   resolved: String,
 ) -> Selected {
-  let assert Ok(directory) = realpath(dirname(source))
+  let assert Ok(directory) = realpath(albedo_file.dirname(source))
   let assert Ok(identity) = selection_identity(directory, resolved)
   Selected(name, description, source, directory, resolved, identity)
 }
@@ -267,8 +266,8 @@ fn roots(workspace: String, home: String) -> List(String) {
     case base {
       "" -> []
       _ -> [
-        join([base, ".albedo", "skills"]),
-        join([base, ".agents", "skills"]),
+        albedo_file.join_all([base, ".albedo", "skills"]),
+        albedo_file.join_all([base, ".agents", "skills"]),
       ]
     }
   }
@@ -318,7 +317,10 @@ fn root_entries(root: String) -> RootListing {
     Ok(resolved) ->
       case file_info.list(resolved) {
         Ok(entries) ->
-          RootEntries(absname(root), list.sort(entries, string.compare))
+          RootEntries(
+            albedo_file.absolute(root),
+            list.sort(entries, string.compare),
+          )
         Error(file_info.Missing) -> RootMissing
         Error(file_info.Unreadable(reason)) ->
           case atom.to_string(reason) {
@@ -339,8 +341,8 @@ fn scan_entries(entries: List(String), root: String, pass: Pass) -> Pass {
     [] -> pass
     _ if pass.count >= max_skills -> Pass(..pass, limited: True)
     [entry, ..rest] -> {
-      let path = join([root, entry])
-      let source = join([path, "SKILL.md"])
+      let path = albedo_file.join_all([root, entry])
+      let source = albedo_file.join_all([path, "SKILL.md"])
       let id = "skills:" <> source
       case candidate(path, entry) {
         Skip -> scan_entries(rest, root, pass)
@@ -429,7 +431,7 @@ fn candidate(path: String, entry: String) -> Entry {
         Ok(directory) ->
           case file_info.read(directory) {
             Ok(file_info.Info(kind: file_info.Directory, ..)) ->
-              parse_skill(join([directory, "SKILL.md"]), entry)
+              parse_skill(albedo_file.join_all([directory, "SKILL.md"]), entry)
             _ -> Skip
           }
         Error(_) -> Invalid("skill directory cannot be resolved")
@@ -528,13 +530,14 @@ fn input_entries(
     [] -> #(sources, count)
     _ if count >= max_skills -> #([Limited(root), ..sources], count)
     [entry, ..rest] -> {
-      let path = join([root, entry])
+      let path = albedo_file.join_all([root, entry])
       case link_info(path) {
         Ok(file_info.Info(kind: file_info.Directory, ..))
         | Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
           case file_info.read(path) {
             Ok(file_info.Info(kind: file_info.Directory, ..)) -> {
-              let fingerprint = bounded_fingerprint(join([path, "SKILL.md"]))
+              let fingerprint =
+                bounded_fingerprint(albedo_file.join_all([path, "SKILL.md"]))
               input_entries(
                 rest,
                 root,
@@ -577,7 +580,7 @@ type Fingerprint {
 }
 
 fn bounded_fingerprint(path: String) -> Fingerprint {
-  let directory = realpath(dirname(path))
+  let directory = realpath(albedo_file.dirname(path))
   case realpath(path) {
     Ok(actual) -> {
       let identity = case directory {
@@ -687,7 +690,7 @@ pub fn read_resource(
 /// files are still the ones the session selected and its frontmatter still
 /// says the same.
 fn check_selected(skill: Recorded) -> Result(#(String, String), String) {
-  case realpath(dirname(skill.source)), realpath(skill.source) {
+  case realpath(albedo_file.dirname(skill.source)), realpath(skill.source) {
     Ok(directory), Ok(canonical) -> {
       let same =
         directory == skill.directory
@@ -795,10 +798,10 @@ fn walk_entries(
         True -> Walk(..walk, truncated: True)
         False -> {
           let assert [name, ..rest] = names
-          let lexical = join([directory, name])
+          let lexical = albedo_file.join_all([directory, name])
           let path = case relative {
             "" -> name
-            _ -> join([relative, name])
+            _ -> albedo_file.join_all([relative, name])
           }
           let counted = Walk(..walk, entries: walk.entries + 1)
           let walk = case realpath(lexical) {
@@ -842,7 +845,7 @@ fn read_selected_resource(
   case valid_relative(relative) {
     False -> Error("resource must be a relative path without parent traversal")
     True ->
-      case realpath(join([root, relative])) {
+      case realpath(albedo_file.join_all([root, relative])) {
         Ok(actual) -> read_page(actual, offset, limit)
         Error(reason) ->
           case reason == atom.create("enoent") {
@@ -879,9 +882,9 @@ fn read_page(path: String, offset: Int, limit: Int) -> Result(Page, String) {
 
 fn valid_relative(relative: String) -> Bool {
   relative != ""
-  && pathtype(relative) == atom.create("relative")
+  && !albedo_file.is_absolute(relative)
   && !string.contains(relative, "\u{0}")
-  && list.all(split(relative), fn(part) {
+  && list.all(albedo_file.split(relative), fn(part) {
     part != "" && part != "." && part != ".."
   })
 }
@@ -892,14 +895,14 @@ fn valid_relative(relative: String) -> Bool {
 /// `path` made absolute with every symbolic link resolved, one component at
 /// a time.
 fn realpath(path: String) -> Result(String, Atom) {
-  resolve_path(absname(path), 0)
+  resolve_path(albedo_file.absolute(path), 0)
 }
 
 fn resolve_path(path: String, hops: Int) -> Result(String, Atom) {
   case hops > max_link_hops {
     True -> Error(atom.create("eloop"))
     False -> {
-      let assert [root, ..parts] = split(absname(path))
+      let assert [root, ..parts] = albedo_file.split(albedo_file.absolute(path))
       resolve_parts(root, parts, hops)
     }
   }
@@ -915,13 +918,13 @@ fn resolve_parts(
       case link_info(current) {
         Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
           resolve_link(current, [], hops)
-        Ok(_) -> Ok(absname(current))
+        Ok(_) -> Ok(albedo_file.absolute(current))
         Error(reason) -> Error(file_info.reason(reason))
       }
     [".", ..rest] -> resolve_parts(current, rest, hops)
-    ["..", ..rest] -> resolve_parts(dirname(current), rest, hops)
+    ["..", ..rest] -> resolve_parts(albedo_file.dirname(current), rest, hops)
     [part, ..rest] -> {
-      let next = join([current, part])
+      let next = albedo_file.join_all([current, part])
       case link_info(next) {
         Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
           resolve_link(next, rest, hops)
@@ -937,16 +940,15 @@ fn resolve_link(
   rest: List(String),
   hops: Int,
 ) -> Result(String, Atom) {
-  case read_link(link) {
+  case albedo_file.read_link(link) {
     Ok(target) -> {
-      let target = charlist.to_string(target)
-      let base = case pathtype(target) == atom.create("absolute") {
+      let base = case albedo_file.is_absolute(target) {
         True -> target
-        False -> join([dirname(link), target])
+        False -> albedo_file.join_all([albedo_file.dirname(link), target])
       }
-      resolve_path(join([base, ..rest]), hops + 1)
+      resolve_path(albedo_file.join_all([base, ..rest]), hops + 1)
     }
-    Error(reason) -> Error(reason)
+    Error(err) -> Error(file_info.reason(err))
   }
 }
 
@@ -1035,21 +1037,3 @@ fn limit_diagnostics(diagnostics: List(String)) -> List(String) {
       ])
   }
 }
-
-@external(erlang, "filename", "join")
-fn join(parts: List(String)) -> String
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "filename", "absname")
-fn absname(path: String) -> String
-
-@external(erlang, "filename", "split")
-fn split(path: String) -> List(String)
-
-@external(erlang, "filename", "pathtype")
-fn pathtype(path: String) -> Atom
-
-@external(erlang, "file", "read_link")
-fn read_link(path: String) -> Result(Charlist, Atom)

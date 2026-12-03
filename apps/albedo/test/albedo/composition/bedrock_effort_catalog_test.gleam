@@ -285,7 +285,7 @@ fn upstream(home: String, profile: String) -> harness.Upstream {
       key_environment.empty(),
       harness.unscoped(ledger),
     ))
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   upstream
 }
 

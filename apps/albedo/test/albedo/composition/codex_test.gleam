@@ -534,14 +534,16 @@ fn sign_in_codex(creds: Dynamic, token: String) -> #(String, Dynamic) {
       #(dynamic.string("refresh"), dynamic.string("refresh-" <> token)),
       #(dynamic.string("expires"), dynamic.int(9_999_999_999_999)),
     ])
-  auth_accounts.signed_in(
-    creds,
-    login.store,
-    credential,
-    login.account,
-    login.account(credential).id,
-    "codex",
-  )
+  let assert Ok(signed_in) =
+    auth_accounts.signed_in(
+      creds,
+      login.store,
+      credential,
+      login.account,
+      login.account(credential).id,
+      "codex",
+    )
+  signed_in
 }
 
 fn codex_labels(creds: Dynamic) -> List(#(String, String)) {
@@ -606,7 +608,7 @@ pub fn chatgpt_accounts_are_a_user_in_a_workspace_test() -> Nil {
         ]),
       ),
     ])
-  let joined =
+  let assert Ok(joined) =
     auth_accounts.joined(
       config,
       creds,

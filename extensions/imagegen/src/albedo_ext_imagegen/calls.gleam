@@ -297,7 +297,7 @@ pub fn run(
     Ok(Error(_)) -> uncertain("cancelled or expired")
     Error(Nil) -> {
       process.demonitor_process(monitor)
-      cancel_key(call.gate, call.key)
+      let _ = cancel_key(call.gate, call.key, timeout_ms + caller_grace_ms)
       uncertain("deadline exceeded")
     }
   }
@@ -305,31 +305,49 @@ pub fn run(
 
 /// Cancel a begun or running call and wait for its coordinator and worker to
 /// stop before releasing its slot. An unknown call is already gone.
-pub fn cancel(admission: Admission(a), session: String, call: String) -> Nil {
-  cancel_key(admission.gate, #(session, call))
+pub fn cancel(
+  admission: Admission(a),
+  session: String,
+  call: String,
+) -> Result(Nil, String) {
+  cancel_within(admission, session, call, timeout_ms + caller_grace_ms)
 }
 
-fn cancel_key(gate: Subject(Gate(a)), key: Key) -> Nil {
+@internal
+pub fn cancel_within(
+  admission: Admission(a),
+  session: String,
+  call: String,
+  wait_ms: Int,
+) -> Result(Nil, String) {
+  cancel_key(admission.gate, #(session, call), wait_ms)
+}
+
+fn cancel_key(
+  gate: Subject(Gate(a)),
+  key: Key,
+  wait_ms: Int,
+) -> Result(Nil, String) {
   case gate_call(gate, Cancel(key, _)) {
     Ok(Ok(call)) -> {
       let monitor = process.monitor(call.pid)
       let stopped =
         process.new_selector()
         |> process.select_specific_monitor(monitor, fn(_) { Nil })
-        |> process.selector_receive(timeout_ms + caller_grace_ms)
+        |> process.selector_receive(wait_ms)
       case stopped {
         Ok(Nil) -> {
           let _ = gate_call(gate, Reap(key, call.pid, _))
-          Nil
+          Ok(Nil)
         }
         Error(Nil) -> {
           process.demonitor_process(monitor)
-          panic as "image cancellation timeout"
+          Error("image cancellation timed out")
         }
       }
     }
-    Ok(Error(Nil)) -> Nil
-    Error(_) -> panic as "image cancellation unavailable"
+    Ok(Error(Nil)) -> Ok(Nil)
+    Error(_) -> Error("image cancellation unavailable")
   }
 }
 

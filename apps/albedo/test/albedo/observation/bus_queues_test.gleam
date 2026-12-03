@@ -177,7 +177,7 @@ pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
       session_collection.page(ledger, combined, Some(key), 1)
     assert last.info.id == "membership-007"
   })
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 /// The limits are exact: 256 events or 1 MiB fit, one more event or byte

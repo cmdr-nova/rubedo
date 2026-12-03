@@ -584,7 +584,7 @@ pub fn owner_memory_ledger_fails_closed_when_discord_attachment_is_unavailable_t
       sql.pending(conn, "s") |> albedo_sqlite.optional_first
     })
   stop_peers()
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
@@ -636,8 +636,7 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
       None,
     ))
   stop_peers()
-  store.close(db)
-
+  assert store.close(db) == Ok(Nil)
   // When Discord is not installed at all, Honcho sees NotInstalled and proceeds.
   let db2 = test_store()
   let assert Ok(#(reg2, stop_peers2)) = peers.start(["honcho"])
@@ -673,7 +672,7 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
       None,
     ))
   stop_peers2()
-  store.close(db2)
+  assert store.close(db2) == Ok(Nil)
 }
 
 /// A `!recall` job can be authorized while the Discord bot is still
@@ -796,7 +795,7 @@ pub fn recall_reply_refused_before_sending_is_kept_and_sent_at_most_once_test() 
   assert pending() == None
   assert sent() == ["remembered"]
   stop_peers()
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 fn drain(sends: process.Subject(String), seen: List(String)) -> List(String) {

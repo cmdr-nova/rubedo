@@ -54,7 +54,9 @@ pub fn join(
   connect: fn(String, Dynamic, Dynamic, Owners) ->
     Result(#(Endpoint, Catalogue), Failure),
 ) -> Result(Joined, Failure) {
-  let fingerprint = servers.fingerprint(config, secrets)
+  use fingerprint <- result.try(
+    servers.fingerprint(config, secrets) |> result.map_error(Invalid),
+  )
   case catalogue.saved(cache.0(name, fingerprint)) {
     Some(catalogue) ->
       Ok(#(

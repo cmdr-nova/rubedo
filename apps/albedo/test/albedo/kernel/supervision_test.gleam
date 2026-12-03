@@ -50,7 +50,7 @@ pub fn deadline_ends_the_group_and_reports_it_test() -> Nil {
   outcome.status |> should.equal(cell_status.Succeeded)
   outcome.value |> should.equal("(True, True, 'gone', True, True, True)")
   let assert Ok(_) = python.stop(kernel)
-  store.close(store)
+  assert store.close(store) == Ok(Nil)
 }
 
 pub fn command_exit_ends_a_descendant_that_holds_output_test() -> Nil {
@@ -71,7 +71,7 @@ pub fn command_exit_ends_a_descendant_that_holds_output_test() -> Nil {
   outcome.status |> should.equal(cell_status.Succeeded)
   outcome.value |> should.equal("(False, True, 'gone', True)")
   let assert Ok(_) = python.stop(kernel)
-  store.close(store)
+  assert store.close(store) == Ok(Nil)
 }
 
 pub fn stop_ends_a_running_job_group_test() -> Nil {
@@ -99,5 +99,5 @@ pub fn stop_ends_a_running_job_group_test() -> Nil {
     )
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
-  store.close(store)
+  assert store.close(store) == Ok(Nil)
 }

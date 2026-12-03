@@ -435,6 +435,8 @@ fn read_whole(
         |> result.map_error(fn(failure) {
           case failure {
             active_output_store.Expired -> "active_output_expired"
+            active_output_store.InsideCharacter ->
+              "active output offset is inside a character"
             active_output_store.Unreadable ->
               "active output content is unavailable"
           }

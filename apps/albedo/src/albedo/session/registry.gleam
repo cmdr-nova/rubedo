@@ -505,7 +505,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       let host = state.host
       withdraw_host(process.self())
       process.spawn_unlinked(fn() {
-        drain.within(deadline_ms, halt, fn(step) {
+        drain.within(deadline_ms, halt, fn(step, ends) {
           case stop_kernels {
             True -> Nil
             False ->
@@ -519,7 +519,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
             fn() { close_workers(workers) },
           )
           step("stopping terminals", fn() { terminals.stop_all() })
-          step("stopping the runtime", fn() { runtime.stop(host) })
+          step("stopping the runtime", fn() { stop_runtime(host, ends) })
         })
       })
       actor.continue(State(..state, stage: Closing))
@@ -557,6 +557,14 @@ fn refuse(state: State, message: Message) -> Nil {
     | MailWaiting
     | Shutdown(..) -> Nil
   }
+}
+
+/// The drain's last step: stops `host` by a margin before `ends`, the
+/// drain's deadline, so the runtime's own waits end and it answers before
+/// the drain gives up on the step.
+@internal
+pub fn stop_runtime(host: runtime.Runtime, ends: Int) -> Nil {
+  runtime.stop_by(host, ends - drain.step_margin_ms)
 }
 
 fn close_workers(workers: List(session.Session)) -> Nil {

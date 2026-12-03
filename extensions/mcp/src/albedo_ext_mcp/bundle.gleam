@@ -177,11 +177,10 @@ pub fn probe_overlay(
     ),
   )
   let catalogues =
-    albedo_protect.attempt(fn() {
-      list.map(joined, fn(server) {
-        let #(name, config, secrets, found, _) = server
-        #(name, servers.fingerprint(config, secrets), catalogue.encode(found))
-      })
+    list.try_map(joined, fn(server) {
+      let #(name, config, secrets, found, _) = server
+      use fingerprint <- result.map(servers.fingerprint(config, secrets))
+      #(name, fingerprint, catalogue.encode(found))
     })
   preparation.close_joined(joined)
   result.replace_error(catalogues, invalid_overlay)

@@ -370,14 +370,20 @@ fn token_mac(secret: String, encoded: String) -> BitArray {
 
 /// At most `limit` bytes of `text` from byte `offset`, ending on a UTF-8
 /// boundary: the slice, where it ends, and whether that is the end of
-/// `text`. Only bytes are inspected, so `text` may be any binary.
+/// `text`. `offset` must be the end of `text` or a byte that is not a UTF-8
+/// continuation byte, so a slice never starts inside a character. Only bytes
+/// are inspected, so `text` may be any binary.
 pub fn content_slice(
   text: String,
   offset: Int,
   limit: Int,
 ) -> Result(#(String, Int, Bool), String) {
   let size = string.byte_size(text)
-  case offset >= 0 && offset <= size {
+  case
+    offset >= 0
+    && offset <= size
+    && { offset == size || !continuation(byte_at(text, offset)) }
+  {
     False -> Error("invalid content offset")
     True -> {
       let end = utf8_end(text, int.min(size, offset + limit), size)
@@ -391,11 +397,16 @@ fn utf8_end(text: String, end: Int, size: Int) -> Int {
     True, _ -> end
     False, True -> 0
     False, False ->
-      case int.bitwise_and(byte_at(text, end), 0xC0) == 0x80 {
+      case continuation(byte_at(text, end)) {
         True -> utf8_end(text, end - 1, size)
         False -> end
       }
   }
+}
+
+/// A UTF-8 continuation byte, `10xxxxxx`.
+fn continuation(byte: Int) -> Bool {
+  int.bitwise_and(byte, 0xC0) == 0x80
 }
 
 pub fn content_preview(text: String, limit: Int) -> String {

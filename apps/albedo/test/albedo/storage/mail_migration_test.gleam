@@ -150,7 +150,7 @@ pub fn old_kinds_are_copied_without_losing_mail_or_indexes_test() -> Nil {
   |> should.equal(Ok(Nil))
   store_fixture.read(db, "SELECT letter FROM mail_stops", [], decode.dynamic)
   |> should.equal(Ok([]))
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 /// The table as main's daemon created it: events said in their kind when they
@@ -207,7 +207,7 @@ pub fn main_event_kinds_split_into_kind_and_delivery_test() -> Nil {
       #("d", "request", "steer"),
     ]),
   )
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 pub fn startup_repairs_remote_letters_left_pointing_at_a_retired_mail_table_test() -> Nil {
@@ -251,5 +251,5 @@ pub fn startup_repairs_remote_letters_left_pointing_at_a_retired_mail_table_test
     decode.field(0, decode.string, decode.success),
   )
   |> should.equal(Ok(["a"]))
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }

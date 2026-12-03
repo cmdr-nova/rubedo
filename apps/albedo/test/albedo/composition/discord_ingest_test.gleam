@@ -372,5 +372,5 @@ pub fn ingest_posts_each_letter_once_by_its_channel_rules_test_() -> albedo_prop
     assert letters(db) == model.letters
     model
   })
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }

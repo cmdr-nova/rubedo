@@ -142,6 +142,6 @@ pub fn the_worktree_filter_follows_the_checkouts_rule_test_() -> albedo_property
       })
     })
   }
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   result
 }

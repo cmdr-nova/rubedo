@@ -8,12 +8,13 @@ import albedo_sdk/extension
 import albedo_sdk/helper
 import albedo_sdk/hook
 import albedo_sdk/settings
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
@@ -68,11 +69,48 @@ fn fire(
       #("subject", quote(subject)),
       #("input", input),
     ])
-  case run(config, name, request) {
-    Ok(answer) ->
+  evaluate(config, name, request)
+}
+
+/// Runs the commands `config` sets for `event`, answering the helper's
+/// verdict, or proceeding without starting it when there are none. An
+/// oversized file fails open in Gleam without spawning the helper.
+@internal
+pub fn evaluate(
+  config: String,
+  event: String,
+  request: String,
+) -> hook.Verdict {
+  case config_state(config, event) {
+    Absent | Unconfigured -> hook.proceed
+    Oversized ->
+      failed(
+        config <> " exceeds " <> int.to_string(max_config_bytes) <> " bytes",
+      )
+    // The helper enforces each command's own timeout; this only stops
+    // waiting on a helper that outlives every one of them.
+    Configured ->
+      answer(helper.run("albedo_hook_command.py", "hook", request, 660_000))
+  }
+}
+
+/// The verdict a helper run gives. Hooks fail open when they cannot be asked,
+/// but a helper that overflowed its output may have been answering with a
+/// block among it, so that ends the turn instead: acting on part of an
+/// answer could drop a denial.
+@internal
+pub fn answer(outcome: helper.Outcome) -> hook.Verdict {
+  case outcome {
+    helper.Exited(0, output) -> {
+      let answer = string.trim(output)
       json.parse(answer, verdict())
       |> result.lazy_unwrap(fn() { failed("its helper answered " <> answer) })
-    Error(reason) -> failed(reason)
+    }
+    helper.Exited(status, output) ->
+      failed("its helper exited " <> int.to_string(status) <> ": " <> output)
+    helper.Overflowed(_) -> closed("its helper's verdict was too large to read")
+    helper.StartFailed(reason) -> failed(reason)
+    helper.TimedOut -> failed("its helper did not answer")
   }
 }
 
@@ -109,6 +147,11 @@ fn failed(reason: String) -> hook.Verdict {
   hook.Verdict(..hook.proceed, notes: ["hooks failed open: " <> reason])
 }
 
+fn closed(reason: String) -> hook.Verdict {
+  let reason = "hooks failed closed: " <> reason
+  hook.Verdict(..hook.proceed, halt: Some(reason), notes: [reason])
+}
+
 /// A JSON object from members that are already JSON text, so a tool call's
 /// arguments ride along unparsed.
 fn object(members: List(#(String, String))) -> String {
@@ -132,50 +175,48 @@ fn raw(text: String) -> String {
   }
 }
 
-/// Runs the commands `config` sets for `event`, answering the helper's
-/// verdict, or `{}` without starting it when there are none.
-fn run(
-  config: String,
-  event: String,
-  request: String,
-) -> Result(String, String) {
-  case configured(config, event) {
-    False -> Ok("{}")
-    // The helper enforces each command's own timeout; this only stops
-    // waiting on a helper that outlives every one of them.
-    True ->
-      case helper.run("albedo_hook_command.py", "hook", request, 660_000) {
-        helper.Exited(0, output) -> Ok(string.trim(output))
-        helper.Exited(status, output) ->
-          Error("its helper exited " <> int.to_string(status) <> ": " <> output)
-        helper.StartFailed(reason) -> Error(reason)
-        helper.TimedOut -> Error("its helper did not answer")
-      }
-  }
+const max_config_bytes = 1_048_576
+
+type ConfigState {
+  Absent
+  Unconfigured
+  Configured
+  Oversized
 }
 
 /// Whether `config` may set a command for `event`. A missing or unreadable
 /// file sets none, and neither does a `hooks` object without a non-empty list
-/// for the event. Anything else, including a file that does not parse, starts
-/// the helper so it can report the problem.
+/// for the event. Anything else, including a file that does not parse or
+/// exceeds `max_config_bytes`, counts as configured so evaluation reports it.
 pub fn configured(config: String, event: String) -> Bool {
-  case albedo_file.read(config) {
-    Error(_) -> False
-    Ok(bytes) -> {
-      let hooks =
-        decode.at(["hooks"], decode.dict(decode.string, decode.dynamic))
-      case json.parse_bits(bytes, hooks) {
-        Error(_) -> True
-        Ok(hooks) ->
-          case dict.get(hooks, event) {
-            Ok(commands) ->
-              case decode.run(commands, decode.list(decode.dynamic)) {
-                Ok([_, ..]) -> True
-                _ -> False
+  case config_state(config, event) {
+    Configured | Oversized -> True
+    Absent | Unconfigured -> False
+  }
+}
+
+fn config_state(config: String, event: String) -> ConfigState {
+  case albedo_file.read_prefix(config, max_config_bytes + 1) {
+    Error(_) -> Absent
+    Ok(bytes) ->
+      case bit_array.byte_size(bytes) > max_config_bytes {
+        True -> Oversized
+        False -> {
+          let hooks =
+            decode.at(["hooks"], decode.dict(decode.string, decode.dynamic))
+          case json.parse_bits(bytes, hooks) {
+            Error(_) -> Configured
+            Ok(hooks) ->
+              case dict.get(hooks, event) {
+                Ok(commands) ->
+                  case decode.run(commands, decode.list(decode.dynamic)) {
+                    Ok([_, ..]) -> Configured
+                    _ -> Unconfigured
+                  }
+                Error(_) -> Unconfigured
               }
-            Error(_) -> False
           }
+        }
       }
-    }
   }
 }

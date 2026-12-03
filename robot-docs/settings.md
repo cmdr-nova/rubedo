@@ -173,7 +173,11 @@ configuration PATCH. Omission preserves the current value, and `null` clears the
 custom prompt value. `assistant_name` has the same independent omitted, null, or
 set semantics. Clearing prompts does not reset the assistant label, model, or
 effort. A value without main `system` text keeps legacy `SYSTEM.md` and
-`APPEND_SYSTEM.md` behavior, including source-change invalidation.
+`APPEND_SYSTEM.md` behavior, including source-change invalidation. Each of those
+files is limited to 1 MiB.
+[`instruction_files.named`](../apps/albedo/src/albedo/workspace/instruction_files.gleam)
+fails session preparation on a larger file instead of skipping it, because a
+silently skipped `SYSTEM.md` would change the system prompt unnoticed.
 
 Human persona selectors load a definition first and submit its prompt value and
 assistant label. Applying preset model and effort defaults is a client choice

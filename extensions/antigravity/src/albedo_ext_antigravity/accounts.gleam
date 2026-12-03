@@ -278,7 +278,12 @@ pub fn quota_source() -> usage_feed.Source {
   )
 }
 
-fn heal(home: String, account: String, limits: List(usage_feed.Limit)) -> Nil {
+@internal
+pub fn heal(
+  home: String,
+  account: String,
+  limits: List(usage_feed.Limit),
+) -> Nil {
   let readings =
     list.map(limits, fn(limit) {
       #(limit.id, limit.used_percent, limit.resets_at)
@@ -317,25 +322,32 @@ fn heal_locked(
           |> result.unwrap([stored])
       }
       let now = albedo_clock.system_ms()
-      let #(changed, updated) =
-        list.map_fold(values, False, fn(changed, value) {
+      let result =
+        list.try_fold(values, #(False, []), fn(acc, value) {
+          let #(changed, updated) = acc
           case credential_store.object(value) {
             Ok(object) ->
               case heal_target(value, object, account) {
                 True -> {
-                  let healed = reconciled(object, value, readings, now)
-                  #(
-                    changed || healed != object,
+                  use healed <- result.map(reconciled(
+                    object,
+                    value,
+                    readings,
+                    now,
+                  ))
+                  #(changed || healed != object, [
                     credential_store.to_dynamic(healed),
-                  )
+                    ..updated
+                  ])
                 }
-                False -> #(changed, value)
+                False -> Ok(#(changed, [value, ..updated]))
               }
-            Error(_) -> #(changed, value)
+            Error(_) -> Ok(#(changed, [value, ..updated]))
           }
         })
-      case changed, stored {
-        True, Ok(stored) -> {
+      case result, stored {
+        Ok(#(True, updated)), Ok(stored) -> {
+          let updated = list.reverse(updated)
           let kept = case decode.run(stored, decode.list(decode.dynamic)) {
             Ok(_) -> credential_store.to_dynamic(updated)
             Error(_) ->
@@ -370,27 +382,23 @@ fn reconciled(
   value: Dynamic,
   readings: List(#(String, Option(Float), Option(Int))),
   now: Int,
-) -> credential_store.Object {
+) -> Result(credential_store.Object, Nil) {
   // A stored `limitedMeters` that is not an object fails the heal at the
   // storage boundary, as it always has, instead of being overwritten.
-  case dict.get(object, "limitedMeters") {
-    Ok(meters) ->
-      case credential_store.object(meters) {
-        Ok(_) -> Nil
-        Error(_) -> panic as "stored limitedMeters is not an object"
-      }
-    Error(_) -> Nil
-  }
+  use _ <- result.try(case dict.get(object, "limitedMeters") {
+    Ok(meters) -> credential_store.object(meters) |> result.replace(Nil)
+    Error(_) -> Ok(Nil)
+  })
   let #(remove_global, marked) = reconcile_marks(value, readings, now)
   let clean = case remove_global {
     True -> dict.delete(object, "limitedUntil")
     False -> object
   }
-  case dict.is_empty(marked) {
+  Ok(case dict.is_empty(marked) {
     True -> dict.delete(clean, "limitedMeters")
     False ->
       dict.insert(clean, "limitedMeters", credential_store.to_dynamic(marked))
-  }
+  })
 }
 
 pub fn expire(account: credentials.Stored(Account)) -> Nil {

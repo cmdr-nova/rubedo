@@ -331,10 +331,10 @@ kill it, and the check returns once that process has exited.
 
 The check reads files that a store closed just before it, as
 [`migration_test`](../apps/albedo/test/albedo/storage/migration_test.gleam)
-does. `store.close` returns once each of its connections is closed. The last of
-them moves the log into the database and removes the `-shm` file and then the
-`-wal` file. A check that ran between the two removals would find a log with
-commits but no index and refuse the home.
+does. `store.close` returns `Ok(Nil)` once each of its connections is closed.
+The last of them moves the log into the database and removes the `-shm` file and
+then the `-wal` file. A check that ran between the two removals would find a log
+with commits but no index and refuse the home.
 
 [`migration_test`](../apps/albedo/test/albedo/storage/migration_test.gleam)
 verifies that the three files are byte-identical after the check, both for a

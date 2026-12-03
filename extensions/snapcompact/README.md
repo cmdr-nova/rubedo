@@ -29,7 +29,7 @@ provider or model names, falling back to `rolling` when images are disabled. It
 expands tabs to 4 spaces, collapses carriage-return and line-feed runs, and
 strips ANSI CSI and OSC sequences over Unicode scalars (replacing invalid bytes
 with replacement characters). It then renders batches with `sdk/renderer`
-(`albedo-render`, 30 s timeout) through
+(`albedo-render`, 30 s for the whole run, its report kept within 4 MiB) through
 [`albedo_ports`](../../packages/albedo_ports/src/albedo_ports.gleam). Session
 transfer carries saved archive text so the destination re-renders frames on
 demand.

@@ -207,6 +207,6 @@ pub fn a_job_reads_page_by_page_and_refuses_what_it_cannot_serve_test() -> Nil {
       [],
     )
     == Answer(404, "job_not_found")
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
   scratch.cleanup(home)
 }

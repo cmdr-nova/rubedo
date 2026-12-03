@@ -76,7 +76,7 @@ pub fn full_inbox_refuses_new_delivery_test() -> Nil {
     )
   })
   |> should.equal(Ok([0]))
-  store.close(storage.ledger(db))
+  assert store.close(storage.ledger(db)) == Ok(Nil)
 }
 
 /// Statements the store runs while `run` runs, counted by tracing calls of
@@ -304,7 +304,7 @@ pub fn a_receipt_page_reads_a_page_not_the_history_test() -> Nil {
       webhooks.receipts(db, busy.id, "delivered", "a-09999", 50)
     }).1
   ids(last) |> should.equal(["a-10000", "z-00001", "z-00002", "z-00003"])
-  store.close(storage.ledger(db))
+  assert store.close(storage.ledger(db)) == Ok(Nil)
 }
 
 /// Overview reads share one queue lookup across every hook.
@@ -348,7 +348,7 @@ pub fn management_overviews_batch_queue_reads_test() -> Nil {
     })
   assert statements == 3
   overview |> should.equal(Ok(busy_overview))
-  store.close(storage.ledger(db))
+  assert store.close(storage.ledger(db)) == Ok(Nil)
 }
 
 /// The deliveries an older daemon left: delivered before its inbox
@@ -407,7 +407,7 @@ pub fn an_upgrade_files_each_delivery_once_test() -> Nil {
   // Each delivery that waited without a letter has exactly one now.
   ints(db, "SELECT count(*) FROM mail WHERE id LIKE 'waiting-%'")
   |> should.equal([2])
-  store.close(storage.ledger(db))
+  assert store.close(storage.ledger(db)) == Ok(Nil)
 }
 
 /// Sessions an import brings from an older daemon are settled as the import
@@ -432,5 +432,5 @@ pub fn an_import_settles_its_sessions_deliveries_test() -> Nil {
   settled |> should.equal(Ok(Nil))
   { statements < 200 } |> should.be_true
   shown(db, hook.id)
-  store.close(storage.ledger(db))
+  assert store.close(storage.ledger(db)) == Ok(Nil)
 }

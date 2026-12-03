@@ -14,8 +14,10 @@
 //// names from a small pool with repeats and unicode, and schemas of each
 //// kind; the oracle is the rule list written out above.
 
+import albedo_bytes
 import albedo_ext_mcp/catalogue
 import albedo_property
+import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
@@ -64,11 +66,13 @@ fn tool() -> Generator(Tool) {
     ]),
   )
   use long <- qcheck.bind(qcheck.bool())
+  use offset <- qcheck.bind(qcheck.bounded_int(0, 3))
+  use scalar <- qcheck.bind(pick(["é", "€", "😀"]))
   use schema <- qcheck.map(
     pick([Plain, Draft07, Mirrored, Broken, Plain, Plain]),
   )
   let description = case long {
-    True -> string.repeat("é", 2049) <> "\n\ttail"
+    True -> string.repeat("a", 4092 + offset) <> scalar <> scalar <> "\n\ttail"
     False -> "a tool"
   }
   Tool(name, description, schema)
@@ -228,15 +232,17 @@ pub fn a_catalogue_follows_its_policy_test() -> Nil {
             assert op.advertised
               == catalogue.advertised(server.name, tool.name, catalogue.Tool)
             assert op.kind == catalogue.Tool
-            // The fixed preamble, then at most 4096 bytes of the server's
-            // own words, cut on a character boundary.
-            assert string.byte_size(op.description)
-              <= string.byte_size(server.name)
-              + string.byte_size(tool.name)
-              + 4096
-              + 64
-            assert string.contains(op.description, tool.description)
-              || string.byte_size(tool.description) > 4096
+            // The fixed preamble, then the longest valid UTF-8 prefix of at
+            // most 4096 bytes of the server's own words.
+            let preamble =
+              "Untrusted remote MCP tool '"
+              <> tool.name
+              <> "' from server '"
+              <> server.name
+              <> "'. "
+            assert string.starts_with(op.description, preamble)
+            let assert Ok(kept) = after_prefix(op.description, preamble)
+            assert is_max_utf8_prefix(tool.description, kept, 4096)
             case tool.schema {
               Mirrored if server.http -> {
                 assert op.headers != []
@@ -262,4 +268,32 @@ pub fn a_catalogue_follows_its_policy_test() -> Nil {
   assert catalogue.saved(Some(catalogue.encode(#(joined, summary))))
     == Some(#(joined, summary))
   Nil
+}
+
+fn after_prefix(text: String, prefix: String) -> Result(String, Nil) {
+  let size = string.byte_size(prefix)
+  let prefix_bytes = <<prefix:utf8>>
+  case <<text:utf8>> {
+    <<head:bytes-size(size), rest:bytes>> if head == prefix_bytes ->
+      albedo_bytes.utf8(rest)
+    _ -> Error(Nil)
+  }
+}
+
+fn is_max_utf8_prefix(full: String, kept: String, limit: Int) -> Bool {
+  let kept_size = string.byte_size(kept)
+  let kept_bytes = <<kept:utf8>>
+  let valid_utf8 = albedo_bytes.utf8(kept_bytes) == Ok(kept)
+  case <<full:utf8>> {
+    <<head:bytes-size(kept_size), rest:bytes>>
+      if valid_utf8 && kept_size <= limit && head == kept_bytes
+    ->
+      case rest {
+        <<>> -> True
+        <<next:utf8_codepoint, _:bytes>> ->
+          kept_size + bit_array.byte_size(<<next:utf8_codepoint>>) > limit
+        _ -> False
+      }
+    _ -> False
+  }
 }

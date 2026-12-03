@@ -6,6 +6,7 @@
 //// runs commands receives the host's `Runner`. Callers decide what each
 //// outcome means.
 
+import albedo_bytes
 import albedo_clock
 import albedo_ports
 import gleam/bit_array
@@ -67,7 +68,10 @@ fn drain(
         deadline,
       )
     Ok(albedo_ports.Exited(status)) ->
-      Exited(status, unchecked_text(bit_array.concat(list.reverse(kept))))
+      Exited(
+        status,
+        albedo_bytes.utf8_lossy(bit_array.concat(list.reverse(kept))),
+      )
     Ok(_) -> drain(port, kept, size, cap, deadline)
     Error(Nil) -> {
       albedo_ports.kill(port)
@@ -75,8 +79,3 @@ fn drain(
     }
   }
 }
-
-/// The command's output as the caller's text. It is not checked: callers
-/// have always read the bytes the command wrote.
-@external(erlang, "gleam_stdlib", "identity")
-fn unchecked_text(bytes: BitArray) -> String

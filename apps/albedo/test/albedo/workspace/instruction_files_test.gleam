@@ -2,8 +2,9 @@
 //// The defects: a file read from the wrong location or under the wrong name
 //// (case, extension, the SYSTEM files taken for instructions), locations or
 //// directory entries out of order, a SYSTEM replacement read past its
-//// highest-priority match, an unreadable lower match failing the prompt, a
-//// disabled or oversized file loaded, a disabled file read at all, and the
+//// highest-priority match, an unreadable lower match failing the prompt, an
+//// oversized prompt file loaded or silently dropped, a disabled or oversized
+//// instruction file loaded, a disabled file read at all, and the
 //// 128-file limit counted after capability filtering. Real files in a scratch
 //// directory are the only way to reach discovery; a daemon adds nothing.
 
@@ -196,7 +197,7 @@ pub fn system_takes_the_first_match_and_append_takes_every_match_test_() -> albe
     }
     [first, ..] ->
       case first.content {
-        NotUtf8 -> {
+        NotUtf8 | Oversized -> {
           let assert Error(message) = replacement
           assert string.contains(message, display(first))
         }
@@ -213,7 +214,10 @@ pub fn system_takes_the_first_match_and_append_takes_every_match_test_() -> albe
       "APPEND_SYSTEM.md",
       instruction_files.All,
     )
-  case list.find(appended, fn(entry) { entry.content == NotUtf8 }), appended {
+  let unreadable = fn(entry: Entry) {
+    entry.content == NotUtf8 || entry.content == Oversized
+  }
+  case list.find(appended, unreadable), appended {
     Ok(entry), _ -> {
       let assert Error(message) = all
       assert string.contains(message, display(entry))
@@ -226,6 +230,39 @@ pub fn system_takes_the_first_match_and_append_takes_every_match_test_() -> albe
         == Ok(Some(string.join(list.map(appended, prompt_text), "\n\n")))
     }
   }
+}
+
+/// An oversized prompt file fails the read rather than being skipped, because
+/// `named` has no warning channel: a dropped SYSTEM.md or APPEND_SYSTEM.md
+/// would silently change the system prompt.
+pub fn oversized_prompt_files_fail_instead_of_being_skipped_test() -> Nil {
+  let layout =
+    Layout(
+      [
+        Entry(0, "SYSTEM.md", Oversized, True),
+        Entry(3, "SYSTEM.md", Text, True),
+        Entry(1, "APPEND_SYSTEM.md", Text, True),
+        Entry(4, "APPEND_SYSTEM.md", Oversized, True),
+      ],
+      True,
+    )
+  use workspace, home <- with_tree(layout)
+  let assert Error(system) =
+    instruction_files.named(
+      Ok(workspace),
+      home,
+      "SYSTEM.md",
+      instruction_files.First,
+    )
+  assert string.contains(system, "SYSTEM.md")
+  let assert Error(appended) =
+    instruction_files.named(
+      Ok(workspace),
+      home,
+      "APPEND_SYSTEM.md",
+      instruction_files.All,
+    )
+  assert string.contains(appended, "~/.albedo/APPEND_SYSTEM.md")
 }
 
 /// The limit counts every discovered file, including the ones capability
@@ -329,12 +366,9 @@ fn marker(entry: Entry) -> String {
   "<m" <> int.to_string(entry.location) <> "-" <> entry.name <> ">"
 }
 
-/// What a prompt file holds; prompt files have no size limit.
+/// What a readable prompt file holds.
 fn prompt_text(entry: Entry) -> String {
-  case entry.content {
-    Oversized -> marker(entry) <> string.repeat("x", one_mib + 1)
-    _ -> marker(entry)
-  }
+  marker(entry)
 }
 
 fn count(text: String, part: String) -> Int {
@@ -367,7 +401,8 @@ fn with_tree(layout: Layout, run: fn(String, String) -> Nil) -> Nil {
       Directory -> albedo_file.ensure_parent(path <> "/inner.md")
       NotUtf8 -> write(path, <<"<m":utf8, 255, 254>>)
       Text -> write(path, <<marker(entry):utf8>>)
-      Oversized -> write(path, <<prompt_text(entry):utf8>>)
+      Oversized ->
+        write(path, <<marker(entry):utf8, string.repeat("x", one_mib):utf8>>)
     }
   })
   albedo_protect.finally(fn() { run(workspace, home) }, fn() {

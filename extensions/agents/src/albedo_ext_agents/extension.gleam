@@ -320,6 +320,7 @@ fn run_verifier(cwd: String, command: String) -> Result(Nil, String) {
   case helper.run("albedo_verifier.py", "verifier", request, 305_000) {
     helper.Exited(0, _) -> Ok(Nil)
     helper.Exited(_, output) -> Error(string.trim(output))
+    helper.Overflowed(_) -> Error("verifier helper wrote more than it may")
     helper.StartFailed(reason) -> Error(reason)
     helper.TimedOut -> Error("verifier timed out")
   }

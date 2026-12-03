@@ -523,5 +523,5 @@ fn reused_upstream_refreshes(
   let assert Error(types.InvalidRequest(second)) =
     upstream.stream(invalid, fn(_) { types.Continue })
   assert string.contains(second, "Bedrock credentials missing")
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }

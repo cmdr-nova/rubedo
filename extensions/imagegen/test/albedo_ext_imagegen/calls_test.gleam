@@ -364,7 +364,7 @@ pub fn cancellation_reaches_work_its_released_lease_admitted_test() -> Nil {
   replace(open)
   let worker_ended = ends(running.worker)
   let coordinator_ended = ends(running.coordinator)
-  calls.cancel(open.admission, open.session, "active")
+  let assert Ok(Nil) = calls.cancel(open.admission, open.session, "active")
   assert !process.is_alive(running.coordinator)
   worker_ended()
   coordinator_ended()
@@ -427,8 +427,8 @@ pub fn admission_refuses_missing_duplicate_and_cancelled_calls_test() -> Nil {
     == Error("invalid image generation call_id")
   assert calls.begin(open.admission, open.session, id) == Ok(Nil)
   assert calls.begin(open.admission, open.session, id) == Error(unavailable)
-  calls.cancel(open.admission, open.session, id)
-  calls.cancel(open.admission, open.session, id)
+  let assert Ok(Nil) = calls.cancel(open.admission, open.session, id)
+  let assert Ok(Nil) = calls.cancel(open.admission, open.session, id)
   assert with_call(open.admission, open.session, id, must_not_run)
     == Error(missing)
 }
@@ -446,7 +446,7 @@ pub fn admissions_do_not_share_calls_test() -> Nil {
   let _ = lease(other.admission, open.session)
   assert calls.begin(open.admission, open.session, "shared") == Ok(Nil)
   assert calls.begin(other.admission, open.session, "shared") == Ok(Nil)
-  calls.cancel(other.admission, open.session, "shared")
+  let assert Ok(Nil) = calls.cancel(other.admission, open.session, "shared")
   assert with_call(open.admission, open.session, "shared", fn() {
       Ok("completed")
     })
@@ -462,7 +462,7 @@ pub fn the_session_cap_releases_cancelled_slots_test() -> Nil {
   let assert Error(_) = calls.begin(open.admission, open.session, "ninth")
   let #(other, _) = held(open)
   assert calls.begin(open.admission, other, "ninth") == Ok(Nil)
-  calls.cancel(open.admission, open.session, "1")
+  let assert Ok(Nil) = calls.cancel(open.admission, open.session, "1")
   assert calls.begin(open.admission, open.session, "ninth") == Ok(Nil)
 }
 
@@ -497,7 +497,7 @@ pub fn queued_run_cancellation_retains_capacity_until_termination_test() -> Nil 
               process.new_selector()
               |> process.select_other(fn(_) { Nil })
               |> process.selector_receive(60_000)
-            calls.cancel(open.admission, open.session, id)
+            let assert Ok(Nil) = calls.cancel(open.admission, open.session, id)
             process.send(cancelled, Nil)
           }),
         )
@@ -587,4 +587,26 @@ pub fn call_ids_reject_terminal_newlines_test() -> Nil {
   )
   assert calls.valid_id("aZ09_-")
   assert calls.valid_id(string.repeat("a", 128))
+}
+
+pub fn cancel_returns_errors_instead_of_panicking_test() -> Nil {
+  use open <- isolated
+  let id = "stalled"
+  assert calls.begin(open.admission, open.session, id) == Ok(Nil)
+  let assert [coordinator] = coordinators(open)
+  assert suspend(coordinator)
+  albedo_protect.finally(
+    fn() {
+      assert calls.cancel_within(open.admission, open.session, id, 20)
+        == Error("image cancellation timed out")
+      assert process.is_alive(coordinator)
+      assert resume(coordinator)
+      assert calls.cancel(open.admission, open.session, id) == Ok(Nil)
+    },
+    fn() { albedo_protect.rescue(fn() { resume(coordinator) }) },
+  )
+
+  open.stop()
+  assert calls.cancel(open.admission, open.session, "gone")
+    == Error("image cancellation unavailable")
 }

@@ -464,7 +464,7 @@ profiles:
   `.erl` file in the extension's package `src/`. OTP modules also violate this
   rule. Call an SDK Gleam helper instead of its native implementation, or keep
   feature-specific natives with their owner. A packaged extension's binding
-  takes the package's name, `albedo_ext_<dir>_ffi`, as memory's does.
+  takes the package's name, `albedo_ext_<dir>_ffi`.
 - `albedo_core_extension_import` checks every Gleam module in Albedo's own
   `src/`. Only the registry
   [`extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam)

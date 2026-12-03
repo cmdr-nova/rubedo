@@ -74,7 +74,7 @@ pub fn search_matches_a_working_directorys_last_segment_test() -> Nil {
   assert listed(ledger, Some("proj"), None) == []
   assert listed(ledger, Some("tangled"), None) == []
 
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }
 
 pub fn the_children_filter_splits_roots_from_their_children_test() -> Nil {
@@ -96,5 +96,5 @@ pub fn the_children_filter_splits_roots_from_their_children_test() -> Nil {
   assert listed(ledger, Some("ts-sdk"), Some(True)) == ["child"]
   assert listed(ledger, Some("ts-sdk"), Some(False)) == ["root"]
 
-  store.close(ledger)
+  assert store.close(ledger) == Ok(Nil)
 }

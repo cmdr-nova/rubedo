@@ -8,6 +8,9 @@ import gleam/int
 import gleam/list
 import gleam/string
 
+/// How long before the drain's deadline a step's own wait must end.
+pub const step_margin_ms = 250
+
 type DrainEvent {
   StepStarted(String)
   StepDone(String, Int)
@@ -20,12 +23,15 @@ type DrainEvent {
 /// the line and stops the VM, so a stuck step costs at most the deadline:
 /// kernels outlive a daemon that stops hard, and the transcript is already
 /// durable. `drain` runs its steps through the function it is given, which
-/// names each one.
+/// names each one, and gets the drain's monotonic deadline: a step that
+/// waits on its own deadline derives it from that one, ending at least
+/// `step_margin_ms` earlier so the drain hears how the step ended.
 pub fn within(
   deadline_ms: Int,
   halt: fn(String) -> Nil,
-  drain: fn(fn(String, fn() -> Nil) -> Nil) -> Nil,
+  drain: fn(fn(String, fn() -> Nil) -> Nil, Int) -> Nil,
 ) -> Nil {
+  let deadline = albedo_clock.monotonic_ms() + deadline_ms
   let events = process.new_subject()
   let ready = process.new_subject()
   let worker =
@@ -36,15 +42,18 @@ pub fn within(
       let go = process.new_subject()
       process.send(ready, go)
       process.receive_forever(go)
-      drain(fn(name, run) {
-        process.send(events, StepStarted(name))
-        let began = albedo_clock.monotonic_ms()
-        run()
-        process.send(
-          events,
-          StepDone(name, albedo_clock.monotonic_ms() - began),
-        )
-      })
+      drain(
+        fn(name, run) {
+          process.send(events, StepStarted(name))
+          let began = albedo_clock.monotonic_ms()
+          run()
+          process.send(
+            events,
+            StepDone(name, albedo_clock.monotonic_ms() - began),
+          )
+        },
+        deadline,
+      )
     })
   let monitor = process.monitor(worker)
   process.send(process.receive_forever(ready), Nil)
@@ -54,15 +63,7 @@ pub fn within(
     |> process.select_specific_monitor(monitor, fn(down) {
       DrainDown(down.reason)
     })
-  halt(
-    await_drain(
-      selector,
-      albedo_clock.monotonic_ms() + deadline_ms,
-      deadline_ms,
-      "starting",
-      [],
-    ),
-  )
+  halt(await_drain(selector, deadline, deadline_ms, "starting", []))
 }
 
 /// The line the log keeps about this drain.

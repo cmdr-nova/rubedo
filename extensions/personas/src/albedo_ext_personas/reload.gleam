@@ -89,7 +89,7 @@ pub fn run(
                 Error(message) -> Error(message)
               }
               let parsed = {
-                use definition <- result.try(parser.load(scope, path))
+                use definition <- result.try(parser.load(home, scope, path))
                 use _ <- result.try(catalog.validate(definition))
                 Ok(definition)
               }

@@ -52,7 +52,7 @@ pub fn revoked_grants_stay_revoked_test_() -> albedo_property.Timed {
         _, _ -> panic as "grant disagrees with explicit selection"
       }
     })
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }
 
 fn fixture() -> #(store.Store, storage.Storage) {
@@ -133,5 +133,5 @@ pub fn effective_grants_follow_the_override_or_default_test_() -> albedo_propert
         _, _ -> panic as "grant disagrees with effective selection"
       }
     })
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
 }

@@ -19,6 +19,7 @@ import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/peers
 import albedo_sdk/store
 import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
 import gleam/list
@@ -424,9 +425,9 @@ pub type State {
     /// Reserved until stop confirmation; separate from boot admission.
     stopping: Dict(String, Dict(Reference, Stopping)),
     failed_stops: Dict(String, Dict(Reference, FailedStop)),
-    shutdown: Option(Subject(Nil)),
+    shutdown: Option(ShutdownRequest),
     closing: Bool,
-    shutdown_waiters: List(Subject(Nil)),
+    shutdown_waiters: List(Subject(StopAnswer)),
     preparing: Dict(String, Preparation),
     /// Command reads join preparation without asking for a Python kernel.
     commands: Dict(String, List(CommandWaiter)),
@@ -547,8 +548,9 @@ pub type Message {
   Forget(String, Subject(Nil))
   Delete(String, Subject(Result(Nil, String)))
   Stopped(String, Reference, Result(Nil, String))
-  ShutdownComplete(Subject(Nil), Result(Nil, String))
-  Stop(Subject(Nil))
+  ShutdownComplete(Subject(StopAnswer), Result(Nil, String))
+  /// Stop the runtime, closing its storage before the monotonic deadline.
+  Stop(Subject(StopAnswer), Int)
   Detach(Subject(Nil))
   /// Attach to a session's recorded kernel without booting one.
   Reattach(String, String, Subject(Nil))
@@ -679,6 +681,68 @@ pub fn replay(state: State, id: String) -> State {
   |> list.each(process.send(state.self, _))
   State(..state, deferred: dict.delete(state.deferred, id))
 }
+
+/// The first `stop` call: who hears the outcome, and the monotonic time by
+/// which the shutdown must have answered.
+pub type ShutdownRequest {
+  ShutdownRequest(reply: Subject(StopAnswer), deadline: StopDeadline)
+}
+
+/// The deadline a shutdown works to, shared between the runtime actor and
+/// its shutdown worker. A later stop with an earlier deadline tightens it
+/// while the worker runs, and the worker reads it at each wait.
+pub type StopDeadline
+
+/// A shared deadline at the monotonic time `at`.
+pub fn stop_deadline(at: Int) -> StopDeadline {
+  let deadline = atomics_new(1, [])
+  let _ = atomics_put(deadline, 1, at)
+  deadline
+}
+
+/// Moves the deadline to `at` when that is earlier. Only the runtime actor
+/// writes it.
+pub fn tighten(deadline: StopDeadline, at: Int) -> Nil {
+  case at < stop_deadline_at(deadline) {
+    True -> {
+      let _ = atomics_put(deadline, 1, at)
+      Nil
+    }
+    False -> Nil
+  }
+}
+
+/// The deadline's monotonic time now.
+pub fn stop_deadline_at(deadline: StopDeadline) -> Int {
+  atomics_get(deadline, 1)
+}
+
+@external(erlang, "atomics", "new")
+fn atomics_new(size: Int, options: List(Nil)) -> StopDeadline
+
+@external(erlang, "atomics", "put")
+fn atomics_put(deadline: StopDeadline, index: Int, value: Int) -> Dynamic
+
+@external(erlang, "atomics", "get")
+fn atomics_get(deadline: StopDeadline, index: Int) -> Int
+
+/// What a stop call learned.
+pub type StopAnswer {
+  /// The runtime stopped. `Error` says why its storage did not finish
+  /// closing.
+  RuntimeStopped(cleanup: Result(Nil, String))
+  /// The runtime refused or did not answer in time, so it may still be
+  /// running.
+  Unanswered(reason: String)
+}
+
+/// How long `runtime.stop` waits for the runtime to drain and close its
+/// storage when its caller has no deadline of its own.
+pub const stop_call_ms = 10_000
+
+/// The end of a stop's wait kept for the shutdown's answer to arrive after
+/// its storage close gives up.
+pub const stop_reply_margin_ms = 500
 
 /// How long one composition observation's call waits for the owner.
 pub const observe_call_ms = 15_000

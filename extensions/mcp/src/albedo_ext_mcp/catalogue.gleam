@@ -3,6 +3,7 @@
 //// runtime.
 
 import albedo_bytes/digest
+import albedo_bytes/scalars
 import albedo_bytes/term_codec
 import albedo_env/log
 import albedo_ext_mcp/client
@@ -222,7 +223,7 @@ pub fn tool_operations(
                 <> "' from server '"
                 <> name
                 <> "'. "
-                <> bounded(
+                <> scalars.take_bytes(
                   field(tool, "description", dynamic.string("")) |> text,
                   4096,
                 )
@@ -284,8 +285,9 @@ pub fn advertised(server: String, raw: String, kind: Kind) -> String {
   let hash =
     digest.sha256(<<server:utf8, 0, kind:utf8, 0, raw:utf8>>)
     |> digest.hex
-    |> bounded(10)
-  let prefix = bounded("mcp_" <> fragment(server) <> "_" <> fragment(raw), 52)
+    |> scalars.take_bytes(10)
+  let prefix =
+    scalars.take_bytes("mcp_" <> fragment(server) <> "_" <> fragment(raw), 52)
   prefix <> "_" <> hash
 }
 
@@ -387,8 +389,11 @@ fn summaries(
       False -> Error(Nil)
       True ->
         Ok(SummaryItem(
-          bounded(text(field(item, key, dynamic.string(""))), 2048),
-          bounded(text(field(item, "description", dynamic.string(""))), 2048),
+          scalars.take_bytes(text(field(item, key, dynamic.string(""))), 2048),
+          scalars.take_bytes(
+            text(field(item, "description", dynamic.string(""))),
+            2048,
+          ),
         ))
     }
   })
@@ -488,22 +493,6 @@ pub fn valid(operations: List(Operation)) -> Bool {
   let names = list.map(operations, fn(operation) { operation.advertised })
   list.length(operations) <= 512
   && list.length(list.unique(names)) == list.length(names)
-}
-
-/// The longest prefix of `value` that is at most `limit` bytes and ends on a
-/// character boundary.
-fn bounded(value: String, limit: Int) -> String {
-  case string.byte_size(value) <= limit {
-    True -> value
-    False -> byte_prefix(bit_array.from_string(value), limit)
-  }
-}
-
-fn byte_prefix(bytes: BitArray, limit: Int) -> String {
-  case bit_array.slice(bytes, 0, limit) |> result.try(bit_array.to_string) {
-    Ok(prefix) -> prefix
-    Error(Nil) -> byte_prefix(bytes, limit - 1)
-  }
 }
 
 fn encoded_size(value: Dynamic) -> Int {

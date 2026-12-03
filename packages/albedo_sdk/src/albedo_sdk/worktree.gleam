@@ -17,9 +17,7 @@ import albedo_sdk/local_command
 import albedo_sdk/location
 import albedo_sdk/storage
 import gleam/bit_array
-import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
-import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/json.{type Json}
 import gleam/list
@@ -279,11 +277,13 @@ pub fn exec(
   }
 }
 
-@external(erlang, "filelib", "is_dir")
-pub fn is_dir(path: String) -> Bool
+pub fn is_dir(path: String) -> Bool {
+  albedo_file.is_directory(path)
+}
 
-@external(erlang, "filelib", "is_regular")
-pub fn is_file(path: String) -> Bool
+pub fn is_file(path: String) -> Bool {
+  albedo_file.is_regular(path)
+}
 
 /// A file's contents when it reads and is UTF-8 text.
 pub fn read_file(path: String) -> Result(String, Nil) {
@@ -293,53 +293,22 @@ pub fn read_file(path: String) -> Result(String, Nil) {
 
 /// Create `dir` and every missing parent.
 pub fn ensure_dir(dir: String) -> Result(Nil, String) {
-  file_result(ensure_parent(filename_join(dir, "x")))
-  |> result.map_error(format_error)
+  albedo_file.make_parent(albedo_file.join(dir, "x"))
+  |> result.map_error(fn(err) { albedo_file.describe(err.reason) })
 }
 
 /// Delete `dir` and everything under it. Nothing there already is success.
 pub fn delete_tree(dir: String) -> Result(Nil, String) {
-  case exists(dir) {
+  case albedo_file.is_file(dir) {
     False -> Ok(Nil)
     True ->
-      case file_result(del_dir_r(dir)) {
+      case albedo_file.delete_tree(dir) {
         Ok(Nil) -> Ok(Nil)
-        Error(reason) ->
-          case reason == atom.to_dynamic(atom.create("enoent")) {
+        Error(albedo_file.WriteError(reason:)) ->
+          case reason == atom.create("enoent") {
             True -> Ok(Nil)
-            False -> Error(format_error(reason))
+            False -> Error(albedo_file.describe(reason))
           }
       }
   }
 }
-
-/// OTP's `ok`, or the reason of its `{error, Reason}`.
-fn file_result(answer: Dynamic) -> Result(Nil, Dynamic) {
-  case answer == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False -> Error(element(2, answer))
-  }
-}
-
-fn format_error(reason: Dynamic) -> String {
-  charlist.to_string(file_format_error(reason))
-}
-
-@external(erlang, "erlang", "element")
-fn element(index: Int, tuple: Dynamic) -> Dynamic
-
-@external(erlang, "filename", "join")
-fn filename_join(directory: String, name: String) -> String
-
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_parent(path: String) -> Dynamic
-
-/// A file or directory.
-@external(erlang, "filelib", "is_file")
-fn exists(path: String) -> Bool
-
-@external(erlang, "file", "del_dir_r")
-fn del_dir_r(path: String) -> Dynamic
-
-@external(erlang, "file", "format_error")
-fn file_format_error(reason: Dynamic) -> Charlist
