@@ -1,8 +1,10 @@
 //// Credential data recovery and its startup notification.
 
 import albedo_bytes/digest
+import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_env
+import albedo_process/lock as key_lock
 import albedo_protect
 import albedo_sdk/account_migration
 import albedo_sdk/accounts
@@ -18,6 +20,7 @@ import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/erlang/process
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -167,11 +170,24 @@ pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
 /// each named for the extension that owns it. Every other section, `accounts`
 /// above all, belongs to the host's credential store. Add a section here when
 /// an extension takes ownership of one.
-pub const extension_sections = ["honcho", "mcp"]
+pub const extension_sections = ["discord", "honcho", "mcp", "webhooks"]
+
+/// A service-owned object section of `creds.json` under `home`. A missing file
+/// or section reads as empty; a value there that is not an object is an error.
+pub fn section(
+  home: String,
+  name: String,
+) -> Result(Dict(String, Dynamic), String) {
+  use <- bool.guard(
+    name == "",
+    Error("credential section name cannot be empty"),
+  )
+  read_section(home, name) |> result.map(fn(read) { read.1 })
+}
 
 /// Atomically read, change, and save one extension-owned section of
 /// `creds.json` (`extension_sections`) under `home`'s settings lock. Unchanged
-/// sections skip committing.
+/// sections skip committing, and an empty result removes the section.
 ///
 /// The lock is reentrant, so `change` may update other sections. The document
 /// is read again before merging so those updates survive. A nested update to
@@ -204,7 +220,10 @@ pub fn update_section(
           latest != current,
           Error("credential section " <> section <> " changed during update"),
         )
-        let updated = dict.insert(document, section, dyn(next))
+        let updated = case dict.is_empty(next) {
+          True -> dict.delete(document, section)
+          False -> dict.insert(document, section, dyn(next))
+        }
         settings_documents.commit_group(
           home,
           dict.from_list([#("creds.json", dyn(updated))]),
@@ -212,6 +231,447 @@ pub fn update_section(
       }
     }
   })
+}
+
+/// Atomically move an extension's legacy `section` of `creds.json` into a saved
+/// account under `accounts.<section>`, removing the section in the same write.
+/// `account` builds the account object from the legacy section. An existing
+/// account list keeps its entries and gains the new one last. `section` must
+/// be in `extension_sections`; extensions never write `accounts` directly.
+pub fn promote_section(
+  home: String,
+  section: String,
+  account: fn(Dict(String, Dynamic)) -> Result(Dict(String, Dynamic), String),
+) -> Result(Nil, String) {
+  use <- bool.guard(
+    !list.contains(extension_sections, section),
+    Error("credential section " <> section <> " is not extension-owned"),
+  )
+  use <- bool.guard(
+    updating(SectionUpdate(settings_store.directory(home), section)),
+    Error("credential section " <> section <> " is already being updated"),
+  )
+  settings_documents.with_lock(home, fn() {
+    use #(_, legacy) <- result.try(read_section(home, section))
+    use entry <- result.try(account(legacy))
+    // The lock is reentrant, so `account` may have written other sections.
+    // Read the document again so those writes survive, and refuse to merge
+    // over a legacy section that changed underneath.
+    use #(document, latest) <- result.try(read_section(home, section))
+    use <- bool.guard(
+      latest != legacy,
+      Error("credential section " <> section <> " changed during promotion"),
+    )
+    use #(_, saved) <- result.try(read_section(home, "accounts"))
+    let saved =
+      dict.insert(saved, section, appended(dict.get(saved, section), entry))
+    let updated =
+      document
+      |> dict.delete(section)
+      |> dict.insert("accounts", dyn(saved))
+    settings_documents.commit_group(
+      home,
+      dict.from_list([#("creds.json", dyn(updated))]),
+    )
+  })
+}
+
+// ---- staged secrets ---------------------------------------------------------
+
+/// What a SQLite secret column holds once its secret lives in `creds.json`:
+/// this prefix and the random name of one staged secret. An older build that
+/// reads the column as the secret itself gets a value nobody knows, so it can
+/// neither verify a signature nor log in with it.
+const reference_prefix = "albedo-creds:"
+
+/// A row's secret as SQLite stores it: the secret column's `value`, and
+/// `marker`, a second column that holds a copy of the reference when the
+/// secret column holds one. It holds a reference exactly when the two are
+/// equal. A legacy
+/// secret, even one that starts with `albedo-creds:`, has no marker; and an
+/// older build that writes a new secret into the column leaves the marker
+/// stale, so that secret is read as written too.
+pub type SecretColumn {
+  SecretColumn(value: String, marker: Option(String))
+}
+
+/// The staged secrets of one `creds.json` section: for each row ID, each
+/// staged secret by name.
+pub opaque type Staged {
+  Staged(rows: Dict(String, Dict(String, String)))
+}
+
+/// No staged secrets, for callers that need none.
+pub fn no_staged() -> Staged {
+  Staged(dict.new())
+}
+
+/// Every staged secret of `section` under `home`. Entries that are not staged
+/// secrets are skipped. Read it outside the writer, since `creds.json` is read
+/// under the settings lock, and keep the `Result`: `resolve` needs it only
+/// for a row that holds a reference.
+pub fn staged(home: String, section: String) -> Result(Staged, String) {
+  use rows <- result.map(read_section(home, section))
+  Staged(dict.map_values(rows.1, fn(_, value) { staged_row(value) }))
+}
+
+fn staged_row(value: Dynamic) -> Dict(String, String) {
+  let entry = decode.field("secret", decode.string, decode.success)
+  case decode.run(value, decode.dict(decode.string, decode.dynamic)) {
+    Error(_) -> dict.new()
+    Ok(entries) ->
+      dict.to_list(entries)
+      |> list.filter_map(fn(pair) {
+        decode.run(pair.1, entry)
+        |> result.map(fn(found) { #(pair.0, found) })
+        |> result.replace_error(Nil)
+      })
+      |> dict.from_list
+  }
+}
+
+/// The name of the staged secret `stored` selects, when it holds a reference.
+fn staged_name(stored: SecretColumn) -> Option(String) {
+  case stored.marker == Some(stored.value) {
+    False -> None
+    True ->
+      case string.split_once(stored.value, reference_prefix) {
+        Ok(#("", name)) -> Some(name)
+        _ -> None
+      }
+  }
+}
+
+/// Whether `stored` holds a reference rather than a legacy secret.
+pub fn is_reference(stored: SecretColumn) -> Bool {
+  option.is_some(staged_name(stored))
+}
+
+/// The secret `stored` selects for row `id`. A legacy secret answers as
+/// written without reading `staged`, so an unreadable `creds.json` stops only
+/// rows that hold a reference. A reference whose secret is missing, as after
+/// a move, answers `""`, which never verifies or logs in.
+pub fn resolve(
+  staged: Result(Staged, String),
+  id: String,
+  stored: SecretColumn,
+) -> Result(String, String) {
+  case staged_name(stored) {
+    None -> Ok(stored.value)
+    Some(name) -> {
+      use staged <- result.map(staged)
+      dict.get(staged.rows, id)
+      |> result.try(dict.get(_, name))
+      |> result.unwrap("")
+    }
+  }
+}
+
+/// Whether `stored` is a reference to a secret that `staged`, read
+/// successfully, lacks for row `id`. A rotation that commits between reading
+/// a row and reading `creds.json`, in either order, looks like this: the row
+/// names the new secret before the file holds it, or the old one after its
+/// cleanup. A row with no usable secret, as a moved one, always looks like
+/// this. Read both again with `consistently` before treating it as missing.
+pub fn misses(
+  staged: Result(Staged, String),
+  id: String,
+  stored: SecretColumn,
+) -> Bool {
+  case staged_name(stored), staged {
+    Some(name), Ok(staged) ->
+      dict.get(staged.rows, id)
+      |> result.try(dict.get(_, name))
+      |> result.is_error
+    _, _ -> False
+  }
+}
+
+/// What one read of rows against the staged secrets answered.
+pub type Read(a) {
+  /// The answer.
+  Answer(a)
+  /// A row's reference named a secret the staged secrets lacked (`misses`):
+  /// read both again. `otherwise` is the answer that treats it as missing,
+  /// given once no rereads remain.
+  Reread(otherwise: a)
+}
+
+/// How many times `consistently` reads rows and staged secrets again.
+pub const rereads = 2
+
+/// Reads `section`'s staged secrets, outside any writer since the file is
+/// read under the settings lock, and runs `attempt` with them. `attempt`
+/// reads the rows itself, after the file. While it answers `Reread`, both
+/// are read again, up to `rereads` times, so a rotation that committed
+/// between the two reads is not taken for a missing secret.
+pub fn consistently(
+  home: String,
+  section: String,
+  attempt: fn(Result(Staged, String)) -> Result(Read(a), e),
+) -> Result(a, e) {
+  attempt_consistently(fn() { staged(home, section) }, attempt, rereads)
+}
+
+@internal
+pub fn attempt_consistently(
+  read_staged: fn() -> Result(Staged, String),
+  attempt: fn(Result(Staged, String)) -> Result(Read(a), e),
+  left: Int,
+) -> Result(a, e) {
+  use read <- result.try(attempt(read_staged()))
+  case read, left {
+    Answer(answer), _ -> Ok(answer)
+    Reread(otherwise), 0 -> Ok(otherwise)
+    Reread(_), _ -> attempt_consistently(read_staged, attempt, left - 1)
+  }
+}
+
+/// A reference that names no staged secret: a column value that yields no
+/// secret here and an unknowable one to an older build. Store it, in the
+/// column and its marker, where a row must have no usable secret, such as a
+/// moved row.
+pub fn unusable() -> String {
+  reference_prefix <> ids.random_url(32)
+}
+
+/// Gives row `id` the secret `secret`. Under `home`'s settings lock, saves
+/// the secret under a fresh name, runs `commit` with its reference, which the
+/// caller stores in the row's column and marker, and then keeps only the
+/// secret that reference names. A failed commit drops the new secret, and
+/// the row keeps the one it had.
+///
+/// Every operation that stages a secret holds the lock from its stage to its
+/// cleanup, and `sweep` takes the same lock, so neither a sweep nor another
+/// operation's cleanup ever sees a secret staged but not yet committed. No
+/// clock or grace period decides what stays. `commit` waits for the writer
+/// while the lock is held, the order core configuration uses too, so no
+/// writer callback may take the settings lock.
+///
+/// The operation runs in a process of its own, which holds the lock and
+/// which the caller only waits for. A caller that stops, as a cancelled
+/// request does, leaves it running: the write `commit` queued still runs,
+/// and the lock stays held until the writer has answered, so no sweep drops
+/// the secret that write selects. A crash between the stage and the commit
+/// leaves the new secret for `sweep`.
+pub fn replace(
+  home: String,
+  section: String,
+  id: String,
+  secret: String,
+  commit: fn(String) -> Result(a, e),
+  failed: fn(String) -> e,
+) -> Result(a, e) {
+  use <- bool.lazy_guard(settings_store.held(home), fn() {
+    // The caller's own lock already outlives the commit, and an owner
+    // process would wait on it.
+    replace_held(home, section, id, secret, commit, failed)
+  })
+  let answer = process.new_subject()
+  let owner =
+    process.spawn_unlinked(fn() {
+      process.send(
+        answer,
+        replace_held(home, section, id, secret, commit, failed),
+      )
+    })
+  let monitor = process.monitor(owner)
+  let outcome =
+    process.new_selector()
+    |> process.select(answer)
+    |> process.select_specific_monitor(monitor, fn(_) {
+      Error(failed("the secret operation stopped"))
+    })
+    |> process.selector_receive_forever
+  process.demonitor_process(monitor)
+  outcome
+}
+
+fn replace_held(
+  home: String,
+  section: String,
+  id: String,
+  secret: String,
+  commit: fn(String) -> Result(a, e),
+  failed: fn(String) -> e,
+) -> Result(a, e) {
+  settings_store.lock(
+    home,
+    fn() {
+      case stage(home, section, id, secret) {
+        Error(reason) -> Error(failed(reason))
+        Ok(reference) ->
+          case commit(reference) {
+            Ok(value) -> {
+              // A failed cleanup leaves the old secret for `sweep`.
+              let _ = keep_only(home, section, id, reference)
+              Ok(value)
+            }
+            Error(error) -> {
+              let _ = keep_only_except(home, section, id, reference)
+              Error(error)
+            }
+          }
+      }
+    },
+    fn(failure) {
+      Error(
+        failed(settings_store.reason(failure, busy: "settings store is busy")),
+      )
+    },
+  )
+}
+
+/// Drops the secret `deleted` selected, after the commit that deleted row
+/// `id` and answered the column it held. Only that secret goes: a row saved
+/// under the same id after the delete, as a re-import is, keeps its own
+/// secret even when this cleanup runs late. A failure, and any other secret
+/// the row left, stay for `sweep`, which drops the secrets of missing rows.
+pub fn forget(
+  home: String,
+  section: String,
+  id: String,
+  deleted: SecretColumn,
+) -> Result(Nil, String) {
+  case staged_name(deleted) {
+    None -> Ok(Nil)
+    Some(name) -> update_row(home, section, id, dict.delete(_, name))
+  }
+}
+
+/// Saves `secret` for row `id` under a fresh name and answers its reference,
+/// outside any operation. Production code uses `replace`, which holds the
+/// settings lock until the reference is committed; this stands in for an
+/// operation that crashed between the two writes.
+@internal
+pub fn stage(
+  home: String,
+  section: String,
+  id: String,
+  secret: String,
+) -> Result(String, String) {
+  let name = ids.random_url(24)
+  let entry = dyn(dict.from_list([#("secret", dynamic.string(secret))]))
+  use _ <- result.map(
+    update_section(home, section, fn(rows) {
+      let row = case dict.get(rows, id) {
+        Ok(value) ->
+          decode.run(value, decode.dict(decode.string, decode.dynamic))
+          |> result.unwrap(dict.new())
+        Error(Nil) -> dict.new()
+      }
+      Ok(dict.insert(rows, id, dyn(dict.insert(row, name, entry))))
+    }),
+  )
+  reference_prefix <> name
+}
+
+/// Keeps row `id`'s secret that `reference` names and drops its others. The
+/// caller holds the settings lock from the commit that stored `reference`, so
+/// no other operation has a secret staged.
+fn keep_only(
+  home: String,
+  section: String,
+  id: String,
+  reference: String,
+) -> Result(Nil, String) {
+  let name = staged_name(SecretColumn(reference, Some(reference)))
+  update_row(home, section, id, fn(row) {
+    dict.filter(row, fn(key, _) { Some(key) == name })
+  })
+}
+
+/// Drops the secret `reference` names, after the commit that would have
+/// selected it failed.
+fn keep_only_except(
+  home: String,
+  section: String,
+  id: String,
+  reference: String,
+) -> Result(Nil, String) {
+  case staged_name(SecretColumn(reference, Some(reference))) {
+    None -> Ok(Nil)
+    Some(name) -> update_row(home, section, id, dict.delete(_, name))
+  }
+}
+
+fn update_row(
+  home: String,
+  section: String,
+  id: String,
+  change: fn(Dict(String, Dynamic)) -> Dict(String, Dynamic),
+) -> Result(Nil, String) {
+  update_section(home, section, fn(rows) {
+    case dict.get(rows, id) {
+      Error(Nil) -> Ok(rows)
+      Ok(value) -> {
+        let kept =
+          decode.run(value, decode.dict(decode.string, decode.dynamic))
+          |> result.unwrap(dict.new())
+          |> change
+        Ok(case dict.is_empty(kept) {
+          True -> dict.delete(rows, id)
+          False -> dict.insert(rows, id, dyn(kept))
+        })
+      }
+    }
+  })
+}
+
+/// Drops the staged secrets of `section` that no row selects: those of rows
+/// missing from `live` (each row ID with its stored secret), and those a
+/// row's reference does not name. It recovers what a crash or a cascading
+/// session delete left behind. It reads `live` and rewrites the section under
+/// the settings lock that every `replace` holds until its cleanup, so a
+/// secret staged but not yet committed is never in the file it reads. Row
+/// IDs are never reused, so a missing row's secrets can never be selected
+/// again.
+pub fn sweep(
+  home: String,
+  section: String,
+  live: fn() -> Result(Dict(String, SecretColumn), String),
+) -> Result(Nil, String) {
+  use <- settings_store.with_lock(home)
+  use live <- result.try(live())
+  update_section(home, section, fn(rows) {
+    Ok(
+      dict.fold(rows, dict.new(), fn(kept, id, value) {
+        let active =
+          dict.get(live, id) |> option.from_result |> option.then(staged_name)
+        let row =
+          decode.run(value, decode.dict(decode.string, decode.dynamic))
+          |> result.unwrap(dict.new())
+          |> dict.filter(fn(name, _) { Some(name) == active })
+        case dict.is_empty(row) {
+          True -> kept
+          False -> dict.insert(kept, id, dyn(row))
+        }
+      }),
+    )
+  })
+}
+
+/// A saved account list with `entry` after the existing accounts. A single
+/// saved object becomes a list, and an unreadable value is replaced.
+fn appended(
+  existing: Result(Dynamic, Nil),
+  entry: Dict(String, Dynamic),
+) -> Dynamic {
+  case existing {
+    Error(Nil) -> dyn(entry)
+    Ok(existing) ->
+      case decode.run(existing, decode.list(decode.dynamic)) {
+        Ok([]) -> dyn(entry)
+        Ok(entries) -> dynamic.list(list.append(entries, [dyn(entry)]))
+        Error(_) ->
+          case
+            decode.run(existing, decode.dict(decode.string, decode.dynamic))
+          {
+            Ok(_) -> dynamic.list([existing, dyn(entry)])
+            Error(_) -> dyn(entry)
+          }
+      }
+  }
 }
 
 /// The process-dictionary key marking an `update_section` in progress.
@@ -481,7 +941,7 @@ pub fn public_id(account: Stored(a)) -> String {
   stored_public_id(account.native)
 }
 
-/// Rereads and renews in the lock-owning process. The callback must recheck
+/// Serializes renewals for the saved account. The callback must recheck
 /// freshness and material before contacting the provider. Only encoded fields
 /// are merged; unknown metadata and the stored list/object shape survive.
 /// Only saved accounts are supported, not inline or environment candidates.
@@ -700,34 +1160,82 @@ fn stored_renew(
   update: fn(Dynamic) -> Result(String, String),
 ) -> Result(NativeStored, String) {
   case account {
-    SavedAccount(home, store, _) ->
-      settings_store.lock(
-        home,
-        fn() {
-          use reread <- result.try(stored_reread(account, identity))
-          let current = native_value(reread)
-          use encoded <- result.try(update(dyn(current)))
-          use patch <- result.try(
-            json.parse(encoded, decode.dict(decode.string, decode.dynamic))
-            |> result.replace_error("Credential patch is invalid"),
-          )
-          let updated = dict.merge(current, patch)
+    SavedAccount(home, store, _) -> {
+      use <- bool.guard(settings_store.held(home), Error(credential_busy))
+      use provider_identity <- result.try(identity(stored_value(account)))
+      let account_id = case stored_public_id(account) {
+        "" -> provider_identity
+        id -> id
+      }
+      let key = #(
+        "credential renewal",
+        settings_store.directory(home),
+        store,
+        account_id,
+      )
+      key_lock.hold(key, key_lock.Within(20_000), fn() {
+        use reread <- result.try(
+          renewal_lock(home, fn() { stored_reread(account, identity) }),
+        )
+        renew_current(home, store, reread, identity, update, 2)
+      })
+      |> result.replace_error(credential_busy)
+      |> result.flatten
+    }
+    InlineKey(..) | EnvironmentKey(..) -> Error(unavailable)
+  }
+}
+
+fn renewal_lock(
+  home: String,
+  run: fn() -> Result(a, String),
+) -> Result(a, String) {
+  settings_store.lock(home, run, fn(failure) {
+    Error(settings_store.reason(failure, busy: credential_busy))
+  })
+}
+
+fn renew_current(
+  home: String,
+  store: String,
+  snapshot: NativeStored,
+  identity: fn(Dynamic) -> Result(String, String),
+  update: fn(Dynamic) -> Result(String, String),
+  retries: Int,
+) -> Result(NativeStored, String) {
+  let current = native_value(snapshot)
+  use encoded <- result.try(update(dyn(current)))
+  use patch <- result.try(
+    json.parse(encoded, decode.dict(decode.string, decode.dynamic))
+    |> result.replace_error("Credential patch is invalid"),
+  )
+  use outcome <- result.try(
+    renewal_lock(home, fn() {
+      use reread <- result.try(stored_reread(snapshot, identity))
+      let latest = native_value(reread)
+      case same_material(current, latest) {
+        False -> Ok(Error(reread))
+        True -> {
+          let updated = dict.merge(latest, patch)
           let same_id =
-            dict.get(current, "_albedo_account_id")
+            dict.get(latest, "_albedo_account_id")
             == dict.get(updated, "_albedo_account_id")
           case same_id, identity(dyn(updated)) {
             True, Ok(_) -> {
-              use _ <- result.map(replace_current(home, store, current, updated))
-              SavedAccount(home, store, updated)
+              use _ <- result.map(replace_current(home, store, latest, updated))
+              Ok(SavedAccount(home, store, updated))
             }
             _, _ -> Error("Credential patch is invalid")
           }
-        },
-        fn(failure) {
-          Error(settings_store.reason(failure, busy: credential_busy))
-        },
-      )
-    InlineKey(..) | EnvironmentKey(..) -> Error(unavailable)
+        }
+      }
+    }),
+  )
+  case outcome {
+    Ok(saved) -> Ok(saved)
+    Error(latest) if retries > 0 ->
+      renew_current(home, store, latest, identity, update, retries - 1)
+    Error(_) -> Error("credential changed during refresh")
   }
 }
 

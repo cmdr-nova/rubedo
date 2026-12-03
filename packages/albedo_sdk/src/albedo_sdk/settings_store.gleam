@@ -135,6 +135,12 @@ type LockKey {
   AlbedoSettingsLock(directory: String)
 }
 
+/// Whether this process already holds `home`'s settings lock, so work it
+/// hands to another process would wait on its own caller.
+pub fn held(home: String) -> Bool {
+  is_held(AlbedoSettingsLock(directory(home)))
+}
+
 fn is_held(key: LockKey) -> Bool {
   get(key) == atom.to_dynamic(atom.create("held"))
 }
