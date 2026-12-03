@@ -21,6 +21,7 @@ packages = [
   { name = "albedo_models_dev", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_file", "albedo_model", "albedo_process", "albedo_protect", "albedo_sdk", "gleam_erlang", "gleam_json", "gleam_stdlib"], source = "local", path = "../../packages/albedo_models_dev" },
   { name = "albedo_oauth", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "gleam_erlang", "gleam_http", "gleam_json", "gleam_stdlib"], source = "local", path = "../../packages/albedo_oauth" },
   { name = "albedo_openai", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_http", "albedo_json", "albedo_model", "albedo_model_stream", "albedo_sse", "gleam_json", "gleam_stdlib"], source = "local", path = "../../packages/albedo_openai" },
+  { name = "albedo_opencode", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_model", "albedo_model_stream", "albedo_openai", "gleam_json", "gleam_stdlib"], source = "local", path = "../../packages/albedo_opencode" },
   { name = "albedo_ports", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_protect", "gleam_erlang", "gleam_stdlib"], source = "local", path = "../../packages/albedo_ports" },
   { name = "albedo_process", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_protect", "gleam_erlang", "gleam_otp", "gleam_stdlib"], source = "local", path = "../../packages/albedo_process" },
   { name = "albedo_protect", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_stdlib"], source = "local", path = "../../packages/albedo_protect" },
@@ -51,11 +52,13 @@ packages = [
 albedo_anthropic = { path = "../../packages/albedo_anthropic" }
 albedo_clock = { path = "../../packages/albedo_clock" }
 albedo_env = { path = "../../packages/albedo_env" }
+albedo_file = { path = "../../packages/albedo_file" }
 albedo_gemini = { path = "../../packages/albedo_gemini" }
 albedo_http = { path = "../../packages/albedo_http" }
 albedo_model = { path = "../../packages/albedo_model" }
 albedo_models_dev = { path = "../../packages/albedo_models_dev" }
 albedo_openai = { path = "../../packages/albedo_openai" }
+albedo_opencode = { path = "../../packages/albedo_opencode" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
 gleam_json = { version = ">= 3.1.0 and < 4.0.0" }
 gleam_stdlib = { version = ">= 1.0.0 and < 2.0.0" }

@@ -940,7 +940,7 @@
   "github_copilot_test.py",
   "provider_protocols_test.py",
 ]
-"packages/albedo_openai/src/albedo_openai/opencode.gleam" = [
+"packages/albedo_opencode/src/albedo_opencode.gleam" = [
   "provider_protocols_test.py",
   "opencode_go_login_test.py",
 ]

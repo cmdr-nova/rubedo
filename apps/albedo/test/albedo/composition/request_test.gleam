@@ -4,7 +4,7 @@
 import albedo_ext_codex/wire as codex_wire
 import albedo_ext_github_copilot/wire as copilot_wire
 import albedo_ext_mistral/wire as mistral_wire
-import albedo_openai/opencode as gateway
+import albedo_opencode as gateway
 
 import albedo_model as types
 import albedo_openai as openai

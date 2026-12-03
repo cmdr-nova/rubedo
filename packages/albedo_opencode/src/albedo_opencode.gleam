@@ -6,6 +6,7 @@ import albedo_model/cost
 import albedo_model_stream.{type Reducer}
 import albedo_openai
 import albedo_openai/bridge
+import albedo_openai/catalog as openai_catalog
 import albedo_openai/refusal
 import albedo_openai/request as openai_request
 import gleam/dynamic.{type Dynamic}
@@ -20,7 +21,7 @@ import gleam/string_tree.{type StringTree}
 /// so Gemini's `/models/{id}:streamGenerateContent` route resolves on the
 /// direct inference gateway.
 pub fn base_url(url: String) -> String {
-  let trimmed = string.remove_suffix(string.trim(url), "/")
+  let trimmed = openai_catalog.root(string.trim(url))
   case trimmed {
     "https://opencode.ai/zen/go/v1" -> "https://opencode.ai/inference/go/v1"
     _ -> trimmed

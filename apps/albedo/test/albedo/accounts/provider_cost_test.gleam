@@ -4,7 +4,7 @@
 // reader that drops a zero must still keep the other two figures.
 import albedo_model as types
 import albedo_model/cost
-import albedo_openai/opencode as gateway
+import albedo_opencode as gateway
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

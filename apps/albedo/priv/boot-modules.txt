@@ -110,6 +110,7 @@ albedo_openai@request
 albedo_openai@responses
 albedo_openai@stream
 albedo_openai_ffi
+albedo_opencode
 albedo_process@memo
 albedo_sdk@accounts
 albedo_sdk@cache_ttl

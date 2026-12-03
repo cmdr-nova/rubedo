@@ -366,10 +366,8 @@ to each provider's extension.
     a portable Chat Completions history as Responses input and reduces a
     Responses stream back into one portable message. `count` builds the body of
     the Responses token-count endpoint, `catalog` reads `/models` lists,
-    `attestation` splices a digest part into raw JSON, and
-    [`opencode`](../packages/albedo_openai/src/albedo_openai/opencode.gleam)
-    encodes OpenCode gateway requests and reads the cost it reports. Its Erlang
-    binding `albedo_openai_ffi` coalesces encoded request JSON.
+    `attestation` splices a digest part into raw JSON. Its Erlang binding
+    `albedo_openai_ffi` coalesces encoded request JSON.
 - `albedo_anthropic` implements the Anthropic Messages wire.
   [`albedo_anthropic/request`](../packages/albedo_anthropic/src/albedo_anthropic/request.gleam)
   encodes a request and its cache breakpoints, `schema` reshapes tool schemas
