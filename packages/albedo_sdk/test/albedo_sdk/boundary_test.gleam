@@ -1,4 +1,5 @@
 import albedo_bytes/digest
+import albedo_bytes/ids
 import albedo_model as types
 import albedo_model/size
 import albedo_property
@@ -38,7 +39,6 @@ import gleam/erlang/process
 import gleam/http
 import gleam/http/request
 import gleam/http/response
-import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -961,9 +961,7 @@ pub fn unique_python_modules_deduplicates_canonical_names_test() -> Nil {
 }
 
 pub fn settings_and_credentials_section_helpers_test() -> Nil {
-  let home =
-    "/tmp/albedo-sdk-boundary-test-"
-    <> int.to_string(int.absolute_value(unique_integer()))
+  let home = "/tmp/albedo-sdk-boundary-test-" <> ids.random_hex(8)
   let _ = make_dir(home)
 
   // Missing documents read as empty; empty section names fail.
@@ -1054,9 +1052,7 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
   // so the nested update is still refused. A spelling the lock does not
   // recognise takes its own lock, and the outer update then fails rather than
   // overwrite what the nested one saved.
-  let relative =
-    "build/albedo-sdk-boundary-alias-"
-    <> int.to_string(int.absolute_value(unique_integer()))
+  let relative = "build/albedo-sdk-boundary-alias-" <> ids.random_hex(8)
   let _ = make_dir(relative)
   let absolute = settings_store.directory(relative)
   let token = fn(home) {
@@ -1086,9 +1082,6 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
   let _ = del_dir_r(home)
   Nil
 }
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer() -> Int
 
 @external(erlang, "file", "make_dir")
 fn make_dir(path: String) -> Dynamic
