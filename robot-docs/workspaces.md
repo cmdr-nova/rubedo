@@ -30,7 +30,7 @@ reads of an unreachable host do not each wait on ssh. `ssh.ready` answers that
 cached failure. A relay to another daemon, which a move, its finish, and letter
 forwarding open, connects through `ssh.reach` instead: a cached failure starts a
 new probe, so an action taken after the host came back is not refused on an
-answer from before. The daemon's cache probes through `albedo_ssh.py`;
+answer from before. The daemon's cache probes through `albedo_ssh.py`, while
 `ssh.start_cache` takes another prober, so a test drives the cache's rules
 without ssh.
 
@@ -109,11 +109,11 @@ workspace or in a managed worktree of a member. The note for a join names the
 workspaces that joined, and the host adds what each recipient's own active
 extensions say about them through `Daemon.linked_summaries`
 ([plugins](plugins.md#daemon-contributions)). A session with memory active hears
-the memory its next snapshot will hold for them; a session without memory, or
-whose memory is quarantined, hears only the change. A session preparing when the
-link commits usually has that preparation refused, with "composition inputs
+the memory its next snapshot will hold for them, while a session without memory,
+or whose memory is quarantined, hears only the change. A session preparing when
+the link commits usually has that preparation refused, with "composition inputs
 changed during preparation", and its next preparation holds the new group in its
-snapshot. In a narrow window it can still publish the group it read; it then
+snapshot. In a narrow window it can still publish the group it read, and it then
 reads the new group at its next open or reload. The host collects every
 recipient's summaries under one deadline of a few seconds, so a slow or failing
 summary drops only itself. When the host cannot read a session's composition,
@@ -177,8 +177,8 @@ empty tables. An older target does not know a table or column added since its
 build. It refuses the manifest at staging, in `transfers.known`, when a segment:
 
 - names an extension the target lacks (`transfer_unsupported`), or one built in
-  there that failed to load (`transfer_extension_unavailable`; older targets
-  answer `transfer_unsupported`)
+  there that failed to load (`transfer_extension_unavailable`, where older
+  targets answer `transfer_unsupported`)
 - names a table that extension does not carry there (`transfer_unsupported`)
 - has a different table version (`transfer_version`)
 - has a column the target's table lacks (`transfer_version`, as

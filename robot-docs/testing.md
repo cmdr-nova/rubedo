@@ -10,11 +10,11 @@ daemon's `gleam test` from `apps/albedo`, or use
 `nix develop -c sh -c 'cd apps/albedo && gleam test'` from the root.
 
 The [kernel state upgrade scenario](../e2e/kernel_state_test.py) can run the
-replacement daemon’s kernel on a second CPython minor. Set
+replacement daemon's kernel on a second CPython minor. Set
 `ALBEDO_TEST_UPGRADE_PYTHON` to its absolute interpreter path, with the locked
 kernel dependencies installed, when running the scenario or the full gate.
 Without that setting the test exercises different and missing writer tags on the
-development shell’s interpreter.
+development shell's interpreter.
 
 ## Test tiers
 
@@ -56,8 +56,8 @@ Every property library runs under one convention, through its own mechanism:
 - A failure prints the seed with the shrunk counterexample, so the log alone
   reproduces it.
 - A check that a model's generator reached the interactions it is about is tuned
-  to the gate's seed and budget. Enforce it only there; another seed that misses
-  an event has found no defect. In Go,
+  to the gate's seed and budget. Enforce it only there, because another seed
+  that misses an event has found no defect. In Go,
   [`property.AtGate`](../cli/internal/property/property.go) reports that run.
 
 The libraries are the ones the project allows. Do not add another, and do not
@@ -72,13 +72,14 @@ must be a property.
   wraps `qcheck.run` and takes the property's gate budget. Add `albedo_property`
   and `qcheck` under a package's `[dev_dependencies]`, then run
   `test/packages.sh sync <name>` to lock them. Its failure message starts with
-  `ALBEDO_PROPERTY_SEED=<n> ALBEDO_PROPERTY_CASES=<n>`. A property or model that
-  outlasts eunit's default limit returns `albedo_property.within(seconds, body)`
-  from a function named `..._test_`, rather than building eunit's timeout tuple
-  itself. Draw operation histories for a model with
-  `albedo_property.sequence(choices, min, max)`, not `qcheck.generic_list` over
-  `qcheck.from_weighted_generators`: qcheck chains each case's seed into the
-  next, so a gate budget sees fewer histories and fewer operation values.
+  `property failed with ALBEDO_PROPERTY_SEED=<n> ALBEDO_PROPERTY_CASES=<n>`. A
+  property or model that outlasts eunit's default limit returns
+  `albedo_property.within(seconds, body)` from a function named `..._test_`,
+  rather than building eunit's timeout tuple itself. Draw operation histories
+  for a model with `albedo_property.sequence(choices, min, max)`, not
+  `qcheck.generic_list` over `qcheck.from_weighted_generators`: qcheck chains
+  each case's seed into the next, so a gate budget sees fewer histories and
+  fewer operation values.
 - Python: import [test/hypothesis_profiles.py](../test/hypothesis_profiles.py)
   before using Hypothesis. It loads the `gate` profile, derandomized with no
   example database, or the `discovery` profile, with its example database under
@@ -435,8 +436,7 @@ commit in `REFERENCE`. Albedo has no release tags, so the pin is a commit on
 own `test/snapshot-daemon.sh` and its CLI, and prints the directory. It fetches
 the commit first when a shallow clone lacks it. Builds are cached under
 `ALBEDO_REFERENCE_CACHE`, which defaults to `~/.cache/albedo-reference`, one
-directory per commit. A cold build took 37 s on a developer machine with warm
-Hex and Go module caches. A cached run returns at once. CI keeps the directory
+directory per commit. A cached run returns immediately. CI keeps the directory
 in its `albedo-reference` cache, keyed by the script, so `./test.sh --full`
 builds it once per pin.
 
@@ -465,20 +465,12 @@ transfer carries.
 
 ## Antigravity upstream
 
-Antigravity sends to one fixed Google route, which no loopback fake can stand in
-for.
+Because Antigravity sends to one fixed Google route,
 [`antigravity_upstream_test`](../apps/albedo/test/albedo/composition/antigravity_upstream_test.gleam)
-drives the real adapter in process instead, through
-[`resolve_with`](../extensions/antigravity/src/albedo_ext_antigravity/extension.gleam):
-a scripted send records each exchange the encoder produced and answers it with
-Cloud Code Assist frames, which the real stream reducer reads, or with a failure
-status and body. The test checks the route, identity headers, request counter,
-signed tool replay, the one portable resend after a refused cross-effort replay,
-title requests, limit marks, and suspension. The daemon's transcript persistence
-and restart replay are generic, and the provider protocol scenarios cover them.
-Fixture signatures check preservation, not Google's cryptographic validation.
-OAuth, Google TLS, live quotas and acceptance of genuine signatures need live
-checks under `test/manual`.
+drives the real adapter in process through `resolve_with`
+([Antigravity extension](../extensions/antigravity/README.md)) using scripted
+Cloud Code Assist frames. Live OAuth, Google TLS, quotas, and real signature
+acceptance run under `test/manual`.
 
 ## Manual web review
 

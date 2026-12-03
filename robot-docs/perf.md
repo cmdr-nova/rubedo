@@ -179,14 +179,14 @@ worker ticket. Finished events distinguish `confirmed_stop`, `failed_stop`,
 plus service duration measures worker confirmation latency. The burst summary
 records success, error, crash, and timeout counts per public operation, and the
 fixture fails when any operation does not succeed. Queue age starts when the
-runtime first samples a queued request; reservation age includes producer and
-deferred waiting.
+runtime first samples a queued request, and reservation age includes producer
+and deferred waiting.
 
 Keep reports under `/tmp`, with the revision, working diff, environment and
 command used. JSONL file writes add measurement overhead, and one burst does not
 establish production latency or justify scheduling changes. Producer byte
-budgets count captured heaps and backing binaries conservatively; serialized
-queued bytes measure a different representation. The
+budgets count captured heaps and backing binaries conservatively, whereas
+serialized queued bytes measure a different representation. The
 [runtime contract](runtime.md#admission-and-worker-lifetime) defines the bounds
 these measurements observe.
 

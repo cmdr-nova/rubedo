@@ -30,8 +30,8 @@ The compaction information carries the request's `size`, a
 strategy reported, as an object: `tokens`, the `measured` part with its source
 (`count_endpoint` or `reported_usage`), and the `estimated` part with its
 correction. It is null while the strategy has none. Clients show each part for
-what it is and label the estimate; they do not recover how a number was taken
-from text.
+what it is and label the estimate, and they do not recover how a number was
+taken from text.
 
 A ready summary's `media_tokens` gives the tokens the request's pictures, audio
 and video take, by kind, priced on the request's route with

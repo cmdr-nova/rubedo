@@ -23,7 +23,7 @@ Core modules under `apps/albedo/src/albedo` are grouped by subsystem. The
 session coordination in `session`, transcript operations in `history`, and table
 operations and migrations in `storage`. `runtime` schedules preparation and
 kernel work, `composition` builds extension selections, and `model_loop` runs
-model/tool steps. `http` adapts those services to requests; `lifecycle` owns
+model/tool steps. `http` adapts those services to requests, and `lifecycle` owns
 daemon boot, standby, and build identity. Workspace host services live in
 `workspace`. Tests under `apps/albedo/test/albedo` follow these owners.
 Integration tests that compose extracted extensions stay in the application's
@@ -174,12 +174,12 @@ Use
 [`albedo_process/within.run`](../packages/albedo_process/src/albedo_process/within.gleam)
 for work that is not an actor call and whose time a slow disk, a hung mount, or
 a held lock can stretch. It runs the work on a helper and kills the helper at
-the deadline, which frees any lock it held; the system call it was blocked in
-still returns on its own. A daemon route that clients use to find a live daemon
-must not wait unboundedly on such work. `GET /server` leaves out the quota
-readings and the dismissed-notice filter when they take longer than a second and
-a half, and still fails at once on a real error. The workspace routes refuse a
-local folder read after thirty seconds.
+the deadline, which frees any lock it held, while the system call it was blocked
+in still returns on its own. A daemon route that clients use to find a live
+daemon must not wait unboundedly on such work. `GET /server` leaves out the
+quota readings and the dismissed-notice filter when they take longer than a
+second and a half, and still fails at once on a real error. The workspace routes
+refuse a local folder read after thirty seconds.
 
 ## Preserve extension lifecycle boundaries
 
@@ -251,8 +251,8 @@ remove its waiter without cancelling another requester's shared work.
 Count runtime workers from monitored tickets, not session ownership maps. Keep
 cleanup capacity separate from public preparation and observation. Reserve
 cleanup bookkeeping before resource allocation. A stale generation still
-consumes computation capacity until its worker settles; an unconfirmed cleanup
-retains its resource callback and cleanup credit afterward. Preserve the
+consumes computation capacity until its worker settles, and an unconfirmed
+cleanup retains its resource callback and cleanup credit afterward. Preserve the
 runtime's failed-stop fencing and result acknowledgment protocol. See the
 [runtime admission contract](runtime.md#admission-and-worker-lifetime).
 

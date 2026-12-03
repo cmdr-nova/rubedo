@@ -22,7 +22,7 @@ locked environment can restore values saved by older kernels that had `dill`
 installed. On Python 3.15 and newer, the project pins an upstream dill revision
 because 0.4.1 cannot save closures on 3.15. Before returning to a released
 version, verify that a fresh kernel on the same Python minor can restore and
-call a closure that captures a local value. New snapshots include the writer’s
+call a closure that captures a local value. New snapshots include the writer's
 CPython cache tag (for example, `cpython-311`) in `writer_python`. Older
 snapshots omit this field. The snapshot also records the working directory and
 added `sys.path` entries. It writes a temporary file and replaces the
@@ -111,8 +111,8 @@ error. This path creates no lazy entries. Its next checkpoint writes the current
 writer tag, so later restores can be lazy without mixing interpreter-specific
 blobs.
 
-Before reading a different or unknown writer’s state, the kernel copies the
-original bytes into the session’s `<session>.state.originals/` directory. The
+Before reading a different or unknown writer's state, the kernel copies the
+original bytes into the session's `<session>.state.originals/` directory. The
 SHA-256 of the contents names the copy. Later checkpoints can replace the active
 snapshot while the original remains available. Local session transfers carry
 these copies alongside the active state. A

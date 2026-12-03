@@ -14,7 +14,7 @@ Build list screens from
 Embed [`pageStatus`](../cli/internal/tui/page.go) for loading, saving, errors,
 and request generations.
 
-Return the page from the screen’s `Page` method and register it with
+Return the page from the screen's `Page` method and register it with
 `terminalclient.BindPage` in `Workspace.mount`. The client renders the active
 page at the current terminal size.
 
@@ -57,7 +57,7 @@ Preserve the spelling of proper names, key names, and user content. Prefer a
 short verb for an action or a noun for a destination. Use back for navigation,
 cancel for an edit or confirmation, close for a panel, quit for leaving the
 client, and hide when work continues. The compact footer keeps labels and drops
-secondary actions as it narrows. F1 shows the active screen’s shortcut list
+secondary actions as it narrows. F1 shows the active screen's shortcut list
 using the same hint definitions. Set `Hint.AliasFor` to the primary binding when
 two shortcuts run the same action. Keep the input in `Hint.Key`. Use
 `Hint.Label` for a different caption, and use the paired binding constants in
@@ -110,7 +110,7 @@ rendered result at wide and narrow sizes. Cover filtering, loading, empty
 results, errors, forms, and confirmations where applicable. Set
 `ALBEDO_SHOT_DIR` and run
 `go -C cli test ./internal/tui/... -run TestShotGallery -count=1` for all screen
-packages; ordinary test runs skip rendering it. Follow the
+packages (ordinary test runs skip rendering it). Follow the
 [repository UI review instructions](../AGENTS.md#inspect-ui-changes) for
 commands and cleanup.
 

@@ -60,10 +60,10 @@ then runs its source's `heal`. Antigravity's
 [`quota_source`](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam)
 heal updates account limit marks, including for reports with an error or no
 limits. Claude's heal marks a sign-in until the latest reset of a window at 100
-percent and never clears a mark; see [rotation](auth.md#rotation). Empty reports
+percent and never clears a mark. See [rotation](auth.md#rotation). Empty reports
 prune expired marks and remove integer legacy global marks. The
 [account policy](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam)
-owns reconciliation; the native adapter retains matching, locking, storage
+owns reconciliation, while the native adapter retains matching, locking, storage
 layout, and unknown fields. An omitted meter keeps its live mark. The recorded
 reading is the provider report, not an independently measured balance. See
 [`run` and `record`](../apps/albedo/src/albedo/accounts/quota.gleam).

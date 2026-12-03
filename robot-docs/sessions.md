@@ -9,16 +9,17 @@ prepared composition and kernel.
 ## Submissions and cancellation
 
 Every submission is first stored in the session's [inbox](inbox.md), and the
-actor hears of it after the commit (`mail.register`); a person's input is
-admitted through the actor (`session.admit_durable`). The actor checks workspace
-readiness and coordinates turn preparation and kernel acquisition. Its queue is
-the inbox itself: it reads the waiting rows when a row arrives, when a turn
-ends, at each step, and when it loads, and holds only the rows its running turn
-took. `session.cancel_input` and `session.interrupt` are separate operations,
-and so are `session.hold_input` and `session.edit_input`, which let a person fix
-a message that still waits ([inbox](inbox.md#editing-a-waiting-message)). The
-actor also handles shell commands and side questions through separate messages.
-See [`session.gleam`](../apps/albedo/src/albedo/session.gleam),
+actor hears of it after the commit (`mail.register`), whereas a person's input
+is admitted through the actor (`session.admit_durable`). The actor checks
+workspace readiness and coordinates turn preparation and kernel acquisition. Its
+queue is the inbox itself: it reads the waiting rows when a row arrives, when a
+turn ends, at each step, and when it loads, and holds only the rows its running
+turn took. `session.cancel_input` and `session.interrupt` are separate
+operations, and so are `session.hold_input` and `session.edit_input`, which let
+a person fix a message that still waits
+([inbox](inbox.md#editing-a-waiting-message)). The actor also handles shell
+commands and side questions through separate messages. See
+[`session.gleam`](../apps/albedo/src/albedo/session.gleam),
 [`session_submission.gleam`](../apps/albedo/src/albedo/session/session_submission.gleam),
 and [`session_run.gleam`](../apps/albedo/src/albedo/session/session_run.gleam).
 
@@ -154,20 +155,20 @@ owns title inference and naming intent inside the session actor. The first
 accepted human message of an unnamed root session starts one tool-free request
 alongside the answer. It uses the session's profile and model, asks for effort
 `none` (the provider sends the lowest level the model takes), bounded output,
-and a 30-second deadline. Failed initial requests are not retried; the
+and a 30-second deadline. Failed initial requests are not retried, so the
 latest-message fallback remains until someone names the session.
 
 `/retitle` uses `POST /sessions/{id}/title-generation` with `{}` and no required
 `If-Match`. Admission does not change the configuration revision. A successful
-regeneration sets the person's name; failure leaves it unchanged and emits a
-notice without failing the main turn. Context is bounded original human text and
-visible assistant replies, not expanded skills, pastes, attachments, ACP
-resource links, system context, or tool output.
+regeneration sets the person's name, whereas failure leaves it unchanged and
+emits a notice without failing the main turn. Context is bounded original human
+text and visible assistant replies, not expanded skills, pastes, attachments,
+ACP resource links, system context, or tool output.
 
 One title worker runs per session through
 [`session_run.supervised`](../apps/albedo/src/albedo/session/session_run.gleam).
 Newer naming intent, including no-op names and model/profile switches,
-supersedes pending results. The generation is actor-local;
+supersedes pending results. The generation is actor-local, and
 `auto_title_attempted` is set to `2` when the first accepted human message
 claims an initial attempt and `1` when it settles or a user stop cancels it. A
 first human message that starts no attempt, because the session is already named

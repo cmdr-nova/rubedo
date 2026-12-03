@@ -42,12 +42,12 @@ knows where albedo's code lives. A source file under albedo's `src/` or under a
 workspace package's `src/` defines the module its path names below that `src/`,
 so `packages/albedo_sdk/src/albedo_sdk/capability.gleam` defines
 `albedo_sdk/capability`. Tests define no module and are not source. The SDK's
-modules are `albedo_sdk` and `albedo_sdk/...`; `layout.is_sdk_module` decides,
+modules are `albedo_sdk` and `albedo_sdk/...`. `layout.is_sdk_module` decides,
 and rules ask it rather than match a prefix. An extension is the one a module
 path names under `albedo_ext_<dir>`, including its top module, and every source
 of the package `albedo_ext_<dir>`, its Erlang included, belongs to `<dir>`. A
 shared extension library is one of `layout.libraries`, such as `albedo_lcm`,
-with the modules under it; it belongs to no extension, and
+with the modules under it. It belongs to no extension, and
 `layout.library_tables` names the extension directory that owns its tables. The
 extension registry is the module `albedo/composition/extensions`.
 
@@ -170,17 +170,17 @@ enforces the [package binding rule](workspace-packages.md#dependency-direction).
 It is an error in the default profile. It reads every Gleam module in a
 workspace package, its tests included. A package's `@external(erlang, ...)` may
 name a module of an OTP application, read from the lint's own OTP library
-directory, or an `.erl` file in the package's own `src/`; its tests may also
-bind its `test/` ones. A Hex dependency's Erlang module is allowed only when the
-rule's `hex_natives` list names it with its reason, and the package names that
-Hex package in its own `gleam.toml`, under `[dev-dependencies]` for a test. The
-list holds `gleam_stdlib`'s FFI module, `esqlite3`, the driver under sqlight,
-and `yamerl_constr` and `yamerl_parser`, the YAML parser and tokenizer the SDK
-reads frontmatter with. A compiled Gleam module name such as
+directory, or an `.erl` file in the package's own `src/`, while its tests may
+also bind its `test/` ones. A Hex dependency's Erlang module is allowed only
+when the rule's `hex_natives` list names it with its reason, and the package
+names that Hex package in its own `gleam.toml`, under `[dev-dependencies]` for a
+test. The list holds `gleam_stdlib`'s FFI module, `esqlite3`, the driver under
+sqlight, and `yamerl_constr` and `yamerl_parser`, the YAML parser and tokenizer
+the SDK reads frontmatter with. A compiled Gleam module name such as
 `albedo_process@registry` is always refused, since an import does the same
 through the compiler's dependency check. The rule reads only `@external`
 attributes, so it does not see the `ets:new` that `albedo_process/registry`
-keeps as a reviewed `Facility` registration; that is OTP and passes.
+keeps as a reviewed `Facility` registration, because that is OTP and passes.
 
 The rule is separate from `albedo_extension_external`, which also applies to an
 extension package and refuses OTP too.
@@ -227,7 +227,7 @@ core or SDK operation that takes the extension's handle
 
 SQL in an SDK module names no core table either. A core table is one a
 `CREATE TABLE` or `CREATE VIRTUAL TABLE` makes in first-party source outside the
-SDK and every extension; a table only a test creates is not one. The rule finds
+SDK and every extension (a table only a test creates is not one). The rule finds
 SDK modules by module path (`layout.sdk`), so the check follows them into a
 workspace package. The SDK reaches core's tables through the operations core
 injects ([core table operations](extensions.md#core-table-operations)). Its own
@@ -248,12 +248,12 @@ A [SQL tokenizer](../tools/lint/src/albedo_lint/sql.gleam) reads the text. It
 skips `--` and `/* */` comments. It reads `"quoted"`, `` `backtick` ``, and
 `[bracketed]` identifiers, and compares names without case. SQLite reads a
 `'single-quoted'` string where a table name belongs as that name, so the
-tokenizer does too; anywhere else a string literal is text. A string, or a chain
-of strings joined with `<>`, counts as SQL when its first token is `SELECT`,
-`INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `WITH`, `REPLACE`, or
-`PRAGMA`. A table is the name after `FROM`, `JOIN`, `INTO`, `UPDATE`, or
-`TABLE`, past `OR <conflict>` and `IF [NOT] EXISTS`. Each source of a
-comma-separated `FROM` list counts, past its alias or table-valued function
+tokenizer does too, and anywhere else a string literal is text. A string, or a
+chain of strings joined with `<>`, counts as SQL when its first token is
+`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `WITH`,
+`REPLACE`, or `PRAGMA`. A table is the name after `FROM`, `JOIN`, `INTO`,
+`UPDATE`, or `TABLE`, past `OR <conflict>` and `IF [NOT] EXISTS`. Each source of
+a comma-separated `FROM` list counts, past its alias or table-valued function
 arguments. A schema-qualified name such as `main.items` names `items`. A
 statement writes the table after `INTO`, after `UPDATE`, after `DELETE FROM`,
 and after `TABLE` in `CREATE`, `ALTER`, or `DROP`. It reads every other source,
@@ -403,13 +403,13 @@ A lint has no types, so a variable holds a context when:
 
 - a function parameter, anonymous function parameter, `let`, or `use` binding
   annotates it with a context type, under any module alias or imported
-  unqualified;
-- a `let` binds it to a variable that holds one;
+  unqualified
+- a `let` binds it to a variable that holds one
 - it is the unannotated first parameter of an anonymous function passed at a
   callback position, such as `extension.Service`'s and `service.json`'s
   `handle`, `StartupPlugin`, `OwnedManagedPlugin`, `StartedOwnedManaged`,
-  `Extension`'s `initialise`, and a `transfer.Adapter` record's `bindings`. A
-  labelled argument matches by label, and an unlabelled one by position;
+  `Extension`'s `initialise`, and a `transfer.Adapter` record's `bindings` (a
+  labelled argument matches by label, and an unlabelled one by position)
 - it is the unannotated first parameter of an anonymous function in a
   `#("namespace", fn(...))` tuple where host routes belong: a route list, such
   as the `routes` argument of `ToolPlugin`, `StartedTool`, `extension.Managed`,
@@ -420,7 +420,7 @@ A lint has no types, so a variable holds a context when:
 A later binding of the same name, including a `case` pattern, stops it holding
 the context. A field of the same name on another record is not a read. A context
 stored in another record, or reached through a variable the rule cannot type,
-escapes the rule; the host gate still denies the capability at run time.
+escapes the rule, though the host gate still denies the capability at run time.
 
 The rule flags each read whose capability an extension that may run it does not
 declare, a capability an extension declares when no read attributed to it and no
@@ -488,7 +488,7 @@ target is `module:function` for Erlang and `gleam/module.function` for Gleam
 APIs. Use the reasons `Cache`, `SingleFlight`, `Subscriptions`, `Lock`,
 `Setting`, `HandleName`, or `Facility`. `Facility` covers the module that
 implements a facility these checks flag at each use, such as the `ets:new` in
-`albedo_process/registry` that creates the table its caller names; each use is
+`albedo_process/registry` that creates the table its caller names. Each use is
 reviewed where it happens. `Setting` covers a plain value set once for the whole
 VM, such as the timer scale
 [`albedo_clock.set_scale`](../packages/albedo_clock/src/albedo_clock.gleam)

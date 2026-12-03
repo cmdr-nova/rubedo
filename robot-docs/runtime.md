@@ -71,7 +71,7 @@ and fails with "composition inputs changed during preparation", so waiters for
 it get that error, and the session's next preparation reads the inputs as they
 are then. The runtime does not prepare it again by itself, so a run of changes
 cannot keep an open waiting: each preparation is one attempt. So tests that
-share a home never save settings in it; see
+share a home never save settings in it. See
 [the shared home in `gleam test`](testing.md#the-shared-home-in-gleam-test).
 
 The recheck compares the inputs at two instants, so it catches most changes
@@ -79,8 +79,8 @@ during a preparation, not all. A change after the second read but before the
 runtime publishes the composition, or one undone between the two reads, such as
 a link and an unlink, leaves the composition published with what it read. A
 composition already published is not refreshed when an input changes either.
-Either way the session reads the inputs as they are at its next open or reload;
-see [linked workspaces](workspaces.md#linked-workspaces) for how a link change
+Either way the session reads the inputs as they are at its next open or reload.
+See [linked workspaces](workspaces.md#linked-workspaces) for how a link change
 reaches a loaded session.
 
 `prepared` extracts the kernel-free composition, instructions, and context from
@@ -104,7 +104,7 @@ separate lanes for preparation, observation, lifecycle waiters, and control
 calls. Each lane admits at most 64 requesters. A producer's captured arguments
 and failure callback must fit a conservative 256 KiB retained-byte budget,
 including backing binaries. Oversized requests and full lanes return
-`PayloadTooLarge` or `Overloaded`; async compatibility entrypoints deliver these
+`PayloadTooLarge` or `Overloaded`. Async compatibility entrypoints deliver these
 as their existing unavailable/error outcome. Invalid session IDs remain invalid.
 
 The four lanes allow at most 64 MiB of budgeted producer captures. This is not a
@@ -120,11 +120,11 @@ handles. `cancel_request_ticket` and requester death withdraw queued waiters. A
 sole preparation worker is stopped when no requester or required lifecycle
 action needs it. Other waiters keep shared preparation alive. An already-running
 kernel launch finishes reporting its process identity before a withdrawn
-generation is retired; killing the launcher early can lose cleanup authority.
-Active cancellation holds its reservation until monitored settlement.
-Cancellation can race adoption; work already committed to publishing or
+generation is retired, because killing the launcher early can lose cleanup
+authority. Active cancellation holds its reservation until monitored settlement.
+Cancellation can race adoption, and work already committed to publishing or
 reconciling ownership finishes that transition. A reload already applying its
-saved selection, upgrade, and accepted stop actions settle ownership even when
+saved selection, upgrade, and accepted stop actions settles ownership even when
 their requester stops waiting. At boot completion the runtime queues deferred
 lifecycle work before it answers waiters, so a caller reopening the session
 after its reply cannot overtake a queued restart. A deferred reload can still be
@@ -141,7 +141,7 @@ so a late reply cannot settle a newer turn's request. See
 
 [`runtime/boot`](../apps/albedo/src/albedo/runtime/boot.gleam) still schedules
 preparation and observation across four workers. Each class leaves one slot for
-the other. Kernel stops have two separate worker slots; spare stops use
+the other. Kernel stops have two separate worker slots, and spare stops use
 preparation slots. The scheduler preserves the oldest eligible request within
 each class. Monitored `Work` tickets count active workers, including obsolete
 generations. Results require acknowledgment, and worker exits run the existing
@@ -153,8 +153,8 @@ wait on a slow host's first-visit bundle copy for longer than a session read's
 deadline. The observation reads the existing mirror and the loaded composition.
 If preparation publishes while the observation runs, the result is superseded
 and retried, so the read reports the newly loaded composition. Do not gate
-observations on `preparing` again; `GET /sessions/{id}` and the reload sweep
-depend on them answering.
+observations on `preparing` again, because `GET /sessions/{id}` and the reload
+sweep depend on them answering.
 
 ## Cleanup reservations
 
@@ -163,18 +163,18 @@ credits. Publication releases the credit after responsibility for all new
 resources transfers to retained owners. Publishing a reload candidate does not
 release the credit while its previous kernel still needs uncertain-outcome
 reconciliation. A late result or abandoned kernel operation transfers its credit
-to retirement. Successful cleanup releases it; failed cleanup retains both its
-callback and credit for an explicit later stop. Exhausted cleanup credits refuse
-new resource work while reads and stop workers can still run. This prevents
-repeated cancellation from growing unpublished retirement work without bound. If
-a preparation worker dies before returning resource handles, its credit stays
-explicitly unconfirmed until runtime exit. Requester and computation tickets
-still settle, while that uncertain cleanup budget remains fenced.
-`admission_snapshot` reports these credits. This does not impose a new limit on
-published sessions or kernel memory.
+to retirement. Successful cleanup releases it, and failed cleanup retains both
+its callback and credit for an explicit later stop. Exhausted cleanup credits
+refuse new resource work while reads and stop workers can still run. This
+prevents repeated cancellation from growing unpublished retirement work without
+bound. If a preparation worker dies before returning resource handles, its
+credit stays explicitly unconfirmed until runtime exit. Requester and
+computation tickets still settle, while that uncertain cleanup budget remains
+fenced. `admission_snapshot` reports these credits. This does not impose a new
+limit on published sessions or kernel memory.
 
-Recorded-kernel recovery reserves one background producer before spawning; its
-reattach calls use ordinary admission. Command and reload-observation relays
+Recorded-kernel recovery reserves one background producer before spawning, and
+its reattach calls use ordinary admission. Command and reload-observation relays
 also reserve before spawning.
 
 Required async reset/forget intents have separate, resource-backed reservations.
@@ -182,8 +182,8 @@ An intent linked to an admitted preparation holds that preparation's public slot
 until cleanup settles, even if its requester has withdrawn. Equivalent intents
 coalesce within that preparation epoch. Cleanup with no live preparation
 coalesces per retained resource and operation. This bounds pending epoch records
-by preparation slots while preserving required cleanup for retained resources;
-repeated preparation/reset/cancellation cannot recycle admission into an
+by preparation slots while preserving required cleanup for retained resources,
+so repeated preparation/reset/cancellation cannot recycle admission into an
 unbounded cleanup queue. Spare demand notifications coalesce, and quiet timers
 replace their predecessor. A spare reserved by a boot worker is retired if that
 worker dies.
@@ -289,7 +289,7 @@ the port. A launch that fails answers `LaunchFailed` with its reason, such as
 `python3 not found on PATH`.
 [`host_install`](../apps/albedo/src/albedo/lifecycle/host_install.gleam) builds
 the record, resolving a checkout's priv link to its target once, and installs it
-with `albedo_process/pinned`. The record captures only that directory; each
+with `albedo_process/pinned`. The record captures only that directory, and each
 launch reads the environment when it runs. `trusted_roots` is core's
 [`trust.cacerts`](../apps/albedo/src/albedo/network/trust.gleam): OTP's store
 without the roots albedo blocks. The trust policy stays in core, with the
@@ -313,15 +313,15 @@ runs albedo code reading them installs first:
 | Entry point                                                                        | Installs                                       | Order                                                                                                                                    |
 | ---------------------------------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | [`albedo.main`](../apps/albedo/src/albedo.gleam): the daemon, a standby, `storage` | `host_install.install()`, first                | Before a standby's `standby.load_code` reads the module manifests, and before `boot_code.prepare` points the code path at its snapshot.  |
-| A standby's handover                                                               | Nothing more                                   | The VM installed before it waited; the daemon after the handover reuses the record, whose launches read the handed-over environment.     |
+| A standby's handover                                                               | Nothing more                                   | The VM installed before it waited, and the daemon after the handover reuses the record, whose launches read the handed-over environment. |
 | [Root test runner](../apps/albedo/test/albedo_test.gleam)                          | `host_install.install()`, first in `main`      | Before the renderer check and any test.                                                                                                  |
 | Sealing VMs: `build_identity.seal_build`                                           | Nothing                                        | Building extension declarations reads no host resource, which [`host_resources_test.py`](../test/harness/host_resources_test.py) checks. |
 | Helper VMs a test starts on built beams                                            | Nothing, unless the code under test reads them | The storage maintenance helper and the job window and offline-transport probes read none. A new helper that does installs first.         |
 | The Python zygote and kernels                                                      | Not a VM                                       | The daemon's launcher, which has the resources, starts them.                                                                             |
 
 The record holds host behavior, so it is the one process-wide registration of
-callbacks the SDK reads. It is installed once and never changes; a session or a
-request reaches everything else through a context.
+callbacks the SDK reads. It is installed once and never changes, and a session
+or a request reaches everything else through a context.
 
 ## Unicode scalar limits
 

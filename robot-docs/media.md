@@ -13,16 +13,16 @@ transcript, the image store, and history reads.
 reads the MIME type from the clip's container and refuses a clip cut short where
 the container can tell:
 
-| Type         | Container                        | Checked                                                   |
-| ------------ | -------------------------------- | --------------------------------------------------------- |
-| `audio/wav`  | RIFF `WAVE`                      | The RIFF size covers the file, with a `fmt ` chunk.       |
-| `audio/mpeg` | MP3 frames, optional ID3v2       | The first frame header is MPEG layer III.                 |
-| `audio/aac`  | ADTS frames, optional ID3v2      | The frames run exactly to the end.                        |
-| `audio/flac` | `fLaC`                           | STREAMINFO first, then metadata blocks and a frame.       |
-| `audio/ogg`  | Ogg pages                        | The pages run to the end; the first opens an audio codec. |
-| `audio/mp4`  | ISO BMFF, brand `M4A ` or `M4B ` | Top-level boxes cover the file, one of them `moov`.       |
-| `video/mp4`  | ISO BMFF, any other brand        | As `audio/mp4`. QuickTime (`qt  `) is refused.            |
-| `video/webm` | EBML with DocType `webm`         | The segment runs to the end, or its size is unknown.      |
+| Type         | Container                        | Checked                                                       |
+| ------------ | -------------------------------- | ------------------------------------------------------------- |
+| `audio/wav`  | RIFF `WAVE`                      | The RIFF size covers the file, with a `fmt ` chunk.           |
+| `audio/mpeg` | MP3 frames, optional ID3v2       | The first frame header is MPEG layer III.                     |
+| `audio/aac`  | ADTS frames, optional ID3v2      | The frames run exactly to the end.                            |
+| `audio/flac` | `fLaC`                           | STREAMINFO first, then metadata blocks and a frame.           |
+| `audio/ogg`  | Ogg pages                        | The pages run to the end, and the first opens an audio codec. |
+| `audio/mp4`  | ISO BMFF, brand `M4A ` or `M4B ` | Top-level boxes cover the file, one of them `moov`.           |
+| `video/mp4`  | ISO BMFF, any other brand        | As `audio/mp4`. QuickTime (`qt  `) is refused.                |
+| `video/webm` | EBML with DocType `webm`         | The segment runs to the end, or its size is unknown.          |
 
 Matroska other than WebM, QuickTime, and Ogg video are refused. Nothing decodes
 the audio or the pictures, so a clip that passes may still fail to play.
@@ -36,8 +36,8 @@ picture may, as image generation references and the proxy's `image_url` parts
 do. A stored clip read again is matched by `albedo_image.matches` against its
 first bytes only.
 
-A clip holds at most `types.max_clip_bytes` (20 MiB) decoded, a picture
-`types.max_image_bytes` (5 MiB); `types.max_bytes(mime)` picks the bound, and
+A clip holds at most `types.max_clip_bytes` (20 MiB) decoded, and a picture
+`types.max_image_bytes` (5 MiB). `types.max_bytes(mime)` picks the bound, and
 validation, uploads and stored rows all read it. That is albedo's own ceiling,
 for kernel memory, base64 in json, and resends. A wire may declare a lower cap
 in `types.ImageLimits.max_clip_bytes` where its provider has one, and the openai
@@ -303,11 +303,11 @@ as `await commands.shake(...)`. Without a selector it lists each stored picture
 and clip once: an id of the first 8 hex digits of its payload hash, or more when
 two payloads share them, its kind, MIME type, size, and every row that shows it,
 a message or a tool result. `clips_held` and `clip_budget` say how full the
-requests are. Selectors are `audio`, `video`, `image`, `all`, or ids; one id
-names every row that shows the same bytes. An unknown or ambiguous id is refused
-and names the candidates. Clients reach it through
+requests are. Selectors are `audio`, `video`, `image`, `all`, or ids, where one
+id names every row that shows the same bytes. An unknown or ambiguous id is
+refused and names the candidates. Clients reach it through
 `GET /sessions/{session_id}/media` and
-`POST /sessions/{session_id}/media/shake`; a refusal is 409 `shake_refused`.
+`POST /sessions/{session_id}/media/shake`, and a refusal is 409 `shake_refused`.
 
 [`storage/images.shake`](../apps/albedo/src/albedo/storage/images.gleam)
 rewrites what shows the media in one transaction, the way compaction elides
@@ -335,17 +335,17 @@ payloads. A compaction, summary or background call reads the history without
 such a boundary, so a shake is refused while one runs.
 
 A shake changes earlier messages, so the next request misses the provider's
-prompt cache once; its answer says so. A saved compaction cut covers the user
-messages it summarized, uploads included. Shaking an upload a compaction already
-summarized changes that message, so the strategy finds the cut no longer matches
-and compacts again from the whole history. Tool results a compaction evicted
-have no images left to shake. The cut is a digest, never a payload reference, so
-it cannot keep a released payload alive or name one that is gone.
+prompt cache once, and its answer says so. A saved compaction cut covers the
+user messages it summarized, uploads included. Shaking an upload a compaction
+already summarized changes that message, so the strategy finds the cut no longer
+matches and compacts again from the whole history. Tool results a compaction
+evicted have no images left to shake. The cut is a digest, never a payload
+reference, so it cannot keep a released payload alive or name one that is gone.
 
 ## The kernel
 
 `show_media(source, *sources)` attaches images and clips as bytes or paths,
-telling them apart by their headers; `show_image` is the same function. Each
+telling them apart by their headers (`show_image` is the same function). Each
 call refuses a file cut short or a clip of a type the model does not read. A
 nested `cells.run` passes its attachments on to the outer cell. Plugins attach
 either with `api.attach_media`, and `rem.show_media(path)` (or `rem.show_image`)
@@ -434,13 +434,14 @@ route with a body limit of `types.max_clip_bytes`, and
 [`media_uploads`](../apps/albedo/src/albedo/attachments/media_uploads.gleam)
 checks the bytes with `image.media_from_base64` against the declared type, then
 keeps them in `$ALBEDO_HOME/uploads/<session>/<upload_id>`. A repeat with the
-same bytes answers the same upload; other bytes under that ID are `id_conflict`,
-even when both arrive at once: saves to one home take turns under an
+same bytes answers the same upload, while other bytes under that ID are
+`id_conflict`, even when both arrive at once: saves to one home take turns under
+an
 [`albedo_process/lock`](../packages/albedo_process/src/albedo_process/lock.gleam),
 which also keeps two uploads from both taking the last room under the bound. A
 message names it with `{"upload": id}` in `images`, beside inline
 `{mime_type, data}` entries, which ACP clients still send. The web and terminal
-clients upload every picture and clip; the terminal's
+clients upload every picture and clip, and the terminal's
 [`daemon` client](../cli/internal/daemon/operations.go) keeps the upload IDs on
 the message's operation, so a resend repeats the same uploads. The message reads
 and checks the bytes again at admission, so the model's gate applies to the
@@ -453,18 +454,18 @@ read among them, leaves the upload for the next try. One no message takes
 expires a day after it was written: reads past that treat it as gone, each new
 upload deletes expired ones first, and the maintenance sweep deletes the rest.
 Deleting a session deletes its uploads with it. Together, the uploads waiting
-across every session hold at most 256 MiB; past that a new one is refused with
-429 `uploads_full`. A message naming an upload that is unknown, expired or
+across every session hold at most 256 MiB, and past that a new one is refused
+with 429 `uploads_full`. A message naming an upload that is unknown, expired or
 already taken is refused with 409 `upload_unknown`.
 
 The [web client](web.md) takes clips in the composer and plays them in messages
 and tool results with [`Clips.svelte`](../web/src/lib/chat/Clips.svelte). A
 clip's marker names its kind, `[Audio #n]` or `[Video #n]`, numbered with the
 pictures' `[Image #n]`, so the model reads which attachment each one is. The
-daemon does not parse markers; both clients write them, and the
+daemon does not parse markers. Both clients write them, and the
 [terminal client](tui.md) titles a clip's card with its kind and type. In the
 terminal, Ctrl+V attaches a picture, audio or video file copied in a file
-manager, read from the local disk, or else an image on the clipboard; over ssh
+manager, read from the local disk, or else an image on the clipboard. Over ssh
 the clipboard names files on another machine, so only images paste there.
 
 ## Related pages
