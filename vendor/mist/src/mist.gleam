@@ -1,6 +1,7 @@
 import exception
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Selector, type Subject}
 import gleam/http.{type Scheme, Http, Https} as gleam_http
 import gleam/http/request.{type Request}
@@ -17,6 +18,7 @@ import gleam/result
 import gleam/string
 import gleam/string_tree.{type StringTree}
 import glisten
+import glisten/socket/options
 import glisten/transport
 import gramps/websocket.{BinaryFrame, Data, TextFrame} as gramps_websocket
 import logging
@@ -805,6 +807,7 @@ pub fn server_sent_events(
   init init: fn(Subject(message)) -> state,
   loop loop: fn(state, message, SSEConnection) -> actor.Next(state, message),
 ) -> Response(ResponseData) {
+  // albedo: listen for disconnects while the producer is idle.
   let with_default_headers =
     resp
     |> response.set_header("content-type", "text/event-stream")
@@ -824,7 +827,11 @@ pub fn server_sent_events(
           init(subj)
           |> actor.initialised
           |> actor.returning(process.self())
-          |> actor.selecting(process.new_selector() |> process.select(subj))
+          |> actor.selecting(
+            process.new_selector()
+            |> process.select(subj)
+            |> sse_socket_messages,
+          )
           |> Ok
         })
         |> actor.on_message(fn(state, message) {
@@ -846,7 +853,17 @@ pub fn server_sent_events(
               started.data,
             )
 
-          response.new(200) |> response.set_body(ServerSentEvents)
+          case
+            transport.set_opts(req.body.transport, req.body.socket, [
+              options.ActiveMode(options.Once),
+            ])
+          {
+            Ok(_) -> response.new(200) |> response.set_body(ServerSentEvents)
+            Error(_) -> {
+              process.kill(started.data)
+              response.new(400) |> response.set_body(Bytes(bytes_tree.new()))
+            }
+          }
         }
         Error(_start_error) -> {
           logging.log(logging.Error, "Failed to start SSE process")
@@ -861,6 +878,21 @@ pub fn server_sent_events(
     }
   }
 }
+
+// An SSE connection has no inbound application messages.
+fn sse_socket_messages(selector: Selector(message)) -> Selector(message) {
+  let closed = fn(_) { exit_sse(atom.create("normal")) }
+  selector
+  |> process.select_record(atom.create("tcp_closed"), 1, closed)
+  |> process.select_record(atom.create("ssl_closed"), 1, closed)
+  |> process.select_record(atom.create("tcp_error"), 2, closed)
+  |> process.select_record(atom.create("ssl_error"), 2, closed)
+  |> process.select_record(atom.create("tcp"), 2, closed)
+  |> process.select_record(atom.create("ssl"), 2, closed)
+}
+
+@external(erlang, "erlang", "exit")
+fn exit_sse(reason: atom.Atom) -> message
 
 // This constructs an event from the provided type.  If `id`, `event` or `retry` are
 // provided, they are included in the message.  The data provided is split

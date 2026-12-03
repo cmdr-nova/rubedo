@@ -1,6 +1,6 @@
 # mist 6.0.3, patched for albedo
 
-Hex mist 6.0.3 with three changes.
+Hex mist 6.0.3 with four changes.
 
 The first, in `src/mist/internal/handler.gleam` and
 `src/mist/internal/http/handler.gleam`: the idle close mist arms after each
@@ -22,6 +22,9 @@ The third, in `src/mist.gleam` and the same two handlers: the idle time, 10 s
 as before, is a builder option, `mist.idle_timeout(builder, ms)`, kept in each
 HTTP/1 connection's state. The daemon keeps the default; the listener test sets
 200 ms so it does not wait 10 s for a close.
+
+The fourth, in `src/mist.gleam`, enables socket notifications for SSE and exits
+the response actor when its client disconnects.
 
 The generated `.erl` and `include/` files from the Hex tarball are dropped;
 gleam builds this copy from source. To move to a newer mist, copy its Hex
