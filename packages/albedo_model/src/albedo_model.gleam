@@ -866,17 +866,35 @@ pub fn replay_protocol(item: ReplayItem) -> Protocol {
 
 pub fn replay_decoder(protocol: Protocol) -> decode.Decoder(ReplayItem) {
   use value <- decode.then(decode.dynamic)
+  use _ <- decode.then(replay_shape(protocol))
+  decode.success(replay_item(protocol, value))
+}
+
+/// Build replay from locally encoded JSON while keeping the exact bytes.
+pub fn replay_from_json(
+  protocol: Protocol,
+  value: Json,
+) -> Result(ReplayItem, json.DecodeError) {
+  let encoded = json.to_string(value)
+  let decoder = {
+    use value <- decode.then(decode.dynamic)
+    use _ <- decode.then(replay_shape(protocol))
+    decode.success(ReplayItem(protocol, value, encoded))
+  }
+  json.parse(encoded, decoder)
+}
+
+fn replay_shape(protocol: Protocol) -> decode.Decoder(Nil) {
   case protocol {
     Responses -> {
       use _ <- decode.field("type", decode.string)
-      decode.success(replay_item(protocol, value))
+      decode.success(Nil)
     }
     ChatCompletions -> {
       use role <- decode.field("role", decode.string)
       case role {
-        "assistant" -> decode.success(replay_item(protocol, value))
-        _ ->
-          decode.failure(ReplayItem(protocol, value, ""), "assistant message")
+        "assistant" -> decode.success(Nil)
+        _ -> decode.failure(Nil, "assistant message")
       }
     }
   }
