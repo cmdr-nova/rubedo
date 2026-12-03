@@ -2,15 +2,10 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"net/url"
 	"os"
@@ -23,12 +18,7 @@ import (
 	"github.com/atotto/clipboard"
 )
 
-const (
-	MaxClipboardImageBytes = 5 * 1024 * 1024
-	MaxClipboardImageEdge  = 16384
-)
-
-func execClipboardCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+func execClipboardCommand(ctx context.Context, limit int, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -43,16 +33,16 @@ func execClipboardCommand(ctx context.Context, name string, args ...string) ([]b
 	defer stopClosingStdout()
 
 	// The extra byte detects oversized output without buffering the rest.
-	limited := io.LimitReader(stdout, MaxClipboardImageBytes+1)
+	limited := io.LimitReader(stdout, int64(limit)+1)
 	buf, err := io.ReadAll(limited)
-	if err != nil || len(buf) > MaxClipboardImageBytes {
+	if err != nil || len(buf) > limit {
 		// Once reading stops, a child still writing to the pipe could block Wait.
 		_ = cmd.Process.Kill()
 	}
 	waitErr := cmd.Wait()
 
-	if len(buf) > MaxClipboardImageBytes {
-		return nil, fmt.Errorf("clipboard image exceeds %d byte limit", MaxClipboardImageBytes)
+	if len(buf) > limit {
+		return nil, fmt.Errorf("clipboard output exceeds %d bytes", limit)
 	}
 	if ctx.Err() != nil {
 		return buf, ctx.Err()
@@ -90,11 +80,11 @@ func ClipboardHasImage() bool {
 	switch runtime.GOOS {
 	case "darwin":
 		if _, err := exec.LookPath("pngpaste"); err == nil {
-			if out, err := execClipboardCommand(ctx, "pngpaste", "-b"); err == nil && len(out) == 0 {
+			if out, err := execClipboardCommand(ctx, MaxImageBytes, "pngpaste", "-b"); err == nil && len(out) == 0 {
 				return true
 			}
 		}
-		out, err := execClipboardCommand(ctx, "osascript", "-e", "clipboard info")
+		out, err := execClipboardCommand(ctx, MaxImageBytes, "osascript", "-e", "clipboard info")
 		if err != nil {
 			return false
 		}
@@ -103,7 +93,7 @@ func ClipboardHasImage() bool {
 
 	case "linux":
 		for _, tool := range linuxClipboards() {
-			out, err := execClipboardCommand(ctx, tool.name, tool.types...)
+			out, err := execClipboardCommand(ctx, MaxImageBytes, tool.name, tool.types...)
 			if err == nil && strings.Contains(string(out), "image/") {
 				return true
 			}
@@ -146,22 +136,22 @@ func linuxClipboards() []linuxClipboard {
 func clipboardFile(ctx context.Context) string {
 	switch runtime.GOOS {
 	case "darwin":
-		info, err := execClipboardCommand(ctx, "osascript", "-e", "clipboard info")
+		info, err := execClipboardCommand(ctx, MaxImageBytes, "osascript", "-e", "clipboard info")
 		if err != nil || !strings.Contains(string(info), "«class furl»") {
 			return ""
 		}
-		out, err := execClipboardCommand(ctx, "osascript", "-e", "POSIX path of (the clipboard as «class furl»)")
+		out, err := execClipboardCommand(ctx, MaxImageBytes, "osascript", "-e", "POSIX path of (the clipboard as «class furl»)")
 		if err != nil {
 			return ""
 		}
 		return strings.TrimSpace(string(out))
 	case "linux":
 		for _, tool := range linuxClipboards() {
-			types, err := execClipboardCommand(ctx, tool.name, tool.types...)
+			types, err := execClipboardCommand(ctx, MaxImageBytes, tool.name, tool.types...)
 			if err != nil || !strings.Contains(string(types), "text/uri-list") {
 				continue
 			}
-			list, err := execClipboardCommand(ctx, tool.name, tool.read("text/uri-list")...)
+			list, err := execClipboardCommand(ctx, MaxImageBytes, tool.name, tool.read("text/uri-list")...)
 			if err != nil {
 				continue
 			}
@@ -206,14 +196,12 @@ func ReadClipboardImage() (*daemon.ImageAttachment, error) {
 	switch runtime.GOOS {
 	case "darwin":
 		if _, errPath := exec.LookPath("pngpaste"); errPath == nil {
-			data, err = execClipboardCommand(ctx, "pngpaste", "-")
+			data, err = execClipboardCommand(ctx, MaxClipBytes, "pngpaste", "-")
 		} else {
-			rawOut, errCmd := execClipboardCommand(ctx, "osascript", "-e", "get the clipboard as «class PNGf»")
+			// the clipboard answers with hex, two bytes for each one it holds.
+			rawOut, errCmd := execClipboardCommand(ctx, 2*MaxClipBytes+64, "osascript", "-e", "get the clipboard as «class PNGf»")
 			if errCmd != nil {
 				return nil, errCmd
-			}
-			if len(rawOut) > MaxClipboardImageBytes {
-				return nil, fmt.Errorf("clipboard image too large: %d bytes (max %d)", len(rawOut), MaxClipboardImageBytes)
 			}
 			data, err = parseAppleScriptHex(rawOut)
 		}
@@ -223,7 +211,7 @@ func ReadClipboardImage() (*daemon.ImageAttachment, error) {
 		if len(tools) == 0 {
 			return nil, errors.New("no display or clipboard tool available")
 		}
-		data, err = execClipboardCommand(ctx, tools[0].name, tools[0].read("image/png")...)
+		data, err = execClipboardCommand(ctx, MaxClipBytes, tools[0].name, tools[0].read("image/png")...)
 
 	default:
 		return nil, fmt.Errorf("clipboard images are not supported on %s", runtime.GOOS)
@@ -240,41 +228,11 @@ func clipboardImage(data []byte) (*daemon.ImageAttachment, error) {
 	if len(data) == 0 {
 		return nil, errors.New("clipboard contains no image data")
 	}
-
-	if len(data) > MaxClipboardImageBytes {
-		return nil, fmt.Errorf("clipboard image too large: %d bytes (max %d)", len(data), MaxClipboardImageBytes)
-	}
-
-	// Strictly validate config - rejects truncated or 0-dimension images
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	img, err := attachPicture(data)
 	if err != nil {
-		return nil, fmt.Errorf("clipboard image is invalid or incomplete: %w", err)
+		return nil, fmt.Errorf("clipboard image %w", err)
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return nil, errors.New("invalid image dimensions: zero or negative")
-	}
-	if cfg.Width > MaxClipboardImageEdge || cfg.Height > MaxClipboardImageEdge {
-		return nil, fmt.Errorf("image dimensions too large: %dx%d (max edge %d)", cfg.Width, cfg.Height, MaxClipboardImageEdge)
-	}
-
-	mime := daemon.ImagePNG
-	switch format {
-	case "jpeg", "jpg":
-		mime = daemon.ImageJPEG
-	case "webp":
-		mime = daemon.ImageWEBP
-	}
-
-	encoded := base64.StdEncoding.EncodeToString(data)
-	return &daemon.ImageAttachment{
-		ImageMetadata: daemon.ImageMetadata{
-			MimeType: mime,
-			Width:    cfg.Width,
-			Height:   cfg.Height,
-			Bytes:    len(data),
-		},
-		Data: encoded,
-	}, nil
+	return img, nil
 }
 
 type ClipboardImagePastedMsg struct {

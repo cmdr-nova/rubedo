@@ -520,6 +520,17 @@ func (m *ChatModel) termsKey(msg tea.KeyPressMsg) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// fitsOneMessage reports whether images stay inside what one prompt carries,
+// telling the person how far over they are when they do not.
+func (m *ChatModel) fitsOneMessage(images []pastedImage) bool {
+	total := attachmentBytes(images)
+	if total <= MaxMessageBytes {
+		return true
+	}
+	m.AddError(fmt.Sprintf("Attachments are %d MiB together. One prompt sends at most %d MiB; remove some.", (total+(1<<20)-1)>>20, MaxMessageBytes>>20))
+	return false
+}
+
 // submitPrompt sends input as a message, or queues it behind the turn.
 func (m *ChatModel) submitPrompt(input string, cmds *[]tea.Cmd) {
 	if m.pendingSendCount() >= MaxPendingUsers {
@@ -538,6 +549,9 @@ func (m *ChatModel) submitPrompt(input string, cmds *[]tea.Cmd) {
 	if !continuation {
 		var pasted []pastedImage
 		input, pasted = m.Images.resolve(input)
+		if !m.fitsOneMessage(pasted) {
+			return
+		}
 		for _, image := range pasted {
 			images = append(images, image.ImageAttachment)
 		}

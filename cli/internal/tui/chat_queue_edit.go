@@ -221,6 +221,10 @@ func (m *ChatModel) submitQueueEdit() tea.Cmd {
 		return m.dropQueued(m.editing.id)
 	}
 	text, pasted := m.Images.resolve(m.TextArea.Value())
+	if !m.fitsOneMessage(pasted) {
+		m.editing.saving = false
+		return nil
+	}
 	var images []daemon.ImageAttachment
 	for _, image := range pasted {
 		images = append(images, image.ImageAttachment)

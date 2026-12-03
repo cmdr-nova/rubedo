@@ -5,13 +5,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
-	"image"
 	"io"
 	"os"
 	"path/filepath"
 )
 
-// must match the daemon's max_clip_bytes.
+// MaxClipBytes matches the daemon's max_clip_bytes. A picture is read up to
+// this too, then fitted to what a prompt holds.
 const MaxClipBytes = 20 * 1024 * 1024
 
 func mediaFile(path string) (*daemon.ImageAttachment, error) {
@@ -34,10 +34,14 @@ func mediaFile(path string) (*daemon.ImageAttachment, error) {
 			Data:          base64.StdEncoding.EncodeToString(data),
 		}, nil
 	}
-	if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+	if _, err := pictureShape(data); err != nil {
 		return nil, fmt.Errorf("%s is not a picture or clip albedo reads", name)
 	}
-	return clipboardImage(data)
+	img, err := attachPicture(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s %w", name, err)
+	}
+	return img, nil
 }
 
 // mirrors albedo_image/clip.gleam. change both together.

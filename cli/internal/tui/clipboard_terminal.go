@@ -177,8 +177,8 @@ func (r *terminalClipboardRead) accept(fields map[string]string, payload string)
 		if err != nil {
 			return true, err
 		}
-		if r.received+len(data) > MaxClipboardImageBytes {
-			return true, fmt.Errorf("clipboard image exceeds %d byte limit", MaxClipboardImageBytes)
+		if r.received+len(data) > MaxClipBytes {
+			return true, fmt.Errorf("clipboard image exceeds the %d MiB a paste may hold", MaxClipBytes>>20)
 		}
 		r.received += len(data)
 		if r.mime == "" {

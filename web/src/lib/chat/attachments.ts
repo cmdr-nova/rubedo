@@ -10,8 +10,13 @@ import type { FileUpload, ImageUpload } from '../api';
 export const MAX_IMAGES = 10;
 export const MAX_FILES = 10;
 export const MAX_BYTES = 20 * 1024 * 1024;
+// The daemon's ceiling on one picture. A picture over it in bytes, edge or
+// area is fitted before it is sent, so it never costs a message more than this.
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_IMAGE_EDGE = 16384;
+export const MAX_IMAGE_PIXELS = 40_000_000;
 const MARKER = /\[(?:Image|Audio|Video) #(\d+)\]/g;
-const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const CLIPS = [
   'audio/wav',
   'audio/mpeg',
@@ -112,7 +117,10 @@ export function chooseAttachment(
     return {
       problem: `this message already has the maximum of ${limit} ${image ? 'images' : 'files'}.`,
     };
-  if (selected.bytes + file.size > MAX_BYTES)
+  // an image is fitted under the picture cap before it is sent, so that is
+  // all it can cost the message.
+  const charge = image ? Math.min(file.size, MAX_IMAGE_BYTES) : file.size;
+  if (selected.bytes + charge > MAX_BYTES)
     return {
       problem: `"${file.name}" would put attachments over 20 MiB.`,
     };
@@ -190,7 +198,7 @@ function clipType(mime: string): string {
   return CLIP_ALIASES[mime] ?? mime;
 }
 
-function readDataURL(file: File): Promise<{ preview: string; data: string }> {
+function readDataURL(file: Blob): Promise<{ preview: string; data: string }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -235,13 +243,260 @@ function readDataURL(file: File): Promise<{ preview: string; data: string }> {
   });
 }
 
-export async function readImage(file: File): Promise<Attached> {
-  const image = await readDataURL(file);
+/** A picture's format and dimensions, read from its header. */
+export interface Picture {
+  type: 'image/png' | 'image/jpeg' | 'image/webp';
+  width: number;
+  height: number;
+}
+
+/** How one re-encode of a picture should be drawn and written. */
+export interface PictureFit {
+  width: number;
+  height: number;
+  type: 'image/png' | 'image/jpeg';
+  quality?: number;
+}
+
+/** Re-encodes a picture at the size it is asked for. */
+export type PictureEncoder = (source: Blob, fit: PictureFit) => Promise<Blob>;
+
+/**
+ * A picture's format and dimensions from its header, the way the daemon's
+ * own validation reads them; null for bytes it cannot measure.
+ */
+export function pictureSize(bytes: Uint8Array): Picture | null {
+  return pngSize(bytes) ?? jpegSize(bytes) ?? webpSize(bytes);
+}
+
+function pngSize(bytes: Uint8Array): Picture | null {
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (
+    bytes.length < 24 ||
+    !signature.every((byte, i) => bytes[i] === byte) ||
+    ascii(bytes, 12, 4) !== 'IHDR'
+  )
+    return null;
   return {
-    mime_type: clipType(file.type) as ImageUpload['mime_type'],
+    type: 'image/png',
+    width: be32(bytes, 16),
+    height: be32(bytes, 20),
+  };
+}
+
+function jpegSize(bytes: Uint8Array): Picture | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let at = 2;
+  while (at + 8 < bytes.length) {
+    if (bytes[at] !== 0xff) return null;
+    // a marker may be padded with extra 0xff fill bytes; the last one starts it.
+    if (bytes[at + 1] === 0xff) {
+      at += 1;
+      continue;
+    }
+    const marker = bytes[at + 1];
+    if (
+      marker === 0xd8 ||
+      marker === 0x01 ||
+      (marker >= 0xd0 && marker <= 0xd7)
+    ) {
+      at += 2;
+      continue;
+    }
+    const length = be16(bytes, at + 2);
+    if (length < 2) return null;
+    // 0xc4, 0xc8 and 0xcc share the range but carry no frame header.
+    const frame =
+      marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
+    if (frame) {
+      return {
+        type: 'image/jpeg',
+        height: be16(bytes, at + 5),
+        width: be16(bytes, at + 7),
+      };
+    }
+    if (marker === 0xda || marker === 0xd9) return null;
+    at += 2 + length;
+  }
+  return null;
+}
+
+function webpSize(bytes: Uint8Array): Picture | null {
+  if (
+    bytes.length < 16 ||
+    ascii(bytes, 0, 4) !== 'RIFF' ||
+    ascii(bytes, 8, 4) !== 'WEBP' ||
+    le32(bytes, 4) + 8 !== bytes.length
+  )
+    return null;
+  for (let at = 12; at + 8 <= bytes.length;) {
+    const tag = ascii(bytes, at, 4);
+    const size = le32(bytes, at + 4);
+    const body = at + 8;
+    if (size > bytes.length - body) return null;
+    if (tag === 'VP8X' && size >= 10) {
+      return {
+        type: 'image/webp',
+        width: le24(bytes, body + 4) + 1,
+        height: le24(bytes, body + 7) + 1,
+      };
+    }
+    if (tag === 'VP8L' && size >= 5 && bytes[body] === 0x2f) {
+      const bits = le32(bytes, body + 1);
+      return {
+        type: 'image/webp',
+        width: (bits & 0x3fff) + 1,
+        height: ((bits >>> 14) & 0x3fff) + 1,
+      };
+    }
+    if (
+      tag === 'VP8 ' &&
+      size >= 10 &&
+      bytes[body + 3] === 0x9d &&
+      bytes[body + 4] === 0x01 &&
+      bytes[body + 5] === 0x2a
+    ) {
+      const width = ((bytes[body + 6] | (bytes[body + 7] << 8)) & 0x3fff) | 0;
+      const height = ((bytes[body + 8] | (bytes[body + 9] << 8)) & 0x3fff) | 0;
+      return width && height ? { type: 'image/webp', width, height } : null;
+    }
+    at = body + size + (size & 1);
+  }
+  return null;
+}
+
+function ascii(bytes: Uint8Array, at: number, length: number): string {
+  return String.fromCharCode(...bytes.subarray(at, at + length));
+}
+
+function be32(bytes: Uint8Array, at: number): number {
+  return ((be16(bytes, at) << 16) | be16(bytes, at + 2)) >>> 0;
+}
+
+function be16(bytes: Uint8Array, at: number): number {
+  return (bytes[at] << 8) | bytes[at + 1];
+}
+
+function le16(bytes: Uint8Array, at: number): number {
+  return bytes[at] | (bytes[at + 1] << 8);
+}
+
+function le24(bytes: Uint8Array, at: number): number {
+  return bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16);
+}
+
+function le32(bytes: Uint8Array, at: number): number {
+  return (le16(bytes, at) | (le16(bytes, at + 2) << 16)) >>> 0;
+}
+
+/** The factor that brings a picture under the edge and pixel ceilings, never enlarging it. */
+export function fitScale({ width, height }: Picture): number {
+  return Math.min(
+    1,
+    MAX_IMAGE_EDGE / Math.max(width, height),
+    Math.sqrt(MAX_IMAGE_PIXELS / (width * height)),
+  );
+}
+
+// jpeg qualities tried in turn until one lands under the byte budget.
+const QUALITIES = [0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5];
+
+/**
+ * Fits a picture under the daemon's picture ceiling: the sized-down canvas
+ * keeps a screenshot as a lossless png when it can, steps jpeg quality when it
+ * cannot, and shrinks the dimensions when neither lands. A picture already
+ * inside every limit is handed back untouched.
+ */
+export async function fitPicture(
+  source: Blob,
+  encode: PictureEncoder = canvasPicture,
+): Promise<Blob> {
+  if (!TYPES.includes(source.type)) return source;
+  const size = pictureSize(new Uint8Array(await source.arrayBuffer()));
+  if (!size) return source;
+  if (
+    source.size <= MAX_IMAGE_BYTES &&
+    size.width <= MAX_IMAGE_EDGE &&
+    size.height <= MAX_IMAGE_EDGE &&
+    size.width * size.height <= MAX_IMAGE_PIXELS
+  )
+    return source;
+  let { width, height } = fittedSize(size);
+  for (let round = 0; round < 6; round++) {
+    // a png written back at its own size costs what it already does; only a
+    // smaller canvas can bring it under the byte budget.
+    if (
+      size.type === 'image/png' &&
+      (width !== size.width || height !== size.height)
+    ) {
+      const png = await encode(source, { width, height, type: 'image/png' });
+      if (png.size <= MAX_IMAGE_BYTES) return png;
+    }
+    for (const quality of QUALITIES) {
+      const jpeg = await encode(source, {
+        width,
+        height,
+        type: 'image/jpeg',
+        quality,
+      });
+      if (jpeg.size <= MAX_IMAGE_BYTES) return jpeg;
+    }
+    width = Math.max(1, Math.round(width * 0.75));
+    height = Math.max(1, Math.round(height * 0.75));
+  }
+  throw new Error(
+    `could not fit the picture under ${formatSize(MAX_IMAGE_BYTES)}`,
+  );
+}
+
+/** The size a picture is fitted to, with its aspect kept. */
+function fittedSize(size: Picture): { width: number; height: number } {
+  const scale = fitScale(size);
+  let width = Math.max(1, Math.round(size.width * scale));
+  let height = Math.max(1, Math.round(size.height * scale));
+  // rounding both sides up can still leave the area over its ceiling.
+  if (width * height > MAX_IMAGE_PIXELS) {
+    const shrink = Math.sqrt(MAX_IMAGE_PIXELS / (width * height));
+    width = Math.max(1, Math.floor(width * shrink));
+    height = Math.max(1, Math.floor(height * shrink));
+  }
+  return { width, height };
+}
+
+/** Draws the picture onto a canvas of the requested size and writes it back. */
+async function canvasPicture(source: Blob, fit: PictureFit): Promise<Blob> {
+  const bitmap = await createImageBitmap(source);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = fit.width;
+    canvas.height = fit.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('this browser cannot resize images');
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(bitmap, 0, 0, fit.width, fit.height);
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (blob) =>
+          blob
+            ? resolve(blob)
+            : reject(new Error('the browser could not encode the picture')),
+        fit.type,
+        fit.quality,
+      ),
+    );
+  } finally {
+    bitmap.close();
+  }
+}
+
+export async function readImage(file: File): Promise<Attached> {
+  const picture = await fitPicture(file);
+  const image = await readDataURL(picture);
+  return {
+    mime_type: clipType(picture.type) as ImageUpload['mime_type'],
     ...image,
     name: file.name,
-    size: file.size,
+    size: picture.size,
   };
 }
 

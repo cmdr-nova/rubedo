@@ -10,6 +10,8 @@ import (
 const (
 	// MaxPromptImages is how many images one prompt may attach.
 	MaxPromptImages = 10
+	// MaxMessageBytes is what one prompt's attachments may carry together.
+	MaxMessageBytes = 20 * 1024 * 1024
 	// A paste longer than either collapses into a marker.
 	collapseLines = 10
 	collapseChars = 1000
@@ -83,6 +85,15 @@ type (
 	promptImages = attachments[pastedImage, imageKind]
 	promptPastes = attachments[string, pasteKind]
 )
+
+// attachmentBytes is what the prompt's pictures and clips carry together.
+func attachmentBytes(images []pastedImage) int {
+	total := 0
+	for _, image := range images {
+		total += image.Bytes
+	}
+	return total
+}
 
 // collapses reports whether pasted text is long enough to become a marker.
 func collapses(text string) bool {
