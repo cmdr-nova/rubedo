@@ -7,14 +7,14 @@ come back with it; writes always land in this workspace's own.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import closing
 import re
 import time
+from collections.abc import Callable
+from contextlib import closing
 from typing import cast
 
 from albedo_api import PythonApi, Text
-from albedo_plugins.files import Rows
+from albedo_file_values import Rows
 
 
 class Memory:

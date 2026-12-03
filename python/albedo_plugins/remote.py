@@ -41,7 +41,7 @@ from albedo_values import InvalidValue, decode
 import albedo_shell
 import albedo_ssh
 from albedo_plugins import hook
-from albedo_plugins.files import refuse_listing
+from albedo_file_values import refuse_listing
 from albedo_plugins.run import NOTICE_RETRY, JobFailed, PendingText, notice, notices
 
 CONNECT_TIMEOUT = 60  # seconds before an unreachable target gives up

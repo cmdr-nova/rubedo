@@ -13,18 +13,18 @@ import fnmatch
 import json
 import os
 import re
-import shlex
 import shutil
 import stat
 import tempfile
+from collections.abc import Awaitable, Callable, Generator, Iterator
 from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path, PurePosixPath
-from collections.abc import Awaitable, Callable, Generator, Iterator
-from typing import Generic, Iterable, NoReturn, Sequence, TypeVar, cast
+from typing import Generic, NoReturn, Sequence, TypeVar, cast
 
-from albedo_api import Host, PythonApi, ReadyList, Text
 import albedo_trace
+from albedo_api import Host, PythonApi, Text
+from albedo_file_values import Rows, refuse_listing
 from albedo_plugins import hook
 from albedo_plugins import run as jobs
 
@@ -33,7 +33,6 @@ host: Host
 READ_LIMIT = 16_000
 READ_CHUNK_BYTES = 64 * 1024
 CAT_LIMIT = 4 * 1024 * 1024
-LISTED_ROW = re.compile(r"^( *\d+) \|(?: |$)", re.MULTILINE)
 LINE_SEPARATORS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 LINE_BOUNDARIES = re.compile(rf"\r\n|[{re.escape(LINE_SEPARATORS)}]")
 SEARCH_TIMEOUT = 30
@@ -68,26 +67,6 @@ class Match:
         if self.context:
             fields["context"] = True
         return fields
-
-
-class Rows(ReadyList):
-    """A list that prints one row per line, so a REPL result reads like output.
-    Like Text, it may be awaited or used directly."""
-
-    def __init__(
-        self, items: Iterable[object] = (), truncated: bool = False, note: str = ""
-    ) -> None:
-        super().__init__(items)
-        self.truncated = truncated
-        self.note = note
-
-    def __repr__(self) -> str:
-        if not self:
-            return f"[]\n{self.note}" if self.note else "[]"
-        body = "\n".join(str(item) for item in self)
-        return body + ("\n[truncated]" if self.truncated else "")
-
-    __str__ = __repr__
 
 
 Result = TypeVar("Result")
@@ -139,10 +118,11 @@ class Search(Generic[Result]):
         raise self._unawaited()
 
 
-async def _run(command: str) -> tuple[int | None, str, bool]:
-    """One supervised shell job, awaited to completion, with its bounded output.
+async def _run(command: str | list[str]) -> tuple[int | None, str, bool]:
+    """One supervised search job, awaited to completion, with its bounded output.
     The plugin's own work, so neither traced as the cell's command nor refused."""
-    job = jobs.start(["/bin/sh", "-c", command], SEARCH_TIMEOUT, traced=False)
+    argv = ["/bin/sh", "-c", command] if isinstance(command, str) else command
+    job = jobs.start(argv, SEARCH_TIMEOUT, traced=False)
     try:
         await job
         limit = min(jobs.preview_limit, job.capture.retained)
@@ -157,24 +137,6 @@ async def _run(command: str) -> tuple[int | None, str, bool]:
     finally:
         if job.exit_code is not None or job.timed_out or job.termination is not None:
             jobs.forget(job)
-
-
-def refuse_listing(content: str) -> None:
-    """Raise ValueError when `content` is mostly `Files.read` rows: numbered
-    lines in rising order, however the text beside the numbers was changed."""
-    numbers = [
-        int(row) for row in LISTED_ROW.findall(content) if row == f"{int(row):>6}"
-    ]
-    lines = content.count("\n") + (not content.endswith("\n"))
-    if len(numbers) * 2 <= lines or any(
-        after <= before for before, after in zip(numbers, numbers[1:])
-    ):
-        return
-    raise ValueError(
-        f"content is a files.read listing (numbered lines {numbers[0]}-{numbers[-1]}), "
-        "not file text. files.cat(path) returns the text to transform, files.edit "
-        "changes part of a file, and Path(path).write_text(content) writes this as is"
-    )
 
 
 def _readable(path: str | os.PathLike[str]) -> Path:
@@ -533,19 +495,12 @@ class Files:
             "--no-ignore" if ignored else "--ignore",
         ]
 
-        def search(*extra: str) -> str:
-            return " ".join(
-                shlex.quote(part)
-                for part in ["rg", *flags, *extra, "-e", pattern, *map(str, targets)]
-            )
+        def search(*extra: str) -> list[str]:
+            return ["rg", *flags, *extra, "-e", pattern, "--", *map(str, targets)]
 
-        per_match = 4 + 2 * context
         status, output, clipped = await _run(
-            f"{search('--json', *visible, *(['-C', str(context)] if context else []))}"
-            f" | head -n {max(1, max_results) * per_match}"
+            search("--json", *visible, *(["-C", str(context)] if context else []))
         )
-        if status not in (0, 1, None) and not output.strip():
-            raise RuntimeError(f"search failed: {output.strip()[:400]}")
         results, matched, searched = [], 0, 0
         for line in output.splitlines():
             try:
@@ -571,22 +526,23 @@ class Files:
                 )
             )
             matched += kind == "match"
+        partial = status == 2 and searched > 0
+        if status not in (0, 1) and not partial:
+            raise RuntimeError(f"search failed with exit status {status}")
         if results:
-            return Rows(results, truncated=clipped)
+            return Rows(results, truncated=clipped or partial)
         skipped = [
             *([] if hidden else ["hidden files"]),
             *([] if ignored else [".gitignore/.ignore rules"]),
         ]
         withheld: list[str] = []
         if skipped:
-            _, listing, _ = await _run(
-                f"{search('-l', '--hidden', '--no-ignore')} | head -n {WITHHELD}"
-            )
-            withheld = listing.splitlines()
-        return Rows(
-            truncated=clipped,
-            note=_empty_note(pattern, targets, searched, skipped, glob, withheld),
-        )
+            _, listing, _ = await _run(search("-l", "--hidden", "--no-ignore"))
+            withheld = listing.splitlines()[:WITHHELD]
+        note = _empty_note(pattern, targets, searched, skipped, glob, withheld)
+        if partial:
+            note += "; some files could not be searched"
+        return Rows(truncated=clipped or partial, note=note)
 
     def paths(
         self,
@@ -622,10 +578,7 @@ class Files:
             flags.append("--hidden")
         for value in globs:
             flags += ["-g", value]
-        command = " ".join(
-            shlex.quote(part) for part in ["rg", *flags, *map(str, targets)]
-        )
-        _, output, clipped = await _run(command)
+        _, output, clipped = await _run(["rg", *flags, "--", *map(str, targets)])
         matches = _name_matcher(pattern)
         # rg lists "./x" under ".", where a path from the root is just "x"
         listed = (line.removeprefix("./") for line in output.splitlines() if line)
@@ -1000,11 +953,25 @@ def _ignores(rules: list[tuple[str, str, bool]], path: str, directory: bool) -> 
     return False
 
 
+_MAX_EDIT_BYTES = 8 * 1024 * 1024
+
+
 def _snapshot(target: Path) -> tuple[bytes, tuple[int, int, int, int, int]]:
     """Bytes plus identity: an edit refuses to publish over a concurrent change."""
     for _ in range(3):
         before = target.stat()
-        data = target.read_bytes()
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError(f"cannot edit {target}: expected a regular file")
+        if before.st_size > _MAX_EDIT_BYTES:
+            raise ValueError(
+                f"cannot edit {target}: file exceeds {_MAX_EDIT_BYTES} bytes"
+            )
+        with target.open("rb") as stream:
+            data = stream.read(_MAX_EDIT_BYTES + 1)
+        if len(data) > _MAX_EDIT_BYTES:
+            raise ValueError(
+                f"cannot edit {target}: file exceeds {_MAX_EDIT_BYTES} bytes"
+            )
         after = target.stat()
         identity = (
             after.st_dev,
