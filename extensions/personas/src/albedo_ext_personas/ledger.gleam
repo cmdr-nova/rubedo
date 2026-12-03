@@ -1,12 +1,14 @@
 //// Connection-level persistence of the local persona catalog.
 
 import albedo_ext_personas/generated/sql/ledger_sql
+import albedo_sdk/follow
 import albedo_sdk/personas.{
   type Definition, type Error, type Metadata, Definition, Invalid, NotFound,
   Storage,
 }
 import albedo_sdk/storage
 import albedo_sqlite
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/option.{type Option}
@@ -184,4 +186,36 @@ pub fn baseline(
   ledger_sql.baseline(db:, workspace:, id:)
   |> albedo_sqlite.optional_first
   |> result.map(option.map(_, fn(row) { #(row.revision, row.source) }))
+}
+
+pub fn follow(
+  context: follow.Context,
+  change: follow.Change,
+) -> Result(Nil, String) {
+  case change {
+    follow.WorktreeRemoved(workspace, path, _) ->
+      forget_workspace(context.db, workspace, path)
+    follow.Forked(..) | follow.Truncated(..) | follow.WorktreeCreated -> Ok(Nil)
+  }
+}
+
+fn forget_workspace(
+  db: sqlight.Connection,
+  workspace: String,
+  path: String,
+) -> Result(Nil, String) {
+  use <- bool.guard(workspace == "" && path == "", Ok(Nil))
+  use tables <- result.try(ledger_sql.find_catalog_tables(db:))
+  use _ <- result.try(case list.contains(tables, "persona_file_baselines") {
+    True -> ledger_sql.delete_workspace_baselines(db:, workspace:, path:)
+    False -> Ok(Nil)
+  })
+  use _ <- result.try(case list.contains(tables, "persona_heads") {
+    True -> ledger_sql.delete_workspace_heads(db:, workspace:, path:)
+    False -> Ok(Nil)
+  })
+  case list.contains(tables, "persona_definitions") {
+    True -> ledger_sql.delete_workspace_definitions(db:, workspace:, path:)
+    False -> Ok(Nil)
+  }
 }

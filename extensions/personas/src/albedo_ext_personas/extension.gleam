@@ -14,6 +14,7 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.TransferPlugin(transfer.adapter()),
+      extension.FollowPlugin(ledger.follow),
       extension.ToolPlugin(
         "Use `await personas.list()` for bounded imported-persona metadata. `await personas.load(id)` resolves the named entry now and returns a `prompts.PromptSet` with its resolved instructions, optional compaction policy, and descriptive provenance. It does not select a model, effort, or assistant identity.",
         [],

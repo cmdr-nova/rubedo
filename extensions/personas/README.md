@@ -7,7 +7,7 @@ import, and human service routes under `/extensions/personas`.
 - **Requires**: `[]`
 - **Uses**: `[]`
 - **Tables**: `persona_definitions`, `persona_file_baselines`, `persona_heads`
-- **Plugins**: `ServicePlugin`, `TransferPlugin`
+- **Plugins**: `FollowPlugin`, `ServicePlugin`, `ToolPlugin`, `TransferPlugin`
 
 There is no actor or background file watcher. The database becomes authoritative
 after import, so editing a file changes nothing until an explicit import or

@@ -39,6 +39,57 @@ pub fn baseline(
   )
 }
 
+/// Generated from src/albedo_ext_personas/ledger/sql/delete_workspace_baselines.sql
+pub fn delete_workspace_baselines(
+  db db: sqlight.Connection,
+  workspace workspace: String,
+  path path: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM persona_file_baselines WHERE (:workspace != '' AND workspace = :workspace) OR (:path != '' AND (workspace = :path OR (:path != '/' AND instr(workspace, :path || '/') = 1)))",
+    on: db,
+    with: [sqlight.text(workspace), sqlight.text(path)],
+  )
+}
+
+/// Generated from src/albedo_ext_personas/ledger/sql/delete_workspace_definitions.sql
+pub fn delete_workspace_definitions(
+  db db: sqlight.Connection,
+  workspace workspace: String,
+  path path: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM persona_definitions WHERE (:workspace != '' AND workspace = :workspace) OR (:path != '' AND (workspace = :path OR (:path != '/' AND instr(workspace, :path || '/') = 1)))",
+    on: db,
+    with: [sqlight.text(workspace), sqlight.text(path)],
+  )
+}
+
+/// Generated from src/albedo_ext_personas/ledger/sql/delete_workspace_heads.sql
+pub fn delete_workspace_heads(
+  db db: sqlight.Connection,
+  workspace workspace: String,
+  path path: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM persona_heads WHERE (:workspace != '' AND workspace = :workspace) OR (:path != '' AND (workspace = :path OR (:path != '/' AND instr(workspace, :path || '/') = 1)))",
+    on: db,
+    with: [sqlight.text(workspace), sqlight.text(path)],
+  )
+}
+
+/// Generated from src/albedo_ext_personas/ledger/sql/find_catalog_tables.sql
+pub fn find_catalog_tables(
+  db db: sqlight.Connection,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(name AS TEXT) AS name FROM sqlite_master WHERE type = 'table' AND name IN ('persona_definitions', 'persona_file_baselines', 'persona_heads')",
+    on: db,
+    with: [],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
 /// Generated from src/albedo_ext_personas/ledger/sql/get_exact.sql
 pub fn get_exact(
   db db: sqlight.Connection,
