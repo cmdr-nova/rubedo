@@ -33,6 +33,8 @@ import albedo_process/internal/table
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
+import gleam/option.{type Option, None, Some}
+import gleam/result
 
 /// A namespace of single-flight keys.
 pub opaque type Once {
@@ -47,6 +49,26 @@ pub fn new(namespace: String) -> Once {
 /// Runs `job` in a new process unless `key` is already running in this
 /// namespace. Returns the process holding the claim when it started.
 pub fn start(once: Once, key: String, job: fn() -> Nil) -> Result(Pid, Nil) {
+  start_claim(once, key, job) |> result.replace_error(Nil)
+}
+
+/// Starts a job or returns the process already running for the same key.
+pub fn start_or_join(
+  once: Once,
+  key: String,
+  job: fn() -> Nil,
+) -> Result(Pid, Nil) {
+  case start_claim(once, key, job) {
+    Ok(worker) | Error(Some(worker)) -> Ok(worker)
+    Error(None) -> Error(Nil)
+  }
+}
+
+fn start_claim(
+  once: Once,
+  key: String,
+  job: fn() -> Nil,
+) -> Result(Pid, Option(Pid)) {
   let claim = #(once.namespace, key)
   let caller = process.self()
   let started = process.new_subject()
@@ -65,23 +87,23 @@ pub fn start(once: Once, key: String, job: fn() -> Nil) -> Result(Pid, Nil) {
     })
   let monitor = process.monitor(worker)
   case claim_for(claim, worker) {
-    True -> {
+    Ok(Nil) -> {
       process.spawn_unlinked(fn() { retire(claim, worker) })
       process.send(process.unsafely_create_subject(worker, go), Nil)
       let answer =
         process.new_selector()
         |> process.select_map(started, fn(_) { Ok(worker) })
-        |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
+        |> process.select_specific_monitor(monitor, fn(_) { Error(None) })
         |> process.selector_receive_forever
       process.demonitor_process(monitor)
       answer
     }
-    False -> {
+    Error(previous) -> {
       process.kill(worker)
       process.new_selector()
       |> process.select_specific_monitor(monitor, fn(_) { Nil })
       |> process.selector_receive_forever
-      Error(Nil)
+      Error(Some(previous))
     }
   }
 }
@@ -117,7 +139,7 @@ type Claim =
 /// Claims `claim` for `worker`, first releasing a claim whose holder is dead.
 /// A table that vanished between calls reads as holding nothing, and the next
 /// round creates it again.
-fn claim_for(claim: Claim, worker: Pid) -> Bool {
+fn claim_for(claim: Claim, worker: Pid) -> Result(Nil, Pid) {
   ensure_table()
   case
     table.unless_missing(
@@ -125,12 +147,12 @@ fn claim_for(claim: Claim, worker: Pid) -> Bool {
       False,
     )
   {
-    True -> True
+    True -> Ok(Nil)
     False ->
       case table.unless_missing(fn() { lookup(AlbedoProcessOnce, claim) }, []) {
         [#(_, previous), ..] ->
           case process.is_alive(previous) {
-            True -> False
+            True -> Error(previous)
             False -> {
               release(claim, previous)
               claim_for(claim, worker)
