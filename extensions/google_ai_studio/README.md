@@ -1,24 +1,38 @@
-# albedo_ext_google_ai_studio
+# Google AI Studio (`albedo_ext_google_ai_studio`)
 
-`albedo_ext_google_ai_studio` connects Gemini profiles to the native Gemini
-Developer API using Google AI Studio API keys.
+`"google-ai-studio"`
+([`extension.gleam`](src/albedo_ext_google_ai_studio/extension.gleam), on by
+default) connects Gemini profiles to the native Gemini Developer API using API
+keys.
 
-In `albedo login`, choose **Other…**, then **Google AI Studio**. In the web
-client, choose **Use an API key or endpoint instead** under **Settings →
-Accounts**. Keep the prefilled Google endpoint and enter a key, or leave it
-blank to use credentials on the daemon host. With no account pinned, AI Studio
-prefers an available saved key for that endpoint, then `GOOGLE_API_KEY`, then
-`GEMINI_API_KEY`. For a custom endpoint, supply a key intended for it.
+- **Requires**: `["models"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `KeyEnvironmentPlugin`, `ModelsPlugin`, `ModelProviderPlugin`
 
-- [`extension`](src/albedo_ext_google_ai_studio.gleam) returns the extension
-  declaration.
-- [`extension.gleam`](src/albedo_ext_google_ai_studio/extension.gleam)
-  contributes the `google-ai-studio` model provider and catalog. The declaration
-  requires the `models` extension.
-- [`accounts`](src/albedo_ext_google_ai_studio/accounts.gleam) selects API keys
-  and resolves their endpoints.
-- [`catalog`](src/albedo_ext_google_ai_studio/catalog.gleam) supplies model
-  lookup and listing. [`wire`](src/albedo_ext_google_ai_studio/wire.gleam) owns
-  the native streaming and token-count routes.
+## Setup and key resolution
 
-See [typed key accounts](../../robot-docs/auth.md#typed-key-accounts).
+In `albedo login`, choose **Other**, then **Google AI Studio**. In the web
+client under Settings -> Accounts, choose **Use an API key or endpoint
+instead**. Keep the prefilled Google endpoint or configure a custom base URL,
+leaving the key blank to use host environment variables (`GOOGLE_API_KEY`, then
+`GEMINI_API_KEY`).
+[`accounts.gleam`](src/albedo_ext_google_ai_studio/accounts.gleam) selects keys
+and endpoints, and
+[`catalog.gleam`](src/albedo_ext_google_ai_studio/catalog.gleam) serves model
+lookup and listing.
+
+## Wire protocol
+
+[`wire.gleam`](src/albedo_ext_google_ai_studio/wire.gleam) streams generation at
+`models/{id}:streamGenerateContent?alt=sse` using the shared
+[Gemini request](../../packages/albedo_gemini/src/albedo_gemini/request.gleam)
+and [stream](../../packages/albedo_gemini/src/albedo_gemini/stream.gleam) codecs
+and counts tokens at `models/{id}:countTokens` wrapped in
+`generateContentRequest` (`totalTokens`). Both routes authenticate with
+`x-goog-api-key`. Replay preserves assistant text and tool calls, sends a
+placeholder instead of native tool-call thought signatures, and omits signed
+thinking parts.
+
+See [typed key accounts](../../robot-docs/auth.md#typed-key-accounts) and
+[provider requests](../../robot-docs/provider-requests.md).

@@ -32,9 +32,9 @@ use
 [production storage setup](../apps/albedo/test/albedo/manual/marmot_schema.gleam)
 to apply core, kernel, and extension migrations. The private bootstrap VM
 supplies current owner-local SQL for fixed script and column-addition bindings,
-with includes expanded. Marmot’s `bootstrap-manifest` command reads those
+with includes expanded. Marmot's `bootstrap-manifest` command reads those
 sources and writes the JSON manifest of scripts and column batches. At startup
-the existing guard applies each batch on its migration’s connection. Refresh
+the existing guard applies each batch on its migration's connection. Refresh
 infers query types against that database and validates the whole workspace
 before publishing bindings and the snapshot. Use refresh or `--schema PATH` when
 the snapshot is missing. The [commit gate](../test/quick.sh) checks schema and
@@ -186,12 +186,12 @@ retired `pending_inputs` table into the [inbox](inbox.md).
 [`effort_names`](../apps/albedo/src/albedo/storage/migrations/effort_names.gleam)
 renames sessions' saved `extra-low` effort to `minimal`, the name
 [`types.Effort`](../packages/albedo_model/src/albedo_model.gleam) gives
-Antigravity's lowest tier;
-[account migration](../packages/albedo_sdk/src/albedo_sdk/account_migration.gleam)
-renames a profile's at each startup. The transcript text upgrade creates the
-[text index](agent-sessions.md#messages-and-resources) with every row waiting
-for it. Startup prints `migration <name>: <rows> rows` for each core, kernel,
-and extension migration that rewrote rows.
+Antigravity's lowest tier.
+[Account migration](../packages/albedo_sdk/src/albedo_sdk/account_migration.gleam)
+renames a profile's effort at each startup. The transcript text upgrade creates
+the [text index](agent-sessions.md#messages-and-resources) with every row
+waiting for it. Startup prints `migration <name>: <rows> rows` for each core,
+kernel, and extension migration that rewrote rows.
 
 After the core upgrades, `prepare_storage` runs the kernel's
 [`cell_images`](../apps/albedo/src/albedo/kernel/migrations/cell_images.gleam)
@@ -204,7 +204,7 @@ if the migration moves again. The kernel's schema is created by the
 [Paperclips extension](../extensions/paperclips/src/albedo_ext_paperclips/extension.gleam)
 contributes schema migrations alongside its table initializer. Extension-owned
 schema changes belong with their owner. See [extensions](extensions.md) and
-[paperclips](paperclips.md).
+[paperclips](../extensions/paperclips/README.md).
 
 ## Compatibility and interruption
 
@@ -286,7 +286,7 @@ last connection can checkpoint and delete the log after the check picks
 then call for other options, the check reads again with those, up to three
 times. SQLite closes by checkpointing, deleting the `-shm` and then the log, so
 for a moment a closing connection leaves a log of commits with no index. The
-check waits 20 ms and looks again within the same three attempts; only a log
+check waits 20 ms and looks again within the same three attempts. Only a log
 still unindexed after them is treated as a crash's.
 
 The read is bounded at 30 seconds. A read that takes longer is killed, and the
@@ -407,11 +407,14 @@ refusal protects only rollbacks to builds that include it.
 | -------------------------------------------------------------------------------------- | ---------- | ------------- | --------------------------------------------------------------------------------------------- |
 | `image_store`                                                                          | core       | Breaking      | Transcript rows keep references to images moved into `images`.                                |
 | `transcript_classes`                                                                   | core       | Additive      | Fills the new `row_class` column and adds indexes over it.                                    |
+| `transcript_kinds`                                                                     | core       | Additive      | Fills `row_kind` while rows retain text older builds read.                                    |
 | `session_profiles`                                                                     | core       | Additive      | A new table, filled once and kept by triggers on rows every build writes.                     |
 | `session_prompts`                                                                      | core       | Breaking      | Moves the prompt columns out of `sessions` and drops them.                                    |
+| `session_context_blocks`                                                               | core       | Breaking      | Rewrites saved prompt context from rendered inputs to blocks.                                 |
 | `session_titles`                                                                       | core       | Additive      | Sets `auto_title_attempted`, which every build with the column reads the same way.            |
 | `usage_hours`                                                                          | core       | Additive      | A new table, filled once and kept by a trigger on rows every build writes.                    |
 | `pending_inputs_inbox`                                                                 | core       | Breaking      | Moves waiting inputs out of `pending_inputs`, and later inputs never go there.                |
+| `effort_names`                                                                         | core       | Breaking      | Rewrites saved `extra-low` effort names to `minimal`.                                         |
 | `transcript_text`                                                                      | core       | Additive      | A new index, kept by triggers on rows every build writes.                                     |
 | `cell_images`                                                                          | kernel     | Breaking      | Cell outputs keep references to images moved into `images`.                                   |
 | `coding_lcm_name`                                                                      | coding-lcm | Breaking      | Renames the `lcm` extension in settings and session choices.                                  |
@@ -470,8 +473,8 @@ result with `let _ =`, since Gleam treats the call as pure.
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
 | `turn.Submission`, an inbox row's `payload` | [`turn.decode`](../apps/albedo/src/albedo/session/turn.gleam)                                                            | The record with 7, 8, 9 or 10 fields: before title text, attached files, and a skill load                                                                                                                                                       | `albedo_model` (images), `letter` (mail kinds, stop reasons, input forms), `operations` (attached files), `sdk/skills/catalog` (skill loads and scopes) | `submission`                                      |
 | An operation's saved display                | [`operations.decode_display`](../apps/albedo/src/albedo/storage/operations.gleam)                                        | `{display, ...}` with 5 fields and one image as an option, or 5, 6 or 7 fields with an image list                                                                                                                                               | None: `operations` names every tag it holds                                                                                                             | `display`                                         |
-| Transcript rows and image fit rows          | [`transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam) `unpack`, `unpack_fit`, `unpack_list` | Version 1, `{1, Row}`. A user image row holds a list of images, or one before messages held several; a tool output holds 2 fields before tool images. An image is `{image, ...}` with 6 fields, or `{clip, ...}` with 7 for a clip with options | `image_codec` (packed images, `{stored_data, Hash, Size}`, `{clip_options, Fps}`)                                                                       | `transcript`, `transcript-fit`, `transcript-list` |
-| Kernel cell results and traces              | [`cell_codec`](../apps/albedo/src/albedo/kernel/cell_codec.gleam) `unpack`, `unpack_trace`                               | Version 1. An outcome holds 9 fields, 8 before timing, or 6 before images; an error is `busy`, `lost`, `{invalid, _}` or `{unavailable, _}`. Images as in transcript rows                                                                       | `image_codec` (packed images). `cell_codec` names the outcome, status and error tags itself                                                             | `cell`, `cell-trace`                              |
+| Transcript rows and image fit rows          | [`transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam) `unpack`, `unpack_fit`, `unpack_list` | Version 1, `{1, Row}`. A user image row holds a list of images, or one before messages held several. A tool output holds 2 fields before tool images. An image is `{image, ...}` with 6 fields, or `{clip, ...}` with 7 for a clip with options | `image_codec` (packed images, `{stored_data, Hash, Size}`, `{clip_options, Fps}`)                                                                       | `transcript`, `transcript-fit`, `transcript-list` |
+| Kernel cell results and traces              | [`cell_codec`](../apps/albedo/src/albedo/kernel/cell_codec.gleam) `unpack`, `unpack_trace`                               | Version 1. An outcome holds 9 fields, 8 before timing, or 6 before images. An error is `busy`, `lost`, `{invalid, _}` or `{unavailable, _}`. Images match transcript rows                                                                       | `image_codec` (packed images). `cell_codec` names the outcome, status and error tags itself                                                             | `cell`, `cell-trace`                              |
 | The MCP catalogue, `mcp_catalogues`         | [`catalogue.saved`](../extensions/mcp/src/albedo_ext_mcp/catalogue.gleam)                                                | Version 2: atom-keyed maps, whose atoms the decoder creates first                                                                                                                                                                               | None                                                                                                                                                    | `mcp`                                             |
 | Memory import receipts                      | [`files.decode_receipt`](../extensions/memory/src/albedo_ext_memory/files.gleam)                                         | Version 1: `{done, Sources}` or `{pending, Sources, Before, After}`                                                                                                                                                                             | None                                                                                                                                                    | `memory`                                          |
 | The models.dev index beside the catalog     | [`catalog_cache.catalog`](../packages/albedo_models_dev/src/albedo_models_dev/catalog_cache.gleam)                       | Version 4, `{4, Revision, Index, Providers}`, and version 3, which kept the index and providers in a map                                                                                                                                        | None: tuples, binaries and the atoms `null`, `index` and `providers`                                                                                    | `models-index`                                    |

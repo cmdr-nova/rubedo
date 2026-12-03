@@ -2,104 +2,64 @@
 
 A command declaration describes its slash name, arguments, caller permissions,
 and result.
-[`command.gleam`](../packages/albedo_sdk/src/albedo_sdk/command.gleam) owns the
-declaration, dispatch, catalog projection, and host routes. Clients also have
-presentation-only commands that are not daemon command declarations.
+[`command.gleam`](../packages/albedo_sdk/src/albedo_sdk/command.gleam) owns
+declaration, dispatch, catalog projection, and host routes. Clients also carry
+presentation-only commands outside daemon declarations. See also
+[commands extension](../extensions/commands/README.md).
 
 ## The catalog
 
-The session command catalog describes prepared commands.
 [`command.catalog_json`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)
-projects their metadata. The
-[CLI catalog client](../cli/internal/daemon/command_catalog.go) reads it.
-Resource commands identify their HTTP operation rather than exposing an endpoint
-for arbitrary slash-command execution.
+projects prepared commands read by the
+[CLI catalog client](../cli/internal/daemon/command_catalog.go). Resource
+commands bind HTTP operations instead of exposing an arbitrary execution
+endpoint.
 
 ## Contributing commands
 
-Extensions can declare commands through `CommandPlugin`, while managed
-extensions can supply dynamic commands. An extension declares a
-`Command(Invocation)`. Its handler receives an `Invocation`, which carries the
-session, the extension's storage handle bound to it, and the typed `StateOp`
-interface to session state. The host binds each declared command with
-`command.bind` into a `Command(Context)`, which the dispatchers run with a
-handle-free `Context`. Neither carries an inbox: a command reaches its own
-session through `StateOp`s and turns, and posting belongs to host routes and
-startup workers, whose contexts carry a gated inbox
-([add a slash command](../docs/extensions.md#add-a-slash-command)). See
-[`Command`, `Invocation`, `Context`, and `StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)
-and the
-[extension types](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
+Extensions contribute static declarations via `CommandPlugin` or dynamic ones on
+managed contributions. A `Command(Invocation)` handler receives the session ID,
+scoped extension storage, and typed `StateOp` interface. The host binds each
+command into `Command(Context)` (`command.bind`). Commands hold no inbox: turns
+and state changes use `StateOp` and user turns, while inbox posting belongs to
+host routes and startup workers
+([add a slash command](../docs/extensions.md#add-a-slash-command)).
 
-The daemon builds every `Context`.
-[`command_state`](../apps/albedo/src/albedo/session/command_state.gleam) keeps
-each session actor's state closure by session ID. `command_state.context`
-serializes a state call through that actor. State calls return
-`command.StateError`: a missing actor is `SessionUnavailable`, a missing job is
-`JobNotFound`, and an output page no longer retained is `OutputLost(detail)`.
-Other failures carry their message in `Other(detail)`. A failed or timed-out
-state call returns `Other("session state call failed; outcome unknown")`. Match
-these variants when choosing a response. Use `command.state_error_text` only
-when displaying the failure. Core dispatch calls it directly. Extensions receive
-a context from the host instead: `host.Context.session_state` for the calling
-session, and `extension.Daemon.session_state` for a session a service request
-names.
-
-Command handlers run outside the session actor. A handler already running inside
-that actor must not call a command whose state operation waits on the actor,
-because that would deadlock. Model calls cannot invoke a command declared
-user-only or submit a user turn. `user_turn` controls delivery for a user
-invocation. See
-[`command.call`](../packages/albedo_sdk/src/albedo_sdk/command.gleam).
+[`command_state`](../apps/albedo/src/albedo/session/command_state.gleam) stores
+each session actor's state closure (`command_state.context`), running calls in
+the caller process rather than deadlocking the actor. `StateError` variants:
+`SessionUnavailable`, `JobNotFound`, `OutputLost(detail)`, and `Other(detail)`
+(including timeouts: `"session state call failed; outcome unknown"`). Match on
+variants when deciding behavior, and use `command.state_error_text` for display.
+Model calls cannot invoke user-only commands or submit user turns
+([`command.call`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)).
 
 ## Python bindings
 
-At kernel boot, the
-[Python commands plugin](../python/albedo_plugins/commands.py) creates an async
-method for each eligible model-callable command. Its signature and docstring
-come from the declaration. `commands.catalog()` reads the current catalog, and
-`commands.invoke(name, arguments)` invokes a model-callable command by name with
-text or a dictionary. Reserved, invalid, or later-added method names remain
-available through `invoke`. Model calls return data rather than submitting a
-turn.
+At kernel boot, [`commands.py`](../python/albedo_plugins/commands.py) generates
+async methods for model-callable commands alongside `commands.catalog()` and
+`commands.invoke(name, arguments)`. Model calls return data rather than
+submitting turns.
 
 ## Client commands
 
-The [CLI command handling](../cli/internal/tui/commands.go) combines catalog
-entries with client presentation. Session settings changed by commands have the
-same persistence owners described in [settings](settings.md). Workspace-related
-operations are described in [workspaces](workspaces.md), and kernel operations
-in [kernel](kernel.md).
+[CLI command handling](../cli/internal/tui/commands.go) merges daemon commands
+with client views. Settings commands share core owners
+([settings](settings.md)), workspace commands follow
+[workspaces](workspaces.md), and kernel commands follow [kernel](kernel.md).
+Built-in resource declarations live in
+[`client.gleam`](../extensions/commands/src/albedo_ext_commands/client.gleam):
 
-The built-in resource declarations live in
-[`client.gleam`](../extensions/commands/src/albedo_ext_commands/client.gleam).
-Configuration commands bind the canonical configuration URL and observed ETag.
-The `putCompaction` declaration binds a client-owned `action_id`; CLI and web
-command adapters use their typed compaction workflow to allocate and retain it,
-recover an uncertain admission, and wait for the domain result. Generic command
-execution must not treat its 202 admission receipt as completed work. See
-[compaction receipts](operations.md#compaction-receipts).
-
-`/reload personas` imports changed conventional persona files through the
-personas extension service, without reloading a session or changing its selected
-revision. The session reload resource delegates this target to the enabled
-extension, rather than importing its implementation into the daemon. The native
-CLI also exposes `albedo personas reload` (or `--global` for personal files
-only).
-
-The TUI's `/persona` opens an idle-session picker. The noninteractive equivalent
-is `albedo personas select <session> <persona>`; `--clear` restores standard
-instructions, and `--apply-defaults` explicitly applies available persona model
-and effort defaults. The normal selection preserves both settings. Catalogue
-editing and the composed preview live in the web persona settings panel.
-
-Title inference and `/retitle` are described under
-[generated titles](sessions.md#generated-titles).
-
-One slash name can carry a read and a change: `/shake` binds `getSessionMedia`
-without arguments and `shakeSessionMedia` with them, and the model calls the
-same declaration as `commands.shake`. Its state operation, `Shake`, needs
-`History` on another session. See [shake](media.md#shake).
+- `putCompaction` binds a client-owned `action_id` for typed admission recovery
+  and domain result polling instead of treating `202` as finished
+  ([compaction receipts](operations.md#compaction-receipts)).
+- `/reload personas`, `/persona`, and `albedo personas` commands integrate with
+  the [personas extension](../extensions/personas/README.md#terminal-and-cli).
+- Title inference and `/retitle` belong to
+  [generated titles](sessions.md#generated-titles).
+- `/shake` binds `getSessionMedia` without arguments and `shakeSessionMedia`
+  with arguments (model calls use `commands.shake`), requiring `History` on
+  other sessions ([shake](media.md#shake)).
 
 ## Related pages
 

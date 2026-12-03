@@ -1,17 +1,44 @@
-# albedo_ext_paperclips
+# Paperclips (`albedo_ext_paperclips`)
 
-`albedo_ext_paperclips` records model reports about friction and lets users
-review and answer them.
+`"paperclips"` ([`extension.gleam`](src/albedo_ext_paperclips/extension.gleam),
+on by default) records model friction reports for human review in `/paperclips`.
+Urgent issues belong in the normal assistant reply.
 
-- [`extension`](src/albedo_ext_paperclips.gleam) returns the extension
-  declaration.
-- The [Python binding](../../python/albedo_plugins/paperclips.py) exposes
-  `vent`, `vents`, and `resolve_vent`.
-- [`extension.gleam`](src/albedo_ext_paperclips/extension.gleam) contributes
-  `/paperclips` and its client operation.
-  [`service`](src/albedo_ext_paperclips/service.gleam) handles listing, replies,
-  status changes, and deletion.
-- [`ledger`](src/albedo_ext_paperclips/ledger.gleam) stores reports, and the
-  extension declares their schema migrations and transfer adapter.
+- **Requires**: `[]`
+- **Uses**: `capability.Inbox`, `capability.Invalidate`
+- **Tables**: `paperclips`
+- **Plugins**: `TransferPlugin`, `CommandPlugin` (`/paperclips`), `ClientPlugin`
+  (`listPaperclips`), `ServicePlugin`, `MigrationPlugin`, `ToolPlugin`
 
-See [the paperclips reference](../../robot-docs/paperclips.md).
+## Python binding
+
+[`paperclips.py`](../../python/albedo_plugins/paperclips.py) exposes:
+
+- `await vent(topic, message, suggestion="", title="")` where `topic` is
+  `harness`, `workflow`, `bug`, `user`, or `other`
+- `await vents(limit=20)` to list open vents across sessions and avoid
+  duplicates
+- `await resolve_vent(id, note)` to close an open or acknowledged vent fixed by
+  the current change
+
+[`rpc.gleam`](src/albedo_ext_paperclips/rpc.gleam) connects Python RPC calls to
+the ledger.
+
+## Review service
+
+[`service.gleam`](src/albedo_ext_paperclips/service.gleam) serves list, item,
+create, patch, and delete endpoints under `/extensions/paperclips/items` with
+acknowledge, reply, resolve, dismiss, and delete actions. Updates and deletes
+require a matching `ETag` (`If-Match`). Replies persist before session inbox
+notification runs, and responses report whether notification succeeded or failed
+without rolling back a saved reply.
+
+## Storage and migrations
+
+[`ledger.gleam`](src/albedo_ext_paperclips/ledger.gleam) stores vents globally
+across sessions with workspace, status, reply, and resolution metadata and
+validates text lengths before writing. The extension declares five additive
+`MigrationPlugin` entries (`paperclips_title`, `paperclips_scope`,
+`paperclips_reply`, `paperclips_resolution`, `paperclips_revision`) and a
+transfer adapter. See [storage migrations](../../robot-docs/migrations.md) and
+[agents](../../robot-docs/agent-sessions.md).

@@ -1,16 +1,20 @@
-# albedo_ext_instructions
+# Instructions (`albedo_ext_instructions`)
 
-`albedo_ext_instructions` adds project and user instruction files to prepared
-session context.
+`"instructions"`
+([`extension.gleam`](src/albedo_ext_instructions/extension.gleam), on by
+default) adds discovered `AGENTS.md`, `CLAUDE.md`, and Markdown instruction
+files from project and user directories, followed by Albedo's built-in
+instructions, into session context. Exposes `extension()` and
+`extension_at(home: String)` for tests and embedders.
 
-- [`extension`](src/albedo_ext_instructions.gleam) returns the extension
-  declaration.
-- [`extension.gleam`](src/albedo_ext_instructions/extension.gleam) contributes a
-  managed callback that asks the host's `Preparation.instructions` to discover
-  and read the files.
-- `extension_at` in that implementation accepts an explicit home for tests and
-  embedders.
-- The contribution contains context and warnings. The host owns file selection
-  and capability preferences.
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `ManagedPlugin`
 
-See [the skills reference](../../robot-docs/skills.md).
+Session preparation calls `Preparation.instructions` so the host owns directory
+selection, remote project mirror handling, and capability preferences, returning
+combined context and diagnostics.
+
+See [skills](../skills/README.md) and
+[extensions](../../robot-docs/extensions.md).

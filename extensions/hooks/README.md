@@ -1,14 +1,26 @@
-# albedo_ext_hooks
+# Hooks (`albedo_ext_hooks`)
 
-`albedo_ext_hooks` runs configured command hooks for prompts, tool calls, and
-turn completion.
+`"hooks"` ([`extension.gleam`](src/albedo_ext_hooks/extension.gleam), off by
+default) runs Claude Code compatible command hooks configured in
+`$ALBEDO_HOME/hooks.json`.
 
-- [`extension`](src/albedo_ext_hooks.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_hooks/extension.gleam) contributes a
-  `HookPlugin` that reads `$ALBEDO_HOME/hooks.json`.
-- It maps SDK hook events to `UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
-  and `Stop`, then merges command verdicts.
-- The [command runner](../../python/albedo_hook_command.py) executes the
-  configured hook commands.
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `HookPlugin`
 
-See [the hooks reference](../../robot-docs/hooks.md).
+The extension maps SDK turn events (`Prompted`, `Calling`, `Called`, `Stopping`)
+to `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `Stop`, keeping raw
+model-facing prompt text on `UserPromptSubmit` and mapping inner `run`,
+`files.edit`, and `files.write` calls to `Bash`, `Edit`, and `Write`.
+
+[`albedo_hook_command.py`](../../python/albedo_hook_command.py) runs matching
+hooks with JSON on stdin in the session workspace (or helper directory if
+missing). Default per-command timeout is 600 s. Exit status 2 blocks, while
+other failures and invalid output fail open with a note, so command hooks are
+not a fail-closed security boundary. Commands run in separate process groups
+cleaned up on completion or timeout. The extension stops waiting for the helper
+after 660 s, using the SDK helper owner's 5 s cancellation handshake and
+returning `StartFailed` on cleanup failure.
+
+See [the core hooks contract](../../robot-docs/hooks.md).

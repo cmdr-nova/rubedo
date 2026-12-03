@@ -1,15 +1,18 @@
-# albedo_ext_perplexity
+# Perplexity (`albedo_ext_perplexity`)
 
-`albedo_ext_perplexity` connects API-key profiles to Perplexity Agent API models
-and the Search API.
+`"perplexity"` ([`extension.gleam`](src/albedo_ext_perplexity/extension.gleam),
+on by default) connects API-key profiles to Perplexity Agent API models and
+Search API web search.
 
-- [`extension`](src/albedo_ext_perplexity.gleam) returns the extension
-  declaration.
-- [`extension.gleam`](src/albedo_ext_perplexity/extension.gleam) contributes the
-  `perplexity` model provider, model lookup and listing, and fast-mode checks.
-- [`search`](src/albedo_ext_perplexity/search.gleam) supplies the web-search
-  provider and its settings.
-- The model request path uses Responses through a profile-bound key-account
-  pool.
+- **Requires**: `["models"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `ModelsPlugin`, `ModelProviderPlugin` (`"perplexity"`),
+  `SearchPlugin` (`"perplexity"`), `SettingsPlugin`
 
-See [the auth reference](../../robot-docs/auth.md).
+Model requests use the Responses wire through a profile-bound key pool, and
+[`search.gleam`](src/albedo_ext_perplexity/search.gleam) implements web search
+and search settings.
+
+See [authentication](../../robot-docs/auth.md) and
+[web search](../web_search/README.md).

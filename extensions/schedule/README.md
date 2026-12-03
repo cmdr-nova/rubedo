@@ -1,16 +1,21 @@
-# albedo_ext_schedule
+# Schedule (`albedo_ext_schedule`)
 
-`albedo_ext_schedule` stores future prompts, recurring reminders, and idle
-heartbeats for sessions.
+`"schedule"` ([`extension.gleam`](src/albedo_ext_schedule/extension.gleam), on
+by default) stores future prompts, recurring reminders, and idle heartbeats for
+sessions.
 
-- [`extension`](src/albedo_ext_schedule.gleam) returns the extension
-  declaration.
-- [`extension.gleam`](src/albedo_ext_schedule/extension.gleam) contributes
-  `/schedule`, a client operation, a sidebar glance, and a scheduler callback
-  that finds due work.
-- [`service`](src/albedo_ext_schedule/service.gleam) exposes
-  `/extensions/schedule/jobs` and individual job changes.
-- [`ledger`](src/albedo_ext_schedule/ledger.gleam) owns schedule rows. The
-  extension registers migration, session cleanup, and transfer support.
+- **Requires**: `[]`
+- **Uses**: `capability.History`, `capability.Invalidate`
+- **Tables**: `schedules`
+- **Plugins**: `TransferPlugin`, `ClientPlugin` (`/schedule`), `ServicePlugin`,
+  `CommandPlugin` (`/schedule`), `GlancePlugin`, `MigrationPlugin`,
+  `CleanPlugin`, `SchedulePlugin`
 
-See [the inbox reference](../../robot-docs/inbox.md).
+[`service.gleam`](src/albedo_ext_schedule/service.gleam) serves `GET` and `POST`
+on `/extensions/schedule/jobs` and `GET`, `PATCH`, and `DELETE` on
+`/extensions/schedule/jobs/{id}`. `extension.gleam`'s `due` callback finds due
+schedules for the core dispatcher, and
+[`ledger.gleam`](src/albedo_ext_schedule/ledger.gleam) owns schedule storage,
+migration, session cleanup, and transfer state.
+
+See [inbox](../../robot-docs/inbox.md).

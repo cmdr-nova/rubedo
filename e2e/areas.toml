@@ -917,7 +917,11 @@
   "acp_test.py",
   "settings_test.py",
 ]
-"robot-docs/mcp.md" = ["mcp_test.py", "mcp_ownership_test.py", "acp_test.py"]
+"extensions/mcp/README.md" = [
+  "mcp_test.py",
+  "mcp_ownership_test.py",
+  "acp_test.py",
+]
 "packages/albedo_anthropic/**" = [
   "anthropic_api_test.py",
   "github_copilot_test.py",

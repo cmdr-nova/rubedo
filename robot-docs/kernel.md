@@ -30,7 +30,7 @@ do not vendor it: change the project, re-lock with `uv lock --project python`,
 and let both launch paths pick it up. The [Nix package](../python/package.nix)
 builds the same locked set as a virtual environment (with Python 3.14) and
 exposes its wheels as `testWheels` for the offline loopback SSH tests. The
-Python floor stays at 3.14; the lock also resolves on newer interpreters the
+Python floor stays at 3.14, and the lock also resolves on newer interpreters the
 project already supports, including 3.15 where the pinned `dill` source build
 applies.
 
@@ -53,8 +53,8 @@ environment can be reused without checking for a newer `uv`. See
 [Remote kernels](../docs/remote-kernels.md) for host requirements. Real-cell
 coverage for the bundled Pydantic lives in
 [`python_test.py`](../e2e/python_test.py) locally and in
-[`remote_kernels_test.py`](../e2e/remote_kernels_test.py) over SSH; both assert
-the import resolves inside the kernel interpreter's prefix.
+[`remote_kernels_test.py`](../e2e/remote_kernels_test.py) over SSH, and both
+assert the import resolves inside the kernel interpreter's prefix.
 
 ## Read retained output
 
@@ -137,13 +137,13 @@ The modules in that directory divide the work as follows:
   where a remote session's kernel runs. Remote kernels reach their host through
   core's [`ssh`](../apps/albedo/src/albedo/workspace/ssh.gleam), which answers
   with the SDK's
-  [`sdk/hosts`](../packages/albedo_sdk/src/albedo_sdk/hosts.gleam) values;
-  extensions reach hosts only through the `hosts`
+  [`sdk/hosts`](../packages/albedo_sdk/src/albedo_sdk/hosts.gleam) values.
+  Extensions reach hosts only through the `hosts`
   [capability](extensions.md#extension-capabilities).
 - [`kernel/transfer`](../apps/albedo/src/albedo/kernel/transfer.gleam) declares
   the kernel tables for session transfer. `transfer/transfer.adapters` lists it
   after the core adapter. Its owner name `python` and its table versions are on
-  the wire, so peers of any version stage its segments; do not rename them.
+  the wire, so peers of any version stage its segments. Do not rename them.
 - [`kernel/jobs`](../apps/albedo/src/albedo/kernel/jobs.gleam) and
   [`kernel/resources`](../apps/albedo/src/albedo/kernel/resources.gleam) serve
   job observation and recorded process ownership to the run and agents
@@ -254,11 +254,11 @@ values to disk and replace them with `Paged` handles when memory remains high.
 `albedo_memory.enforce` also sets a soft allocation limit above the starting
 allocation size plus the cap and a platform margin, when supported. It uses
 `RLIMIT_DATA` on Linux and `RLIMIT_AS` on Darwin. This backstop and the sampled
-measurement cover different memory; neither is a sandbox. The kernel installs
-that limit after its plugins have loaded, so the starting size is the loaded
-kernel's: imports a plugin or the first frame brings in grow the address space,
-and a limit measured before them leaves a cell no room for its own allocations
-on top.
+measurement cover different memory, and neither is a sandbox. The kernel
+installs that limit after its plugins have loaded, so the starting size is the
+loaded kernel's: imports a plugin or the first frame brings in grow the address
+space, and a limit measured before them leaves a cell no room for its own
+allocations on top.
 
 Thread interruption is best-effort. A thread blocked in a C call receives the
 exception only when that call returns, and a thread can catch `BaseException`.
@@ -277,7 +277,7 @@ after one second if the process is back under its cap. If workers remain after
 five seconds and keep the process over its cap, the foreground cell requests a
 kernel restart. Replacement restores the last saved variables, subject to the
 [saved-state limits](kernel-state.md). Check side effects before rerunning a
-cell; current objects and background jobs need not survive replacement.
+cell, because current objects and background jobs need not survive replacement.
 
 ## Process jobs
 
@@ -499,12 +499,12 @@ before the result goes through media validation and provider fitting.
 
 [`cell_media`](../apps/albedo/src/albedo/kernel/cell_media.gleam) bounds pending
 bytes per session and checks the cell on every stage and read. An image over the
-image limit is scaled down with `albedo-render` first; any other file over its
-limit is refused. The journal clears pending bytes when it commits the final
+image limit is scaled down with `albedo-render` first, and any other file over
+its limit is refused. The journal clears pending bytes when it commits the final
 result. Unclaimed receipts expire after two hours and stay on the source daemon
 during a session move. Finished cell media moves with the result. A missing or
 expired receipt costs that attachment, not the rest of the cell output. See
-[Discord media](discord.md#media-previews).
+[Discord media](../extensions/discord/README.md#media-previews).
 
 ## Checked messages
 
@@ -530,11 +530,12 @@ so an error string never echoes cell source or a token from the frame it
 refused. The host-only helpers that reattach to a kernel (the bridge, signal,
 gather, and relay helpers) import only the standard library, so they still run
 on a host's bare `python3` when no prepared environment or recorded launch
-survives; a current kernel itself always runs from the managed environment.
-Strict validation now also checks `execute.snapshots` as a boolean; it was
-declared but unchecked, so any truthy value used to enable trace snapshots.
-Behaviour is covered by [`protocol_test.py`](../test/harness/protocol_test.py),
-which E2E cannot reach because it only ever sends valid frames.
+survives, whereas a current kernel itself always runs from the managed
+environment. Strict validation now also checks `execute.snapshots` as a boolean.
+Previously it was declared but unchecked, so any truthy value used to enable
+trace snapshots. Behaviour is covered by
+[`protocol_test.py`](../test/harness/protocol_test.py), which E2E cannot reach
+because it only ever sends valid frames.
 
 ## Opening and replacing kernels
 
@@ -783,8 +784,8 @@ checks that every declared and preloaded name is a shipped module.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Python kernel state](kernel-state.md)
-- [Files extension](files.md)
-- [Image generation](imagegen.md)
+- [Files extension](../extensions/files/README.md)
+- [Image generation](../extensions/imagegen/README.md)
 - [Harness runtime](runtime.md)
 - [Storage migrations](migrations.md)
 - [Plugins](plugins.md)

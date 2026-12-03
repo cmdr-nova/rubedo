@@ -1,15 +1,27 @@
-# albedo_ext_codex
+# Codex (`albedo_ext_codex`)
 
-`albedo_ext_codex` connects ChatGPT OAuth accounts to Codex model requests and
-image generation.
+`"codex"` ([`extension.gleam`](src/albedo_ext_codex/extension.gleam), on by
+default) connects ChatGPT Plus/Pro OAuth accounts to Codex model inference, web
+search, image generation, and quota reads.
 
-- [`extension`](src/albedo_ext_codex.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_codex/extension.gleam) contributes login,
-  the `codex` model provider, model catalogs, fast-mode checks, and account
-  quota reads.
-- It contributes ChatGPT web search and the image-generation driver with its
-  settings.
-- Cyber access and catalog callbacks check account and model eligibility.
-  [`accounts`](src/albedo_ext_codex/accounts.gleam) owns account selection.
+- **Requires**: `["openai"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `ModelProviderPlugin` (`"codex"`), `CyberAccessPlugin`,
+  `CyberCatalogPlugin`, `LoginPlugin`, `ModelsPlugin`, `SearchPlugin`,
+  `SettingsPlugin` (`imagegen`), `ImagegenPlugin`, `QuotaPlugin`
+  (`"openai-codex"`)
 
-See [the auth reference](../../robot-docs/auth.md).
+[`accounts.gleam`](src/albedo_ext_codex/accounts.gleam) handles multi-account
+selection and quota lookup,
+[`catalog.gleam`](src/albedo_ext_codex/catalog.gleam) fetches models over the
+`codex` outbound route (supplementing missing limits from `models.dev`), and
+[`imagegen.gleam`](src/albedo_ext_codex/imagegen.gleam) supplies the Codex image
+generation driver with settings in
+[`imagegen_config.gleam`](src/albedo_ext_codex/imagegen_config.gleam). Image
+generation calls are not recorded in `provider_requests`, so spend and usage
+totals omit image generation
+([provider requests](../../robot-docs/provider-requests.md#image-generation),
+[imagegen](../imagegen/README.md)).
+
+See [authentication](../../robot-docs/auth.md).

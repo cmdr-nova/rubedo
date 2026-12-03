@@ -1,15 +1,35 @@
-# albedo_ext_anthropic_api
+# Anthropic API (`albedo_ext_anthropic_api`)
 
-`albedo_ext_anthropic_api` connects API-key profiles to custom Anthropic
-Messages gateways.
+`"anthropic-api"`
+([`extension.gleam`](src/albedo_ext_anthropic_api/extension.gleam), on by
+default) connects bearer-authenticated API-key profiles to custom Anthropic
+Messages gateways. It follows the OpenAI-compatible provider's profile selection
+and rotation rules and does not use Claude Code OAuth, Claude Code identity
+headers, or the Anthropic Files API.
 
-- [`extension`](src/albedo_ext_anthropic_api.gleam) returns the extension
-  declaration.
-- [`extension.gleam`](src/albedo_ext_anthropic_api/extension.gleam) contributes
-  the `anthropic-api` model provider and a model catalog, using profile-bound
-  key accounts.
-- [`wire`](src/albedo_ext_anthropic_api/wire.gleam) encodes Messages requests
-  and reduces responses through the shared Anthropic package. Fast mode returns
-  an unavailable result.
+- **Requires**: `["models"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `ModelsPlugin`, `ModelProviderPlugin`
 
-See [the auth reference](../../robot-docs/auth.md).
+[`accounts.gleam`](src/albedo_ext_anthropic_api/accounts.gleam) selects
+profile-bound key accounts.
+[`wire.gleam`](src/albedo_ext_anthropic_api/wire.gleam) posts Messages requests
+to `<baseUrl>/messages` and token counts to `<baseUrl>/messages/count_tokens`
+with `anthropic-version: 2023-06-01`, never sending gateway tokens as
+`x-api-key`. Include `/v1` in `baseUrl` when the gateway expects it. Discovery
+hits `<baseUrl>/models` without following redirects and lists all returned
+models.
+
+[`thinking.gleam`](src/albedo_ext_anthropic_api/thinking.gleam) maps Claude
+model aliases (`thinking.claude_id`) to catalog facts and supported efforts
+while sending the configured alias. Fast mode returns `FastUnavailable`.
+`config.json` accepts a positive `imageEdge` limit capped by
+`anthropic_images.max_edge`. Budgeted thinking rejects forced tool choices
+(`any` or a named tool) before transport. Signed thinking blocks replay natively
+only when `anthropic-api.blocks` details match the model, text, and tool calls,
+falling back to portable replay otherwise.
+
+See [authentication](../../robot-docs/auth.md),
+[model lists](../../robot-docs/models.md#model-lists), and
+[provider requests](../../robot-docs/provider-requests.md).

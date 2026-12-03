@@ -1,13 +1,15 @@
-# albedo_ext_jj
+# Jujutsu worktrees (`albedo_ext_jj`)
 
-`albedo_ext_jj` implements the worktree provider for Jujutsu workspaces.
+`"jj"` ([`extension.gleam`](src/albedo_ext_jj/extension.gleam), on by default)
+contributes the Jujutsu worktree provider (`kind: "jj"`).
 
-- [`extension`](src/albedo_ext_jj.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_jj/extension.gleam) contributes a
-  `WorktreePlugin` with provider kind `jj`.
-- `provider` supplies detect, create, list, and remove callbacks that execute
-  Jujutsu commands through the host-supplied runner.
-- The [worktrees extension](../worktrees/README.md) exposes model calls. The
-  host owns checkout placement and session occupancy.
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `WorktreePlugin`
 
-See [the worktrees reference](../../robot-docs/worktrees.md).
+`provider` implements `detect`, `create`, `list`, and `remove`, executing `jj`
+commands through the host-supplied `local_command.Runner`.
+[Worktrees](../worktrees/README.md) exposes the model API and context, while
+core owns checkout layout, persistence, and session occupancy
+([worktrees](../../robot-docs/worktrees.md)).

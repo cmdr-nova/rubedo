@@ -7,7 +7,7 @@ host contracts. See the
 [SDK helper contracts](extensions.md#sdk-imports-and-native-bindings) for HTTP,
 subprocesses, cache expiry, and background jobs. The
 [extension API reference](../docs/extension-api.md) provides function-level
-documentation; [Write an extension](../docs/extensions.md) walks through a
+documentation. [Write an extension](../docs/extensions.md) walks through a
 complete extension that uses the common contributions.
 
 ## Session contributions
@@ -115,8 +115,9 @@ workspace and the process working directory can differ from it.
 [`imagegen.Provider`](../packages/albedo_sdk/src/albedo_sdk/imagegen.gleam). Its
 `generate` callback receives validated reference images and the session,
 profile, and call identities. It returns encoded image data and optional request
-and generation identifiers. The shared [image generation extension](imagegen.md)
-owns driver selection and admission; Python owns local publication.
+and generation identifiers. The shared
+[image generation extension](../extensions/imagegen/README.md) owns driver
+selection and admission, while Python owns local publication.
 
 Run the request once. Do not retry an uncertain outcome or fall back to another
 service. The callback runs in a cancellable worker, so keep sockets there and
@@ -201,7 +202,7 @@ active in each loaded composition, in registry order. It then runs every plugin
 of every recipient side by side, outside the runtime actor, under one guardian
 process per call. The guardian traps exits and starts each plugin on a helper
 linked to itself, so a plugin that crashes, or whose linked child or port dies
-and takes it down, costs only its own answer; the caller only monitors the
+and takes it down, costs only its own answer, and the caller only monitors the
 guardian. The caller collects answers for two seconds and then kills the
 guardian, whose helpers die with it, and a guardian whose caller stops kills
 itself and its helpers. The two seconds bound how long the caller waits for
@@ -216,7 +217,7 @@ learns of the joined workspaces from a composition prepared after the link. A
 preparation running when the link commits is usually refused rather than
 published, as [preparation and kernels](runtime.md#preparation-and-kernels)
 describes, but one can still publish the group it read, and a composition
-already loaded keeps its snapshot; both read the new group at the session's next
+already loaded keeps its snapshot. Both read the new group at the session's next
 open or reload.
 
 `SchedulePlugin` contributes a `due` callback, given the extension's storage
@@ -251,10 +252,11 @@ from the declarations, so the type has no variant for them and the compiler
 rejects returning one. Install checks the default selection again after startup,
 so a returned tool, command, route, or Python module that clashes quarantines
 its extension. Declarations that need no started resource stay in the static
-plugin list. The [Discord extension](discord.md#bot-process) returns its routes,
-service, and transfer adapter this way. The
-[image generation extension](imagegen.md#cancellation-and-recovery) returns the
-prepared contribution whose routes reach its call admission.
+plugin list. The
+[Discord extension](../extensions/discord/README.md#bot-process) returns its
+routes, service, and transfer adapter this way. The
+[image generation extension](../extensions/imagegen/README.md#cancellation-and-recovery)
+returns the prepared contribution whose routes reach its call admission.
 
 ## Provider account and profile contributions
 
@@ -312,8 +314,8 @@ candidate servers once and returns their catalogues without publishing them.
 The daemon looks these up with `extension.mcp_servers` and
 `extension.editor_mcp_probe` over the installed extensions, so a disabled MCP
 extension still answers. A quarantined one does not. The first contribution in
-registry order wins. See [MCP](mcp.md#configure-servers) and
-[ACP](acp.md#mcp-overlays) for what happens when none is installed.
+registry order wins. See [MCP](../extensions/mcp/README.md#configure-servers)
+and [ACP](acp.md#mcp-overlays) for what happens when none is installed.
 
 ## HTTP services
 
@@ -350,7 +352,7 @@ HTTP contract that extension services share with the daemon. It defines
 `Failure`, problem and bounded JSON replies, strict body and query decoding,
 `Accept` negotiation, preconditions, revision validators, and paging tokens. It
 ranks Accept headers with
-[`albedo_web/accept`](../packages/albedo_web/src/albedo_web/accept.gleam); a
+[`albedo_web/accept`](../packages/albedo_web/src/albedo_web/accept.gleam). A
 content validator is `albedo_web/etag.strong`, and a timestamp
 `albedo_clock.format_rfc3339`. The daemon's
 [HTTP adapter](../apps/albedo/src/albedo/http/http_api.gleam) imports these

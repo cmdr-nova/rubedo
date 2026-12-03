@@ -46,9 +46,10 @@ A quarantined extension appears in summaries with its reason and no
 capabilities. See
 [selection.gleam](../apps/albedo/src/albedo/composition/selection.gleam).
 
-The built-in [personas extension](personas.md) is enabled by default. It owns
-explicit import, export, and catalog lifecycle. Shared typed catalog and pinned
-snapshot access live in the SDK so core does not import extension internals.
+The built-in [personas extension](../extensions/personas/README.md) is enabled
+by default. It owns explicit import, export, and catalog lifecycle. Shared typed
+catalog and pinned snapshot access live in the SDK so core does not import
+extension internals.
 
 ## External extensions in Nix builds
 
@@ -145,7 +146,7 @@ these top modules. Every extension is the workspace package `albedo_ext_<dir>`,
 which keeps both under its `src/`, such as
 [`extensions/checklist`](../extensions/checklist)
 ([extension packages](workspace-packages.md#current-packages)). The package
-depends on what it imports and never on another extension;
+depends on what it imports and never on another extension, and
 `test/packages.sh check` refuses such a dependency. Use the SDK's modules for
 shared extension helpers and contracts, and import modules within your own
 extension for feature behavior. The SDK is the workspace package
@@ -273,7 +274,7 @@ The existing SDK modules are:
   with the caller's route and albedo's trusted roots, and words the failure.
   Build `buffered.Timeouts` and `buffered.Body`, and read `buffered.Response`.
   `request` returns status, headers, and bytes, including non-2xx responses.
-  `failure` formats status errors; `locations` follows redirect locations
+  `failure` formats status errors, and `locations` follows redirect locations
   concurrently under the caller's route.
 - [`sdk/settings`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam):
   Extension settings declarations and decoding.
@@ -377,7 +378,7 @@ The SDK also provides these helpers.
   The Agent Skills catalog behind each session's `skills` configuration, with
   its scanner, frontmatter policy, and prompt mentions. `scan_at` reads project
   skills from the directory its `readable` argument answers. See
-  [skills](skills.md).
+  [skills](../extensions/skills/README.md).
 - [`sdk/file_fingerprint`](../packages/albedo_sdk/src/albedo_sdk/file_fingerprint.gleam):
   A file's content fingerprint.
 - [`sdk/local_command`](../packages/albedo_sdk/src/albedo_sdk/local_command.gleam):
@@ -473,156 +474,20 @@ what each check matches.
 
 ### Workspace packages
 
-The general BEAM helpers live in [workspace packages](workspace-packages.md)
-under `packages/`. They are not part of the SDK and import nothing from albedo.
-Extensions, the SDK, and the daemon import their Gleam APIs directly; the
-boundary rules treat them as declared dependencies. Do not bind a package's
-Erlang modules with `@external` from an extension.
-
-- [`albedo_protect`](../packages/albedo_protect/src/albedo_protect.gleam):
-  Callback crash recovery as a result value, a typed `rescue` that can raise the
-  crash again, and `finally` for cleanup that must run however a callback ends.
-- [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam): System and
-  monotonic clocks in explicit units, timers and sleeps that a test can scale,
-  and UTC and RFC 3339 text. `format_rfc3339` writes the millisecond timestamps
-  HTTP replies carry. See [clocks](runtime.md#clocks).
-- [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam):
-  Scalar-bounded `length`, `take`, `drop`, and `tail` for previews and names.
-  See [Unicode scalar limits](runtime.md#unicode-scalar-limits).
-- [`albedo_bytes/digest`](../packages/albedo_bytes/src/albedo_bytes/digest.gleam):
-  Hash, hex, base64, HMAC, and constant-time comparison helpers.
-- [`albedo_bytes/ids`](../packages/albedo_bytes/src/albedo_bytes/ids.gleam):
-  Random and unique identifier helpers, including a version-4-shaped UUID
-  derived from a seed.
-- [`albedo_bytes/term_codec`](../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam):
-  The Erlang external term format for caches and fingerprints that earlier
-  daemons wrote. `decode_safe` refuses bytes that would create unknown atoms or
-  functions. `tuple` and `binary` check decoded shapes exactly. Use JSON for new
-  persisted data.
-- [`albedo_bytes/zlib`](../packages/albedo_bytes/src/albedo_bytes/zlib.gleam):
-  zlib compression and inflation bounded by a caller's byte limit. A damaged
-  stream or checksum mismatch is an error.
-- [`albedo_bytes/text`](../packages/albedo_bytes/src/albedo_bytes/text.gleam):
-  OTP character data as text, keeping an incomplete or invalid conversion apart
-  from a value the converter refuses.
-- [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam): Environment
-  variable lookup. `lookup` tells an unset variable from an empty one, and `get`
-  reads both as `""`. Read a variable during resolution or startup callbacks,
-  never while constructing an extension's declaration: a sealed build caches
-  declarations, so a value read there would be frozen into the build. `set` and
-  `unset` change the VM's environment, which every process shares; extensions do
-  not call them.
-- [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam): Warning,
-  error, and debug messages for the daemon's log. Never include secrets or
-  tokens.
-- [`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam):
-  Monitored actor calls that answer a timeout or a dead callee as a value.
-- [`albedo_process/memo`](../packages/albedo_process/src/albedo_process/memo.gleam):
-  Typed cache handles with explicit expiry clocks and decoded reads. The owner
-  sweeps expired entries every second. Each namespace keeps at most 1024 entries
-  and evicts its oldest write when full.
-- [`albedo_process/lock`](../packages/albedo_process/src/albedo_process/lock.gleam):
-  A mutex per key within the node. `hold` waits `Within` a limit or `Forever`
-  and answers `Error(Nil)` when the key stays busy.
-- [`albedo_process/parallel`](../packages/albedo_process/src/albedo_process/parallel.gleam):
-  Linked concurrent calls with caller lifetime, a bound, and answers in the
-  items' order. A map inside a worker runs serially. Workers start without the
-  caller's route, so a caller that makes requests uses `map_carrying` with
-  [`network_context.carried`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam).
-- [`albedo_process/once`](../packages/albedo_process/src/albedo_process/once.gleam):
-  Single-flight work shared by concurrent callers. The returned process runs the
-  job; killing it cancels that job. It does not carry the route; a job routes
-  itself.
-- [`albedo_process/subscriptions`](../packages/albedo_process/src/albedo_process/subscriptions.gleam):
-  One-shot keyed wakeups with owner-death and explicit close cleanup. Subscribe
-  before reading state and publish after commit. Handles belong to their
-  creating process; callers must bound concurrent subscriptions.
-- [`albedo_process/pinned`](../packages/albedo_process/src/albedo_process/pinned.gleam):
-  Values shared with every process without copying, under a namespace and key.
-  Each `put` and `erase` costs a global garbage collection pass, so pin only
-  values that change rarely.
-- [`albedo_process/flag`](../packages/albedo_process/src/albedo_process/flag.gleam):
-  Flags in the calling process's dictionary that last as long as that process.
-  Use a key type your module owns.
-- [`albedo_process/within`](../packages/albedo_process/src/albedo_process/within.gleam):
-  Work on a helper process that the caller gives up on, and kills, at a
-  deadline. See [reuse runtime helpers](contributing.md#reuse-runtime-helpers).
-- [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam):
-  Process labels, callback names that leave out a closure's environment, and
-  garbage collection once a heap grows.
-- [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam): Typed
-  `open_port` settings and events, port reads that select only the port's own
-  messages, writes and closes that tolerate a closed port, and the deadline
-  kill.
-- [`albedo_ports/subprocess`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam):
-  Credential helpers with bounded stdout and timeouts, the command environment
-  allowlist, and PATH lookup.
-- [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam): The streaming
-  HTTP/1.1 client provider wires and MCP over HTTP use. Open albedo's outbound
-  connections with
-  [`network_context.connection_options()`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam),
-  which carries the [outbound route](network.md) and albedo's trusted roots, not
-  with `albedo_http.options()`.
-  [`albedo_http/body`](../packages/albedo_http/src/albedo_http/body.gleam) adds
-  deferred and digest parts and compression to a request body. See
-  [provider requests](provider-requests.md#transport). For a buffered request,
-  call `sdk/http`, which passes albedo's options to `albedo_http/buffered`.
-- [`albedo_sse`](../packages/albedo_sse/src/albedo_sse.gleam): An incremental,
-  bounded Server-Sent Events parser.
-- [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam): File reads and
-  private atomic writes by path. Join a name to a home with `albedo_file.join`.
-  `read_optional` distinguishes absence from read failure so a save can preserve
-  an unreadable existing file. Bounded prefix and range reads close descriptors
-  on every outcome. `write_private` replaces a file through a synced temporary
-  file with mode 0600. `with_lock` serializes a complete cache update for one
-  path within the VM, waiting `Forever` or `Within` a limit; it is separate from
-  credential transactions and does not coordinate other OS processes.
-- [`albedo_file/info`](../packages/albedo_file/src/albedo_file/info.gleam): What
-  a path names, its kind, size, times, mode, device, and inode, following links
-  with `read` or not with `read_link`, and directory listings. A missing path is
-  `Missing`. Check that a secret file is a private regular file with `read_link`
-  before reading it.
-- [`albedo_file/revision`](../packages/albedo_file/src/albedo_file/revision.gleam):
-  A file's size and modification time, for caches derived once per file
-  revision.
-- [`albedo_file/journal`](../packages/albedo_file/src/albedo_file/journal.gleam):
-  Durable group replacement of files through a recovery record. The settings
-  store publishes through it; extensions save settings through `sdk/settings`
-  instead.
-- [`albedo_json`](../packages/albedo_json/src/albedo_json.gleam): Strict JSON
-  decoding into native terms that refuses duplicate keys and trailing content,
-  and JSON encoding of native terms. Encode a native term through it rather than
-  binding `json:encode`.
-  [`albedo_json/fields`](../packages/albedo_json/src/albedo_json/fields.gleam)
-  reads the common shape of a decoded provider event's fields before falling
-  back to a decoder, and
-  [`albedo_json/decoding`](../packages/albedo_json/src/albedo_json/decoding.gleam)
-  words a decode failure without its values.
-- [`albedo_model`](../packages/albedo_model/src/albedo_model.gleam): The
-  provider-neutral model types: requests, inputs, tools, stream events, replay
-  items, images, usage, errors and refusals. Provider extensions build requests
-  and read turns through them, imported as `types`. Its `replay`, `reasoning`,
-  `refusal` and `cost` modules hold replayed messages and tool calls, reasoning
-  fields, typed provider refusals and reported costs, and `size` is the only
-  token estimator.
-- [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam): An image's
-  MIME type, dimensions, and size read from canonical base64 PNG, JPEG, or WebP
-  under a caller's byte limit. Admit an image to a request through `sdk/image`,
-  which applies albedo's limit.
-- [`albedo_web/accept`](../packages/albedo_web/src/albedo_web/accept.gleam) and
-  [`albedo_web/etag`](../packages/albedo_web/src/albedo_web/etag.gleam): Accept
-  and Accept-Encoding parsing and ranking, and strong entity tags. An extension
-  service negotiates through `sdk/http_api` and `sdk/service`, not directly.
-- [`albedo_jwt`](../packages/albedo_jwt/src/albedo_jwt.gleam): RS256-signed JWTs
-  from a PEM private key, for service-account assertions. The caller chooses the
-  claims and their times.
-- [`albedo_oauth/device`](../packages/albedo_oauth/src/albedo_oauth/device.gleam):
-  RFC 8628 device authorization over a send function the caller supplies.
-  Extensions describe a device flow with `oauth.DeviceFlow` rather than calling
-  it.
-- [`albedo_oauth/listener`](../packages/albedo_oauth/src/albedo_oauth/listener.gleam):
-  The loopback listener that serves a sign-in's browser redirect. Only
-  `oauth_flows` uses it. See [sign-in](auth.md#sign-in).
+General BEAM helpers live in
+[workspace packages](workspace-packages.md#current-packages) under `packages/`.
+They sit below `albedo_sdk` and import nothing from Albedo or extensions.
+Extensions, the SDK, and the daemon import their Gleam APIs directly (do not
+bind a package's Erlang modules with `@external` from an extension). Read clocks
+through `albedo_clock` (scaled for tests, see [clocks](runtime.md#clocks)),
+slice text by scalar through `albedo_bytes/scalars`, parse strict JSON through
+`albedo_json`, open outbound HTTP connections via
+[`network_context.connection_options()`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
+(never raw `albedo_http.options()`), save extension settings through
+`sdk/settings` (rather than `albedo_file/journal` directly), and use
+`albedo_model` plus `sdk/image` for provider types and image validation. See
+[workspace packages](workspace-packages.md#current-packages) for each package's
+modules and contracts.
 
 ## Extension storage
 
@@ -654,11 +519,10 @@ former name with `extension.rename_session_choices`, which owns the write to
 The typed core reads that extensions use are:
 
 - [`sdk/sessions`](../packages/albedo_sdk/src/albedo_sdk/sessions.gleam): a
-  session's `names`, given name, family name, and title, from which each caller
-  picks its own precedence (`label` gives the one agents and `family.name_of`
-  use); its `standing`, whether a transfer is importing it or it moved; which of
-  some sessions are `importing`; `describe`, its names with its workspace; and
-  the discovery reads `find`, `all`, and `occupied`.
+  session's `names`, given name, family name, and title (`label` gives the one
+  agents and `family.name_of` use), `standing` (importing or moved), batch
+  `importing`, `describe` (names and workspace), and discovery reads (`find`,
+  `all`, `occupied`).
 - [`sdk/history`](../packages/albedo_sdk/src/albedo_sdk/history.gleam): besides
   the history reads, `conversation_page` for bounded pages of identified human
   submissions and visible assistant replies, `seqs` for a page of a session's
@@ -955,10 +819,21 @@ through a typed core or SDK operation, adding one where none answers. See
 
 An extension that exports a session can bind to its own explicit selection with
 `selection.acquire_grant_in` and recheck it with `selection.grant_in`. Both
-require `Selection`; reading another session's grant also requires `Sessions`.
-The opaque token changes after a disable or return to inheritance. The SDK owns
-the grant table and revokes tokens in the same transaction as the choice. Global
-defaults confer no explicit grant.
+require `Selection`, and reading another session's grant also requires
+`Sessions`. The opaque token changes after a disable or return to inheritance.
+The SDK owns the grant table and revokes tokens in the same transaction as the
+choice. Global defaults confer no explicit grant.
+
+Use `effective_grant_in` and `acquire_effective_grant_in` for deliveries
+authorized by the daemon default or an explicit choice. Call them inside
+`selection.with_effective_default`, passing it the
+`Selection.enabled_by_default` lookup. It observes the setting on the writer and
+commits any revocations before your callback starts its transaction. A session
+choice takes precedence. Equivalent enabled choices keep the same token.
+Disabling the effective selection revokes it, so an earlier delivery cannot
+reuse it after re-enrollment. The opaque token changes after a disable or return
+to inheritance. The SDK owns the grant table and revokes tokens in the same
+transaction as the choice. Global defaults confer no explicit grant.
 
 Use `effective_grant_in` and `acquire_effective_grant_in` for deliveries
 authorized by the daemon default or an explicit choice. Call them inside
@@ -983,8 +858,9 @@ constant to the constructor as `uses:`, `uses: editor_uses`, or
 `uses: module.uses`. An extension that uses no capability passes `uses: []`.
 Each constructor has its own declaration, even where several extensions share a
 directory and its [`tables`](#extension-storage): `editor-mcp` passes
-`editor_uses`, which holds the `EditorOverlay` it reads, and `mcp` passes `[]`.
-Set `uses` only in the constructor. A record update such as
+`editor_uses` (`[EditorOverlay]`), `mcp` passes `uses` (`[Inbox, Selection]`),
+and an extension with no capabilities passes `uses: []`. Set `uses` only in the
+constructor. A record update such as
 `extension.Extension(..bundled, plugins: ...)` keeps its record's declaration.
 
 | Capability        | Context fields                                                                                                                       |
@@ -993,7 +869,7 @@ Set `uses` only in the constructor. A record update such as
 | `Mail`            | `letters` on `Preparation` and `host.Context`, and `host.Context.send_mail`                                                          |
 | `SessionControl`  | `control` on `Daemon` and `host.Context`                                                                                             |
 | `SessionState`    | `session_state` on `Daemon` and `host.Context`                                                                                       |
-| `Sessions`        | `Daemon.sessions`, `Daemon.linked_summaries`, and `host.Context.kernel_resources` with `KernelResources`; worktrees with `Worktrees` |
+| `Sessions`        | `Daemon.sessions`, `Daemon.linked_summaries`, `host.Context.kernel_resources` with `KernelResources`, and worktrees with `Worktrees` |
 | `History`         | none: the SDK reads of another session's history                                                                                     |
 | `Correspondence`  | none: the SDK reads and changes of another session's letters                                                                         |
 | `Remote`          | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`                                             |
@@ -1008,7 +884,7 @@ Set `uses` only in the constructor. A record update such as
 | `Selection`       | `selection` on `command.Invocation` and `Startup`                                                                                    |
 | `KernelJobs`      | `Daemon.kernel_jobs`                                                                                                                 |
 | `KernelResources` | `host.Context.kernel_resources`, with `Sessions`                                                                                     |
-| `CellMedia`       | `host.Context.stage_media` for the calling session’s cell                                                                            |
+| `CellMedia`       | `host.Context.stage_media` for the calling session's cell                                                                            |
 | `Hosts`           | `hosts` on `Daemon` and `Preparation`                                                                                                |
 
 `capability.fields` in
@@ -1071,11 +947,11 @@ the ID of a session other than one its caller passed in needs it:
 - listings: `history.sessions`, `search.candidates`, `family.children`,
   `resources.recorded_kernels`, `sessions.all`, and `mail.requested`. The
   `kernel_resources` capability's `recorded` calls `recorded_kernels` with the
-  handle the extension passes, so it needs `Sessions` besides `KernelResources`;
+  handle the extension passes, so it needs `Sessions` besides `KernelResources`
 - a name resolved to an ID: `family.resolve`, `family.locate`, `family.remote`,
-  and `sessions.find`;
+  and `sessions.find`
 - a related session's ID: `family.get`, which names the parent, and
-  `family.started_by`;
+  `family.started_by`
 - the session a worktree records or runs: core's `worktree.get`, `for_session`,
   `for_workspace`, `list`, `remove`, and `running_occupant`. Extensions call
   them through the `worktrees` capability with their own handle, so the field
@@ -1108,8 +984,8 @@ session's stored history: its `sessions` row (`history.get`,
 `saved_trace`). Each one calls `storage.permit_session` with the session it
 reads. The rule is:
 
-- a host handle reads any session;
-- a handle bound to a session reads that session without a capability;
+- a host handle reads any session
+- a handle bound to a session reads that session without a capability
 - a handle reads any other session only when its extension declares `History`.
 
 The same rule covers a session's letters under `Correspondence` instead of
@@ -1359,7 +1235,7 @@ route's `host.Context.inbox`.
 builds delivery paths and addresses from a port. `extension.Daemon.intake_port`
 and `extension.Preparation.intake_port` read the daemon intake listener's
 current port, or `Error(Nil)` while it has none. Read it when you show an
-address. See [webhooks](webhooks.md#setup).
+address. See [webhooks](../extensions/webhooks/README.md#setup).
 
 [`sdk/session_control`](../packages/albedo_sdk/src/albedo_sdk/session_control.gleam)
 exposes typed session operations. It also defines the coordinator's `Op` and
@@ -1446,8 +1322,9 @@ crashed operation. Tool output can contain text and images. Consumers must use
 the provider's image limits. See
 [extension.gleam](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
 
-Extensions can expose Python bindings, such as [MCP](mcp.md),
-[skills](skills.md), and [image generation](imagegen.md). Every session has the
+Extensions can expose Python bindings, such as
+[MCP](../extensions/mcp/README.md), [skills](../extensions/skills/README.md),
+and [image generation](../extensions/imagegen/README.md). Every session has the
 kernel these bindings load into, so a binding needs no requirement. A binding is
 an interface to its host routes, not a separate permission grant. Its module is
 `python/albedo_plugins/<module>.py`, named in a `ToolPlugin`'s `python_modules`.
@@ -1474,6 +1351,6 @@ when changing selection, discovery, or resource lifetime.
 - [Change guidance](contributing.md)
 - [Compaction](compaction.md)
 - [Plugins](plugins.md)
-- [Honcho](honcho.md)
+- [Honcho](../extensions/honcho/README.md)
 - [Persisted settings](settings.md)
 - [Workspace packages](workspace-packages.md)

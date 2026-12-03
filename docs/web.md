@@ -486,8 +486,8 @@ the process the daemon runs for pairing, see
   between those two. Double-click the handle to even out the split.
 - **Reviews**: read a turn's changes as highlighted diffs, tie notes to lines, a
   message, or a window, and send them back as one message.
-- **Artifacts**: [pages Albedo makes for you](artifacts.md) open beside the chat
-  that made them.
+- **Artifacts**: [pages Albedo makes for you](../extensions/artifacts/guide.md)
+  open beside the chat that made them.
 - **Everything else**: press `⌘K` for the command palette, or `?` for the keys.
 
 ![The web client tiled: three windows side by side.](web-tiling.png)

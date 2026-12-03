@@ -1,14 +1,16 @@
-# albedo_ext_view
+# View (`albedo_ext_view`)
 
-`albedo_ext_view` renders code and diffs as syntax-highlighted images for model
-review.
+`"view"` ([`extension.gleam`](src/albedo_ext_view/extension.gleam), off by
+default) renders files and Git diffs as syntax-highlighted PNG images for model
+code review. Requires [`albedo-render`](../../native/render/README.md).
 
-- [`extension`](src/albedo_ext_view.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_view/extension.gleam) contributes the
-  `view` Python module and requires `run` and `files`.
-- The [Python binding](../../python/albedo_plugins/view.py) exposes `view_code`
-  for file ranges and `view_diff` for Git changes.
-- The binding calls [albedo-render](../../native/render/README.md) and attaches
-  the resulting images to the cell.
+- **Requires**: `["run", "files"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `ToolPlugin` (`view` Python module)
 
-See [the files reference](../../robot-docs/files.md).
+[`view.py`](../../python/albedo_plugins/view.py) exposes `view_code` (up to 80
+display rows per page) and `view_diff` (`git diff`), calling `albedo-render` and
+attaching rendered PNGs to the cell output.
+
+See [files](../files/README.md).

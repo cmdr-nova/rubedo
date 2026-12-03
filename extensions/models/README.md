@@ -1,13 +1,15 @@
-# albedo_ext_models
+# Models catalog (`albedo_ext_models`)
 
-`albedo_ext_models` registers models.dev metadata and catalog settings with the
-daemon.
+`"models"` ([`extension.gleam`](src/albedo_ext_models/extension.gleam), on by
+default) provides `models.dev` metadata, settings, and background catalog
+refresh.
 
-- [`extension`](src/albedo_ext_models.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_models/extension.gleam) contributes model
-  lookup, listing, reload, and API-key environment-name lookup.
-- The [albedo_models_dev library](../../packages/albedo_models_dev/README.md)
-  owns catalog reads, caching, and refresh.
-- The initialization callback starts a background catalog refresh.
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `SettingsPlugin`, `ModelsPlugin`, `KeyEnvironmentPlugin`
 
-See [the models reference](../../robot-docs/models.md).
+[`albedo_models_dev`](../../packages/albedo_models_dev/README.md) owns catalog
+reads, caching, and refresh. Initialization starts a background catalog refresh.
+
+See [models](../../robot-docs/models.md).

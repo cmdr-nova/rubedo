@@ -6,7 +6,8 @@ named proxy, for everything or per service.
 the section, parses its values, and resolves a service's route.
 [`core_settings`](../apps/albedo/src/albedo/settings/core_settings.gleam)
 registers it beside the daemon's other sections, so `/config` lists it under
-Tools. This is separate from the inbound [OpenAI-compatible proxy](proxy.md).
+Tools. This is separate from the inbound
+[OpenAI-compatible proxy](../extensions/proxy/README.md).
 
 ## Configure routes
 
@@ -29,8 +30,8 @@ host, and port:
 - `http://host:port` uses HTTP CONNECT, including for HTTP destinations.
 
 A user, password, path, query, or fragment is refused. Proxy authentication is
-not supported. Setting a route does not start a proxy; it must already be
-reachable from the machine that connects.
+not supported. Setting a route does not start a proxy, because it must already
+be reachable from the machine that connects.
 
 ```json
 {
@@ -46,9 +47,10 @@ reachable from the machine that connects.
 ```
 
 The service ids are `honcho`, `photon`, `discord`, `colab`, `mcp`, `models` (the
-models.dev catalog), and each provider or search extension's id, such as
-`claude`, `codex`, `openai`, or `exa`; an unknown id is refused. Tool jobs, SSH
-commands, and the browser opened for OAuth are not routed.
+models.dev catalog), and each routed provider or search extension's id, such as
+`claude`, `codex`, `openai`, or `exa`. An unknown id is refused. Tool jobs, SSH
+commands, and the browser opened for OAuth are not routed (and `searxng`
+connects directly).
 
 A model request takes its profile's route, else its service's, else `default`,
 else goes direct. The first one set wins, `direct` included, so `direct` on a
@@ -70,19 +72,19 @@ under one.
 A route is the [`albedo_http`](workspace-packages.md) package's
 [`route.Route`](../packages/albedo_http/src/albedo_http/route.gleam): `Direct`,
 or a `Proxy` with its scheme, host, and port. `sdk/network` owns only the policy
-that picks one. The client never looks a route up; its caller passes one in.
+that picks one. The client never looks a route up, and its caller passes one in.
 
 [`network_context`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
 keeps the route for the calling process. `routed(service, run)` resolves and
-runs under a service's route; a spawned worker keeps its caller's route through
-`carried`, which is also the `carry` a
+runs under a service's route, while a spawned worker keeps its caller's route
+through `carried`, which is also the `carry` a
 [parallel map](../packages/albedo_process/src/albedo_process/parallel.gleam)
 takes in `map_carrying`. `connection_options()` turns the current route, with
 albedo's trusted roots, into the options a connection opens with. The roots are
 the host's: core's [trust policy](../apps/albedo/src/albedo/network/trust.gleam)
 keeps the OS store without the roots albedo blocks, and the host lends them
 through [host resources](runtime.md#host-resources), which `connection_options`
-reads each time a connection opens;
+reads each time a connection opens.
 [`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam), MCP's HTTP
 transport, and Codex image generation pass it. `transport()` adds the provider
 budget cap to those options for the stream pump
@@ -109,11 +111,11 @@ The Discord helper and Colab's SSH bridge get the route as
 
 ## Related pages
 
-- [Honcho](honcho.md)
+- [Honcho](../extensions/honcho/README.md)
 - [Persisted settings](settings.md)
 - [Provider requests](provider-requests.md)
-- [Photon iMessage](photon.md) requires a direct route. A proxy route pauses the
-  connection.
-- [Discord](discord.md)
-- [Colab](colab.md)
-- [MCP](mcp.md)
+- [Photon iMessage](../extensions/photon/README.md) requires a direct route. A
+  proxy route pauses the connection.
+- [Discord](../extensions/discord/README.md)
+- [Colab](../extensions/colab/README.md)
+- [MCP](../extensions/mcp/README.md)

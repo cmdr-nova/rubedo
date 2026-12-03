@@ -2,11 +2,11 @@
 
 The CLI presents ACP over stdio as newline JSON-RPC and translates each request
 into a daemon operation. [`server.go`](../cli/internal/acp/server.go) owns the
-connection; accepted work belongs to the daemon, so an adapter that exits leaves
-its turns running. See [sessions](sessions.md) for the actor and stream it
-observes.
+connection, and accepted work belongs to the daemon, so an adapter that exits
+leaves its turns running. See [sessions](sessions.md) for the actor and stream
+it observes.
 
-The adapter uses Coder’s Go ACP SDK for v1 wire types. The v2 adapter reuses
+The adapter uses Coder's Go ACP SDK for v1 wire types. The v2 adapter reuses
 method names and payloads where the draft preserves their shape. Albedo owns
 stdin dispatch and the output queue so requests retain per-session arrival order
 and slow editors have bounded buffered output.
@@ -18,8 +18,8 @@ surface: `initialize`, `authenticate`, `session/list`, `session/new`,
 `session/resume`, `session/load`, `session/close`, `session/delete`,
 `session/set_config_option`, `session/prompt`, and the `session/cancel`
 notification. A route says whether the request runs on a worker and whether
-requests naming one session keep arrival order; other sessions stay free. An
-ordered request reserves its session's place on the reader before its worker
+requests naming one session keep arrival order, while other sessions stay free.
+An ordered request reserves its session's place on the reader before its worker
 starts, so two of them cannot overtake each other, and `session/close` and
 `session/delete` join that order so an in-flight resume cannot outlive them. The
 v1 adapter pins schema v1.32.0 in
@@ -100,7 +100,7 @@ id, name, category, choices, the value it writes, and what that value means
 locally, so the offered choices are also the validation rule. The selectors are
 `model`, `effort`, `contextWindow`, and `compactionStrategy`. `effort` offers
 `default` and the model's own levels, and a session with no saved level reads as
-`default`, so picking it changes nothing; `contextWindow` offers `0`
+`default`, so picking it changes nothing. `contextWindow` offers `0`
 ("Automatic") and a fixed ladder of 50k, 100k, 250k, 500k, 750k and 1M, clipped
 to the model's usable window. The catalogue's default and maximum are not
 separate choices, and a window saved outside ACP stays selectable.
@@ -110,9 +110,9 @@ account, and an unreadable catalogue is reported on diagnostics instead of
 silently shortening a selector.
 
 [`app/acp.go`](../cli/internal/app/acp.go) owns the backend side. `ACPSettings`
-is one session's whole configuration, catalogue and selection together;
+is one session's whole configuration, catalogue and selection together.
 `Catalog` lists what the connection offers before a session exists, `Refresh`
-adds one session's selection to a catalogue, and `Settings` is both; each write
+adds one session's selection to a catalogue, and `Settings` is both. Each write
 replaces the value wholesale, so no caller merges partial results.
 
 ## Output and reconciliation
@@ -121,14 +121,14 @@ replaces the value wholesale, so no caller merges partial results.
 adapter sends, keyed by one `updateKind`. The writer coalesces consecutive agent
 and thought chunks of one message up to 32 KiB and bounds its queue at 4 MiB.
 [`reconcile.go`](../cli/internal/acp/reconcile.go) keeps the bounded identity
-metadata that orders live output against durable replay; reaching its limit
+metadata that orders live output against durable replay, and reaching its limit
 marks the session lost instead of dropping the excess.
 
 `usage_update` is sent only once the window is known, because ACP requires a
 non-null size. That window is the session's override or the model's configured
 window, falling back to its catalogue window. `used` is the latest call's prompt
 tokens, its total tokens, or the daemon's estimated request size, clamped to the
-window; cost is `USD`, or `credits` for a counted statement.
+window. Cost is `USD`, or `credits` for a counted statement.
 
 A compaction becomes one `compaction_update`, `completed` with the summary or
 `failed` with the error, and only when the client advertised
@@ -137,10 +137,11 @@ and stream sequence, so a restarted actor does not reuse a boundary, while a
 replayed row uses its durable entry. A leading skill slash command activates the
 skill with the remaining prompt as its arguments. Ordinary ACP text supports the
 same `$name` skill mentions as native chat. Resource link metadata does not
-trigger mentions. See [skills](skills.md). For compaction, a `/compact` prompt
-invokes compaction only when it is the entire prompt in one exact text block. A
-command that arrives during a turn waits for it like a queued prompt. Its 195 s
-deadline outlasts the daemon's action so the verdict reaches the editor.
+trigger mentions. See [skills](../extensions/skills/README.md). For compaction,
+a `/compact` prompt invokes compaction only when it is the entire prompt in one
+exact text block. A command that arrives during a turn waits for it like a
+queued prompt. Its 195 s deadline outlasts the daemon's action so the verdict
+reaches the editor.
 
 ## Prompt context
 
@@ -176,7 +177,7 @@ command is still offered if the first command read fails. See
 
 - `available_commands_update` contains eligible skill commands. V1 also offers
   `compact`. A first preparation or catalog reload can add, remove, or change a
-  command. See [skills](skills.md).
+  command. See [skills](../extensions/skills/README.md).
 - `session_info_update` carries the daemon's effective display title, with
   `null` for no title. Changes can arrive while the session is idle. See
   [generated titles](sessions.md#generated-titles).
@@ -197,7 +198,7 @@ owns writer attachments and overlays in a daemon-lifetime actor. The normal
 lease is 20 seconds and heartbeat interval is 5 seconds, before test time
 scaling. Attachments and overlays are not durable across a daemon or attachment
 actor restart. The actor reads lease deadlines through the clock passed to
-`start_with_clock`; `start` passes the monotonic clock, and a test passes a fake
+`start_with_clock`: `start` passes the monotonic clock, and a test passes a fake
 one to cross a deadline without waiting for it.
 
 The session actor checks the attachment token when authorizing ACP cancellation.
@@ -206,15 +207,15 @@ must be restored returns `overlay_reattach_required`. A failed reload can return
 `overlay_installed_reload_failed`. The attachment holder may also compact its
 own session through the compaction route, set its fast mode, which changes what
 its turns cost, and move it to another daemon, which takes it from the editor. A
-client without a token still gets `acp_owned`; a wrong token gets
+client without a token still gets `acp_owned`, while a wrong token gets
 `attachment_lost`. See
 [`acp_session.gleam`](../apps/albedo/src/albedo/acp/acp_session.gleam).
 
 Each change under `/sessions/{session_id}` in
 [`docs/openapi.yaml`](../docs/openapi.yaml) declares
 `x-albedo-acp-other-clients`. `refused` means a client that does not hold the
-attachment gets `acp_owned` or `attachment_lost`; `allowed` comes with an
-`x-albedo-acp-reason` saying why any client may make the change. The API
+attachment gets `acp_owned` or `attachment_lost`, whereas `allowed` comes with
+an `x-albedo-acp-reason` saying why any client may make the change. The API
 generator ([`cli/tools/apigen`](../cli/tools/apigen/metadata.go)) rejects a
 change without a declaration, and the ownership sweep in
 [`e2e/acp_daemon_test.py`](../e2e/acp_daemon_test.py) sends every `refused`
@@ -224,7 +225,7 @@ reason a reviewer needs.
 
 The daemon's
 [`session_history`](../apps/albedo/src/albedo/session/session_history.gleam)
-assigns live text only to assistant entries with text parts; speaker metadata
+assigns live text only to assistant entries with text parts, so speaker metadata
 must not make hidden provider records claim a streamed reply.
 
 ## MCP overlays
@@ -265,12 +266,13 @@ Session preparation reaches the overlay through
 the composition binds to `extension.Preparation.editor_overlay`. It reads the
 ACP marker first and returns `None` for a session without one, so ordinary turns
 do not load `acp_session`. Its catalogue lookup and save callbacks keep the
-revision it captured. See [MCP](mcp.md#editor-servers-over-acp).
+revision it captured. See
+[MCP](../extensions/mcp/README.md#editor-servers-over-acp).
 
 ## Protocol compatibility
 
 The [upstream compatibility kit](https://github.com/agentclientprotocol/acp-tck)
-checks ACP v1 and the v2 draft against the checkout’s stdio adapter. The
+checks ACP v1 and the v2 draft against the checkout's stdio adapter. The
 [compatibility test](../e2e/acp_tck_test.py) runs in the full end-to-end gate
 with a private daemon and scripted provider. The v2 provider calls the Python
 tool to write a workspace file so the kit can check tool progress and file
@@ -293,4 +295,4 @@ Keep Albedo-specific attachment, overlay, and recovery scenarios in the
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Session attachment](sessions.md)
-- [MCP extension](mcp.md)
+- [MCP extension](../extensions/mcp/README.md)

@@ -1,15 +1,24 @@
-# albedo_ext_run
+# Run (`albedo_ext_run`)
 
-`albedo_ext_run` adds supervised program execution and job inspection to the
-Python kernel.
+`"run"` ([`extension.gleam`](src/albedo_ext_run/extension.gleam), on by default)
+adds supervised argument-vector process execution and job inspection to Python
+kernels without shell expansion.
 
-- [`extension`](src/albedo_ext_run.gleam) returns the extension declaration.
-- The [Python binding](../../python/albedo_plugins/run.py) exposes `run` for
-  argument-vector execution and job handles for pipes, output reads, completion,
-  and stopping.
-- [`extension.gleam`](src/albedo_ext_run/extension.gleam) contributes the `jobs`
-  host route and `/jobs` command with its client operation.
-- [`service`](src/albedo_ext_run/service.gleam) exposes session job resources
-  and stop requests. The core kernel owns the job book.
+- **Requires**: `[]`
+- **Uses**: `capability.History`, `capability.Inbox`, `capability.KernelJobs`,
+  `capability.SessionState`
+- **Tables**: `[]`
+- **Plugins**: `ClientPlugin` (`/jobs`), `ServicePlugin`, `ToolPlugin` (`run`
+  with `jobs` route), `CommandPlugin` (`/jobs`)
 
-See [the kernel reference](../../robot-docs/kernel.md).
+[`run.py`](../../python/albedo_plugins/run.py) provides `run(...)` and job
+handles for piping, polling output, waiting on completion, and stopping jobs.
+[`service.gleam`](src/albedo_ext_run/service.gleam) serves job inspection and
+control routes while core owns the job book:
+
+- `GET /extensions/run/sessions/{id}/jobs`
+- `GET /extensions/run/sessions/{id}/jobs/recent`
+- `GET /extensions/run/sessions/{id}/jobs/{job}/output`
+- `POST /extensions/run/sessions/{id}/jobs/{job}/stop`
+
+See [the detached kernel](../../robot-docs/kernel.md).

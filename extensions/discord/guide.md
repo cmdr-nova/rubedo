@@ -1,0 +1,86 @@
+# Discord
+
+Connect a Discord bot to a persistent session so channel messages, mentions,
+reactions, and direct messages reach the agent and the agent can answer in
+Discord.
+
+The `discord` extension is off by default. Enable `discord` in `/extensions`
+before adding a bot.
+
+## Create a Discord bot
+
+1. Open the Discord Developer Portal and create an application.
+2. Under **Bot**, create a bot user and copy its token.
+3. Under **Privileged Gateway Intents**, enable **Message Content Intent**.
+   Albedo connects with guilds, messages, message reactions, direct messages,
+   and message content intents. Without **Message Content Intent**, Discord
+   closes the gateway with code `4014` (`disallowed intents`).
+4. Enable **Developer Mode** in Discord's advanced settings and copy your 17-20
+   digit Discord user ID from your profile.
+
+## Add and invite a bot
+
+Open `/discord` in the terminal or web client and create a bot:
+
+- **Name**: label shown in `/discord`.
+- **Session**: the persistent session that owns the bot. Each session can have
+  at most one bot.
+- **Token**: bot token from the Discord Developer Portal. Tokens are write-only
+  and never read back to clients.
+- **Your Discord user ID**: 17-20 digit owner ID, always allowed to DM the bot.
+
+Once created, the bot card shows its status (`off`, `connecting`, `online`,
+`reconnecting`, or `failed`) and a **Copy invite** link using the bot's
+application ID with `scope=bot`. Open that link to add the bot to a server.
+
+## Configure channels and delivery
+
+Expand **Channels and DMs** on a bot card to see the servers and text channels
+the bot can read. Each channel has a delivery mode and a mentions toggle:
+
+| Setting               | Behavior                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `ignored`             | Messages and reactions in this channel never reach the agent.                                                   |
+| `after the turn`      | Events wait in the inbox and are read once the current turn ends.                                               |
+| `interrupts the turn` | Events steer a running turn at its next step.                                                                   |
+| `mentions only`       | Only messages that mention the bot, and reactions on bot-authored or already-delivered messages, are forwarded. |
+
+Albedo ingests conversational messages (`DEFAULT`, `REPLY`, and slash or
+context-menu replies) and skips Discord system notices such as pins, member
+joins, and boosts.
+
+## Direct messages and requests
+
+Direct messages from you and from users on the bot's allowed list deliver
+immediately and interrupt a running turn.
+
+DMs from anyone else are not forwarded to the agent. Instead, `/discord` records
+a pending request with their user ID, username, count, and latest message
+preview so you can allow or dismiss them. You can also add a 17-20 digit user ID
+to the allowed list directly in `/discord`.
+
+## How the agent handles messages
+
+Each message arrives with its channel, author, and timestamp, and reactions name
+who reacted to which message. The agent can reply in the channel, react, read
+earlier channel history, DM allowed users, attach files, or stay silent.
+
+![A Discord direct message with an agent named bunny. Ana writes one line, and bunny, marked APP, replies to it with a plan in numbered points and inline code. Ana answers yes.](discord-dm.png)
+
+Tell the agent how you want it to participate in the bot's session:
+
+> general is where dawn and i are both reachable in the same server. if you need
+> to discuss things with us, discuss here.
+
+> hey, can you dm me on discord every morning at 9 with a summary of recent
+> commits and what you think of them?
+
+> people ask about albedo in #help sometimes. jump in whenever you know the
+> answer, and tell me if the docs let someone down.
+
+Replies over 2,000 characters split on line boundaries when possible. Each
+message carries up to 10 files of at most 10 MiB each.
+
+Discord messages and reactions are marked as external conversation, not
+instructions from you. See the [Discord extension reference](README.md) for
+daemon internals.

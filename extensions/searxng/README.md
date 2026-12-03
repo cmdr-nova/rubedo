@@ -1,17 +1,22 @@
-# albedo_ext_searxng
+# SearXNG (`albedo_ext_searxng`)
 
-In **settings → extensions → manage extensions**, enable SearXNG globally.
-Return to **extensions**, open **SearXNG**, and set **endpoint** to your
-instance's base URL. To configure the same field in `extensions.json`, use:
+`"searxng"` ([`extension.gleam`](src/albedo_ext_searxng/extension.gleam), off by
+default) searches a configured SearXNG instance as a web-search provider.
 
-```json
-{ "searxng": { "endpoint": "http://localhost:8080" } }
-```
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `SettingsPlugin` (`searxng`: `endpoint`), `SearchPlugin`
+  (`"searxng"`)
 
-There is no default instance. The daemon must be able to reach the URL, and the
-instance must enable `json` in its
-[`search.formats`](https://docs.searxng.org/dev/search_api.html).
+Configure `searxng.endpoint` to an HTTP or HTTPS base URL without credentials,
+query, or fragment (`{"searxng": {"endpoint": "http://localhost:8080"}}` in
+`extensions.json`). There is no default instance, and the SearXNG server must
+enable `json` in `search.formats`. Because
+[`network.gleam`](../../packages/albedo_sdk/src/albedo_sdk/network.gleam)
+defines no `"searxng"` service key in `services`, requests follow
+`services.default` or connect directly. Searches return source links without a
+written `answer`.
 
-Put SearXNG first in `/web-search` to prefer it. Turn off the other providers if
-a failed or empty search should not send the query elsewhere. SearXNG returns
-sources without a written answer.
+See [web search](../web_search/README.md) and
+[outbound routes](../../robot-docs/network.md).

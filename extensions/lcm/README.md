@@ -1,17 +1,33 @@
-# albedo_ext_lcm
+# LCM (`albedo_ext_lcm`)
 
-`albedo_ext_lcm` registers coding-lcm compaction and the lcm-memory retrieval
-extension over a shared summary graph.
+[The LCM package](src/albedo_ext_lcm.gleam) provides `"coding-lcm"` compaction
+and `"lcm-memory"` summary retrieval over a shared hierarchical DAG built on
+[`albedo_lcm`](../../packages/albedo_lcm/README.md).
 
-- [`extension`, `memory_extension`](src/albedo_ext_lcm.gleam) return the
-  extension declarations.
-- [`extension.gleam`](src/albedo_ext_lcm/extension.gleam) installs the
-  `coding-lcm` strategy, settings, cleanup, and migration through the
-  [albedo_lcm library](../../packages/albedo_lcm/README.md).
-- [`memory`](src/albedo_ext_lcm/memory.gleam) installs `lcm-memory` with the
-  `lcm.list`, `lcm.grep`, `lcm.describe`, and `lcm.expand` Python calls, fold
-  reads, history follow, and transfer support.
-- The shared graph belongs to `lcm-memory`. The host grants its storage owner to
-  compaction strategies through their feature declarations.
+- `"coding-lcm"` ([`extension.gleam`](src/albedo_ext_lcm/extension.gleam), off
+  by default): `requires: ["lcm-memory"]`, `tables: []`, `uses: []`. Adds
+  `SettingsPlugin` over the shared compaction strategy (`CompactionPlugin`,
+  `FeaturePlugin` referencing `lcm-memory`'s owner).
+- `"lcm-memory"` ([`memory.gleam`](src/albedo_ext_lcm/memory.gleam), on by
+  default): `requires: []`, `tables: []` (graph tables belong to `albedo_lcm`),
+  `uses: []`. Declares `TransferPlugin`, `ToolPlugin` (`lcm.list`, `lcm.grep`,
+  `lcm.describe`, `lcm.expand`), `FollowPlugin`, `CleanPlugin`, and schema
+  initialization.
 
-See [the compaction reference](../../robot-docs/compaction.md).
+## Graph, retrieval, and lifecycle
+
+`"lcm-memory"` owns the shared graph tables used by both `"coding-lcm"` and
+[`persistent-agent`](../persistent_agent/README.md). Strategies access the graph
+under `"lcm-memory"`'s storage handle via `FeaturePlugin`, and `"lcm-memory"`
+follows forks and rewinds regardless of active strategy (copying contained
+frontier nodes on fork and restoring complete children when rewinding past a
+node). Deleting a session removes its graph.
+
+[`graph.gleam`](../../packages/albedo_lcm/src/albedo_lcm/graph.gleam) implements
+`lcm.grep` in Gleam across summary pages to find the first frontier node
+covering each matching source row.
+[`uncovered_of`](../../packages/albedo_lcm/src/albedo_lcm.gleam) keeps a turn's
+user message verbatim before the tail until the next fold so new turns append
+cleanly and preserve provider prompt caches.
+
+See [compaction](../../robot-docs/compaction.md).

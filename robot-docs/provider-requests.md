@@ -71,7 +71,7 @@ take, asked of its count endpoint, or `None` for a route that has none. Nothing
 estimates a count in its place.
 [`sdk/token_count`](../packages/albedo_sdk/src/albedo_sdk/token_count.gleam)
 posts the body the provider extension encoded and reads the number at the path
-its `Endpoint` names; a refusal comes back as the provider's own error. An
+its `Endpoint` names. A refusal comes back as the provider's own error. An
 endpoint says what a refusal means: `NotFound` marks the route absent for a day
 on a 404 or 405, and `AnyRefusal` does on any refusal, for a credential the
 endpoint is not documented to take. The two are remembered apart.
@@ -92,28 +92,17 @@ nothing, and each says why where its upstream is built.
 
 ## Google AI Studio wire
 
-The
-[AI Studio wire](../extensions/google_ai_studio/src/albedo_ext_google_ai_studio/wire.gleam)
-uses `models/{id}:streamGenerateContent?alt=sse` for generation. It reuses the
-[Gemini request](../packages/albedo_gemini/src/albedo_gemini/request.gleam) and
-[stream](../packages/albedo_gemini/src/albedo_gemini/stream.gleam) codecs for
-history replay, tools, images, thinking, and usage. Replay keeps assistant text
-and tool calls. It sends a placeholder instead of preserving a tool call's
-native thought signature and does not replay signed thinking parts.
-
-The `models/{id}:countTokens` request wraps the model, contents, system
-instruction, and tools in `generateContentRequest` and reads `totalTokens`. Both
-routes send the [selected key](auth.md#typed-key-accounts) in `x-goog-api-key`.
+The [Google AI Studio extension](../extensions/google_ai_studio/README.md) uses
+Gemini's `streamGenerateContent` and `countTokens` routes over `albedo_gemini`
+with `x-goog-api-key` authentication, omitting signed thinking parts and sending
+placeholders for native thought signatures on replay.
 
 ## Image generation
 
-The
-[Codex image driver](../extensions/codex/src/albedo_ext_codex/imagegen.gleam)
-does not record its calls through `requests.record`. Image generation is
-therefore absent from these request listings, recorded spend, and usage totals.
-Missing image usage does not establish that a call consumed no quota or incurred
-no charge. See [image generation](imagegen.md) for request identifiers and
-recovery rules.
+The [Codex image driver](../extensions/codex/README.md) and
+[imagegen extension](../extensions/imagegen/README.md) do not record image
+generation calls through `requests.record`, so request listings, recorded spend,
+and usage totals exclude image generation even when quota or billing applies.
 
 ## Messages content blocks
 
@@ -285,15 +274,12 @@ that refuses the option leaves the connection unmarked. See `mark_bulk` in
 [`connect.gleam`](../packages/albedo_http/src/albedo_http/connect.gleam).
 
 A wire asks for a compressed request body with
-[`body.zstd` or `body.gzip`](../packages/albedo_http/src/albedo_http/body.gleam);
-the client compresses it once before taking a connection and adds the matching
+[`body.zstd` or `body.gzip`](../packages/albedo_http/src/albedo_http/body.gleam).
+The client compresses it once before taking a connection and adds the matching
 `content-encoding`, so a pooled retry resends the same bytes. Only endpoints
-known to accept it ask: the Codex backend with zstd, which its own CLI sends by
-default; Responses on `https://api.openai.com/v1` with zstd, which OpenAI
-documents; and Claude's Messages with gzip, which Claude Code sends. A body
-carrying a deferred part, such as a stored image, goes out uncompressed, because
-compressing it would hold every payload in memory at once and base64 images
-barely shrink.
+known to accept compression enable it (Codex backend and OpenAI Responses use
+zstd, and Claude Messages uses gzip). A body carrying a deferred part such as a
+stored image stays uncompressed so payloads do not buffer together in memory.
 
 The coordinator owns the attempt processes, their cleanup, socket handoff, and
 connection selection policy. Each attempt dials, upgrades to TLS and checks an
@@ -310,120 +296,30 @@ routes and trusted roots.
 
 ## Antigravity metadata
 
-The
-[Antigravity wire encoder](../extensions/antigravity/src/albedo_ext_antigravity/wire.gleam)
-derives each session's cascade UUID from the Albedo session ID. Each session is
-its own root cascade, including forks and child sessions. The cascade UUID also
-starts the agent envelope's `requestId`. The
-[provider adapter](../extensions/antigravity/src/albedo_ext_antigravity/extension.gleam)
-keeps that envelope ID across a signature-only resend.
-
-The
-[counter owner](../extensions/antigravity/src/albedo_ext_antigravity/counter.gleam)
-stores a random trajectory UUID and the next request index in
-`antigravity_request_state`, which Antigravity declares as its table.
-`ModelContext.storage` and `web_search.Query.storage` supply Antigravity's
-storage handle without allocating state during model resolution. Each attempted
-agent envelope reserves an index on the database writer before encoding and
-sending. Its `request_id` label is `<trajectory>-<index>`, starting at zero.
-Signature resends, quota retries, and Antigravity searches each reserve another
-index. Titles do not. A crash or encoding failure may leave a gap. SQL errors
-and exhaustion prevent that send rather than resetting the counter. Losing the
-store stops the caller through the existing store failure boundary.
-
-The row survives restarts and history projection. Session deletion removes it.
-[Transfers exclude it](../extensions/antigravity/src/albedo_ext_antigravity/transfer.gleam)
-because the source can still send after export. A target with no local row
-starts a new trajectory at zero; an existing local row resumes its own
-trajectory and index. Cascade and session IDs stay unchanged across the move.
-There is one row per provider conversation identity, not per attempt. Synthetic
-[proxy identities](proxy.md#state) have no session-deletion lifecycle, so their
-counter rows remain in that daemon's database.
-
-The outer agent step still starts at one and counts model turns in supplied
-input. It is not the request counter and can shrink after projection.
-`sessionId` is now signed FNV-1a64 over the UTF-8 Albedo session ID. This
-changes the previous SHA-derived wire value for existing sessions. The native
-client's hash seed is unknown; Albedo uses its own session identity rather than
-a shared constant from a capture. Counter semantics are Albedo's explicit
-reservation policy, not a recovered native retry protocol.
-
-[Session naming](../apps/albedo/src/albedo/session/session_naming.gleam) sets
-[`Options.purpose`](../packages/albedo_model/src/albedo_model.gleam) to
-`SessionTitle`. Antigravity encodes it as `requestType: checkpoint` with a fresh
-`checkpoint/<uuid>` request ID and omits agent lifecycle labels. Other requests
-default to `agent`. Purpose does not select a model or change instructions,
-tools, or input. It is not a generic JSON request field for other providers.
-
-The
-[identity module](../extensions/antigravity/src/albedo_ext_antigravity/identity.gleam)
-uses the hub user-agent family and the reference darwin/arm64 platform. The
-fallback release is 2.32.1, paired with build 1021296516. Only that release gets
-a `cl` field. Other cached or overridden versions omit it rather than claiming
-an unrelated build.
-[Model discovery](../extensions/antigravity/src/albedo_ext_antigravity/discovery.gleam)
-still refreshes the version from the public updater manifest.
-`ALBEDO_ANTIGRAVITY_VERSION` overrides the inference and sign-in version, not
-discovery's manifest version.
-
-These choices do not establish provider acceptance or prevent account
-restrictions. Preserve the
+[`session_naming.gleam`](../apps/albedo/src/albedo/session/session_naming.gleam)
+sets [`Options.purpose`](../packages/albedo_model/src/albedo_model.gleam) to
+`SessionTitle` so provider adapters such as
+[Antigravity](../extensions/antigravity/README.md) can distinguish title
+requests from turns without using generic JSON overrides. Antigravity owns its
+cascade UUIDs, signed FNV-1a64 session IDs, reference client identity, and
+per-conversation `antigravity_request_state` counter (synthetic
+[proxy identities](../extensions/proxy/README.md#state) retain rows without
+session deletion). Preserve
 [provider and retry boundaries](contributing.md#preserve-provider-and-retry-boundaries)
-when changing this metadata.
+when changing provider metadata.
 
 ## Mistral wire projection
 
-The
-[Mistral wire module](../extensions/mistral/src/albedo_ext_mistral/wire.gleam)
-normalizes streamed thinking parts, projects replay for the current reasoning
-effort, and maps tool IDs before using the shared Chat Completions codec. It
-leaves stored replay unchanged. The
-[sign-in module](../extensions/mistral/src/albedo_ext_mistral/sign_in.gleam)
-builds the browser sign-in's requests and PKCE pair, checks that returned URLs
-stay under the console, builds the stored key account, and runs the status poll.
-See [sign-in ownership](auth.md#sign-in) for deadlines, input wakes, and
-cancellation.
+[Mistral](../extensions/mistral/README.md) normalizes thinking chunks, projects
+replay by reasoning effort, maps tool IDs over Chat Completions, and runs
+browser PKCE sign-in ([sign-in ownership](auth.md#sign-in)).
 
 ## Claude image uploads
 
-[`claude/files`](../extensions/claude/src/albedo_ext_claude/files.gleam) owns
-Files API multipart requests, response IDs and expiration, and inline fallback.
-It uses SDK HTTP requests and four linked concurrent workers. A reader or upload
-failure leaves that image inline while successful uploads remain reusable.
-Stopping the caller stops its workers. A stopped batch does not publish partial
-cache state. The provider extension still supplies the account identity,
-credential header, and approved endpoint. Uploads do not choose another
-credential destination.
-
-The persistent `claude-files.json` format remains an account object containing
-content keys and entries with `id`, `bytes`, and optional millisecond
-`expires_at`. Content keys hash the base64 payload. Fresh callers reuse saved
-handles. Expired handles and unreadable caches fall back inline. An unreadable
-cache is left unchanged. Newly uploaded handles become visible only after a
-successful cache write. A failed write leaves those images inline.
-
-The shared
-[`albedo_file.with_lock`](../packages/albedo_file/src/albedo_file.gleam)
-protects short cache reads and merges. Image readers and HTTP uploads run
-outside that lock. A separate home-wide upload slot admits one batch with four
-workers; its lock waits `Within` 50 milliseconds for this optional work. A busy
-slot leaves missing images inline. Empty and fully cached requests skip upload
-admission. Locks are daemon-local and independent of credential transactions;
-they do not coordinate separate OS processes.
-
-A file-related 4xx rejection quarantines the caller and advances the account's
-in-memory generation under the cache lock before attempting a purge. Uploads
-capture that generation and discard results if it has changed before the merge.
-Fresh reference tokens also reject old results after generation storage is lost.
-A failed purge still fences earlier uploads, although existing saved handles may
-remain available to other callers. Other accounts survive the purge. Later
-callers may upload fresh handles; caller-local quarantine ends with its process.
-
-Wire encoding loads one fresh account snapshot per request and projects all
-images from it without further disk reads. A later request observes sibling
-purges. This snapshot cannot revoke a request that has already been assembled.
-Keep this persistent cache with its feature owner; transient memo entries do not
-replace it.
+[Claude](../extensions/claude/README.md) caches Files API uploads in
+`claude-files.json` with a daemon-wide 50 ms batch lock, generation-fenced 4xx
+purging, and inline fallback while keeping the persistent cache with its feature
+owner.
 
 ## Related pages
 

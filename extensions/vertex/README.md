@@ -1,13 +1,17 @@
-# albedo_ext_vertex
+# Google Vertex AI (`albedo_ext_vertex`)
 
-`albedo_ext_vertex` connects Gemini profiles to Google Vertex AI using
-Application Default Credentials.
+`"vertex"` ([`extension.gleam`](src/albedo_ext_vertex/extension.gleam), on by
+default) connects Gemini profiles to Google Vertex AI using Application Default
+Credentials. It handles Gemini models only (Claude models use
+[`claude`](../claude/README.md), [`bedrock`](../bedrock/README.md), or
+[`antigravity`](../antigravity/README.md)).
 
-- [`extension`](src/albedo_ext_vertex.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_vertex/extension.gleam) contributes the
-  `google-vertex` model provider and fast-mode checks.
-- The resolver constructs Gemini requests with project and location
-  configuration and obtains account access for the upstream.
-- The declaration requires the `models` catalog extension.
+- **Requires**: `["models"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `ModelProviderPlugin` (`"google-vertex"`)
 
-See [the auth reference](../../robot-docs/auth.md).
+The resolver builds Vertex Gemini requests using the profile's project and
+location settings and acquires ADC tokens for upstream calls.
+
+See [authentication](../../robot-docs/auth.md).

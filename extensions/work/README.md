@@ -1,19 +1,22 @@
-# albedo_ext_work
+# Work ledger (`albedo_ext_work`)
 
-`albedo_ext_work` stores a revision-checked work ledger shared by users and
-agents in a workspace group.
+`"work"` ([`extension.gleam`](src/albedo_ext_work/extension.gleam), on by
+default) stores a revision-checked work ledger shared across linked workspaces.
 
-- [`extension`](src/albedo_ext_work.gleam) returns the extension declaration.
-- The [Python binding](../../python/albedo_plugins/work.py) exposes `work.list`,
-  `get`, `create`, `update`, and `delete`.
-- [`extension.gleam`](src/albedo_ext_work/extension.gleam) contributes `/work`,
-  its client operation, a sidebar glance, and the kernel route.
-  [`service`](src/albedo_ext_work/service.gleam) exposes
-  `/extensions/work/items`.
-- The declaration includes migration, cleanup, transfer, and worktree-removal
-  follow callbacks. Updates use the revision the caller last read.
-- Deleting a session removes its assigned items. An unassigned item or an item
-  assigned to another session survives the deletion of its parent as a root
-  item, with a new revision.
+- **Requires**: `[]`
+- **Uses**: `capability.Inbox`, `capability.Invalidate`
+- **Tables**: `work`
+- **Plugins**: `TransferPlugin`, `CommandPlugin` (`/work`), `ClientPlugin`,
+  `ServicePlugin`, `GlancePlugin`, `MigrationPlugin`, `CleanPlugin`,
+  `FollowPlugin`, `ToolPlugin` (`work`)
 
-See [the workspaces reference](../../robot-docs/workspaces.md).
+[`work.py`](../../python/albedo_plugins/work.py) exposes `work.list`, `get`,
+`create`, `update`, and `delete`, while
+[`service.gleam`](src/albedo_ext_work/service.gleam) serves
+`/extensions/work/items` and `/extensions/work/items/{id}`. Mutating calls check
+the caller's last-read revision. `FollowPlugin` moves ledger entries to the
+origin checkout on worktree removal. Deleting a session removes its assigned
+items, promoting children that are unassigned or assigned elsewhere to root
+items with bumped revisions. See
+[legacy work migration](src/albedo_ext_work/legacy_migration.md) and
+[workspaces](../../robot-docs/workspaces.md).

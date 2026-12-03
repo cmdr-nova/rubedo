@@ -1,16 +1,107 @@
 # albedo_ext_artifacts
 
-`albedo_ext_artifacts` stores versioned web pages and exposes a gallery shared
-across sessions.
+`albedo_ext_artifacts` stores versioned web pages in a daemon-wide gallery that
+outlives individual sessions. The `artifacts` extension is enabled by default,
+requires nothing, declares no capabilities, and creates `artifacts`,
+`artifact_versions`, `artifact_files`, `artifact_uploads`, `artifact_state`, and
+`artifact_errors`. See the [user guide](guide.md).
 
-- [`extension`](src/albedo_ext_artifacts.gleam) returns the extension
-  declaration.
-- The [Python binding](../../python/albedo_plugins/artifacts.py) exposes
-  `artifacts.create`, `update`, `list`, `get`, and file and state reads.
-- [`service`](src/albedo_ext_artifacts/service.gleam) serves artifact resources
-  and frames. [`rpc`](src/albedo_ext_artifacts/rpc.gleam) handles kernel calls,
-  and [`ledger`](src/albedo_ext_artifacts/ledger.gleam) owns versions and files.
-- [`extension.gleam`](src/albedo_ext_artifacts/extension.gleam) prepares a
-  workspace-bound route and registers the transfer adapter.
+- [`extension`](src/albedo_ext_artifacts.gleam) exports `extension()`.
+- [`extension.gleam`](src/albedo_ext_artifacts/extension.gleam) registers the
+  HTTP service, transfer adapter, and session-scoped `artifacts` host route.
 
-See [the artifacts reference](../../robot-docs/artifacts.md).
+## Model binding
+
+[`artifacts.py`](../../python/albedo_plugins/artifacts.py) exposes async
+`artifacts.create` and `update` (accepting `html`, `files`, or `directory`),
+plus `list`, `get`, `read`, `state`, `errors`, and `url`.
+
+- `create` and `update` require an entry file and reject HTML with root-relative
+  `src` or `href` paths (`/` followed by non-`/`).
+- Directory uploads skip `.git`, `.DS_Store`, `node_modules`, and `__pycache__`,
+  enforcing 16 MiB per file (`FILE_LIMIT`) and 64 MiB per version
+  (`VERSION_LIMIT`). They upload only content hashes missing on the daemon.
+- Title-only updates rename the artifact without creating a new version.
+- `artifacts.url(id)` requires a running `albedo web` process and returns a URL
+  for a version or `latest`.
+
+## Storage
+
+[`ledger.gleam`](src/albedo_ext_artifacts/ledger.gleam) owns metadata, versions,
+manifests, SHA-256 content blobs, page state, and recorded runtime errors.
+[`rpc.gleam`](src/albedo_ext_artifacts/rpc.gleam) dispatches kernel calls.
+
+- `missing` and `put` mark uploaded hashes in `artifact_uploads` before a
+  version commits.
+- `delete` removes files unreferenced by any version and unmarked within the
+  last hour so concurrent saves are not collected mid-upload. Abandoned uploads
+  are collected by the next `delete` after their mark expires.
+
+## Waiting for versions
+
+[`waiting.gleam`](src/albedo_ext_artifacts/waiting.gleam) registers one-shot
+wakeups in
+[`albedo_process/subscriptions`](../../packages/albedo_process/src/albedo_process/subscriptions.gleam)
+under the `"artifacts"` namespace before reading storage. Latest-version reads
+wait up to 25 seconds if the version has not advanced, then re-read storage.
+Saves and deletes publish only after the ledger transaction commits.
+
+Subscribers monitor owner death, close explicitly on wake or timeout, and drain
+wakes on `close`. Callers must bound concurrent waits because `subscriptions`
+does not cap keys globally.
+
+## Serving and isolation
+
+[`service.gleam`](src/albedo_ext_artifacts/service.gleam) serves artifact files,
+and [`frame.gleam`](src/albedo_ext_artifacts/frame.gleam) resolves files and
+injects [`bridge.js`](../../apps/albedo/priv/artifacts/bridge.js) into HTML
+before page scripts. Artifact pages run as untrusted code with network access
+and no daemon access.
+
+- **Message rate limit**: `albedo.send(text)` posts to chat as the user.
+  [`PageHost`](../../web/src/lib/artifacts.svelte.ts) (beside chat) and
+  [`message.go`](../../cli/internal/webui/message.go) (standalone tab
+  `.albedo/message`) each enforce five messages per minute from
+  [`artifact-message-limit.json`](../../test/fixtures/artifact-message-limit.json).
+- **Local gateway (`albedo web`)**:
+  [`Server.ServeHTTP`](../../cli/internal/webui/server.go) proxies `/frame/`
+  with a sandbox `Content-Security-Policy` giving each artifact an opaque
+  origin.
+- **Paired browser**: static sites frame `/artifact-frame/` with `sandbox` and a
+  per-path sandbox CSP
+  ([static site headers](../../robot-docs/web.md#deploy-the-static-site)).
+  [`shell.js`](../../web/artifact-frame/shell.js) (inlined with asm.js
+  `es-module-lexer` by [`vite.config.ts`](../../web/vite.config.ts)) verifies an
+  opaque `null` origin, captures clean built-in references before page scripts
+  run, and fetches files over a token-bound `MessageChannel` to
+  [`serveFrame`](../../web/src/lib/artifact-frame.ts).
+- **Queue and blob caps**: `serveFrame` limits concurrent requests to 6, queued
+  requests to 4,096 (8 MiB request body cap), and buffered replies to 64 MiB.
+  `shell.js` caches up to 4,096 blob URLs (128 MiB) until `pagehide`, rewriting
+  markup attributes, dynamic attribute mutations, CSS `url()`/`@import`, ES
+  module static/string dynamic imports, import maps, `fetch`, async `XHR`,
+  nested `nest()` frames, and internal links.
+- **Request gate**: `frameRequest` in
+  [`artifact-frame.ts`](../../web/src/lib/artifact-frame.ts) allows only
+  `GET`/`HEAD` under `/frame/{id}.{key}/` and `POST` to `.albedo/state` or
+  `.albedo/errors`, rejecting dot segments, backslashes, and escaped separators.
+  Paths containing `#`, `?`, or `%` map to `?name=...` on `/.albedo/file`
+  (pinned by
+  [`artifact-file-selectors.json`](../../test/fixtures/artifact-file-selectors.json))
+  because [`albedo-iroh`](../../native/iroh/src/routes.rs) rejects those
+  characters in paths.
+- **Unsupported in paired frames**: runtime relative `element.style` URLs,
+  script-initiated navigation (`location`, `window.open`, form submits), sync
+  `XHR`, computed `import(expr)`, late-added cyclic module graphs, folder-prefix
+  import-map scopes, meaningful `import.meta.url`, and opening a standalone tab.
+
+Manual verification helpers live in
+[`probe.mjs`](../../test/manual/artifact-frame/probe.mjs) and
+[`paired_test.py`](../../test/manual/artifact-frame/paired_test.py).
+
+## Related pages
+
+- [Artifact user guide](guide.md)
+- [Web client](../../robot-docs/web.md)
+- [Files extension](../files/README.md)
+- [All robot docs](../../robot-docs/README.md)

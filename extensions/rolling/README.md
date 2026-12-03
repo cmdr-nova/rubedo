@@ -1,14 +1,22 @@
-# albedo_ext_rolling
+# Rolling compaction (`albedo_ext_rolling`)
 
-`albedo_ext_rolling` registers rolling summary compaction and its storage
-lifecycle.
+`"rolling"` ([`extension.gleam`](src/albedo_ext_rolling/extension.gleam), on by
+default) provides incremental conversation summaries paired with a recent-user
+recap and verbatim tail.
+[`albedo_rolling`](../../packages/albedo_rolling/README.md) owns the strategy
+implementation, tables, and default settings.
 
-- [`extension`](src/albedo_ext_rolling.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_rolling/extension.gleam) contributes the
-  compaction strategy and settings supplied by
-  [albedo_rolling](../../packages/albedo_rolling/README.md).
-- It also registers a schema migration, transfer adapter, and session cleanup.
-- `configured_extension` in the implementation accepts an explicit
-  `rolling.Config` for callers that do not read saved settings.
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `[]` (owned by `albedo_rolling`)
+- **Plugins**: `SettingsPlugin`, `TransferPlugin`, `CompactionPlugin`,
+  `MigrationPlugin` (`rolling_observation`), `CleanPlugin`, `FollowPlugin`
 
-See [the compaction reference](../../robot-docs/compaction.md).
+`configured_extension` accepts an explicit `rolling.Config` for embedders
+without saved settings. Rolling stores a summary keyed by fingerprints of the
+covered user messages so cuts survive provider switches and transfers. The
+`FollowPlugin` clears saved rolling state on transcript rewinds inside the same
+transaction so replaying identical prompts does not resurrect invalidated
+replies.
+
+See [compaction](../../robot-docs/compaction.md).

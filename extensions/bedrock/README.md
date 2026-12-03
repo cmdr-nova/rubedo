@@ -1,15 +1,21 @@
-# albedo_ext_bedrock
+# Bedrock (`albedo_ext_bedrock`)
 
-`albedo_ext_bedrock` connects Claude profiles to Amazon Bedrock using AWS
-signing or Bedrock API keys.
+`"bedrock"` ([`extension.gleam`](src/albedo_ext_bedrock/extension.gleam), on by
+default) connects Claude profiles to Amazon Bedrock (`bedrock-runtime` or
+`bedrock-mantle`) using AWS SigV4 or Bedrock API keys.
 
-- [`extension`](src/albedo_ext_bedrock.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_bedrock/extension.gleam) contributes the
-  `amazon-bedrock` model provider, catalog lookup, fast-mode checks, and profile
-  reasoning and replay rules.
-- Its resolver selects the Messages or Converse wire from the profile.
-  `validate_api` accepts those two API names.
-- `effective_base_url` resolves a configured endpoint or constructs one from the
-  AWS region.
+- **Requires**: `["models"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `ModelsPlugin`, `ModelProviderPlugin` (`"amazon-bedrock"`),
+  `ProfileModelPlugin`
 
-See [the auth reference](../../robot-docs/auth.md).
+`resolve` selects the Messages or Converse wire (`validate_api` accepts
+`"messages"` or `"converse"`). `effective_base_url` uses the configured endpoint
+or constructs one from the AWS region. `ProfileModelPlugin` supplies
+Converse-specific reasoning efforts (`reasoning.efforts`) and refuses model
+switches when projected Converse history holds native blocks written by another
+model, while Messages profiles keep catalog efforts and Messages replay policy.
+
+See [authentication](../../robot-docs/auth.md) and
+[models](../../robot-docs/models.md).

@@ -1,13 +1,15 @@
-# albedo_ext_git
+# Git worktrees (`albedo_ext_git`)
 
-`albedo_ext_git` implements the worktree provider for Git worktrees.
+`"git"` ([`extension.gleam`](src/albedo_ext_git/extension.gleam), on by default)
+contributes the Git worktree provider (`kind: "git"`).
 
-- [`extension`](src/albedo_ext_git.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_git/extension.gleam) contributes a
-  `WorktreePlugin` with provider kind `git`.
-- `provider` supplies detect, create, list, and remove callbacks that execute
-  Git commands through the host-supplied runner.
-- The [worktrees extension](../worktrees/README.md) exposes model calls. The
-  host owns checkout placement and session occupancy.
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `WorktreePlugin`
 
-See [the worktrees reference](../../robot-docs/worktrees.md).
+`provider` implements `detect`, `create`, `list`, and `remove`, running `git`
+through the host-supplied `local_command.Runner` so the extension never spawns
+OS processes directly. [Worktrees](../worktrees/README.md) exposes the model API
+and context, while core owns checkout layout, persistence, and session occupancy
+([worktrees](../../robot-docs/worktrees.md)).

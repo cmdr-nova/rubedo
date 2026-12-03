@@ -13,19 +13,19 @@ or Docker and uses `ALBEDO_RELEASE_CACHE` for its cache when set.
 
 The build exports the locked [kernel project](../python/pyproject.toml) and
 installs its dependencies into the bundled CPython before sealing the shipment.
-It packages the [Photon transport](photon.md) with Node and the dependencies
-from its [npm lockfile](../tools/photon/package-lock.json). It builds
-`albedo-iroh` for musl and installs that binary beside the daemon launcher. Read
-[Pairing process](../docs/daemon-lifecycle.md#pairing-process) for what the
-process does. Before the web build, the release build compiles the browser
-bindings with [`build-web.sh`](../native/iroh/build-web.sh). That script uses
-the `wasm32-unknown-unknown` target from the same Rust toolchain. It uses clang
-and `llvm-ar` from the container. It installs `wasm-bindgen-cli` with
+It packages the [Photon transport](../extensions/photon/README.md) with Node and
+the dependencies from its [npm lockfile](../tools/photon/package-lock.json). It
+builds `albedo-iroh` for musl and installs that binary beside the daemon
+launcher. Read [Pairing process](../docs/daemon-lifecycle.md#pairing-process)
+for what the process does. Before the web build, the release build compiles the
+browser bindings with [`build-web.sh`](../native/iroh/build-web.sh). That script
+uses the `wasm32-unknown-unknown` target from the same Rust toolchain. It uses
+clang and `llvm-ar` from the container. It installs `wasm-bindgen-cli` with
 `cargo install` at the `wasm-bindgen` version in the crate's `Cargo.lock`. The
 web build then runs with `ALBEDO_IROH_WEB` set. [Vite](../web/vite.config.ts)
 fails in that mode when the bindings are missing. It cannot fall back to the
 stub that cannot pair. The build also checks that the pairing WebAssembly
-reached the shipped `web/assets`.
+reached the shipment's `web/assets` directory.
 
 The build produces an AppImage and deb, rpm, and Arch packages.
 [The package launcher](../release/packages/albedo) supplies daemon and web

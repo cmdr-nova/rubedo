@@ -47,8 +47,8 @@ package's name, so the module `albedo_process/memo` is the atom
 - [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam): system and
   monotonic clocks in explicit units, `send_after` and `sleep` through
   `delay_ms`, calendar parts, `utc_iso`, and `format_rfc3339` and
-  `parse_rfc3339`. `set_scale` and `scale` set and read the VM's timer scale;
-  the package reads no environment. See [clocks](runtime.md#clocks).
+  `parse_rfc3339`. `set_scale` and `scale` set and read the VM's timer scale,
+  and the package reads no environment. See [clocks](runtime.md#clocks).
 - `albedo_bytes`:
   [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) compacts,
   validates and searches binaries for protocol decoders, and
@@ -71,16 +71,16 @@ package's name, so the module `albedo_process/memo` is the atom
   takes a `carry` that captures the caller's context for each call. `once` runs
   one background job at a time per key, claimed in the ETS table
   `albedo_process_once`, and `subscriptions` wakes the current subscribers to a
-  key once each, through the ETS table `albedo_process_subscriptions`.
-  `registry` keeps keyed values in a named ETS table its caller names, such as
-  albedo's `albedo_mailbox`: a typed `Registry(key, value)` handle registers,
-  forgets and looks up entries, and `call` and `call_with` run a stored closure
-  of no arguments or one, answering the caller's `missing` when there is none or
-  it has another arity and `crashed` when it raises. The package adds no table
-  name of its own there; the module that owns each table names it and builds its
-  one handle. Each table is created by the first caller that finds none, in an
-  unlinked owner that idles for the VM's lifetime, and a killed owner takes its
-  entries with it. `pinned` keeps values for the VM's lifetime in persistent
+  key once each, through the ETS table `albedo_process_subscriptions`. registry
+  keeps keyed values in a named ETS table its caller names, such as albedo's
+  `albedo_mailbox`: a typed `Registry(key, value)` handle registers, forgets and
+  looks up entries, and `call` and `call_with` run a stored closure of no
+  arguments or one, answering the caller's `missing` when there is none or it
+  has another arity and `crashed` when it raises. The package adds no table name
+  of its own there, because the module that owns each table names it and builds
+  its one handle. Each table is created by the first caller that finds none, in
+  an unlinked owner that idles for the VM's lifetime, and a killed owner takes
+  its entries with it. `pinned` keeps values for the VM's lifetime in persistent
   terms, and `flag` sets flags in the calling process's dictionary. `within.run`
   runs work on a helper it kills at a deadline.
 - `albedo_ports`:
@@ -89,12 +89,12 @@ package's name, so the module `albedo_process/memo` is the atom
   the deadline kill, and `albedo_ports/subprocess` runs a bounded command with
   an environment allowlist.
 - [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam): whole,
-  optional and byte-bounded reads by path; `replace`, an atomic replacement
-  through an exclusive temporary file whose mode is set before any byte, and
-  `write_private`, the synced 0600 one; `with_lock`, a lock per absolute path
-  that waits `Forever` or `Within` a limit; and `join`, `dirname`, and
-  `absolute`. A failed write is a typed `WriteError`, and `describe` words its
-  reason, or an `albedo_file/info` error's, as OTP does.
+  optional, and byte-bounded reads by path, atomic replacement (`replace` and
+  synced 0600 `write_private`) through an exclusive temporary file whose mode is
+  set before writing, `with_lock` (per absolute path waiting `Forever` or
+  `Within` a limit), and `join`, `dirname`, and `absolute`. A failed write is a
+  typed `WriteError`, and `describe` words its reason, or an `albedo_file/info`
+  error's, as OTP does.
   - [`albedo_file/info`](../packages/albedo_file/src/albedo_file/info.gleam):
     Each metadata read makes one OTP lookup, with or without following symbolic
     links. A
@@ -113,10 +113,10 @@ package's name, so the module `albedo_process/memo` is the atom
     are typed and name the step. The caller holds the lock.
 - [`albedo_json`](../packages/albedo_json/src/albedo_json.gleam): `decode` reads
   exactly one JSON value into native terms and answers a typed `DuplicateKey`,
-  `TrailingContent`, or `Invalid`; `encode` and `to_json` write a native term.
-  OTP's `json:decode/3` takes its object callbacks from Gleam, so the package
-  has no Erlang module. Albedo encodes native terms through it rather than
-  binding `json:encode`.
+  `TrailingContent`, or `Invalid`, while `encode` and `to_json` write a native
+  term. OTP's `json:decode/3` takes its object callbacks from Gleam, so the
+  package has no Erlang module. Albedo encodes native terms through it rather
+  than binding `json:encode`.
   [`albedo_json/fields`](../packages/albedo_json/src/albedo_json/fields.gleam)
   reads a field of a decoded object with one map lookup and one type test,
   answering `Error(Nil)` for any shape the matching `gleam/dynamic/decode`
@@ -155,12 +155,12 @@ package's name, so the module `albedo_process/memo` is the atom
 - [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam): what a
   canonical base64 PNG, JPEG or WebP says about itself. `inspect` reads its MIME
   type, dimensions and decoded size under a caller's byte limit and checks the
-  stream is whole; `matches` checks stored data against an `Image` reading only
+  stream is whole. `matches` checks stored data against an `Image` reading only
   a header prefix where it can.
 - `albedo_web`: server-side HTTP semantics over plain strings.
   [`albedo_web/accept`](../packages/albedo_web/src/albedo_web/accept.gleam)
   parses Accept-style headers into ranges with qualities, skipping empty
-  elements, and answers the quality of a media type or a content coding;
+  elements, and answers the quality of a media type or a content coding.
   [`albedo_web/etag`](../packages/albedo_web/src/albedo_web/etag.gleam) makes
   strong entity tags.
 
@@ -183,7 +183,7 @@ Two packages hold albedo's outbound HTTP client.
   - [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam):
     `send` reads a whole response under the same `Options`. A direct route
     without a guard goes through OTP's httpc, IPv6 first, with verified TLS from
-    `trust` on every request, so an HTTPS redirect is verified too; a proxy
+    `trust` on every request so HTTPS redirects are verified too, while a proxy
     route or a guarded request goes through the streaming client under one
     deadline. Failures are typed: `UnsupportedMethod`, `Httpc(reason)`, or
     `Stream(error)`. `locations` resolves redirects concurrently under the
@@ -235,8 +235,9 @@ One package holds the contracts extensions build on.
 
 - `albedo_sdk`: the SDK. Its modules hold the extension, plugin, command, tool,
   storage, settings, credential, network and content contracts and the helpers
-  extensions share; [SDK imports](extensions.md#sdk-imports-and-native-bindings)
-  lists them. Albedo serves the SDK's host services: the context capabilities an
+  extensions share. See
+  [SDK imports](extensions.md#sdk-imports-and-native-bindings) for the module
+  list. Albedo serves the SDK's host services: the context capabilities an
   extension [declares](extensions.md#extension-capabilities), the
   [host resources](runtime.md#host-resources) it installs once per VM, and the
   [core table operations](extensions.md#core-table-operations) a store carries.
@@ -254,7 +255,7 @@ One package holds the contracts extensions build on.
 The SDK keeps albedo's network policy and its own parts. For a device sign-in,
 [`oauth.device_start`](../packages/albedo_sdk/src/albedo_sdk/oauth.gleam) passes
 a `send` through `sdk/http`, so the route applies, and a `wait` that reports
-progress and wakes on submitted input, and words each failure;
+progress and wakes on submitted input, and words each failure.
 [`oauth_flows`](../packages/albedo_sdk/src/albedo_sdk/oauth_flows.gleam) passes
 the listener albedo's pages. For outbound HTTP, `sdk/network` resolves a
 service's route from settings, and
@@ -265,8 +266,8 @@ passes the current route and the trusted roots the host lends through
 options to `albedo_http/buffered` on every call and words its failures. A
 parallel map's workers keep the caller's route when it passes
 `network_context.carried` as `map_carrying`'s `carry`. A stored image is a
-deferred part, and Claude's billing digest a digest part; see
-[provider requests](provider-requests.md#transport).
+deferred part, and Claude's billing digest is a digest part (see
+[provider requests](provider-requests.md#transport)).
 
 The other packages leave albedo's contracts to the SDK as well.
 [`sdk/store`](../packages/albedo_sdk/src/albedo_sdk/store.gleam) owns the
@@ -289,7 +290,7 @@ Two packages hold the model contract every provider protocol shares.
   finished turn a provider answers with, replay items, images, usage, and typed
   errors and refusals. The provider wire packages below encode and decode their
   protocols to and from these types. Sessions persist some of its constructors
-  as external terms, so their names, field order and arity stay fixed; see
+  as external terms, so their names, field order and arity stay fixed. See
   [persisted terms](migrations.md#persisted-terms). Albedo imports it as
   `types`. Beside it,
   [`albedo_model/reasoning`](../packages/albedo_model/src/albedo_model/reasoning.gleam)
@@ -319,18 +320,18 @@ Two packages hold the model contract every provider protocol shares.
   cap on every budget, reads the headers, feeds the body's frames to the
   reducer, and settles a turn only once the response is complete. A `Wire`
   supplies the framing, the payload each frame carries, and its rules for a
-  response; `with_body` runs a request whose answer is a whole body.
+  response. `with_body` runs a request whose answer is a whole body.
 
 Provider wire packages encode an `albedo_model` request in one provider's
 protocol and reduce its stream back, over the `albedo_model_stream` pump. They
-hold no provider identity, accounts, signing, or catalog policy; those stay in
-each provider's extension.
+hold no provider identity, accounts, signing, or catalog policy, leaving those
+to each provider's extension.
 
 - [`albedo_openai`](../packages/albedo_openai/src/albedo_openai.gleam): the
   OpenAI-compatible Responses and Chat Completions wire. A `Client` names the
-  protocol, base URL, API key, timeout and event limit; `stream`, `stream_with`
-  and `stream_encoded` send a request through `exchange`, which runs one
-  streaming POST under the caller's `Transport`. Beside it,
+  protocol, base URL, API key, timeout and event limit, while `stream`,
+  `stream_with` and `stream_encoded` send a request through `exchange`, which
+  runs one streaming POST under the caller's `Transport`. Beside it,
   [`request`](../packages/albedo_openai/src/albedo_openai/request.gleam) encodes
   a request's fields and tools, `chat` and `responses` reduce each protocol's
   stream, and `stream` picks one by protocol.
@@ -354,8 +355,8 @@ each provider's extension.
 
 Three shared extension libraries hold code several extensions use. They sit in
 the layer of the extension packages, depend on the SDK and the general packages,
-and build no extension themselves; see
-[shared extension libraries](extensions.md#shared-extension-libraries).
+and build no extension themselves (see
+[shared extension libraries](extensions.md#shared-extension-libraries)).
 
 - [`albedo_models_dev`](../packages/albedo_models_dev/src/albedo_models_dev.gleam):
   the models.dev catalogue: its settings section, lookups, listings and key
@@ -384,19 +385,20 @@ rolling strategies need a store with core's tables, so their unit tests stay in
 
 Every extension is a workspace package, named `albedo_ext_<dir>` for its
 directory. The tools are `browser`, `checklist`, `colab`, `cua`, `exa`, `files`,
-`git`, `hooks`, `instructions`, `jj`, `remote`, `view` and `worktrees`. The
-model providers are `anthropic_api`, `antigravity`, `bedrock`, `claude`,
-`codex`, `github_copilot`, `google_ai_studio`, `mistral`, `models`, `openai`,
-`opencode_go`, `opencode_zen`, `perplexity` and `vertex`. The features are
-`agents`, `artifacts`, `commands`, `discord`, [`honcho`](honcho.md), `imagegen`,
-`links`, `mail`, `mcp`, `memory`, `notes`, `paperclips`, `personas`, `photon`,
-`proxy`, `run`, `schedule`, `skills`, `warm`, `web_search`, `webhooks` and
-`work`. The compaction extensions are `lcm`, `persistent_agent`, `rolling` and
+`git`, `hooks`, `instructions`, `jj`, `remote`, `searxng`, `view` and
+`worktrees`. The model providers are `anthropic_api`, `antigravity`, `bedrock`,
+`claude`, `codex`, `github_copilot`, `google_ai_studio`, `mistral`, `models`,
+`openai`, `opencode_go`, `opencode_zen`, `perplexity` and `vertex`. The features
+are `agents`, `artifacts`, `commands`, `discord`,
+[`honcho`](../extensions/honcho/README.md), `imagegen`, `links`, `mail`, `mcp`,
+`memory`, `notes`, `paperclips`, `personas`, `photon`, `proxy`, `run`,
+`schedule`, `skills`, `warm`, `web_search`, `webhooks` and `work`. The
+compaction extensions are `lcm`, `persistent_agent`, `rolling` and
 `snapcompact`. Of the extension code, albedo's `src/` keeps only the
 [extension registry](../apps/albedo/src/albedo/composition/extensions.gleam).
 Each package depends on `albedo_sdk` and on the general packages, provider wire
 packages, shared libraries and Hex packages its modules import, and on no other
-extension; see [extensions](extensions.md#sdk-imports-and-native-bindings). Its
+extension. See [extensions](extensions.md#sdk-imports-and-native-bindings). Its
 top module, such as
 [`albedo_ext_checklist`](../extensions/checklist/src/albedo_ext_checklist.gleam),
 exports the constructors the registry installs.
@@ -420,7 +422,7 @@ response types, as albedo and `albedo_sdk` do.
 An extension package reads no file of its own by path. The Python modules its
 plugins name stay in the kernel's `python/albedo_plugins`, and the helper
 scripts it runs, such as the hooks extension's `albedo_hook_command.py`, stay in
-albedo's `python`; the host serves both through
+albedo's `python`, and the host serves both through
 [host resources](runtime.md#host-resources), whatever application the calling
 code lives in. A unit test that needs no albedo module runs in the package's own
 `test/`, such as the hooks extension's `configured` cases, Colab's account
@@ -493,11 +495,11 @@ follows extensions by module path
 `test/packages.sh check` refuses the declarations that would break the
 direction:
 
-- a package that depends on albedo, by name or by a path to `apps/albedo`;
-- a package that depends on an extension package, one named `albedo_ext_*`. Only
-  albedo may, so extensions cannot depend on each other either;
-- a path dependency outside `packages/`, `extensions/`, and `vendor/`;
-- a cycle among workspace packages;
+- a package that depends on albedo, by name or by a path to `apps/albedo`
+- a package that depends on an extension package named `albedo_ext_*` (only
+  albedo may, so extensions cannot depend on each other either)
+- a path dependency outside `packages/`, `extensions/`, and `vendor/`
+- a cycle among workspace packages
 - an extension package that albedo's `gleam.toml` does not name as a path
   dependency, or that the
   [extension registry](../apps/albedo/src/albedo/composition/extensions.gleam)
@@ -530,7 +532,7 @@ albedo_http      -> albedo_protect, albedo_clock, albedo_bytes
 albedo_sse       -> albedo_bytes
 albedo_oauth     -> albedo_clock
 albedo_jwt       -> albedo_protect
-albedo_property  -> albedo_env, albedo_protect
+albedo_property  -> albedo_clock, albedo_env, albedo_protect
 aws_sigv4           (none)
 aws_event_stream    (none)
 albedo_model     -> albedo_http, albedo_json, albedo_process, albedo_protect
@@ -543,11 +545,12 @@ albedo_sdk       -> albedo_bytes, albedo_clock, albedo_env, albedo_file,
                     albedo_http, albedo_image, albedo_json, albedo_model,
                     albedo_model_stream, albedo_oauth, albedo_openai,
                     albedo_ports, albedo_process, albedo_protect,
-                    albedo_sqlite, albedo_web
+                    albedo_sqlite, albedo_web, mist
 albedo_models_dev -> albedo_bytes, albedo_file, albedo_model, albedo_process,
                     albedo_protect, albedo_sdk
-albedo_lcm       -> albedo_clock, albedo_model, albedo_process, albedo_sdk
-albedo_rolling   -> albedo_model, albedo_sdk
+albedo_lcm       -> albedo_clock, albedo_model, albedo_process, albedo_sdk,
+                    albedo_sqlite
+albedo_rolling   -> albedo_model, albedo_sdk, albedo_sqlite
 albedo_ext_<dir> -> albedo_sdk, and the general packages, provider packages
                     and shared libraries its gleam.toml names
 albedo           -> every package above
@@ -573,7 +576,7 @@ so an AWS client takes no albedo helpers with it. Prefer Gleam. A direct
 `@external` to an OTP function such as `erlang:crc32` or `binary:copy` is
 acceptable. Add an `.erl` file only when Gleam cannot express the binding. A
 package binds only OTP and its own Erlang. It never binds another package's
-Erlang or a compiled Gleam name such as `albedo_process@registry`; it imports
+Erlang or a compiled Gleam name such as `albedo_process@registry`. It imports
 the Gleam module instead. A Hex dependency's Erlang module, such as `esqlite3`
 under sqlight, needs an [allow-list entry](gleam-lint.md#package-bindings) and a
 direct dependency on that Hex package. Use only Hex packages that albedo already
@@ -725,7 +728,7 @@ building it with Nix.
 ## Checks
 
 [test/packages.sh](../test/packages.sh) checks every package. It runs
-[test/packages.py](../test/packages.py); name packages after the mode to run
+[test/packages.py](../test/packages.py), and naming packages after the mode runs
 only those. [test/quick.sh](../test/quick.sh) runs its `check` mode: the static
 checks below, a format check, and a build of each package with warnings as
 errors. [test.sh](../test.sh) runs its `test` mode, the tests of each package
@@ -779,8 +782,8 @@ The default [lint profile](gleam-lint.md) includes `apps/albedo`, `packages/`,
 and `extensions/`, and excludes each package's `build/`. glinter's rules apply
 to packages. Albedo's own rules find code by module path in albedo's `src/` and
 each package's `src/`, so a module that moves into a package with its name kept
-is checked as before; see
-[code in workspace packages](gleam-lint.md#code-in-workspace-packages). The
+is checked as before (see
+[code in workspace packages](gleam-lint.md#code-in-workspace-packages)). The
 layering rules for albedo's core and extensions apply to the modules they name
 wherever those live. The clock, text scalar, text decision, and token estimate
 rules read every package, so a package reads clocks through `albedo_clock`, cuts

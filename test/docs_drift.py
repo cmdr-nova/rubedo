@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Checks docs/ against the tree, so a renamed command, flag, file or heading fails here.
+"""Checks repository docs against the tree, so a renamed command, flag, file or heading fails here.
 
     python3 test/docs_drift.py
 
-Every relative link must reach a file, and its #anchor a heading of that page. In the
-user guides (the pages build-docs.mjs lists under "guide"), every `/command` must be
-declared somewhere in the daemon or a client, every `--flag` of an `albedo` command must
-be a flag the CLI defines, an extension called on or off by default must be so in the
-registry, and a repository path in a code span must exist.
+Every relative link in authored Markdown files must reach a file, and its #anchor
+a heading of that page. In the user guides (the pages build-docs.mjs lists under
+"guide"), every `/command` must be declared somewhere in the daemon or a client,
+every `--flag` of an `albedo` command must be a flag the CLI defines, an extension
+called on or off by default must be so in the registry, and a repository path in
+a code span must exist.
 """
 
 from __future__ import annotations
@@ -43,6 +44,30 @@ REPO_DIRS = (
     "test/",
     "web/",
 )
+COMPONENT_DOC_DIRS = (
+    "apps",
+    "cli",
+    "e2e",
+    "native",
+    "nix",
+    "packages",
+    "perf",
+    "python",
+    "release",
+    "site",
+    "test",
+    "tools",
+    "web",
+)
+EXCLUDED_DIR_PARTS = {
+    "build",
+    "node_modules",
+    "target",
+    "third_party",
+    ".git",
+    ".jj",
+    ".venv",
+}
 
 
 def slug(heading: str) -> str:
@@ -77,11 +102,38 @@ def prose(page: Path) -> str:
 
 
 def guide_pages() -> list[Path]:
-    listed = re.findall(
-        r"file: '([^']+)',\s*(?:out: '[^']+',\s*)?group: 'guide'",
-        (ROOT / "site/build-docs.mjs").read_text(),
-    )
-    return [DOCS / name for name in listed if name != "readme.md"]
+    text = (ROOT / "site/build-docs.mjs").read_text()
+    listed = [
+        match.group(1)
+        for match in re.finditer(
+            r"\{\s*file:\s*'([^']+)'[^}]*group:\s*'guide'[^}]*\}",
+            text,
+            flags=re.S,
+        )
+    ]
+    return [ROOT / name for name in listed if name != "docs/readme.md"]
+
+
+def markdown_files() -> list[Path]:
+    found: list[Path] = []
+    for root_file in ("README.md", "AGENTS.md"):
+        candidate = ROOT / root_file
+        if candidate.exists():
+            found.append(candidate)
+    for directory in ("docs", "extensions", "robot-docs", *COMPONENT_DOC_DIRS):
+        base = ROOT / directory
+        if not base.exists():
+            continue
+        for path in base.rglob("*.md"):
+            if EXCLUDED_DIR_PARTS & set(path.relative_to(ROOT).parts):
+                continue
+            if directory in COMPONENT_DOC_DIRS and path.name not in (
+                "README.md",
+                "UPSTREAM.md",
+            ):
+                continue
+            found.append(path)
+    return sorted(set(found))
 
 
 def corpus(roots: list[str], suffixes: tuple[str, ...]) -> str:
@@ -104,18 +156,22 @@ def default_extensions() -> set[str]:
 
 
 def check_links(problems: list[str]) -> None:
-    for page in sorted(DOCS.glob("*.md")):
+    generated_api_ref = (DOCS / "api-reference.html").resolve()
+    for page in markdown_files():
+        label = str(page.relative_to(ROOT))
         for target, anchor in re.findall(
             r"\]\(([^)#\s]*)(?:#([^)\s]*))?\)", prose(page)
         ):
             if re.match(r"[a-z]+:", target):
                 continue
-            file = (page.parent / target).resolve() if target else page
+            file = (page.parent / target).resolve() if target else page.resolve()
+            if file == generated_api_ref:
+                continue
             if not file.exists():
-                problems.append(f"{page.name}: link to {target}, which does not exist")
+                problems.append(f"{label}: link to {target}, which does not exist")
             elif anchor and file.suffix == ".md" and anchor not in anchors(file):
                 problems.append(
-                    f"{page.name}: link to {target or page.name}#{anchor}, which has no such heading"
+                    f"{label}: link to {target or page.name}#{anchor}, which has no such heading"
                 )
 
 
@@ -124,13 +180,14 @@ def check_guides(problems: list[str]) -> None:
     flags = corpus(FLAG_SOURCES, (".go",))
     defaults = default_extensions()
     for page in guide_pages():
+        label = str(page.relative_to(ROOT))
         text = page.read_text()
         for command in sorted(
             set(re.findall(r"`(/[a-z][a-z-]*)(?=[`\s])", text)) - PLACEHOLDERS
         ):
             if f'"{command}"' not in commands and f'"{command[1:]}"' not in commands:
                 problems.append(
-                    f"{page.name}: {command} is not a command the daemon or a client declares"
+                    f"{label}: {command} is not a command the daemon or a client declares"
                 )
         # Inline command examples and shell command lines can share a paragraph
         # with options for other programs or CSS custom properties.
@@ -142,9 +199,7 @@ def check_guides(problems: list[str]) -> None:
         for arguments in invocations:
             for flag in set(re.findall(r"--[a-z][a-z0-9-]*", arguments)):
                 if flag != "--help" and f'"{flag[2:]}"' not in flags:
-                    problems.append(
-                        f"{page.name}: {flag} is not a flag the CLI defines"
-                    )
+                    problems.append(f"{label}: {flag} is not a flag the CLI defines")
         for sentence in re.split(r"(?<=[.:])\s+", re.sub(r"\s+", " ", prose(page))):
             if re.search(
                 r"off by default|[Ee]nable `[a-z-]+` in `/extensions`", sentence
@@ -157,7 +212,7 @@ def check_guides(problems: list[str]) -> None:
                 )
                 for name in {n for pair in named for n in pair if n} & defaults:
                     problems.append(
-                        f"{page.name}: says to enable {name}, which is on by default"
+                        f"{label}: says to enable {name}, which is on by default"
                     )
             for stated in re.findall(
                 r"((?:`[a-z0-9-]+`(?:,? and |, )?)+)(?: extensions?)? \(?(?:is |are )?enabled by default",
@@ -165,7 +220,7 @@ def check_guides(problems: list[str]) -> None:
             ):
                 for name in set(re.findall(r"`([a-z0-9-]+)`", stated)) - defaults:
                     problems.append(
-                        f"{page.name}: says {name} is enabled by default, and it is not"
+                        f"{label}: says {name} is enabled by default, and it is not"
                     )
         for path in set(
             re.findall(
@@ -179,7 +234,7 @@ def check_guides(problems: list[str]) -> None:
             )
         ):
             if not (ROOT / path).exists():
-                problems.append(f"{page.name}: names {path}, which does not exist")
+                problems.append(f"{label}: names {path}, which does not exist")
 
 
 def main() -> int:

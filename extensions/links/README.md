@@ -1,14 +1,21 @@
-# albedo_ext_links
+# Links (`albedo_ext_links`)
 
-`albedo_ext_links` links workspaces into groups whose members can read shared
-project memory and work items.
+`"links"` ([`extension.gleam`](src/albedo_ext_links/extension.gleam), on by
+default) groups workspaces so members share project memory and work items on the
+creating daemon. Each workspace retains ownership of its own data.
 
-- [`extension`](src/albedo_ext_links.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_links/extension.gleam) contributes `/link`,
-  a client operation, and managed context for the current group.
-- [`service`](src/albedo_ext_links/service.gleam) exposes
-  `/extensions/links/groups` and group changes through the SDK link operations.
-- Link membership stays on the daemon that created the group. Each workspace
-  keeps ownership of its own data.
+- **Requires**: `[]`
+- **Uses**: `capability.Hosts`, `capability.Inbox`, `capability.Invalidate`,
+  `capability.Sessions`
+- **Tables**: `workspace_links`, `link_revision_clock`, `link_revisions`,
+  `link_migration_conflicts`
+- **Plugins**: `MigrationPlugin` (`links.inherit_worktree_groups`),
+  `FollowPlugin` (`WorktreeCreated`, `WorktreeRemoved`), `CommandPlugin`
+  (`/link`), `ClientPlugin`, `ServicePlugin`, `ManagedPlugin`
 
-See [the workspaces reference](../../robot-docs/workspaces.md).
+[`service.gleam`](src/albedo_ext_links/service.gleam) serves `GET`, `POST`, and
+`DELETE` on `/extensions/links/groups` through the SDK link operations, while
+[`ledger.gleam`](src/albedo_ext_links/ledger.gleam) owns schema and membership
+storage.
+
+See [workspaces](../../robot-docs/workspaces.md#linked-workspaces).

@@ -19,7 +19,7 @@ scrolls the transcript or the open side question. In the session picker,
 scrolling over the list changes the selection. The preview starts with the
 latest 16 history entries. Scroll up to its top to load earlier entries. The
 session stays selected and the visible messages stay in place when a page
-arrives. Click a session row to select it, then click the footer’s Open hint or
+arrives. Click a session row to select it, then click the footer's Open hint or
 double-click the row to open it. In chat, click the Sessions hint to return. The
 preview also scrolls independently when stacked below the list. On list and form
 screens, click a row to select it or a field to focus it. Scroll over the detail
@@ -58,15 +58,15 @@ components, keyboard conventions, confirmation behavior, and stale-request
 handling.
 
 Click a footer shortcut to use it. Press F1 or click its hint to see the current
-screen’s shortcuts, including the ones in its footer. Aliases for the same
+screen's shortcuts, including the ones in its footer. Aliases for the same
 action share a row. Use Up and Down to select an action and Enter to run it, or
 click a row. Escape or F1 closes the menu. The shortcuts and session filter
-menus use the terminal’s default background.
+menus use the terminal's default background.
 
 In the Agents graph, click a node to inspect it. Scroll over the graph to
 navigate or over the tail to read earlier output.
 
-Dialogs accept clicks on their action hints. F1 shows the active dialog’s
+Dialogs accept clicks on their action hints. F1 shows the active dialog's
 shortcuts.
 
 ## Terminal session restore
@@ -163,7 +163,7 @@ inventory to their [declared settings](extensions.md#settings-panes). Declared
 field panes also work from the session picker. Open **extensions** to choose
 one, or type its name directly in the settings index. Inside **extensions**,
 **all settings** searches every declared field. In **manage extensions**, Ctrl+W
-opens the selected extension’s settings when it has a pane. Escape returns to
+opens the selected extension's settings when it has a pane. Escape returns to
 the filtered list. Session-specific choices appear when a session is open. Use
 the shared [client conventions](contributing.md#preserve-client-conventions)
 when naming a destination.
@@ -199,11 +199,11 @@ out.
 
 `sessionFilter` holds the tokens the start screen lists under, `-is:worktree`
 unless changed, and `/config` shows it as **session filter**. The saved filter
-applies while the search box is empty; typing search text, or `is:children`,
+applies while the search box is empty. Typing search text, or `is:children`,
 lists under only the tokens in the box, so a saved worktree exclusion never
 hides a search result. A token typed in the search, `is:worktree`, `is:pinned`,
 `is:archived`, or `is:children` with an optional leading `-`, replaces the saved
-one for its field and is left out of the words matched; the screen lists again
+one for its field and is left out of the words matched. The screen lists again
 from the daemon under the result, shows the active tokens as chips below the
 search, opens a floating filter menu on `ctrl+t`, and offers completions on
 `Tab` while typing a token. Whitespace after a complete token promotes it to a
@@ -218,13 +218,13 @@ that offer a session to act on list whole.
 [`/accounts`](../cli/internal/tui/accounts.go), with `/login` as an alias, lists
 sign-in accounts grouped by service, then API keys, tool sign-ins, the services
 not yet signed in to, and an advanced row. The service names and model lists
-live in one table, `accountServices`; other sign-in services keep the daemon's
-label and detail. Each service section ends with a row that adds an account, and
-a service with two or more accounts numbers them and shows its rotation mode on
-the section rule. With no accounts, no keys, and no setups, the screen shows the
-first-run choices from the daemon’s model sign-ins, followed by **API key or
-endpoint**. In `/accounts`, **tool sign-ins** opens service accounts when a
-service is available.
+live in one table, `accountServices`, and other sign-in services keep the
+daemon's label and detail. Each service section ends with a row that adds an
+account, and a service with two or more accounts numbers them and shows its
+rotation mode on the section rule. With no accounts, no keys, and no setups, the
+screen shows the first-run choices from the daemon's model sign-ins, followed by
+**API key or endpoint**. In `/accounts`, **tool sign-ins** opens service
+accounts when a service is available.
 
 Enter starts sign-in or renews an account that needs it. The row stays in its
 section while sign-in runs. For a device grant, confirm the displayed code in
@@ -234,7 +234,7 @@ Escape cancels the sign-in. The daemon joins new model accounts to the service's
 profiles, which changes the provider settings behind the screen's copy. A setup
 saved after a sign-in completes, or after a refused save, reads the settings
 ETag again (`providersETag` in
-[`login_provider.go`](../cli/internal/tui/login_provider.go)); a save that names
+[`login_provider.go`](../cli/internal/tui/login_provider.go)). A save that names
 the ETag from before the sign-in is refused, and so is every retry.
 
 Tab cycles the service's rotation mode and Alt+Up or Alt+Down reorder its
@@ -314,26 +314,26 @@ Settings, and the CLI supports file import and archive. Follow the
 Starting a new session discovers personas for its workspace before admission. A
 nonempty catalog opens a searchable picker with `No persona` first. Empty or
 unavailable-extension catalogs keep ordinary creation. Pending discovery clears
-old choices; generations fence late catalog replies and queued choices. A failed
-read returns to the session list with a visible error.
+old choices, and generations fence late catalog replies and queued choices. A
+failed read returns to the session list with a visible error.
 
 In an idle chat, `/persona` opens the same picker for the current session. The
 selection is conditional on the configuration ETag captured when the picker
-opened; errors leave the picker available to retry. While applying, the picker
-shows `Changing persona…`; Escape is disabled because the server may already
-have accepted the update. `ctrl+c` still quits. `ctrl+o` toggles whether the
-persona's model and effort defaults are applied. Without it, the current model
-and effort stay unchanged. The adapter loads the selected definition and sends
-resolved prompts plus an independent assistant label. `No persona` clears both
-of those adapter settings. A successful configuration response updates the chat
-attribution.
+opened, and errors leave the picker available to retry. While applying, the
+picker shows `Changing persona…`, and Escape is disabled because the server may
+already have accepted the update. `ctrl+c` still quits. `ctrl+o` toggles whether
+the persona's model and effort defaults are applied. Without it, the current
+model and effort stay unchanged. The adapter loads the selected definition and
+sends resolved prompts plus an independent assistant label. `No persona` clears
+both of those adapter settings. A successful configuration response updates the
+chat attribution.
 
 Selecting a persona loads its current prompt value and pins that content. The
 picker marks the exact catalog source ID, revision, and scope rather than a
 matching display name. The adapter uses the definition's name as assistant
-attribution; Albedo branding, session titles, roles, and model display names
-stay separate. `/model` can still change the model. See
-[persona contracts](personas.md) and the
+attribution, while Albedo branding, session titles, roles, and model display
+names stay separate. `/model` can still change the model. See
+[persona contracts](../extensions/personas/README.md) and the
 [wide/narrow gallery](../cli/internal/tui/shot_personas_test.go).
 
 ## Screens and tests

@@ -1,15 +1,19 @@
-# albedo_ext_opencode_go
+# OpenCode Go (`albedo_ext_opencode_go`)
 
-`albedo_ext_opencode_go` connects OpenCode Go accounts to its model gateway.
+`"opencode-go"`
+([`extension.gleam`](src/albedo_ext_opencode_go/extension.gleam), on by default)
+connects OpenCode Console OAuth or API-key accounts to the OpenCode Go
+multi-model gateway, rotating across keys on rate limits.
 
-- [`extension`](src/albedo_ext_opencode_go.gleam) returns the extension
-  declaration.
-- [`extension.gleam`](src/albedo_ext_opencode_go/extension.gleam) contributes
-  Console OAuth login, the `opencode-go` model provider, a model catalog, and
-  quota reads.
-- [`wire`](src/albedo_ext_opencode_go/wire.gleam) handles Chat Completions,
-  Responses, Anthropic Messages, and Gemini routes.
-- [`accounts`](src/albedo_ext_opencode_go/accounts.gleam) owns account selection
-  and access for the provider's request pool.
+- **Requires**: `["models"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `LoginPlugin`, `ModelsPlugin`, `ModelProviderPlugin`
+  (`"opencode-go"`), `QuotaPlugin`
 
-See [the auth reference](../../robot-docs/auth.md).
+[`wire.gleam`](src/albedo_ext_opencode_go/wire.gleam) handles Chat Completions,
+Responses, Anthropic Messages, and Gemini routes, while
+[`accounts.gleam`](src/albedo_ext_opencode_go/accounts.gleam) manages account
+selection and tokens.
+
+See [authentication](../../robot-docs/auth.md).

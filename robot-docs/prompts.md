@@ -1,72 +1,52 @@
 # Prompt values
 
-A prompt value carries resolved instructions, not a catalog lookup or a file
-reference to read later. The shared
-[`prompts` module](../packages/albedo_sdk/src/albedo_sdk/prompts.gleam) owns the
-value, validation, wire encoding, and bounded metadata.
+A prompt value carries resolved instructions rather than a catalog reference or
+lazy file path.
+[`prompts.gleam`](../packages/albedo_sdk/src/albedo_sdk/prompts.gleam) owns the
+type, validation, wire encoding, and bounded metadata.
 
 ## Contents and limits
 
-`PromptSet` has optional `system` instructions, optional `compaction` guidance,
-and ordered `sources`. At least one instruction purpose must be present. Main
-instructions cannot be whitespace-only and take at most 1 MiB of UTF-8 text.
-Compaction uses the existing [compaction policy](compaction.md), including its
-32768-byte bound. Validation also checks the complete encoded value against the
-1 MiB response budget, so escaped text and metadata can reach the budget before
-plain text reaches its limit. Authored instruction text is not trimmed.
+`PromptSet` contains optional `system` text, optional `compaction` guidance, and
+ordered `sources` (requiring at least one instruction field). `system` cannot be
+whitespace-only and caps at 1 MiB UTF-8, `compaction` uses
+[compaction policy](compaction.md#persona-compaction-instructions) (capped at
+32,768 UTF-8 bytes), and the encoded JSON payload caps at 1 MiB. Authored text
+is not trimmed.
 
-A source has a `name` and `path`, with optional `workspace`, `id`, and
-`revision`. These describe where content came from. They do not grant
-permissions or cause another lookup. A value has at most 32 sources. Names take
-at most 128 UTF-8 bytes, paths and workspaces 4096, and IDs 64. Source metadata
-cannot contain control bytes. A supplied revision must be positive. For new
-prompt values, compact UTF-8 JSON for the derived `Metadata` is limited to 8192
-bytes, separately from the full 1 MiB prompt-value budget. This keeps session
-list metadata bounded even when source descriptions are long. Normal metadata
-reads enforce the same 8192-byte limit. Stored legacy metadata may use a narrow
-exception: exactly one nonblank named source with workspace, ID, and revision
-present may be read up to 18 KiB of compact UTF-8 JSON, still subject to every
-per-source limit. This covers the old single-persona projection and its saved
-envelope; multiple over-limit sources are not exempt.
-
-Literal text normalizes to main instructions with no compaction policy or
-sources. Unknown prompt fields are rejected. Model, effort, task, and assistant
-display identity are separate session configuration, not fields in this value.
+Each `PromptSource` carries `name` (<= 128 UTF-8 bytes) and `path` (<= 4,096
+bytes), plus optional `workspace` (<= 4,096 bytes), `id` (<= 64 bytes), and
+positive `revision`, with no control characters and at most 32 sources per set.
+Sources are descriptive provenance only. Derived `Metadata` JSON caps at 8,192
+UTF-8 bytes (legacy single-persona exceptions allow up to 18 KiB). Model,
+effort, task, and `assistant_name` belong to session configuration, not
+`PromptSet`.
 
 ## Loading and composition
 
-The [Python binding](../python/albedo_plugins/prompts.py) exposes immutable
-`PromptSet`, `PromptSource`, and `CompactionPolicy` records. `prompts.compose`
-joins main instruction parts in order with two newlines. It rejects multiple
-compaction policies rather than choosing one silently. Composed source details
-remain descriptive, but no longer claim an unchanged catalog ID or revision.
+[`prompts.py`](../python/albedo_plugins/prompts.py) exposes immutable
+`PromptSet`, `PromptSource`, and `CompactionPolicy` types plus `prompts.compose`
+(joining instructions with two newlines, clearing catalog ID/revision
+provenance, and rejecting multiple compaction policies).
 
-`await personas.load("reviewer")` returns a `PromptSet`, not a persona selector.
-The [persona binding](../python/albedo_plugins/personas.py) resolves the visible
-catalog entry at load time. `await personas.list()` returns bounded library
-metadata. Model and effort defaults in that metadata are not applied by loading
-or passing the resulting value to an agent.
-
-`await prompts.load_files(paths)` reads 1 to 32 explicit absolute UTF-8 Markdown
-paths on the daemon's filesystem. It does not read a remote kernel's files or
-interpret remote-location strings. It does not import files, resolve catalog
-entries, interpret frontmatter, or expand templates. The
-[file loader](../packages/albedo_sdk/src/albedo_sdk/prompt_files.gleam) checks
-regular-file status, reads at most the remaining text budget plus one byte, and
-rejects overflow before decoding text. Ordered texts are joined with two
-newlines. Symlinks to regular files are allowed. The value keeps the bytes read,
-not a live link to the files.
+`await personas.load("reviewer")`
+([`personas.py`](../python/albedo_plugins/personas.py)) resolves a visible
+[persona catalog](../extensions/personas/README.md) entry into a `PromptSet`
+without applying preset model/effort defaults. `await prompts.load_files(paths)`
+reads 1 to 32 explicit absolute regular UTF-8 files (including symlinks, any
+regular file on the daemon host) via
+[`prompt_files.gleam`](../packages/albedo_sdk/src/albedo_sdk/prompt_files.gleam)
+without reading frontmatter, templates, or remote filesystems.
 
 ## Metadata
 
-`Metadata` reports `has_system`, `has_compaction`, and bounded source details.
-Agent and session lists must use it rather than return full instruction bodies.
-A metadata read does not load source files or consult a catalog head.
+`Metadata` reports `has_system`, `has_compaction`, and bounded source fields so
+session/agent listings never load instruction bodies or catalog heads.
 
 ## Related pages
 
 - [All topics](README.md)
-- [Persona library](personas.md)
+- [Personas](../extensions/personas/README.md)
 - [Agents](agent-sessions.md)
 - [Request composition](context.md)
 - [Compaction](compaction.md)

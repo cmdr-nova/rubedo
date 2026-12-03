@@ -5,7 +5,7 @@ order, and nowhere else:
 
 - a person's messages with their attachments, editor prompts, and continuations
 - letters between agents, webhook deliveries, Discord events, and
-  [MCP Events](mcp.md#upstream-events)
+  [MCP Events](../extensions/mcp/README.md#upstream-events)
 - scheduled prompts, notes from extensions and the daemon, and the kernel's
   notices about its namespace
 - job and cell completion notices, shell command receipts, and the notice a turn
@@ -41,21 +41,21 @@ An extension can file related `event` rows under its own grouping and call
 idle turn started only by held events. A typing hint can extend a pending window
 without posting a row. These deadlines do not stop a running turn from reading
 what steers it, unlike a person's edit hold. See
-[Discord message bursts](discord.md#message-bursts).
+[Discord message bursts](../extensions/discord/README.md#message-bursts).
 
 | From                   | Who                                                            |
 | ---------------------- | -------------------------------------------------------------- |
 | `Person`               | the person the session works for                               |
 | `Agent(session, name)` | another agent session                                          |
 | `Outside(name)`        | someone outside the daemon: a webhook's sender, a Discord user |
-| `Daemon(origin)`       | the daemon or an extension; `origin` labels it                 |
+| `Daemon(origin)`       | the daemon or an extension (`origin` labels it)                |
 
-| Key           | Meaning                                                                       |
-| ------------- | ----------------------------------------------------------------------------- |
-| `Unkeyed`     | every post stores a row                                                       |
-| `Once(k)`     | the row's id is `k`; posting `k` again stores nothing, even after it was read |
-| `Filed(k, g)` | as `Once(k)`, and the row is filed under `g`, the producer's grouping         |
-| `Latest(k)`   | a newer post under `k` replaces the row still waiting under it                |
+| Key           | Meaning                                                                           |
+| ------------- | --------------------------------------------------------------------------------- |
+| `Unkeyed`     | every post stores a row                                                           |
+| `Once(k)`     | the row's id is `k`, and posting `k` again stores nothing, even after it was read |
+| `Filed(k, g)` | as `Once(k)`, and the row is filed under `g`, the producer's grouping             |
+| `Latest(k)`   | a newer post under `k` replaces the row still waiting under it                    |
 
 The record's `withdraw` takes the row posted under a key out of the queue while
 it still waits. Withdrawing one already read changes nothing. Its `waiting` says
@@ -95,12 +95,12 @@ on `mail`: `statuses_in` reads letters by ID, which is a `Once` key, `queued_in`
 reads the letters still waiting for some sessions, and `undelivered_in` and
 `delivered_in` page the letters filed under one grouping by whether they were
 delivered. A filed letter keeps its grouping as its key, the column a `Latest`
-key uses, so filing adds no column a transfer would carry; partial indexes on
-the key hold the delivered and the undelivered ones apart. Choose a grouping no
-`Latest` key of the recipient can equal, such as a prefixed id. `file_in` files
-letters a producer posted before it filed them, and leaves a letter that has a
-key alone. All run on the caller's connection and need the `Inbox` capability.
-Their statements run in core's
+key uses, so filing adds no column a transfer would carry, and partial indexes
+on the key hold the delivered and the undelivered ones apart. Choose a grouping
+no `Latest` key of the recipient can equal, such as a prefixed id. `file_in`
+files letters a producer posted before it filed them, and leaves a letter that
+has a key alone. All run on the caller's connection and need the `Inbox`
+capability. Their statements run in core's
 [`mail`](../apps/albedo/src/albedo/storage/mail.gleam), next to the inbox's
 schema ([core table operations](extensions.md#core-table-operations)):
 `sdk/mail` checks the capabilities and the session rule, and `file_in` checks
@@ -127,24 +127,24 @@ transaction that records its operation receipt (`inbox.insert`, see
 ## Rows
 
 A row waits while its `delivered_at` and `dropped_at` are null. Its `position`
-orders the waiting rows of one recipient. A new row goes last; the restart
+orders the waiting rows of one recipient. A new row goes last, and the restart
 notice goes first. `deliver` says when the session reads it, and `key` names a
 `Latest` row. A person's input carries its whole submission in `payload`,
-attachments included, and the line people see in `display`; the payload is
+attachments included, and the line people see in `display`, and the payload is
 released when the row is delivered or dropped. Its id is its operation
 receipt's.
 
 [`sdk/letter`](../packages/albedo_sdk/src/albedo_sdk/letter.gleam) names the
-kinds and the deliveries. The kind says what a row is; the delivery says when it
-is read:
+kinds and the deliveries. The kind says what a row is, and the delivery says
+when it is read:
 
-| Delivery    | Meaning                                                    | Default for                                       |
-| ----------- | ---------------------------------------------------------- | ------------------------------------------------- |
-| `steer`     | joins a running turn at its next step                      | `chat`, `continue`, agent letters, `event`, `job` |
-| `wait`      | waits for the running turn to end                          | `webhook`                                         |
-| `alone`     | takes a turn of its own                                    | `acp`                                             |
-| `next_turn` | joins a running turn at its next step; never starts one    | `note`                                            |
-| `attach`    | joins a running turn at its next step; written now at rest | `shell`                                           |
+| Delivery    | Meaning                                                       | Default for                                       |
+| ----------- | ------------------------------------------------------------- | ------------------------------------------------- |
+| `steer`     | joins a running turn at its next step                         | `chat`, `continue`, agent letters, `event`, `job` |
+| `wait`      | waits for the running turn to end                             | `webhook`                                         |
+| `alone`     | takes a turn of its own                                       | `acp`                                             |
+| `next_turn` | joins a running turn at its next step, and never starts one   | `note`                                            |
+| `attach`    | joins a running turn at its next step, and writes now at rest | `shell`                                           |
 
 A producer may choose another delivery: a Discord channel set to wait for the
 turn posts `event` rows that `wait`. A resting session starts a turn for
@@ -177,7 +177,7 @@ only the picked rows are read whole (`inbox.take`).
 - `turn.opening`: the rows a new turn starts with. An `alone` row goes by
   itself, and the rows ahead of one go without it. Rows that only ride along go
   ahead of the rows that start the turn, so what started it is the last input
-  the model reads; each group keeps its queue order.
+  the model reads, and each group keeps its queue order.
 - `turn.steering`: the rows that join the running turn at its next step. None
   join a turn read alone.
 - `turn.attached`: the rows a resting session writes into its transcript at
@@ -188,10 +188,10 @@ only the picked rows are read whole (`inbox.take`).
   settles the rows that would: a letter is refused or forwarded, and anything
   else is dropped with the reason.
 
-Each batch takes at most 64 rows and 32 MiB of stored bytes; the first row is
-always taken. A new turn whose bounds stop short of any row that starts a turn
-takes the first such row too. The rest wait in the inbox for the next step or
-turn, so a session's memory does not grow with its queue.
+Each batch takes at most 64 rows and 32 MiB of stored bytes, and the first row
+is always taken. A new turn whose bounds stop short of any row that starts a
+turn takes the first such row too. The rest wait in the inbox for the next step
+or turn, so a session's memory does not grow with its queue.
 
 Sending an agent letter (`mail.post` / `mail.insert`, including `mail.submit`
 and `mail.request`) to a closed child or peer is rejected, naming the closed
@@ -210,7 +210,7 @@ person's input and the daemon's notes.
    commit with it.
 2. Once that transaction commits, the session is told
    ([`store.after_commit`](../packages/albedo_sdk/src/albedo_sdk/store.gleam),
-   `mail.put`). A running session registered `mail.register` when it started; it
+   `mail.put`). A running session registered `mail.register` when it started. It
    rereads its inbox, publishes the queue change, and starts a turn when it
    rests and a waiting row starts one. A running turn reads the row at its next
    step or when it ends. An event filed for a burst can restart a request that
@@ -359,9 +359,9 @@ not `inputs/{input_id}/cancel`, which interrupts a turn that input started.
 
 Both clients edit a person's own queued message the same way. Up in an empty
 composer holds the latest one and loads it, with its attachments, into the
-composer; the draft that was there waits until the edit ends. Enter saves the
-edit, Escape lets the message go as it was, and sending the composer empty drops
-it. The terminal client keeps this in
+composer, and the draft that was there waits until the edit ends. Enter saves
+the edit, Escape lets the message go as it was, and sending the composer empty
+drops it. The terminal client keeps this in
 [`chat_queue_edit.go`](../cli/internal/tui/chat_queue_edit.go). The web client
 keeps it in [`transcript.svelte.ts`](../web/src/lib/transcript.svelte.ts), and
 its queue panel shows a pencil on your waiting messages (clicking the text edits
@@ -392,7 +392,7 @@ and counts the rest.
 
 [`mail_kinds`](../apps/albedo/src/albedo/storage/migrations/mail_kinds.gleam)
 copies an older table into the current kind check. An older event kind said when
-it was read; the copy splits it into `event` or `note` and its delivery. It
+it was read. The copy splits it into `event` or `note` and its delivery. It
 keeps the `mail_remote` rows that cascade from the old table.
 [`pending_inputs_inbox`](../apps/albedo/src/albedo/storage/migrations/pending_inputs_inbox.gleam)
 moves inputs from the retired `pending_inputs` table into the inbox at startup,
@@ -411,7 +411,7 @@ column. Later startups retain existing queue positions. See
 - [Durable operation admission](operations.md)
 - [Session attachment](sessions.md)
 - [Agents](agent-sessions.md)
-- [Webhooks](webhooks.md)
-- [Photon iMessage](photon.md)
-- [Discord](discord.md)
+- [Webhooks](../extensions/webhooks/README.md)
+- [Photon iMessage](../extensions/photon/README.md)
+- [Discord](../extensions/discord/README.md)
 - [Plugins](plugins.md)

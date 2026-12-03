@@ -1,17 +1,29 @@
-# albedo_ext_commands
+# Commands (`albedo_ext_commands`)
 
-`albedo_ext_commands` declares session commands shared by clients and the Python
-kernel.
+`"commands"` ([`extension.gleam`](src/albedo_ext_commands/extension.gleam), on
+by default) declares built-in session slash commands and model-callable commands
+shared by CLI, web clients, and the Python kernel.
 
-- [`extension`](src/albedo_ext_commands.gleam) returns the extension
-  declaration.
-- [`extension.gleam`](src/albedo_ext_commands/extension.gleam) contributes
-  `/model`, `/reload`, `/context`, `/compact`, `/compact-at`, `/raise-cap`,
-  `/effort`, `/fast`, `/rename`, `/retitle`, and `/accounts`.
-- [`client`](src/albedo_ext_commands/client.gleam) maps client commands to typed
-  HTTP operations. Resource commands identify those operations rather than
-  arbitrary command-execution routes.
-- The [Python binding](../../python/albedo_plugins/commands.py) exposes
-  `commands.catalog` and `commands.invoke` for model-callable commands.
+- **Requires**: `[]`
+- **Uses**: `capability.Selection`
+- **Tables**: `[]`
+- **Plugins**: `CommandPlugin`, `ClientPlugin`, `ToolPlugin` (`commands`)
 
-See [the commands reference](../../robot-docs/commands.md).
+`CommandPlugin` declares `/model`, `/reload`, `/context`, `/compact`, `/shake`,
+`/compact-at`, `/raise-cap`, `/effort`, `/fast`, `/rename`, `/retitle` (user
+only), and `/accounts`. [`client.gleam`](src/albedo_ext_commands/client.gleam)
+maps client commands to typed HTTP operations rather than arbitrary
+command-execution routes:
+
+- `putCompaction` binds a client-owned `action_id` so clients can recover
+  uncertain 202 admissions and await domain completion.
+- `/shake` binds `getSessionMedia` (no arguments) and `shakeSessionMedia` (with
+  arguments), and models call `commands.shake`.
+- `/reload personas` delegates reload of conventional persona files to the
+  [`personas`](../personas/README.md) service.
+
+[`commands.py`](../../python/albedo_plugins/commands.py) exposes
+`commands.catalog()` and `commands.invoke(name, arguments)` alongside generated
+async methods for model-callable commands.
+
+See [commands](../../robot-docs/commands.md).

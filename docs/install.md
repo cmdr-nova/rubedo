@@ -39,7 +39,8 @@ To build from a checkout, you need:
 - [Go](https://go.dev) 1.27.3 or newer
 - Python 3.14 or newer and `uv`
 - Rust 1.96 or newer and Cargo
-- Node.js for the [web client](web.md) or [Photon iMessage](photon.md)
+- Node.js for the [web client](web.md) or
+  [Photon iMessage](../extensions/photon/guide.md)
 
 ```sh
 git clone https://tangled.org/okami.mom/albedo

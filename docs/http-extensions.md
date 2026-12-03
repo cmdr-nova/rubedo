@@ -40,22 +40,22 @@ The
 imports explicit Markdown files into an immutable catalog. Workspace entries
 shadow global entries with the same filename-derived ID. Discovery does not read
 source files or change existing sessions. See
-[personas](../robot-docs/personas.md) for authoring and limits.
+[personas](../extensions/personas/README.md) for authoring and limits.
 
 Import requires `If-None-Match: *` for a new or archived head, or the observed
 detail `If-Match` to replace an active head. Invalid input writes nothing. An
-unchanged import retains its revision. Import returns `200` and an ETag; do not
-automatically replay it after losing the response. Archive uses the exact scope
-and its observed validator, returns `204`, and preserves pinned revisions.
+unchanged import retains its revision. Import returns `200` and an ETag, so do
+not automatically replay it after losing the response. Archive uses the exact
+scope and its observed validator, returns `204`, and preserves pinned revisions.
 Export returns standalone Markdown with included blocks flattened into its body.
 
 Creation accepts resolved `prompts` and an independent `assistant_name`, not a
 persona ID. Human selectors load catalog definitions first and submit prompt
-values. Applying preset model/effort defaults sends explicit ordinary fields;
-core does not infer settings from prompt sources. Sessions pin the content
-before admission. Forks retain checkpoint snapshots; ordinary children do not
-inherit prompt overrides. Resumes and transfers do not consult catalog heads.
-Responses expose bounded prompt metadata, not instruction bodies.
+values. Applying preset model/effort defaults sends explicit ordinary fields,
+and core does not infer settings from prompt sources. Sessions pin the content
+before admission. Forks retain checkpoint snapshots, whereas ordinary children
+do not inherit prompt overrides. Resumes and transfers do not consult catalog
+heads. Responses expose bounded prompt metadata, not instruction bodies.
 
 An idle conditional session configuration PATCH can replace or clear prompts and
 assistant attribution independently. Main prompt text replaces the legacy
@@ -93,7 +93,7 @@ first list page and retain its ETag through confirmation.
 The paperclip ledger is global. The original topic, title, message, suggestion,
 and origin remain immutable. Human review can acknowledge, reply to, resolve,
 dismiss, or delete an item under its observed validator.
-[Paperclips](../robot-docs/paperclips.md) and the
+[Paperclips](../extensions/paperclips/README.md) and the
 [service implementation](../extensions/paperclips/src/albedo_ext_paperclips/service.gleam)
 describe the owners. OpenAPI defines the request and resource fields.
 
@@ -165,8 +165,8 @@ ordinary reads, logs, or SSE. Rotation and configuration changes use the
 observed `If-Match`.
 
 OpenAPI defines configuration fields, input bounds, and secret-generation
-requests. [Webhooks](../robot-docs/webhooks.md) links the signature and delivery
-owners.
+requests. [Webhooks](../extensions/webhooks/README.md) links the signature and
+delivery owners.
 
 Permission reads return false when no setting exists. PATCH accepts explicit
 `agent_manage`, with omission retaining its value. Only humans grant it. Agent
@@ -203,7 +203,7 @@ supplies history. Its format and body bounds override platform conventions for
 those routes.
 
 The supported request subset and provider translation belong to
-[the proxy contract](../robot-docs/proxy.md#translation) and the
+[the proxy contract](../extensions/proxy/README.md#translation) and the
 [proxy implementation](../extensions/proxy/src/albedo_ext_proxy/extension.gleam).
 User images must be base64 data URLs. Remote image URLs are not fetched. Unknown
 top-level fields are ignored and logged at debug level. Invalid values of

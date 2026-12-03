@@ -1,15 +1,20 @@
-# albedo_ext_mail
+# Mail (`albedo_ext_mail`)
 
-`albedo_ext_mail` sends letters and tracks unanswered requests between sessions.
+`"mail"` ([`extension.gleam`](src/albedo_ext_mail/extension.gleam), on by
+default) exchanges letters between sessions and tracks unanswered requests.
 
-- [`extension`](src/albedo_ext_mail.gleam) returns the extension declaration.
-- The [Python binding](../../python/albedo_plugins/mail.py) exposes
-  `mail.submit`, `mail.request`, and `mail.open`. The host derives the sender
-  from the calling session.
-- [`extension.gleam`](src/albedo_ext_mail/extension.gleam) contributes `/queue`,
-  its client operation, and the Python host route.
-- [`queue`](src/albedo_ext_mail/queue.gleam) exposes queued input through the
-  extension HTTP service. Delivery uses the host's inbox and letter
-  capabilities.
+- **Requires**: `[]`
+- **Uses**: `capability.Correspondence`, `capability.Inbox`, `capability.Mail`,
+  `capability.SessionState`
+- **Tables**: `[]`
+- **Plugins**: `ClientPlugin` (`/queue`), `ServicePlugin`, `CommandPlugin`
+  (`/queue`), `ToolPlugin` (`mail`)
 
-See [the inbox reference](../../robot-docs/inbox.md).
+[`mail.py`](../../python/albedo_plugins/mail.py) exposes `mail.submit`,
+`mail.request`, and `mail.open`, deriving the sender from the calling session.
+[`queue.gleam`](src/albedo_ext_mail/queue.gleam) serves queued input routes at
+`/extensions/mail/sessions/{id}/queue`, `.../queue/{item}`,
+`.../queue/{item}/first`, and `.../queue/order`. Delivery uses host inbox and
+mail capabilities.
+
+See [inbox](../../robot-docs/inbox.md) and [agents](../agents/README.md).

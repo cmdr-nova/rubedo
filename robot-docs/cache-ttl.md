@@ -2,11 +2,12 @@
 
 The TTL table supplies initial cache-warmth estimates. Provider request
 measurements can replace those estimates. The table also supplies a clock and
-price inputs to [cache warming](cache-warming.md). Its values are priors, not
-guarantees about a provider's current behavior. It is the `cache` section of the
-[model facts](model-facts.md), which own the layers, merge, matching, and
-refresh. [`cache_ttl`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam)
-owns the types and lookup.
+price inputs to [cache warming](../extensions/warm/README.md). Its values are
+priors, not guarantees about a provider's current behavior. It is the `cache`
+section of [model facts](model-facts.md), which own the layers, merge, matching,
+and refresh.
+[`cache_ttl`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam) owns the
+types and lookup.
 
 ## Format
 
@@ -40,5 +41,5 @@ and its contract in [`openapi.yaml`](../docs/openapi.yaml).
 - [All topics](README.md)
 - [Model facts](model-facts.md)
 - [Change guidance](contributing.md)
-- [Cache warming](cache-warming.md)
+- [Cache warming](../extensions/warm/README.md)
 - [Provider requests](provider-requests.md)

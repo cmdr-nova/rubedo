@@ -1,14 +1,23 @@
-# albedo_ext_notes
+# Notes (`albedo_ext_notes`)
 
-`albedo_ext_notes` writes model-authored notes during compaction and includes
-them after the active strategy's saved folds.
+`"notes"` ([`extension.gleam`](src/albedo_ext_notes/extension.gleam), on by
+default) maintains model-authored session notes updated during compaction and
+placed immediately after the active strategy's saved folds so cached prefixes
+stay stable between compactions.
 
-- [`extension`](src/albedo_ext_notes.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_notes/extension.gleam) contributes a
-  `NotesPlugin` with normal and forced preparation callbacks, plus settings.
-- `initialise` creates the `compaction_notes` table. Cleanup removes a deleted
-  session's notes.
-- [`transfer`](src/albedo_ext_notes/transfer.gleam) carries notes during session
-  moves. The durable transcript remains an input to note generation.
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `compaction_notes`
+- **Plugins**: `TransferPlugin`, `SettingsPlugin`, `NotesPlugin`, `CleanPlugin`
 
-See [the compaction reference](../../robot-docs/compaction.md).
+## Behavior
+
+Notes update when evicted history extends past the saved cut (measuring against
+what the strategy kept, forward to a user message, or treating empty keeps as
+full eviction). Summarizer failures retain the previous notes and attach an
+observation error. Setting changes, storage reads, or saving updated notes can
+still fail request preparation after the main strategy commits. Session deletion
+clears saved notes, and [`transfer.gleam`](src/albedo_ext_notes/transfer.gleam)
+carries notes on session moves.
+
+See [compaction](../../robot-docs/compaction.md).

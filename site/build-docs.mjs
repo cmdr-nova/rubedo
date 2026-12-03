@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Builds the docs site: every page in docs/ becomes site/docs/<name>.html in the
-// albedo.sh style, next to docs.css, docs-lake.js, openapi.yaml and the API reference.
+// Builds the docs site: pages in docs/ and extensions/*/guide.md become
+// site/docs/<name>.html in the albedo.sh style, next to docs.css, docs-lake.js,
+// openapi.yaml and the API reference.
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -11,7 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Marked } from 'marked';
 import * as pagefind from 'pagefind';
@@ -19,7 +20,8 @@ import { createCssVariablesTheme, createHighlighter } from 'shiki';
 
 const site = dirname(fileURLToPath(import.meta.url));
 const root = dirname(site);
-const source = join(root, 'docs');
+const docsDir = join(root, 'docs');
+const extensionsDir = join(root, 'extensions');
 const out = join(site, 'docs');
 const repo = 'https://tangled.org/okami.mom/albedo/blob/main';
 // Where the docs are served. The host answers /docs as well as /docs/, and a relative address
@@ -27,60 +29,110 @@ const repo = 'https://tangled.org/okami.mom/albedo/blob/main';
 const base = '/docs/';
 const address = (name) => (name === 'index.html' ? base : base + name);
 
-// The sidebar, in order. A page in docs/ missing here fails the build, so none is dropped silently.
+// The sidebar, in order. A page in docs/ or extensions/*/guide.md missing here fails the build.
 const pages = [
-  { file: 'readme.md', out: 'index.html', group: 'guide', label: 'overview' },
-  { file: 'install.md', group: 'guide', label: 'install' },
-  { file: 'web.md', group: 'guide', label: 'web client' },
-  { file: 'discord.md', group: 'guide', label: 'discord' },
-  { file: 'photon.md', group: 'guide', label: 'photon' },
-  { file: 'webhooks.md', group: 'guide', label: 'webhooks' },
-  { file: 'skills.md', group: 'guide', label: 'skills & instructions' },
-  { file: 'mcp.md', group: 'guide', label: 'mcp servers' },
   {
-    file: 'agents-and-worktrees.md',
+    file: 'docs/readme.md',
+    out: 'index.html',
+    group: 'guide',
+    label: 'overview',
+  },
+  { file: 'docs/install.md', group: 'guide', label: 'install' },
+  { file: 'docs/web.md', group: 'guide', label: 'web client' },
+  {
+    file: 'extensions/discord/guide.md',
+    out: 'discord.html',
+    group: 'guide',
+    label: 'discord',
+  },
+  {
+    file: 'extensions/photon/guide.md',
+    out: 'photon.html',
+    group: 'guide',
+    label: 'photon',
+  },
+  {
+    file: 'extensions/webhooks/guide.md',
+    out: 'webhooks.html',
+    group: 'guide',
+    label: 'webhooks',
+  },
+  { file: 'docs/skills.md', group: 'guide', label: 'skills & instructions' },
+  {
+    file: 'extensions/mcp/guide.md',
+    out: 'mcp.html',
+    group: 'guide',
+    label: 'mcp servers',
+  },
+  {
+    file: 'docs/agents-and-worktrees.md',
     group: 'guide',
     label: 'agents & worktrees',
   },
-  { file: 'model-tools.md', group: 'guide', label: 'model tools' },
-  { file: 'artifacts.md', group: 'guide', label: 'artifacts' },
-  { file: 'remote-kernels.md', group: 'guide', label: 'remote kernels' },
+  { file: 'docs/model-tools.md', group: 'guide', label: 'model tools' },
   {
-    file: 'tools-and-environments.md',
+    file: 'extensions/artifacts/guide.md',
+    out: 'artifacts.html',
+    group: 'guide',
+    label: 'artifacts',
+  },
+  { file: 'docs/remote-kernels.md', group: 'guide', label: 'remote kernels' },
+  {
+    file: 'docs/tools-and-environments.md',
     group: 'guide',
     label: 'remote, colab & ui',
   },
-  { file: 'daemon-lifecycle.md', group: 'operate', label: 'daemon lifecycle' },
-  { file: 'home-manager.md', group: 'operate', label: 'home-manager' },
-  { file: 'extensions.md', group: 'contribute', label: 'write an extension' },
-  { file: 'extension-api.md', group: 'contribute', label: 'extension api' },
-  { file: 'client-api.md', group: 'api', label: 'client api' },
-  { file: 'http-api-workflows.md', group: 'api', label: 'http workflows' },
-  { file: 'http-api-design.md', group: 'api', label: 'http api design' },
-  { file: 'http-sessions.md', group: 'api', label: 'http sessions' },
-  { file: 'http-streams.md', group: 'api', label: 'http streams' },
-  { file: 'http-extensions.md', group: 'api', label: 'http extensions' },
-  { file: 'http-api-architecture.md', group: 'api', label: 'api architecture' },
-  { file: 'contributing-api.md', group: 'api', label: 'change the api' },
-  { file: 'api-client.gen.md', group: 'api', label: 'client reference' },
   {
-    file: 'api-extension.gen.md',
+    file: 'docs/daemon-lifecycle.md',
+    group: 'operate',
+    label: 'daemon lifecycle',
+  },
+  { file: 'docs/home-manager.md', group: 'operate', label: 'home-manager' },
+  {
+    file: 'docs/extensions.md',
+    group: 'contribute',
+    label: 'write an extension',
+  },
+  {
+    file: 'docs/extension-api.md',
+    group: 'contribute',
+    label: 'extension api',
+  },
+  { file: 'docs/client-api.md', group: 'api', label: 'client api' },
+  {
+    file: 'docs/http-api-workflows.md',
+    group: 'api',
+    label: 'http workflows',
+  },
+  { file: 'docs/http-api-design.md', group: 'api', label: 'http api design' },
+  { file: 'docs/http-sessions.md', group: 'api', label: 'http sessions' },
+  { file: 'docs/http-streams.md', group: 'api', label: 'http streams' },
+  { file: 'docs/http-extensions.md', group: 'api', label: 'http extensions' },
+  {
+    file: 'docs/http-api-architecture.md',
+    group: 'api',
+    label: 'api architecture',
+  },
+  { file: 'docs/contributing-api.md', group: 'api', label: 'change the api' },
+  { file: 'docs/api-client.gen.md', group: 'api', label: 'client reference' },
+  {
+    file: 'docs/api-extension.gen.md',
     group: 'api',
     label: 'extension reference',
   },
   {
-    file: 'api-internal-transfer.gen.md',
+    file: 'docs/api-internal-transfer.gen.md',
     group: 'api',
     label: 'transfer reference',
   },
   {
-    file: 'api-internal-companion.gen.md',
+    file: 'docs/api-internal-companion.gen.md',
     group: 'api',
     label: 'companion reference',
   },
 ].map((page) => ({
   ...page,
-  out: page.out ?? page.file.replace(/\.md$/, '.html'),
+  out: page.out ?? posix.basename(page.file).replace(/\.md$/, '.html'),
 }));
 const reference = { label: 'api reference', out: 'api-reference.html' };
 
@@ -98,14 +150,20 @@ const slug = (text) =>
     .replace(/\s/g, '-');
 
 // Rewrites a link written for the repository into one that works on the site.
-function siteHref(href) {
+function siteHref(href, currentFile) {
   const [path, hash] = href.split('#');
   if (/^[a-z]+:|^#/.test(href) || !path) return href;
-  const page = pages.find((p) => p.file === path);
+  const resolved = posix.normalize(
+    posix.join(posix.dirname(currentFile), path),
+  );
+  const page = pages.find((p) => p.file === resolved);
   if (page) return address(page.out) + (hash ? `#${hash}` : '');
-  if (path === 'api-reference.html' || path === 'openapi.yaml')
-    return base + href;
-  return `${repo}/${join('docs', path)}${hash ? `#${hash}` : ''}`;
+  if (
+    resolved === 'docs/api-reference.html' ||
+    resolved === 'docs/openapi.yaml'
+  )
+    return base + posix.basename(resolved) + (hash ? `#${hash}` : '');
+  return `${repo}/${resolved}${hash ? `#${hash}` : ''}`;
 }
 
 const highlighter = await createHighlighter({
@@ -125,10 +183,11 @@ const highlighter = await createHighlighter({
   ],
 });
 
-function render(markdown) {
+function render(markdown, currentFile) {
   const headings = [];
   const images = [];
   const seen = new Map();
+  const pageDir = posix.dirname(currentFile);
   let title = '';
   const marked = new Marked({
     gfm: true,
@@ -156,21 +215,28 @@ function render(markdown) {
           '\n'
         );
       },
-      // A picture beside docs/<name>.png called <name>-light.png is shown on the light page.
+      // A picture beside <name>.png called <name>-light.png is shown on the light page.
       image({ href, text }) {
-        const light = href.replace(/\.png$/, '-light.png');
-        const themed = light !== href && existsSync(join(source, light));
-        images.push(href, ...(themed ? [light] : []));
-        const png = readFileSync(join(source, href));
+        const relPath = posix.normalize(posix.join(pageDir, href));
+        const name = posix.basename(relPath);
+        const srcPath = join(root, relPath);
+        const lightRel = relPath.replace(/\.png$/, '-light.png');
+        const lightName = posix.basename(lightRel);
+        const themed = lightRel !== relPath && existsSync(join(root, lightRel));
+        images.push(
+          { src: srcPath, name },
+          ...(themed ? [{ src: join(root, lightRel), name: lightName }] : []),
+        );
+        const png = readFileSync(srcPath);
         const size = `width="${png.readUInt32BE(16)}" height="${png.readUInt32BE(20)}"`;
         const lit = themed
-          ? `<source srcset="${escape(base + light)}" media="(prefers-color-scheme: light)">`
+          ? `<source srcset="${escape(base + lightName)}" media="(prefers-color-scheme: light)">`
           : '';
         // The picture is a link to itself, so a wide screenshot can be read at full size.
-        return `<a class="shot" href="${escape(base + href)}"><picture>${lit}<img src="${escape(base + href)}" alt="${escape(text)}" ${size} loading="lazy"></picture></a>`;
+        return `<a class="shot" href="${escape(base + name)}"><picture>${lit}<img src="${escape(base + name)}" alt="${escape(text)}" ${size} loading="lazy"></picture></a>`;
       },
       link({ href, title: linkTitle, tokens }) {
-        const target = siteHref(href);
+        const target = siteHref(href, currentFile);
         const external = /^https?:/.test(target) ? ' rel="noopener"' : '';
         const titled = linkTitle ? ` title="${escape(linkTitle)}"` : '';
         return `<a href="${escape(target)}"${titled}${external}>${this.parser.parseInline(tokens)}</a>`;
@@ -264,12 +330,22 @@ const q=new URLSearchParams(location.search).get('q');if(q){field.value=q;show(q
 
 // Marks the section being read in the right-hand list; the page works the same without it.
 const spy = `const links=[...document.querySelectorAll('.toc a')];if(links.length){const mark=(id)=>links.forEach((a)=>a.classList.toggle('on',a.hash==='#'+id));mark(links[0].hash.slice(1));const watch=new IntersectionObserver((seen)=>seen.forEach((e)=>e.isIntersecting&&mark(e.target.id)),{rootMargin:'0px 0px -70% 0px'});document.querySelectorAll('h2[id]').forEach((h)=>watch.observe(h))}`;
-function page(entry, index) {
+function page(entry, index, copiedImages) {
   const { html, headings, title, images } = render(
-    readFileSync(join(source, entry.file), 'utf8'),
+    readFileSync(join(root, entry.file), 'utf8'),
+    entry.file,
   );
-  for (const image of images)
-    copyFileSync(join(source, image), join(out, image));
+  for (const image of images) {
+    const existing = copiedImages.get(image.name);
+    if (existing && existing !== image.src)
+      throw new Error(
+        `image name collision for ${image.name}: ${existing} and ${image.src}`,
+      );
+    if (!existing) {
+      copyFileSync(image.src, join(out, image.name));
+      copiedImages.set(image.name, image.src);
+    }
+  }
   const links = nav(entry);
   const contents = toc(headings);
   const body = html.replace(
@@ -303,12 +379,22 @@ ${contents.aside}
 
 /** Writes every page, the search index, docs.css, docs-lake.js, openapi.yaml and the API reference into site/docs. */
 export async function build() {
-  const unlisted = readdirSync(source).filter(
-    (name) => name.endsWith('.md') && !pages.some((page) => page.file === name),
+  const docsPages = readdirSync(docsDir)
+    .filter((name) => name.endsWith('.md'))
+    .map((name) => `docs/${name}`);
+  const extPages = readdirSync(extensionsDir, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        existsSync(join(extensionsDir, entry.name, 'guide.md')),
+    )
+    .map((entry) => `extensions/${entry.name}/guide.md`);
+  const unlisted = [...docsPages, ...extPages].filter(
+    (file) => !pages.some((page) => page.file === file),
   );
   if (unlisted.length)
     throw new Error(
-      `docs/ pages missing from the sidebar in build-docs.mjs: ${unlisted.join(', ')}`,
+      `doc pages missing from the sidebar in build-docs.mjs: ${unlisted.join(', ')}`,
     );
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -317,8 +403,9 @@ export async function build() {
     includeCharacters: '_',
   });
   if (!index) throw new Error(`pagefind: ${errors.join('; ')}`);
+  const copiedImages = new Map();
   for (const [position, entry] of pages.entries()) {
-    const html = page(entry, position);
+    const html = page(entry, position, copiedImages);
     writeFileSync(join(out, entry.out), html);
     await index.addHTMLFile({ url: `/${entry.out}`, content: html });
   }
@@ -326,7 +413,7 @@ export async function build() {
   await pagefind.close();
   copyFileSync(join(site, 'docs.css'), join(out, 'docs.css'));
   copyFileSync(join(site, 'docs-lake.js'), join(out, 'docs-lake.js'));
-  copyFileSync(join(source, 'openapi.yaml'), join(out, 'openapi.yaml'));
+  copyFileSync(join(docsDir, 'openapi.yaml'), join(out, 'openapi.yaml'));
   execFileSync(
     'python3',
     [

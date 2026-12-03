@@ -75,7 +75,7 @@ the window stays unknown unless the user sets a compaction window.
 optional `display_name` separately from the request's model ID. The
 [model resource](../apps/albedo/src/albedo/http/http_resources.gleam) returns it
 as `label`, falling back to the ID for absent or blank names. Names are
-presentation only; clients send the original ID when selecting or invoking a
+presentation only, and clients send the original ID when selecting or invoking a
 model.
 
 The Codex and Claude catalogs retain upstream `display_name`, and Antigravity
@@ -89,8 +89,8 @@ when the reported nonempty names agree. Older caches without names still work.
 [`ModelInfo`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) stores
 supported reasoning levels and the optional `default_effort` separately, both as
 `types.Effort`. Each catalog reads its provider's names into that type at its
-own edge and leaves out a name albedo has no level for; Antigravity's
-`extra-low` tier is `minimal`. An ordered list of supported levels does not
+own edge and leaves out a name albedo has no level for (Antigravity's
+`extra-low` tier is `minimal`). An ordered list of supported levels does not
 establish a provider default. The
 [model resource](../apps/albedo/src/albedo/http/http_resources.gleam) exposes
 both facts to clients. A null default means that Albedo does not know the level.
@@ -99,7 +99,7 @@ The [Codex catalog](../extensions/codex/src/albedo_ext_codex/catalog.gleam)
 retains the backend's `default_reasoning_level` as `default_effort` in its
 cache. It accepts that default only when it is a supported requestable level.
 Old caches without the field remain readable. The model's `ModelInfo` does not
-use it; see the Albedo default below. Other catalogs can leave the default
+use it. See the Albedo default below. Other catalogs can leave the default
 unknown rather than guess from the model name or effort order.
 
 The [runtime resolver](../apps/albedo/src/albedo/runtime.gleam) converts saved
@@ -117,9 +117,9 @@ They report it with `default_effort_source` set to `albedo`
 (`extension.with_albedo_default`). A model listing no levels keeps its default
 unknown. An Antigravity id that names its tier, such as `-xhigh`, keeps that
 tier as its default. Antigravity still resolves an id naming no tier to its
-medium-preferring wire variant (`extension.default_effort`); the effort reaches
-Gemini as its thinking level and picks Claude's variant. Provider-advertised
-defaults use `provider`.
+medium-preferring wire variant (`extension.default_effort`), where the effort
+reaches Gemini as its thinking level and picks Claude's variant.
+Provider-advertised defaults use `provider`.
 
 A known model default becomes the request's effort. An unknown default omits the
 effort control so the provider decides. The reserved choices do not reach
@@ -135,7 +135,7 @@ A request carries a typed effort,
 session and profile choices stay strings, `inherit`, `default` or a level name.
 Session configuration, child and peer creation, profile settings and the proxy
 parse a level name with `types.parse_effort` when it arrives and refuse one it
-does not name; `runtime.resolve_effort` turns the saved choice into the turn's
+does not name. `runtime.resolve_effort` turns the saved choice into the turn's
 effort. It reads the profile, the model's levels, and the catalog, and leaves
 the decision to the pure `runtime.decide_effort`, which reads those only when
 the choice needs them.
@@ -216,8 +216,9 @@ argument. A remote listing that discovers an environment key passes it on, and
 other catalogs ignore it. Its cache stores lists separately from the general
 catalog, in the `albedo_model_lists` registry table and
 `$ALBEDO_HOME/model-lists`, and applies success and failure expiry periods.
-Consumers must handle a missing or unavailable list. The [proxy](proxy.md) uses
-profile and catalog information when it lists models.
+Consumers must handle a missing or unavailable list. The
+[proxy](../extensions/proxy/README.md) uses profile and catalog information when
+it lists models.
 
 The custom `anthropic-api` provider keeps its own model-list namespace, separate
 from Claude's catalog and credentials. Model metadata still comes from the
@@ -225,9 +226,9 @@ Anthropic catalog.
 
 The custom `anthropic-api` provider lists models from its configured API root's
 `/models` route. The list contains every sorted, unique ID the route returns,
-not model limits or thinking capabilities; the Anthropic catalog supplies those
-facts for Claude models, prefixed aliases included. The selected ID remains the
-request's model ID. See
+not model limits or thinking capabilities, because the Anthropic catalog
+supplies those facts for Claude models, prefixed aliases included. The selected
+ID remains the request's model ID. See
 [custom Anthropic gateways](auth.md#custom-anthropic-gateways) for credentials.
 
 The
@@ -267,7 +268,7 @@ or `video` (see [audio and video input](media.md)). Each successful refresh
 replaces the saved input modalities for that endpoint. An omitted field falls
 back to the usual catalog lookup. The extension's picker keeps a model that
 reports `architecture.output_modalities` (read by `catalog.output_modalities`)
-when it lists `text`, and hides one that does not; only a listed model without
+when it lists `text`, and hides one that does not. Only a listed model without
 that field is judged by its ID's name. The
 [ordinary HTTP client](../packages/albedo_sdk/src/albedo_sdk/http.gleam)
 preserves response headers for conditional catalog requests. Mixed-credential
@@ -315,4 +316,5 @@ reads every cached list, for a session already on one of those models.
 - [Model authentication](auth.md)
 - [Model facts](model-facts.md)
 - [Compaction](compaction.md)
-- [Image generation](imagegen.md): driver selection and image model settings.
+- [Image generation](../extensions/imagegen/README.md): driver selection and
+  image model settings.

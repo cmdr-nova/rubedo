@@ -1,15 +1,19 @@
-# albedo_ext_worktrees
+# Worktrees (`albedo_ext_worktrees`)
 
-`albedo_ext_worktrees` exposes creation, discovery, and removal of
-version-control checkouts through the host's worktree service.
+`"worktrees"` ([`extension.gleam`](src/albedo_ext_worktrees/extension.gleam), on
+by default) lets models create, inspect, query, and remove isolated checkouts
+through the host worktree service.
 
-- [`extension`](src/albedo_ext_worktrees.gleam) returns the extension
-  declaration.
-- The [Python binding](../../python/albedo_plugins/worktrees.py) exposes
-  `worktrees.create`, `get`, `query`, `list`, and `remove`.
-- [`extension.gleam`](src/albedo_ext_worktrees/extension.gleam) contributes the
-  `worktrees` route, managed checkout context, and a transfer adapter.
-- The host owns the worktree table, placement, and occupancy. Git and Jujutsu
-  extensions supply provider callbacks.
+- **Requires**: `[]`
+- **Uses**: `capability.Sessions`, `capability.Worktrees`
+- **Tables**: `[]` (core owns the `worktrees` table)
+- **Plugins**: `TransferPlugin`, `ToolPlugin` (`worktrees`), `ManagedPlugin`
 
-See [the worktrees reference](../../robot-docs/worktrees.md).
+[`worktrees.py`](../../python/albedo_plugins/worktrees.py) exposes
+`worktrees.create`, `get`, `query`, `list`, and `remove`, delegating to
+[Git](../git/README.md) and [Jujutsu](../jj/README.md) `WorktreePlugin`
+providers through the host's `Worktrees` capability. `ManagedPlugin` injects
+checkout and origin context for worktree sessions, identifying the origin as the
+shared scope for project memory and the work ledger.
+
+See [worktrees](../../robot-docs/worktrees.md).

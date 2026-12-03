@@ -1,15 +1,17 @@
-# albedo_ext_opencode_zen
+# OpenCode Zen (`albedo_ext_opencode_zen`)
 
-`albedo_ext_opencode_zen` connects API-key profiles to the OpenCode Zen gateway
-over Chat Completions.
+`"opencode-zen"`
+([`extension.gleam`](src/albedo_ext_opencode_zen/extension.gleam), on by
+default) connects API-key profiles to the OpenCode Zen gateway with live model
+discovery, including free `-free` models.
 
-- [`extension`](src/albedo_ext_opencode_zen.gleam) returns the extension
-  declaration.
-- [`extension.gleam`](src/albedo_ext_opencode_zen/extension.gleam) contributes
-  the `opencode-zen` model provider and live model catalogs.
-- Its request path applies the gateway's client identity and free-lane request
-  shape before sending through the shared wire.
-- [`accounts`](src/albedo_ext_opencode_zen/accounts.gleam) supplies the profile
-  endpoint and key.
+- **Requires**: `["models"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `ModelsPlugin`, `ModelProviderPlugin` (`"opencode-zen"`)
 
-See [the auth reference](../../robot-docs/auth.md).
+Requests apply gateway client identity and free-lane headers over the shared
+Chat Completions wire, using endpoints and keys supplied by
+[`accounts.gleam`](src/albedo_ext_opencode_zen/accounts.gleam).
+
+See [authentication](../../robot-docs/auth.md).

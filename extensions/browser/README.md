@@ -1,15 +1,21 @@
-# albedo_ext_browser
+# Browser (`albedo_ext_browser`)
 
-`albedo_ext_browser` adds Chrome and Chromium control over CDP to the Python
-kernel.
+`"browser"` ([`extension.gleam`](src/albedo_ext_browser/extension.gleam), on by
+default) exposes Chrome and Chromium automation over CDP to the Python kernel.
 
-- [`extension`](src/albedo_ext_browser.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_browser/extension.gleam) contributes the
-  `browser` Python module and its model instructions.
-- The [Python binding](../../python/albedo_plugins/browser/__init__.py) exposes
-  `browser.spawn`, `browser.connect`, page creation, observations, input
-  actions, screenshots, and JavaScript evaluation.
-- Browser handles expose `close` to end the connection and any owned browser
-  process.
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `ToolPlugin` (`browser` Python module)
 
-See [the kernel reference](../../robot-docs/kernel.md).
+[`browser/__init__.py`](../../python/albedo_plugins/browser/__init__.py)
+provides `browser.spawn`, `browser.connect`, `new_page`, navigation, DOM
+snapshots (`page.observe`, `browser.render`, `browser.find`, `browser.one`),
+input actions (`click`, `fill`, `type`, `select`, `hover`, `press`, `drag`,
+`click_text`), `wait_for`, `wait_for_change` (measuring canvas regions while
+discounting shimmer during the first two seconds), `screenshot` (attaching to
+the cell), and `evaluate`. Browser handles expose `close` to end the CDP
+connection and any spawned browser process. Failures raise `BrowserError` or
+`SelectionError`.
+
+See [the detached kernel](../../robot-docs/kernel.md).

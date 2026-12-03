@@ -6,11 +6,17 @@ import { defineConfig } from 'vite';
 import { build } from './build-docs.mjs';
 
 const here = import.meta.dirname;
-const sources = [
-  join(here, '..', 'docs'),
-  join(here, 'docs.css'),
-  join(here, 'docs-lake.js'),
-];
+const docsRoot = join(here, '..', 'docs');
+const extensionsRoot = join(here, '..', 'extensions');
+const sources = [docsRoot, join(here, 'docs.css'), join(here, 'docs-lake.js')];
+
+function watched(file) {
+  if (sources.some((source) => file.startsWith(source))) return true;
+  return (
+    file.startsWith(extensionsRoot) &&
+    (file.endsWith('.md') || file.endsWith('.png'))
+  );
+}
 
 function docs() {
   let queue = Promise.resolve();
@@ -32,12 +38,8 @@ function docs() {
   return {
     name: 'albedo-docs',
     async configureServer(server) {
-      server.watcher.add(sources);
-      server.watcher.on(
-        'all',
-        (_, file) =>
-          sources.some((source) => file.startsWith(source)) && rebuild(server),
-      );
+      server.watcher.add([...sources, extensionsRoot]);
+      server.watcher.on('all', (_, file) => watched(file) && rebuild(server));
       // A folder's address without its slash redirects to the folder. The static host serves the
       // page at both addresses instead, which is why the docs carry absolute addresses.
       server.middlewares.use((request, response, next) => {

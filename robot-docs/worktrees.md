@@ -1,118 +1,85 @@
 # Worktrees
 
-The worktrees extension creates and tracks version-control checkouts for
-sessions and agents. Its
-[extension](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam)
-registers host calls and managed context. The work splits in two:
+The [worktrees extension](../extensions/worktrees/README.md) exposes isolated
+version-control checkouts through the host's worktree service:
 
-- [`sdk/worktree`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam) is the
-  contract: the `Provider` a version-control extension contributes with
-  `extension.WorktreePlugin`, the `Worktree` record, the `Worktrees` record of
-  the `worktrees` [capability](extensions.md#extension-capabilities), the
-  `Origins` reads linked groups take, and path, file, and command helpers for
-  providers. Joining a relative path preserves whitespace in directory names.
-- Core's [`worktree`](../apps/albedo/src/albedo/workspace/worktree.gleam) is the
-  host's service: the `worktrees` table, placement and naming, provider
-  detection, occupancy, and removal with its followers. It builds the capability
-  and the origin reads. It keeps the edge to `observation/bus` that tells which
-  session is running.
+- [`sdk/worktree`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam):
+  defines `Provider` (`WorktreePlugin`), `Worktree`, the `Worktrees` capability
+  record, `Origins`, and path/command helpers (preserving whitespace in names).
+- Core [`worktree`](../apps/albedo/src/albedo/workspace/worktree.gleam): owns
+  the `worktrees` table, placement and naming, provider detection, occupancy
+  checks, `remove` with followers, `observation/bus` running-session lookup, and
+  `worktree_sql.forget_session` cleanup.
 
-| Function                                                                                 | Owner                                                                                                                  |
-| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `Repo`, `VcsEntry`, `CreateSpec`, `Provider`, `Worktree`, `to_json`                      | SDK                                                                                                                    |
-| `Worktrees`, `Request`, `Origins`, `no_origins`                                          | SDK: the capability's and the origin reads' types                                                                      |
-| `join_path`, `relative_subdir`, `parent_dir`, `find_checkout`, `present`, `strip_suffix` | SDK: path helpers for providers                                                                                        |
-| `exec`, `is_dir`, `is_file`, `read_file`, `ensure_dir`, `delete_tree`                    | SDK: `exec` runs through the `Runner` the host hands a provider callback                                               |
-| `apply`, `initialise`, `forget_session`                                                  | Core: the table, which the daemon creates at startup, and the cleanup `runtime.cleaners` runs for a deleted session    |
-| `valid_name`, `repo_slug`, `sanitize_slug`, `base_dir`, `worktree_path`, `worktree_id`   | Core: where checkouts go under albedo's home and how they are named                                                    |
-| `detect`                                                                                 | Core: the first enabled provider that claims a directory                                                               |
-| `create`, `create_for_agent`, `attach_session`                                           | Core, through the capability's `create`, `create_for_agent`, and `attach_session`                                      |
-| `get`, `for_session`, `for_workspace`, `list`, `remove`, `running_occupant`              | Core, gated under `Sessions` (`capability.functions`). Extensions reach all but `for_workspace` through the capability |
-| `capability`, `origins`                                                                  | Core: the capability over a session's providers and every declared extension's followers, and the origin reads         |
+| Function                                                                                 | Owner                                                      |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `Repo`, `VcsEntry`, `CreateSpec`, `Provider`, `Worktree`, `to_json`                      | SDK                                                        |
+| `Worktrees`, `Request`, `Origins`, `no_origins`                                          | SDK capability and origin types                            |
+| `join_path`, `relative_subdir`, `parent_dir`, `find_checkout`, `present`, `strip_suffix` | SDK path helpers                                           |
+| `exec`, `is_dir`, `is_file`, `read_file`, `ensure_dir`, `delete_tree`                    | SDK (`exec` uses host `Runner`)                            |
+| `initialise`, `worktree_sql.forget_session`                                              | Core schema setup and `runtime.cleaners` cleanup           |
+| `valid_name`, `repo_slug`, `sanitize_slug`, `base_dir`, `worktree_path`, `worktree_id`   | Core checkout placement and naming under `$ALBEDO_HOME/wt` |
+| `detect`                                                                                 | Core provider selection (first matching enabled provider)  |
+| `create`, `create_for_agent`, `attach_session`                                           | Core creation and attachment through the capability        |
+| `get`, `for_session`, `for_workspace`, `list`, `remove`, `running_occupant`              | Core reads/removal gated under `Sessions`                  |
+| `capability`, `origins`                                                                  | Core capability builder and origin lookup                  |
 
 ## Layout
 
-`worktree.base_dir` places managed checkouts under `$ALBEDO_HOME/wt`.
-`worktree_path` adds a repository slug and a chosen name. The record
-distinguishes the checkout `path` from `workspace`, which preserves the origin's
-subdirectory within the checkout. `origin` records the originating workspace.
-Creation rejects remote SSH locations.
+`base_dir` places managed checkouts under `$ALBEDO_HOME/wt/<repo>/<checkout>`.
+The `Worktree` record distinguishes checkout root `path`, `origin`, and
+`workspace` (preserving subdirectories). Creation rejects remote SSH locations.
 
 ## Worktree providers
 
-A `worktree.Provider` detects a repository and implements creation, listing, and
-removal for its version-control system. Each callback receives the
+Version-control extensions ([`git`](../extensions/git/README.md) and
+[`jj`](../extensions/jj/README.md)) register `WorktreePlugin` providers executed
+through host-supplied
 [`local_command.Runner`](../packages/albedo_sdk/src/albedo_sdk/local_command.gleam)
-it runs git or jj through, which the host supplies from
-[`local_run`](../apps/albedo/src/albedo/workspace/local_run.gleam), so a
-provider starts no process itself. `worktree.detect` selects a matching enabled
-provider. `worktree.create` creates the checkout and records it. If recording
-fails, it attempts to remove the checkout. A capability `Request` may name a
-provider `kind`, which the host matches without case. See
-[`worktree.gleam`](../apps/albedo/src/albedo/workspace/worktree.gleam) and the
-[extension dispatch](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam).
+([`local_run.gleam`](../apps/albedo/src/albedo/workspace/local_run.gleam)) so
+providers never spawn OS processes directly. `create` cleans up the checkout if
+recording in SQLite fails. `Request.kind` matches provider kinds
+case-insensitively.
 
 ## The worktrees capability
 
-Extensions create, find, and remove worktrees through `worktrees` on
-`host.Context` and `extension.Preparation`, never by importing core. The record
-binds the session's enabled providers, and its `remove` runs every declared
-extension's followers. Each function takes the caller's storage handle. A
-worktree names the session that works in it, so the field needs `Sessions` as
-well as `Worktrees`, and core's reads still check `Sessions` on the handle. A
-denied capability answers every operation with the refusal, and `for_session`
-and `running_occupant` with `None`. The worktrees and agents extensions declare
-it. The field once held the providers list under `Providers`; the providers no
-longer reach extensions.
+Extensions use `worktrees` on `host.Context` and `extension.Preparation` instead
+of importing core. Requiring both `Worktrees` and `Sessions` gates every
+operation (denied capabilities refuse mutations and return `None` for
+`for_session` and `running_occupant`). Only `worktrees` and `agents` declare it.
 
-## Python
-
-The [Python binding](../python/albedo_plugins/worktrees.py) exposes asynchronous
-`worktrees.create`, `get`, `query`, `list`, and `remove`. A `Worktree` record
-includes its ID, repository, workspace, kind, revision, branch, session, and
-existence state. `query` supports filters. `list` returns the matching records.
-
-`worktree.remove` refuses the main checkout and paths outside the managed base.
-Without `force`, it refuses a worktree occupied by a running session. Removal
-deletes the checkout, then runs every declared extension's `WorktreeRemoved`
-[follower](plugins.md#daemon-contributions) after deleting the record in the
-same transaction. Creating a record runs `WorktreeCreated` in the transaction
-that inserts it. The links extension follows both changes to reconcile
-[linked membership](workspaces.md#linked-workspaces). The capability binds those
-followers. The work extension's follower moves work-ledger entries to the origin
-checkout. Closing an agent does not automatically delete its worktree. See
-[`remove`](../apps/albedo/src/albedo/workspace/worktree.gleam) and the
-[extension instructions](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam).
+`remove` refuses main checkouts, paths outside `$ALBEDO_HOME/wt`, and occupied
+running sessions unless `force` is set. Removal deletes the checkout and runs
+all declared `WorktreeRemoved` [followers](plugins.md#daemon-contributions) in
+the deletion transaction. Creation runs `WorktreeCreated` in the insertion
+transaction (`links` reconciles membership, and `work` moves work-ledger items
+to origin on removal). Closing an agent does not remove its worktree.
 
 ## Agents
 
-The extension accepts a worktree for agent creation, or a request to create one
-for the agent. The agent's workspace then points into that checkout. See the
-[worktrees extension](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam)
-and [agents](agent-sessions.md).
+Agent creation accepts an existing worktree or request to create one, placing
+the child's workspace inside the checkout. See
+[worktrees extension](../extensions/worktrees/README.md) and
+[agents](agent-sessions.md).
 
 ## Filter sessions by worktree
 
 The
 [`worktree` predicate](../apps/albedo/src/albedo/session/session_collection/sql/worktree_predicate.sql)
-matches sessions at a recorded checkout's `workspace`, its `path`, or inside
-that path. It also matches sessions under the daemon's managed checkout layout,
-`$ALBEDO_HOME/wt/<repo>/<checkout>`, even after removal deletes the checkout and
-its record. `GET /sessions?worktree=true` lists these sessions and `false` lists
-the others. A listing that doesn't ask for the filter is unchanged.
+matches sessions at a recorded checkout's `workspace`, `path`, subdirectories,
+or under `$ALBEDO_HOME/wt/<repo>/<checkout>` even after removal.
+`GET /sessions?worktree=true` lists matching sessions and `false` lists others.
 
 ## Managed context
 
-For a session associated with a worktree, the
-[extension](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam)
-adds context naming the checkout and origin. Its context identifies the origin
-as the shared scope for memory and the work ledger. See
-[workspaces](workspaces.md) for locations and links.
+Worktree sessions receive managed context from the `worktrees` extension naming
+checkout and origin for shared memory and work items
+([workspaces](workspaces.md)).
 
 ## Related pages
 
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Agents](agent-sessions.md)
-- [Files extension](files.md)
+- [Files extension](../extensions/files/README.md)
 - [Plugins](plugins.md)

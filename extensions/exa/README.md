@@ -1,13 +1,13 @@
-# albedo_ext_exa
+# Exa (`albedo_ext_exa`)
 
-`albedo_ext_exa` calls the Exa Search API as a web-search provider.
+`"exa"` ([`extension.gleam`](src/albedo_ext_exa/extension.gleam), on by default)
+provides Exa Search API access as a web-search provider.
 
-- [`extension`](src/albedo_ext_exa.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_exa/extension.gleam) registers the `exa`
-  search provider and an endpoint setting.
-- The search callback reads `exa.apiKey` from credentials, posts the query, and
-  returns SDK search sources.
-- The [web-search extension](../web_search/README.md) exposes the model-facing
-  search call and provider ordering.
+- **Requires**: `[]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `SettingsPlugin` (`exa`), `SearchPlugin` (`"exa"`)
 
-See [the web search reference](../../robot-docs/web-search.md).
+The search callback reads `exa.apiKey` from credentials, uses the configured
+endpoint setting over the `exa` [outbound route](../../robot-docs/network.md),
+and returns SDK search sources for [web search](../web_search/README.md).

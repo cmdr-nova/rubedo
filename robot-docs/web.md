@@ -153,10 +153,11 @@ builds on its own, apart from the CLI package (`albedo-client`) and the daemon
 package (`albedo-daemon`). To build with npm, run the
 [binding build script](../native/iroh/build-web.sh) first. Then run
 `npm --prefix web run build`, which writes `web/dist`.
-[Vite](../web/vite.config.ts) reads the pairing bindings from
-`native/iroh/web-dist` or from the directory in `ALBEDO_IROH_WEB`. Without
-bindings and without that variable, the build still serves `albedo web`. A page
-from a static site then cannot pair. The bindings load only when a page pairs.
+[Vite](../web/vite.config.ts) reads the pairing bindings from the built
+`native/iroh/web-dist` directory or from the directory in `ALBEDO_IROH_WEB`.
+Without bindings and without that variable, the build still serves `albedo web`.
+A page from a static site then cannot pair. The bindings load only when a page
+pairs.
 
 Serve the files at the root of an HTTPS origin. Serve the WebAssembly file as
 `application/wasm`. If the site sets a content security policy, allow `https:`
@@ -174,7 +175,7 @@ The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) owns
 the pairing addresses. It saves them with the grants in `iroh-grants.json`. The
 addresses are the relay and the web address that invitations open. The web
 address defaults to `https://app.albedo.sh`. The relay defaults to one the
-daemon chooses; see [The automatic relay](#the-automatic-relay). These addresses
+daemon chooses. See [The automatic relay](#the-automatic-relay). These addresses
 do not belong to a [persisted settings](settings.md) group.
 
 `PATCH /server/iroh` changes the addresses for `albedo pair config` and for the
@@ -220,7 +221,8 @@ Address rules need care in two places:
   `pairing.web_address` accepts the value (`iroh_relay.check_web`). This covers
   a saved address and one sent for a single invitation. A refusal answers
   `invalid_request`, and a missing helper answers `iroh_unavailable`. Do not
-  judge `xn--` labels with Go's parser or in Gleam; neither applies IDNA.
+  judge `xn--` labels with Go's parser or in Gleam, because neither applies
+  IDNA.
 - Clients compare relays as strings, so each relay has one spelling.
   `pairing.addresses` reads a saved relay, including one saved by an older
   daemon, and `ALBEDO_IROH_RELAY` in the spelling `relay_origin` writes. The
@@ -243,15 +245,15 @@ with `encodeInvitation` in [`invitation.ts`](../web/src/lib/invitation.ts). The
 invitation is base64url without padding of packed bytes, not JSON, so the link
 and its QR code stay short. The bytes are, in order:
 
-- one byte, the format version, `2`;
-- 32 bytes, the daemon's endpoint ID;
+- 1 byte, the format version (`2`)
+- 32 bytes, the daemon's endpoint ID
 - 32 bytes, the one-time code, which the daemon spells as 43 base64url
-  characters;
-- 4 bytes, big-endian, the expiry in Unix seconds, or 0 for none. The daemon
-  sends 0 when its clock gives a time past 32 bits (`pairing.wire_expiry`), and
-  clients then show no expiry;
-- 2 bytes, big-endian, the relay's length, then the relay as UTF-8;
-- 1 byte, the computer name's length, 0 for none, then the name.
+  characters
+- 4 bytes, big-endian, the expiry in Unix seconds, or 0 for none (the daemon
+  sends 0 when its clock gives a time past 32 bits in `pairing.wire_expiry`, and
+  clients then show no expiry)
+- 2 bytes, big-endian, the relay's length, then the relay as UTF-8
+- 1 byte, the computer name's length, 0 for none, then the name
 
 Nothing follows the name. `read_invitation` in
 [`pairing.rs`](../native/iroh/src/pairing.rs) reads the bytes for the
@@ -585,12 +587,13 @@ page as object URLs. An attachment on screen that failed to load can retry after
 a reconnect.
 
 Artifact previews work in a paired browser. The design lives in
-[Artifacts](artifacts.md#serving-and-isolation). In short, the app frames the
-static document `/artifact-frame/` with a `sandbox` attribute, and the site
-sends a sandbox `Content-Security-Policy` for that path. The framed document
-gets an origin of its own. The app then answers that document's requests for the
-artifact's files over the paired connection through a message port. The **open
-in a browser tab** action does not appear in a paired browser.
+[Artifacts](../extensions/artifacts/README.md#serving-and-isolation). In short,
+the app frames the static document `/artifact-frame/` with a `sandbox`
+attribute, and the site sends a sandbox `Content-Security-Policy` for that path.
+The framed document gets an origin of its own. The app then answers that
+document's requests for the artifact's files over the paired connection through
+a message port. The **open in a browser tab** action does not appear in a paired
+browser.
 
 Provider sign-in works in a paired browser. A device-code sign-in needs no
 change. A sign-in that redirects to the daemon's loopback address cannot finish
@@ -604,70 +607,49 @@ sign-in flows.
 ### The automatic relay
 
 [`pairing`](../apps/albedo/src/albedo/lifecycle/pairing.gleam) owns the relay
-order and the candidates. The relay in effect is the saved one, else
-`ALBEDO_IROH_RELAY`, else `automatic_relay` in the grants, else
-`pairing.default_relay` (US East). `pairing.candidate_relays` lists n0's four
-public relays. n0 runs and rate-limits them; user docs point people who need
-more to their own relay. The listing and every address reply name the source in
-`relay_source`: `saved`, `environment`, `automatic`, or `unchosen`.
+order (`relay_source`: `saved`, `environment`, `automatic`, or `unchosen`),
+`pairing.default_relay` (US East), and `pairing.candidate_relays` (n0's four
+rate-limited public relays). See
+[Pairing process](../docs/daemon-lifecycle.md#pairing-process) for relay
+selection, fallback, and `iroh-grants.json` versioning.
 
-The choice is measured only in two cases. `pairing.measures` holds when pairing
-is off, nothing is saved or set, no choice is saved, and no app is paired; the
-invitation that turns pairing on then measures. A relay reset with no
-`ALBEDO_IROH_RELAY` measures again and reaches the actor as
-`pairing.Remeasured`. The listing reports `pairing.measures` as
-`measures_relay`. Clients read it to say whether the next invitation measures,
-and do not infer that from `relay_source` or `enabled`: a home paused with an
-app paired is `unchosen` but does not measure. Both run
+`pairing.measures` holds only when pairing is off, nothing is saved or set, no
+choice is saved, and no app is paired. The listing reports it as
+`measures_relay`. Clients read `measures_relay` to say whether the next
+invitation measures, rather than inferring it from `relay_source` or `enabled`:
+a paused home with an app paired is `unchosen` and does not measure. Both the
+first invitation and a reset without `ALBEDO_IROH_RELAY` (`pairing.Remeasured`)
+run
 [`iroh_relay.nearest`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam),
 which runs `albedo-iroh nearest <candidates>` with an 8-second deadline
-(`iroh_relay.nearest_ms`). The helper's
-[`nearest`](../native/iroh/src/nearest.rs) starts one throwaway endpoint per
-candidate at once and names the first whose relay connection is up, so the
-answer is a relay that works, does not depend on the argument order, and leaves
-out a candidate that never connects. Its whole run, binding included, takes at
-most six seconds, and closing the endpoints at most one more. The actor never
-waits for the network. It decides again with `pairing.enable` or
-`pairing.configure` against its current state, so a measurement that raced
-another change is ignored or refused by the ETag.
+(`iroh_relay.nearest_ms`). [`nearest`](../native/iroh/src/nearest.rs) opens one
+throwaway endpoint per candidate and returns the first whose relay connection
+comes up (at most 6 seconds to connect, plus at most 1 second to close). The
+actor never blocks on the network and applies `pairing.enable` or
+`pairing.configure` against its current state and ETag.
 
-The pairing actor owns the first invitation's measurement, as "The first
-invitation" in [`iroh.gleam`](../apps/albedo/src/albedo/lifecycle/iroh.gleam)
-describes. It records the measurement before it starts it in a process of its
-own, so a disable cancels the waiting invitation even with pairing still off,
-and a second first invitation shares the measurement instead of starting
-another. Do not measure for an invitation in the HTTP handler: the actor would
-not know an invitation is pending, and a disable during the measurement would be
-undone. A reset still measures in the request, because the actor compares its
-ETag when it applies the change.
+The pairing actor owns the first invitation's measurement in a separate process,
+as "The first invitation" in
+[`iroh.gleam`](../apps/albedo/src/albedo/lifecycle/iroh.gleam) describes, so
+disabling pairing cancels the waiting invitation and a second first invitation
+shares the in-flight measurement. Do not measure for an invitation in the HTTP
+handler: the actor would not know an invitation is pending, and a disable during
+measurement would be undone. A reset still measures in the request handler
+because the actor validates its ETag when applying the change.
 
-One deadline covers an invitation, counted from the request's arrival:
-`iroh.invitation_ms` adds the web address check (5 seconds), the measurement (8
-seconds), a second for the save, and the helper's start (18 seconds). Each stage
-has its own limit in `iroh.Timing`, so a request whose stages each finish in
-time is issued. Pairing turns on only while the whole helper start still fits,
-so an invitation that fails for time saves nothing. The daemon answers within 33
-seconds, and the CLI waits 35 (`invitationTimeout` in
-[`iroh.go`](../cli/internal/daemon/iroh.go)). Raising a stage's limit raises
-both.
+One deadline covers an invitation from arrival: `iroh.invitation_ms` sums the
+web address check (5 s), measurement (8 s), save (1 s), and helper start (18 s).
+Each stage keeps its own limit in `iroh.Timing`. The daemon answers within 33 s,
+and the CLI waits 35 s (`invitationTimeout` in
+[`iroh.go`](../cli/internal/daemon/iroh.go)), so raising a stage limit raises
+both. Only a candidate relay or fallback `default_relay` is saved, never on a
+timer or network change. Version 2 grants always write `automatic_relay`.
 
-A failed measurement saves the built-in relay. Only a candidate is ever saved.
-The choice never changes on its own: a paired browser reaches the helper only
-through the relay it paired with. Do not measure at boot, on a timer, or after a
-network change. A version 1 grants file without `automatic_relay`, written
-before the automatic choice, reads as the US East relay, so existing pairings
-keep working. The encoder writes version 2, which always carries the field, as
-null before a choice. Daemons before the choice read only version 1 and would
-ignore the field, so they refuse the newer file rather than move the relay.
-
-A reset from the computer is a relay change like any other when the measured
-relay differs: the helper restarts and the open invitation is cancelled. A reset
-from a paired browser goes through the staged move with the measured relay, and
-a plain `PATCH` from it that would move is refused with `iroh_move_required`.
-`default_relay` appears in the listing only when `ALBEDO_IROH_RELAY` is set. The
-settings form shows `closest public relay` as the cleared field's placeholder
-without it, and warns that the relay is measured again rather than that it
-moves.
+A reset from a paired browser uses the staged move with the measured relay, and
+a plain `PATCH` that would move is refused with `iroh_move_required`.
+`default_relay` appears in listings only when `ALBEDO_IROH_RELAY` is set.
+Without it, the settings form shows `closest public relay` as the cleared field
+placeholder and warns that the relay will be measured again rather than moved.
 
 ### Deploy the static site
 
@@ -706,9 +688,10 @@ the document.
 One document needs its own rule. The artifact document lives at the folder
 address `/artifact-frame/`, from `artifact-frame/index.html`. It must drop the
 site-wide policy and send the sandbox policy instead, with
-`frame-ancestors 'self'`. In `dist/_headers` the `! Header` lines do that drop,
-for `/artifact-frame/` and for `/artifact-frame/index.html`. Cloudflare Pages
-reads that form, and the Caddy image above honors it through `caddyfile.mjs`.
+`frame-ancestors 'self'`. In the built `web/dist/_headers`, the `! Header` lines
+drop the site-wide rule for `/artifact-frame/` and `/artifact-frame/index.html`.
+Cloudflare Pages reads that form, and the Caddy image above honors it through
+`caddyfile.mjs`.
 
 A host matches a header rule against the address it finally serves. Cloudflare
 Pages moves `/name.html` to `/name` and `/name/index.html` to `/name/` before it
@@ -827,9 +810,9 @@ come from a tab older than the gateway. The gateway page has no reconnect signal
 to recheck on, and this check does not add one.
 
 Tests: [`versions.test.mjs`](../web/scripts/versions.test.mjs) models the
-decision over connections, refusals, dismissals, and page builds;
+decision over connections, refusals, dismissals, and page builds.
 [`iroh-transport.test.mjs`](../web/scripts/iroh-transport.test.mjs) covers the
-`other-version` state; and the
+`other-version` state, and the
 [paired startup probe](../test/manual/paired-startup/probe.mjs) drives both
 states in a browser through its fake bindings.
 
@@ -1005,7 +988,7 @@ negated with a leading `-`, and `wt` for `worktree`.
 [`parseQuery`](../web/src/lib/session-filter.ts) takes them out and leaves the
 text, which the daemon matches, so a result is not limited to the sessions the
 list already holds. `is:children` lists sessions with a parent, which needs the
-daemon's `scope=all`; [`sessionListQuery`](../web/src/lib/session-filter.ts)
+daemon's `scope=all`, and [`sessionListQuery`](../web/src/lib/session-filter.ts)
 adds it. Text matches a display name, an ID prefix, or the last segment of the
 working directory. [`FilterMenu`](../web/src/lib/FilterMenu.svelte) opens a
 dropdown from the funnel at the end of each search field. It opens upward from
@@ -1021,7 +1004,7 @@ unless changed. [The session store](../web/src/lib/sessions.svelte.ts) lists
 under them while the search box is empty, and while the default only leaves
 worktrees out, adds the pinned sessions it would drop so a pin never disappears.
 Typing search text, or `is:children`, drops the saved defaults and lists under
-only the tokens in the box, so a browse default never hides a search result; a
+only the tokens in the box, so a browse default never hides a search result. A
 typed token still replaces the default's field when the box is empty. The chips
 show only what applies. When that makes the filter differ from the default, or
 the query has text, [`SessionSearch`](../web/src/lib/session-search.svelte.ts)
@@ -1057,8 +1040,8 @@ separate `/frame/` path in
 sandbox headers and forwards artifact requests apart from authenticated `/api`
 requests. A paired browser frames `/artifact-frame/` instead and answers its
 requests over the paired connection. Read
-[Artifacts](artifacts.md#serving-and-isolation) for both paths and for the
-limits of the paired path.
+[Artifacts](../extensions/artifacts/README.md#serving-and-isolation) for both
+paths and for the limits of the paired path.
 
 [`DisplayView.svelte`](../web/src/lib/views/DisplayView.svelte),
 [`DisplayNode.svelte`](../web/src/lib/nodes/DisplayNode.svelte), and
@@ -1074,8 +1057,8 @@ live turn produces one (`Transcript.displayed`, `Board.displayShown`).
 as a streamed reply grows: completed blocks stay and only the open end is parsed
 again. Words drops raw HTML, so `prepareMarkdown` first writes tag-shaped text
 outside code and maths as `&lt;`, and the reply shows `Vec<String>` or `<think>`
-as written; it also turns `\(…\)` and `\[…\]` maths into the dollar delimiters
-Words reads. Words draws maths as SVG itself; Mermaid diagrams go to Pele, and
+as written. It also turns `\(…\)` and `\[…\]` maths into the dollar delimiters
+Words reads. Words draws maths as SVG itself, Mermaid diagrams go to Pele, and
 code blocks that name their language to Pierre's highlighter
 (`@pierre/highlights`), each loaded with the first block that needs it.
 `vite.config.ts` stubs that highlighter only for `@pierre/diffs`. Links keep
@@ -1172,7 +1155,7 @@ history remains. See
 
 While a reply streams, `Transcript` keeps the live text or thinking visible
 until a successful history read takes over. History can arrive ahead of the
-stream notification. The first remaining live segment’s history boundary
+stream notification. The first remaining live segment's history boundary
 determines which durable replies the chat can already show.
 
 If the first history read fails, a later successful poll can open the
@@ -1213,9 +1196,9 @@ and `srcset` attributes through `thumbnailSource` in
 larger, and decode asynchronously so Chrome caches thumbnail bitmaps rather than
 full-resolution screenshots. Modified clicks and
 [`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte) keep the
-original full-resolution image URL; the gallery mounts only the active slide and
-its immediate neighbors. Selecting an uploaded image or tool preview opens the
-shared [`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte)
+original full-resolution image URL, and the gallery mounts only the active slide
+and its immediate neighbors. Selecting an uploaded image or tool preview opens
+the shared [`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte)
 full-screen viewer, modelled on the Bluesky web client's lightbox. It browses
 the existing image strip: one message for uploads, or one tool-work stretch for
 tool images. The side buttons, Left/Right arrow keys, and a sideways drag page
@@ -1252,9 +1235,9 @@ provider marks reuse
 [`ProviderIcon.svelte`](../web/src/lib/settings/ProviderIcon.svelte) and its
 extension and endpoint mapping beside the selected model and picker group
 headings. On phones the model picker opens a native modal sheet that follows the
-visual viewport above the keyboard. Opening the sheet focuses its close button;
-search opens the keyboard only when tapped. Dialog and menu touches do not start
-the phone composer's session-drawer gesture.
+visual viewport above the keyboard. Opening the sheet focuses its close button,
+and search opens the keyboard only when tapped. Dialog and menu touches do not
+start the phone composer's session-drawer gesture.
 
 [`EffortBar.svelte`](../web/src/lib/EffortBar.svelte) opens a level menu
 directly above its button. The menu floats out of a canvas window's clipping and
@@ -1383,24 +1366,24 @@ The transform has consequences for what a window holds:
 Settings → personas uses
 [`PersonasSettings.svelte`](../web/src/lib/settings/PersonasSettings.svelte) to
 create, edit, duplicate, export, and archive catalog entries. Edits send body,
-include paths, metadata, and optional model/effort defaults to the catalog; they
+include paths, metadata, and optional model/effort defaults to the catalog, and
 never write source files. Duplicates start as standalone copies of the saved
 composed instructions, so relative includes from an external import do not break
 in the new scope. Model defaults use the shared model and reasoning selector.
 Reasoning defaults can remain unset or explicitly follow the profile, use the
 model default, or select a supported level through the capability-aware
-EffortBar; unknown stored explicit levels are kept rather than guessed. Save and
+EffortBar. Unknown stored explicit levels are kept rather than guessed. Save and
 archive use the ETag of the inspected revision. Conflicts refresh the catalog
-while retaining the error. The composed-instructions preview is read-only;
+while retaining the error. The composed-instructions preview is read-only, and
 source includes are resolved by the service.
 
-“Reload files…” explicitly scans the selected workspace and personal persona
+"Reload files..." explicitly scans the selected workspace and personal persona
 folders. The UI reports unchanged items, conflicts, and invalid files rather
 than silently overwriting a catalog revision. Reload does not watch files or
 change existing sessions. The same Settings section can switch a selected idle
 session to a discovered persona or clear it. Model and effort remain unchanged
-unless “Apply available persona defaults” is checked. This is an explicit
-configuration change; catalog edits and reloads do not live-select a persona.
+unless "Apply available persona defaults" is checked. This is an explicit
+configuration change, so catalog edits and reloads do not live-select a persona.
 The selector loads the full definition before submitting a generic prompt value
 and separate assistant label. Defaults are ordinary explicit model/effort
 fields, not a special core persona option. Successful saves, imports, archives,
@@ -1412,17 +1395,18 @@ before model choice. A workspace change clears the selection and ignores stale
 discovery replies. Model and effort controls stay disabled while discovery is
 pending. A missing optional catalog preserves ordinary creation. A persona's
 model can be selected even when its known profile omits that model from the
-catalog. Explicit model and effort choices still override persona defaults;
+catalog. Explicit model and effort choices still override persona defaults, and
 confirming a model retains a manual effort choice.
 
 Historical assistant entries keep a non-default speaker name captured when they
-were written. The history wire omits the ordinary `albedo` name; clients treat a
+were written. The history wire omits the ordinary `albedo` name. Clients treat a
 missing name as `albedo`, which uses the global assistant-name setting for
 display rather than the session's current assistant label. Live output uses
 `assistant_name` from the current session configuration. The pinned name also
 labels the ordinary composer placeholder. Notes, moved or locked states keep
 their own placeholders. Application branding, session titles, roles, and model
-display names remain separate. See [persona contracts](personas.md).
+display names remain separate. See
+[persona contracts](../extensions/personas/README.md).
 
 ## Settings
 
@@ -1473,8 +1457,10 @@ Use the grouped sidebar in a wide window or the section picker in a narrow
 window. Model accounts live under **providers**. For a service account, open
 **extensions** and choose the tool. See the
 [client conventions](contributing.md#preserve-client-conventions) for settings
-labels. Other settings pages include [web search](web-search.md),
-[webhooks](webhooks.md), and [Discord](discord.md). Their services enforce the
+labels. Other settings pages include
+[web search](../extensions/web_search/README.md),
+[webhooks](../extensions/webhooks/README.md), and
+[Discord](../extensions/discord/README.md). Their services enforce the
 corresponding daemon-side rules. A client view is not an authorization boundary.
 
 [`AccountsSettings.svelte`](../web/src/lib/settings/AccountsSettings.svelte)
@@ -1507,7 +1493,7 @@ page reloads `/auth` and the providers group, because the daemon creates or
 joins the service's profiles (see [authentication](auth.md)). Sign out never
 asks the page to repair profiles first. Its confirmation states what happens
 next. [`ToolSignIns.svelte`](../web/src/lib/settings/ToolSignIns.svelte) shows
-the selected tool’s service accounts (`kind: service`) alongside its settings. A
+the selected tool's service accounts (`kind: service`) alongside its settings. A
 saved account remains accessible when its extension stops offering sign-in.
 
 The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
@@ -1517,11 +1503,11 @@ its wire shapes.
 ## Board parking and catalog cache
 
 [`hosts.ts`](../web/src/lib/tiles/hosts.ts) keeps windows of up to
-`prefs.keptBoards` (1–6, default 3: active plus two parked; configured under
+`prefs.keptBoards` (1-6, default 3: active plus two parked, configured under
 Settings → Layout) recently visited open boards parked in its off-screen
 `#parking` container (`visibility: hidden`, `contain: strict`) across board
 switches instead of unmounting them. Chats, scroll offsets, iframes, and WebGL
-terminals survive board switches and reattach with `moveBefore`; closing a
+terminals survive board switches and reattach with `moveBefore`. Closing a
 window, closing a board tab, or deleting a board drops them so `#collect`
 unmounts them on the next frame. The board being left is parked before it goes:
 the setter of `boards.active` calls `hosts.shelter(id, false)`, because Svelte
@@ -1550,13 +1536,13 @@ A busy session's face, [`LiveFace.svelte`](../web/src/lib/LiveFace.svelte),
 steps on one shared clock in [`live.svelte.ts`](../web/src/lib/live.svelte.ts).
 Every frame of its animation sits laid out in one grid cell, and a tick only
 moves the colour to the next one. Changing the face's text instead lays out the
-whole page and makes Chrome hit-test it again for hover; toggling visibility
+whole page and makes Chrome hit-test it again for hover. Toggling visibility
 skips the layout but rebuilds the compositor layers. Both cost the page a frame
 of main-thread work twice a second for every streaming session in the rail.
 Giving the face its own compositing layer does not help. The `animateFaces`
 browser preference ("animate session faces") and
 `prefers-reduced-motion: reduce` hold every face on its first frame and stop the
-clock; offscreen faces and hidden tabs pause it too.
+clock. Offscreen faces and hidden tabs pause it too.
 
 The `blinkCursor` preference ("blink terminal cursor") is xterm's `cursorBlink`
 in [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte), read when a terminal
@@ -1595,14 +1581,13 @@ a dropped socket never replace the shell. Do not keep restart in options that
 later attaches reuse.
 
 [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte) draws with xterm's WebGL
-renderer. Its cursor blinks from a 600 ms timer; the DOM renderer's CSS blink
-animation keeps a focused page drawing 60 frames a second. Chrome keeps 16 WebGL
-contexts per page and takes the oldest back when another is made. xterm waits 3
-seconds for a lost context to come back, then the view drops the addon and the
-terminal stays on the DOM renderer, keeping its buffer. A browser without WebGL2
-starts on the DOM renderer. Each WebGL terminal holds its own glyph atlas and
-canvas, so many open terminals cost more memory than they do on the DOM
-renderer.
+renderer. Its cursor blinks from a 600 ms timer, whereas the DOM renderer's CSS
+blink animation keeps a focused page drawing 60 frames a second. Chrome keeps 16
+WebGL contexts per page and takes the oldest back when another is made. On
+`onContextLoss`, `PtyView.svelte` disposes the addon and the terminal stays on
+the DOM renderer, keeping its buffer. A browser without WebGL2 starts on the DOM
+renderer. Each WebGL terminal holds its own glyph atlas and canvas, so many open
+terminals cost more memory than they do on the DOM renderer.
 
 A canvas scaled with its window is a stretched bitmap, so a terminal on the
 board undoes the zoom it is drawn at, `zoomOf` its window: its box is that many
@@ -1678,5 +1663,5 @@ checks are separate from the automated gate.
 - [Change guidance](contributing.md)
 - [Terminal client](tui.md)
 - [Context inspector](context.md)
-- [Artifacts](artifacts.md)
+- [Artifacts](../extensions/artifacts/README.md)
 - [Workspaces](workspaces.md)

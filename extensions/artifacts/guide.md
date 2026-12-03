@@ -1,0 +1,74 @@
+# Artifacts
+
+An artifact is a versioned web page Albedo builds for you: a chart, diagram,
+prototype, comparison, small tool, or built app. It opens beside the chat in the
+web client, and as a browser link in the terminal client.
+
+The `artifacts` extension is enabled by default. Every version is kept, and
+artifacts outlive their originating session.
+
+## Ask for one
+
+Albedo makes an artifact unprompted when interactive output beats prose, or you
+can ask for one directly:
+
+> put these three layouts side by side in an artifact.
+
+> chart this benchmark output so i can toggle machines and compare runs.
+
+> build a small tool where i paste an access log and see the slowest requests.
+
+> make an artifact tracking open issues on this repo and keep it open on the
+> side.
+
+![An artifact titled Build times: three tiles for the median, the slowest run and the number of runs, over a line chart of three machines across fourteen days.](artifact-chart.png)
+
+![An artifact titled Slowest requests: a pasted access log on the left, and on the right its routes ranked by slowest time, the two over a second marked in red.](artifact-log.png)
+
+Pages can load charting, mapping, and 3D libraries from CDNs.
+
+## Iterate on an artifact
+
+Ask for changes in the same chat and Albedo writes a new version of the same
+artifact. Open artifact windows follow the newest version automatically.
+
+![An artifact titled Three layouts for the settings page: three cards, each with a small wireframe, a short description and a button to pick it.](artifact-pick.png)
+
+Artifacts can communicate with the chat:
+
+- Clicking a button inside the page can call `albedo.send(text)` to post a
+  message as you.
+- `localStorage` state persists across reloads and versions, and Albedo can read
+  that state and any page errors via `artifacts.state(id)` and
+  `artifacts.errors(id)`.
+
+## Live data
+
+Artifact pages run in a sandbox with network access and no access to Albedo or
+local files:
+
+- **Self-fetching**: a page can poll public APIs or endpoints reachable from
+  your browser.
+- **Daemon updates**: for repository, database, or remote data, ask Albedo to
+  update the artifact or put it on a
+  [schedule](../../docs/agents-and-worktrees.md):
+  `/schedule add every:3600 refresh the build-times artifact`.
+
+## Open, find, and delete
+
+- **Web client**: new artifacts open beside the chat (or inside it on a phone).
+  Press `a` or run **artifact: open...** in the command palette to switch
+  artifacts. **artifact: delete...** permanently deletes an artifact and all of
+  its versions.
+- **Terminal client**: the transcript shows
+  `↗ open artifact albedo made for you: <title>`. Open it to view in your
+  browser, and the tab reloads as new versions publish.
+
+## Limits
+
+A single file can be at most 16 MiB and a version at most 64 MiB. Directory
+uploads skip `.git`, `node_modules`, `.DS_Store`, and `__pycache__`. Treat
+artifact pages as untrusted agent-written code that has browser network access.
+
+See the [Artifacts extension reference](README.md) for storage and serving
+isolation details.

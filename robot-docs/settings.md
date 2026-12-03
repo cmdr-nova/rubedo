@@ -20,7 +20,7 @@ the changed documents with the group's next revision. A group's ETag covers its
 value and that revision. Conditional patches require `If-Match`. A missing
 precondition returns `428 precondition_required`, and a stale one returns
 `412 precondition_failed`. The `mcp` group checks servers through the installed
-`McpServersPlugin`. See [MCP](mcp.md#configure-servers).
+`McpServersPlugin`. See [MCP](../extensions/mcp/README.md#configure-servers).
 
 Saved documents and patches stay native JSON terms. Each patch value is checked
 where the candidate uses it, in a fixed order, so a patch with several faults
@@ -36,8 +36,8 @@ fall into these classes:
 - `409`: `invalid_default_profile`, `unknown_profile`, `profile_exists`,
   `catalog_changed`, and `settings_capacity`.
 - `503 settings_unavailable` with the reason: a busy lock or a failed recovery.
-- `503 settings_unavailable` with “Albedo could not complete the settings
-  request.” covers several failures. The daemon may be unable to read a saved
+- `503 settings_unavailable` with "Albedo could not complete the settings
+  request." covers several failures. The daemon may be unable to read a saved
   document, publish changes, or probe an MCP connection. It also returns this
   error when a saved section or a patch section such as `profiles` or
   `definitions` is present but is not an object.
@@ -49,26 +49,28 @@ fall into these classes:
 [`settings.projection`](../apps/albedo/src/albedo/settings/projection.gleam)
 builds read projections, including secret-presence information.
 [`settings.declared`](../packages/albedo_sdk/src/albedo_sdk/settings/declared.gleam)
-handles declared extension settings. A declared field takes a whole number,
-text, a limit, or a map of names to text (`settings.map`), where unset reads as
-empty. Field rules check only shape; what a map's names and values mean belongs
-to the section's `check`.
+handles declared extension settings across the six `settings.Kind` variants in
+[`settings.gleam`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam): `Info`
+(read-only value when the pane opens), `Whole` (integer in bounds, optionally
+unset), `Text` (non-blank string up to `text_limit` bytes, optionally unset),
+`Capped` (bounded integer or `no_limit`), `Pairs` (`settings.map`, string map up
+to `map_entries`), and `Choices` (`settings.choices`, rows mapped to `fixed`
+options or keys from a `Pairs` field). Field rules validate shape only, while
+semantic validation belongs to the section's `check`.
 
-A choices field (`settings.choices`) saves, for each row it sets, one of its
-fixed options or a name in the map field it names as `from`. Its `rows` run on
-every read of the group, so keep them cheap.
+A `Choices` field's `rows` callback runs on every read of the group, so keep it
+cheap.
 
 Provider validation belongs to
 [SDK profile decoding](../packages/albedo_sdk/src/albedo_sdk/profiles.gleam). A
-profile's `rotation` is saved as given (`failover`, `spread` or `first`; a patch
-with any other value answers `400 invalid_request`, and `null` clears it). Every
-read reports it, `failover` when it is absent or unknown; see
-[rotation](auth.md#rotation) for what it does with `account_ids`. A saved
-profile without an `extension` field belongs to `profiles.default_extension()`,
-because profiles saved before the field existed were OpenAI-compatible. Read a
-profile's extension with that default instead of naming the extension again. Do
-not assume every provider setting is a secret or that a presence indicator
-returns the credential value.
+profile's `rotation` is saved as given (`failover`, `spread`, or `first`). Other
+values return `400 invalid_request`, and `null` clears the setting. Reads report
+`failover` when absent or unknown. See [rotation](auth.md#rotation) for how it
+uses `account_ids`. A saved profile without an `extension` field belongs to
+`profiles.default_extension()`, because profiles saved before the field existed
+were OpenAI-compatible. Read a profile's extension with that default instead of
+naming the extension again. Do not assume every provider setting is a secret or
+that a presence indicator returns the credential value.
 
 ### Profile renames and deletions
 
@@ -112,15 +114,15 @@ The settings lock covers recovery, a fresh read, field validation, decoding, the
 section check, the change callback, encoding, final validation, and publication.
 The encoder returns `Set(key, value)` and `Remove(key)` edits. Omitted keys,
 including unknown keys, and other sections survive. Setting and removing the
-same key in one update is refused; use `Set(key, json.null())` to store null
+same key in one update is refused. Use `Set(key, json.null())` to store null
 rather than delete a key. Invalid existing data or a callback or validation
 error causes no update write. Success returns the final decoded and checked
 value after publication.
 
 Keep the callback, encoder, and section check pure and bounded. Do not call
 settings I/O from them or perform external effects. Keep secrets out of errors.
-This is a caller contract; the function types do not enforce purity. Use this
-API for single-section extension settings. Credentials and changes spanning
+This is a caller contract because the function types do not enforce purity. Use
+this API for single-section extension settings. Credentials and changes spanning
 documents keep their specialized owners and validation. See
 [persistence and recovery](#persistence-and-recovery) for the publication
 boundary and recovery limits.
@@ -196,7 +198,7 @@ content. Canonical clients interpret absent historical metadata as `albedo`, not
 the current assistant label. History captures attribution from timeline metadata
 in the same snapshot as each page, without rewriting transcript bodies or
 consulting current catalog heads. See [prompt values](prompts.md),
-[the persona library](personas.md), and
+[the persona library](../extensions/personas/README.md), and
 [prompt context](context.md#selected-prompts).
 
 ## Persistence and recovery
@@ -206,9 +208,9 @@ uses a home lock and a durable `.settings-recovery` record for grouped changes.
 Lock holders recover a committed record before reading or writing settings.
 Recovery publishes destination files sequentially, then removes the record.
 [`albedo_file/journal`](../packages/albedo_file/src/albedo_file/journal.gleam)
-writes and replays the record, the term `{settings_group, 1, Documents}`; the
-settings store chooses which documents a group may replace, their limits, and
-the messages. The lock coordinates participating readers. It does not make the
+writes and replays the record `{settings_group, 1, Documents}`. The settings
+store chooses which documents a group may replace, their limits, and the
+messages. The lock coordinates participating readers. It does not make the
 sequence atomic to external filesystem readers. Recovery errors report the
 failed step without exposing journal bytes, which can contain credentials.
 

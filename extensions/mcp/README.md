@@ -1,16 +1,227 @@
-# albedo_ext_mcp
+# MCP extensions (`albedo_ext_mcp`)
 
-`albedo_ext_mcp` opens session-owned MCP connections for configured servers and
-servers supplied by an editor.
+[The MCP package](src/albedo_ext_mcp.gleam) provides session-owned MCP
+connections and exposes discovered operations through Python. Configured servers
+and ACP editor-supplied servers use separate host routes and share the
+[`mcp` Python binding](../../python/albedo_plugins/mcp.py). See also the
+[MCP user guide](guide.md).
 
-- [`configured_extension`, `editor_extension`](src/albedo_ext_mcp.gleam) return
-  the extension declarations.
-- [`extension.gleam`](src/albedo_ext_mcp/extension.gleam) registers `mcp`
-  settings, server validation, sign-in resolution, and owned connection
-  preparation. `editor_extension` contributes the editor overlay separately.
-- The [Python binding](../../python/albedo_plugins/mcp.py) exposes `mcp.tools`,
-  `search`, `describe`, and `call`, plus discovered server bindings.
-- Configured and editor connections use separate host routes and share the
-  Python binding.
+- `"mcp"` (`configured_extension`, off by default): `requires: []`,
+  `tables: ["mcp_catalogues", "mcp_event_subscriptions"]`,
+  `uses: [capability.Inbox, capability.Selection]`. Initialises schema via
+  `extension_sql.initialise_schema` and `events_sql.initialise_schema`.
+- `"editor-mcp"` (`editor_extension`, on by default): `requires: []`,
+  `tables: []`, `uses: [capability.EditorOverlay]`.
 
-See [the mcp reference](../../robot-docs/mcp.md).
+## Configure servers
+
+The `mcp` settings section in
+[`extension.gleam`](src/albedo_ext_mcp/extension.gleam) accepts `stdio` and
+`http` servers. Stdio requires `command` and accepts `args`, `cwd`, and `env`.
+HTTP requires `url` and accepts `headers` and `bearerTokenEnvVar`. Environment
+and header values can be literal strings or `{"env": "VAR"}` references. Servers
+default to enabled. `enabledTools` and `disabledTools` filter discovered tools.
+Startup and call timeouts default to 20,000 and 60,000 milliseconds (both
+`1..3,600,000`). `retryMs` defaults to 30,000 (`1..3,600,000`). See
+`server_decoder` and `config_section` in
+[`extension.gleam`](src/albedo_ext_mcp/extension.gleam).
+
+The daemon saves server definitions in `extensions.json` and secrets in
+`creds.json`, reaching extension checks through `McpServersPlugin`
+([plugins](../../robot-docs/plugins.md#mcp-settings-and-editor-probes)).
+[`servers.gleam`](src/albedo_ext_mcp/servers.gleam) owns `validate_settings`,
+server names, the URL rule, and client transports. Validation never resolves
+environment references, which resolve when the transport starts.
+[`secrets.gleam`](src/albedo_ext_mcp/secrets.gleam) reads a server's
+`creds.json` entry and refuses files that are not regular files, exceed 1 MiB,
+or grant group or other permissions.
+[`settings.gleam`](../../apps/albedo/src/albedo/settings/settings.gleam) calls
+`validate` for each changed server, `check` when `validate_connection` is true,
+and `signed_out` when a patch sets `oauth` to null, even while `mcp` is
+disabled. If no extension contributes `McpServersPlugin`, saving a server fails
+with `503 mcp_unavailable`, while removing a server still works.
+
+HTTP OAuth sign-in uses `sign_in.resolve` and `sign_in.keep` (see
+[sign-in](../../robot-docs/auth.md#sign-in)). `keep` writes credentials to
+`creds.json` and preserves the prior client registration, and the exchange
+checks the grant's `issuer` against the authorization server.
+[`oauth.gleam`](src/albedo_ext_mcp/oauth.gleam) owns discovery, client
+registration, token exchange, and request tokens. Token responses must use
+`bearer` (case-insensitive) or omit `token_type`, and refreshes per server are
+single-flight. Record updates hold the settings lock via
+[`settings_documents.gleam`](../../packages/albedo_sdk/src/albedo_sdk/settings_documents.gleam).
+
+## Tools and lifecycle
+
+`"mcp"` prepares an `OwnedManagedPlugin` contribution and caches the last
+catalogue by server name and configuration fingerprint. Unavailable servers warn
+rather than failing preparation, and sessions refresh when catalogues change.
+Cold clients monitor both the preparer and runtime before opening their
+transport through discovery and caching, then transfer ownership to a connector
+before preparation returns. The host closes connections when the contribution
+closes. [`bundle.gleam`](src/albedo_ext_mcp/bundle.gleam) owns preparation
+entrypoints, calls, adoption, close, and settings and editor probes.
+
+Server names, descriptions, and results are untrusted data. An interrupted or
+failed call may still have caused external effects, so inspect state before
+retrying. Tool-reported errors set `isError`, while host failures raise
+`McpError`. [`dispatch.gleam`](src/albedo_ext_mcp/dispatch.gleam) builds
+requests and rejects responses over 4 MiB. `bundle.call` kills timed-out workers
+250 ms after the operation timeout and closes that client because an unanswered
+request leaves the connection in an unknown state.
+
+## Upstream events
+
+`"mcp"` supports poll delivery from the
+[Events beta specification](https://github.com/modelcontextprotocol/ext-events/blob/c77b84395eff0ae32f53b0516c2214fe276ed050/specification/beta/events/events.mdx)
+at revision `c77b84395eff0ae32f53b0516c2214fe276ed050` for modern `2026-07-28`
+servers advertising `io.modelcontextprotocol/events`. Push, webhook, and
+editor-supplied Events servers are not supported.
+
+```python
+event_types = await mcp.events.list("github")
+subscription = await mcp.events.subscribe(
+    "github", event_types[0].name, {"repository": "owner/project"},
+    max_age_ms=300_000,
+)
+await mcp.events.subscriptions()
+await mcp.events.resume(subscription.id)
+await mcp.events.unsubscribe(subscription.id)
+```
+
+Prefer coarse subscriptions with server-side filters over one subscription per
+item. Albedo adds no provider-specific event filters. Choose an event type with
+`poll` delivery. The first `events/poll` with a null cursor bootstraps the
+cursor, and `mcp.events.subscribe` is Albedo's local API rather than the
+webhook-only `events/subscribe` protocol method. Repeating `subscribe` with the
+same server, name, and arguments returns the existing subscription without
+replacing its cursor, configuration fingerprint, or `max_age_ms`. Unsubscribe
+first to change those options. Failures raise `McpError`.
+
+[`events_rpc.gleam`](src/albedo_ext_mcp/events_rpc.gleam) handles Python RPC,
+and [`events_wire.gleam`](src/albedo_ext_mcp/events_wire.gleam) decodes
+descriptors and occurrences. The daemon polls saved subscriptions and wakes a
+session through the [inbox](../../robot-docs/inbox.md) external-event path only
+when a poll returns new occurrences, waiting for any running turn to finish.
+Occurrences are untrusted data, not instructions or authorization.
+
+[`events_manager.gleam`](src/albedo_ext_mcp/events_manager.gleam) owns one
+durable connection per `(session, server)` independent of the tool bundle and
+Python kernel, resuming after daemon restart even for idle sessions. Every
+second it wakes pairs with due subscriptions. Idle workers recheck once a minute
+and close connections when none remain.
+
+Before starting a worker, the manager checks session standing. Disabling `mcp`
+globally or per session, or moving or importing a session, suspends polling, and
+suspended sessions recheck once a minute. Closed children and peers have their
+subscriptions (including paused ones) removed, and a 10-minute sweep cleans up
+closed sessions whose subscriptions are never due.
+
+Every network step (open, list, and each poll) takes one of eight FIFO leases.
+Workers waiting a minute without a lease leave their poll due. Event-type
+list-change bursts coalesce into one invalidation. A poll rejected with
+`HeaderMismatch` (`-32020`) refreshes event types and retries once. The manager
+stops before storage closes.
+
+[`events_ledger.gleam`](src/albedo_ext_mcp/events_ledger.gleam) stores
+subscriptions and cursors in `mcp_event_subscriptions`. Cursor advancement,
+recent event IDs, and inbox insertion commit in one transaction. A full inbox
+leaves the cursor unchanged for retry. Unsubscribing stops polling without
+clearing already queued inbox letters. Subscriptions transfer with sessions, and
+changed server fingerprints pause the subscription instead of replaying an old
+cursor against a changed server. `resume` also refuses a stale fingerprint.
+
+`truncated: true` warns that events may have been missed. Empty polls do not
+wake the model, so `truncated` stays visible in `subscriptions()` and arrives
+with the next nonempty batch. A null cursor indicates no replay history, so
+`truncated` is ignored. `max_age_ms` limits replay on the server and can cause a
+gap. Delivery is at-least-once: Albedo deduplicates up to the newest 128 event
+IDs (capped at 16 KiB) per subscription.
+
+Defaults are 64 subscriptions per session (`maxEventSubscriptionsPerSession`,
+`1..1024`), 1,024 per daemon (`maxEventSubscriptions`, `1..4096`), 16 KiB
+arguments, 50 events per poll, and 256 KiB per poll response and event catalogue
+(at most 256 types across 16 pages). Storage enforces hard ceilings of 1,024 per
+session and 4,096 per daemon on every insert including transfers. Poll
+scheduling respects `nextPollMs` above a 1-second floor, transient failures back
+off up to 5 minutes, and terminal failures pause the subscription with a reason
+shown by `subscriptions()`. Fixing the cause (such as signing in) allows
+`mcp.events.resume(id)` to continue from the saved cursor. Keep Events policy
+and SQL here and use the SDK inbox
+([contributing](../../robot-docs/contributing.md)).
+
+## Catalogue policy and cache
+
+[`catalogue.gleam`](src/albedo_ext_mcp/catalogue.gleam) owns filtering,
+advertised identifiers, operation schemas, summaries, and context and Python
+rendering. Keep operations and schemas typed without JSON text round trips
+([typed Gleam](../../robot-docs/contributing.md#write-gleam-and-keep-values-typed)).
+
+Tool and resource list failures fail discovery, while resource templates and
+prompts become empty on failure. Discovery allows at most 256 selected tools per
+server and 512 total operations across servers, rejecting duplicate advertised
+identifiers. [`param_headers.gleam`](src/albedo_ext_mcp/param_headers.gleam)
+validates `x-mcp-header` annotations (HTTP skips invalid tools with a warning,
+while stdio drops header mirroring).
+
+`catalogue.encode` and `catalogue.saved` store version 2 external-term caches as
+atom-keyed maps via
+[`term_codec.gleam`](../../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam).
+Keep the saved shape and `servers.fingerprint` encoding stable, and add any new
+cache key to `cache_atoms` (verified by
+[`catalogue_test.gleam`](test/albedo_ext_mcp/catalogue_test.gleam)).
+[`client.gleam`](src/albedo_ext_mcp/client.gleam) runs connections via
+[`albedo_ports`](../../packages/albedo_ports/src/albedo_ports.gleam) with no
+Erlang code here, using the restricted environment in
+[`subprocess.gleam`](../../packages/albedo_ports/src/albedo_ports/subprocess.gleam).
+
+## Preparation and connection ownership
+
+[`preparation.gleam`](src/albedo_ext_mcp/preparation.gleam) separates cached and
+cold discovery and closes cold clients if saving the cache throws. Catalogue
+validation runs before allocating watchers and connectors.
+[`connector.gleam`](src/albedo_ext_mcp/connector.gleam) and
+[`connection.gleam`](src/albedo_ext_mcp/connection.gleam) manage dial, refresh,
+waiters, and monitors. [`watcher.gleam`](src/albedo_ext_mcp/watcher.gleam)
+probes offline servers only on session activity (no idle timer) and refreshes
+between turns.
+
+[`owned.gleam`](src/albedo_ext_mcp/owned.gleam) starts connectors and the
+watcher monitoring both preparer and runtime. Until runtime adoption, only
+adoption and stop are handled while other messages queue. Adoption drops the
+preparer monitor and binds lifetime to the runtime, and `bundle.close` stops all
+owned processes within one shared deadline
+([lifecycle boundaries](../../robot-docs/contributing.md#preserve-extension-lifecycle-boundaries)).
+`endpoint.Seams` supplies the test hooks used by
+[`mcp_ownership_test.gleam`](../../apps/albedo/test/albedo/composition/mcp_ownership_test.gleam).
+
+## Editor servers over ACP
+
+`"editor-mcp"` resolves the ACP editor's overlay through `editor_mcp` routes
+([ACP](../../robot-docs/acp.md)). Its overlay and catalogues live in daemon
+memory only, and daemon settings take precedence on name collisions.
+
+Editors can forward `stdio` or Streamable HTTP servers (HTTP/HTTPS with host, no
+userinfo or fragment, literal headers, outbound `mcp` route, no redirects on
+cleanup). Editor credentials stay isolated from daemon OAuth and `creds.json`.
+Shared types live in
+[`editor_mcp.gleam`](../../packages/albedo_sdk/src/albedo_sdk/editor_mcp.gleam),
+and `Preparation.editor_overlay` binds to
+[`acp_overlay.resolve`](../../apps/albedo/src/albedo/acp/acp_overlay.gleam) to
+capture lookup and save capabilities atomically for that revision.
+
+## From Python
+
+`await mcp.tools(server=None)` lists operations,
+`await mcp.search(query, server=None, limit=10)` ranks them,
+`await mcp.describe(name)` returns one schema, and
+`await mcp.call(name, arguments=None, **kwargs)` calls an advertised name or
+`server/tool`. Boot-time catalogues also mint
+`await mcp.<server>.<tool>(**args)`. See
+[`mcp.py`](../../python/albedo_plugins/mcp.py).
+
+## Outbound routing
+
+The `mcp` [outbound route](../../robot-docs/network.md) applies to remote HTTP
+servers, discovery, and OAuth, resolved when a client starts. Stdio servers are
+not routed.

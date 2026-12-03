@@ -1,13 +1,20 @@
-# albedo_ext_mistral
+# Mistral (`albedo_ext_mistral`)
 
-`albedo_ext_mistral` connects Mistral API-key and browser-sign-in accounts to
-Mistral models.
+`"mistral"` ([`extension.gleam`](src/albedo_ext_mistral/extension.gleam), on by
+default) connects Mistral API-key and browser-signed-in accounts to Mistral
+models.
 
-- [`extension`](src/albedo_ext_mistral.gleam) returns the extension declaration.
-- [`extension.gleam`](src/albedo_ext_mistral/extension.gleam) contributes login,
-  the `mistral` model provider, and model lookup and listing.
-- [`wire`](src/albedo_ext_mistral/wire.gleam) handles Mistral Chat Completions,
-  thinking chunks, and replay conversion.
-- Account selection supplies the API key used for each request.
+- **Requires**: `["models"]`
+- **Uses**: `[]`
+- **Tables**: `[]`
+- **Plugins**: `LoginPlugin`, `ModelsPlugin`, `ModelProviderPlugin`
 
-See [the auth reference](../../robot-docs/auth.md).
+[`wire.gleam`](src/albedo_ext_mistral/wire.gleam) normalizes streamed thinking
+chunks, projects history replay for the selected reasoning effort without
+mutating stored replay, and maps tool call IDs before delegating to the shared
+Chat Completions codec. [`sign_in.gleam`](src/albedo_ext_mistral/sign_in.gleam)
+handles PKCE browser sign-in, checks console return URLs, polls status, and
+stores the resulting key account.
+
+See [authentication](../../robot-docs/auth.md#sign-in) and
+[provider requests](../../robot-docs/provider-requests.md).
