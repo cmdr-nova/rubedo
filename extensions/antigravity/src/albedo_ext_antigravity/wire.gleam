@@ -362,7 +362,10 @@ fn portable_parts(message: Message, model: Model) -> List(Json) {
   let calls =
     list.map(message.calls, fn(call) {
       let function =
-        [#("name", json.string(call.name)), #("args", arguments(call))]
+        [
+          #("name", json.string(call.name)),
+          #("args", gemini_request.arguments(call.arguments)),
+        ]
         |> when(catalog.correlates_calls(model), #("id", json.string(call.id)))
       [#("functionCall", json.object(function))]
       |> when(catalog.family(model) == family.Gemini, #(
@@ -372,16 +375,6 @@ fn portable_parts(message: Message, model: Model) -> List(Json) {
       |> json.object
     })
   list.append(text, calls)
-}
-
-fn arguments(call: types.ToolCall) -> Json {
-  case json.parse(call.arguments, decode.dict(decode.string, decode.dynamic)) {
-    Ok(_) ->
-      json.parse(call.arguments, decode.dynamic)
-      |> result.map(types.encode_value)
-      |> result.unwrap(json.object([]))
-    Error(_) -> json.object([])
-  }
 }
 
 /// Adjacent turns of one role merge: Claude routes reject repeated roles, and

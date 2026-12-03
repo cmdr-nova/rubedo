@@ -7,6 +7,7 @@
 //// encoder writes Gemini's documented chunk shape, independently of the
 //// reducer.
 
+import albedo_gemini/request
 import albedo_gemini/stream
 import albedo_model as types
 import albedo_property
@@ -281,4 +282,16 @@ fn text() -> Generator(String) {
 fn one_of(values: List(String)) -> Generator(String) {
   let assert [first, ..rest] = values
   qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
+}
+
+pub fn replay_wraps_non_object_gemini_arguments_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(3600)
+  use values <- albedo_property.run(
+    200,
+    qcheck.list_from(qcheck.bounded_int(-1000, 1000)),
+  )
+  let encoded = json.to_string(json.array(values, json.int))
+  let actual = request.arguments(encoded) |> json.to_string
+  assert json.parse(actual, decode.at(["value"], decode.list(decode.int)))
+    == Ok(values)
 }

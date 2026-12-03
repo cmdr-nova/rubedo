@@ -6,6 +6,7 @@ import albedo_ext_antigravity/catalog.{type Model}
 import albedo_ext_antigravity/family
 import albedo_ext_antigravity/wire
 import albedo_gemini/refusal
+import albedo_gemini/stream as gemini_stream
 import albedo_json/decoding
 import albedo_json/fields
 import albedo_model as types
@@ -260,9 +261,9 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
           }
       }
       use item <- result.map(
-        json.parse(
-          json.to_string(message(state.model, blocks, calls)),
-          types.replay_decoder(types.ChatCompletions),
+        types.replay_from_json(
+          types.ChatCompletions,
+          message(state.model, blocks, calls),
         )
         |> result.map_error(fn(error) {
           types.InvalidEvent(
@@ -443,7 +444,7 @@ fn read_usage(usage: Dynamic) -> Result(#(types.Usage, Option(Int)), Nil) {
   use thoughts <- result.try(fields.int_or(usage, "thoughtsTokenCount", 0))
   use cached <- result.try(fields.optional_int(usage, "cachedContentTokenCount"))
   use total <- result.map(fields.optional_int(usage, "totalTokenCount"))
-  #(to_usage(input, output, thoughts, cached), total)
+  #(gemini_stream.to_usage(input, output, cached, Some(thoughts)), total)
 }
 
 fn non_empty(signature: Option(String)) -> Option(String) {
@@ -465,16 +466,7 @@ fn chunk_decoder() -> decode.Decoder(Chunk) {
     use call <- decode.optional_field(
       "functionCall",
       None,
-      decode.optional({
-        use id <- decode.optional_field("id", "", decode.string)
-        use name <- decode.field("name", decode.string)
-        use args <- decode.optional_field(
-          "args",
-          dynamic.properties([]),
-          decode.dynamic,
-        )
-        decode.success(#(id, name, args))
-      }),
+      decode.optional(gemini_stream.function_call(decode.dynamic)),
     )
     decode.success(Part(text, thought, non_empty(signature), call))
   }
@@ -505,7 +497,10 @@ fn chunk_decoder() -> decode.Decoder(Chunk) {
       None,
       decode.optional(decode.int),
     )
-    decode.success(#(to_usage(input, output, thoughts, cached), total))
+    decode.success(#(
+      gemini_stream.to_usage(input, output, cached, Some(thoughts)),
+      total,
+    ))
   }
   let response = {
     use response_id <- decode.optional_field(
@@ -564,25 +559,6 @@ fn chunk_decoder() -> decode.Decoder(Chunk) {
     response,
   )
   decode.success(Chunk(..chunk, trace_id: trace_id))
-}
-
-/// Output keeps folding thoughts in; the thought count is also reported as
-/// reasoning so usage can tell the two apart.
-fn to_usage(
-  input: Int,
-  output: Int,
-  thoughts: Int,
-  cached: Option(Int),
-) -> types.Usage {
-  types.Usage(
-    input,
-    output + thoughts,
-    cached,
-    None,
-    None,
-    None,
-    Some(thoughts),
-  )
 }
 
 fn call_id() -> String {

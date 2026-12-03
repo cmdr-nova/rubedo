@@ -217,9 +217,9 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
           }
         })
       use item <- result.map(
-        json.parse(
-          json.to_string(message(text, thinking, calls)),
-          types.replay_decoder(types.ChatCompletions),
+        types.replay_from_json(
+          types.ChatCompletions,
+          message(text, thinking, calls),
         )
         |> result.map_error(fn(error) {
           types.InvalidEvent(
@@ -383,19 +383,29 @@ fn part_decoder() -> decode.Decoder(Part) {
       "functionCall",
       None,
       present(
-        object({
-          use id <- decode.optional_field("id", "", decode.string)
-          use name <- decode.field("name", decode.string)
-          use args <- decode.optional_field("args", dynamic.properties([]), {
+        object(
+          function_call({
             use _ <- decode.then(decode.dict(decode.string, decode.dynamic))
             decode.dynamic
-          })
-          decode.success(#(id, name, json.to_string(types.encode_value(args))))
+          }),
+        )
+        |> decode.map(fn(call) {
+          #(call.0, call.1, json.to_string(types.encode_value(call.2)))
         }),
       ),
     )
     decode.success(Part(text, thought, call))
   })
+}
+
+/// Decode a Gemini function call with the argument shape accepted by its endpoint.
+pub fn function_call(
+  arguments: decode.Decoder(dynamic.Dynamic),
+) -> decode.Decoder(#(String, String, dynamic.Dynamic)) {
+  use id <- decode.optional_field("id", "", decode.string)
+  use name <- decode.field("name", decode.string)
+  use args <- decode.optional_field("args", dynamic.properties([]), arguments)
+  decode.success(#(id, name, args))
 }
 
 fn usage_decoder() -> decode.Decoder(types.Usage) {
@@ -420,7 +430,8 @@ fn usage_decoder() -> decode.Decoder(types.Usage) {
   })
 }
 
-fn to_usage(
+/// Gemini reports candidate and thinking token counts separately.
+pub fn to_usage(
   prompt: Int,
   candidates: Int,
   cached: Option(Int),
