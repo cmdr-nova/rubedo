@@ -58,8 +58,8 @@ and put that directory on your `PATH`. If your update script builds only
 part tells the client where the checkout is, because the daemon runs from it:
 keep the checkout, and keep `gleam` on your `PATH`. If you move the checkout,
 set `ALBEDO_ROOT` to its new path. Run `uv sync --locked --project python` again
-when an update changes the kernel lockfile. If you use the web client, also
-rebuild it and restart the gateway after an update. See
+when an update changes `python/pyproject.toml` or `python/uv.lock`. If you use
+the web client, also rebuild it and restart the gateway after an update. See
 [Updating the web client](web.md#updating).
 
 Run the Cargo build again each time you update Albedo. After you install, run

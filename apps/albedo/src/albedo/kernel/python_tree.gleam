@@ -55,31 +55,100 @@ pub type Missing {
 pub fn local_paths() -> Result(#(String, String), Missing) {
   case priv.shipped("python/albedo_kernel.py") {
     None -> Error(Unavailable("albedo's priv directory is missing"))
-    Some(script) -> {
-      let script = absname(script)
-      let development = join(dirname(script), ".venv/bin/python")
-      let path = case albedo_env.lookup("ALBEDO_KERNEL_PYTHON") {
-        Some(path) -> {
-          case string.starts_with(path, "/") {
-            True ->
-              subprocess.on_path(path)
-              |> result.replace_error(Unavailable(
-                "kernel interpreter is not executable: " <> path,
-              ))
-            False ->
-              Error(Unavailable("ALBEDO_KERNEL_PYTHON must be an absolute path"))
-          }
-        }
-        None ->
-          case albedo_file.is_regular(development) {
-            True -> Ok(development)
-            False ->
-              subprocess.on_path("python3")
-              |> result.replace_error(Unavailable("python3 not found on PATH"))
-          }
+    Some(script) ->
+      local_paths_in(script, albedo_env.lookup("ALBEDO_KERNEL_PYTHON"))
+  }
+}
+
+/// Resolve a local launch against the given kernel script and override.
+pub fn local_paths_in(
+  script: String,
+  override: Option(String),
+) -> Result(#(String, String), Missing) {
+  let script = absname(script)
+  let root = dirname(script)
+  let development = join(root, ".venv/bin/python")
+  let path = case override {
+    Some(path) ->
+      case string.starts_with(path, "/") {
+        True ->
+          subprocess.on_path(path)
+          |> result.replace_error(Unavailable(
+            "kernel interpreter is not executable: " <> path,
+          ))
+        False ->
+          Error(Unavailable("ALBEDO_KERNEL_PYTHON must be an absolute path"))
       }
-      result.map(path, fn(python) { #(python, script) })
+    None ->
+      case albedo_file.is_regular(development) {
+        True -> checkout_python(root, development)
+        False ->
+          subprocess.on_path("python3")
+          |> result.replace_error(Unavailable("python3 not found on PATH"))
+      }
+  }
+  result.map(path, fn(python) { #(python, script) })
+}
+
+// uv and stdlib venv record the interpreter version under different keys.
+// Only reject a known stale environment, without starting Python to probe it.
+fn checkout_python(root: String, python: String) -> Result(String, Missing) {
+  let versions = {
+    use requirement <- result.try(
+      setting(join(root, "pyproject.toml"), ["requires-python"]),
+    )
+    use floor <- result.try(case string.split(requirement, "\"") {
+      ["", ">=" <> floor, ""] -> Ok(floor)
+      _ -> Error(Nil)
+    })
+    use #(minimum_major, minimum_minor) <- result.try(major_minor(floor))
+    use version <- result.try(
+      setting(join(root, ".venv/pyvenv.cfg"), ["version_info", "version"]),
+    )
+    use #(major, minor) <- result.map(major_minor(version))
+    let stale =
+      major < minimum_major
+      || { major == minimum_major && minor < minimum_minor }
+    #(stale, version, floor)
+  }
+  case versions {
+    Ok(#(True, version, floor)) ->
+      Error(Unavailable(
+        python
+        <> " uses Python "
+        <> version
+        <> "; the kernel requires Python "
+        <> floor
+        <> " or newer. Run `uv sync --locked --project python` from the checkout root.",
+      ))
+    _ -> Ok(python)
+  }
+}
+
+fn setting(file: String, keys: List(String)) -> Result(String, Nil) {
+  use bytes <- result.try(albedo_file.read(file))
+  use text <- result.try(bit_array.to_string(bytes))
+  string.split(text, "\n")
+  |> list.find_map(fn(line) {
+    case string.split_once(line, "=") {
+      Ok(#(key, value)) ->
+        case list.contains(keys, string.trim(key)) {
+          True -> Ok(string.trim(value))
+          False -> Error(Nil)
+        }
+      Error(Nil) -> Error(Nil)
     }
+  })
+}
+
+fn major_minor(version: String) -> Result(#(Int, Int), Nil) {
+  case string.split(version, ".") {
+    [major, minor, ..] -> {
+      use major <- result.try(int.parse(major))
+      use minor <- result.map(int.parse(minor))
+      #(major, minor)
+    }
+    _ -> Error(Nil)
   }
 }
 

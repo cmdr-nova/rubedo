@@ -11,14 +11,18 @@ described in [Python kernel state](kernel-state.md).
 
 The [kernel project](../python/pyproject.toml) declares the Python version and
 package requirements. Its [lockfile](../python/uv.lock) pins their resolution.
-Outside Nix, run `uv sync --locked --project python` after pulling changes to
-the lockfile. Local launches use the absolute interpreter in
-`ALBEDO_KERNEL_PYTHON` when set, then the kernel project's `.venv/bin/python`
-when present, otherwise `python3` on `PATH`. Packaged launches set the
-interpreter. The [Nix development shell](../nix/devShells.nix) defaults to its
-built kernel environment.
+Outside Nix, run `uv sync --locked --project python` from the checkout root
+after pulling changes to the project or lockfile. Local launches use the
+absolute interpreter in `ALBEDO_KERNEL_PYTHON` when set, then the kernel
+project's `.venv/bin/python` when present, otherwise `python3` on `PATH`.
+Packaged launches set the interpreter. The
+[Nix development shell](../nix/devShells.nix) defaults to its built kernel
+environment.
 [Local launch selection](../apps/albedo/src/albedo/kernel/python_tree.gleam)
-also supplies the interpreter for the kernel's local helpers.
+also supplies the interpreter for the kernel's local helpers. It rejects the
+checkout virtual environment when its recorded Python version is below the
+project minimum. Run the sync command to rebuild that environment. The daemon
+does not update it on startup.
 
 The project owns every package a cell may rely on: `dill` and Pydantic v2
 (`pydantic>=2,<3`, with its `pydantic-core`, `annotated-types`,

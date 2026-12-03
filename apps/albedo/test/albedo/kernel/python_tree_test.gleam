@@ -19,7 +19,7 @@ import gleam/dict.{type Dict}
 import gleam/erlang/charlist
 import gleam/int
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/set.{type Set}
 import gleam/string
 import qcheck.{type Generator}
@@ -62,6 +62,24 @@ fn write(path: String, text: String) -> Nil {
   let assert Ok(Nil) =
     albedo_file.write_private(path, bit_array.from_string(text))
   Nil
+}
+
+pub fn a_checkout_rejects_its_stale_uv_interpreter_until_resynced_test() -> Nil {
+  let dir = scratch()
+  use <- defer(fn() { shell("rm -rf " <> dir) })
+  let script = dir <> "/albedo_kernel.py"
+  let interpreter = dir <> "/.venv/bin/python"
+  let config = dir <> "/.venv/pyvenv.cfg"
+  write(dir <> "/pyproject.toml", "[project]\nrequires-python = \">=3.14\"\n")
+  write(script, "pass")
+  write(interpreter, "")
+  write(config, "implementation = CPython\nversion_info = 3.13.11\n")
+  let assert Error(python_tree.Unavailable(reason)) =
+    python_tree.local_paths_in(script, None)
+  assert string.contains(reason, "uv sync --locked --project python")
+
+  write(config, "implementation = CPython\nversion_info = 3.14.8\n")
+  assert python_tree.local_paths_in(script, None) == Ok(#(interpreter, script))
 }
 
 /// Source trees, each with its own bridge, by their bundle digests.
