@@ -9,20 +9,24 @@
 //// connecting or reconnecting. These replaced the fatal-close and
 //// line-in-flight cases of e2e/discord_test.py, which needed a real bot
 //// against a fake gateway, a three-second sleep, and an inspection probe
-//// that held the reader. A bot started while the memory peer may still
-//// register delivers messages the peer never captures, so none starts
-//// until the peer settles.
+//// that held the reader. A bot started before startup settles delivers
+//// messages the memory peer never captures, and one started by a Discord
+//// extension the host quarantined injects messages it should not, so none
+//// starts until startup settles with Discord active.
 
 import albedo/history/conversation
 import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/support/store_fixture
+import albedo_ext_discord/extension as discord_extension
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
 import albedo_ext_discord/memory
 import albedo_ext_discord/port
 import albedo_model as types
+import albedo_sdk/extension
 import albedo_sdk/peers
+import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -176,25 +180,43 @@ pub fn a_line_from_before_a_disable_cannot_undo_it_test() -> Nil {
   stop(gateway)
 }
 
-pub fn no_bot_starts_until_the_memory_peer_settles_test() -> Nil {
+pub fn no_bot_starts_until_startup_settles_test() -> Nil {
   let assert Ok(#(registry, stop_registry)) = peers.start(["discord", "honcho"])
-  let discord = peers.scope(registry, "discord")
-  let hooks =
-    memory.Hooks(
-      settled: fn() {
-        peers.lookup_status(discord, peers.discord_memory()) != peers.Starting
-      },
-      capture: fn(_, _) { Ok(False) },
-      wake: fn(_) { Nil },
-    )
-  let #(_db, gateway, launches) = start_gated(Some(hooks))
+  let #(_db, gateway, launches) = start_gated(Some(production_hooks(registry)))
   manager.reconcile(gateway)
   none_launched(launches)
-  // Honcho failed startup: the peer is settled as unavailable, so bots run.
-  peers.retain(registry, ["discord"])
-  manager.reconcile(gateway)
+  // Startup settles with Discord active: the next periodic tick launches the
+  // bot without an explicit reconcile.
+  peers.retain(registry, ["discord", "honcho"])
   let launch = launched(launches)
   assert launch.token == "token-a"
   stop(gateway)
   stop_registry()
+}
+
+pub fn a_quarantined_discord_starts_no_bot_test() -> Nil {
+  let assert Ok(#(registry, stop_registry)) = peers.start(["discord", "honcho"])
+  let #(_db, gateway, launches) = start_gated(Some(production_hooks(registry)))
+  peers.retain(registry, ["honcho"])
+  manager.reconcile(gateway)
+  none_launched(launches)
+  stop(gateway)
+  stop_registry()
+}
+
+/// The hooks Discord's startup builds, on a handle scoped to Discord.
+fn production_hooks(registry: peers.Peers) -> memory.Hooks {
+  let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
+  discord_extension.memory_hooks(extension.Startup(
+    inbox.extension_inbox(),
+    fn(_, _, _) { Nil },
+    selection.Selection(
+      enabled_by_default: fn(name) { name == "discord" },
+      session_allows: fn(_, _, name) { name == "discord" },
+      raised_caps: fn() { [] },
+      raise_cap: fn(_, _) { Ok(Nil) },
+    ),
+    peers.scope(registry, "discord"),
+    storage.new(db, "discord", ledger.tables),
+  ))
 }

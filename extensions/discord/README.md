@@ -36,11 +36,13 @@ connect with a memory peer extension at runtime:
   and send `!recall` answers through `manager.memory_reply`.
 - `memory_hooks` bridges settlement, capture, and wake signals to
   `peers.discord_memory()` (`DiscordMemory`).
-  - `hooks.settled` holds once the memory peer's status is no longer `Starting`.
-    Until then the gateway manager's reconciliation
+  - `hooks.settled` holds once `peers.settlement(host.peers)` is `Active`: the
+    host has settled startup and Discord survived quarantine. Until then the
+    gateway manager's reconciliation
     ([`manager.gleam`](src/albedo_ext_discord/manager.gleam)) starts no bot, so
-    no message can arrive that Honcho would miss. Bots start on the first tick
-    after the host settles peers at the end of startup.
+    no message can arrive that Honcho would miss, and a quarantined Discord
+    never runs bots. This holds whether or not Honcho is installed. Bots start
+    on the first tick after startup settles.
   - When `discord` is enabled by default and allowed for the session,
     `hooks.capture` inspects
     `peers.lookup_status(host.peers, peers.discord_memory())`. `Present(peer)`

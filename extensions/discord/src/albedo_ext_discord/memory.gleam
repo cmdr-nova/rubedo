@@ -27,9 +27,10 @@ pub type Capture =
 
 pub type Hooks {
   Hooks(
-    /// False while the memory peer may still register. The gateway manager
-    /// starts no bot until this holds, so no message arrives that the peer
-    /// could miss.
+    /// True once the host has settled startup with Discord still active. The
+    /// gateway manager starts no bot until then, so a quarantined Discord
+    /// never runs bots and no message arrives that the memory peer could
+    /// miss.
     settled: fn() -> Bool,
     capture: Capture,
     wake: fn(String) -> Nil,

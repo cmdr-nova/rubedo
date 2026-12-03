@@ -317,11 +317,15 @@ provider contracts:
   values. See [extension settings](#extension-settings).
 - [`sdk/credentials`](../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
   handles credential recovery, persistence, notifications, `mcp_secrets`, and
-  `update_section` updates to a named section in `creds.json`. Its `change`
-  callback may update other sections under the reentrant settings lock; the
-  document is reread before merging so those writes survive, and a nested update
-  to the same section is refused. `text` and `lenient_text` treat missing or
-  non-string credential fields as empty strings.
+  `update_section` updates to an extension-owned section of `creds.json`. Only
+  the sections in `credentials.extension_sections` (`honcho`, `mcp`) are
+  writable this way; `accounts` and every other section belong to the host's
+  credential store. Its `change` callback may update other sections under the
+  reentrant settings lock, and the document is reread before merging so those
+  writes survive. A nested update to a section whose update is already running
+  fails before its callback runs, so the outer update's result is what persists.
+  `text` and `lenient_text` treat missing or non-string credential fields as
+  empty strings.
 - [`sdk/key_accounts`](../packages/albedo_sdk/src/albedo_sdk/key_accounts.gleam)
   builds typed snapshots of profile-bound key accounts. `fast_mode` selects the
   current connection before invoking the provider's support callback, and a
@@ -1124,6 +1128,12 @@ and `peers.discord_gateway()` (publisher `"discord"`, consumer `"honcho"`).
 
 `peers.lookup` maps `Present(service)` to `Some(service)` and every other
 `Status` to `None`.
+
+`peers.settlement` tells a scoped handle whether its own extension survived
+startup: `Pending` until the host settles the active set (or while the registry
+does not answer), then `Active` or `Inactive` (quarantined, or the registry has
+stopped). A startup worker that acts on outside input should wait for `Active`,
+because the host can quarantine an extension after its startup already ran.
 
 During `extension.install`, the host wraps `host.peers` with
 `peers.scope(host.peers, extension.name)` before gating `Startup`, so

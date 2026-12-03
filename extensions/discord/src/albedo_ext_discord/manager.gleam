@@ -20,6 +20,7 @@ import albedo_http/route
 import albedo_process/actor_call
 import albedo_sdk/input
 import albedo_sdk/network
+import albedo_sdk/peers
 import albedo_sdk/storage
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -249,32 +250,43 @@ pub fn memory_reply(
   channel: String,
   message: String,
   answer: String,
-) -> Result(Nil, String) {
-  use part <- list.try_each(scalars.chunks(answer, 2000))
-  use helper <- result.try(
-    actor_call.try_call(subject(manager), request_timeout, MemoryReply(
-      session,
-      bot,
-      channel,
-      message,
-      _,
-    ))
-    |> result.replace_error("Discord manager is unavailable")
-    |> result.flatten,
-  )
-  port.call(
-    helper,
-    [
-      #("op", json.string("send")),
-      #("channel_id", json.string(channel)),
-      #("content", json.string(part)),
-      #("reply_to", json.string(message)),
-      #("require_reply", json.bool(True)),
-      #("files", json.array([], json.string)),
-    ],
-    request_timeout,
-  )
-  |> result.replace(Nil)
+) -> Result(Nil, peers.ReplyFailure) {
+  scalars.chunks(answer, 2000)
+  |> list.index_map(fn(part, index) { #(index, part) })
+  |> list.try_each(fn(entry) {
+    let #(index, part) = entry
+    // Once a part went out, Discord has published some of the answer.
+    let refused = case index {
+      0 -> peers.NotSent
+      _ -> peers.MaybeSent
+    }
+    use helper <- result.try(
+      actor_call.try_call(subject(manager), request_timeout, MemoryReply(
+        session,
+        bot,
+        channel,
+        message,
+        _,
+      ))
+      |> result.replace_error("Discord manager is unavailable")
+      |> result.flatten
+      |> result.map_error(refused),
+    )
+    port.call(
+      helper,
+      [
+        #("op", json.string("send")),
+        #("channel_id", json.string(channel)),
+        #("content", json.string(part)),
+        #("reply_to", json.string(message)),
+        #("require_reply", json.bool(True)),
+        #("files", json.array([], json.string)),
+      ],
+      request_timeout,
+    )
+    |> result.replace(Nil)
+    |> result.map_error(peers.MaybeSent)
+  })
 }
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
@@ -707,6 +719,10 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
 }
 
 /// READY or RESUMED: record who the bot is, then ask for what it missed.
+/// The manager handles a generation's lines in order, so the cursors read
+/// here are the ones saved before any live event that follows READY; a
+/// catch-up that read them later could start after such an event and skip
+/// the messages sent before it.
 fn online(db: storage.Storage, bot: String, live: Live, status: Status) -> Nil {
   case status.user {
     Some(user) -> {
@@ -723,32 +739,32 @@ fn online(db: storage.Storage, bot: String, live: Live, status: Status) -> Nil {
     None -> Nil
   }
   case live.bot {
-    Some(helper) -> {
-      process.spawn_unlinked(fn() { catch_up(db, bot, helper) })
-      Nil
-    }
+    Some(helper) ->
+      case ledger.cursors(db, bot) {
+        Ok([_, ..] as cursors) -> {
+          process.spawn_unlinked(fn() { catch_up(helper, cursors) })
+          Nil
+        }
+        _ -> Nil
+      }
     None -> Nil
   }
 }
 
-fn catch_up(db: storage.Storage, bot: String, helper: port.Bot) -> Nil {
-  case ledger.cursors(db, bot) {
-    Ok([_, ..] as cursors) -> {
-      let request = [
-        #("op", json.string("catch_up")),
-        #(
-          "channels",
-          json.array(cursors, fn(cursor) {
-            json.object([
-              #("channel_id", json.string(cursor.0)),
-              #("after", json.string(cursor.1)),
-            ])
-          }),
-        ),
-      ]
-      let _ = port.call(helper, request, catch_up_timeout)
-      Nil
-    }
-    _ -> Nil
-  }
+/// Asks the bot for each channel's messages after its saved cursor.
+fn catch_up(helper: port.Bot, cursors: List(#(String, String))) -> Nil {
+  let request = [
+    #("op", json.string("catch_up")),
+    #(
+      "channels",
+      json.array(cursors, fn(cursor) {
+        json.object([
+          #("channel_id", json.string(cursor.0)),
+          #("after", json.string(cursor.1)),
+        ])
+      }),
+    ),
+  ]
+  let _ = port.call(helper, request, catch_up_timeout)
+  Nil
 }

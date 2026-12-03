@@ -9,6 +9,7 @@ import albedo_ext_honcho/client
 import albedo_ext_honcho/config
 import albedo_ext_honcho/generated/sql/discord_sql as sql
 import albedo_ext_honcho/ledger
+import albedo_sdk/peers
 import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/sessions
@@ -39,7 +40,7 @@ pub type Allowed =
   fn(String, String, String, String, String) -> Result(Bool, String)
 
 pub type Reply =
-  fn(String, String, String, String, String) -> Result(Nil, String)
+  fn(String, String, String, String, String) -> Result(Nil, peers.ReplyFailure)
 
 fn key(parts: List(String)) -> String {
   let encoded = json.array(parts, json.string) |> json.to_string
@@ -184,23 +185,13 @@ fn deliver(
     |> result.map_error(client.Retry)
   }
   case job.recall, job.attempted {
-    1, _ -> {
+    1, 0 -> {
       use _ <- result.try(client.ensure(dest, remote, check))
       use answer <- result.try(client.chat(dest, remote, job.content, check))
-      // Discord's send has no idempotency token. Consume the command before
-      // dispatch, so a lost reply receipt cannot publish the answer twice.
-      use _ <- result.try(
-        claim(allowed, access, job, sql.finish(_, job.id))
-        |> result.map_error(client.Retry),
-      )
-      let bounded = scalars.take(answer, 1000) |> string.trim
-      case bounded {
-        "" -> Ok(Nil)
-        _ ->
-          reply(job.session, job.bot, job.channel, job.message, bounded)
-          |> result.map_error(client.Refused)
-      }
+      send_recall(allowed, access, job, answer, reply)
     }
+    // A dispatch began before a restart and its outcome is unknown.
+    1, _ -> finish()
     _, 0 -> {
       use _ <- result.try(client.ensure(dest, remote, check))
       case
@@ -232,6 +223,46 @@ fn deliver(
         Some(_) -> finish()
         None -> Error(client.Unknown("Awaiting a Discord message receipt"))
       }
+    }
+  }
+}
+
+/// Reply to recall `job` with `answer` at most once. Discord's send has no
+/// idempotency token, so the transaction that rechecks the job's authorization
+/// also marks it dispatched, and a job still marked on a later step is dropped.
+/// A reply refused before anything reached Discord clears the mark, so the job
+/// is asked and sent again once the bot is online.
+pub fn send_recall(
+  allowed: Allowed,
+  access: ledger.Access,
+  job: sql.PendingRow,
+  answer: String,
+  reply: Reply,
+) -> Result(Nil, client.Failure) {
+  let finish = fn() {
+    storage.writing(access.storage, sql.finish(_, job.id))
+    |> result.map_error(client.Retry)
+  }
+  use _ <- result.try(
+    claim(allowed, access, job, sql.attempt(_, 1, job.id))
+    |> result.map_error(client.Retry),
+  )
+  let sent = case scalars.take(answer, 1000) |> string.trim {
+    "" -> Ok(Nil)
+    bounded -> reply(job.session, job.bot, job.channel, job.message, bounded)
+  }
+  case sent {
+    Ok(Nil) -> finish()
+    Error(peers.NotSent(reason)) -> {
+      use _ <- result.try(
+        storage.writing(access.storage, sql.attempt(_, 0, job.id))
+        |> result.map_error(client.Retry),
+      )
+      Error(client.Retry(reason))
+    }
+    Error(peers.MaybeSent(reason)) -> {
+      use _ <- result.try(finish())
+      Error(client.Refused(reason))
     }
   }
 }

@@ -9,6 +9,7 @@
 //// The SDK readers in `host_readers` take a raw connection and access a
 //// session's stored data without capability checks, so only core calls them.
 
+import albedo_lint/expressions
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
@@ -99,10 +100,7 @@ pub fn rule(index: Index) -> rule.Rule {
         _ -> {
           let library =
             list.all(paths, fn(path) { is_ok(layout.library_of(path)) })
-          list.append(
-            blocked_imports(module),
-            restricted_uses(module, source, library),
-          )
+          list.append(blocked_imports(module), restricted_uses(module, library))
         }
       }
     },
@@ -164,7 +162,6 @@ type Restriction {
 /// reader, qualified under any alias or imported unqualified.
 fn restricted_uses(
   module: glance.Module,
-  source: String,
   library: Bool,
 ) -> List(rule.RuleError) {
   let host_pairs =
@@ -213,11 +210,10 @@ fn restricted_uses(
   // Every `qualifier.member` naming an import counts, even when a local shares
   // the qualifier: Gleam falls back to the module when the local's type has no
   // such field, and the lint has no types to tell the two apart.
-  let schema =
-    rule.new(name: "albedo_extension_raw_store")
-    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
+  let qualified =
+    list.flat_map(expressions.in_module(module), fn(expression) {
       case expression {
-        glance.FieldAccess(_, glance.Variable(_, qualifier), function) ->
+        glance.FieldAccess(span, glance.Variable(_, qualifier), function) ->
           case list.key_find(qualifiers, qualifier) {
             Ok(path) ->
               case find_restriction(restricted, path, function) {
@@ -229,7 +225,7 @@ fn restricted_uses(
         _ -> []
       }
     })
-  list.append(unqualified, rule.visit_module(module:, schema:, source:).0)
+  list.append(unqualified, qualified)
 }
 
 fn find_restriction(

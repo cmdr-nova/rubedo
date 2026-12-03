@@ -163,32 +163,42 @@ pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
   credential_store.mcp(home) |> result.map_error(atom.to_dynamic)
 }
 
-/// Atomically read, change, and save one section of `creds.json` under `home`'s
-/// settings lock. Unchanged sections skip committing.
+/// The `creds.json` sections extensions may rewrite through `update_section`,
+/// each named for the extension that owns it. Every other section, `accounts`
+/// above all, belongs to the host's credential store. Add a section here when
+/// an extension takes ownership of one.
+pub const extension_sections = ["honcho", "mcp"]
+
+/// Atomically read, change, and save one extension-owned section of
+/// `creds.json` (`extension_sections`) under `home`'s settings lock. Unchanged
+/// sections skip committing.
 ///
 /// The lock is reentrant, so `change` may update other sections. The document
-/// is read again before merging so those updates survive; a nested update to
-/// this same section is refused rather than silently overwritten.
+/// is read again before merging so those updates survive. A nested update to
+/// a section whose update is already running is refused before its `change`
+/// runs, so only the outer update writes that section.
 pub fn update_section(
   home: String,
   section: String,
   change: fn(Dict(String, Dynamic)) -> Result(Dict(String, Dynamic), String),
 ) -> Result(Nil, String) {
   use <- bool.guard(
-    section == "",
-    Error("credential section name cannot be empty"),
+    !list.contains(extension_sections, section),
+    Error("credential section " <> section <> " is not extension-owned"),
+  )
+  let key = SectionUpdate(home, section)
+  use <- bool.guard(
+    updating(key),
+    Error("credential section " <> section <> " is already being updated"),
   )
   settings_documents.with_lock(home, fn() {
+    use <- marking(key)
     use #(_, current) <- result.try(read_section(home, section))
     use next <- result.try(change(current))
     case next == current {
       True -> Ok(Nil)
       False -> {
-        use #(document, latest) <- result.try(read_section(home, section))
-        use <- bool.guard(
-          latest != current,
-          Error("credential section " <> section <> " changed during update"),
-        )
+        use #(document, _) <- result.try(read_section(home, section))
         let updated = dict.insert(document, section, dyn(next))
         settings_documents.commit_group(
           home,
@@ -198,6 +208,29 @@ pub fn update_section(
     }
   })
 }
+
+/// The process-dictionary key marking an `update_section` in progress.
+type SectionUpdate {
+  SectionUpdate(home: String, section: String)
+}
+
+fn updating(key: SectionUpdate) -> Bool {
+  get_mark(key) == atom.to_dynamic(atom.create("updating"))
+}
+
+fn marking(key: SectionUpdate, run: fn() -> a) -> a {
+  put_mark(key, atom.create("updating"))
+  albedo_protect.finally(run, fn() { erase_mark(key) })
+}
+
+@external(erlang, "erlang", "put")
+fn put_mark(key: SectionUpdate, value: atom.Atom) -> Dynamic
+
+@external(erlang, "erlang", "erase")
+fn erase_mark(key: SectionUpdate) -> Dynamic
+
+@external(erlang, "erlang", "get")
+fn get_mark(key: SectionUpdate) -> Dynamic
 
 /// The whole `creds.json` document and its `section` object.
 fn read_section(

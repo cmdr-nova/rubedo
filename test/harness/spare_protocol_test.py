@@ -19,6 +19,22 @@ import unittest
 
 PYTHON = Path(__file__).resolve().parents[2] / "python"
 
+# Preload one bare and one qualified plugin name and report which of their
+# modules were loaded before and after.
+PRELOAD_PROBE = """
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import albedo_spare
+
+loaded = ["albedo_plugins.checklist", "albedo_plugins.memory"]
+before = [name for name in loaded if name in sys.modules]
+albedo_spare.preimport(["checklist", "albedo_plugins.memory"])
+after = [name for name in loaded if name in sys.modules]
+print(json.dumps({"before": before, "after": after, "loaded": loaded}))
+"""
+
 
 class SpareProtocolTest(unittest.TestCase):
     def test_unused_spare_exits_cleanly_on_eof(self):
@@ -51,6 +67,20 @@ class SpareProtocolTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 self.assertIn("ready", json.loads(result.stdout))
+
+    def test_preimport_loads_bare_and_qualified_module_names(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", PRELOAD_PROBE, str(PYTHON)],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["before"], [])
+        self.assertEqual(report["after"], report["loaded"])
 
     def test_partial_adoption_is_still_an_error(self):
         result = subprocess.run(

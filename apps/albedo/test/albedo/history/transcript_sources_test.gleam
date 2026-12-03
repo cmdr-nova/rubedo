@@ -209,11 +209,25 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
       3,
       3,
       [],
-      fn(acc, row) {
-        transcript.Continue([fingerprint(row.entry.input), ..acc])
-      },
+      fn(acc, row) { transcript.Continue([row.entry.input, ..acc]) },
     )
-  reused |> should.equal([fingerprint(types.UserImage("reuse", [third]))])
+  list.map(reused, fingerprint)
+  |> should.equal([fingerprint(types.UserImage("reuse", [third]))])
+  // Each fold has returned and its page snapshots have ended, so the lazy
+  // readers it handed out must open their own reads. `image_store.bytes` on a
+  // host handle falls back to the store, so it is the oracle, not the check.
+  let range_bytes =
+    list.reverse(range)
+    |> list.flat_map(fn(row) { lazy_bytes(row.entry.input) })
+  range_bytes
+  |> should.equal(
+    list.take(full, 3)
+    |> list.flat_map(fn(row) { input_images(row.entry.input) })
+    |> list.map(image_store.bytes(storage.host(ledger), _)),
+  )
+  assert range_bytes != [] && list.all(range_bytes, result.is_ok)
+  list.flat_map(reused, lazy_bytes)
+  |> should.equal([bit_array.base64_decode(data <> "BBBB")])
   let assert Ok(before) =
     stored_history.fold_sources(
       storage.host(ledger),
@@ -238,6 +252,24 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
   |> should.equal(fingerprint(types.UserImage("before", [second])))
   runtime.stop(host)
   scratch.remove_database(path)
+}
+
+fn input_images(input: types.Input) -> List(types.Image) {
+  case input {
+    types.UserImage(_, images) -> images
+    _ -> []
+  }
+}
+
+/// Each image's bytes as its own lazy reader returns them.
+fn lazy_bytes(input: types.Input) -> List(Result(BitArray, Nil)) {
+  list.map(input_images(input), fn(image) {
+    case types.image_data(image) {
+      types.StoredData(read:, ..) ->
+        read() |> result.try(bit_array.base64_decode)
+      types.InlineData(_) -> Error(Nil)
+    }
+  })
 }
 
 fn fingerprint(value: a) -> String {

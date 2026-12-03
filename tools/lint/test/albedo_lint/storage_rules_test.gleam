@@ -848,6 +848,33 @@ pub fn run(root: String) {
       #("albedo_sdk/settings_store.read is reserved for the host", "store.read"),
     ],
   )
+  // glinter's expression visitors skip assert messages, let assert messages,
+  // and constant values, so the rule walks every expression itself.
+  let peers_start = #(
+    "albedo_sdk/peers.start is reserved for the host",
+    "peers.start",
+  )
+  check_errors(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/peers\nimport gleam/string\npub fn f(ok) { assert ok as string.inspect(peers.start([\"honcho\"])) }",
+    [peers_start],
+  )
+  check_errors(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/peers\nimport gleam/string\npub fn f(r) { let assert Ok(_) = r as string.inspect(peers.start([\"honcho\"])) }",
+    [peers_start],
+  )
+  check_errors(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo_sdk/peers\npub const start = peers.start",
+    [peers_start],
+  )
   // An identical test/ file must not cause an exempt core module to fail.
   check_with(
     root,

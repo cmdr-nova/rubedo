@@ -1,6 +1,7 @@
 //// `albedo_clock` owns Gleam clock access in albedo and its workspace
 //// packages (robot-docs/runtime.md, "Clocks").
 
+import albedo_lint/expressions
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
@@ -52,7 +53,7 @@ pub fn rule(index: Index) -> rule.Rule {
             |> rule.with_simple_function_visitor(visitor: on_function)
           list.append(
             rule.visit_module(module:, schema: checked, source:).0,
-            unscaled_calls(module, source, check_unscaled),
+            unscaled_calls(module, check_unscaled),
           )
         }
       }
@@ -62,7 +63,6 @@ pub fn rule(index: Index) -> rule.Rule {
 
 fn unscaled_calls(
   module: glance.Module,
-  source: String,
   check_process: Bool,
 ) -> List(rule.RuleError) {
   let process_qualifiers = case check_process {
@@ -97,11 +97,10 @@ fn unscaled_calls(
   // Every `qualifier.member` naming an import counts, even when a local shares
   // the qualifier: Gleam falls back to the module when the local's type has no
   // such field, and the lint has no types to tell the two apart.
-  let schema =
-    rule.new(name: "albedo_clock")
-    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
+  let qualified =
+    list.flat_map(expressions.in_module(module), fn(expression) {
       case expression {
-        glance.FieldAccess(_, glance.Variable(_, qualifier), function) ->
+        glance.FieldAccess(span, glance.Variable(_, qualifier), function) ->
           case
             function == "os_system_ms"
             && list.contains(clock_qualifiers, qualifier)
@@ -119,7 +118,7 @@ fn unscaled_calls(
         _ -> []
       }
     })
-  list.append(unqualified, rule.visit_module(module:, schema:, source:).0)
+  list.append(unqualified, qualified)
 }
 
 fn import_qualifiers(

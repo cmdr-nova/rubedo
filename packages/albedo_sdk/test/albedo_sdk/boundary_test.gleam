@@ -830,6 +830,21 @@ pub fn peers_support_order_independent_lookup_denial_and_retain_test() -> Nil {
   let assert Some(_) = peers.lookup(reg_ba, peers.discord_gateway())
   stop_ba()
 
+  // Settlement: Pending until retain, then Active for survivors and the host,
+  // Inactive for the quarantined; a stopped registry is Inactive and a
+  // registry-free handle is Active.
+  let assert Ok(#(reg_s, stop_s)) = peers.start(["discord", "honcho"])
+  assert peers.settlement(peers.scope(reg_s, "discord")) == peers.Pending
+  assert peers.settlement(reg_s) == peers.Pending
+  peers.retain(reg_s, ["honcho"])
+  assert peers.settlement(peers.scope(reg_s, "discord")) == peers.Inactive
+  assert peers.settlement(peers.scope(reg_s, "honcho")) == peers.Active
+  assert peers.settlement(reg_s) == peers.Active
+  stop_s()
+  assert peers.settlement(peers.scope(reg_s, "honcho")) == peers.Inactive
+  assert peers.settlement(peers.empty()) == peers.Active
+  assert peers.settlement(peers.denied(fn() { "denied" })) == peers.Inactive
+
   // A publisher that registers and then fails startup never becomes visible:
   // a consumer starting in between sees Starting, then Unavailable.
   let assert Ok(#(reg_q, stop_q)) = peers.start(["discord", "honcho"])
@@ -993,29 +1008,46 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
     credentials.service(home, "honcho", decode.at(["token"], decode.string))
   assert honcho == "abc"
 
+  // Sections the host's credential store owns, and unknown ones, refuse.
+  let assert Error(_) =
+    credentials.update_section(home, "accounts", fn(s) {
+      Ok(dict.insert(s, "x", dynamic.string("y")))
+    })
+  let assert Error(_) =
+    credentials.update_section(home, "other", fn(s) {
+      Ok(dict.insert(s, "x", dynamic.string("y")))
+    })
+
   // A nested update to another section survives the outer commit, and a
-  // nested update to the same section is refused instead of lost.
+  // nested update to the same section is refused before it runs, so only the
+  // outer update writes.
   let assert Ok(Nil) =
     credentials.update_section(home, "honcho", fn(s) {
       let assert Ok(Nil) =
-        credentials.update_section(home, "other", fn(o) {
-          Ok(dict.insert(o, "key", dynamic.string("kept")))
+        credentials.update_section(home, "mcp", fn(o) {
+          Ok(dict.insert(
+            o,
+            "kept",
+            dynamic.properties([
+              #(dynamic.string("bearerToken"), dynamic.string("nested")),
+            ]),
+          ))
         })
       Ok(dict.insert(s, "token", dynamic.string("def")))
     })
-  let assert Ok("kept") =
-    credentials.service(home, "other", decode.at(["key"], decode.string))
+  let assert Ok(mcp) = credentials.mcp_secrets(home)
+  assert dict.has_key(mcp, "kept")
   let assert Ok("def") =
     credentials.service(home, "honcho", decode.at(["token"], decode.string))
-  let assert Error(_) =
+  let assert Ok(Nil) =
     credentials.update_section(home, "honcho", fn(s) {
-      let assert Ok(Nil) =
+      let assert Error(_) =
         credentials.update_section(home, "honcho", fn(inner) {
           Ok(dict.insert(inner, "token", dynamic.string("inner")))
         })
       Ok(dict.insert(s, "token", dynamic.string("outer")))
     })
-  let assert Ok("inner") =
+  let assert Ok("outer") =
     credentials.service(home, "honcho", decode.at(["token"], decode.string))
 
   let _ = del_dir_r(home)

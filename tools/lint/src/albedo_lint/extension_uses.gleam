@@ -29,6 +29,7 @@
 
 import albedo_lint/capabilities.{type Read}
 import albedo_lint/capability_table.{type Names, type Table}
+import albedo_lint/expressions
 import glance
 import gleam/dict.{type Dict}
 import gleam/int
@@ -88,7 +89,7 @@ pub fn constructors(module: glance.Module, path: String) -> List(Constructor) {
   list.flat_map(module.functions, fn(definition) {
     let function = definition.definition
     let local = locally_bound(function)
-    body_expressions(function.body)
+    expressions.in_body(function.body)
     |> list.filter_map(fn(expression) {
       case expression {
         glance.Call(location, callee, arguments) ->
@@ -123,7 +124,7 @@ fn locally_bound(function: glance.Function) -> Set(String) {
     })
   }
   let nested =
-    body_expressions(function.body)
+    expressions.in_body(function.body)
     |> list.flat_map(fn(expression) {
       case expression {
         glance.Block(_, body) -> statement_bindings(body)
@@ -270,7 +271,7 @@ fn uses_of(
 pub fn updated_uses(module: glance.Module) -> List(glance.Span) {
   let names = capability_table.names(module)
   list.flat_map(module.functions, fn(definition) {
-    body_expressions(definition.definition.body)
+    expressions.in_body(definition.definition.body)
     |> list.filter_map(fn(expression) {
       case expression {
         glance.RecordUpdate(
@@ -352,7 +353,7 @@ pub fn plugin_moves(module: glance.Module) -> List(glance.Span) {
     == Ok(#(sdk, "Extension"))
   }
   list.append(
-    list.filter_map(module_expressions(module), fn(expression) {
+    list.filter_map(expressions.in_module(module), fn(expression) {
       case expression {
         glance.FieldAccess(location, _, "plugins")
         | glance.FieldAccess(location, _, "initialise") -> Ok(location)
@@ -418,7 +419,7 @@ fn module_patterns(module: glance.Module) -> List(glance.Pattern) {
     let body = definition.definition.body
     list.append(
       statements(body),
-      list.flat_map(body_expressions(body), fn(expression) {
+      list.flat_map(expressions.in_body(body), fn(expression) {
         case expression {
           glance.Block(_, body) -> statements(body)
           glance.Fn(body:, ..) -> statements(body)
@@ -438,8 +439,8 @@ pub fn definition_references(
   module: glance.Module,
 ) -> List(#(String, List(#(String, String)))) {
   let names = capability_table.names(module)
-  let found = fn(expressions: List(glance.Expression)) {
-    list.flat_map(expressions, fn(expression) {
+  let found = fn(nodes: List(glance.Expression)) {
+    list.flat_map(nodes, fn(expression) {
       case expression {
         glance.FieldAccess(_, glance.Variable(_, alias), name) ->
           case dict.get(names.modules, alias) {
@@ -456,11 +457,11 @@ pub fn definition_references(
   list.append(
     list.map(module.functions, fn(definition) {
       let function = definition.definition
-      #(function.name, found(body_expressions(function.body)))
+      #(function.name, found(expressions.in_body(function.body)))
     }),
     list.map(module.constants, fn(definition) {
       let constant = definition.definition
-      #(constant.name, found(expressions(constant.value)))
+      #(constant.name, found(expressions.within(constant.value)))
     }),
   )
 }
@@ -517,19 +518,19 @@ pub fn call_graph(module: glance.Module) -> Dict(String, List(String)) {
       list.map(module.constants, fn(definition) { definition.definition.name }),
     )
     |> set.from_list
-  let edges = fn(expressions: List(glance.Expression)) {
-    list.flat_map(expressions, local_references)
+  let edges = fn(nodes: List(glance.Expression)) {
+    list.flat_map(nodes, local_references)
     |> list.filter(set.contains(defined, _))
     |> list.unique
   }
   list.append(
     list.map(module.functions, fn(definition) {
       let function = definition.definition
-      #(function.name, edges(body_expressions(function.body)))
+      #(function.name, edges(expressions.in_body(function.body)))
     }),
     list.map(module.constants, fn(definition) {
       let constant = definition.definition
-      #(constant.name, edges(expressions(constant.value)))
+      #(constant.name, edges(expressions.within(constant.value)))
     }),
   )
   |> dict.from_list
@@ -580,107 +581,4 @@ fn local_references(expression: glance.Expression) -> List(String) {
       })
     _ -> []
   }
-}
-
-fn module_expressions(module: glance.Module) -> List(glance.Expression) {
-  list.append(
-    list.flat_map(module.functions, fn(definition) {
-      body_expressions(definition.definition.body)
-    }),
-    list.flat_map(module.constants, fn(definition) {
-      expressions(definition.definition.value)
-    }),
-  )
-}
-
-fn body_expressions(body: List(glance.Statement)) -> List(glance.Expression) {
-  list.flat_map(body, fn(statement) {
-    case statement {
-      glance.Expression(expression) -> expressions(expression)
-      glance.Assert(_, expression, message) ->
-        list.append(expressions(expression), optional(message))
-      glance.Assignment(kind:, value:, ..) ->
-        list.append(expressions(value), case kind {
-          glance.LetAssert(message) -> optional(message)
-          glance.Let -> []
-        })
-      glance.Use(function:, ..) -> expressions(function)
-    }
-  })
-}
-
-fn optional(expression: Option(glance.Expression)) -> List(glance.Expression) {
-  case expression {
-    Some(expression) -> expressions(expression)
-    None -> []
-  }
-}
-
-fn field_expressions(
-  fields: List(glance.Field(glance.Expression)),
-) -> List(glance.Expression) {
-  list.flat_map(fields, fn(field) {
-    case field {
-      glance.LabelledField(item:, ..) -> expressions(item)
-      glance.UnlabelledField(item) -> expressions(item)
-      glance.ShorthandField(..) -> []
-    }
-  })
-}
-
-/// `expression` and every expression inside it.
-fn expressions(expression: glance.Expression) -> List(glance.Expression) {
-  let inner = case expression {
-    glance.Int(..)
-    | glance.Float(..)
-    | glance.String(..)
-    | glance.Variable(..) -> []
-    glance.NegateInt(_, value) -> expressions(value)
-    glance.NegateBool(_, value) -> expressions(value)
-    glance.Block(_, body) -> body_expressions(body)
-    glance.Panic(_, message) -> optional(message)
-    glance.Todo(_, message) -> optional(message)
-    glance.Tuple(_, elements) -> list.flat_map(elements, expressions)
-    glance.List(_, elements, rest) ->
-      list.append(list.flat_map(elements, expressions), optional(rest))
-    glance.Fn(body:, ..) -> body_expressions(body)
-    glance.RecordUpdate(record:, fields:, ..) ->
-      list.append(
-        expressions(record),
-        list.flat_map(fields, fn(field) { optional(field.item) }),
-      )
-    glance.FieldAccess(_, container, _) -> expressions(container)
-    glance.Call(_, function, arguments) ->
-      list.append(expressions(function), field_expressions(arguments))
-    glance.TupleIndex(_, tuple, _) -> expressions(tuple)
-    glance.FnCapture(_, _, function, before, after) ->
-      list.append(
-        expressions(function),
-        field_expressions(list.append(before, after)),
-      )
-    glance.BitString(_, segments) ->
-      list.flat_map(segments, fn(segment) {
-        list.append(
-          expressions(segment.0),
-          list.flat_map(segment.1, fn(option) {
-            case option {
-              glance.SizeValueOption(size) -> expressions(size)
-              _ -> []
-            }
-          }),
-        )
-      })
-    glance.Case(_, subjects, clauses) ->
-      list.append(
-        list.flat_map(subjects, expressions),
-        list.flat_map(clauses, fn(clause) {
-          list.append(optional(clause.guard), expressions(clause.body))
-        }),
-      )
-    glance.BinaryOperator(_, _, left, right) ->
-      list.append(expressions(left), expressions(right))
-    glance.Echo(_, value, message) ->
-      list.append(optional(value), optional(message))
-  }
-  [expression, ..inner]
 }

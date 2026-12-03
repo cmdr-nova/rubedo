@@ -87,10 +87,18 @@ attachment state and uses `peers.lookup` for allowance and reply delivery:
 
 In [`worker.gleam`](src/albedo_ext_honcho/worker.gleam) (`discord.step` in
 [`discord.gleam`](src/albedo_ext_honcho/discord.gleam)), unauthorized jobs
-(`Ok(False)` from `authorized`) are discarded before calling `reply`. For
-`!recall` jobs, `deliver` consumes the job before calling `reply`, and
-`"Discord is unavailable"` applies when `discord_gateway` is no longer present
-at delivery time.
+(`Ok(False)` from `authorized`) are discarded before calling `reply`. A
+`!recall` answer is sent at most once, because Discord's send has no idempotency
+token. `send_recall` marks the job dispatched in the transaction that rechecks
+its authorization, before calling `reply`:
+
+- A reply that fails with `NotSent`, such as when the bot is offline or not yet
+  connected, or `discord_gateway` is no longer present, clears the mark. The job
+  then retries with backoff, asking Honcho again.
+- A successful reply, or one that fails with `MaybeSent` after a send began,
+  consumes the job.
+- A job still marked dispatched on a later step, such as after a restart during
+  the send, is dropped without sending.
 
 When attached to a Discord bot, each channel, DM, and thread uses a separate
 Honcho peer per `(bot, epoch, channel, user_id)` (where `epoch` rotates on bot

@@ -181,6 +181,12 @@ field and falls back to the module otherwise; the lint has no types, so it
 cannot tell the two apart and treats every such access as the module call.
 Rename a local that collides with an import qualifier.
 
+Both rules read every expression through
+[`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam) rather
+than glinter's expression visitors, which skip `assert` and `let assert`
+messages, bit array size options, and constant values. A rule that matches an
+expression wherever it appears should use that module too.
+
 ## Extension boundary review
 
 Run `nix develop -c test/gleam-lint.sh --review` to inspect extension boundary
@@ -636,10 +642,18 @@ atoms such as `'global'` read as their atom names. It resolves
 `-import(Module, [Function/Arity, ...]).` declarations by function and arity,
 counting each unqualified call's top-level arguments, so an unqualified call
 resolves to the module that imports that exact `Function/Arity`. Only a call
-with no matching import falls back to an auto-imported BIF. It then matches the
-same `M:F` calls (including `ets:lookup`, `ets:insert`, `ets:whereis`,
-`ets:tab2list`, and any `pg` or `sqlight_ffi` call), bare `register/2`,
-`unregister/1`, and `whereis/1` calls, and bare `registered()`.
+with no matching import falls back to an auto-imported BIF. The check has no
+preprocessor, so it resolves conservatively. It keeps every module imported
+under a `Function/Arity`, including imports in inactive `-ifdef` or `-else`
+branches. A call whose arguments use a macro (`?`) has unknown arity and
+considers every import of its name, and the BIF of that name. The call counts
+when any candidate module's call registers. A `name(` that starts a function
+clause, at the start of a form or after `;`, is a head rather than a call. A
+local function that `-compile({no_auto_import, [Function/Arity]})` lets shadow a
+BIF is not that BIF. It then matches the same `M:F` calls (including
+`ets:lookup`, `ets:insert`, `ets:whereis`, `ets:tab2list`, and any `pg` or
+`sqlight_ffi` call), bare `register/2`, `unregister/1`, and `whereis/1` calls,
+and bare `registered()`.
 
 `ets:new` counts only when `named_table` appears in its argument list (whereas
 `ets:lookup`, `ets:insert`, `ets:whereis`, and `ets:tab2list` count

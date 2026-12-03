@@ -1,5 +1,8 @@
 import albedo_ext_honcho
+import albedo_ext_honcho/client
 import albedo_ext_honcho/config
+import albedo_ext_honcho/discord
+import albedo_ext_honcho/generated/sql/discord_sql
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/oauth
@@ -27,6 +30,7 @@ import gleam/bit_array
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -669,4 +673,127 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
     ))
   stop_peers2()
   store.close(db2)
+}
+
+/// A `!recall` job can be authorized while the Discord bot is still
+/// connecting. A reply refused before anything reached Discord must keep the
+/// job for a retry; any send that began, or a dispatch interrupted by a
+/// restart, must consume it so the answer is never published twice.
+pub fn recall_reply_refused_before_sending_is_kept_and_sent_at_most_once_test() -> Nil {
+  use _ <- with_home("{\"honcho\":{\"workspace\":\"w\",\"humanPeer\":\"h\"}}")
+  let db = test_store()
+  let assert Ok(#(reg, stop_peers)) = peers.start(["honcho"])
+  let startup =
+    extension.Startup(
+      dummy_inbox(),
+      fn(_, _, _) { Nil },
+      honcho_selection(),
+      reg,
+      storage.host(db),
+    )
+  // Without its startup plugin no delivery worker runs, so only this test
+  // steps the job.
+  let honcho = albedo_ext_honcho.extension()
+  let honcho =
+    extension.Extension(
+      ..honcho,
+      plugins: list.filter(honcho.plugins, fn(plugin) {
+        case plugin {
+          extension.StartupPlugin(_) -> False
+          _ -> True
+        }
+      }),
+    )
+  let assert Ok(#([installed], [])) =
+    extension.install([honcho], ["honcho"], [], startup)
+  let scope = extension.storage_of(installed, db)
+  let access =
+    ledger.Access(scope, fn() { True }, fn(_) { Ok(#(Some("bot"), "epoch")) })
+  let allowed: discord.Allowed = fn(_, _, _, _, _) { Ok(True) }
+  let enqueue = fn(message) {
+    let assert Ok(True) =
+      storage.writing(scope, fn(conn) {
+        discord.capture(
+          scope,
+          conn,
+          True,
+          access.attachment,
+          discord.Event(
+            "s",
+            "bot",
+            "author",
+            "chan",
+            message,
+            "!recall what?",
+            Some("what?"),
+            None,
+          ),
+        )
+      })
+    Nil
+  }
+  let pending = fn() {
+    let assert Ok(job) =
+      storage.reading(scope, discord_sql.pending(_, "s"))
+      |> albedo_sqlite.optional_first
+    job
+  }
+  let sends = process.new_subject()
+  let replying = fn(outcome) {
+    fn(_, _, _, _, answer) {
+      process.send(sends, answer)
+      outcome
+    }
+  }
+  let sent = fn() { drain(sends, []) }
+
+  // The bot is not connected yet: nothing reached Discord, so the job stays.
+  enqueue("early")
+  let assert Some(job) = pending()
+  let assert Error(client.Retry(_)) =
+    discord.send_recall(
+      allowed,
+      access,
+      job,
+      "remembered",
+      replying(Error(peers.NotSent("offline"))),
+    )
+  let assert Some(kept) = pending()
+  assert kept.attempted == 0
+  // Once it is online the answer goes out, and the job is consumed.
+  let assert Ok(Nil) =
+    discord.send_recall(allowed, access, kept, "remembered", replying(Ok(Nil)))
+  assert pending() == None
+  assert sent() == ["remembered", "remembered"]
+
+  // A send that began and failed is not repeated.
+  enqueue("lost")
+  let assert Some(job) = pending()
+  let assert Error(client.Refused(_)) =
+    discord.send_recall(
+      allowed,
+      access,
+      job,
+      "remembered",
+      replying(Error(peers.MaybeSent("timed out"))),
+    )
+  assert pending() == None
+
+  // A dispatch a restart interrupted is dropped without sending.
+  enqueue("interrupted")
+  let assert Some(job) = pending()
+  let assert Ok(Nil) = storage.writing(scope, discord_sql.attempt(_, 1, job.id))
+  let assert Ok(discord.More) =
+    discord.step(allowed, access, "s", replying(Ok(Nil)))
+  assert pending() == None
+  assert sent() == ["remembered"]
+  stop_peers()
+  store.close(db)
+}
+
+fn drain(sends: process.Subject(String), seen: List(String)) -> List(String) {
+  case process.receive(sends, 0) {
+    Ok(answer) -> drain(sends, [answer, ..seen])
+    Error(Nil) -> list.reverse(seen)
+  }
 }

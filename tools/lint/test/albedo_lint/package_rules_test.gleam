@@ -94,6 +94,7 @@ pub fn run(root: String) {
   text_and_tokens(root)
   clock_and_duplicate_paths(root)
   clock_shadowing(root)
+  clock_unvisited_positions(root)
   glinter_test_ignores_and_twins(root)
   capability_table_moves()
   real_extension_packages()
@@ -630,6 +631,37 @@ fn clock_shadowing(root: String) -> Nil {
   )
 }
 
+fn clock_unvisited_positions(root: String) -> Nil {
+  let path = helper <> "src/albedo_demo/messages.gleam"
+  let finding = #(
+    "albedo_clock.os_system_ms bypasses the scaled clock",
+    "albedo_clock.os_system_ms",
+  )
+  // glinter's expression visitors skip assert messages, let assert messages,
+  // and constant values, so the rule walks every expression itself.
+  check_errors(
+    root,
+    clock.rule,
+    path,
+    "import albedo_clock\nimport gleam/int\npub fn f(ok) { assert ok as int.to_string(albedo_clock.os_system_ms()) }",
+    [finding],
+  )
+  check_errors(
+    root,
+    clock.rule,
+    path,
+    "import albedo_clock\nimport gleam/int\npub fn f(r) { let assert Ok(_) = r as int.to_string(albedo_clock.os_system_ms()) }",
+    [finding],
+  )
+  check_errors(
+    root,
+    clock.rule,
+    path,
+    "import albedo_clock\npub const now = albedo_clock.os_system_ms",
+    [finding],
+  )
+}
+
 fn glinter_test_ignores_and_twins(root: String) -> Nil {
   let assert Ok(root_toml) = simplifile.read("../../apps/albedo/gleam.toml")
   let assert Ok(review_toml) =
@@ -761,7 +793,8 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     }
   })
 
-  // Every profile still checks a test/ directory nested under src/.
+  // Every profile still checks a test/ directory nested under src/, and
+  // keeps albedo_package_external on a package's top-level test/ directory.
   let nested_root = root <> "/glinter-nested"
   write(
     nested_root,
@@ -772,6 +805,12 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     nested_root,
     "extensions/demo/src/albedo_ext_demo/test/probe.gleam",
     violating,
+  )
+  let foreign_test = "extensions/demo/test/foreign_test.gleam"
+  write(
+    nested_root,
+    foreign_test,
+    "@external(erlang, \"not_a_dependency_module\", \"f\")\nfn f() -> Nil\n\npub fn main() -> Nil {\n  f()\n}\n",
   )
   list.each([root_toml, review_toml, all_toml], fn(toml) {
     write(nested_root, "gleam.toml", toml)
@@ -793,6 +832,19 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
       False -> {
         io.println_error("missing nested finding:\n" <> result.output)
         panic as "nested test/ directory was not checked"
+      }
+    }
+    let foreign_binding =
+      string.split(result.output, "\n")
+      |> list.any(fn(line) {
+        string.starts_with(line, foreign_test <> ":")
+        && string.contains(line, "albedo_package_external")
+      })
+    case foreign_binding {
+      True -> Nil
+      False -> {
+        io.println_error("missing test binding finding:\n" <> result.output)
+        panic as "albedo_package_external skipped a top-level test/ directory"
       }
     }
   })

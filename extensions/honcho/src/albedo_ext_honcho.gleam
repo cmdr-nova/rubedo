@@ -67,7 +67,7 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   let reply: discord.Reply = fn(session, bot, channel, message, answer) {
     case gateway() {
       Some(peer) -> peer.reply(session, bot, channel, message, answer)
-      None -> Error("Discord is unavailable")
+      None -> Error(peers.NotSent("Discord is unavailable"))
     }
   }
   let selection = host.selection

@@ -224,9 +224,9 @@ pub fn memory_hooks(host: extension.Startup) -> memory.Hooks {
     }
   }
   memory.Hooks(
-    settled: fn() {
-      peers.lookup_status(host.peers, peers.discord_memory()) != peers.Starting
-    },
+    // Discord itself must have survived startup quarantine; once it has, the
+    // memory peer's status is final too.
+    settled: fn() { peers.settlement(host.peers) == peers.Active },
     capture: fn(conn, event: memory.Event) {
       use selected <- result.try(permits(conn, event.session))
       case selected {

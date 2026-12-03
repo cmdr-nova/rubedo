@@ -6,9 +6,14 @@
 //// character literals scan as non-atom tokens so they cannot match, and quoted
 //// atoms read as their atom names. Unqualified calls to functions listed in
 //// `-import(Module, [Function/Arity, ...]).` declarations resolve to
-//// `Module:Function`. `ets:new` counts only when `named_table`
-//// appears in its argument list, and an OTP start only when its first argument
-//// is a `{local, _}`, `{global, _}`, or `{via, _, _}` name. `apply/3`,
+//// `Module:Function`. Without a preprocessor, the resolution is conservative:
+//// a call whose arguments use a macro may have any arity, and every import of
+//// a name and arity counts, including one in an inactive `-ifdef` branch. A
+//// function clause's head is not a call, and a local function that
+//// `-compile({no_auto_import, [...]})` lets shadow a BIF is not that BIF.
+//// `ets:new` counts only when `named_table` appears in its argument list, and
+//// an OTP start only when its first argument is a `{local, _}`, `{global, _}`,
+//// or `{via, _, _}` name. `apply/3`,
 //// `erlang:apply/3`, and a `{M, F, [Args]}` tuple such as a child spec's start
 //// count as the call they name when the module and function are literal atoms.
 ////
@@ -23,6 +28,8 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/set.{type Set}
 import gleam/string
 import simplifile
 
@@ -119,14 +126,38 @@ type Token {
   Mark(text: String, line: Int)
   Dot(line: Int)
   Integer(value: Int, line: Int)
+  Variable(line: Int)
   Other(line: Int)
+}
+
+/// What a module's attributes and function heads declare about the names an
+/// unqualified call may resolve to.
+type Declarations {
+  Declarations(
+    /// Every module imported under each name and arity, from every
+    /// `-import`, whichever conditional branch holds it.
+    imports: Dict(#(String, Int), List(String)),
+    /// Names and arities listed in `-compile({no_auto_import, [...]})`.
+    no_auto_import: Set(#(String, Int)),
+    /// Names and arities of the module's own functions.
+    locals: Set(#(String, Int)),
+  )
 }
 
 /// Each registration call in an Erlang source, as `module:function` and the
 /// line it starts on.
 pub fn calls(source: String) -> List(#(String, Int)) {
   case decode.run(erl_scan_string(to_charlist(source), 1), scanned_decoder()) {
-    Ok(tokens) -> scan(tokens, collect_imports(tokens, True, dict.new()), [])
+    Ok(tokens) -> {
+      let #(tokens, locals) = drop_heads(tokens, True, [], set.new())
+      let declarations =
+        collect_declarations(
+          tokens,
+          True,
+          Declarations(imports: dict.new(), no_auto_import: set.new(), locals:),
+        )
+      scan(tokens, declarations, [])
+    }
     Error(_) -> []
   }
 }
@@ -147,13 +178,26 @@ fn token_decoder() -> decode.Decoder(Token) {
       use name <- decode.subfield([2], atom_name_decoder())
       decode.success(Atom(name, line))
     }
-    "(" | ")" | "[" | "]" | "{" | "}" | "<<" | ">>" | ":" | "," | "-" | "/" ->
-      decode.success(Mark(tag, line))
+    "("
+    | ")"
+    | "["
+    | "]"
+    | "{"
+    | "}"
+    | "<<"
+    | ">>"
+    | ":"
+    | ","
+    | ";"
+    | "-"
+    | "/"
+    | "?" -> decode.success(Mark(tag, line))
     // Reserved words that open or close an expression block, so an argument
     // count skips the commas inside them.
     "fun" | "begin" | "case" | "if" | "receive" | "try" | "maybe" | "end" ->
       decode.success(Mark(tag, line))
     "dot" -> decode.success(Dot(line))
+    "var" -> decode.success(Variable(line))
     "integer" -> {
       use value <- decode.subfield([2], decode.int)
       decode.success(Integer(value, line))
@@ -171,13 +215,37 @@ fn atom_name_decoder() -> decode.Decoder(String) {
   })
 }
 
-fn collect_imports(
+/// Replace the name in each function clause's head, a `name(` at the start
+/// of a form or after the `;` that ends the previous clause, so it does not
+/// read as a call, and collect the names and arities it defines.
+fn drop_heads(
+  tokens: List(Token),
+  at_clause_start: Bool,
+  kept: List(Token),
+  locals: Set(#(String, Int)),
+) -> #(List(Token), Set(#(String, Int))) {
+  case tokens {
+    [] -> #(list.reverse(kept), locals)
+    [Atom(name, line), Mark("(", _) as open, ..rest] if at_clause_start -> {
+      let locals = case arity(rest, 0, 0, False) {
+        Some(arity) -> set.insert(locals, #(name, arity))
+        None -> locals
+      }
+      drop_heads(rest, False, [open, Other(line), ..kept], locals)
+    }
+    [Dot(_) as token, ..rest] | [Mark(";", _) as token, ..rest] ->
+      drop_heads(rest, True, [token, ..kept], locals)
+    [token, ..rest] -> drop_heads(rest, False, [token, ..kept], locals)
+  }
+}
+
+fn collect_declarations(
   tokens: List(Token),
   at_form_start: Bool,
-  imports: Dict(#(String, Int), String),
-) -> Dict(#(String, Int), String) {
+  declarations: Declarations,
+) -> Declarations {
   case tokens {
-    [] -> imports
+    [] -> declarations
     [
       Mark("-", _),
       Atom("import", _),
@@ -189,45 +257,135 @@ fn collect_imports(
     ]
       if at_form_start
     -> {
-      let #(imports, remaining) = parse_import_list(rest, module, imports)
-      case remaining {
-        [Dot(_), ..after_dot] -> collect_imports(after_dot, True, imports)
-        _ -> collect_imports(remaining, False, imports)
-      }
+      let #(functions, remaining) = function_list(rest, [])
+      let imports =
+        list.fold(functions, declarations.imports, fn(imports, function) {
+          dict.upsert(imports, function, fn(modules) {
+            case modules {
+              Some(modules) ->
+                case list.contains(modules, module) {
+                  True -> modules
+                  False -> list.append(modules, [module])
+                }
+              None -> [module]
+            }
+          })
+        })
+      collect_declarations(
+        remaining,
+        False,
+        Declarations(..declarations, imports:),
+      )
     }
-    [Dot(_), ..rest] -> collect_imports(rest, True, imports)
-    [_, ..rest] -> collect_imports(rest, False, imports)
+    [Mark("-", _), Atom("compile", _), ..rest] if at_form_start ->
+      compile_options(rest, declarations)
+    [Dot(_), ..rest] -> collect_declarations(rest, True, declarations)
+    [_, ..rest] -> collect_declarations(rest, False, declarations)
   }
 }
 
-fn parse_import_list(
+/// Read every `{no_auto_import, [Function/Arity, ...]}` in a `-compile` form,
+/// then go on with the next form.
+fn compile_options(
   tokens: List(Token),
-  module: String,
-  imports: Dict(#(String, Int), String),
-) -> #(Dict(#(String, Int), String), List(Token)) {
+  declarations: Declarations,
+) -> Declarations {
   case tokens {
-    [Mark("]", _), Mark(")", _), ..rest] -> #(imports, rest)
-    [Atom(function, _), Mark("/", _), Integer(arity, _), Mark(",", _), ..rest] ->
-      parse_import_list(
-        rest,
-        module,
-        dict.insert(imports, #(function, arity), module),
-      )
+    [] -> declarations
+    [Dot(_), ..rest] -> collect_declarations(rest, True, declarations)
     [
-      Atom(function, _),
-      Mark("/", _),
-      Integer(arity, _),
-      Mark("]", _),
-      Mark(")", _),
+      Mark("{", _),
+      Atom("no_auto_import", _),
+      Mark(",", _),
+      Mark("[", _),
       ..rest
-    ] -> #(dict.insert(imports, #(function, arity), module), rest)
-    _ -> #(imports, tokens)
+    ] -> {
+      let #(functions, remaining) = function_list(rest, [])
+      let no_auto_import =
+        set.union(declarations.no_auto_import, set.from_list(functions))
+      compile_options(remaining, Declarations(..declarations, no_auto_import:))
+    }
+    [_, ..rest] -> compile_options(rest, declarations)
+  }
+}
+
+/// The `Function/Arity` entries of a list whose `[` has been read, and the
+/// tokens after its `]`. A malformed entry ends the list early.
+fn function_list(
+  tokens: List(Token),
+  functions: List(#(String, Int)),
+) -> #(List(#(String, Int)), List(Token)) {
+  case tokens {
+    [Atom(function, _), Mark("/", _), Integer(arity, _), Mark(",", _), ..rest] ->
+      function_list(rest, [#(function, arity), ..functions])
+    [Atom(function, _), Mark("/", _), Integer(arity, _), Mark("]", _), ..rest] -> #(
+      list.reverse([#(function, arity), ..functions]),
+      rest,
+    )
+    [Mark("]", _), ..rest] -> #(list.reverse(functions), rest)
+    _ -> #(list.reverse(functions), tokens)
+  }
+}
+
+/// The modules an unqualified call to `function` may reach through
+/// `-import`. A call of unknown arity may reach an import of any arity.
+fn imported(
+  declarations: Declarations,
+  function: String,
+  arity: Option(Int),
+) -> List(String) {
+  case arity {
+    Some(arity) ->
+      case dict.get(declarations.imports, #(function, arity)) {
+        Ok(modules) -> modules
+        Error(Nil) -> []
+      }
+    None ->
+      dict.fold(declarations.imports, [], fn(modules, key, imported) {
+        case key.0 == function {
+          True -> list.append(modules, imported)
+          False -> modules
+        }
+      })
+      |> list.unique
+  }
+}
+
+/// Whether an unqualified call to `function` may reach the auto-imported
+/// registration BIF of that name: the call may have the BIF's arity, no
+/// `-import` takes that name and arity, and no local function shadows it.
+fn reaches_bif(
+  declarations: Declarations,
+  function: String,
+  arity: Option(Int),
+) -> Bool {
+  case bif_arity(function) {
+    Ok(bif) -> {
+      let key = #(function, bif)
+      let shadowed =
+        set.contains(declarations.no_auto_import, key)
+        && set.contains(declarations.locals, key)
+      { arity == Some(bif) || arity == None }
+      && !dict.has_key(declarations.imports, key)
+      && !shadowed
+    }
+    Error(Nil) -> False
+  }
+}
+
+/// The arity of the auto-imported registration BIF named `function`.
+fn bif_arity(function: String) -> Result(Int, Nil) {
+  case function {
+    "registered" -> Ok(0)
+    "register" -> Ok(2)
+    "unregister" | "whereis" -> Ok(1)
+    _ -> Error(Nil)
   }
 }
 
 fn scan(
   remaining: List(Token),
-  imports: Dict(#(String, Int), String),
+  declarations: Declarations,
   found: List(#(String, Int)),
 ) -> List(#(String, Int)) {
   case remaining {
@@ -236,13 +394,13 @@ fn scan(
       Mark("-", _),
       Atom("import", _),
       Mark("(", _),
-      Atom(module, _),
+      Atom(_, _),
       Mark(",", _),
       Mark("[", _),
       ..rest
     ] -> {
-      let #(_, remaining) = parse_import_list(rest, module, dict.new())
-      scan(remaining, imports, found)
+      let #(_, remaining) = function_list(rest, [])
+      scan(remaining, declarations, found)
     }
     // apply/3 with literal atoms makes the call it names. Its arguments
     // follow as a list.
@@ -268,7 +426,7 @@ fn scan(
       ] ->
       scan(
         rest,
-        imports,
+        declarations,
         list.append(call(module, function, line, rest), found),
       )
     // A `{Module, Function, Arguments}` tuple, such as a child spec's start,
@@ -284,60 +442,68 @@ fn scan(
     ] ->
       scan(
         rest,
-        imports,
+        declarations,
         list.append(call(module, function, line, [open, ..rest]), found),
       )
     [Atom(module, line), Mark(":", _), Atom(function, _), ..rest] ->
       scan(
         rest,
-        imports,
+        declarations,
         list.append(call(module, function, line, rest), found),
       )
     // A remote call whose module is not a literal atom, such as
     // `?MODULE:register(x)` or `Mod:register(x)`, does not call the bare BIF.
-    [Mark(":", _), Atom(_, _), ..rest] -> scan(rest, imports, found)
+    [Mark(":", _), Atom(_, _), ..rest] -> scan(rest, declarations, found)
     // A bare call resolves to an explicit import of that name and arity
-    // first, and only then to an auto-imported BIF.
+    // first, and only then to an auto-imported BIF. A call of unknown arity
+    // counts every import of its name.
     [Atom(function, line), Mark("(", _) as open, ..rest] -> {
       let arity = arity(rest, 0, 0, False)
-      case dict.get(imports, #(function, arity)), function, arity {
-        Ok(module), _, _ ->
-          scan(
-            rest,
-            imports,
-            list.append(call(module, function, line, [open, ..rest]), found),
-          )
-        Error(Nil), "registered", 0
-        | Error(Nil), "register", 2
-        | Error(Nil), "unregister", 1
-        | Error(Nil), "whereis", 1
-        -> scan(rest, imports, [#("erlang:" <> function, line), ..found])
-        Error(Nil), _, _ -> scan(rest, imports, found)
+      let via_imports =
+        imported(declarations, function, arity)
+        |> list.flat_map(call(_, function, line, [open, ..rest]))
+      let via_bif = case reaches_bif(declarations, function, arity) {
+        True -> [#("erlang:" <> function, line)]
+        False -> []
       }
+      scan(
+        rest,
+        declarations,
+        list.append(list.reverse(list.append(via_imports, via_bif)), found),
+      )
     }
-    [_, ..rest] -> scan(rest, imports, found)
+    [_, ..rest] -> scan(rest, declarations, found)
   }
 }
 
 /// How many arguments a call passes, given the tokens after its opening
 /// parenthesis: the top-level commas before the closing one, plus one when
-/// anything precedes it.
-fn arity(tokens: List(Token), depth: Int, commas: Int, any: Bool) -> Int {
+/// anything precedes it. A macro may expand to any number of arguments, so a
+/// call that uses one has no known arity.
+fn arity(
+  tokens: List(Token),
+  depth: Int,
+  commas: Int,
+  any: Bool,
+) -> Option(Int) {
   case tokens {
     [] | [Dot(_), ..] ->
       case any {
-        True -> commas + 1
-        False -> 0
+        True -> Some(commas + 1)
+        False -> Some(0)
       }
     [Mark(")", _), ..] if depth == 0 ->
       case any {
-        True -> commas + 1
-        False -> 0
+        True -> Some(commas + 1)
+        False -> Some(0)
       }
+    [Mark("?", _), ..] -> None
     [Mark(",", _), ..rest] if depth == 0 -> arity(rest, depth, commas + 1, True)
-    // An anonymous `fun (...) -> ... end` opens a block closed by `end`; a
-    // `fun name/1` reference opens nothing.
-    [Mark("fun", _), Mark("(", _) as open, ..rest] ->
+    // An anonymous `fun (...) -> ... end` or named `fun Name(...) -> ... end`
+    // opens a block closed by `end`; a `fun name/1` or `fun m:f/1` reference
+    // opens nothing.
+    [Mark("fun", _), Mark("(", _) as open, ..rest]
+    | [Mark("fun", _), Variable(_), Mark("(", _) as open, ..rest] ->
       arity([open, ..rest], depth + 1, commas, True)
     [Mark("(", _), ..rest]
     | [Mark("[", _), ..rest]

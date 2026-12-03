@@ -110,11 +110,7 @@ fn finish_in(
 ) -> Result(Nil, String) {
   use saved <- result.try(case outcome {
     Ok(finished) ->
-      images.store_images(
-        storage.host(storage.ledger(ledger)),
-        db,
-        finished.images,
-      )
+      images.store_images(host(ledger), db, finished.images)
       |> result.map(fn(stored) {
         Ok(python.Outcome(..finished, images: stored))
       })
@@ -216,7 +212,10 @@ fn cell_from_row(
   case payload {
     None -> Ok(Cell(id, session, source, started, parent, None))
     Some(payload) ->
-      cell_codec.unpack(payload, images.reader(ledger))
+      // The permit above authorized this cell's session, so its images read
+      // through the host: a handle bound to the session without `History`
+      // would get a reader that always fails.
+      cell_codec.unpack(payload, images.reader(host(ledger)))
       |> result.replace_error("invalid or unsupported cell payload")
       |> result.map(fn(outcome) {
         Cell(id, session, source, started, parent, Some(outcome))
@@ -428,6 +427,12 @@ pub fn traces_in(
       }
     }
   }
+}
+
+/// The host handle over `ledger`'s store, for the image work this module does
+/// for a cell its caller already saved or may read.
+fn host(ledger: storage.Storage) -> storage.Storage {
+  storage.host(storage.ledger(ledger))
 }
 
 /// `storage.permit_session` for this module's `function`, which reads

@@ -551,6 +551,30 @@ lookup(Table, Key) -> ets:lookup(Table, Key).
     erlang_registrations.calls(
       "-import(ets, [whereis/1]).\nf() -> whereis(tab).",
     )
+  // A named recursive fun opens a block closed by `end`, so its commas do not
+  // count as the call's arguments.
+  let assert [#("ets:lookup", 2)] =
+    erlang_registrations.calls(
+      "-import(ets, [lookup/2]).\nf(Tab) -> lookup(Tab, fun F(0) -> ok; F(N) -> erlang:display(N), F(N - 1) end).",
+    )
+  // Without a preprocessor, a macro argument may expand to any arity, and an
+  // import in an inactive conditional branch does not hide the active one.
+  let assert [#("ets:lookup", 3)] =
+    erlang_registrations.calls(
+      "-import(ets, [lookup/2]).\n-define(ARGS, tab, key).\nf() -> lookup(?ARGS).",
+    )
+  let assert [#("ets:lookup", 6)] =
+    erlang_registrations.calls(
+      "-ifdef(TEST).\n-import(ets, [lookup/2]).\n-else.\n-import(gb_trees, [lookup/2]).\n-endif.\nf(T, K) -> lookup(K, T).",
+    )
+  // A function clause's head is not a call, and a local function that
+  // no_auto_import lets shadow a BIF is not the BIF.
+  let assert [] =
+    erlang_registrations.calls("whereis(Name) -> Name;\nwhereis(_) -> none.")
+  let assert [#("erlang:whereis", 4)] =
+    erlang_registrations.calls(
+      "-compile({no_auto_import, [whereis/1]}).\nwhereis(Name) -> Name.\nf() -> whereis(name).\ng() -> erlang:whereis(name).",
+    )
   let assert [] = erlang_registrations.calls("f() -> register(a, b, c).")
   let assert [] = erlang_registrations.calls("\"unterminated")
 }
