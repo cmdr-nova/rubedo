@@ -25,12 +25,15 @@
       else lib.concatMap (network: ["--allow" network]) web.allowedNetworks
     )
     ++ lib.optional web.tailnetHttps "--tailnet-https";
-  bindHost = url: let
-    parsed = builtins.match "http://([^:/]+)(:[0-9]+)?/?" url;
-  in
-    if parsed == null
+  tailnetBind = builtins.match "http://(localhost|127[.]0[.]0[.]1|0[.]0[.]0[.]0)(:([0-9]+))?/?" (lib.toLower (
+    if web.bindURL == null
+    then "http://localhost"
+    else web.bindURL
+  ));
+  tailnetPort =
+    if tailnetBind == null
     then null
-    else builtins.head parsed;
+    else builtins.elemAt tailnetBind 2;
   client = config.programs.albedo;
   service = config.services.albedo;
   jsonFormat = pkgs.formats.json {};
@@ -377,8 +380,8 @@ in {
         and releases it when the gateway stops, so the root must be free or
         already point at this listener, and Funnel must be off. HTTPS
         certificates must be enabled for the tailnet. A `bindURL`, when set,
-        must name 127.0.0.1 or 0.0.0.0, as `albedo web --tailnet-https`
-        requires. Leaving it unset works too: the gateway then listens on
+        must name localhost, 127.0.0.1 or 0.0.0.0, as `albedo web --tailnet-https`
+        requires. With the default network settings the gateway listens on
         0.0.0.0 and admits tailnet addresses, so the tailnet address also
         answers over plain http. An empty `allowedNetworks` serves loopback
         only, which leaves nothing to publish, so the module refuses that pair.
@@ -421,17 +424,22 @@ in {
           message = lib.concatStringsSep "\n" mcpImportProblems;
         }
         {
-          # albedo web refuses the flag for any other host.
           assertion =
-            !web.tailnetHttps
-            || web.bindURL == null
-            || lib.elem (bindHost web.bindURL) ["127.0.0.1" "0.0.0.0"];
-          message = "services.albedo.web.tailnetHttps requires a listener on 127.0.0.1 or 0.0.0.0, or no bindURL at all, as albedo web --tailnet-https does.";
+            !web.enable
+            || !web.tailnetHttps
+            || (tailnetBind
+              != null
+              && (
+                if tailnetPort == null
+                then web.port != 0
+                else builtins.match "0+" tailnetPort == null
+              ));
+          message = "Supervised tailnet HTTPS requires a fixed listener port and a loopback or wildcard IPv4 bind (localhost, 127.0.0.1, or 0.0.0.0).";
         }
         {
           # An empty list is albedo web's --local, which skips the tailnet
           # lookup its claim needs.
-          assertion = !(web.tailnetHttps && web.allowedNetworks == []);
+          assertion = !(web.enable && web.tailnetHttps && web.allowedNetworks == []);
           message = "services.albedo.web.tailnetHttps needs the tailnet, but allowedNetworks = [] serves loopback only. Drop one of them.";
         }
       ];

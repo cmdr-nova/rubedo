@@ -477,6 +477,10 @@ in
     {tailnetHttps = true;}
     {
       tailnetHttps = true;
+      bindURL = "http://localhost:4317";
+    }
+    {
+      tailnetHttps = true;
       bindURL = "http://127.0.0.1:4317";
     }
     {
@@ -491,7 +495,7 @@ in
     }
     {
       tailnetHttps = true;
-      bindURL = "http://localhost:4317";
+      bindURL = "http://localhost:0";
     }
     {
       tailnetHttps = true;

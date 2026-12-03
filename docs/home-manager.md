@@ -114,9 +114,10 @@ configuration and environment variables do not change them.
 
 `services.albedo.web.tailnetHttps` defaults to `false`. Set it to publish the
 gateway through `tailscale serve` on this machine's MagicDNS name, as
-`albedo web --tailnet-https` does. Browsers then reach the page over https, which
-notifications and the clipboard require. HTTPS certificates must be enabled for
-the tailnet, and the https:443 root must be free or already proxy this listener.
+`albedo web --tailnet-https` does. Browsers then reach the page over https,
+which notifications and the clipboard require. HTTPS certificates must be
+enabled for the tailnet, and the https:443 root must be free or already proxy
+this listener.
 
 ```nix
 services.albedo.web = {
@@ -126,11 +127,14 @@ services.albedo.web = {
 };
 ```
 
-`bindURL` stays optional. Without one the gateway listens on `0.0.0.0` and admits
-only tailnet addresses, so the tailnet address answers over plain http as well.
-With `"http://127.0.0.1:4317"` it listens on loopback alone and tailscaled is the
-only way in. Sign-in is required either way, and a `bindURL` on any other host
-fails the evaluation.
+With the default network settings, the gateway also answers plain HTTP on its
+tailnet address. An explicit `allowedNetworks` selects the networks whose local
+addresses the gateway serves. Set `bindURL = "http://127.0.0.1:4317";` to
+restrict direct HTTP access to loopback. Sign-in is required by default. Setting
+`noAuth = true;` disables it. For tailnet HTTPS, the gateway discovers
+`tailscale` on its service PATH and needs permission to configure Tailscale
+Serve. Use a fixed gateway port so the service can reclaim its listener after a
+restart.
 
 `allowedNetworks = [];` serves loopback only and leaves the gateway nothing to
 publish, so the module refuses it together with `tailnetHttps`.
