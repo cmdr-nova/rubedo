@@ -202,9 +202,16 @@ export function serveFrame(
     let type = 'text/plain';
     let bytes = new ArrayBuffer(0);
     try {
+      // A page posts its state and errors as JSON text, which the frame
+      // forwards as bytes; the daemon reads only text or JSON.
       const response = await fetch(job.target, {
         method: job.method,
-        body: job.method === 'POST' ? job.body : undefined,
+        ...(job.method === 'POST'
+          ? {
+              body: job.body,
+              headers: { 'content-type': 'text/plain;charset=UTF-8' },
+            }
+          : {}),
         signal: control.signal,
       });
       status = response.status;

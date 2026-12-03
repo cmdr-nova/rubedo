@@ -312,6 +312,13 @@ test('serveFrame bounds what a preview runs, waits for, and holds', async () => 
             const call = calls.find((call) => call.id === one.id);
             if (call) assert.ok(call.init.signal.aborted, 'it runs on');
           }
+          // A page's save reaches the daemon labelled as text, which is all
+          // it reads there.
+          for (const call of calls.filter((one) => one.init.method === 'POST'))
+            assert.match(
+              new Headers(call.init.headers).get('content-type') ?? '',
+              /^text\/plain;charset=utf-8$/i,
+            );
           const running = calls.filter(
             (call) =>
               !done.has(call.id) &&
