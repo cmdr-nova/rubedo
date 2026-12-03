@@ -9,12 +9,9 @@ import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/history
-import albedo_sdk/message_content
 import albedo_sdk/storage
 import albedo_sdk/transcript
-import gleam/dict
 import gleam/dynamic/decode
-import gleam/float
 import gleam/int
 import gleam/json
 import gleam/list
@@ -73,89 +70,7 @@ pub fn text(
 
 /// The text of a transcript input, as retrieval tools show it.
 pub fn row_text(input: types.Input) -> String {
-  case input {
-    types.User(text) -> "[user]\n" <> text
-    types.UserImage(text, images) ->
-      "[user with "
-      <> string.join(list.map(images, image_description), ", ")
-      <> "]\n"
-      <> text
-    types.Assistant(text) -> "[assistant]\n" <> text
-    types.ToolOutput(id, output, images) ->
-      "[tool "
-      <> id
-      <> "]\n"
-      <> output
-      <> string.concat(
-        list.map(images, fn(image) { "\n[" <> image_description(image) <> "]" }),
-      )
-    types.Replay(item) -> "[assistant]\n" <> replay_text(input, item)
-  }
-}
-
-/// An assistant output as a person reads it: its text and each call with its
-/// arguments unescaped. Thinking is left out, since another model's reasoning
-/// in a request trips Anthropic's reasoning_extraction refusal, and so are the
-/// opaque fields a provider needs back and the copies of the same text it
-/// repeats them in; the durable row keeps them.
-fn replay_text(input: types.Input, item: types.ReplayItem) -> String {
-  let text = case message_content.visible_assistant_text(input) {
-    Some(text) -> [text]
-    None -> []
-  }
-  let calls =
-    list.map(message_content.calls(input), fn(call) {
-      "[call " <> call.name <> "]\n" <> arguments_text(call.arguments)
-    })
-  case list.append(text, calls) {
-    [] ->
-      "(provider data only, "
-      <> int.to_string(types.replay_bytes(item))
-      <> " bytes)"
-    parts -> string.join(parts, "\n\n")
-  }
-}
-
-/// A call's arguments with each value unescaped, so code reads as code; one
-/// that is not a flat object stays as the provider sent it.
-fn arguments_text(arguments: String) -> String {
-  let scalar =
-    decode.one_of(decode.string, [
-      decode.map(decode.int, int.to_string),
-      decode.map(decode.float, float.to_string),
-      decode.map(decode.bool, fn(flag) {
-        case flag {
-          True -> "true"
-          False -> "false"
-        }
-      }),
-    ])
-  case json.parse(arguments, decode.dict(decode.string, scalar)) {
-    Ok(fields) ->
-      dict.to_list(fields)
-      |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-      |> list.map(fn(field) {
-        case string.contains(field.1, "\n") {
-          True -> field.0 <> ":\n" <> field.1
-          False -> field.0 <> ": " <> field.1
-        }
-      })
-      |> string.join("\n")
-    Error(_) -> arguments
-  }
-}
-
-/// The image's type and size, and the start of its content hash, so a
-/// reader can tell the same picture sent twice from two that look alike.
-fn image_description(image: types.Image) -> String {
-  let #(mime, width, height, _) = types.image_meta(image)
-  mime
-  <> case types.media_kind(image) {
-    types.Picture -> " " <> int.to_string(width) <> "x" <> int.to_string(height)
-    _ -> " clip"
-  }
-  <> " #"
-  <> scalars.take(types.image_identity(image), 8)
+  transcript.format_input(input, transcript.retrieval_format())
 }
 
 /// `value` cut to `maximum` scalars with an ellipsis.

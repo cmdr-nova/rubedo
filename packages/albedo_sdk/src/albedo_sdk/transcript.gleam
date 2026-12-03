@@ -1,11 +1,19 @@
+import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/message_content
 import albedo_sdk/note
 import albedo_sdk/skills/catalog.{type Load, Load} as skills
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/float
+import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 /// A durable transcript item and the daemon time when it was accepted.
 /// Legacy rows have no timestamp; unknown time is never reconstructed.
@@ -217,5 +225,412 @@ pub fn stamp(input: types.Input, at: Option(Int)) -> types.Input {
         types.Assistant(_) | types.Replay(_) -> input
       }
     }
+  }
+}
+
+type Bound {
+  Unlimited
+  Bound(limit: Int, suffix: String)
+}
+
+type ImageListStyle {
+  UserHeader(prefix: String, suffix: String)
+  Lines(before: String, after: String)
+  Spaced
+}
+
+type ReplayStyle {
+  SummaryReplay
+  RetrievalReplay
+  ArchiveReplay
+  SourceReplay
+}
+
+/// Text formatting options for rendering durable transcript inputs.
+pub opaque type Format {
+  Format(
+    user_prefix: String,
+    assistant_prefix: String,
+    tool_prefix: String,
+    tool_middle: String,
+    tool_id_limit: Bound,
+    message_limit: Bound,
+    output_limit: Bound,
+    user_images: ImageListStyle,
+    tool_images: ImageListStyle,
+    render_image: fn(types.Image) -> String,
+    args_limit: Bound,
+    call_args_limit: Bound,
+    replay: ReplayStyle,
+  )
+}
+
+const summary_truncation = "\n[remainder omitted from compaction summary input]"
+
+const archive_truncation = " [+truncated]"
+
+const summary_text_limit = 64_000
+
+const summary_output_limit = 16_000
+
+const archive_args_bytes = 8192
+
+const archive_tool_id_chars = 80
+
+/// Format used when rendering evicted history for compaction summaries.
+pub fn summary_format() -> Format {
+  Format(
+    user_prefix: "[user]\n",
+    assistant_prefix: "[assistant]\n",
+    tool_prefix: "[tool output ",
+    tool_middle: "]\n",
+    tool_id_limit: Unlimited,
+    message_limit: Bound(summary_text_limit, summary_truncation),
+    output_limit: Bound(summary_output_limit, summary_truncation),
+    user_images: UserHeader("[user with ", "; binary omitted]\n"),
+    tool_images: Lines("\n[", "; binary omitted]"),
+    render_image: describe_image,
+    args_limit: Unlimited,
+    call_args_limit: Bound(summary_output_limit, summary_truncation),
+    replay: SummaryReplay,
+  )
+}
+
+/// Format used by retrieval tools (`transcript.read`, `transcript.grep`,
+/// `lcm.expand`, `lcm.grep`) and the full-text trigram index.
+pub fn retrieval_format() -> Format {
+  Format(
+    user_prefix: "[user]\n",
+    assistant_prefix: "[assistant]\n",
+    tool_prefix: "[tool ",
+    tool_middle: "]\n",
+    tool_id_limit: Unlimited,
+    message_limit: Unlimited,
+    output_limit: Unlimited,
+    user_images: UserHeader("[user with ", "]\n"),
+    tool_images: Lines("\n[", "]"),
+    render_image: image_description,
+    args_limit: Unlimited,
+    call_args_limit: Unlimited,
+    replay: RetrievalReplay,
+  )
+}
+
+/// Compact single-stream archive format used when serializing history into
+/// rendered frames.
+pub fn archive_format(
+  message_chars: Int,
+  result_chars: Int,
+  call_args_chars: Int,
+) -> Format {
+  Format(
+    user_prefix: "¶user: ",
+    assistant_prefix: "¶ai: ",
+    tool_prefix: "¶out ",
+    tool_middle: ": ",
+    tool_id_limit: Bound(archive_tool_id_chars, archive_truncation),
+    message_limit: Bound(message_chars, archive_truncation),
+    output_limit: Bound(result_chars, archive_truncation),
+    user_images: Spaced,
+    tool_images: Spaced,
+    render_image: archive_image,
+    args_limit: Bound(archive_args_bytes, archive_truncation),
+    call_args_limit: Bound(call_args_chars, archive_truncation),
+    replay: ArchiveReplay,
+  )
+}
+
+/// Verbatim fallback format for LCM when the summarizer returns empty twice.
+pub fn source_format() -> Format {
+  Format(
+    user_prefix: "[user] ",
+    assistant_prefix: "[assistant] ",
+    tool_prefix: "[tool output ",
+    tool_middle: "] ",
+    tool_id_limit: Unlimited,
+    message_limit: Unlimited,
+    output_limit: Unlimited,
+    user_images: Lines("\n[", "; binary omitted]"),
+    tool_images: Lines("\n[", "; binary omitted]"),
+    render_image: describe_image,
+    args_limit: Unlimited,
+    call_args_limit: Unlimited,
+    replay: SourceReplay,
+  )
+}
+
+/// Format one `types.Input` according to `format`.
+pub fn format_input(input: types.Input, format: Format) -> String {
+  case input {
+    types.User(text) -> format.user_prefix <> bound(text, format.message_limit)
+    types.UserImage(text, images) -> render_user_image(text, images, format)
+    types.Assistant(text) ->
+      format.assistant_prefix <> bound(text, format.message_limit)
+    types.ToolOutput(id, output, images) ->
+      format.tool_prefix
+      <> bound(id, format.tool_id_limit)
+      <> format.tool_middle
+      <> bound(output, format.output_limit)
+      <> append_images(images, format.tool_images, format.render_image)
+    types.Replay(item) -> format_replay(item, format)
+  }
+}
+
+/// A line for each picture or clip naming what it was, for text that stands
+/// in for the media.
+pub fn media_notes(images: List(types.Image)) -> String {
+  append_images(images, Lines("\n[", "; binary omitted]"), describe_image)
+}
+
+fn render_user_image(
+  text: String,
+  images: List(types.Image),
+  format: Format,
+) -> String {
+  let body = bound(text, format.message_limit)
+  case format.user_images {
+    UserHeader(prefix, suffix) ->
+      prefix
+      <> string.join(list.map(images, format.render_image), ", ")
+      <> suffix
+      <> body
+    Lines(..) | Spaced ->
+      format.user_prefix
+      <> body
+      <> append_images(images, format.user_images, format.render_image)
+  }
+}
+
+fn append_images(
+  images: List(types.Image),
+  style: ImageListStyle,
+  render: fn(types.Image) -> String,
+) -> String {
+  case images, style {
+    [], _ -> ""
+    _, Spaced -> " " <> string.join(list.map(images, render), " ")
+    _, Lines(before, after) ->
+      string.concat(
+        list.map(images, fn(image) { before <> render(image) <> after }),
+      )
+    _, UserHeader(prefix, suffix) ->
+      prefix <> string.join(list.map(images, render), ", ") <> suffix
+  }
+}
+
+fn format_replay(item: types.ReplayItem, format: Format) -> String {
+  case format.replay {
+    SummaryReplay -> format_summary_replay(item, format)
+    RetrievalReplay -> format_retrieval_replay(item)
+    ArchiveReplay -> format_archive_replay(item, format)
+    SourceReplay -> format_source_replay(item)
+  }
+}
+
+fn format_summary_replay(item: types.ReplayItem, format: Format) -> String {
+  case message_content.replay_parts(item) {
+    Ok(parts) ->
+      [
+        case message_content.summary_thinking_text(item) {
+          "" -> []
+          thinking -> [
+            "[assistant thinking]\n" <> bound(thinking, format.message_limit),
+          ]
+        },
+        case parts.text {
+          "" -> []
+          text -> ["[assistant]\n" <> bound(text, format.message_limit)]
+        },
+        list.map(parts.calls, fn(call) {
+          "[assistant call "
+          <> call.name
+          <> "]\n"
+          <> bound(call.arguments, format.call_args_limit)
+        }),
+      ]
+      |> list.flatten
+      |> string.join("\n")
+    Error(Nil) ->
+      "[assistant provider item]\n"
+      <> bound(json.to_string(types.replay_json(item)), format.output_limit)
+  }
+}
+
+/// Text and calls are read apart, so a malformed field beside one never
+/// hides the other.
+fn format_retrieval_replay(item: types.ReplayItem) -> String {
+  let text = case message_content.output_text(item) {
+    "" -> []
+    text -> [text]
+  }
+  let calls =
+    list.map(message_content.calls(types.Replay(item)), fn(call) {
+      "[call " <> call.name <> "]\n" <> block_scalar_args(call.arguments)
+    })
+  let body = case list.append(text, calls) {
+    [] ->
+      "(provider data only, "
+      <> int.to_string(types.replay_bytes(item))
+      <> " bytes)"
+    sections -> string.join(sections, "\n\n")
+  }
+  "[assistant]\n" <> body
+}
+
+/// Snapcompact's archive line for a provider item, read by the stricter
+/// `message_content.assistant_parts` so rows archived before the formats
+/// were shared keep the same bytes.
+fn format_archive_replay(item: types.ReplayItem, format: Format) -> String {
+  let protocol = types.replay_protocol(item)
+  case message_content.assistant_parts(item) {
+    Ok(#("", [])) if protocol == types.Responses -> ""
+    Ok(#(text, calls)) -> {
+      let head = case text {
+        "" -> "¶ai:"
+        text -> "¶ai: " <> bound(text, format.message_limit)
+      }
+      let calls =
+        list.map(calls, fn(call) {
+          "  → "
+          <> call.name
+          <> "("
+          <> bound(
+            inline_args(bound(call.arguments, format.args_limit)),
+            format.call_args_limit,
+          )
+          <> ")"
+        })
+      string.join([head, ..calls], "\n")
+    }
+    Error(Nil) ->
+      "¶turn: "
+      <> bound(json.to_string(types.replay_json(item)), format.message_limit)
+  }
+}
+
+fn format_source_replay(item: types.ReplayItem) -> String {
+  case message_content.replay_parts(item) {
+    Ok(message_content.ReplayParts(text: "", calls: [], ..)) -> ""
+    Ok(parts) -> {
+      let calls =
+        list.map(parts.calls, fn(call) {
+          "[call " <> call.name <> "]\n" <> block_scalar_args(call.arguments)
+        })
+      case parts.text, calls {
+        "", _ -> "[assistant]\n" <> string.join(calls, "\n\n")
+        text, [] -> "[assistant] " <> text
+        text, _ ->
+          "[assistant] " <> text <> "\n\n" <> string.join(calls, "\n\n")
+      }
+    }
+    Error(Nil) ->
+      "[assistant provider item]\n" <> json.to_string(types.replay_json(item))
+  }
+}
+
+fn block_scalar_args(arguments: String) -> String {
+  let scalar =
+    decode.one_of(decode.string, [
+      decode.map(decode.int, int.to_string),
+      decode.map(decode.float, float.to_string),
+      decode.map(decode.bool, fn(flag) {
+        case flag {
+          True -> "true"
+          False -> "false"
+        }
+      }),
+    ])
+  case json.parse(arguments, decode.dict(decode.string, scalar)) {
+    Ok(fields) ->
+      dict.to_list(fields)
+      |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+      |> list.map(fn(field) {
+        case string.contains(field.1, "\n") {
+          True -> field.0 <> ":\n" <> field.1
+          False -> field.0 <> ": " <> field.1
+        }
+      })
+      |> string.join("\n")
+    Error(_) -> arguments
+  }
+}
+
+fn inline_args(arguments: String) -> String {
+  case json.parse(arguments, decode.dict(decode.string, decode.dynamic)) {
+    Ok(fields) ->
+      case dict.is_empty(fields) {
+        True -> arguments
+        False -> format_inline_fields(fields)
+      }
+    Error(_) -> arguments
+  }
+}
+
+fn format_inline_fields(fields: Dict(String, Dynamic)) -> String {
+  fields
+  |> dict.to_list
+  |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
+  |> list.map(fn(pair) {
+    let value = case decode.run(pair.1, decode.string) {
+      Ok(text) -> text
+      Error(_) -> pair.1 |> types.encode_value |> json.to_string
+    }
+    pair.0 <> " = " <> value
+  })
+  |> string.join(", ")
+}
+
+fn describe_image(image: types.Image) -> String {
+  let #(mime, width, height, bytes) = types.image_meta(image)
+  case types.media_kind(image) {
+    types.Picture ->
+      "image "
+      <> mime
+      <> " "
+      <> int.to_string(width)
+      <> "x"
+      <> int.to_string(height)
+    _ -> "clip " <> mime
+  }
+  <> ", "
+  <> int.to_string(bytes)
+  <> " bytes"
+}
+
+fn image_description(image: types.Image) -> String {
+  let #(mime, width, height, _) = types.image_meta(image)
+  mime
+  <> case types.media_kind(image) {
+    types.Picture -> " " <> int.to_string(width) <> "x" <> int.to_string(height)
+    _ -> " clip"
+  }
+  <> " #"
+  <> scalars.take(types.image_identity(image), 8)
+}
+
+fn archive_image(image: types.Image) -> String {
+  let #(mime, width, height, _) = types.image_meta(image)
+  let hash = scalars.take(types.image_identity(image), 8)
+  case types.media_kind(image) {
+    types.Picture ->
+      "[image "
+      <> hash
+      <> " "
+      <> int.to_string(width)
+      <> "x"
+      <> int.to_string(height)
+      <> "]"
+    _ -> "[clip " <> hash <> " " <> mime <> "]"
+  }
+}
+
+fn bound(text: String, limit: Bound) -> String {
+  case limit {
+    Unlimited -> text
+    Bound(max, suffix) ->
+      case scalars.length(text) > max {
+        True -> scalars.take(text, max) <> suffix
+        False -> text
+      }
   }
 }
