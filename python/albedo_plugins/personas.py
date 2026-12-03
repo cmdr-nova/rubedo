@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import builtins
-
 from typing import cast
 
 from albedo_api import Host, PythonApi, Record
-from albedo_plugins.prompts import CompactionPolicy, PromptSet, PromptSource, normalize
+from albedo_prompt_values import CompactionPolicy, PromptSet, PromptSource, normalize
 
 host: Host
 

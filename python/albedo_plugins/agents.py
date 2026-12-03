@@ -15,7 +15,7 @@ import albedo_resources
 from albedo_api import Host, PythonApi, Record, nested_record
 from albedo_plugins import hook, run
 from albedo_plugins.worktrees import Worktree, _worktree
-from albedo_plugins.prompts import PromptLike, normalize
+from albedo_prompt_values import PromptLike, normalize
 
 host: Host
 _models_seen = False
