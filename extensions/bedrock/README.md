@@ -14,8 +14,9 @@ default) connects Claude profiles to Amazon Bedrock (`bedrock-runtime` or
 `"messages"` or `"converse"`). `effective_base_url` uses the configured endpoint
 or constructs one from the AWS region. `ProfileModelPlugin` supplies
 Converse-specific reasoning efforts (`reasoning.efforts`) and refuses model
-switches when projected Converse history holds native blocks written by another
-model, while Messages profiles keep catalog efforts and Messages replay policy.
+switches when projected Converse history contains native blocks written by
+another model. Messages profiles keep catalog efforts and Messages replay
+policy.
 
 See [authentication](../../robot-docs/auth.md) and
 [models](../../robot-docs/models.md).

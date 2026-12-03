@@ -1,7 +1,7 @@
 # albedo_sqlite
 
 `albedo_sqlite` provides SQLite connection cleanup, read-only connection pools,
-and WAL checkpoint workers around sqlight.
+and WAL checkpoint workers around `sqlight`. Its modules handle each part:
 
 - [`albedo_sqlite`](src/albedo_sqlite.gleam) exports `autocommit`, `close`, and
   `release`. A borrower releases its statements in the process that ran the

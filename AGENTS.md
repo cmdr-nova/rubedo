@@ -25,7 +25,7 @@ instead of adding a parallel implementation.
 ## Write and maintain the documentation
 
 Follow [robot-docs/AGENTS.md](robot-docs/AGENTS.md) when creating or editing
-wiki pages. It contains the writing and verification rules.
+wiki pages. That file contains the writing and verification rules.
 
 Keep contributor instructions self-contained. State project rules directly, and
 link repository files for supporting procedures. Do not depend on personal tool
@@ -37,15 +37,17 @@ contributors should not do. Keep shared guidance in
 [Change Albedo](robot-docs/contributing.md), and link from feature pages instead
 of copying it.
 
-Regenerate the [model tool reference](docs/model-tools.md) in the same change
-whenever you add, remove, or rename a shipped extension or change a model tool
-schema, Python binding instruction, model-callable command, or bundled skill.
-Follow the regeneration command on that page. Check each changed extension's
-section against what the session receives. If the extension adds tools or
-commands during startup or session preparation, update the
-[generator](apps/albedo/test/albedo/manual/model_tools.gleam) to read those
-contributions too. For tools discovered from users' workspaces or MCP servers,
-document how the model gets their names and schemas at runtime.
+Whenever you add, remove, or rename a shipped extension, regenerate the
+[model tool reference](docs/model-tools.md) in the same change. Also regenerate
+it whenever you change a model tool schema, Python binding instruction,
+model-callable command, or bundled skill. Follow the regeneration command on
+that page, and check each changed extension's section against what the session
+receives.
+
+If an extension adds tools or commands during startup or session preparation,
+update the [generator](apps/albedo/test/albedo/manual/model_tools.gleam) to read
+those contributions too. For tools discovered from users' workspaces or MCP
+servers, document how the model gets their names and schemas at runtime.
 
 Keep one owner for each contract. Add new pages to the index and link related
 pages in both directions. Check incoming links before renaming a page or
@@ -72,26 +74,27 @@ the same pinned toolchain. The declared versions and settings live in
 [kernel project](python/pyproject.toml), [Python tooling](pyproject.toml), and
 the [Nix development shell](nix/devShells.nix).
 
-Run `nix fmt` before committing any change, including prose-only changes. It
-runs every formatter configured in [nix/treefmt.nix](nix/treefmt.nix), and CI
-fails when it would change a file. Prettier rewraps Markdown at 80 columns, so
-edited wiki and instruction pages usually need it too.
+Run `nix fmt` before committing any change, including prose-only changes.
+`nix fmt` runs every formatter configured in [nix/treefmt.nix](nix/treefmt.nix),
+and CI fails when formatting would change a file. Prettier rewraps Markdown at
+80 columns, so edited wiki and instruction pages usually need it too.
 
-Run the checks relevant to the changed language:
+Run the checks relevant to each changed language:
 
-- Gleam: `(cd apps/albedo && gleam check)`,
+- For Gleam, run `(cd apps/albedo && gleam check)`,
   `gleam format apps/albedo/src apps/albedo/test`, and `test/gleam-lint.sh`.
-- Python: `ruff format python test e2e perf`, `ruff check`, and `ty check`.
-- Go: `go -C cli vet ./...`, `go -C cli test ./...`, and
+- For Python, run `ruff format python test e2e perf`, `ruff check`, and
+  `ty check`.
+- For Go, run `go -C cli vet ./...`, `go -C cli test ./...`, and
   `python3 test/gopls_all.py` inside `nix develop`.
-- Renderer:
+- For the renderer, run
   `cargo test --release --locked --manifest-path native/render/Cargo.toml`.
 
-[test/quick.sh](test/quick.sh) runs the static checks. [test.sh](test.sh) is the
-gate before a commit. Its default selects affected end-to-end tests. Use that
-default locally unless the task needs a full run. `./test.sh --full` runs the
-full selection used by CI. The lint script's optional `--review` and `--all`
-profiles are described in [Gleam lint](robot-docs/gleam-lint.md).
+[test/quick.sh](test/quick.sh) runs the static checks, and [test.sh](test.sh)
+runs the pre-commit gate. By default, `test.sh` selects affected end-to-end
+tests. Use that default locally unless the task needs `./test.sh --full` for the
+full CI selection. [Gleam lint](robot-docs/gleam-lint.md) describes the lint
+script's optional `--review` and `--all` profiles.
 
 Keep generated lint, audit, and benchmark reports under `/tmp`. Do not commit
 retrospective cleanup inventories. A prose-only change needs formatting, link,
@@ -100,37 +103,39 @@ heading, and whitespace checks, not new tests that assert documentation wording.
 ## Choose and run tests
 
 Follow the [test policy](robot-docs/writing-tests.md). Keep a test only when it
-fails for a plausible defect that no cheaper test catches. Put each check in the
-cheapest tier that can observe the defect: pure logic, an in-process state
-machine, a cross-language contract, or the real daemon in `e2e`. Keep end-to-end
-scenarios for wiring that exists only in the assembled system. Write tests of
-logic as property or model tests through the language's property wrapper.
-`test/property_wrappers.py` refuses a direct library call. Plant the defect each
-test claims to catch and confirm it fails. When a test finds a product bug, fix
-the product and keep the case as a named regression.
+fails for a plausible defect that no cheaper test catches. Place each check in
+the cheapest tier that can observe it, choosing from pure logic, an in-process
+state machine, a cross-language contract, or the real daemon in `e2e`. Reserve
+end-to-end scenarios for wiring that exists only in the assembled system.
 
-Keep reusable Python fixtures in `_support.py` modules. Keep test state on the
-test instance. Use the harness's exclusive modes for global settings or daemon
-restarts, and its peer-daemon support for additional test daemons. Do not
-reproduce that startup plumbing in individual tests.
+Write logic tests as property or model tests through each language's property
+wrapper, because `test/property_wrappers.py` refuses direct library calls. Plant
+the defect each test claims to catch to confirm it fails. When a test finds a
+product bug, fix the product and keep the case as a named regression.
+
+Keep reusable Python fixtures in `_support.py` modules and keep test state on
+the test instance. Use `e2e/harness.py` exclusive modes for global settings or
+daemon restarts, and use its `peer_daemon` support for additional test daemons.
+Do not duplicate daemon startup and cleanup code in individual tests.
 
 The gate creates a daemon snapshot before concurrent suites start. Do not start
-an end-to-end suite from inside `gleam test`, which holds the build lock needed
-to create that snapshot. Use the prebuilt daemon and CLI expected by the
-harness. Use `-count=1` when running the Go end-to-end suite directly so it does
-not reuse cached results. See [test execution](robot-docs/testing.md).
+an end-to-end suite from inside `gleam test`, because `gleam test` holds the
+build lock needed to create that snapshot. Use the prebuilt daemon and CLI
+expected by the test runner. Use `-count=1` when running the Go end-to-end suite
+directly so it does not reuse cached results. See
+[test execution](robot-docs/testing.md).
 
 Keep live-provider, PTY, and benchmark experiments under `test/manual`. Set
 `ALBEDO_NO_BROWSER=1` when a command could open a browser automatically.
 
 Reproduce intermittent failures under load and measure the slow or racy
 operation before changing a deadline. `python3 test/manual/stress.py <command>`
-supports this work. Do not hide a race with retries. When the deadline itself is
-the behavior under test, keep its inner and outer waits consistent.
+supports this measurement. Do not hide a race with retries. When the deadline
+itself is the behavior under test, keep its inner and outer waits consistent.
 
 ## Own private daemons
 
-For an experiment outside the test harness, use a private `ALBEDO_HOME` and a
+For an experiment outside the test suite, use a private `ALBEDO_HOME` and a
 launcher from `test/snapshot-daemon.sh`. Set `ALBEDO_PARENT_PID` to the process
 that owns the experiment, rather than the short-lived CLI. Use a private
 `ALBEDO_STANDBY_DIR` or set `ALBEDO_STANDBY=0`.
@@ -152,8 +157,8 @@ its output with `python3 test/manual/tui_shot.py /tmp/shots`.
 
 For web changes, use a private daemon, build with `npm --prefix web run build`,
 and run `albedo web --no-open` against that private home. Inspect desktop and
-phone layouts in light and dark themes. Close resources created for the review
-when finished. See [web client](robot-docs/web.md) and
+phone layouts in light and dark themes. Close the resources you created for the
+review when finished. See [web client](robot-docs/web.md) and
 [terminal client](robot-docs/tui.md).
 
 ## Commit and publish
@@ -167,49 +172,52 @@ Other agents may share this checkout. Stage only the paths you changed. Do not
 stash or overwrite someone else's work.
 
 Run the commit gate before committing. `jj` does not run Git hooks, so run
-`test/quick.sh` explicitly when using it. Push only when the user has authorized
-the destination. Do not push to `main` on your own. Monitor CI after an
-authorized push and investigate failures.
+`test/quick.sh` explicitly when using `jj`. Push only when the user has
+authorized the destination. Do not push to `main` on your own. Monitor CI after
+an authorized push and investigate failures.
 
-If asked to create a pull request, tell the user that the maintainers require
-the human contributor to write its body in their own words and explain their
-reasoning. Do not write that body for them.
+If a user asks you to create a pull request, tell them that the maintainers
+require a human contributor to write the PR body in their own words and explain
+their reasoning. Do not write the body for them.
 
 ## Find the implementation
 
+Use these directories and modules to locate subsystem implementations:
+
 - [apps/albedo/src/albedo/session](apps/albedo/src/albedo/session) and
-  [session.gleam](apps/albedo/src/albedo/session.gleam): session coordination,
-  admission, turns, and saved session intent.
+  [session.gleam](apps/albedo/src/albedo/session.gleam) handle session
+  coordination, admission, turns, and saved session intent.
 - [runtime](apps/albedo/src/albedo/runtime),
   [composition](apps/albedo/src/albedo/composition), and
-  [model_loop](apps/albedo/src/albedo/model_loop): runtime scheduling, extension
-  preparation, and model/tool execution.
+  [model_loop](apps/albedo/src/albedo/model_loop) handle runtime scheduling,
+  extension preparation, and model and tool execution.
   [extensions.gleam](apps/albedo/src/albedo/composition/extensions.gleam) owns
   the installed and default extension lists.
-- [extensions](extensions): shipped extensions (`albedo_ext_*`), implementation
-  docs (`README.md`), and single-extension user guides (`guide.md`).
-- [kernel](apps/albedo/src/albedo/kernel): Python processes, cells, jobs, and
-  recovery.
+- [extensions](extensions) holds shipped extensions (`albedo_ext_*`),
+  implementation docs (`README.md`), and single-extension user guides
+  (`guide.md`).
+- [kernel](apps/albedo/src/albedo/kernel) manages Python processes, cells, jobs,
+  and recovery.
 - [storage](apps/albedo/src/albedo/storage),
   [history](apps/albedo/src/albedo/history), and
-  [transfer](apps/albedo/src/albedo/transfer): core tables and migrations,
+  [transfer](apps/albedo/src/albedo/transfer) own core tables and migrations,
   transcript operations, and moves between daemons.
 - [http](apps/albedo/src/albedo/http),
   [lifecycle](apps/albedo/src/albedo/lifecycle), and
-  [observation](apps/albedo/src/albedo/observation): HTTP adapters, daemon
+  [observation](apps/albedo/src/albedo/observation) handle HTTP adapters, daemon
   startup and shutdown, and live observations.
 - [workspace](apps/albedo/src/albedo/workspace) and
-  [settings](apps/albedo/src/albedo/settings): host workspace services and
+  [settings](apps/albedo/src/albedo/settings) handle host workspace services and
   persisted configuration. See the wiki for related subsystem owners.
-- [cli/internal](cli/internal): command wiring, application workflows, daemon
-  transport, ACP, the web server, and the TUI.
-- [web/src](web/src): the browser client.
-- [python](python): kernel execution, job handling, bindings, and supporting
-  processes.
-- [native/render](native/render) and [native/iroh](native/iroh): the renderer
-  and the iroh pairing helper.
-- [release](release), [test](test), and [nix](nix): packaging, validation, and
-  development tools.
+- [cli/internal](cli/internal) handles command wiring, application workflows,
+  daemon transport, ACP, the web server, and the TUI.
+- [web/src](web/src) contains the browser client.
+- [python](python) handles kernel execution, job handling, bindings, and
+  supporting processes.
+- [native/render](native/render) and [native/iroh](native/iroh) contain the
+  renderer and the iroh pairing helper.
+- [release](release), [test](test), and [nix](nix) contain packaging,
+  validation, and development tools.
 
 Use the [wiki index](robot-docs/README.md) for detailed subsystem pages.
 Repo-local design, TUI, test, and Tangled skills live under

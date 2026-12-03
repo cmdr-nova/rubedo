@@ -14,11 +14,16 @@ explicit prompt files.
 - **Plugins**: `ServicePlugin`, `ToolPlugin` (`agents`, `prompts`),
   `OwnedManagedPlugin`
 
-[`agents.py`](../../python/albedo_plugins/agents.py) exposes `agents.start`
-(root peer), `Agent.spawn` (`agents.self.spawn`, child), `agents.get`,
-`agents.models`, `agents.set_role`, `agents.progress`, `agents.cancel_all`,
-`agents.sessions`, `resources.query`, `Agent.messages`, `search_messages`,
-`switch`, `close`, `cancel`, `delete`, and `set_verifier`.
+[`agents.py`](../../python/albedo_plugins/agents.py) exposes the Python client
+API:
+
+- Module helpers include `agents.start` (root peer), `agents.get`,
+  `agents.models`, `agents.set_role`, `agents.progress`, `agents.cancel_all`,
+  `agents.sessions`, and `resources.query`.
+- Methods on `Agent` (`Agent.spawn`, also called as `agents.self.spawn` for
+  children) include `messages`, `search_messages`, `switch`, `close`, `cancel`,
+  `delete`, and `set_verifier`.
+
 [`prompts.py`](../../python/albedo_plugins/prompts.py) exposes `PromptSet`,
 `PromptSource`, `CompactionPolicy`, `prompts.compose`, and `prompts.load_files`.
 
@@ -26,9 +31,9 @@ explicit prompt files.
 
 `agents.start` and `agents.self.spawn` validate non-empty tasks, accept
 `prompts=` (literal text or `PromptSet`, never persona IDs), and accept optional
-`assistant_name`. When `model` is omitted (`""`), both require `prompts` to be
-provided. Otherwise the daemon uses ordinary model fallback. `spawn` caps
-`verifier` at 4,096 Unicode scalars and accepts `cyber_access` and `worktree`.
+`assistant_name`. When the caller omits `model` (`""`), both require `prompts`.
+Otherwise, the daemon uses ordinary model fallback. `spawn` caps `verifier` at
+4,096 Unicode scalars and accepts `cyber_access` and `worktree`.
 
 `prompts.load_files(paths)` calls
 [`sdk/prompt_files`](../../packages/albedo_sdk/src/albedo_sdk/prompt_files.gleam)
@@ -39,19 +44,19 @@ on the daemon host.
 
 - [`service.gleam`](src/albedo_ext_agents/service.gleam) serves
   `POST /extensions/agents/sessions/{id}/{op}` (`switch`, `close`, `cancel`,
-  `messages`, `search_messages`, plus cross-daemon `moved_here` calls).
+  `messages`, `search_messages`, and cross-daemon `moved_here` calls).
 - [`sessions.gleam`](src/albedo_ext_agents/sessions.gleam) filters by `query`,
   `cwd`, `open_only`, and `top_level_only` (`limit` clamped to `1..100`), backed
   by trigram FTS5 search (`transcript_text` and `transcript_text_pending`).
 - [`resources.gleam`](src/albedo_ext_agents/resources.gleam) reports live kernel
   and job processes for a session, filtered target, or all sessions.
-- `agents.delete` refuses deletion and directs callers to the session browser,
-  whereas `Agent.close()` marks the member closed first (sending notice letters
-  for dropped mail), saves the namespace, and stops the kernel and jobs.
+- `agents.delete` refuses deletion and directs callers to the session browser.
+  `Agent.close()` marks the member closed first (sending notice letters for
+  dropped mail), saves the namespace, and stops the kernel and jobs.
 - `OwnedManagedPlugin` adds family doctrine context and a `Stopping` hook
-  (declaring `inner_hook_calls: ["mail.submit"]`) that reminds an un-quieted
-  child up to three times before forwarding its reply unreviewed, deferring
-  reminders while a completion wake is pending (`kernel.awaits_wake`).
+  (declaring `inner_hook_calls: ["mail.submit"]`). That hook reminds an
+  un-quieted child up to three times before forwarding its reply unreviewed, and
+  defers reminders while a completion wake is pending (`kernel.awaits_wake`).
 
 See [agent sessions](../../robot-docs/agent-sessions.md) for the core
 coordinator and family table contract.

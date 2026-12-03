@@ -1,12 +1,12 @@
 # albedo_ext_discord
 
 `albedo_ext_discord` runs session-owned Discord bots and delivers permitted
-messages and reactions to session inboxes. Off by default, requires nothing,
-declares `Correspondence`, `Inbox`, `CellMedia`, `Invalidate`, and `Selection`,
-and creates 9 tables (`discord_bots`, `discord_channels`, `discord_allowed`,
-`discord_requests`, `discord_cursors`, `discord_channel_refs`,
-`discord_message_refs`, `discord_memory_epochs`, `discord_memory_routes`). See
-the [user guide](guide.md).
+messages and reactions to session inboxes. The `discord` extension is off by
+default, has no extension dependencies, and declares `Correspondence`, `Inbox`,
+`CellMedia`, `Invalidate`, and `Selection`. It creates 9 tables (`discord_bots`,
+`discord_channels`, `discord_allowed`, `discord_requests`, `discord_cursors`,
+`discord_channel_refs`, `discord_message_refs`, `discord_memory_epochs`,
+`discord_memory_routes`). See the [user guide](guide.md).
 
 - [`extension`](src/albedo_ext_discord.gleam) exports `extension()` and
   `with_memory()` (wired to Honcho by
@@ -25,9 +25,10 @@ the [user guide](guide.md).
 inbox `event` inputs once per message in the same transaction that advances the
 channel cursor. Deleting a session cascades across all bot tables.
 
-- Delivery modes: `tool` steers a running turn at its next step, and `turn`
-  waits until the running turn ends. `mentions only` filters non-mentioning
-  messages and unrelated reactions.
+- In `tool` delivery mode, messages steer a running turn at its next step. In
+  `turn` mode, messages wait until the running turn ends.
+- Setting `mentions only` filters out non-mentioning messages and unrelated
+  reactions.
 - Allowed DMs deliver immediately. Non-allowed DMs create pending requests.
 - Mention IDs render with readable names in delivered views (`<@username:123>`,
   `<#name:123>`, `<@&name:123>`). Honcho recall reads raw text, and
@@ -53,8 +54,10 @@ request with the queued messages.
 [`discord.py`](../../python/albedo_plugins/discord.py) exposes `send`, `dm`,
 `history`, `show_media`, `react`, `channels`, and `status`.
 [`refs.gleam`](src/albedo_ext_discord/refs.gleam) maps short handles (`c3`) and
-channel names. `send` and `dm` accept up to 10 files of at most 10 MiB each.
-Host errors raise `DiscordError`. End silent turns with `await end_turn()`
+channel names.
+
+`send` and `dm` accept up to 10 files of at most 10 MiB each. Host errors raise
+`DiscordError`. End silent turns with `await end_turn()`
 ([inbox ending turns](../../robot-docs/inbox.md#ending-a-turn-without-user-facing-output)).
 
 ### Media previews
@@ -62,9 +65,10 @@ Host errors raise `DiscordError`. End silent turns with `await end_turn()`
 `await discord.show_media(ref, fps=None)` fetches attachments, stickers, or
 custom CDN emotes by opaque ref (`max_media_bytes = 20 MiB`). Images over the
 model's size limit scale down rather than failing. Clips follow
-[media limits](../../robot-docs/media.md#formats-and-limits) and are held in the
-[daemon until the cell returns](../../robot-docs/kernel.md#daemon-held-cell-media).
-GIF and Lottie stickers are unsupported.
+[media limits](../../robot-docs/media.md#formats-and-limits), and the daemon
+holds them until the
+[cell returns](../../robot-docs/kernel.md#daemon-held-cell-media). GIF and
+Lottie stickers are unsupported.
 
 ## Outbound routing
 
@@ -75,13 +79,14 @@ manager restarts bots whose resolved route changes.
 ## Bot process
 
 [`manager.gleam`](src/albedo_ext_discord/manager.gleam) reconciles bot helper
-processes running [`albedo_discord.py`](../../python/albedo_discord.py) via
+processes running [`albedo_discord.py`](../../python/albedo_discord.py) through
 [`port.gleam`](src/albedo_ext_discord/port.gleam) and
 [`helper_port.gleam`](../../packages/albedo_sdk/src/albedo_sdk/helper_port.gleam)
-(`open_python` with 15 s request / 60 s catch-up timeouts).
+(`open_python` with a 15-second request timeout and a 60-second catch-up
+timeout).
 [`supervisor_owner.gleam`](../../packages/albedo_sdk/src/albedo_sdk/supervisor_owner.gleam)
-stops the manager supervisor before store close. Reach the manager only via its
-returned handle.
+stops the manager supervisor before store close. Reach the manager only through
+its returned handle.
 
 ## Related pages
 

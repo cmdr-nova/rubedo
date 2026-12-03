@@ -22,8 +22,8 @@ snapshots.
 `export_snapshot(workspace)` and
 `import_snapshot(target, origin, transfer_id, snapshot)` for daemon moves.
 Export captures `memory.md` (omitted when empty) and `journal/YYYY-MM-DD.md`
-(empty journal files retained) without following workspace links, reading from
-`$ALBEDO_HOME/memories`.
+(retaining empty journal files) from `$ALBEDO_HOME/memories`. Exports do not
+follow workspace links.
 
 `files.gleam` maps workspace strings by replacing non-ASCII-alphanumeric
 characters with `-`. That slug is lossy, so distinct workspace strings can share
@@ -42,25 +42,27 @@ Source files and merged targets are capped at 1 MiB, and snapshots at 16 MiB.
 Journal filenames must match the date format without calendar validation.
 Exports fail on unreadable or oversized files rather than skipping. Imports
 validate paths, duplicates, UTF-8 encoding, and snapshot size upfront, and bind
-`.transfers/<digest>` manifests (reusing a transfer identity with changed files
-fails). Target adapters skip empty staged lists without creating a manifest.
+`.transfers/<digest>` manifests. Reusing a transfer identity with changed files
+fails. Target adapters skip empty staged lists without creating a manifest.
 
 An empty target receives source bytes verbatim. Nonempty targets keep existing
 content and append imported `memory.md` under
 `## imported from <workspace> on <utc-date>`, copying missing journal days and
-appending shared days. File imports write a pending `<file>.imports` receipt
-with before/after digests, fsync and rename a temporary file, and commit the
-receipt. Committed receipts guarantee idempotent retries (reusing the transfer
-ID never overwrites later `memory.save` edits). Unreadable receipts or
-mismatched target bytes during pending recovery fail with a conflict. Receipts
-and manifests are never pruned automatically, so do not delete metadata to force
-a retry.
+appending shared days.
+
+File imports write a pending `<file>.imports` receipt with before and after
+digests, fsync and rename a temporary file, and commit the receipt. Committed
+receipts guarantee idempotent retries (reusing the transfer ID never overwrites
+later `memory.save` edits). Unreadable receipts or mismatched target bytes
+during pending recovery fail with a conflict. Receipts and manifests are never
+pruned automatically, so do not delete metadata to force a retry.
 
 Native helpers in [`albedo_ext_memory_ffi.erl`](src/albedo_ext_memory_ffi.erl)
 handle reads, appends, directory creation, and journal globs beyond
 [`albedo_file`](../../packages/albedo_file/src/albedo_file.gleam), encoding
 receipts and digests through
 [`term_codec.gleam`](../../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam).
+
 See
 [`memory_snapshot_test.gleam`](../../apps/albedo/test/albedo/composition/memory_snapshot_test.gleam),
 [`files_test.gleam`](test/albedo_ext_memory/files_test.gleam),

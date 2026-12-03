@@ -3,29 +3,45 @@
 The Go client provides the terminal client, command-line workflows, ACP adapter,
 and local web server for the daemon.
 
-Build or install all five executables with `go build -o bin/ ./cmd/albedo...` or
-`go install ./cmd/albedo...` from this directory. Keep them together. The
-dispatcher finds the other executables beside its own file when it needs them. A
-missing executable exits with code 127. An executable that cannot start exits
-with code 126. Help text uses the command you ran, such as `albedo web` or
-`albedo-web`.
+## Build and install
 
-- [`cmd/albedo`](cmd/albedo/main.go) builds the `albedo` executable.
-  [`internal/cli`](internal/cli) parses commands and dispatches application
+From `cli/`, build or install all five executables together with
+`go build -o bin/ ./cmd/albedo...` or `go install ./cmd/albedo...`. Keep them in
+the same directory, because the `albedo` dispatcher looks beside its own
+executable when launching the others.
+
+A missing executable exits with code 127, and an executable that cannot start
+exits with code 126. Help text uses the command name you invoked, such as
+`albedo web` or `albedo-web`.
+
+## Executables
+
+These executables handle CLI dispatch and client modes:
+
+- `albedo` ([`cmd/albedo`](cmd/albedo/main.go)) dispatches commands through
+  [`internal/cli`](internal/cli).
+- `albedo-tui` owns interactive `open`, `new`, `resume`, and `login` views.
+- `albedo-web` serves the browser client.
+- `albedo-acp` serves editor stdio.
+- `albedo-server` replaces itself with the selected foreground Gleam runtime,
+  while `albedo daemon` manages the daemon lifecycle.
+
+## Packages and tools
+
+These Go packages and helper tools implement the client workflows:
+
+- [`internal/cli`](internal/cli) parses commands and dispatches application
   workflows.
-- `albedo-tui` owns interactive open, new, resume and login.
-- `albedo-web` serves the browser client and `albedo-acp` serves editor stdio.
-- `albedo-server` replaces itself with the selected foreground Gleam runtime.
-  `albedo daemon` manages the lifecycle.
-- [`internal/tui`](internal/tui/app.go) owns the interactive terminal
-  application. [`internal/daemon`](internal/daemon) adapts the daemon HTTP and
-  event protocols.
+- [`internal/tui`](internal/tui/app.go) runs the interactive terminal
+  application.
+- [`internal/daemon`](internal/daemon) adapts the daemon HTTP and event
+  protocols.
 - [`internal/acp`](internal/acp/server.go) runs the line-delimited JSON-RPC
   editor adapter through `albedo acp`.
 - [`internal/webui`](internal/webui/server.go) serves the browser client through
   `albedo web` and forwards authenticated API requests.
 - [`tools/apigen`](tools/apigen/README.md) generates wire code.
-  [`cmd/tuifixture`](cmd/tuifixture/README.md) captures transcript fixtures for
+- [`cmd/tuifixture`](cmd/tuifixture/README.md) captures transcript fixtures for
   TUI benchmarks.
 
 See [the tui reference](../robot-docs/tui.md).

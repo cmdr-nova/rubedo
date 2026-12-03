@@ -5,28 +5,31 @@
 
 - `"snapcompact"`
   ([`extension.gleam`](src/albedo_ext_snapcompact/extension.gleam), off by
-  default): `requires: ["snapcompact-memory"]`,
-  `tables: ["snapcompact_frames", "snapcompact_archive"]`, `uses: []`. Adds
-  `SettingsPlugin` (`triggerPercent` default 80, `tailPercent` 10,
-  `archivePercent` 20 with `0 < tailPercent < triggerPercent < 100`,
-  `0 < archivePercent < 100`, optional `maxFrames` capped at 80) and
-  `CompactionPlugin` (plus `FeaturePlugin` referencing `rolling`'s storage owner
-  for text fallback).
-- `"snapcompact-memory"` (`memory` in `extension.gleam`, on by default):
-  `requires: []`, `tables: ["snapcompact_frames", "snapcompact_archive"]`,
-  `uses: []`. Registers schema initialization, `TransferPlugin`, `CleanPlugin`
-  (`extension_sql.delete_session`), `FollowPlugin` (clears session archive on
-  `follow.Truncated` in the rewind transaction), `ToolPlugin` (`transcript.grep`
-  and `transcript.read`), `FoldPlugin` (exposes saved archive text to other
-  strategies), and `FeaturePlugin(rolling.owner())`.
+  default) requires `["snapcompact-memory"]`, owns `snapcompact_frames` and
+  `snapcompact_archive`, and declares no capabilities (`uses: []`). It registers
+  `SettingsPlugin`, `CompactionPlugin`, and a `FeaturePlugin` referencing
+  `rolling`'s storage owner for text fallback. Its settings use `triggerPercent`
+  (default 80), `tailPercent` (default 10), `archivePercent` (default 20), and
+  optional `maxFrames` (capped at 80), enforcing
+  `0 < tailPercent < triggerPercent < 100` and `0 < archivePercent < 100`.
+- `"snapcompact-memory"` (`memory` in `extension.gleam`, on by default) has no
+  extension dependencies (`requires: []`), owns `snapcompact_frames` and
+  `snapcompact_archive`, and declares no capabilities (`uses: []`). It registers
+  schema initialization, `TransferPlugin`, `CleanPlugin`
+  (`extension_sql.delete_session`), `FollowPlugin`, `ToolPlugin`
+  (`transcript.grep` and `transcript.read`), `FoldPlugin` (which exposes saved
+  archive text to other strategies), and `FeaturePlugin(rolling.owner())`.
+  `FollowPlugin` clears the session archive on `follow.Truncated` in the rewind
+  transaction.
 
 ## Frames and archive normalization
 
 Snapcompact reads only the request's `ImageLimits` (`VisionProfile`), never
 provider or model names, falling back to `rolling` when images are disabled. It
-expands tabs to 4 spaces, collapses CR/LF runs, strips ANSI CSI/OSC sequences
-safely over Unicode scalars (invalid bytes become replacement characters), and
-renders batches with `sdk/renderer` (`albedo-render`, 30 s timeout) via
+expands tabs to 4 spaces, collapses carriage-return and line-feed runs, and
+strips ANSI CSI and OSC sequences over Unicode scalars (replacing invalid bytes
+with replacement characters). It then renders batches with `sdk/renderer`
+(`albedo-render`, 30 s timeout) through
 [`albedo_ports`](../../packages/albedo_ports/src/albedo_ports.gleam). Session
 transfer carries saved archive text so the destination re-renders frames on
 demand.

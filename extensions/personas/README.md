@@ -13,9 +13,9 @@ There is no actor or background file watcher. The database becomes authoritative
 after import, so editing a file changes nothing until an explicit import or
 reload. A persona is a named source of
 [prompt values](../../robot-docs/prompts.md) carrying resolved instructions,
-optional model/effort defaults, and optional compaction guidance. Sessions pin
-self-contained snapshots, and the transfer adapter moves the selected session
-snapshot without source catalog heads or revisions.
+optional model and effort defaults, and optional compaction guidance. Sessions
+pin self-contained snapshots, and the transfer adapter moves the selected
+session snapshot without source catalog heads or revisions.
 
 ## Files
 
@@ -49,11 +49,17 @@ Keep the solution small and legible.
 
 See
 [persona compaction instructions](../../robot-docs/compaction.md#persona-compaction-instructions)
-for compaction behavior. Limits: 1 MiB file, export, and composed instructions,
-208 KiB frontmatter, 128-byte name, 1,024-byte description, 256-byte model,
-64-byte effort, 32,768-byte nonempty compaction instructions, and 4,096-byte
-workspace and source paths, all checked against JSON response budgets before
-writing.
+for compaction behavior. All fields are checked against JSON response budgets
+before writing, within these size limits:
+
+- 1 MiB for source files, exports, and composed instructions
+- 208 KiB for frontmatter
+- 128 bytes for `name`
+- 1,024 bytes for `description`
+- 256 bytes for `model`
+- 64 bytes for `effort`
+- 32,768 bytes for nonempty `compaction.instructions`
+- 4,096 bytes for workspace and source paths
 
 ## Catalog and revisions
 
@@ -100,33 +106,34 @@ All routes live under `/extensions/personas` with daemon-token auth. Agent
 Python bindings expose only read-only `personas.list` and `personas.load`
 (`PromptSet` values for `agents.self.spawn` and `agents.start`).
 
-| Method and suffix                        | Contract                                                                                                           |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /items?workspace=...`               | `{items:[Metadata]}`                                                                                               |
-| `GET /items/<slug>?workspace=...`        | Definition and `ETag` (falls back to global)                                                                       |
-| `POST /import`                           | `{workspace,path}` -> Definition and `ETag`                                                                        |
-| `PUT /items/<slug>`                      | `{workspace,name,description,model,effort,body,includes,compaction?}` -> Definition and `ETag`                     |
-| `POST /reload`                           | `{workspace}` -> `{imported:[Metadata],unchanged:[ID],conflicts:[{id,workspace,message}],errors:[{path,message}]}` |
-| `POST /items/<slug>/preview`             | Same body as `PUT` -> `{instructions}` without writing                                                             |
-| `DELETE /items/<slug>?workspace=...`     | Archive exact scope with `If-Match` -> `204`                                                                       |
-| `GET /items/<slug>/export?workspace=...` | `{filename,content}`                                                                                               |
+| Method and suffix                        | Contract                                                                                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `GET /items?workspace=...`               | `{items:[Metadata]}`                                                                                                    |
+| `GET /items/<slug>?workspace=...`        | Definition and `ETag` (falls back to global)                                                                            |
+| `POST /import`                           | `{workspace,path}` returns Definition and `ETag`                                                                        |
+| `PUT /items/<slug>`                      | `{workspace,name,description,model,effort,body,includes,compaction?}` returns Definition and `ETag`                     |
+| `POST /reload`                           | `{workspace}` returns `{imported:[Metadata],unchanged:[ID],conflicts:[{id,workspace,message}],errors:[{path,message}]}` |
+| `POST /items/<slug>/preview`             | Same body as `PUT`, returns `{instructions}` without writing                                                            |
+| `DELETE /items/<slug>?workspace=...`     | Archive exact scope with `If-Match`, returns `204`                                                                      |
+| `GET /items/<slug>/export?workspace=...` | `{filename,content}`                                                                                                    |
 
-`POST /import` and `PUT /items/<slug>` require `If-None-Match: *` (new or
+`POST /import` and `PUT /items/<slug>` require `If-None-Match: *` (for a new or
 archived head) or `If-Match: <detail ETag>`. Errors return 428 (missing
 precondition), 412 (stale precondition), 400 (validation), 404 (not found), or
-503 (storage), with a 1,200,000-byte request cap on `PUT`. `PUT` preserves or
-derives an absolute conventional source base to resolve `includes` without
-writing files or advancing file-import baselines. Preview shares validation
-without writing. Canonical definitions omit `body` when it equals
-`instructions`. Compaction mode must be `augment` or `replace_system`.
+503 (storage), with a 1,200,000-byte request cap on `PUT`.
+
+`PUT` preserves or derives an absolute conventional source base to resolve
+`includes` without writing files or advancing file-import baselines. Preview
+shares validation without writing. Canonical definitions omit `body` when it
+equals `instructions`. Compaction mode must be `augment` or `replace_system`.
 
 ## Terminal and CLI
 
 - `/reload personas` and `albedo personas reload` (or `--global`) call
-  `POST /reload` via the personas service.
+  `POST /reload` through the personas service.
 - TUI `/persona` and `albedo personas select <session> <persona>` select or
-  `--clear` a session persona, applying persona model/effort defaults only with
-  `--apply-defaults`.
+  `--clear` a session persona, applying persona model and effort defaults only
+  with `--apply-defaults`.
 - [TUI persona editing](../../robot-docs/tui.md#persona-catalog-editing) edits
   the entry's exact scope with conditional `PUT`.
 

@@ -18,11 +18,16 @@ exposes hook management. See the [webhooks user guide](guide.md) and
 builds intake paths and loopback URLs from the live intake port. The
 [daemon server](../../apps/albedo/src/albedo/lifecycle/server.gleam) updates
 [`webhook_intake.gleam`](../../apps/albedo/src/albedo/http/webhook_intake.gleam)
-when the intake listener binds or closes. The service reads `intake_port` from
-`extension.Daemon`, session routes and `/webhooks` read it from
-`extension.Preparation` via `OwnedManagedPlugin`, and the transfer adapter uses
-`intake_url` on
-[`transfer.BindingsContext`](../../packages/albedo_sdk/src/albedo_sdk/transfer.gleam).
+when the intake listener binds or closes.
+
+Each component reads the live intake address from its own context:
+
+- The service reads `intake_port` from `extension.Daemon`.
+- Session routes and `/webhooks` read `intake_port` from `extension.Preparation`
+  through `OwnedManagedPlugin`.
+- The transfer adapter reads `intake_url` on
+  [`transfer.BindingsContext`](../../packages/albedo_sdk/src/albedo_sdk/transfer.gleam).
+
 Always read the live port when rendering addresses because a stopped intake has
 no URL.
 

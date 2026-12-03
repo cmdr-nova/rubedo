@@ -2,8 +2,9 @@
 
 `albedo_ext_imagegen` exposes provider-neutral raster image generation and
 reference editing to Python. Driver extensions contribute `ImagegenPlugin`
-implementations (for example, [`codex`](../codex/README.md)). Off by default,
-requires nothing, declares `Providers`, and creates no tables.
+implementations (for example, [`codex`](../codex/README.md)). The `imagegen`
+extension is off by default, has no extension dependencies, declares
+`Providers`, and creates no tables.
 
 - [`extension`](src/albedo_ext_imagegen.gleam) exports `extension()`.
 - [`extension.gleam`](src/albedo_ext_imagegen/extension.gleam) starts daemon
@@ -19,17 +20,18 @@ requires nothing, declares `Providers`, and creates no tables.
   another driver.
 - `generate` writes PNG output up to 5 MiB
   (`output/imagegen/generated-<uuid>.png` by default) without overwriting
-  existing paths or dangling symlinks, and returns
+  existing paths or dangling symlinks. It returns
   `Record(path, mime_type, width, height, bytes, request_id, generation_id)`.
   Generating does not attach the file to the cell. Call
   `show_image(result.path)` separately.
 - `await imagegen.references(after=0, limit=50)` pages transcript rows (`limit`
   `1..100`) to return session image references (`transcript:<seq>:<index>`).
-  `generate` accepts up to 5 local PNG/JPEG/WebP files (5 MiB combined) or
+  `generate` accepts up to 5 local PNG, JPEG, or WebP files (5 MiB combined) or
   transcript references (5 MiB each).
-- Host/provider errors raise `ImagegenError`. Local validation and write errors
-  raise standard Python exceptions. [Image generation calls](../codex/README.md)
-  are not recorded in `provider_requests`
+- Host and provider errors raise `ImagegenError`. Local validation and write
+  errors raise standard Python exceptions.
+  [Image generation calls](../codex/README.md) are not recorded in
+  `provider_requests`
   ([provider requests](../../robot-docs/provider-requests.md#image-generation)).
 
 ## Cancellation and recovery
@@ -42,11 +44,11 @@ requires nothing, declares `Providers`, and creates no tables.
 - Callers must **not** automatically retry interrupted, cancelled, or uncertain
   calls because upstream generation may have consumed quota or billed.
 - Reloading extensions preserves running calls when `imagegen` stays enabled.
-  Ending the session's last lease stops its calls with at most 5 seconds per
+  Ending the session's last lease stops its calls, waiting at most 5 seconds per
   coordinator.
-- If publication fails after receiving valid bytes (e.g. `OSError` on link),
-  complete bytes remain in `.imagegen-*.png` and the exception names the
-  recovery path.
+- If publication fails after receiving valid bytes (for example, `OSError` when
+  linking the file), complete bytes remain in `.imagegen-*.png` and the
+  exception names the recovery path.
 
 ## Related pages
 

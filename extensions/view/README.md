@@ -2,7 +2,8 @@
 
 `"view"` ([`extension.gleam`](src/albedo_ext_view/extension.gleam), off by
 default) renders files and Git diffs as syntax-highlighted PNG images for model
-code review. Requires [`albedo-render`](../../native/render/README.md).
+code review. This extension requires
+[`albedo-render`](../../native/render/README.md).
 
 - **Requires**: `["run", "files"]`
 - **Uses**: `[]`

@@ -12,14 +12,14 @@ Urgent issues belong in the normal assistant reply.
 
 ## Python binding
 
-[`paperclips.py`](../../python/albedo_plugins/paperclips.py) exposes:
+[`paperclips.py`](../../python/albedo_plugins/paperclips.py) exposes three async
+functions:
 
-- `await vent(topic, message, suggestion="", title="")` where `topic` is
-  `harness`, `workflow`, `bug`, `user`, or `other`
-- `await vents(limit=20)` to list open vents across sessions and avoid
-  duplicates
-- `await resolve_vent(id, note)` to close an open or acknowledged vent fixed by
-  the current change
+- `await vent(topic, message, suggestion="", title="")` records a report where
+  `topic` is `harness`, `workflow`, `bug`, `user`, or `other`.
+- `await vents(limit=20)` lists open vents across sessions to avoid duplicates.
+- `await resolve_vent(id, note)` closes an open or acknowledged vent fixed by
+  the current change.
 
 [`rpc.gleam`](src/albedo_ext_paperclips/rpc.gleam) connects Python RPC calls to
 the ledger.
@@ -40,5 +40,7 @@ across sessions with workspace, status, reply, and resolution metadata and
 validates text lengths before writing. The extension declares five additive
 `MigrationPlugin` entries (`paperclips_title`, `paperclips_scope`,
 `paperclips_reply`, `paperclips_resolution`, `paperclips_revision`) and a
-transfer adapter. See [storage migrations](../../robot-docs/migrations.md) and
+transfer adapter.
+
+See [storage migrations](../../robot-docs/migrations.md) and
 [agents](../../robot-docs/agent-sessions.md).

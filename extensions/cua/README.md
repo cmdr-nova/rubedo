@@ -1,8 +1,8 @@
 # albedo_ext_cua
 
 `albedo_ext_cua` exposes native desktop automation to Python through
-`cua-driver`. Off by default, requires nothing, declares no capabilities or
-tables.
+`cua-driver`. The `cua` extension is off by default, has no extension
+dependencies, and declares no capabilities or tables.
 
 - [`extension`](src/albedo_ext_cua.gleam) exports `extension()`.
 - [`extension.gleam`](src/albedo_ext_cua/extension.gleam) registers the `cua`
@@ -12,17 +12,18 @@ tables.
 
 ## Driver and actions
 
-- `cua.configure(executable=..., socket=...)` overrides `$ALBEDO_CUA_DRIVER`,
-  `$CUA_DRIVER_PATH`, `$ALBEDO_CUA_SOCKET`, `extensions.json` `"cua"` fields,
-  and `PATH` lookup. `await cua.close()` ends the driver session.
+- `cua.configure(executable=..., socket=...)` takes precedence over
+  `$ALBEDO_CUA_DRIVER`, `$CUA_DRIVER_PATH`, `$ALBEDO_CUA_SOCKET`, `"cua"` fields
+  in `extensions.json`, and `PATH` lookup. Call `await cua.close()` to end the
+  driver session.
 - `apps`, `windows`, and `window` return `Window` handles. `observe` and
   `desktop` capture element trees and attach screenshots to the cell. `render`,
-  `find`, and `one` inspect observations, while `zoom` captures cropped regions.
+  `find`, and `one` inspect observations, and `zoom` captures cropped regions.
 - `Window` methods default to background delivery, whereas desktop calls on
-  `cua` default to foreground delivery. The plugin also exposes `clipboard`,
-  `permissions`, `health`, `start_recording`, `stop_recording`,
-  `recording_state`, `verify`, `tools`, and `call`. Driver failures raise
-  `CuaError`.
+  `cua` default to foreground delivery.
+- Additional helpers expose `clipboard`, `permissions`, `health`,
+  `start_recording`, `stop_recording`, `recording_state`, `verify`, `tools`, and
+  `call`. Driver failures raise `CuaError`.
 
 ## Related pages
 

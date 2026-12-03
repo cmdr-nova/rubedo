@@ -15,9 +15,9 @@ example.
 [`checklist.py`](../../python/albedo_plugins/checklist.py) exposes
 `checklist.add`, `items`, and `check` over the `checklist` host route.
 [`ledger.gleam`](src/albedo_ext_checklist/ledger.gleam) caps item text at 500
-Unicode scalars and keeps the latest 50 completed items by first completion
-(re-checking keeps completion order, and legacy rows without completion order
-precede newly completed items in creation order). Successful writes invalidate
+Unicode scalars and keeps the latest 50 completed items by first completion.
+Re-checking preserves completion order, and legacy rows without completion order
+precede newly completed items in creation order. Successful writes invalidate
 the session's [ACP plan snapshot](../../robot-docs/acp.md#session-snapshots).
 
 See [extensions](../../robot-docs/extensions.md).

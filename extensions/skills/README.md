@@ -2,8 +2,8 @@
 
 `"skills"` ([`extension.gleam`](src/albedo_ext_skills/extension.gleam), on by
 default) discovers Agent Skills and captures one immutable metadata snapshot per
-session for instructions, slash commands, and Python resource reads. Exposes
-`extension()` and `extension_at(home: String)` for isolated testing and
+session for instructions, slash commands, and Python resource reads. The package
+exposes `extension()` and `extension_at(home: String)` for isolated testing and
 embedders.
 
 - **Requires**: `["commands"]`
@@ -13,9 +13,9 @@ embedders.
   `ToolPlugin`, `ManagedPlugin`
 
 Core handles the per-session `skills` configuration alongside `instructions` and
-`mcp`, while shared catalog types, frontmatter validation, prompt mentions, and
-native scanning live under
-[`sdk/skills`](../../packages/albedo_sdk/src/albedo_sdk/skills) and shared
+`mcp`. Shared catalog types, frontmatter validation, prompt mentions, and native
+scanning live under
+[`sdk/skills`](../../packages/albedo_sdk/src/albedo_sdk/skills), and shared
 command arguments live in `command.skill_arguments`
 ([`command.gleam`](../../packages/albedo_sdk/src/albedo_sdk/command.gleam)).
 Core code must not import `albedo_ext_skills`.
@@ -48,11 +48,11 @@ descriptions use `1-1,024` trimmed Unicode scalars.
 
 ## Activation and Python API
 
-[`skills.py`](../../python/albedo_plugins/skills.py) exposes:
+[`skills.py`](../../python/albedo_plugins/skills.py) exposes two async helpers:
 
-- `await skills.resources(name)` to list bundled resource names
-- `await skills.read(name, resource="SKILL.md", offset=0, limit=16384)` to read
-  one bounded page (`content`, `next_offset`, `truncated`)
+- `await skills.resources(name)` lists bundled resource names.
+- `await skills.read(name, resource="SKILL.md", offset=0, limit=16384)` reads
+  one bounded page (`content`, `next_offset`, `truncated`).
 
 Failures raise `SkillsError`. Page reads cap at `65,536` bytes per call and `16`
 MiB per resource through `albedo_file.read_range` after selected-skill identity,
@@ -61,9 +61,9 @@ path, and regular-file checks.
 Each skill registers a slash command (`/skill:<name>` when its name collides).
 User calls submit a turn, [ACP](../../robot-docs/acp.md) advertises and
 refreshes skill commands and prompt mentions, and model calls return activation
-data via `skill_command`. [`service.gleam`](src/albedo_ext_skills/service.gleam)
-exposes recorded skill loads and sidebar data. Recording failures do not block
-skill activation.
+data through `skill_command`.
+[`service.gleam`](src/albedo_ext_skills/service.gleam) exposes recorded skill
+loads and sidebar data. Recording failures do not block skill activation.
 
 ## Trust and execution
 

@@ -26,7 +26,7 @@ omitted providers follow in registry order, and providers in `off` are skipped.
 `search` falls back to the next provider when one errors or returns an empty
 answer with no sources, otherwise failing with `unavailable`.
 
-Eligible provider extensions: [Antigravity](../antigravity/README.md),
+Eligible provider extensions are [Antigravity](../antigravity/README.md),
 [Claude](../claude/README.md), [Codex](../codex/README.md),
 [Exa](../exa/README.md), [Perplexity](../perplexity/README.md), and
 [SearXNG](../searxng/README.md). Claude's search adapter
@@ -38,7 +38,7 @@ first.
 
 [`service.gleam`](src/albedo_ext_web_search/service.gleam) serves
 `GET /extensions/web-search/providers` and
-`POST /extensions/web-search/providers/{name}` (`change`: `up`, `down`, or
-`toggle`). `/web-search` opens provider selection in the
+`POST /extensions/web-search/providers/{name}` (with `change` set to `up`,
+`down`, or `toggle`). `/web-search` opens provider selection in the
 [terminal client](../../robot-docs/tui.md), and the
 [web client](../../robot-docs/web.md) exposes the corresponding settings panel.

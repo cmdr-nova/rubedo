@@ -19,7 +19,7 @@ command-execution routes:
   uncertain 202 admissions and await domain completion.
 - `/shake` binds `getSessionMedia` (no arguments) and `shakeSessionMedia` (with
   arguments), and models call `commands.shake`.
-- `/reload personas` delegates reload of conventional persona files to the
+- `/reload personas` reloads conventional persona files through the
   [`personas`](../personas/README.md) service.
 
 [`commands.py`](../../python/albedo_plugins/commands.py) exposes

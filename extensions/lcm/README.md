@@ -5,23 +5,25 @@ and `"lcm-memory"` summary retrieval over a shared hierarchical DAG built on
 [`albedo_lcm`](../../packages/albedo_lcm/README.md).
 
 - `"coding-lcm"` ([`extension.gleam`](src/albedo_ext_lcm/extension.gleam), off
-  by default): `requires: ["lcm-memory"]`, `tables: []`, `uses: []`. Adds
-  `SettingsPlugin` over the shared compaction strategy (`CompactionPlugin`,
-  `FeaturePlugin` referencing `lcm-memory`'s owner).
+  by default) requires `["lcm-memory"]`, creates no tables (`[]`), and declares
+  no capabilities (`uses: []`). It adds `SettingsPlugin` over the shared
+  compaction strategy (`CompactionPlugin` and a `FeaturePlugin` referencing
+  `lcm-memory`'s owner).
 - `"lcm-memory"` ([`memory.gleam`](src/albedo_ext_lcm/memory.gleam), on by
-  default): `requires: []`, `tables: []` (graph tables belong to `albedo_lcm`),
-  `uses: []`. Declares `TransferPlugin`, `ToolPlugin` (`lcm.list`, `lcm.grep`,
-  `lcm.describe`, `lcm.expand`), `FollowPlugin`, `CleanPlugin`, and schema
-  initialization.
+  default) has no extension dependencies (`requires: []`), owns no extension
+  tables (`tables: []`, because graph tables belong to `albedo_lcm`), and
+  declares no capabilities (`uses: []`). It registers `TransferPlugin`,
+  `ToolPlugin` (`lcm.list`, `lcm.grep`, `lcm.describe`, `lcm.expand`),
+  `FollowPlugin`, `CleanPlugin`, and schema initialization.
 
 ## Graph, retrieval, and lifecycle
 
 `"lcm-memory"` owns the shared graph tables used by both `"coding-lcm"` and
 [`persistent-agent`](../persistent_agent/README.md). Strategies access the graph
-under `"lcm-memory"`'s storage handle via `FeaturePlugin`, and `"lcm-memory"`
-follows forks and rewinds regardless of active strategy (copying contained
+under `"lcm-memory"`'s storage handle through `FeaturePlugin`. `"lcm-memory"`
+follows forks and rewinds regardless of active strategy, copying contained
 frontier nodes on fork and restoring complete children when rewinding past a
-node). Deleting a session removes its graph.
+node. Deleting a session removes its graph.
 
 [`graph.gleam`](../../packages/albedo_lcm/src/albedo_lcm/graph.gleam) implements
 `lcm.grep` in Gleam across summary pages to find the first frontier node

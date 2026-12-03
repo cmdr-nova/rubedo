@@ -21,12 +21,12 @@ Routes under `/extensions/proxy`:
 Default admission requires the daemon token. Setting
 `ALBEDO_PROXY_ALLOW_ANONYMOUS=1` switches these routes to `LocalAccess`.
 
-`GET /v1/models` returns `<profile>/<model>` entries (saved model for custom
-endpoints, or provider catalogue when available) with nonstandard `errors` and
-`efforts` fields. Listing reads `Daemon.efforts` and `every_settings` once to
-avoid per-entry quadratic settings reads. `GET /v1/models/{id}` resolves
-`<profile>/<model>` (slash literal or `%2F`) or a bare profile name (its saved
-model), returning 404 only for unknown profiles.
+`GET /v1/models` returns `<profile>/<model>` entries (the saved model for custom
+endpoints, or the provider catalogue when available) with nonstandard `errors`
+and `efforts` fields. Listing reads `Daemon.efforts` and `every_settings` once
+to avoid per-entry quadratic settings reads. `GET /v1/models/{id}` resolves
+`<profile>/<model>` (with a literal slash or `%2F`) or a bare profile name (its
+saved model), returning 404 only for unknown profiles.
 
 ## Translation
 
@@ -37,7 +37,7 @@ options, tool counts, and token limits, returning 400 on invalid input.
 
 `reasoning_effort` or `reasoning.effort` must be a valid
 [`Effort`](../../packages/albedo_model/src/albedo_model.gleam) supported by the
-profile's model catalogue (or Bedrock Converse table), otherwise
+profile's model catalogue (or Bedrock Converse table). Otherwise,
 `chat.check_effort` returns 400 naming accepted efforts before calling upstream.
 `none` works only when listed in the model's catalogue. Non-streaming upstream
 errors return 502, and SSE streams end with `[DONE]`.
@@ -49,8 +49,9 @@ For thinking models, reasoning tokens count toward `max_tokens` or
 thinking ends with `finish_reason: "length"` and little or no text.
 `completion_tokens_details.reasoning_tokens` is omitted when the upstream
 provider does not report a count (including Claude). Claude models think by
-default when no effort is given, so pick a lower supported effort such as `low`
-to reduce thinking budget usage because Claude's catalogue has no `none`.
+default when no effort is given. Because Claude's catalogue has no `none`
+option, pick a lower supported effort such as `low` to reduce thinking budget
+usage.
 
 ## State
 
@@ -59,7 +60,8 @@ state into URL-safe base64 zlib payloads (`chat.unpack` caps decompression at 4
 MiB) and replays carried turns verbatim only to the originating profile. Invalid
 or altered state falls back to portable replay.
 
-Synthetic conversation IDs (`proxy-` plus 12 SHA-256 hex bytes) may also key
+Synthetic conversation IDs (`proxy-` plus 12 SHA-256 hex bytes) can also key
 provider metadata such as
-[Antigravity state](../../robot-docs/provider-requests.md#antigravity-metadata),
-which stays in the daemon database without normal session deletion.
+[Antigravity state](../../robot-docs/provider-requests.md#antigravity-metadata).
+Normal session deletion does not remove those synthetic rows from the daemon
+database.

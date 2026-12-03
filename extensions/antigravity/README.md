@@ -29,20 +29,21 @@ resends. Session title requests (`Options.purpose = SessionTitle`) encode as
 while normal turns use `agent`.
 
 [`counter.gleam`](src/albedo_ext_antigravity/counter.gleam) stores one row per
-conversation in `antigravity_request_state` holding a random trajectory UUID and
-next index, reserving `<trajectory>-<index>` on the writer before each envelope
-(including signature resends, quota retries, and searches, but not titles). SQL
-errors or counter exhaustion block sending rather than resetting. Deleting a
-session removes its row, while
+conversation in `antigravity_request_state` with a random trajectory UUID and
+the next index. Before each envelope (including signature resends, quota
+retries, and searches, but not titles), the writer reserves
+`<trajectory>-<index>`. SQL errors or counter exhaustion block sending rather
+than resetting. Deleting a session removes its row.
 [`transfer.gleam`](src/albedo_ext_antigravity/transfer.gleam) excludes counters
-so target daemons allocate local trajectories (synthetic
-[proxy identities](../proxy/README.md#state) retain rows indefinitely).
+so target daemons allocate local trajectories, while synthetic
+[proxy identities](../proxy/README.md#state) retain rows indefinitely.
 
 [`identity.gleam`](src/albedo_ext_antigravity/identity.gleam) uses the
 `darwin/arm64` reference identity, fallback release `2.32.1` (paired with build
-`1021296516` in `cl`), and `ALBEDO_ANTIGRAVITY_VERSION` overrides (except
-discovery). Because Antigravity targets one fixed Google endpoint,
+`1021296516` in `cl`), and `ALBEDO_ANTIGRAVITY_VERSION` overrides everywhere
+except discovery. Because Antigravity targets one fixed Google endpoint,
 [`antigravity_upstream_test.gleam`](../../apps/albedo/test/albedo/composition/antigravity_upstream_test.gleam)
-tests the adapter in-process via `resolve_with`. See
-[authentication](../../robot-docs/auth.md) and
+tests the adapter in-process with `resolve_with`.
+
+See [authentication](../../robot-docs/auth.md) and
 [provider requests](../../robot-docs/provider-requests.md).

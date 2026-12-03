@@ -2,8 +2,9 @@
 
 `albedo_ext_warm` repeats an idle session's last provider request while the
 session awaits child sessions or background jobs so the provider's prompt cache
-stays warm. Enabled by default, requires nothing, declares no capabilities or
-tables. Warming spends provider usage and does not guarantee a cache hit.
+stays warm. The `warm` extension is enabled by default, has no extension
+dependencies, and declares no capabilities or tables. Warming spends provider
+usage and does not guarantee a cache hit.
 
 - [`extension`](src/albedo_ext_warm.gleam) exports `extension()`.
 - [`extension.gleam`](src/albedo_ext_warm/extension.gleam) registers the `warm`
@@ -22,9 +23,9 @@ call.
   breaks the prefix). `anthropic-api` refuses such a ping before sending, ending
   warming for that idle stretch. Adaptive thinking has no budget and warms
   normally.
-- Explicit cache marks supply their shortest TTL. Otherwise the first clock tier
-  of a matching `Refresh` or `Fixed` entry in the
-  [cache TTL table](../../robot-docs/cache-ttl.md) supplies it (see
+- Explicit cache marks supply their shortest TTL. Otherwise, the first clock
+  tier of a matching `Refresh` or `Fixed` entry in the
+  [cache TTL table](../../robot-docs/cache-ttl.md) supplies the TTL (see
   [model facts](../../robot-docs/model-facts.md)).
 
 ## Scheduling and stopping
@@ -37,8 +38,8 @@ call.
 - A restored call schedules a ping only when the worker has no call yet. Both
   paths re-check `Session.awaited()` when the tick fires.
 - For TTLs over 10 seconds, the interval is `min(90% * TTL, TTL - 10s)`. Shorter
-  TTLs use `90%`. The timer runs from request start or response finish (per TTL
-  entry) of the last prefix send.
+  TTLs use `90%`. The timer runs from the request start or response finish
+  specified by the TTL entry for the last prefix send.
 - The ping cap is `max(0, floor(write / read) - 1)` using default multipliers of
   `1.0` (write) and `0.1` (read) when absent. A failed call or a ping reporting
   zero cached input after a cached original call stops the sequence.

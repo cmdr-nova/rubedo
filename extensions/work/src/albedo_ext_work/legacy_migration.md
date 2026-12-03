@@ -72,7 +72,7 @@ WHERE id IN (12, 13) OR parent IN (12, 13);
 Confirm `moved_rows` matches your selected count. Run `ROLLBACK;` if anything
 looks wrong, or `COMMIT;` to apply. Offline edits bypass revision bumps and
 notifications in [`ledger.gleam`](ledger.gleam), so keep the daemon stopped
-until finished and never bulk-assign legacy rows everywhere.
+until you finish, and never bulk-assign legacy rows everywhere.
 
 ## Verify and recover
 

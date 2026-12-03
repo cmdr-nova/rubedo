@@ -9,13 +9,19 @@ default) exposes Chrome and Chromium automation over CDP to the Python kernel.
 - **Plugins**: `ToolPlugin` (`browser` Python module)
 
 [`browser/__init__.py`](../../python/albedo_plugins/browser/__init__.py)
-provides `browser.spawn`, `browser.connect`, `new_page`, navigation, DOM
-snapshots (`page.observe`, `browser.render`, `browser.find`, `browser.one`),
-input actions (`click`, `fill`, `type`, `select`, `hover`, `press`, `drag`,
-`click_text`), `wait_for`, `wait_for_change` (measuring canvas regions while
-discounting shimmer during the first two seconds), `screenshot` (attaching to
-the cell), and `evaluate`. Browser handles expose `close` to end the CDP
-connection and any spawned browser process. Failures raise `BrowserError` or
-`SelectionError`.
+provides CDP browser automation across four areas:
+
+- Session lifecycle and navigation include `browser.spawn`, `browser.connect`,
+  `new_page`, and navigation helpers.
+- DOM snapshots include `page.observe`, `browser.render`, `browser.find`, and
+  `browser.one`.
+- Input actions include `click`, `fill`, `type`, `select`, `hover`, `press`,
+  `drag`, and `click_text`.
+- Waiting, screenshots, and evaluation include `wait_for`, `wait_for_change`
+  (which measures canvas regions while discounting shimmer during the first two
+  seconds), `screenshot` (which attaches to the cell), and `evaluate`.
+
+Browser handles expose `close` to end the CDP connection and any spawned browser
+process. Failures raise `BrowserError` or `SelectionError`.
 
 See [the detached kernel](../../robot-docs/kernel.md).

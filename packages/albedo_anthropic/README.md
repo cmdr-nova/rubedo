@@ -2,7 +2,7 @@
 
 `albedo_anthropic` encodes model requests and decodes streamed responses in the
 Anthropic Messages format. Provider extensions supply authentication and
-endpoint policy.
+endpoint policy, while these modules handle encoding and streaming:
 
 - [`albedo_anthropic`](src/albedo_anthropic.gleam) exports `encode_body` for an
   `albedo_model.Request`.

@@ -1,7 +1,7 @@
 # albedo_json
 
 `albedo_json` decodes exactly one JSON value through OTP and provides typed
-field readers and decode diagnostics.
+field readers and decode diagnostics. Its modules cover these tasks:
 
 - [`albedo_json`](src/albedo_json.gleam) exports `decode`, with `DuplicateKey`,
   `TrailingContent`, and `Invalid` failures, plus `encode` and `to_json` for

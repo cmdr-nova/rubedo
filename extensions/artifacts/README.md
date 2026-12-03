@@ -2,9 +2,9 @@
 
 `albedo_ext_artifacts` stores versioned web pages in a daemon-wide gallery that
 outlives individual sessions. The `artifacts` extension is enabled by default,
-requires nothing, declares no capabilities, and creates `artifacts`,
-`artifact_versions`, `artifact_files`, `artifact_uploads`, `artifact_state`, and
-`artifact_errors`. See the [user guide](guide.md).
+has no extension dependencies, declares no capabilities, and creates
+`artifacts`, `artifact_versions`, `artifact_files`, `artifact_uploads`,
+`artifact_state`, and `artifact_errors`. See the [user guide](guide.md).
 
 - [`extension`](src/albedo_ext_artifacts.gleam) exports `extension()`.
 - [`extension.gleam`](src/albedo_ext_artifacts/extension.gleam) registers the
@@ -13,13 +13,13 @@ requires nothing, declares no capabilities, and creates `artifacts`,
 ## Model binding
 
 [`artifacts.py`](../../python/albedo_plugins/artifacts.py) exposes async
-`artifacts.create` and `update` (accepting `html`, `files`, or `directory`),
-plus `list`, `get`, `read`, `state`, `errors`, and `url`.
+`artifacts.create` and `update` (which accept `html`, `files`, or `directory`),
+along with `list`, `get`, `read`, `state`, `errors`, and `url`.
 
 - `create` and `update` require an entry file and reject HTML with root-relative
   `src` or `href` paths (`/` followed by non-`/`).
 - Directory uploads skip `.git`, `.DS_Store`, `node_modules`, and `__pycache__`,
-  enforcing 16 MiB per file (`FILE_LIMIT`) and 64 MiB per version
+  and enforce 16 MiB per file (`FILE_LIMIT`) and 64 MiB per version
   (`VERSION_LIMIT`). They upload only content hashes missing on the daemon.
 - Title-only updates rename the artifact without creating a new version.
 - `artifacts.url(id)` requires a running `albedo web` process and returns a URL
@@ -34,16 +34,16 @@ manifests, SHA-256 content blobs, page state, and recorded runtime errors.
 - `missing` and `put` mark uploaded hashes in `artifact_uploads` before a
   version commits.
 - `delete` removes files unreferenced by any version and unmarked within the
-  last hour so concurrent saves are not collected mid-upload. Abandoned uploads
-  are collected by the next `delete` after their mark expires.
+  last hour so concurrent saves are not collected mid-upload. The next `delete`
+  collects abandoned uploads after their mark expires.
 
 ## Waiting for versions
 
 [`waiting.gleam`](src/albedo_ext_artifacts/waiting.gleam) registers one-shot
 wakeups in
 [`albedo_process/subscriptions`](../../packages/albedo_process/src/albedo_process/subscriptions.gleam)
-under the `"artifacts"` namespace before reading storage. Latest-version reads
-wait up to 25 seconds if the version has not advanced, then re-read storage.
+under the `"artifacts"` namespace before reading storage. If the version has not
+advanced, latest-version reads wait up to 25 seconds and then re-read storage.
 Saves and deletes publish only after the ledger transaction commits.
 
 Subscribers monitor owner death, close explicitly on wake or timeout, and drain
@@ -58,42 +58,48 @@ injects [`bridge.js`](../../apps/albedo/priv/artifacts/bridge.js) into HTML
 before page scripts. Artifact pages run as untrusted code with network access
 and no daemon access.
 
-- **Message rate limit**: `albedo.send(text)` posts to chat as the user.
+### Gateways and message rate limits
+
+- **Message rate limit.** `albedo.send(text)` posts to chat as the user.
   [`PageHost`](../../web/src/lib/artifacts.svelte.ts) (beside chat) and
   [`message.go`](../../cli/internal/webui/message.go) (standalone tab
   `.albedo/message`) each enforce five messages per minute from
   [`artifact-message-limit.json`](../../test/fixtures/artifact-message-limit.json).
-- **Local gateway (`albedo web`)**:
+- **Local gateway (`albedo web`).**
   [`Server.ServeHTTP`](../../cli/internal/webui/server.go) proxies `/frame/`
   with a sandbox `Content-Security-Policy` giving each artifact an opaque
   origin.
-- **Paired browser**: static sites frame `/artifact-frame/` with `sandbox` and a
+- **Paired browser.** Static sites frame `/artifact-frame/` with `sandbox` and a
   per-path sandbox CSP
   ([static site headers](../../robot-docs/web.md#deploy-the-static-site)).
   [`shell.js`](../../web/artifact-frame/shell.js) (inlined with asm.js
   `es-module-lexer` by [`vite.config.ts`](../../web/vite.config.ts)) verifies an
-  opaque `null` origin, captures clean built-in references before page scripts
-  run, and fetches files over a token-bound `MessageChannel` to
+  opaque `null` origin and captures clean built-in references before page
+  scripts run. It then fetches files over a token-bound `MessageChannel` to
   [`serveFrame`](../../web/src/lib/artifact-frame.ts).
-- **Queue and blob caps**: `serveFrame` limits concurrent requests to 6, queued
+
+### Paired frame caps and request gate
+
+- **Queue and blob caps.** `serveFrame` limits concurrent requests to 6, queued
   requests to 4,096 (8 MiB request body cap), and buffered replies to 64 MiB.
-  `shell.js` caches up to 4,096 blob URLs (128 MiB) until `pagehide`, rewriting
-  markup attributes, dynamic attribute mutations, CSS `url()`/`@import`, ES
-  module static/string dynamic imports, import maps, `fetch`, async `XHR`,
-  nested `nest()` frames, and internal links.
-- **Request gate**: `frameRequest` in
-  [`artifact-frame.ts`](../../web/src/lib/artifact-frame.ts) allows only
-  `GET`/`HEAD` under `/frame/{id}.{key}/` and `POST` to `.albedo/state` or
-  `.albedo/errors`, rejecting dot segments, backslashes, and escaped separators.
-  Paths containing `#`, `?`, or `%` map to `?name=...` on `/.albedo/file`
-  (pinned by
+  `shell.js` caches up to 4,096 blob URLs (128 MiB) until `pagehide`. It
+  rewrites markup attributes, dynamic attribute mutations, CSS `url()` and
+  `@import` rules, static and string dynamic ES module imports, import maps,
+  `fetch`, async `XHR`, nested `nest()` frames, and internal links.
+- **Request gate.** `frameRequest` in
+  [`artifact-frame.ts`](../../web/src/lib/artifact-frame.ts) allows only `GET`
+  and `HEAD` requests under `/frame/{id}.{key}/` and `POST` requests to
+  `.albedo/state` or `.albedo/errors`, rejecting dot segments, backslashes, and
+  escaped separators. Paths containing `#`, `?`, or `%` map to `?name=...` on
+  `/.albedo/file` (pinned by
   [`artifact-file-selectors.json`](../../test/fixtures/artifact-file-selectors.json))
   because [`albedo-iroh`](../../native/iroh/src/routes.rs) rejects those
   characters in paths.
-- **Unsupported in paired frames**: runtime relative `element.style` URLs,
-  script-initiated navigation (`location`, `window.open`, form submits), sync
-  `XHR`, computed `import(expr)`, late-added cyclic module graphs, folder-prefix
-  import-map scopes, meaningful `import.meta.url`, and opening a standalone tab.
+- **Unsupported in paired frames.** Paired frames do not support runtime
+  relative `element.style` URLs, script-initiated navigation (`location`,
+  `window.open`, form submits), sync `XHR`, computed `import(expr)`, late-added
+  cyclic module graphs, folder-prefix import-map scopes, meaningful
+  `import.meta.url`, or opening a standalone tab.
 
 Manual verification helpers live in
 [`probe.mjs`](../../test/manual/artifact-frame/probe.mjs) and

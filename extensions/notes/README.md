@@ -12,12 +12,13 @@ stay stable between compactions.
 
 ## Behavior
 
-Notes update when evicted history extends past the saved cut (measuring against
-what the strategy kept, forward to a user message, or treating empty keeps as
-full eviction). Summarizer failures retain the previous notes and attach an
-observation error. Setting changes, storage reads, or saving updated notes can
-still fail request preparation after the main strategy commits. Session deletion
-clears saved notes, and [`transfer.gleam`](src/albedo_ext_notes/transfer.gleam)
-carries notes on session moves.
+Notes update when evicted history extends past the saved cut. Eviction is
+measured against what the strategy kept, extended forward to a user message, and
+treats empty keeps as full eviction. Summarizer failures retain the previous
+notes and attach an observation error. Setting changes, storage reads, or saving
+updated notes can still fail request preparation after the main strategy
+commits. Session deletion clears saved notes, and
+[`transfer.gleam`](src/albedo_ext_notes/transfer.gleam) carries notes on session
+moves.
 
 See [compaction](../../robot-docs/compaction.md).
