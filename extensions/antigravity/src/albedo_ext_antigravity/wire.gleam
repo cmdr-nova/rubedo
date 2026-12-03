@@ -5,8 +5,8 @@ import albedo_ext_antigravity/accounts
 import albedo_ext_antigravity/catalog.{type Model}
 import albedo_ext_antigravity/family
 import albedo_ext_antigravity/identity
-import albedo_ext_antigravity/schema
 import albedo_gemini/request as gemini_request
+import albedo_gemini/schema
 import albedo_model.{
   type Error, type Input, type Request, Assistant, InvalidRequest, Replay,
   ToolOutput, User, UserImage,
