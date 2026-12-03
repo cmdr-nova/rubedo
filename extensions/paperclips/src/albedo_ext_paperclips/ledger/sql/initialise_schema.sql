@@ -15,3 +15,4 @@ CREATE TABLE IF NOT EXISTS paperclips (
  revision INTEGER NOT NULL DEFAULT 1,
  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+CREATE INDEX IF NOT EXISTS paperclips_session ON paperclips(session);

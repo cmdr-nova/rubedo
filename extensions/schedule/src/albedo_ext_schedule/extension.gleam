@@ -50,12 +50,9 @@ pub fn extension() -> extension.Extension {
         migration.Additive,
         revision_sql.add_schedule_columns,
       )),
-      extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
-      extension.CleanPlugin(ledger_sql.delete_session),
+      extension.ServicePlugin(http_service.routes(65_536, service.routes)),
       extension.SchedulePlugin(due),
-      extension.ManagedPlugin(fn(_) {
-        Ok(extension.Managed(..extension.empty(), commands: [command()]))
-      }),
+      extension.CommandPlugin([command()]),
     ],
     extension.schema_initialise(ledger_sql.initialise_schema),
     tables:,
@@ -106,19 +103,24 @@ pub fn command() -> command.Command(command.Invocation) {
           |> result.map(fn(jobs) { json.array(jobs, ledger.to_json) })
         "delete" -> {
           use id <- result.try(parse_id(details))
-          ledger.delete(db, session, id)
-          |> result.map(fn(deleted) {
-            json.object([#("deleted", json.bool(deleted))])
-          })
+          use deleted <- result.try(ledger.delete(db, session, id))
+          case deleted {
+            True -> invalidate_job(context, session, id)
+            False -> Nil
+          }
+          Ok(json.object([#("deleted", json.bool(deleted))]))
         }
         "add" | "heartbeat" -> {
           use #(kind, delay, every, prompt) <- result.try(parse(
             details,
             action == "heartbeat",
           ))
-          ledger.save(db, session, None, kind, prompt, delay, every)
-          |> result.map_error(ledger.error_text)
-          |> result.map(ledger.to_json)
+          use job <- result.try(
+            ledger.save(db, session, None, kind, prompt, delay, every)
+            |> result.map_error(ledger.error_text),
+          )
+          invalidate_job(context, session, job.id)
+          Ok(ledger.to_json(job))
         }
         "edit" -> {
           let #(id_text, rest) = page.split(details)
@@ -130,14 +132,32 @@ pub fn command() -> command.Command(command.Invocation) {
             rest,
             current.kind == "heartbeat",
           ))
-          ledger.save(db, session, Some(id), kind, prompt, delay, every)
-          |> result.map_error(ledger.error_text)
-          |> result.map(ledger.to_json)
+          use job <- result.try(
+            ledger.save(db, session, Some(id), kind, prompt, delay, every)
+            |> result.map_error(ledger.error_text),
+          )
+          invalidate_job(context, session, job.id)
+          Ok(ledger.to_json(job))
         }
         _ -> Error("use list, add, heartbeat, edit, or delete")
       })
       Ok(Data(value))
     },
+  )
+}
+
+fn invalidate_job(
+  context: command.Invocation,
+  session: String,
+  id: Int,
+) -> Nil {
+  context.invalidate(
+    [
+      "/extensions/schedule/jobs/" <> int.to_string(id),
+      service.resource_url(session, ""),
+    ],
+    [session],
+    False,
   )
 }
 
@@ -174,7 +194,5 @@ fn parse(
   }
 }
 
-/// The host capabilities this extension uses: it announces schedule changes,
-/// and its service reads the session a new schedule names to check that it
-/// exists.
-pub const uses = [capability.History, capability.Invalidate]
+/// The host capabilities this extension uses: it announces schedule changes.
+pub const uses = [capability.Invalidate]

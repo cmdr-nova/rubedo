@@ -17,6 +17,7 @@
 import albedo/history/conversation
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/scratch
 import albedo/support/store_fixture
 import albedo_ext_discord/extension as discord_extension
 import albedo_ext_discord/ledger
@@ -52,13 +53,14 @@ fn opener(launches: Subject(Launch)) -> port.Opener {
   }
 }
 
-fn start() -> #(store.Store, manager.Manager, Subject(Launch)) {
+fn start() -> #(store.Store, String, manager.Manager, Subject(Launch)) {
   start_gated(None)
 }
 
 fn start_gated(
   memory: Option(memory.Hooks),
-) -> #(store.Store, manager.Manager, Subject(Launch)) {
+) -> #(store.Store, String, manager.Manager, Subject(Launch)) {
+  let home = scratch.directory("discord-manager-")
   let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = conversation.initialise(db)
   let assert Ok(_) =
@@ -94,13 +96,14 @@ fn start_gated(
     manager.start_with(
       gateway,
       scope,
+      home,
       inbox.extension_inbox(),
       fn(_, _, _) { Nil },
-      fn() { True },
+      fn(_) { True },
       opener(launches),
       memory,
     )
-  #(db, gateway, launches)
+  #(db, home, gateway, launches)
 }
 
 fn write(db: store.Store, sql: String) -> Nil {
@@ -123,15 +126,16 @@ fn state(gateway: manager.Manager) -> String {
   manager.status(gateway, bot).state
 }
 
-fn stop(gateway: manager.Manager) -> Nil {
+fn stop(gateway: manager.Manager, home: String) -> Nil {
   let assert Ok(pid) = manager.pid(gateway)
   // The actor is linked to the test process that started it.
   process.unlink(pid)
   process.kill(pid)
+  scratch.cleanup(home)
 }
 
 pub fn a_fatal_bot_stays_down_until_its_token_changes_test() -> Nil {
-  let #(db, gateway, launches) = start()
+  let #(db, home, gateway, launches) = start()
   let first = launched(launches)
   assert first.token == "token-a"
   first.line("{\"type\":\"fatal\",\"detail\":\"the token was rejected\"}")
@@ -159,11 +163,11 @@ pub fn a_fatal_bot_stays_down_until_its_token_changes_test() -> Nil {
   manager.reconcile(gateway)
   let third = launched(launches)
   assert third.token == "token-b"
-  stop(gateway)
+  stop(gateway, home)
 }
 
 pub fn a_line_from_before_a_disable_cannot_undo_it_test() -> Nil {
-  let #(db, gateway, launches) = start()
+  let #(db, home, gateway, launches) = start()
   let first = launched(launches)
   first.line("{\"type\":\"status\",\"state\":\"online\"}")
   assert state(gateway) == "online"
@@ -177,12 +181,13 @@ pub fn a_line_from_before_a_disable_cannot_undo_it_test() -> Nil {
   manager.reconcile(gateway)
   assert state(gateway) == "disabled"
   none_launched(launches)
-  stop(gateway)
+  stop(gateway, home)
 }
 
 pub fn no_bot_starts_until_startup_settles_test() -> Nil {
   let assert Ok(#(registry, stop_registry)) = peers.start(["discord", "honcho"])
-  let #(_db, gateway, launches) = start_gated(Some(production_hooks(registry)))
+  let #(_db, home, gateway, launches) =
+    start_gated(Some(production_hooks(registry)))
   manager.reconcile(gateway)
   none_launched(launches)
   // Startup settles with Discord active: the next periodic tick launches the
@@ -190,17 +195,18 @@ pub fn no_bot_starts_until_startup_settles_test() -> Nil {
   peers.retain(registry, ["discord", "honcho"])
   let launch = launched(launches)
   assert launch.token == "token-a"
-  stop(gateway)
+  stop(gateway, home)
   stop_registry()
 }
 
 pub fn a_quarantined_discord_starts_no_bot_test() -> Nil {
   let assert Ok(#(registry, stop_registry)) = peers.start(["discord", "honcho"])
-  let #(_db, gateway, launches) = start_gated(Some(production_hooks(registry)))
+  let #(_db, home, gateway, launches) =
+    start_gated(Some(production_hooks(registry)))
   peers.retain(registry, ["honcho"])
   manager.reconcile(gateway)
   none_launched(launches)
-  stop(gateway)
+  stop(gateway, home)
   stop_registry()
 }
 

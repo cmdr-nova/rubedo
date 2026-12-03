@@ -19,11 +19,13 @@ import albedo/history/conversation
 import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/support/store_fixture
+import albedo/transfer/moves
 import albedo/transfer/transfers
 import albedo_ext_discord/ingest
 import albedo_ext_discord/ledger
 import albedo_model as types
 import albedo_property
+import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -150,7 +152,16 @@ fn message_id(channel: Int, id: Int) -> String {
 fn start() -> #(store.Store, storage.Storage) {
   let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = conversation.initialise(db)
+  let assert Ok(_) = moves.initialise(db)
   let assert Ok(_) = transfers.initialise(db)
+  let assert Ok(Nil) =
+    store.writing(db, extension_sql.create_session_extensions)
+  let assert Ok(_) =
+    store_fixture.write(
+      db,
+      "INSERT INTO session_extensions(session,name,enabled) VALUES(?,'discord',1)",
+      [sqlight.text(session)],
+    )
   let assert Ok(_) =
     conversation.create(
       db,

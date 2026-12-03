@@ -26,6 +26,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -218,7 +219,7 @@ fn ping(env: Env, warmer: Warmer) -> Warmer {
       let request =
         types.Request(
           ..call.request,
-          max_output_tokens: Some(ping_budget(call.protocol)),
+          max_output_tokens: Some(ping_budget(call.protocol, call.request.model)),
           options: types.Options(..call.request.options, patient: False),
         )
       let outcome = handle.call(request, call.prefix)
@@ -266,12 +267,12 @@ fn schedule(
   env.after(delay, Tick(warmer.generation, latest))
 }
 
-/// The smallest output budget a ping may ask for: 1, or 16 on the Responses
-/// protocol, whose minimum is higher.
-fn ping_budget(protocol: types.Protocol) -> Int {
-  case protocol {
-    types.Responses -> 16
-    types.ChatCompletions -> 1
+/// Budgeted Claude thinking needs 1024 thinking tokens and 4000 for output.
+fn ping_budget(protocol: types.Protocol, model: String) -> Int {
+  case protocol, string.contains(string.lowercase(model), "claude") {
+    types.Responses, _ -> 16
+    types.ChatCompletions, True -> 5024
+    types.ChatCompletions, False -> 1
   }
 }
 

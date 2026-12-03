@@ -5,17 +5,17 @@ arrives later as mail and starts your next turn."""
 
 from __future__ import annotations
 
-import asyncio
 import os
 import time
 from dataclasses import dataclass, field
 from typing import cast
 
+import albedo_hook as hook
 import albedo_resources
-from albedo_api import Host, PythonApi, Record, nested_record
-from albedo_plugins import hook, run
-from albedo_plugins.worktrees import Worktree, _worktree
+from albedo_api import Host, HostError, PythonApi, Record, nested_record, scoped_host
 from albedo_prompt_values import PromptLike, normalize
+from albedo_worktree import Worktree
+from albedo_worktree import decode as _worktree
 
 host: Host
 _models_seen = False
@@ -333,11 +333,7 @@ def _directory(cwd: str | None) -> str:
 async def _processes(owners: list[dict]) -> dict[str, list[dict]]:
     """Live processes by session id. Jobs this kernel has just started are
     spawned first, so a run() on the previous line is already visible."""
-    pending = [job._spawn() for job in list(run.active.values()) if job.process is None]
-    await asyncio.gather(*pending, return_exceptions=True)
-    own_jobs = {
-        job.id: group.pgid for job in run.active.values() if (group := job.claim())
-    }
+    own_jobs = await albedo_resources.local_job_groups()
     return await albedo_resources.collect(owners, agents.self.id, own_jobs)
 
 
@@ -585,13 +581,17 @@ resources = Resources()
 agents = Agents()
 
 
+class AgentsError(HostError):
+    pass
+
+
 async def setup(api: PythonApi) -> dict[str, object]:
     global host
-    host = api.host
+    host = scoped_host(api.host, AgentsError)
     agents.self = _agent(cast(dict, await host("agents.self", {})))
     return {
         "agents": agents,
         "resources": resources,
         "Agent": Agent,
-        "AgentsError": api.HostError,
+        "AgentsError": AgentsError,
     }

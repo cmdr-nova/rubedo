@@ -53,18 +53,26 @@ fn target(dest: config.Destination) -> String {
 
 /// In the caller's ingress transaction, capture only events authorized at
 /// arrival. If memory is unavailable, ordinary Discord intake still proceeds.
+/// The caller reads `destination` (`config.discord`) before taking the
+/// writer, because it comes from settings read under the settings lock. The
+/// global default is read here, in the transaction, from SQLite.
 pub fn capture(
   db: storage.Storage,
   conn: sqlight.Connection,
-  enabled_by_default: Bool,
+  destination: Result(config.Destination, String),
   attachment: ledger.Lookup,
   event: Event,
 ) -> Result(Bool, String) {
-  case config.discord() {
+  case destination {
     Error(_) -> Ok(False)
     Ok(dest) -> {
       use #(bot, epoch) <- result.try(attachment(event.session))
       use <- bool.guard(bot != Some(event.bot) || epoch == "", Ok(False))
+      let enabled_by_default = selection.default_in(db, conn, "honcho")
+      use <- bool.guard(
+        !selection.deliverable_in(db, conn, event.session, "honcho"),
+        Ok(False),
+      )
       use grant <- result.try(selection.acquire_effective_grant_in(
         db,
         conn,
@@ -110,33 +118,47 @@ fn authorized(
   conn: sqlight.Connection,
   enabled: Bool,
   job: sql.PendingRow,
-  dest: config.Destination,
+  dest_result: Result(config.Destination, String),
 ) -> Result(Bool, String) {
-  use #(bot, epoch) <- result.try(access.attachment(job.session))
+  use standing <- result.try(sessions.standing_in(
+    access.storage,
+    conn,
+    job.session,
+  ))
+  use <- bool.guard(
+    standing != Some(session_info.Standing(False, False)),
+    Ok(False),
+  )
   use grant <- result.try(selection.effective_grant_in(
     access.storage,
     conn,
     job.session,
     enabled,
   ))
-  use scope_allowed <- result.try(allowed(
-    job.session,
-    job.bot,
-    job.channel,
-    job.author,
-    job.message,
-  ))
-  use standing <- result.map(sessions.standing_in(
-    access.storage,
-    conn,
-    job.session,
-  ))
-  scope_allowed
-  && epoch == job.epoch
-  && bot == Some(job.bot)
-  && grant == Some(job.grant_token)
-  && target(dest) == job.target
-  && standing == Some(session_info.Standing(False, False))
+  let deliverable =
+    selection.deliverable_in(access.storage, conn, job.session, "honcho")
+  use <- bool.lazy_guard(!deliverable || grant == None, fn() {
+    use _ <- result.map(ledger.retire_session(conn, job.session))
+    False
+  })
+  case dest_result {
+    Error(reason) -> Error(reason)
+    Ok(dest) -> {
+      use #(bot, epoch) <- result.try(access.attachment(job.session))
+      use scope_allowed <- result.map(allowed(
+        job.session,
+        job.bot,
+        job.channel,
+        job.author,
+        job.message,
+      ))
+      scope_allowed
+      && epoch == job.epoch
+      && bot == Some(job.bot)
+      && grant == Some(job.grant_token)
+      && target(dest) == job.target
+    }
+  }
 }
 
 /// Only the worker owns a pending job. Recheck grant, bot, and destination
@@ -156,7 +178,7 @@ fn claim(
     conn,
     enabled,
     job,
-    dest,
+    Ok(dest),
   ))
   use <- bool.guard(!permitted, Error("Discord memory authorization changed"))
   mark(conn)
@@ -291,21 +313,21 @@ pub fn step(
     Some(job) -> {
       let delay = job.next_attempt - albedo_clock.system_ms()
       use <- bool.guard(delay > 0, Ok(Later(delay)))
+      let loaded = config.discord()
       let attempt = {
-        use dest <- result.try(
-          config.discord() |> result.map_error(client.Retry),
-        )
         use permitted <- result.try(
           ledger.with_default(access, fn(conn, enabled) {
-            authorized(allowed, access, conn, enabled, job, dest)
+            use <- storage.transaction(conn)
+            authorized(allowed, access, conn, enabled, job, loaded)
           })
           |> result.map_error(client.Retry),
         )
-        case permitted {
-          True -> deliver(allowed, access, job, dest, reply)
-          False ->
+        case permitted, loaded {
+          True, Ok(dest) -> deliver(allowed, access, job, dest, reply)
+          False, _ ->
             storage.writing(access.storage, sql.finish(_, job.id))
             |> result.map_error(client.Retry)
+          True, Error(reason) -> Error(client.Retry(reason))
         }
       }
       case attempt {

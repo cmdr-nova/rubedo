@@ -1,6 +1,8 @@
 //// Kernel plumbing for the runtime actor: opening, resuming, and ending a
 //// session's Python kernel, and the routes a kernel's host calls come in on.
 
+import albedo/http/webhook_intake
+
 import albedo/commands/shell_commands
 import albedo/composition/composition
 import albedo/kernel as python
@@ -123,7 +125,9 @@ pub fn kernel_routes(
       kernel_resources.capability(),
       worktree.origins(),
       peers,
+      bus.invalidate,
       extension.unscoped(owner),
+      webhook_intake.port,
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }
 }

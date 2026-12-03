@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Awaitable, Callable
 import json
 import mimetypes
 import os
@@ -21,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Awaitable, Callable
 from typing import Any, TypedDict
 
 import albedo_proxy
@@ -30,6 +30,7 @@ DEFAULT_API = "https://discord.com/api/v10"
 DISCORD_CDN = "https://cdn.discordapp.com"
 DISCORD_MEDIA_HOSTS = {"cdn.discordapp.com", "media.discordapp.net"}
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
+MEDIA_PAGE_BYTES = 5 * 1024 * 1024
 # A page burst asks for one file in pieces; the download it already has is
 # served for this long, and at most this many are held.
 MEDIA_CACHE_SECONDS = 60.0
@@ -877,16 +878,19 @@ class Bot:
                 break
         return found[:CATCH_UP_LIMIT]
 
-    async def media_bytes(self, url: str) -> bytes:
-        """`url` downloaded, or the copy a page burst made a moment ago."""
+    async def media_bytes(self, url: str, *, apng: bool = False) -> bytes:
+        """`url` downloaded (and flattened if APNG), or the copy a page burst made."""
+        key = f"static:{url}" if apng else url
         now = time.monotonic()
-        held = self.media.get(url, now)
+        held = self.media.get(key, now)
         if held is not None:
             return held
         data = await asyncio.to_thread(
             download_media, url, self.rest.base, self.rest.proxy
         )
-        self.media.put(url, data, now)
+        if apng:
+            data = static_png(data)
+        self.media.put(key, data, now)
         return data
 
     # -- operations -----------------------------------------------------
@@ -943,7 +947,15 @@ class Bot:
             str(req["channel_id"]), {"limit": limit, "before": req.get("before")}
         )
 
-    async def op_media(self, req: dict[str, Any]) -> dict[str, str]:
+    async def op_media(self, req: dict[str, Any]) -> dict[str, Any]:
+        raw_offset = req.get("offset")
+        offset = 0 if raw_offset is None else raw_offset
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be nonnegative")
+        raw_max = req.get("max_bytes")
+        max_bytes = MEDIA_PAGE_BYTES if raw_max is None else raw_max
+        if type(max_bytes) is not int or max_bytes <= 0:
+            raise ValueError("max_bytes must be positive")
         kind = req.get("kind")
         asset_id = media_id(req.get("asset_id"))
         apng = False
@@ -988,10 +1000,16 @@ class Bot:
             raise ValueError(
                 "can only show discord attachments, stickers, and custom emotes"
             )
-        data = await self.media_bytes(url)
-        if apng:
-            data = static_png(data)
-        return {"data": base64.b64encode(data).decode("ascii")}
+        data = await self.media_bytes(url, apng=apng)
+        if offset > 0 and offset > len(data):
+            raise ValueError("offset is past the end of that discord file")
+        chunk = data[offset : offset + max_bytes]
+        end = offset + len(chunk)
+        next_offset = end if end < len(data) else None
+        return {
+            "data": base64.b64encode(chunk).decode("ascii"),
+            "next_offset": next_offset,
+        }
 
     async def op_react(self, req: dict[str, Any]) -> None:
         emoji = urllib.parse.quote(req["emoji"], safe="")

@@ -10,14 +10,13 @@ after boot stays callable through commands.invoke().
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
-from typing import Any
 import inspect
 import keyword
-from typing import TypedDict, cast
+from collections.abc import Callable, Coroutine
+from typing import Any, TypedDict, cast
 
-from albedo_api import Host, PythonApi
 import albedo_trace
+from albedo_api import Host, HostError, PythonApi, scoped_host
 
 RESERVED = frozenset({"catalog", "invoke", "help", "__init__"})
 
@@ -172,12 +171,17 @@ class Commands:
         return await _run(self._host, summary, wire)
 
 
+class CommandsError(HostError):
+    pass
+
+
 async def setup(api: PythonApi) -> dict[str, object]:
     """Mint typed bindings from the boot catalog. A fast pure RPC: the route
     answers from the session's captured command list before any turn runs.
     The catalog's method names are unique and mintable by construction; the
     checks below keep a damaged catalog from breaking the kernel."""
-    catalog = await Commands(api.host).catalog()
+    host = scoped_host(api.host, CommandsError)
+    catalog = await Commands(host).catalog()
     bindings: dict[str, object] = {}
     for summary in catalog:
         method = summary["method"]
@@ -189,6 +193,6 @@ async def setup(api: PythonApi) -> dict[str, object]:
             or keyword.iskeyword(method)
         ):
             continue
-        bindings[method] = staticmethod(_method(api.host, summary))
+        bindings[method] = staticmethod(_method(host, summary))
     session_commands = type("SessionCommands", (Commands,), bindings)
-    return {"commands": session_commands(api.host), "CommandsError": api.HostError}
+    return {"commands": session_commands(host), "CommandsError": CommandsError}

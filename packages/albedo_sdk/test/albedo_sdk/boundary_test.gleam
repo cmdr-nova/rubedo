@@ -1,5 +1,6 @@
 import albedo_bytes/digest
 import albedo_bytes/ids
+import albedo_http/route
 import albedo_model as types
 import albedo_model/size
 import albedo_property
@@ -18,6 +19,8 @@ import albedo_sdk/key_environment
 import albedo_sdk/links
 import albedo_sdk/location
 import albedo_sdk/migration
+import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/peers
 import albedo_sdk/selection
 import albedo_sdk/session_control
@@ -39,6 +42,7 @@ import gleam/erlang/process
 import gleam/http
 import gleam/http/request
 import gleam/http/response
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -399,7 +403,7 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
       },
       activate: fn(_, _) {
         ping()
-        Ok(Nil)
+        Ok([])
       },
     )
   let strategy =
@@ -502,6 +506,7 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
   let assert Some(comp) = extension.compaction(installed)
   let comp_ctx =
     compaction.Context(
+      canonical_prefix: None,
       session: "s",
       model: "m",
       source: "src",
@@ -545,7 +550,9 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
       fn(_, _, _) { Nil },
       fn(_, _) { Nil },
       fn(_, _) { "" },
-      fn(s) { command.Context(fn(_) { Ok(coerce(Nil)) }, s) },
+      fn(s) {
+        command.Context(fn(_) { Ok(coerce(Nil)) }, s, fn() { Error(Nil) })
+      },
       fn(_) { Ok(session_control.RunningState(False)) },
       fn() { Error(Nil) },
       kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
@@ -604,6 +611,64 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
   let assert Ok(0) = extension.rename_session_choices(host, "old", "ext")
   assert store.close(ledger) == Ok(Nil)
 }
+
+/// Regression: install published the global defaults, which takes the
+/// settings lock, inside the schema savepoint it held open on the writer.
+/// Every other write joined that savepoint until it closed, so a settings
+/// change that held the lock while it waited for the writer had its write
+/// held uncommitted, and lost if the schema rolled back. The defaults are
+/// read for publishing, under the lock, only once the schema has committed:
+/// a reader already sees the tables install created.
+pub fn install_publishes_defaults_after_the_schema_commits_test() -> Nil {
+  let path =
+    "/tmp/albedo-sdk-install-"
+    <> int.to_string(int.absolute_value(unique_integer()))
+    <> ".sqlite"
+  let ledger = test_store_at(path, test_tables())
+  let committed = process.new_subject()
+  let watching =
+    selection.Selection(..dummy_selection(), enabled_by_default: fn(_) {
+      process.send(
+        committed,
+        store.reading(ledger, fn(conn) {
+          albedo_sqlite.rows(
+            "SELECT count(*) FROM sqlite_master WHERE name='session_extensions'",
+            on: conn,
+            with: [],
+            expecting: decode.field(0, decode.int, decode.success),
+          )
+        }),
+      )
+      True
+    })
+  let startup =
+    extension.Startup(
+      dummy_inbox(),
+      fn(_, _, _) { Nil },
+      watching,
+      peers.empty(),
+      storage.host(ledger),
+    )
+  let assert Ok(#(_, [])) =
+    extension.install(
+      [extension.python_module("probe", "probe", "probe", "", [])],
+      [],
+      [],
+      startup,
+    )
+  assert process.receive(committed, 0) == Ok(Ok([1]))
+  assert store.close(ledger) == Ok(Nil)
+  let _ = delete_file(path)
+  let _ = delete_file(path <> "-wal")
+  let _ = delete_file(path <> "-shm")
+  Nil
+}
+
+@external(erlang, "erlang", "unique_integer")
+fn unique_integer() -> Int
+
+@external(erlang, "file", "delete")
+fn delete_file(path: String) -> Dynamic
 
 pub fn extension_migrate_gates_session_choice_renames_test() -> Nil {
   let ledger = test_store()
@@ -739,7 +804,9 @@ pub fn peers_support_order_independent_lookup_denial_and_retain_test() -> Nil {
       reply: fn(_, _, _, _, _) { Ok(Nil) },
     )
   let memory =
-    peers.DiscordMemory(capture: fn(_) { Ok(True) }, wake: fn(_) { Nil })
+    peers.DiscordMemory(prepare: fn() { fn(_) { Ok(True) } }, wake: fn(_) {
+      Nil
+    })
 
   let scoped_discord = peers.scope(reg_ab, "discord")
   let scoped_honcho = peers.scope(reg_ab, "honcho")
@@ -1089,6 +1156,59 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
   let assert Ok("nested") = token(absolute)
   let _ = del_dir_r(relative)
 
+  // Promotion moves an extension's legacy section into its saved accounts in
+  // one write, appending after accounts already saved; host sections refuse.
+  let assert Error(_) =
+    credentials.promote_section(home, "accounts", fn(s) { Ok(s) })
+  let assert Error(_) =
+    credentials.promote_section(home, "other", fn(s) { Ok(s) })
+  let promote = fn(token) {
+    credentials.promote_section(home, "honcho", fn(legacy) {
+      Ok(case dict.has_key(legacy, "token") {
+        True -> legacy
+        False -> dict.insert(legacy, "token", dynamic.string(token))
+      })
+    })
+  }
+  let assert Ok(Nil) = promote("unused")
+  let assert Error(_) = credentials.service(home, "honcho", decode.dynamic)
+  let assert Ok(Nil) = promote("second")
+  let assert Ok(Nil) = promote("third")
+  let assert Ok(promoted) =
+    credentials.accounts(home, "honcho", decode.at(["token"], decode.string))
+  assert list.map(promoted, credentials.value) == ["outer", "second", "third"]
+
+  // Regression: `account` runs under the reentrant lock and may write other
+  // sections. Promotion used to merge into the document it read before the
+  // callback, dropping those writes.
+  let assert Ok(Nil) =
+    credentials.update_section(home, "honcho", fn(s) {
+      Ok(dict.insert(s, "token", dynamic.string("fourth")))
+    })
+  let assert Ok(Nil) =
+    credentials.promote_section(home, "honcho", fn(legacy) {
+      let assert Ok(Nil) =
+        credentials.update_section(home, "mcp", fn(o) {
+          Ok(dict.insert(
+            o,
+            "beside",
+            dynamic.properties([
+              #(dynamic.string("bearerToken"), dynamic.string("side")),
+            ]),
+          ))
+        })
+      Ok(legacy)
+    })
+  let assert Ok(mcp) = credentials.mcp_secrets(home)
+  assert dict.has_key(mcp, "beside")
+
+  // An emptied section is removed, so a service reading it finds none.
+  let assert Ok(Nil) =
+    credentials.update_section(home, "honcho", fn(_) { Ok(dict.new()) })
+  let assert Error(_) = credentials.service(home, "honcho", decode.dynamic)
+  let assert Ok(mcp) = credentials.mcp_secrets(home)
+  assert dict.has_key(mcp, "kept")
+
   let _ = del_dir_r(home)
   Nil
 }
@@ -1138,4 +1258,75 @@ pub fn shared_python_modules_allow_shared_overlap_but_refuse_mixed_test() -> Nil
   let assert Some(_) = extension.module_clash([shared_a, exclusive_c])
   let assert Some(_) = extension.module_clash([single_mixed])
   Nil
+}
+
+pub fn count_uses_the_resolved_route_and_restores_the_callers_route_test() -> Nil {
+  let ledger = test_store()
+  let context =
+    extension.ModelContext(
+      "/tmp",
+      "session",
+      "count-test",
+      "count-test",
+      "model",
+      types.Responses,
+      None,
+      False,
+      None,
+      key_environment.empty(),
+      storage.host(ledger),
+    )
+  let assert Ok(expected) =
+    network.resolve_model(context.profile, network.Extension(context.provider))
+  let other = case expected {
+    route.Direct -> route.Proxy(route.Socks5h, "127.0.0.1", 1080)
+    _ -> route.Direct
+  }
+  let provider =
+    extension.ModelProvider(
+      context.provider,
+      fn(_) {
+        Some(
+          Ok(extension.Upstream(
+            "http://127.0.0.1",
+            types.Responses,
+            fn(_, _) { Error(types.Cancelled) },
+            fn(_) { None },
+            fn() { None },
+            fn(_) { [] },
+            types.any_images,
+            extension.NoCeiling,
+            None,
+            None,
+            Some(fn(_) {
+              case network_context.current() == expected {
+                True -> Ok(7)
+                False -> Error(types.ConnectionError("wrong count route"))
+              }
+            }),
+          )),
+        )
+      },
+      None,
+    )
+  let ext =
+    extension.Extension(
+      context.provider,
+      "Count fixture",
+      [],
+      [
+        extension.ModelProviderPlugin(provider),
+      ],
+      extension.no_initialise,
+      tables: [],
+      uses: [],
+    )
+  let assert Ok(upstream) = extension.upstream([ext], context)
+  let assert Some(count) = upstream.count
+  network_context.with_route(other, fn() {
+    assert count(types.Request("model", None, [], [], None, types.defaults))
+      == Ok(7)
+    assert network_context.current() == other
+  })
+  assert store.close(ledger) == Ok(Nil)
 }

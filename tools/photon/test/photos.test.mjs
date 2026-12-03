@@ -183,18 +183,18 @@ test(
             .map((item, i) => ({ ...item, i }))
             .filter((item) => !item.hidden);
           const admitted = visible.slice(0, 8);
-          const caption = ['caption'];
+          const notes = [];
           for (const { kind } of admitted) {
             if (kind === 'failed')
-              caption.push('[An image attachment could not be loaded.]');
+              notes.push('[An image attachment could not be loaded.]');
             if (kind === 'document' || kind === 'motion')
-              caption.push('[Non-image attachment omitted.]');
+              notes.push('[Non-image attachment omitted.]');
           }
           if (visible.length > 8)
-            caption.push('[Additional attachments omitted.]');
+            notes.push('[Additional attachments omitted.]');
           assert.deepEqual(received, {
             guid: 'photo',
-            text: caption.join('\n'),
+            text: [...notes, 'caption'].join('\n'),
             images: admitted
               .filter(({ kind }) => signatures[kind])
               .map(({ i }) => contents[i].toString('base64')),

@@ -7,7 +7,6 @@ import albedo_sdk/command.{Data}
 import albedo_sdk/extension as harness_extension
 import albedo_sdk/host
 import albedo_sdk/input
-import albedo_sdk/kernel
 import albedo_sdk/notice
 import albedo_sdk/rpc
 import albedo_sdk/service as http_service
@@ -54,11 +53,7 @@ fn command() -> command.Command(command.Invocation) {
     True,
     None,
     fn(ctx: command.Invocation, _caller, _args) {
-      ctx.state(
-        command.KernelJobs(fn(jobs, live_job_count) {
-          json.object(kernel.jobs_fields(jobs, live_job_count))
-        }),
-      )
+      command.state_json(ctx.state, command.KernelJobs)
       |> result.map_error(command.state_error_text)
       |> result.map(Data)
     },
@@ -79,14 +74,24 @@ fn route(
 ) -> Result(json.Json, #(String, String)) {
   case method {
     "jobs.completed" ->
-      case rpc.args(args, notice.posted_decoder(session, "job"), Nil) {
+      case
+        rpc.args(
+          args,
+          [
+            "key", "display", "text", "jobs", "id", "exit_code", "timed_out",
+            "duration", "host",
+          ],
+          notice.posted_decoder(session, "job"),
+          Nil,
+        )
+      {
         Ok(posted) ->
           notice.post(inbox, scope, posted)
           |> result.map_error(fn(reason) { #("unavailable", reason) })
         Error(_) -> Error(#("invalid", "invalid jobs notice"))
       }
     "jobs.withdraw" ->
-      case rpc.args(args, notice.keys_decoder(), Nil) {
+      case rpc.args(args, ["keys", "ids"], notice.keys_decoder(), Nil) {
         Ok(keys) ->
           notice.withdraw(inbox, scope, session, keys)
           |> result.replace(json.null())
@@ -94,7 +99,7 @@ fn route(
         Error(_) -> Error(#("invalid", "invalid notice keys"))
       }
     "jobs.waiting" ->
-      case rpc.args(args, notice.keys_decoder(), Nil) {
+      case rpc.args(args, ["keys", "ids"], notice.keys_decoder(), Nil) {
         Ok(keys) ->
           notice.waiting(inbox, scope, session, keys)
           |> result.map_error(fn(reason) { #("unavailable", reason) })

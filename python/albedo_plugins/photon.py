@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from albedo_api import Host, PythonApi
+from albedo_api import Host, HostError, PythonApi, scoped_host
 
 host: Host
 
@@ -38,7 +38,11 @@ class Photon:
         )
 
 
+class PhotonError(HostError):
+    pass
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     global host
-    host = api.host
-    return {"photon": Photon(), "PhotonError": api.HostError}
+    host = scoped_host(api.host, PhotonError)
+    return {"photon": Photon(), "PhotonError": PhotonError}

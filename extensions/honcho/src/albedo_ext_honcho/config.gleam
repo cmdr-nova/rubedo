@@ -2,7 +2,8 @@
 //// the credential store and are read only when a request is sent.
 
 import albedo_ext_honcho/oauth
-import albedo_sdk/credentials
+import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/profiles
 import albedo_sdk/settings
 import gleam/bool
@@ -162,13 +163,11 @@ fn valid_bytes(bytes: BitArray) -> Bool {
 
 /// A multi-request operation can outlive a configuration change. Check the
 /// destination after loading the credential so a queued request for the old
-/// account cannot take the new account's credential. A signed-in account is
-/// used first; otherwise the saved `honcho` section of creds.json. A stored
-/// OAuth grant refreshes its access token here; a static `apiKey` is used as
-/// saved.
+/// account cannot take the new account's credential. Canonical `accounts.honcho`
+/// accounts are used first; otherwise the legacy `honcho` section of `creds.json`.
+/// A stored OAuth grant refreshes its access token under the settings lock; a
+/// static `apiKey` is used as saved.
 pub fn api_key(dest: Destination) -> Result(String, String) {
-  let missing =
-    "Sign in to Honcho or set honcho.apiKey in creds.json to a valid bearer key"
   use current <- result.try(discord())
   let valid = case dest.audience {
     Operator -> current == dest
@@ -180,17 +179,13 @@ pub fn api_key(dest: Destination) -> Result(String, String) {
     False -> Error("Honcho destination changed")
   })
   let home = settings.home()
-  let key = case credentials.accounts(home, "honcho", oauth.decoder()) {
-    Ok([account, ..]) -> oauth.account_access(account, dest.endpoint)
-    _ ->
-      case credentials.service(home, "honcho", oauth.decoder()) {
-        Ok(stored) -> oauth.access(home, dest.endpoint, stored)
-        Error(_) -> Error(missing)
-      }
-  }
-  use key <- result.try(key)
+  use key <- result.try(
+    network_context.routed(network.Extension("honcho"), fn() {
+      oauth.resolve(home, dest.endpoint)
+    }),
+  )
   case key != "" && profiles.valid_api_key(key) {
     True -> Ok(key)
-    False -> Error(missing)
+    False -> Error(oauth.missing_message)
   }
 }

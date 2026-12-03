@@ -45,7 +45,7 @@ pub fn extension() -> extension.Extension {
       extension.CommandPlugin([add_command()]),
       // A static hook: the host asks it with the session and this
       // extension's handle, so it needs nothing prepared.
-      extension.HookPlugin(remind),
+      extension.FilteredHookPlugin(remind, fn() { Some([]) }),
       extension.MigrationPlugin(extension.column_migration(
         "checklist_completion_order",
         migration.Additive,
@@ -113,17 +113,21 @@ fn dispatch(
     "checklist.add" -> {
       use text <- result.try(rpc.args(
         arguments,
+        ["text"],
         decode.field("text", decode.string, decode.success),
         invalid,
       ))
       ledger.add(store, session, text) |> result.map(ledger.to_json)
     }
-    "checklist.items" ->
+    "checklist.items" -> {
+      use _ <- result.try(rpc.fields(arguments, [], invalid))
       ledger.items(store, session)
       |> result.map(json.array(_, ledger.to_json))
+    }
     "checklist.check" -> {
       use id <- result.try(rpc.args(
         arguments,
+        ["id"],
         decode.field("id", decode.int, decode.success),
         invalid,
       ))

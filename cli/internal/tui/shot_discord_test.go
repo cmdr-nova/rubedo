@@ -25,9 +25,9 @@ var discordSessions = []daemon.Session{
 // galleryBots are one online bot with a waiting request, one that failed to
 // sign in, and one turned off.
 var galleryBots = []daemon.DiscordBot{
-	{ID: "b1", SessionID: "s", Name: "albedo", OwnerID: "80351110224678912", State: "online", UserID: "1100", Username: "albedo-infra", ApplicationID: "1100", Invite: "https://discord.com/oauth2/authorize?client_id=1100&scope=bot&permissions=274878024768", Revision: 3, Channels: 2, Allowed: 1, Requests: 1, Enabled: true},
-	{ID: "b2", SessionID: "t", Name: "scribe", OwnerID: "80351110224678912", State: "failed", Detail: "Discord refused the token (4004 authentication failed). Reset it in the developer portal and paste the new one with ctrl+e.", Revision: 1, Enabled: true},
-	{ID: "b3", SessionID: "u", Name: "gardener", OwnerID: "80351110224678912", State: "disabled", Revision: 2, Channels: 1},
+	{ID: "b1", SessionID: "s", Name: "albedo", OwnerID: "80351110224678912", State: "online", UserID: "1100", Username: "albedo-infra", ApplicationID: "1100", Invite: "https://discord.com/oauth2/authorize?client_id=1100&scope=bot&permissions=274878024768", ETag: `"discord_bot-b1-3"`, Channels: 2, Allowed: 1, Requests: 1, Enabled: true},
+	{ID: "b2", SessionID: "t", Name: "scribe", OwnerID: "80351110224678912", State: "failed", Detail: "Discord refused the token (4004 authentication failed). Reset it in the developer portal and paste the new one with ctrl+e.", ETag: `"discord_bot-b2-1"`, Enabled: true},
+	{ID: "b3", SessionID: "u", Name: "gardener", OwnerID: "80351110224678912", State: "disabled", ETag: `"discord_bot-b3-2"`, Channels: 1},
 }
 
 var galleryGuilds = []daemon.DiscordGuild{{ID: "g1", Name: "albedo lab", Channels: []daemon.DiscordChannel{
@@ -136,6 +136,14 @@ func init() {
 		tuishots.State{Name: "dms-request", View: discordOpenShot(nil, tab, down, down)},
 		tuishots.State{Name: "dms-confirm-remove", View: discordOpenShot(nil, tab, down, ctrl('d'))},
 		tuishots.State{Name: "dms-add", View: discordOpenShot(nil, tab, ctrl('o'))},
+		tuishots.State{Name: "conflict-list", View: func(w, h int) string {
+			m, _ := discordConflictList(w, h)
+			return m.View()
+		}},
+		tuishots.State{Name: "conflict-form", View: func(w, h int) string {
+			m, _ := discordConflictForm(w, h)
+			return m.View()
+		}},
 		tuishots.State{Name: "save-failed", View: func(w, h int) string {
 			m := discordOpenModel(w, h)
 			m, _ = m.Update(space)
@@ -143,6 +151,55 @@ func init() {
 			return m.View()
 		}},
 	)
+}
+
+// discordElsewhere is the gallery's first bot after another client changed
+// it: renamed, so its configuration revision moved on.
+func discordElsewhere() daemon.DiscordBot {
+	bot := galleryBots[0]
+	bot.Name, bot.ETag = "albedo-lab", `"discord_bot-b1-4"`
+	return bot
+}
+
+// discordAgainst is the gallery screen saving to a daemon that holds bot.
+func discordAgainst(width, height int, bot daemon.DiscordBot) (DiscordPageModel, *discordServer) {
+	server := &discordServer{bot: galleryBots[0]}
+	m := discordModel(width, height, func(m *DiscordPageModel) {
+		m.Conn, m.editBot = &daemon.Connection{}, server.edit
+	})
+	server.bot = bot
+	return m, server
+}
+
+// discordReload is the reload after a refused save, reading the daemon's bot.
+func discordReload(m DiscordPageModel, server *discordServer) DiscordPageModel {
+	bots := slices.Clone(galleryBots)
+	bots[0] = server.bot
+	m, _ = m.Update(discordLoadedMsg{Gen: m.Generation, Mounted: true, Sessions: discordSessions, Bots: bots})
+	return m
+}
+
+// discordConflictList toggles the first bot with ctrl+t after another client
+// changed it: the daemon refuses, and the screen reloads it.
+func discordConflictList(width, height int) (DiscordPageModel, *discordServer) {
+	m, server := discordAgainst(width, height, discordElsewhere())
+	m, cmd := m.Update(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
+	m = run(m, cmd)
+	return discordReload(m, server), server
+}
+
+// discordConflictForm renames the first bot to "albedo-2" after another
+// client renamed it: the daemon refuses, and the form moves onto the bot
+// with the typed name kept.
+func discordConflictForm(width, height int) (DiscordPageModel, *discordServer) {
+	m, server := discordAgainst(width, height, discordElsewhere())
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})
+	for _, r := range "-2" {
+		m, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m, cmd := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	m = run(m, cmd)
+	return discordReload(m, server), server
 }
 
 // discordModel is the screen loaded with the gallery's bots.

@@ -103,3 +103,14 @@ pub fn unsupported_methods_fail_before_transport_test() -> Nil {
     )
     == Error("unsupported HTTP method")
 }
+
+pub fn post_form_uses_the_oauth_encoding_on_the_wire_test() -> Nil {
+  use url <- with_endpoint(fn(request) {
+    request.method == gleam_http.Post
+    && request.get_header(request, "content-type")
+    == Ok("application/x-www-form-urlencoded")
+    && request.body == <<"key=a%26b%2Bc%3Dd%20e%2Ff":utf8>>
+  })
+  assert http.post_form(url, [], [#("key", "a&b+c=d e/f")], timeouts())
+    == Ok(#(418, fixture))
+}

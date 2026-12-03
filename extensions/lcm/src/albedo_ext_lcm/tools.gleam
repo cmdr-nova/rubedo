@@ -38,6 +38,7 @@ fn respond(
     "lcm.list" -> {
       use #(limit, offset) <- result.try(rpc.args(
         args,
+        ["limit", "offset"],
         {
           use limit <- decode.optional_field("limit", 20, decode.int)
           use offset <- decode.optional_field("offset", 0, decode.int)
@@ -50,6 +51,7 @@ fn respond(
     "lcm.grep" -> {
       use #(pattern, limit, offset, summary_id) <- result.try(rpc.args(
         args,
+        ["pattern", "limit", "offset", "summary_id"],
         {
           use pattern <- decode.field("pattern", decode.string)
           use limit <- decode.optional_field("limit", 10, decode.int)
@@ -68,6 +70,7 @@ fn respond(
     "lcm.describe" -> {
       use id <- result.try(rpc.args(
         args,
+        ["id"],
         decode.field("id", decode.int, decode.success),
         "lcm.describe takes an integer node id",
       ))
@@ -76,6 +79,7 @@ fn respond(
     "lcm.expand" -> {
       use #(id, offset, limit) <- result.try(rpc.args(
         args,
+        ["id", "offset", "limit"],
         {
           use id <- decode.field("id", decode.int)
           use offset <- decode.optional_field("offset", 0, decode.int)

@@ -3,6 +3,7 @@
 //// Separate properties exercise removal/transfer races, reservation limits,
 //// bounded history and rollback when inbox delivery cannot commit.
 
+import albedo/generated/sql/composition/selection_sql
 import albedo/history/conversation
 import albedo/session/inbox
 import albedo/storage/core_store
@@ -16,7 +17,9 @@ import albedo_ext_mcp/events_ledger as ledger
 import albedo_ext_mcp/events_wire
 import albedo_model
 import albedo_property
+import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/input
+import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -42,14 +45,23 @@ fn numbers(count: Int) -> List(Int) {
 }
 
 fn open(path: String) -> #(store.Store, storage.Storage) {
+  // Batches reach only sessions where `mcp` is enabled.
   let assert Ok(db) = store_fixture.start(path, core_store.tables())
   let assert Ok(_) = conversation.initialise(db)
   let assert Ok(_) = transfers.initialise(db)
   let assert Ok(_) = moves.initialise(db)
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["mcp"])
   let scope = storage.new(db, "mcp", ledger.tables)
   let assert Ok(_) = inbox.extension_inbox().initialise(scope)
   let assert Ok(_) = ledger.initialise(scope)
   #(db, scope)
+}
+
+/// The check the MCP extension supplies to `accept`.
+fn deliverable(scope: storage.Storage) -> ledger.Deliverable {
+  fn(connection, session) {
+    selection.deliverable_in(scope, connection, session, "mcp")
+  }
 }
 
 fn create_session(db: store.Store, id: String) -> Nil {
@@ -206,6 +218,7 @@ pub fn polls_replay_once_and_keep_cursor_and_gap_across_restart_test_() -> albed
               ledger.accept(
                 scope,
                 inbox.extension_inbox(),
+                deliverable(scope),
                 current(scope),
                 batch(list.map(ids, occurrence), cursor, gap),
               )
@@ -247,6 +260,7 @@ pub fn repeated_ids_in_one_batch_and_empty_gap_do_not_duplicate_or_wake_test() -
     ledger.accept(
       scope,
       inbox.extension_inbox(),
+      deliverable(scope),
       current(scope),
       batch([], "gap", True),
     )
@@ -256,6 +270,7 @@ pub fn repeated_ids_in_one_batch_and_empty_gap_do_not_duplicate_or_wake_test() -
     ledger.accept(
       scope,
       inbox.extension_inbox(),
+      deliverable(scope),
       current(scope),
       batch([occurrence("a"), occurrence("a")], "next", False),
     )
@@ -288,6 +303,7 @@ pub fn removed_moved_importing_and_stale_polls_cannot_post_test() -> Nil {
       ledger.accept(
         scope,
         inbox.extension_inbox(),
+        deliverable(scope),
         sub,
         batch([], "advanced", False),
       )
@@ -295,6 +311,7 @@ pub fn removed_moved_importing_and_stale_polls_cannot_post_test() -> Nil {
   assert result.is_error(ledger.accept(
     scope,
     inbox.extension_inbox(),
+    deliverable(scope),
     sub,
     batch([occurrence("a")], "bad", False),
   ))
@@ -310,6 +327,51 @@ pub fn removed_moved_importing_and_stale_polls_cannot_post_test() -> Nil {
       assert current(scope).cursor == Some("start")
     }
   }
+  assert store.close(db) == Ok(Nil)
+}
+
+/// Regression: with MCP off by default and one session opted in, a disable
+/// that commits after the manager chose to poll used to let the ledger post
+/// the batch and advance the cursor. The ledger now checks the session's
+/// selection in the transaction that would post.
+pub fn a_session_that_revoked_its_opt_in_takes_no_batch_test() -> Nil {
+  let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = conversation.initialise(db)
+  let assert Ok(_) = transfers.initialise(db)
+  let assert Ok(_) = moves.initialise(db)
+  let scope = storage.new(db, "mcp", ledger.tables)
+  let assert Ok(_) = inbox.extension_inbox().initialise(scope)
+  let assert Ok(_) = ledger.initialise(scope)
+  create_session(db, session)
+  let assert Ok(_) =
+    store.writing(db, fn(conn) {
+      use _ <- result.try(extension_sql.create_session_extensions(db: conn))
+      selection_sql.set_extension_enabled(
+        db: conn,
+        session:,
+        name: "mcp",
+        enabled: 1,
+      )
+    })
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(_) =
+    store.writing(db, selection_sql.set_extension_enabled(
+      db: _,
+      session:,
+      name: "mcp",
+      enabled: 0,
+    ))
+  let assert Ok(_) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sub,
+      batch([occurrence("a")], "after-revoke", False),
+    )
+  assert bodies(db) == []
+  assert current(scope).cursor == Some("start")
   assert store.close(db) == Ok(Nil)
 }
 
@@ -357,6 +419,7 @@ pub fn failed_cursor_write_rolls_back_the_new_inbox_letter_test() -> Nil {
   assert result.is_error(ledger.accept(
     scope,
     inbox.extension_inbox(),
+    deliverable(scope),
     sub,
     batch([occurrence(int.to_string(id))], "next", True),
   ))
@@ -368,6 +431,7 @@ pub fn failed_cursor_write_rolls_back_the_new_inbox_letter_test() -> Nil {
     ledger.accept(
       scope,
       inbox.extension_inbox(),
+      deliverable(scope),
       sub,
       batch([occurrence(int.to_string(id))], "next", False),
     )
@@ -390,6 +454,7 @@ pub fn a_full_inbox_keeps_cursor_and_dedup_unchanged_test() -> Nil {
   assert ledger.accept(
       scope,
       inbox.extension_inbox(),
+      deliverable(scope),
       sub,
       batch([occurrence("a")], "next", gap),
     )
@@ -400,6 +465,7 @@ pub fn a_full_inbox_keeps_cursor_and_dedup_unchanged_test() -> Nil {
     ledger.accept(
       scope,
       inbox.extension_inbox(),
+      deliverable(scope),
       sub,
       batch([occurrence("a")], "next", gap),
     )
@@ -418,6 +484,7 @@ pub fn old_letter_replay_does_not_consume_an_undelivered_gap_test() -> Nil {
     ledger.accept(
       scope,
       unavailable,
+      deliverable(scope),
       sub,
       batch([occurrence("a")], "next", True),
     )
@@ -441,6 +508,7 @@ pub fn recent_ids_are_bounded_by_count_and_encoded_bytes_test() -> Nil {
       ledger.accept(
         scope,
         inbox.extension_inbox(),
+        deliverable(scope),
         current(scope),
         batch(events, int.to_string(page), False),
       )
@@ -463,6 +531,7 @@ pub fn recent_ids_are_bounded_by_count_and_encoded_bytes_test() -> Nil {
       ledger.accept(
         scope,
         inbox.extension_inbox(),
+        deliverable(scope),
         current(scope),
         batch(events, int.to_string(page), True),
       )
@@ -527,6 +596,7 @@ pub fn bootstrap_gap_is_durable_and_bootstrap_occurrences_are_refused_test() -> 
   assert result.is_error(ledger.accept(
     scope,
     inbox.extension_inbox(),
+    deliverable(scope),
     sub,
     batch([wrong], "bad", gap),
   ))
@@ -608,7 +678,13 @@ pub fn resume_keeps_the_cursor_and_refuses_another_configuration_test() -> Nil {
   let assert Ok(sub) =
     subscribe(scope, session, "server", "{}", ledger.default_limits())
   let assert Ok(_) =
-    ledger.accept(scope, inbox.extension_inbox(), sub, batch([], "kept", False))
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sub,
+      batch([], "kept", False),
+    )
   // An active subscription is answered as it is.
   assert ledger.resume(scope, session, sub.id, "fingerprint")
     == Ok(current(scope))
@@ -649,6 +725,7 @@ pub fn an_ended_session_frees_its_capacity_and_takes_no_late_reply_test() -> Nil
   assert result.is_error(ledger.accept(
     scope,
     inbox.extension_inbox(),
+    deliverable(scope),
     active,
     batch([occurrence("a")], "late", False),
   ))
@@ -678,6 +755,7 @@ pub fn a_type_without_replay_reports_no_gap_test() -> Nil {
     ledger.accept(
       scope,
       inbox.extension_inbox(),
+      deliverable(scope),
       sub,
       events_wire.Batch([occurrence("a")], None, True, False, 10_000),
     )

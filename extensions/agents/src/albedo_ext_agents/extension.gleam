@@ -29,6 +29,7 @@ import albedo_sdk/session_prompts
 import albedo_sdk/sessions as session_facts
 import albedo_sdk/storage
 import albedo_sdk/worktree.{type Worktrees}
+import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
@@ -47,7 +48,7 @@ pub fn extension() -> extension.Extension {
     "Spawn child agents, watch your family, and close children you are done with.",
     ["mail"],
     [
-      extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
+      extension.ServicePlugin(http_service.routes(65_536, service.routes)),
       extension.ToolPlugin(instructions, [], ["agents", "prompts"], [], [
         #("prompts", fn(context: host.Context, method, args) {
           load_prompt_files(context, method, args)
@@ -56,7 +57,6 @@ pub fn extension() -> extension.Extension {
           handle(
             context.storage,
             context.inbox,
-            context.letters,
             context.worktrees,
             context.session,
             context.progress,
@@ -334,13 +334,12 @@ fn load_prompt_files(
   case method {
     "prompts.load_files" -> {
       use paths <- result.try(
-        decode.run(
+        rpc.args(
           args,
+          ["paths"],
           decode.field("paths", decode.list(decode.string), decode.success),
-        )
-        |> result.map_error(fn(_) {
-          #("invalid", "paths must be a list of strings")
-        }),
+          #("invalid", "paths must be a list of strings"),
+        ),
       )
       prompt_file_loader.load(paths)
       |> result.map(prompt_values.encode)
@@ -353,7 +352,6 @@ fn load_prompt_files(
 fn handle(
   db: storage.Storage,
   inbox: input.Inbox,
-  letters: mail.Letters,
   worktrees: Worktrees,
   session: String,
   progress: fn(String) -> Nil,
@@ -371,7 +369,6 @@ fn handle(
       dispatch(
         db,
         inbox,
-        letters,
         worktrees,
         session,
         progress,
@@ -388,7 +385,7 @@ fn handle(
 }
 
 fn cyber_arg(args: dynamic.Dynamic) -> Result(Option(String), String) {
-  use intent <- result.try(rpc.args(
+  use intent <- result.try(decode_projected(
     args,
     decode.optional_field(
       "cyber_access",
@@ -413,7 +410,7 @@ type WorktreeRequest {
 fn prompts_arg(
   args: dynamic.Dynamic,
 ) -> Result(Option(prompt_values.PromptSet), String) {
-  rpc.args(
+  decode_projected(
     args,
     decode.optional_field(
       "prompts",
@@ -426,7 +423,7 @@ fn prompts_arg(
 }
 
 fn assistant_name_arg(args: dynamic.Dynamic) -> Result(Option(String), String) {
-  use name <- result.try(rpc.args(
+  use name <- result.try(decode_projected(
     args,
     decode.optional_field(
       "assistant_name",
@@ -467,7 +464,7 @@ fn worktree_arg(args: dynamic.Dynamic) -> Result(WorktreeRequest, String) {
         }),
       ],
     )
-  rpc.args(
+  decode_projected(
     args,
     decode.optional_field(
       "worktree",
@@ -557,7 +554,7 @@ fn with_worktree(
 
 /// The optional `effort` a tool call asked for, lowercased.
 fn requested_effort(args: dynamic.Dynamic) -> Result(Option(String), String) {
-  use effort <- result.try(rpc.args(
+  use effort <- result.try(decode_projected(
     args,
     decode.optional_field(
       "effort",
@@ -580,7 +577,6 @@ fn requested_effort(args: dynamic.Dynamic) -> Result(Option(String), String) {
 fn dispatch(
   db: storage.Storage,
   inbox: input.Inbox,
-  letters: mail.Letters,
   worktrees: Worktrees,
   session: String,
   progress: fn(String) -> Nil,
@@ -593,6 +589,7 @@ fn dispatch(
 ) -> Result(json.Json, String) {
   case method {
     "agents.self" -> {
+      use _ <- result.try(validate_args(args, []))
       use me <- result.try(family.get(db, session))
       let provider =
         conversation.get(db, session)
@@ -607,11 +604,25 @@ fn dispatch(
       )
     }
     "agents.models" -> {
+      use _ <- result.try(validate_args(args, ["cyber_access"]))
       use cyber_access <- result.try(cyber_arg(args))
       agents.models(control, session, cyber_access)
       |> result.map(fn(models) { json.array(models, json.string) })
     }
     "agents.start" -> {
+      use _ <- result.try(
+        validate_args(args, [
+          "task",
+          "name",
+          "model",
+          "prompts",
+          "assistant_name",
+          "effort",
+          "role",
+          "cwd",
+          "worktree",
+        ]),
+      )
       use task <- result.try(service.text(args, "task"))
       use name <- result.try(service.text(args, "name"))
       use model <- result.try(service.text(args, "model"))
@@ -653,6 +664,20 @@ fn dispatch(
       Ok(handle_json(db, worktrees, started.id, None))
     }
     "agents.spawn" -> {
+      use _ <- result.try(
+        validate_args(args, [
+          "task",
+          "name",
+          "model",
+          "prompts",
+          "assistant_name",
+          "effort",
+          "verifier",
+          "cyber_access",
+          "worktree",
+          "cwd",
+        ]),
+      )
       use task <- result.try(service.text(args, "task"))
       use name <- result.try(service.text(args, "name"))
       use model <- result.try(service.text(args, "model"))
@@ -706,6 +731,7 @@ fn dispatch(
       Ok(handle_json(db, worktrees, member.session, Some(member)))
     }
     "agents.get" -> {
+      use _ <- result.try(validate_args(args, ["to"]))
       use to <- result.try(service.text(args, "to"))
       use destination <- result.try(family.locate(
         db,
@@ -733,36 +759,42 @@ fn dispatch(
       }
     }
     "agents.children" -> {
+      use _ <- result.try(validate_args(args, []))
       use members <- result.try(family.children(db, session))
-      Ok(json.array(members, member_status(db, worktrees, control, _)))
+      members_json(db, worktrees, control, members)
     }
-    "agents.siblings" ->
+    "agents.siblings" -> {
+      use _ <- result.try(validate_args(args, []))
       case family.get(db, session) {
         Ok(Some(me)) -> {
           use members <- result.try(family.children(db, me.parent))
           members
           |> list.filter(fn(member) { member.session != session })
-          |> json.array(member_status(db, worktrees, control, _))
-          |> Ok
+          |> members_json(db, worktrees, control, _)
         }
         _ -> Ok(json.array([], json.string))
       }
+    }
     "agents.switch" -> {
+      use _ <- result.try(validate_args(args, ["id", "model"]))
       use child <- result.try(own_target(db, session, correspondents, args))
       use <- moved_here(ask_moved, child, "switch", args)
       service.act(db, control, session, child, "switch", args)
     }
     "agents.close" -> {
+      use _ <- result.try(validate_args(args, ["id"]))
       use child <- result.try(own_target(db, session, correspondents, args))
       use <- moved_here(ask_moved, child, "close", args)
       service.act(db, control, session, child, "close", args)
     }
     "agents.cancel" -> {
+      use _ <- result.try(validate_args(args, ["id", "tree"]))
       use child <- result.try(own_target(db, session, correspondents, args))
       use <- moved_here(ask_moved, child, "cancel", args)
       service.act(db, control, session, child, "cancel", args)
     }
     "agents.cancel_all" -> {
+      use _ <- result.try(validate_args(args, ["tree"]))
       use tree <- result.try(service.tree_flag(args))
       use children <- result.try(family.children(db, session))
       service.stop_all(
@@ -773,11 +805,24 @@ fn dispatch(
       )
     }
     "agents.messages" -> {
+      use _ <- result.try(
+        validate_args(args, ["id", "seq", "through", "offset", "limit"]),
+      )
       use target <- result.try(addressed(db, session, correspondents, args))
       use <- moved_here(ask_moved, target, "messages", args)
       service.act(db, control, session, target, "messages", args)
     }
     "agents.search_messages" -> {
+      use _ <- result.try(
+        validate_args(args, [
+          "id",
+          "pattern",
+          "limit",
+          "offset",
+          "after_seq",
+          "before_seq",
+        ]),
+      )
       use target <- result.try(addressed(db, session, correspondents, args))
       use <- moved_here(ask_moved, target, "search_messages", args)
       service.act(db, control, session, target, "search_messages", args)
@@ -786,6 +831,7 @@ fn dispatch(
       use #(query, cwd, limit, offset, open_only, top_level_only) <- result.try(
         rpc.args(
           args,
+          ["query", "cwd", "limit", "offset", "open_only", "top_level_only"],
           {
             use query <- decode.field("query", decode.string)
             use cwd <- decode.field("cwd", decode.string)
@@ -823,10 +869,22 @@ fn dispatch(
         int.max(offset, 0),
         int.clamp(limit, 1, 100),
       ))
-      json.array(found, found_json(db, worktrees, control, letters, _))
+      let ids = list.map(found, fn(item) { item.info.id })
+      use #(snapshots, trees) <- result.try(batch_snapshots(db, worktrees, ids))
+      use counts <- result.try(mail.open_counts(db, ids))
+      json.array(found, found_json(
+        db,
+        worktrees,
+        control,
+        snapshots,
+        trees,
+        counts,
+        _,
+      ))
       |> Ok
     }
     "agents.resources" -> {
+      use _ <- result.try(validate_args(args, ["to"]))
       let to =
         decode.run(
           args,
@@ -853,6 +911,7 @@ fn dispatch(
         "only the user deletes agents, because deleting loses the child's work. Ask them; they can delete it from the session browser. close() keeps everything and frees its kernel.",
       )
     "agents.set_role" -> {
+      use _ <- result.try(validate_args(args, ["role", "id"]))
       use role <- result.try(service.text(args, "role"))
       let target =
         decode.run(
@@ -880,6 +939,7 @@ fn dispatch(
       use child <- result.try(service.text(args, "id"))
       use command <- result.try(rpc.args(
         args,
+        ["id", "command"],
         decode.optional_field(
           "command",
           None,
@@ -921,6 +981,7 @@ fn dispatch(
       Ok(json.bool(True))
     }
     "agents.progress" -> {
+      use _ <- result.try(validate_args(args, ["text"]))
       use note <- result.try(service.text(args, "text"))
       case string.trim(note), scalars.length(note) > 512 {
         "", _ -> Error("progress text is empty")
@@ -1084,78 +1145,182 @@ fn status_fields(
   ])
 }
 
+fn batch_snapshots(
+  db: storage.Storage,
+  worktrees: Worktrees,
+  ids: List(String),
+) -> Result(
+  #(
+    dict.Dict(String, session_facts.AgentSnapshot),
+    dict.Dict(String, worktree.Worktree),
+  ),
+  String,
+) {
+  use snapshots <- result.try(session_facts.agent_snapshots(db, ids))
+  let pairs =
+    list.map(ids, fn(id) {
+      let cwd = case dict.get(snapshots, id) {
+        Ok(snapshot) -> snapshot.cwd
+        Error(Nil) -> ""
+      }
+      #(id, cwd)
+    })
+  let trees = worktrees.for_sessions(db, pairs)
+  Ok(#(snapshots, trees))
+}
+
+fn snapshot_handle_fields(
+  trees: dict.Dict(String, worktree.Worktree),
+  snapshot: session_facts.AgentSnapshot,
+) -> List(#(String, json.Json)) {
+  let depth = option.unwrap(snapshot.depth, 0)
+  [
+    #("id", json.string(snapshot.id)),
+    #("prompts", json.nullable(snapshot.prompts, prompt_values.encode_metadata)),
+    #("assistant_name", json.nullable(snapshot.assistant_name, json.string)),
+    #("name", json.string(snapshot.name)),
+    #("depth", json.int(depth)),
+    #(
+      "parent",
+      json.nullable(snapshot.parent, fn(parent_id) {
+        json.object([
+          #("id", json.string(parent_id)),
+          #("name", json.string(option.unwrap(snapshot.parent_name, ""))),
+          #("depth", json.int(depth - 1)),
+        ])
+      }),
+    ),
+    #(
+      "cwd",
+      json.nullable(
+        case snapshot.cwd {
+          "" -> None
+          _ -> Some(snapshot.cwd)
+        },
+        json.string,
+      ),
+    ),
+    #(
+      "worktree",
+      json.nullable(
+        dict.get(trees, snapshot.id) |> option.from_result,
+        worktree.to_json,
+      ),
+    ),
+  ]
+}
+
+fn snapshot_status_fields(
+  db: storage.Storage,
+  worktrees: Worktrees,
+  control: agents.Control,
+  snapshots: dict.Dict(String, session_facts.AgentSnapshot),
+  trees: dict.Dict(String, worktree.Worktree),
+  session: String,
+  member: Option(identity.Member),
+) -> List(#(String, json.Json)) {
+  case dict.get(snapshots, session) {
+    Ok(snapshot) ->
+      list.append(snapshot_handle_fields(trees, snapshot), [
+        #("running", json.bool(agents.running(control, session))),
+        #("closed", json.bool(snapshot.closed)),
+      ])
+    Error(Nil) -> status_fields(db, worktrees, control, session, member)
+  }
+}
+
+fn members_json(
+  db: storage.Storage,
+  worktrees: Worktrees,
+  control: agents.Control,
+  members: List(identity.Member),
+) -> Result(json.Json, String) {
+  let ids = list.map(members, fn(member) { member.session })
+  use #(snapshots, trees) <- result.try(batch_snapshots(db, worktrees, ids))
+  Ok(
+    json.array(members, fn(member) {
+      json.object(snapshot_status_fields(
+        db,
+        worktrees,
+        control,
+        snapshots,
+        trees,
+        member.session,
+        Some(member),
+      ))
+    }),
+  )
+}
+
 /// A snapshot as `agents.sessions()` lists it: also where it works, on which
 /// model, when it last answered (unix seconds), and why a query matched it.
 fn found_json(
   db: storage.Storage,
   worktrees: Worktrees,
   control: agents.Control,
-  letters: mail.Letters,
+  snapshots: dict.Dict(String, session_facts.AgentSnapshot),
+  trees: dict.Dict(String, worktree.Worktree),
+  counts: dict.Dict(String, #(Int, Int)),
   found: sessions.Found,
 ) -> json.Json {
   let info = found.info
-  let member = family.get(db, info.id) |> result.unwrap(None)
-  json.object(list.append(
-    status_fields(db, worktrees, control, info.id, member),
-    list.append(
-      [
-        #("role", json.string(family.role(db, info.id) |> result.unwrap(""))),
-        #(
-          "started_by",
-          json.nullable(
-            family.started_by(db, info.id)
-              |> result.unwrap(None),
-            json.string,
-          ),
-        ),
-        #("model", json.string(info.model)),
-        #("last_active", json.nullable(info.last_assistant_at, json.int)),
-        #(
-          "matches",
-          json.array(found.hits, fn(hit) {
-            json.object([
-              #("seq", json.int(hit.seq)),
-              #("preview", json.string(hit.preview)),
-            ])
-          }),
-        ),
-      ],
-      snapshot_fields(db, letters, info.id),
-    ),
-  ))
-}
-
-fn snapshot_fields(
-  db: storage.Storage,
-  letters: mail.Letters,
-  session: String,
-) -> List(#(String, json.Json)) {
-  let owed = letters.owed_requesters(db, session) |> result.unwrap([])
-  let awaiting =
-    mail.requested(db, session)
-    |> result.unwrap([])
-    |> list.filter(fn(target) {
-      letters.owes_reply(db, target, session) == Ok(True)
-    })
-  let #(pinned, context_tokens) = case conversation.context_use(db, session) {
-    Ok(Some(found)) -> #(found.pinned, found.prompt_tokens)
-    _ -> #(False, None)
+  let snapshot = dict.get(snapshots, info.id) |> option.from_result
+  let status = case snapshot {
+    Some(_) ->
+      snapshot_status_fields(
+        db,
+        worktrees,
+        control,
+        snapshots,
+        trees,
+        info.id,
+        None,
+      )
+    None ->
+      status_fields(
+        db,
+        worktrees,
+        control,
+        info.id,
+        family.get(db, info.id) |> result.unwrap(None),
+      )
   }
-  [
-    #("pinned", json.bool(pinned)),
-    #("owed", json.int(list.length(owed))),
-    #("awaiting", json.int(list.length(awaiting))),
-    #("context_tokens", json.nullable(context_tokens, json.int)),
-  ]
-}
-
-fn member_status(
-  db: storage.Storage,
-  worktrees: Worktrees,
-  control: agents.Control,
-  member: identity.Member,
-) -> json.Json {
-  status_json(db, worktrees, control, member.session, Some(member))
+  let #(role, started_by, pinned, context_tokens) = case snapshot {
+    Some(value) -> #(
+      option.unwrap(value.role, ""),
+      value.started_by,
+      value.pinned,
+      value.prompt_tokens,
+    )
+    None -> #(
+      family.role(db, info.id) |> result.unwrap(""),
+      family.started_by(db, info.id) |> result.unwrap(None),
+      False,
+      None,
+    )
+  }
+  let #(owed, awaiting) = dict.get(counts, info.id) |> result.unwrap(#(0, 0))
+  json.object(
+    list.append(status, [
+      #("role", json.string(role)),
+      #("started_by", json.nullable(started_by, json.string)),
+      #("model", json.string(info.model)),
+      #("last_active", json.nullable(info.last_assistant_at, json.int)),
+      #(
+        "matches",
+        json.array(found.hits, fn(hit) {
+          json.object([
+            #("seq", json.int(hit.seq)),
+            #("preview", json.string(hit.preview)),
+          ])
+        }),
+      ),
+      #("pinned", json.bool(pinned)),
+      #("owed", json.int(owed)),
+      #("awaiting", json.int(awaiting)),
+      #("context_tokens", json.nullable(context_tokens, json.int)),
+    ]),
+  )
 }
 
 /// The host capabilities this extension uses: it spawns and controls sessions,
@@ -1175,3 +1340,18 @@ pub const uses = [
   capability.Sessions,
   capability.Worktrees,
 ]
+
+fn validate_args(
+  args: dynamic.Dynamic,
+  keys: List(String),
+) -> Result(Nil, String) {
+  rpc.fields(args, keys, "invalid agents arguments")
+}
+
+fn decode_projected(
+  args: dynamic.Dynamic,
+  decoder: decode.Decoder(a),
+  invalid: String,
+) -> Result(a, String) {
+  decode.run(args, decoder) |> result.replace_error(invalid)
+}

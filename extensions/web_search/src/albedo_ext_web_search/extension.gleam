@@ -42,7 +42,6 @@ pub fn extension() -> extension.Extension {
         command.resource(
           "/web-search",
           "Choose which web search providers the model uses, and in what order.",
-          [],
         ),
       ]),
       extension.ClientPlugin([
@@ -88,7 +87,7 @@ fn handle(
             decode.success(web_search.Query(text, limit, session, scope))
           }
           use query <- result.try(
-            rpc.args(args, decoder, #(
+            rpc.args(args, ["query", "limit"], decoder, #(
               "invalid",
               "web_search takes a query string and an integer limit",
             )),

@@ -1,1 +1,1 @@
-SELECT session,id AS id!,token,enabled FROM discord_bots
+SELECT session,id AS id!,token,token_ref,enabled FROM discord_bots

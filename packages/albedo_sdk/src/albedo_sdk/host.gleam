@@ -74,10 +74,15 @@ pub type Context {
     origins: worktree.Origins,
     /// Typed peer service registry for extensions declaring `Providers`.
     peers: peers.Peers,
+    /// Announce committed changes to clients, as `extension.Daemon.invalidate`
+    /// does. Call it after the state change commits, never from a storage
+    /// transaction.
+    invalidate: fn(List(String), List(String), Bool) -> Nil,
     /// The store scoped to the extension whose route runs. The host builds
     /// one context per composition, and the composition gives each
     /// extension's routes their own handle before they run.
     storage: storage.Storage,
+    intake_port: fn() -> Result(Int, Nil),
   )
 }
 

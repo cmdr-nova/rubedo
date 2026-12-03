@@ -9,8 +9,11 @@ embedders.
 - **Requires**: `["commands"]`
 - **Uses**: `[]`
 - **Tables**: `skill_loads`
-- **Plugins**: `TransferPlugin`, `GlancePlugin`, `ServicePlugin`, `CleanPlugin`,
-  `ToolPlugin`, `ManagedPlugin`
+- **Plugins**: `TransferPlugin`, `GlancePlugin`, `ServicePlugin`, `ToolPlugin`,
+  `ManagedPlugin`
+
+`skill_loads` references `sessions(id)` with `ON DELETE CASCADE`, so session
+deletion removes its rows.
 
 Core handles the per-session `skills` configuration alongside `instructions` and
 `mcp`. Shared catalog types, frontmatter validation, prompt mentions, and native

@@ -3,36 +3,88 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 import importlib
 import inspect
 import keyword
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, Self, TypedDict, TypeVar, cast
 
 from albedo_protocol import (
-    Execute as Execute,
-    HostSuccess as HostSuccess,
-    HostFailure as HostFailure,
-    HostReply as HostReply,
-    Reply as Reply,
-    Interrupt as Interrupt,
-    Shutdown as Shutdown,
-    Chained as Chained,
-    Invoke as Invoke,
-    Introspect as Introspect,
-    Release as Release,
-    State as State,
-    JobStop as JobStop,
     CellClaim as CellClaim,
+)
+from albedo_protocol import (
+    Chained as Chained,
+)
+from albedo_protocol import (
+    Execute as Execute,
+)
+from albedo_protocol import (
+    HostFailure as HostFailure,
+)
+from albedo_protocol import (
+    HostReply as HostReply,
+)
+from albedo_protocol import (
+    HostSuccess as HostSuccess,
+)
+from albedo_protocol import (
     Incoming as Incoming,
+)
+from albedo_protocol import (
+    Interrupt as Interrupt,
+)
+from albedo_protocol import (
+    Introspect as Introspect,
+)
+from albedo_protocol import (
+    Invoke as Invoke,
+)
+from albedo_protocol import (
+    JobStop as JobStop,
+)
+from albedo_protocol import (
+    Release as Release,
+)
+from albedo_protocol import (
+    Reply as Reply,
+)
+from albedo_protocol import (
     SavedCell as SavedCell,
+)
+from albedo_protocol import (
+    Shutdown as Shutdown,
+)
+from albedo_protocol import (
+    State as State,
 )
 
 RETAIN = 1024 * 1024  # output bytes kept per channel; a late pipe reads them
 OUTPUT_PREVIEW = 64 * 1024
 
+
+class HostError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 Host = Callable[[str, dict[str, object]], Awaitable[object]]
+HostNow = Callable[[str, dict[str, object]], object]
+
+
+def scoped_host(host: Host, error_type: type[HostError]) -> Host:
+    """Translate structured failures at a plugin's host boundary."""
+
+    async def call(method: str, args: dict[str, object]) -> object:
+        try:
+            return await host(method, args)
+        except HostError as error:
+            raise error_type(error.code, str(error)) from error
+
+    return call
+
+
 Send = Callable[[dict[str, object]], None]
 # Shutdown callbacks run while the loop can still run code; returning an
 # awaitable lets a plugin clean up asynchronously.
@@ -237,7 +289,7 @@ class PythonApi:
     require_images: Callable[[], None] | None = None
     # A host call that blocks until its answer, for synchronous APIs over
     # routes that answer at once. Absent when the host pre-dates it.
-    host_now: Callable[[str, dict[str, object]], object] | None = None
+    host_now: HostNow | None = None
     # Registers one handler to stop a background job (e.g. remote or fallback).
     # Handler returns {"ok": True} or {"ok": False, "error": "..."}, or None if not found.
     on_stop_job: (
@@ -284,6 +336,8 @@ def plugin_module(name: object) -> str:
         part.isidentifier() and not keyword.iskeyword(part) for part in name.split(".")
     ):
         raise ValueError(f"invalid Python plugin module: {name!r}")
+    if name in ("hook", "albedo_hook", "albedo_plugins.hook"):
+        return "albedo_hook"
     return name if "." in name else "albedo_plugins." + name
 
 

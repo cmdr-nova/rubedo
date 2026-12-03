@@ -3,7 +3,6 @@ import albedo_ext_schedule/generated/sql/ledger_sql
 import albedo_ext_schedule/ledger
 import albedo_sdk/client_api
 import albedo_sdk/extension
-import albedo_sdk/history as conversation
 import albedo_sdk/http_api as api
 import albedo_sdk/page
 import gleam/dynamic/decode
@@ -21,10 +20,11 @@ import mist
 fn failure(error: ledger.Error) -> api.Failure {
   let message = ledger.error_text(error)
   case error {
-    ledger.NotFound -> api.Failure(404, "not_found", message)
+    ledger.NotFound | ledger.SessionNotFound ->
+      api.Failure(404, "not_found", message)
     ledger.Changed -> api.Failure(412, "precondition_failed", message)
-    ledger.Invalid(_) | ledger.Storage(_) ->
-      api.Failure(503, "storage_failed", message)
+    ledger.Invalid(detail) -> api.invalid(detail)
+    ledger.Storage(detail) -> api.Failure(503, "storage_failed", detail)
   }
 }
 
@@ -35,199 +35,250 @@ fn identifier(text: String) -> Result(Int, api.Failure) {
   }
 }
 
-pub fn dispatch(
+fn param_id(params: List(String)) -> Result(Int, api.Failure) {
+  case params {
+    [id] -> identifier(id)
+    _ -> Error(api.invalid("invalid schedule id"))
+  }
+}
+
+pub fn routes(_daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
+  [
+    api.Route(
+      method: Get,
+      path: [api.Lit("jobs")],
+      representation: api.JsonRepresentation,
+      query: api.Query(["session_id", "limit", "next"]),
+      body: api.EmptyBody,
+      handle: list_jobs,
+    ),
+    api.Route(
+      method: Post,
+      path: [api.Lit("jobs")],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.JsonBody,
+      handle: create_job,
+    ),
+    api.Route(
+      method: Get,
+      path: [api.Lit("jobs"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: get_job,
+    ),
+    api.Route(
+      method: Patch,
+      path: [api.Lit("jobs"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.JsonBody,
+      handle: patch_job,
+    ),
+    api.Route(
+      method: Delete,
+      path: [api.Lit("jobs"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: delete_job,
+    ),
+  ]
+}
+
+fn list_jobs(
   daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
+  _req: request.Request(BitArray),
+  matched: api.Matched,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use query <- result.try(
-    api.parameters(req, case req.method, path {
-      Get, ["jobs"] -> ["session_id", "limit", "next"]
-      _, _ -> []
+  let query = matched.query
+  use session <- result.try(
+    list.key_find(query, "session_id")
+    |> result.replace_error(api.invalid("session_id is required")),
+  )
+  use limit <- result.try(api.limit_parameter(query, 50, 200))
+  let binding = "schedule:" <> session
+  use cursor <- result.try(api.page_cursor(daemon.home, query, binding))
+  use after <- result.try(case cursor {
+    None -> Ok(0)
+    Some(token) -> identifier(token)
+  })
+  use items <- result.try(
+    ledger.page(daemon.storage, session, after, limit)
+    |> result.map_error(fn(message) { failure(ledger.Storage(message)) }),
+  )
+  let supplied = list.length(items)
+  let encoded = api.bounded_items(items, 350_000, 0, resource)
+  let items = list.map(encoded, fn(item) { item.0 })
+  let next =
+    api.next_page(
+      daemon.home,
+      binding,
+      supplied == limit || list.length(items) < supplied,
+      list.last(items) |> result.map(fn(item) { int.to_string(item.id) }),
+    )
+  use client_page <- result.try(
+    descriptor(encoded, session)
+    |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+  )
+  Ok(api.reply(
+    200,
+    json.object([
+      #("items", json.array(encoded, fn(item) { item.1 })),
+      #("next", next),
+      #("page", client_page),
+    ]),
+  ))
+}
+
+fn create_job(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use raw <- result.try(option.to_result(
+    matched.body,
+    api.invalid("request body is required"),
+  ))
+  use fields <- result.try(
+    api.body_from(
+      raw,
+      ["session_id", "kind", "prompt", "delay_seconds", "every_seconds"],
+      {
+        use session <- decode.field("session_id", decode.string)
+        use kind <- decode.field("kind", decode.string)
+        use prompt <- decode.field("prompt", decode.string)
+        use delay <- decode.optional_field(
+          "delay_seconds",
+          None,
+          decode.optional(decode.int),
+        )
+        use every <- decode.optional_field(
+          "every_seconds",
+          None,
+          decode.optional(decode.int),
+        )
+        decode.success(#(session, kind, prompt, option.unwrap(delay, 0), every))
+      },
+    ),
+  )
+  use _ <- result.try(
+    ledger.validate(fields.1, fields.2, Some(fields.3), fields.4)
+    |> result.replace_error(api.invalid("invalid schedule candidate")),
+  )
+  use item <- result.try(
+    ledger.save(
+      daemon.storage,
+      fields.0,
+      None,
+      fields.1,
+      fields.2,
+      fields.3,
+      fields.4,
+    )
+    |> result.map_error(failure),
+  )
+  Ok(api.created(url(item.id), change(daemon, item)))
+}
+
+fn get_job(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(param_id(matched.params))
+  use item <- result.try(
+    ledger.find(daemon.storage, id) |> result.map_error(failure),
+  )
+  Ok(api.reply_with_etag(200, etag(item), value(item)))
+}
+
+fn patch_job(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(param_id(matched.params))
+  use current <- result.try(
+    ledger.find(daemon.storage, id) |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, etag(current)))
+  use raw <- result.try(option.to_result(
+    matched.body,
+    api.invalid("request body is required"),
+  ))
+  use fields <- result.try(
+    api.body_from(raw, ["kind", "prompt", "delay_seconds", "every_seconds"], {
+      use kind <- decode.optional_field("kind", current.kind, decode.string)
+      use prompt <- decode.optional_field(
+        "prompt",
+        current.prompt,
+        decode.string,
+      )
+      use delay <- decode.optional_field(
+        "delay_seconds",
+        None,
+        decode.optional(decode.int),
+      )
+      use every <- decode.optional_field(
+        "every_seconds",
+        current.every,
+        decode.optional(decode.int),
+      )
+      decode.success(#(kind, prompt, delay, every))
     }),
   )
-  case req.method, path {
-    Get, ["jobs"] -> {
-      use session <- result.try(
-        list.key_find(query, "session_id")
-        |> result.replace_error(api.invalid("session_id is required")),
-      )
-      use limit <- result.try(api.integer_parameter(query, "limit", 50, 200))
-      use _ <- result.try(case limit > 0 {
-        True -> Ok(Nil)
-        False -> Error(api.invalid("limit must be positive"))
-      })
-      let binding = "schedule:" <> session
-      use after <- result.try(case list.key_find(query, "next") {
-        Error(_) -> Ok(0)
-        Ok(token) ->
-          api.page_state(daemon.home, binding, token)
-          |> result.replace_error(api.invalid("invalid page token"))
-          |> result.try(identifier)
-      })
-      use items <- result.try(
-        ledger.page(daemon.storage, session, after, limit)
-        |> result.map_error(fn(message) { failure(ledger.Storage(message)) }),
-      )
-      let supplied = list.length(items)
-      let encoded = api.bounded_items(items, 350_000, 0, resource)
-      let items = list.map(encoded, fn(item) { item.0 })
-      let next =
-        api.next_page(
-          daemon.home,
-          binding,
-          supplied == limit || list.length(items) < supplied,
-          list.last(items) |> result.map(fn(item) { int.to_string(item.id) }),
-        )
-      use client_page <- result.try(
-        descriptor(encoded, session)
-        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
-      )
-      Ok(api.reply(
-        200,
-        json.object([
-          #("items", json.array(encoded, fn(item) { item.1 })),
-          #("next", next),
-          #("page", client_page),
-        ]),
-      ))
-    }
-    Post, ["jobs"] -> {
-      use fields <- result.try(
-        api.body(
-          req,
-          ["session_id", "kind", "prompt", "delay_seconds", "every_seconds"],
-          {
-            use session <- decode.field("session_id", decode.string)
-            use kind <- decode.field("kind", decode.string)
-            use prompt <- decode.field("prompt", decode.string)
-            use delay <- decode.optional_field("delay_seconds", 0, decode.int)
-            use every <- decode.optional_field(
-              "every_seconds",
-              None,
-              decode.map(decode.int, Some),
-            )
-            decode.success(#(session, kind, prompt, delay, every))
-          },
-        ),
-      )
-      use _ <- result.try(
-        ledger.validate(fields.1, fields.2, Some(fields.3), fields.4)
-        |> result.replace_error(api.invalid("invalid schedule candidate")),
-      )
-      use _ <- result.try(
-        conversation.find(daemon.storage, fields.0)
-        |> result.map_error(fn(message) { failure(ledger.Storage(message)) })
-        |> result.try(option.to_result(
-          _,
-          api.Failure(404, "not_found", "session not found"),
-        )),
-      )
-      use item <- result.try(
-        ledger.save(
-          daemon.storage,
-          fields.0,
-          None,
-          fields.1,
-          fields.2,
-          fields.3,
-          fields.4,
-        )
-        |> result.map_error(failure),
-      )
-      Ok(
-        api.reply(201, change(daemon, item))
-        |> response.set_header("location", url(item.id)),
-      )
-    }
-    Get, ["jobs", id] -> {
-      use id <- result.try(identifier(id))
-      use item <- result.try(
-        ledger.find(daemon.storage, id) |> result.map_error(failure),
-      )
-      Ok(api.reply(200, value(item)) |> response.set_header("etag", etag(item)))
-    }
-    Patch, ["jobs", id] -> {
-      use id <- result.try(identifier(id))
-      use current <- result.try(
-        ledger.find(daemon.storage, id) |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, etag(current)))
-      use fields <- result.try(
-        api.body(req, ["kind", "prompt", "delay_seconds", "every_seconds"], {
-          use kind <- decode.optional_field("kind", current.kind, decode.string)
-          use prompt <- decode.optional_field(
-            "prompt",
-            current.prompt,
-            decode.string,
-          )
-          use delay <- decode.optional_field(
-            "delay_seconds",
-            None,
-            decode.map(decode.int, Some),
-          )
-          use every <- decode.optional_field(
-            "every_seconds",
-            current.every,
-            decode.optional(decode.int),
-          )
-          decode.success(#(kind, prompt, delay, every))
-        }),
-      )
-      use _ <- result.try(
-        ledger.validate(fields.0, fields.1, fields.2, fields.3)
-        |> result.replace_error(api.invalid("invalid schedule candidate")),
-      )
-      let next_at = case fields.2 {
-        None -> current.next_at
-        Some(delay) -> albedo_clock.system_seconds() + delay
-      }
-      use changed <- result.try(
-        ledger.update_observed(
-          daemon.storage,
-          ledger_sql.JobRow(
-            ..current,
-            kind: fields.0,
-            prompt: fields.1,
-            next_at: next_at,
-            every: fields.3,
-          ),
-        )
-        |> result.map_error(failure),
-      )
-      Ok(api.reply(200, change(daemon, changed)))
-    }
-    Delete, ["jobs", id] -> {
-      use id <- result.try(identifier(id))
-      use current <- result.try(
-        ledger.find(daemon.storage, id) |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, etag(current)))
-      use _ <- result.try(
-        ledger.delete_observed(daemon.storage, id, current.revision)
-        |> result.map_error(failure),
-      )
-      daemon.invalidate(
-        [url(id), "/extensions/schedule/jobs?session_id=" <> current.session],
-        [current.session],
-        False,
-      )
-      Ok(api.reply(
-        200,
-        json.object([
-          #("id", json.string(int.to_string(id))),
-          #("notification", api.notification(api.NotRequested)),
-        ]),
-      ))
-    }
-    _, ["jobs"] | _, ["jobs", _] ->
-      Error(api.Failure(
-        405,
-        "method_not_allowed",
-        "unsupported schedule method",
-      ))
-    _, _ -> Error(api.Failure(404, "not_found", "schedule resource not found"))
+  use _ <- result.try(
+    ledger.validate(fields.0, fields.1, fields.2, fields.3)
+    |> result.replace_error(api.invalid("invalid schedule candidate")),
+  )
+  let next_at = case fields.2 {
+    None -> current.next_at
+    Some(delay) -> albedo_clock.system_seconds() + delay
   }
+  use changed <- result.try(
+    ledger.update_observed(
+      daemon.storage,
+      ledger_sql.JobRow(
+        ..current,
+        kind: fields.0,
+        prompt: fields.1,
+        next_at: next_at,
+        every: fields.3,
+      ),
+    )
+    |> result.map_error(failure),
+  )
+  Ok(api.reply(200, change(daemon, changed)))
+}
+
+fn delete_job(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(param_id(matched.params))
+  use current <- result.try(
+    ledger.find(daemon.storage, id) |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, etag(current)))
+  use _ <- result.try(
+    ledger.delete_observed(daemon.storage, id, current.revision)
+    |> result.map_error(failure),
+  )
+  daemon.invalidate(
+    [url(id), resource_url(current.session, "")],
+    [current.session],
+    False,
+  )
+  Ok(api.reply(
+    200,
+    json.object([
+      #("id", json.string(int.to_string(id))),
+      #("notification", api.notification(api.NotRequested)),
+    ]),
+  ))
 }
 
 fn url(id: Int) -> String {
@@ -258,7 +309,7 @@ fn resource(item: ledger.Job) -> json.Json {
 
 fn change(daemon: extension.Daemon, item: ledger.Job) -> json.Json {
   daemon.invalidate(
-    [url(item.id), "/extensions/schedule/jobs?session_id=" <> item.session],
+    [url(item.id), resource_url(item.session, "")],
     [item.session],
     False,
   )

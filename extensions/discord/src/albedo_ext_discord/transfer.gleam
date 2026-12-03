@@ -4,12 +4,15 @@
 import albedo_ext_discord/generated/sql/transfer_sql
 import albedo_ext_discord/ledger as discord
 import albedo_ext_discord/manager
+import albedo_sdk/credentials
 import albedo_sdk/storage
 import albedo_sdk/transfer.{Table}
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import sqlight
 
 pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
   transfer.Adapter(
@@ -28,10 +31,47 @@ pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
       ],
       [],
     ),
+    // The archive carries no token: `token` becomes a reference to no token.
+    // A build from before staged references would try to log in with that
+    // value, which Discord refuses, so unlike a webhook's key it lets no one
+    // act through the bot and the bot keeps its enabled flag.
+    redacted: [#("discord_bots", "token"), #("discord_bots", "token_ref")],
+    // A source from before staged references exports its token, so the
+    // import replaces it too, with a reference to no token that `activate`
+    // marks as one.
+    rewrites: [
+      transfer.Rewrite("discord_bots", "token", fn(_, _) {
+        Ok(<<credentials.unusable():utf8>>)
+      }),
+    ],
     bindings:,
     disarm: fn(db, binding) { disarm(gateway, db, binding) },
     refuse: fn(db, arrival) { refuse(gateway, db, arrival) },
+    activate:,
   )
+}
+
+/// Marks each imported bot's token as the reference to no token the import
+/// wrote, and names the bots to set up again here. This daemon names them,
+/// so a move from a build that did not list them still shows them.
+fn activate(
+  context: transfer.Activation,
+  connection: sqlight.Connection,
+) -> Result(List(String), String) {
+  use imported <- result.map(transfer_sql.mark_imported(
+    db: connection,
+    sessions: json.to_string(json.array(context.sessions, json.string)),
+    unusable: credentials.unusable(),
+  ))
+  // The id tells apart bots of one name in different moved sessions, which
+  // the move's report would otherwise merge.
+  list.map(imported, fn(bot) {
+    "Discord bot "
+    <> bot.name
+    <> " ("
+    <> bot.id
+    <> "): enter its token here to bring it online"
+  })
 }
 
 /// The enabled bots of `sessions`, each with the channels it sees.
@@ -51,7 +91,12 @@ fn bindings(
         id: bot.id,
         session: bot.session,
         label: bot.name,
-        detail: bot.name <> " · " <> seen,
+        // The move carries no token, so the bot stays offline on the
+        // target until its token is entered there.
+        detail: bot.name
+          <> " · "
+          <> seen
+          <> " · re-enter its token on the target to bring it online",
         old_url: None,
         new_url: None,
         locate: None,

@@ -2,10 +2,19 @@
 //// name it does not know.
 
 import albedo/composition/extensions
+import albedo/composition/selection
+import albedo/session/inbox
 import albedo/session/registry
+import albedo/storage/core_store
 import albedo/storage/migrations
 import albedo/support/scratch
+import albedo/support/store_fixture
+import albedo_ext_discord/extension as discord
+import albedo_ext_webhooks/extension as webhooks
+import albedo_sdk/extension
 import albedo_sdk/migration
+import albedo_sdk/peers
+import albedo_sdk/store
 import albedo_sqlite
 import gleam/list
 import gleeunit/should
@@ -36,5 +45,49 @@ pub fn a_retired_name_is_known_test() -> Nil {
     registry.known_migrations([], ["removed_extension_rewrite"]),
   )
   |> should.equal(Ok([]))
+  scratch.remove_database(path)
+}
+
+/// Regression: the columns that mark a credential as a staged-secret
+/// reference were additive, so a build from before them opened a home this
+/// build upgraded. It then read each reference as the credential itself and
+/// accepted archives whose credential column anyone could read. A home whose
+/// webhooks and Discord tables this build created is refused by a build that
+/// lacks those migrations.
+pub fn a_build_without_credential_references_refuses_the_home_test() -> Nil {
+  let path = scratch.database()
+  let assert Ok(ledger) = store_fixture.start(path, core_store.tables())
+  // Only their tables and migrations: startup would start workers.
+  let installed =
+    list.map([webhooks.extension(), discord.extension()], fn(owner) {
+      extension.Extension(
+        ..owner,
+        plugins: list.filter(owner.plugins, fn(plugin) {
+          case plugin {
+            extension.MigrationPlugin(_) -> True
+            _ -> False
+          }
+        }),
+      )
+    })
+  let assert Ok(#(_, [])) =
+    extension.install(
+      installed,
+      [],
+      [],
+      extension.Startup(
+        inbox.extension_inbox(),
+        fn(_, _, _) { Nil },
+        selection.capability([], []),
+        peers.empty(),
+        extension.unscoped(ledger),
+      ),
+    )
+  assert store.close(ledger) == Ok(Nil)
+  let added = ["discord_token_ref", "webhooks_secret_ref"]
+  let older =
+    registry.known_migrations(extensions.declared().extensions, [])
+    |> list.filter(fn(name) { !list.contains(added, name) })
+  migration.unknown(path, older) |> should.equal(Ok(added))
   scratch.remove_database(path)
 }

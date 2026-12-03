@@ -22,6 +22,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/uri
 
 const path = "/extensions/honcho/sessions/{session_id}"
 
@@ -32,9 +33,13 @@ pub fn commands() -> extension.Plugin {
     command.resource(
       "/honcho",
       "Inspect or change this session's Honcho enrollment and delivery.",
-      [command.Argument("action", "Session operation", False, actions)],
     ),
   ])
+}
+
+/// The session resource the operator page reads, as clients key it.
+fn session_url(session: String) -> String {
+  "/extensions/honcho/sessions/" <> uri.percent_encode(session)
 }
 
 fn operation(method: http.Method, binding: client.Binding) -> client.Operation {
@@ -65,7 +70,6 @@ pub fn clients() -> extension.Plugin {
 pub fn service(
   manager: worker.Manager,
   attachment: ledger.Lookup,
-  enabled_by_default: fn() -> Bool,
 ) -> extension.Started {
   extension.StartedService(
     service.json(4096, fn(daemon, parts, req) {
@@ -82,7 +86,7 @@ pub fn service(
         found == None,
         Error(api.Failure(404, "not_found", "Unknown session")),
       )
-      let access = ledger.Access(daemon.storage, enabled_by_default, attachment)
+      let access = ledger.Access(daemon.storage, attachment)
       use _ <- result.try(case req.method {
         http.Get -> api.empty_body(req)
         http.Post -> {
@@ -95,8 +99,11 @@ pub fn service(
             !list.contains(actions, action),
             Error(api.Failure(400, "invalid_action", "Unknown Honcho action")),
           )
-          change(manager, access, session, action)
-          |> result.map_error(api.Failure(409, "honcho_conflict", _))
+          use _ <- result.map(
+            change(manager, access, session, action)
+            |> result.map_error(api.Failure(409, "honcho_conflict", _)),
+          )
+          daemon.invalidate([session_url(session)], [session], False)
         }
         _ -> Error(api.Failure(405, "method_not_allowed", "Use GET or POST"))
       })

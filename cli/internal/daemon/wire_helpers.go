@@ -43,9 +43,15 @@ func intPointer(value *int64) *int {
 	n := int(*value)
 	return &n
 }
-func observedHeaders(etag string) (http.Header, error) {
+func requireObservedETag(etag string) error {
 	if etag == "" {
-		return nil, errors.New("this change requires the resource's observed ETag; refresh it first")
+		return errors.New("this change requires the resource's observed ETag; refresh it first")
+	}
+	return nil
+}
+func observedHeaders(etag string) (http.Header, error) {
+	if err := requireObservedETag(etag); err != nil {
+		return nil, err
 	}
 	return http.Header{"If-Match": {etag}, "Content-Type": {"application/merge-patch+json"}}, nil
 }

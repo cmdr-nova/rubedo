@@ -26,7 +26,7 @@ class WebhookTests(unittest.TestCase):
                 code = (
                     "hooks = await webhooks.list()\n"
                     f"assert any(h.name == {self.hook_name!r} for h in hooks)\n"
-                    f"assert hooks[0].intakeUrl == {self.intake_url!r}, hooks\n"
+                    f"assert hooks[0].intake_url == {self.intake_url!r}, hooks\n"
                     f"payload = await webhooks.delivery('{self.delivery}')\n"
                     "assert 'down' in payload.body\n"
                     "print('WEBHOOK_BINDING_OK')"

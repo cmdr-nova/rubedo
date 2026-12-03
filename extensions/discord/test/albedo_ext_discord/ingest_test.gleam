@@ -7,13 +7,17 @@ import albedo_ext_discord/memory
 import albedo_sdk/capability
 import albedo_sdk/core_tables
 import albedo_sdk/extension
+import albedo_sdk/extension/grants
+import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/input
 import albedo_sdk/peers
 import albedo_sdk/selection
+import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/json
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 
 pub fn recall_question_strips_the_bots_own_mentions_test() -> Nil {
@@ -64,6 +68,8 @@ pub fn sticker_items_decode_and_render_test() -> Nil {
   )
 }
 
+/// A store where every session stands active and `discord` is enabled by
+/// default, so selection lets each capture through.
 fn test_store() -> store.Store {
   let tables =
     core_tables.Tables(
@@ -73,7 +79,9 @@ fn test_store() -> store.Store {
         find: fn(_, _) { Error("unused") },
         all: fn(_) { Error("unused") },
         occupied: fn(_, _) { Error("unused") },
-        standing: fn(_, _) { Error("unused") },
+        standing: fn(_, _) {
+          Ok(Some(session_info.Standing(importing: False, moved: False)))
+        },
         importing: fn(_, _) { Error("unused") },
         info: fn(_, _) { Error("unused") },
         listing: fn(_, _, _, _) { Error("unused") },
@@ -137,7 +145,15 @@ fn test_store() -> store.Store {
         Error("unused")
       }),
     )
-  let assert Ok(db) = store.start(":memory:", fn(_) { Ok(Nil) }, tables)
+  let assert Ok(db) =
+    store.start(
+      ":memory:",
+      fn(conn) {
+        use _ <- result.try(extension_sql.create_session_extensions(conn))
+        grants.publish_in(conn, ["discord"])
+      },
+      tables,
+    )
   db
 }
 
@@ -176,6 +192,8 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
         host_handle,
       ),
     )
+  // Installing no extensions published an empty default set; Discord is on.
+  let assert Ok(_) = store.writing(db, grants.publish_in(_, ["discord"]))
   let scoped_storage =
     storage.declare(storage.new(db, "discord", []), [
       capability.Selection,
@@ -199,14 +217,14 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
   let hooks_starting = discord_extension.memory_hooks(startup_starting)
   let assert Error("Honcho memory peer is still starting") =
     storage.writing(scoped_storage, fn(conn) {
-      hooks_starting.capture(conn, event)
+      hooks_starting.prepare()(conn, event)
     })
 
   // Unavailable: Honcho quarantined via retain -> Ok(False).
   peers.retain(reg_starting, ["discord"])
   let assert Ok(False) =
     storage.writing(scoped_storage, fn(conn) {
-      hooks_starting.capture(conn, event)
+      hooks_starting.prepare()(conn, event)
     })
   stop_starting()
 
@@ -217,7 +235,9 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
     peers.register(
       peers.scope(reg_present, "honcho"),
       peers.discord_memory(),
-      peers.DiscordMemory(capture: fn(_) { Ok(True) }, wake: fn(_) { Nil }),
+      peers.DiscordMemory(prepare: fn() { fn(_) { Ok(True) } }, wake: fn(_) {
+        Nil
+      }),
     )
   peers.retain(reg_present, ["discord", "honcho"])
   let hooks_present =
@@ -229,7 +249,7 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
     )
   let assert Ok(True) =
     storage.writing(scoped_storage, fn(conn) {
-      hooks_present.capture(conn, event)
+      hooks_present.prepare()(conn, event)
     })
   stop_present()
 
@@ -244,7 +264,7 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
     )
   let assert Ok(False) =
     storage.writing(scoped_storage, fn(conn) {
-      hooks_missing.capture(conn, event)
+      hooks_missing.prepare()(conn, event)
     })
   stop_missing()
   assert store.close(db) == Ok(Nil)

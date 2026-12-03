@@ -85,6 +85,7 @@ pub fn remember_route(
 pub type ReplyRouteRow {
   ReplyRouteRow(
     token: String,
+    token_ref: Option(String),
     owner_id: String,
     author: String,
     parent: Option(String),
@@ -103,7 +104,7 @@ pub fn reply_route(
   session session: String,
 ) -> Result(List(ReplyRouteRow), String) {
   albedo_sqlite.rows(
-    "SELECT b.token,b.owner_id,r.author,r.parent,r.dm,r.mentioned,r.recall FROM discord_memory_routes r JOIN discord_bots b ON b.id=r.bot LEFT JOIN discord_memory_epochs e ON e.session=b.session WHERE r.bot=@bot AND r.channel=@channel AND r.message=@message AND b.session=@session AND b.enabled=1 AND r.session=b.session AND r.epoch=COALESCE(e.epoch,'')",
+    "SELECT b.token,b.token_ref,b.owner_id,r.author,r.parent,r.dm,r.mentioned,r.recall FROM discord_memory_routes r JOIN discord_bots b ON b.id=r.bot LEFT JOIN discord_memory_epochs e ON e.session=b.session WHERE r.bot=@bot AND r.channel=@channel AND r.message=@message AND b.session=@session AND b.enabled=1 AND r.session=b.session AND r.epoch=COALESCE(e.epoch,'')",
     on: db,
     with: [
       sqlight.text(bot),
@@ -113,14 +114,16 @@ pub fn reply_route(
     ],
     expecting: {
       use token <- decode.field(0, decode.string)
-      use owner_id <- decode.field(1, decode.string)
-      use author <- decode.field(2, decode.string)
-      use parent <- decode.field(3, decode.optional(decode.string))
-      use dm <- decode.field(4, decode.int)
-      use mentioned <- decode.field(5, decode.int)
-      use recall <- decode.field(6, decode.int)
+      use token_ref <- decode.field(1, decode.optional(decode.string))
+      use owner_id <- decode.field(2, decode.string)
+      use author <- decode.field(3, decode.string)
+      use parent <- decode.field(4, decode.optional(decode.string))
+      use dm <- decode.field(5, decode.int)
+      use mentioned <- decode.field(6, decode.int)
+      use recall <- decode.field(7, decode.int)
       decode.success(ReplyRouteRow(
         token:,
+        token_ref:,
         owner_id:,
         author:,
         parent:,
@@ -129,6 +132,18 @@ pub fn reply_route(
         recall:,
       ))
     },
+  )
+}
+
+/// Generated from src/albedo_ext_discord/memory/sql/rotate_epoch.sql
+pub fn rotate_epoch(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO discord_memory_epochs(session,epoch) VALUES(@session,lower(hex(randomblob(16)))) ON CONFLICT(session) DO UPDATE SET epoch=excluded.epoch",
+    on: db,
+    with: [sqlight.text(session)],
   )
 }
 

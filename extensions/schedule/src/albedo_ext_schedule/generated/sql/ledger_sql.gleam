@@ -139,18 +139,6 @@ pub fn delete_observed(
   )
 }
 
-/// Generated from src/albedo_ext_schedule/ledger/sql/delete_session.sql
-pub fn delete_session(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM schedules WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
-  )
-}
-
 /// Generated from src/albedo_ext_schedule/ledger/sql/due.sql
 pub fn due(
   db db: sqlight.Connection,

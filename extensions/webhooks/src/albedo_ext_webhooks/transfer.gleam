@@ -3,9 +3,11 @@
 
 import albedo_ext_webhooks/generated/sql/transfer_sql
 import albedo_ext_webhooks/ledger as hooks
+import albedo_sdk/credentials
 import albedo_sdk/storage
 import albedo_sdk/transfer.{Table}
 import albedo_sdk/webhook_address as webhook_intake
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -27,6 +29,21 @@ pub fn adapter() -> transfer.Adapter {
         ),
       ],
     ),
+    // The archive carries no key: `secret` becomes a reference to no key.
+    // Anyone who reads the archive knows that value, and a build from before
+    // staged references would sign with it, so the hook also leaves turned
+    // off. (Such a build also refuses the archive, whose `secret_ref` column
+    // it lacks; the flag does not rely on that.)
+    redacted: [#("webhook_hooks", "secret"), #("webhook_hooks", "secret_ref")],
+    disabled: [#("webhook_hooks", "enabled")],
+    rewrites: [
+      // A source from before staged references exports its key, so the
+      // import replaces it too, with a reference to no key that `activate`
+      // marks as one.
+      transfer.Rewrite("webhook_hooks", "secret", fn(_, _) {
+        Ok(<<credentials.unusable():utf8>>)
+      }),
+    ],
     bindings:,
     disarm:,
     occurrences:,
@@ -37,16 +54,35 @@ pub fn adapter() -> transfer.Adapter {
 
 /// Gives the imported deliveries the letters this daemon's own have: an
 /// older daemon posted them unfiled, or kept them before its inbox existed.
+/// Marks each imported hook's key as the reference to no key the import
+/// wrote, and names the hooks to set up again here. This daemon names them,
+/// so a move from a build that did not list them still shows them.
 fn activate(
   context: transfer.Activation,
   connection: sqlight.Connection,
-) -> Result(Nil, String) {
-  hooks.settle(
+) -> Result(List(String), String) {
+  use _ <- result.try(hooks.settle(
     context.storage,
     connection,
     context.inbox,
     Some(context.sessions),
-  )
+  ))
+  use imported <- result.map(transfer_sql.mark_imported(
+    db: connection,
+    sessions: json.to_string(json.array(context.sessions, json.string)),
+    unusable: credentials.unusable(),
+  ))
+  // The id tells apart hooks of one name in different moved sessions,
+  // which the move's report would otherwise merge.
+  list.map(imported, fn(hook) {
+    let named = "webhook " <> hook.name <> " (" <> hook.id <> ")"
+    case hook.enabled {
+      1 -> named <> ": rotate its secret here; it refuses deliveries until then"
+      _ ->
+        named
+        <> ": rotate its secret and turn it on here; it refuses deliveries until then"
+    }
+  })
 }
 
 /// The hooks of `sessions` that still take deliveries here, with their url
@@ -62,7 +98,11 @@ fn bindings(
         id: hook.id,
         session: hook.session,
         label: hook.name,
-        detail: "webhook " <> hook.name,
+        // The move carries no signing key, so the hook refuses deliveries
+        // on the target until one is set there.
+        detail: "webhook "
+          <> hook.name
+          <> " · rotate its secret and turn it on on the target; it refuses deliveries until then",
         old_url: Some(
           context.intake_url(webhook_intake.delivery_path(hook.id))
           |> option.lazy_unwrap(fn() { webhook_intake.delivery_path(hook.id) }),

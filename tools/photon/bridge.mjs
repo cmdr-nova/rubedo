@@ -97,7 +97,8 @@ export async function incomingMessage(client, event, chatGuid, recipient) {
   if (attachments.length > 8) notes.push('[Additional attachments omitted.]');
   return {
     guid: message.guid,
-    text: [caption, ...notes].filter(Boolean).join('\n'),
+    // Notes go first: a cut for size removes the end of the text.
+    text: [...notes, caption].filter(Boolean).join('\n'),
     images,
   };
 }
@@ -240,6 +241,101 @@ async function downloadPhoto(client, item, remaining, unknownType) {
   return bytes;
 }
 
+// The daemon sends its limits in the `start` command, so these follow it:
+//
+// - `frame`: the longest helper output line it reads
+//   (`helper_port.max_line_bytes`). It drops a longer line unread, and replay
+//   would wait forever for that event's acknowledgement.
+// - `text`: the longest text it admits whole, below the inbox's body limit
+//   (`input.max_body_bytes`) by room for its own prefix and notes.
+// - `guid`: the longest message GUID it accepts (`ledger.max_guid_bytes`).
+
+export const imagesOmitted = '[Image attachments omitted: message too large.]';
+export const textTruncated = '[Message truncated: too large.]';
+
+// The text, the images, and the GUID are the only unbounded parts. A message
+// whose text is over the text limit loses the end of its text. A frame still
+// too long then loses its images, and the end of its text if it must. Each
+// loss puts a note before the text, where no later cut, here or in the
+// daemon, can reach it. A message the daemon would refuse for its GUID, or
+// one no cut fits in a frame, becomes a `lost` frame of a few dozen bytes:
+// the daemon gives the session a note in its place and acknowledges it.
+export function eventFrame(sequence, message, limits) {
+  const line = (value) =>
+    JSON.stringify({ type: 'event', sequence, message: value });
+  const lost = JSON.stringify({
+    type: 'event',
+    sequence,
+    message: null,
+    lost: true,
+  });
+  if (!message) return line(message);
+  if (
+    typeof message.guid !== 'string' ||
+    !message.guid.isWellFormed() ||
+    Buffer.byteLength(message.guid) > limits.guid
+  ) {
+    return lost;
+  }
+  const textFits = (value) =>
+    Buffer.byteLength(value.text ?? '') <= limits.text;
+  const fits = (value) =>
+    textFits(value) && Buffer.byteLength(line(value)) <= limits.frame;
+  if (fits(message)) return line(message);
+  const whole = message.text ?? '';
+  const prefix = (length) => {
+    const kept = whole.slice(0, length);
+    // Never split a surrogate pair.
+    return /[\uD800-\uDBFF]$/.test(kept) ? kept.slice(0, -1) : kept;
+  };
+  // The message with `images`, `notes`, and the longest start of its text
+  // that `ok` accepts.
+  const longest = (images, notes, ok) => {
+    const make = (length) => {
+      const cut = length < whole.length ? [textTruncated] : [];
+      const body = [...notes, ...cut, prefix(length)].filter(Boolean);
+      return { ...message, images, text: body.join('\n') };
+    };
+    if (ok(make(whole.length))) return make(whole.length);
+    let low = 0;
+    let high = whole.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (ok(make(middle))) low = middle;
+      else high = middle - 1;
+    }
+    return make(low);
+  };
+  const trimmed = longest(message.images, [], textFits);
+  if (fits(trimmed)) return line(trimmed);
+  const smallest = message.images?.length
+    ? longest([], [imagesOmitted], fits)
+    : longest(message.images, [], fits);
+  return fits(smallest) ? line(smallest) : lost;
+}
+
+// Starts the budget before the operation, including any synchronous work.
+export async function within(start, ms, reason) {
+  const deadline = performance.now() + ms;
+  const timeout = new AbortController();
+  try {
+    const expired = delay(ms, undefined, { signal: timeout.signal }).then(
+      () => {
+        throw new BridgeError(reason);
+      },
+    );
+    const completed = Promise.resolve()
+      .then(start)
+      .then((value) => {
+        if (performance.now() >= deadline) throw new BridgeError(reason);
+        return value;
+      });
+    return await Promise.race([completed, expired]);
+  } finally {
+    timeout.abort();
+  }
+}
+
 function validSequence(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
@@ -255,20 +351,11 @@ export async function replayBatch(
   const iterator = stream[Symbol.asyncIterator]();
   try {
     for (;;) {
-      const timeout = new AbortController();
-      let next;
-      try {
-        next = await Promise.race([
-          iterator.next(),
-          delay(idleTimeoutMs, undefined, { signal: timeout.signal }).then(
-            () => {
-              throw new BridgeError('Photon replay stopped making progress');
-            },
-          ),
-        ]);
-      } finally {
-        timeout.abort();
-      }
+      const next = await within(
+        () => iterator.next(),
+        idleTimeoutMs,
+        'Photon replay stopped making progress',
+      );
       if (next.done) break;
       const event = next.value;
       if (event.type === 'catchup.complete') {

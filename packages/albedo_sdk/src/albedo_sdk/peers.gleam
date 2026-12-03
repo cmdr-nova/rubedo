@@ -65,7 +65,11 @@ pub type DiscordEvent {
 /// Memory peer callbacks exposed to an ingress gateway extension.
 pub type DiscordMemory {
   DiscordMemory(
-    capture: fn(DiscordEvent) -> Result(Bool, String),
+    /// Reads the peer's settings and answers the capture for one message.
+    /// Discord calls it before taking its writer, because settings are read
+    /// under the settings lock, and runs the answer inside its write
+    /// transaction. The answer must not read settings.
+    prepare: fn() -> fn(DiscordEvent) -> Result(Bool, String),
     wake: fn(String) -> Nil,
   )
 }

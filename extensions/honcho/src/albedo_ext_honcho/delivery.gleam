@@ -10,10 +10,13 @@ import albedo_ext_honcho/transfer
 import albedo_ext_honcho/worker
 import albedo_process/within
 import albedo_sdk/extension
+import albedo_sdk/history
 import albedo_sdk/hook
 import albedo_sdk/network_context
+import albedo_sdk/selection
 import albedo_sdk/storage
 import albedo_sdk/supervisor_owner
+import gleam/bool
 import gleam/option.{None, Some}
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
@@ -56,7 +59,6 @@ pub fn plugins() -> List(extension.Plugin) {
   [
     operator.commands(),
     operator.clients(),
-    extension.CleanPlugin(ledger.forget),
     extension.FollowPlugin(ledger.follow),
     extension.TransferPlugin(transfer.adapter()),
   ]
@@ -68,7 +70,6 @@ pub fn start(
   attachment: ledger.Lookup,
   allowed: discord.Allowed,
   reply: discord.Reply,
-  enabled_by_default: fn() -> Bool,
   recall: fn(hook.Context, hook.Event) -> hook.Verdict,
 ) -> Result(List(extension.Started), String) {
   use _ <- result.map(
@@ -76,11 +77,12 @@ pub fn start(
       storage.owner(host.storage),
       fn() {
         supervisor.new(supervisor.OneForOne)
+        |> supervisor.restart_tolerance(intensity: 10, period: 60)
         |> supervisor.add(
           supervision.worker(fn() {
             worker.start(
               manager,
-              ledger.Access(host.storage, enabled_by_default, attachment),
+              ledger.Access(host.storage, attachment),
               allowed,
               reply,
             )
@@ -95,14 +97,13 @@ pub fn start(
     ),
   )
   [
-    operator.service(manager, attachment, enabled_by_default),
+    operator.service(manager, attachment),
     extension.StartedManaged(fn(prep) {
-      let opening =
-        ledger.opening(
-          ledger.Access(prep.storage, enabled_by_default, attachment),
-          prep.session,
-        )
       let session = prep.session
+      let upper = case history.snapshot(prep.storage, session) {
+        Ok(snapshot) -> Some(snapshot.upper)
+        Error(_) -> None
+      }
       let observe = fn(session: extension.Session, event) {
         case event {
           extension.TurnStarted(_) | extension.TurnEnded(_) ->
@@ -121,24 +122,31 @@ pub fn start(
           _ -> hook.proceed
         }
       }
-      let published = case opening {
-        Ok(o) ->
-          Some(fn(db) {
-            use _ <- result.map(ledger.bind(
-              ledger.Access(db, enabled_by_default, attachment),
-              session,
-              o,
-              False,
-            ))
-            worker.send(manager, worker.Wake(session))
-          })
-        Error(_) -> None
-      }
+      let published =
+        Some(fn(db) {
+          use <- bool.guard(
+            !selection.deliverable(db, session, "honcho"),
+            Ok(Nil),
+          )
+          let access = ledger.Access(db, attachment)
+          let open = case upper {
+            Some(u) -> ledger.opening_at(access, session, u)
+            None -> ledger.opening(access, session)
+          }
+          case open {
+            Ok(o) -> {
+              use _ <- result.map(ledger.bind(access, session, o, False))
+              worker.send(manager, worker.Wake(session))
+            }
+            Error(_) -> Ok(Nil)
+          }
+        })
       Ok(
         extension.Managed(
           ..extension.empty(),
           observe:,
           hook: Some(ask),
+          inner_hook_calls: Some([]),
           published:,
         ),
       )

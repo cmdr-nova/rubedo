@@ -6,9 +6,12 @@ import albedo_sdk/storage
 import albedo_sdk/worktree.{type Origins}
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{None}
 import gleam/result
+import gleam/uri
 
 pub fn handle(
   store: storage.Storage,
@@ -17,10 +20,21 @@ pub fn handle(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
+  handle_with(store, origins, cwd, fn(_, _, _) { Nil }, method, args)
+}
+
+pub fn handle_with(
+  store: storage.Storage,
+  origins: Origins,
+  cwd: String,
+  invalidate: fn(List(String), List(String), Bool) -> Nil,
+  method: String,
+  args: dynamic.Dynamic,
+) -> Result(json.Json, #(String, String)) {
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(store, origins, cwd, method, args) },
+    fn(method, args) { dispatch(store, origins, cwd, invalidate, method, args) },
     describe,
   )
 }
@@ -39,19 +53,41 @@ fn describe(error: work.Error) -> #(String, String) {
 
 fn parse(
   args: dynamic.Dynamic,
+  allowed: List(String),
   decoder: decode.Decoder(a),
 ) -> Result(a, work.Error) {
-  rpc.args(args, decoder, work.Invalid("invalid work arguments"))
+  rpc.args(args, allowed, decoder, work.Invalid("invalid work arguments"))
 }
 
 fn id_decoder() -> decode.Decoder(Int) {
   decode.field("id", decode.int, decode.success)
 }
 
+fn invalidate_item(
+  invalidate: fn(List(String), List(String), Bool) -> Nil,
+  cwd: String,
+  item: work.Item,
+) -> Nil {
+  let urls =
+    list.unique([cwd, item.workspace])
+    |> list.flat_map(fn(workspace) {
+      let encoded = uri.percent_encode(workspace)
+      [
+        "/extensions/work/items/"
+          <> int.to_string(item.id)
+          <> "?workspace="
+          <> encoded,
+        "/extensions/work/items?workspace=" <> encoded,
+      ]
+    })
+  invalidate(urls, [], True)
+}
+
 fn dispatch(
   store: storage.Storage,
   origins: Origins,
   cwd: String,
+  invalidate: fn(List(String), List(String), Bool) -> Nil,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, work.Error) {
@@ -62,12 +98,12 @@ fn dispatch(
         use limit <- decode.optional_field("limit", 50, decode.int)
         decode.success(#(after, limit))
       }
-      use #(after, limit) <- result.try(parse(args, decoder))
+      use #(after, limit) <- result.try(parse(args, ["after", "limit"], decoder))
       work.list(store, origins, cwd, after, limit)
       |> result.map(json.array(_, work.to_json))
     }
     "work.get" -> {
-      use id <- result.try(parse(args, id_decoder()))
+      use id <- result.try(parse(args, ["id"], id_decoder()))
       work.get(store, origins, cwd, id) |> result.map(work.to_json)
     }
     "work.create" -> {
@@ -81,12 +117,27 @@ fn dispatch(
         )
         decode.success(#(title, notes, parent))
       }
-      use #(title, notes, parent) <- result.try(parse(args, decoder))
-      work.create(store, origins, cwd, title, notes, parent)
-      |> result.map(work.to_json)
+      use #(title, notes, parent) <- result.try(parse(
+        args,
+        ["title", "notes", "parent"],
+        decoder,
+      ))
+      use item <- result.try(work.create(
+        store,
+        origins,
+        cwd,
+        title,
+        notes,
+        parent,
+      ))
+      invalidate_item(invalidate, cwd, item)
+      Ok(work.to_json(item))
     }
     "work.update" -> {
-      use id <- result.try(parse(args, id_decoder()))
+      use id <- result.try(
+        decode.run(args, id_decoder())
+        |> result.replace_error(work.Invalid("invalid work arguments")),
+      )
       use current <- result.try(work.get(store, origins, cwd, id))
       let decoder = {
         use revision <- decode.field("revision", decode.int)
@@ -119,10 +170,11 @@ fn dispatch(
       }
       use #(revision, title, notes, status, session, run) <- result.try(parse(
         args,
+        ["id", "revision", "title", "notes", "status", "session", "run"],
         decoder,
       ))
       use status <- result.try(work.parse_status(status))
-      work.update(
+      use item <- result.try(work.update(
         store,
         origins,
         cwd,
@@ -135,18 +187,21 @@ fn dispatch(
           session: session,
           run: run,
         ),
-      )
-      |> result.map(work.to_json)
+      ))
+      invalidate_item(invalidate, cwd, item)
+      Ok(work.to_json(item))
     }
     "work.delete" -> {
       use #(id, revision) <- result.try(
-        parse(args, {
+        parse(args, ["id", "revision"], {
           use id <- decode.field("id", decode.int)
           use revision <- decode.field("revision", decode.int)
           decode.success(#(id, revision))
         }),
       )
-      work.delete(store, origins, cwd, id, revision) |> result.map(work.to_json)
+      use item <- result.try(work.delete(store, origins, cwd, id, revision))
+      invalidate_item(invalidate, cwd, item)
+      Ok(work.to_json(item))
     }
     _ -> Error(work.Invalid("unknown host operation"))
   }

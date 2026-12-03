@@ -5,18 +5,26 @@ import albedo_ext_photon/ledger.{type Pair}
 import albedo_http/route
 import albedo_ports
 import albedo_process/actor_call
+import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/helper_port
 import albedo_sdk/host_resources
 import albedo_sdk/network
+import albedo_sdk/selection
+import albedo_sdk/storage
 import gleam/bool
 import gleam/dynamic/decode
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Monitor, type Pid, type Subject}
+import gleam/int
 import gleam/io
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
+
+const tick_interval_ms = 1500
+
+const backoff_limit_ms = 60_000
 
 pub opaque type Manager {
   Manager(name: process.Name(Message))
@@ -26,8 +34,46 @@ pub fn new() -> Manager {
   Manager(process.new_name("albedo_photon_manager"))
 }
 
+pub type Opener =
+  fn(List(#(String, String)), fn(String) -> Nil) ->
+    Result(helper_port.Helper, String)
+
+pub type SendReply =
+  fn(storage.Storage, Pair, helper_port.Helper, String, String, Bool) ->
+    Result(String, String)
+
+@internal
+pub type Deps {
+  Deps(
+    tick_ms: Int,
+    read_config: fn() -> Option(config.Loaded),
+    is_permitted: fn(Pair) -> Bool,
+    read_threaded: fn() -> Bool,
+    open_helper: Opener,
+    send_reply: SendReply,
+  )
+}
+
+@internal
+pub type Snapshot {
+  Snapshot(
+    pair: Option(Pair),
+    permitted: Bool,
+    threaded_answers: Bool,
+    ready: Bool,
+    failures: Int,
+    retry_at: Int,
+    has_helper: Bool,
+    has_sender: Bool,
+    typing: Option(Bool),
+  )
+}
+
 pub opaque type Message {
   Tick
+  Reconcile(reply: Subject(Nil))
+  SnapshotRequest(reply: Subject(Snapshot))
+  Stop(reply: Subject(Nil))
   Line(generation: Int, line: String)
   Lookup(pair: Pair, reply: Subject(Option(helper_port.Helper)))
   /// A turn of `session` began. `isolated` names the inbox letter it
@@ -35,17 +81,36 @@ pub opaque type Message {
   Began(session: String, isolated: Option(String))
   /// A turn of `session` ended, completed or not.
   Ended(session: String)
+  Down(process.Down)
+}
+
+type Sender {
+  Sender(pair: Pair, pid: Pid, monitor: Monitor)
 }
 
 type State {
   State(
     host: extension.Startup,
+    deps: Deps,
+    loaded: Option(config.Loaded),
     pair: Option(Pair),
+    permitted: Bool,
+    threaded_answers: Bool,
     ready: Bool,
-    sender: Option(#(Pair, process.Pid)),
+    sender: Option(Sender),
     self: Subject(Message),
+    /// Counts helpers started, so lines from a closed one are dropped.
     generation: Int,
+    /// The pairing generation `ledger.publish_pairing` gave `pair`, once
+    /// published. A helper starts only under one.
+    published: Option(Int),
+    /// The pairing generation the running helper was started under. Its
+    /// events and replies commit only while that generation is published.
+    helper_pairing: Int,
     helper: Option(helper_port.Helper),
+    helper_monitor: Option(Monitor),
+    failures: Int,
+    retry_at: Int,
     /// The received message whose turn is running, while it has one.
     answering: Option(String),
     /// What the running helper last told Photon about typing. A new helper
@@ -54,30 +119,89 @@ type State {
   )
 }
 
+/// Milliseconds to pause before restarting after `failures` consecutive helper
+/// exits or open failures, doubling from 1 s up to 60 s.
+pub fn backoff_ms(failures: Int) -> Int {
+  case failures <= 0 {
+    True -> 0
+    False ->
+      int.min(
+        backoff_limit_ms,
+        1000 * int.bitwise_shift_left(1, int.min(failures - 1, 6)),
+      )
+  }
+}
+
 pub fn start(
   manager: Manager,
   host: extension.Startup,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
+  start_with(manager, host, default_deps(host))
+}
+
+@internal
+pub fn start_with(
+  manager: Manager,
+  host: extension.Startup,
+  deps: Deps,
+) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Tick)
+    let now = albedo_clock.monotonic_ms()
     Ok(
       actor.initialised(State(
-        host,
-        None,
-        False,
-        None,
-        self,
-        0,
-        None,
-        None,
-        None,
+        host: host,
+        deps: deps,
+        loaded: None,
+        pair: None,
+        permitted: False,
+        threaded_answers: False,
+        ready: False,
+        sender: None,
+        self: self,
+        generation: 0,
+        published: None,
+        helper_pairing: 0,
+        helper: None,
+        helper_monitor: None,
+        failures: 0,
+        retry_at: now,
+        answering: None,
+        typing: None,
       ))
-      |> actor.returning(self),
+      |> actor.returning(self)
+      |> actor.selecting(
+        process.new_selector()
+        |> process.select(self)
+        |> process.select_monitors(Down),
+      ),
     )
   })
   |> actor.named(manager.name)
   |> actor.on_message(handle)
   |> actor.start
+}
+
+fn default_deps(host: extension.Startup) -> Deps {
+  let db = host.storage
+  Deps(
+    tick_ms: tick_interval_ms,
+    read_config: config.load,
+    is_permitted: fn(pair) {
+      selection.deliverable(db, pair.session, "photon")
+      && network.resolve(network.Extension("photon")) == Ok(route.Direct)
+    },
+    read_threaded: config.threaded_answers,
+    open_helper: fn(env, on_line) {
+      helper_port.open(
+        host_resources.PythonScript("albedo_photon.py", "photon-bridge", env, [
+          albedo_ports.Line(65_536),
+        ]),
+        on_line,
+      )
+    },
+    send_reply: delivery.send_reserved,
+  )
 }
 
 /// Project only the turn events the manager needs.
@@ -106,20 +230,57 @@ pub fn connected(
   })
 }
 
+@internal
+pub fn reconcile(manager: Manager) -> Nil {
+  let _ =
+    actor_call.try_call(process.named_subject(manager.name), 5000, Reconcile)
+  Nil
+}
+
+@internal
+pub fn snapshot(manager: Manager) -> Option(Snapshot) {
+  actor_call.try_call(
+    process.named_subject(manager.name),
+    5000,
+    SnapshotRequest,
+  )
+  |> option.from_result
+}
+
+@internal
+pub fn stop(manager: Manager) -> Nil {
+  let _ = actor_call.try_call(process.named_subject(manager.name), 5000, Stop)
+  Nil
+}
+
 /// Photon does not promise to clear typing when the helper that set it
-/// exits, so clear it before closing a helper that turned it on.
+/// exits, so clear it before closing a live helper that turned it on.
 fn disconnect(state: State) -> State {
+  case state.helper_monitor {
+    Some(mon) -> process.demonitor_process(mon)
+    None -> Nil
+  }
   case state.helper {
     Some(port) -> {
-      case state.typing {
-        Some(True) -> act(port, "typing", [#("on", json.bool(False))])
-        _ -> Nil
+      case state.typing, process.is_alive(helper_port.pid(port)) {
+        Some(True), True -> act(port, "typing", [#("on", json.bool(False))])
+        _, _ -> Nil
       }
       helper_port.close(port)
     }
     None -> Nil
   }
-  State(..state, helper: None, ready: False, typing: None)
+  State(..state, helper: None, helper_monitor: None, ready: False, typing: None)
+}
+
+fn record_failure(state: State) -> State {
+  let failures = state.failures + 1
+  let pause = albedo_clock.delay_ms(backoff_ms(failures))
+  State(
+    ..state,
+    failures: failures,
+    retry_at: albedo_clock.monotonic_ms() + pause,
+  )
 }
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
@@ -127,8 +288,9 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     Lookup(pair, reply) -> {
       let available =
         state.ready
+        && state.permitted
         && state.pair == Some(pair)
-        && configured(state.host, pair)
+        && state.published == Some(state.helper_pairing)
         && option.map(state.helper, fn(h) {
           process.is_alive(helper_port.pid(h))
         })
@@ -140,19 +302,35 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(state)
     }
     Tick -> {
-      albedo_clock.send_after(state.self, 1500, Tick)
-      let pair = case state.host.selection.enabled_by_default("photon") {
-        True -> config.pair()
-        False -> None
-      }
-      let state = case pair == state.pair {
-        True -> state
-        False -> State(..disconnect(state), pair:, answering: None)
-      }
-      actor.continue(case pair {
-        None -> state
-        Some(current) -> reconcile(state, current) |> show_typing
-      })
+      albedo_clock.send_after(state.self, state.deps.tick_ms, Tick)
+      actor.continue(reconcile_tick(state))
+    }
+    Reconcile(reply) -> {
+      let next = reconcile_tick(state)
+      process.send(reply, Nil)
+      actor.continue(next)
+    }
+    SnapshotRequest(reply) -> {
+      process.send(
+        reply,
+        Snapshot(
+          pair: state.pair,
+          permitted: state.permitted,
+          threaded_answers: state.threaded_answers,
+          ready: state.ready,
+          failures: state.failures,
+          retry_at: state.retry_at,
+          has_helper: option.is_some(state.helper),
+          has_sender: option.is_some(state.sender),
+          typing: state.typing,
+        ),
+      )
+      actor.continue(state)
+    }
+    Stop(reply) -> {
+      let _ = disconnect(state)
+      process.send(reply, Nil)
+      actor.stop()
     }
     Line(generation, line) -> {
       let next = case state.pair, state.helper {
@@ -182,6 +360,126 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           |> actor.continue
         _ -> actor.continue(state)
       }
+    Down(process.ProcessDown(monitor:, ..)) ->
+      case state.helper_monitor, state.sender {
+        Some(helper_mon), _ if helper_mon == monitor ->
+          disconnect(state) |> record_failure |> actor.continue
+        _, Some(sender) if sender.monitor == monitor -> {
+          // A re-pairing while the reply was sent must not let the old
+          // helper take the old chat's next queued reply.
+          let cleared = refresh_config(State(..state, sender: None))
+          let next = case
+            cleared.ready && cleared.permitted,
+            cleared.pair,
+            cleared.helper
+          {
+            True, Some(pair), Some(helper) ->
+              show_typing(cleared) |> drain(pair, helper)
+            _, _, _ -> show_typing(cleared)
+          }
+          actor.continue(next)
+        }
+        _, _ -> actor.continue(state)
+      }
+    Down(process.PortDown(..)) -> actor.continue(state)
+  }
+}
+
+fn reconcile_tick(state: State) -> State {
+  let state = refresh_config(state)
+  let state = refresh_permission(state)
+  case state.permitted, state.loaded {
+    True, Some(loaded) -> reconcile_connection(state, loaded)
+    _, _ -> state
+  }
+}
+
+/// Reads `photon.json` and publishes the pairing it names in SQLite under a
+/// new generation when it changed, before any helper starts for it. Writes
+/// for an older generation then refuse to commit.
+fn refresh_config(state: State) -> State {
+  let next_loaded = state.deps.read_config()
+  let next_pair = option.map(next_loaded, config.loaded_pair)
+  let now = albedo_clock.monotonic_ms()
+  let state = case next_pair == state.pair, next_loaded == state.loaded {
+    True, True -> state
+    False, _ ->
+      State(
+        ..disconnect(state),
+        loaded: next_loaded,
+        pair: next_pair,
+        published: None,
+        permitted: False,
+        failures: 0,
+        retry_at: now,
+        answering: None,
+      )
+    True, False ->
+      State(
+        ..disconnect(state),
+        loaded: next_loaded,
+        permitted: False,
+        failures: 0,
+        retry_at: now,
+      )
+  }
+  publish(state)
+}
+
+/// Publishes `state.pair` when it has no generation yet. A failure leaves it
+/// unpublished, so no helper starts until a later tick publishes it.
+fn publish(state: State) -> State {
+  case state.published {
+    Some(_) -> state
+    None ->
+      case ledger.publish_pairing(state.host.storage, state.pair) {
+        Ok(generation) -> State(..state, published: Some(generation))
+        Error(reason) -> {
+          io.println_error("photon: pairing not published: " <> reason)
+          state
+        }
+      }
+  }
+}
+
+fn refresh_permission(state: State) -> State {
+  case state.pair {
+    None -> State(..disconnect(state), permitted: False)
+    Some(pair) ->
+      case state.deps.is_permitted(pair) {
+        False ->
+          State(
+            ..disconnect(state),
+            permitted: False,
+            failures: 0,
+            retry_at: albedo_clock.monotonic_ms(),
+          )
+        True -> {
+          let threaded_answers = state.deps.read_threaded()
+          State(..state, permitted: True, threaded_answers:)
+        }
+      }
+  }
+}
+
+fn reconcile_connection(state: State, loaded: config.Loaded) -> State {
+  let pair = config.loaded_pair(loaded)
+  case state.helper {
+    Some(helper) ->
+      case process.is_alive(helper_port.pid(helper)) {
+        False -> disconnect(state) |> record_failure
+        True -> show_typing(state) |> drain(pair, helper)
+      }
+    None ->
+      case
+        option.is_some(state.published)
+        && {
+          state.failures == 0 || albedo_clock.monotonic_ms() >= state.retry_at
+        }
+      {
+        False -> state
+        True -> connect(state, loaded)
+      }
   }
 }
 
@@ -195,7 +493,7 @@ fn show_typing(state: State) -> State {
   case state.ready, state.helper, state.pair {
     True, Some(helper), Some(pair) -> {
       let sending_here = case state.sender {
-        Some(#(owner, pid)) if owner == pair -> process.is_alive(pid)
+        Some(Sender(owner, pid, _)) if owner == pair -> process.is_alive(pid)
         _ -> False
       }
       let wanted =
@@ -237,35 +535,51 @@ fn handle_line(
   helper: helper_port.Helper,
   line: String,
 ) -> State {
-  use <- bool.lazy_guard(!configured(state.host, pair), fn() {
-    disconnect(state)
-  })
+  use <- bool.lazy_guard(!state.permitted, fn() { disconnect(state) })
   case json.parse(line, decode.field("type", decode.string, decode.success)) {
-    Ok("ready") -> show_typing(State(..state, ready: True, typing: None))
-    Ok("event") ->
-      case accept(state, pair, line) {
-        Ok(sequence) -> {
-          helper_port.notify(helper, [
-            #("op", json.string("ack")),
-            #("sequence", json.int(sequence)),
-          ])
-          state
-        }
-        Error(_) -> disconnect(state)
+    Ok("ready") ->
+      State(
+        ..state,
+        ready: True,
+        failures: 0,
+        retry_at: albedo_clock.monotonic_ms(),
+        typing: None,
+      )
+      |> show_typing
+      |> drain(pair, helper)
+    Ok("event") -> {
+      // `photon setup` can pair another session or line at any moment, while
+      // this helper still reads the old chat. The reread here publishes a new
+      // pairing it finds, which stops this helper. The ledger then records
+      // the event only while the helper's generation is still published,
+      // checked inside the recording transaction. A refused event is not
+      // acknowledged, the helper goes, and the next helper replays the event
+      // only when it belongs to the current pairing.
+      let current = refresh_config(state)
+      case
+        current.pair == Some(pair)
+        && option.is_some(current.helper)
+        && current.published == Some(current.helper_pairing)
+      {
+        False -> current
+        True ->
+          case accept(current, pair, line) {
+            Ok(Some(sequence)) -> {
+              helper_port.notify(helper, [
+                #("op", json.string("ack")),
+                #("sequence", json.int(sequence)),
+              ])
+              current
+            }
+            // Another generation is published: publish this pairing again
+            // before the next helper starts.
+            Ok(None) ->
+              State(..disconnect(current), published: None) |> refresh_config
+            Error(_) -> disconnect(current) |> record_failure
+          }
       }
-    _ -> disconnect(state)
-  }
-}
-
-fn reconcile(state: State, pair: Pair) -> State {
-  case permitted(state.host, pair), state.helper {
-    False, _ -> disconnect(state)
-    True, None -> connect(state, pair)
-    True, Some(helper) ->
-      case process.is_alive(helper_port.pid(helper)) {
-        False -> disconnect(state)
-        True -> drain(state, pair, helper)
-      }
+    }
+    _ -> disconnect(state) |> record_failure
   }
 }
 
@@ -275,58 +589,102 @@ fn drain(state: State, pair: Pair, helper: helper_port.Helper) -> State {
     Ok(True) -> act(helper, "read", [])
     _ -> Nil
   }
-  use <- bool.guard(
-    case state.sender {
-      Some(#(_, pid)) -> process.is_alive(pid)
-      None -> False
-    },
-    state,
-  )
-  case ledger.claim_queued(state.host.storage, pair) {
+  let state = case state.sender {
+    Some(sender) ->
+      case process.is_alive(sender.pid) {
+        True -> state
+        False -> {
+          process.demonitor_process(sender.monitor)
+          State(..state, sender: None)
+        }
+      }
+    None -> state
+  }
+  use <- bool.guard(option.is_some(state.sender), state)
+  // A helper started under an older pairing sends nothing.
+  use <- bool.guard(state.published != Some(state.helper_pairing), state)
+  case ledger.claim_queued(state.host.storage, pair, state.helper_pairing) {
     Ok(Some(#(guid, text))) -> {
       let db = state.host.storage
+      let thread = state.threaded_answers
+      let send_reply = state.deps.send_reply
       let pid =
-        process.spawn(fn() {
-          let thread = config.threaded_answers()
-          case delivery.send_reserved(db, pair, helper, guid, text, thread) {
-            Ok(_) -> Nil
-            Error(reason) ->
+        process.spawn_unlinked(fn() {
+          case
+            albedo_protect.attempt(fn() {
+              send_reply(db, pair, helper, guid, text, thread)
+            })
+          {
+            Ok(Ok(_)) -> Nil
+            Ok(Error(reason)) ->
               io.println_error("photon: automatic reply: " <> reason)
+            Error(crash) ->
+              io.println_error("photon: automatic reply crashed: " <> crash)
           }
         })
-      State(..state, sender: Some(#(pair, pid)))
+      let monitor = process.monitor(pid)
+      State(..state, sender: Some(Sender(pair, pid, monitor)))
     }
     _ -> state
   }
 }
 
-fn connect(state: State, pair: Pair) -> State {
+fn connect(state: State, loaded: config.Loaded) -> State {
+  let pair = config.loaded_pair(loaded)
   let generation = state.generation + 1
+  let self = state.self
   let opened = {
     use after <- result.try(ledger.cursor(state.host.storage, pair))
     use helper <- result.map(
-      helper_port.open(
-        host_resources.PythonScript(
-          "albedo_photon.py",
-          "photon-bridge",
-          config.environment(pair),
-          [
-            albedo_ports.Line(65_536),
-          ],
-        ),
-        fn(line) { process.send(state.self, Line(generation, line)) },
-      ),
+      state.deps.open_helper(config.loaded_environment(loaded), fn(line) {
+        process.send(self, Line(generation, line))
+      }),
     )
     helper_port.notify(helper, [
       #("op", json.string("start")),
       #("sequence", json.nullable(after, json.int)),
+      #(
+        "limits",
+        json.object([
+          #("frame", json.int(helper_port.max_line_bytes)),
+          #("text", json.int(ledger.max_text_bytes())),
+          #("guid", json.int(ledger.max_guid_bytes)),
+        ]),
+      ),
     ])
     helper
   }
-  State(..state, generation:, helper: option.from_result(opened), ready: False)
+  case opened {
+    Ok(helper) -> {
+      let monitor = process.monitor(helper_port.pid(helper))
+      State(
+        ..state,
+        generation:,
+        helper_pairing: option.unwrap(state.published, 0),
+        helper: Some(helper),
+        helper_monitor: Some(monitor),
+        ready: False,
+      )
+    }
+    Error(_) ->
+      State(
+        ..state,
+        generation:,
+        helper: None,
+        helper_monitor: None,
+        ready: False,
+      )
+      |> record_failure
+  }
 }
 
-fn accept(state: State, pair: Pair, line: String) -> Result(Int, String) {
+/// The event's sequence once recorded, or `None` when the pairing changed
+/// before its transaction and nothing was recorded.
+fn accept(
+  state: State,
+  pair: Pair,
+  line: String,
+) -> Result(Option(Int), String) {
   use #(sequence, message) <- result.try(
     json.parse(line, {
       use kind <- decode.field("type", decode.string)
@@ -341,9 +699,16 @@ fn accept(state: State, pair: Pair, line: String) -> Result(Int, String) {
             [],
             decode.list(decode.string),
           )
-          decode.success(ledger.Text(guid, text, images))
+          decode.success(ledger.Received(ledger.Text(guid, text, images)))
         }),
       )
+      // The helper could not fit the text in a line, or its GUID is over
+      // the limit it received in `start`.
+      use lost <- decode.optional_field("lost", False, decode.bool)
+      let message = case lost {
+        True -> Some(ledger.Lost)
+        False -> message
+      }
       case kind == "event" && sequence >= 0 {
         True -> decode.success(#(sequence, message))
         False -> decode.failure(#(0, None), "Photon event")
@@ -351,24 +716,16 @@ fn accept(state: State, pair: Pair, line: String) -> Result(Int, String) {
     })
     |> result.replace_error("invalid photon event"),
   )
-  ledger.receive_event(
+  use recorded <- result.map(ledger.receive_event(
     state.host.storage,
     state.host.inbox,
     pair,
+    state.helper_pairing,
     sequence,
     message,
-  )
-  |> result.replace(sequence)
-}
-
-fn configured(host: extension.Startup, pair: Pair) -> Bool {
-  config.pair() == Some(pair)
-  && host.selection.enabled_by_default("photon")
-  && permitted(host, pair)
-}
-
-fn permitted(host: extension.Startup, pair: Pair) -> Bool {
-  host.selection.session_allows(host.storage, pair.session, "photon")
-  && ledger.active(host.storage, pair)
-  && network.resolve(network.Extension("photon")) == Ok(route.Direct)
+  ))
+  case recorded {
+    True -> Some(sequence)
+    False -> None
+  }
 }

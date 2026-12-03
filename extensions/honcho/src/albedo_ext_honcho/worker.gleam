@@ -1,5 +1,6 @@
-//// One writer sends a session's oldest pending part, then yields to the
-//// next mailbox message. Only the durable attempt marker crosses a crash.
+//// Concurrent bounded delivery workers: one queued queue across sessions, up to
+//// `max_running` concurrent session tasks, and at most one in-flight task per
+//// `#(Kind, session)` so outbox head ordering never races within a session.
 
 import albedo_clock
 import albedo_ext_honcho/client
@@ -10,27 +11,60 @@ import albedo_ext_honcho/generated/sql/discord_sql
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_process/actor_call
+import albedo_sdk/selection
 import albedo_sdk/storage
 import albedo_sqlite
 import gleam/bool
-import gleam/dict
-import gleam/erlang/process
+import gleam/dict.{type Dict}
+import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/io
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/otp/actor
 import gleam/result
+import gleam/set.{type Set}
 import sqlight
 
+const max_running = 8
+
 pub opaque type Manager {
-  Manager(name: process.Name(Message))
+  Manager(name: process.Name(Event))
 }
 
 pub type Message {
   Start
   Wake(session: String)
   DiscordWake(session: String)
+}
+
+type Kind {
+  Owner
+  Discord
+}
+
+type Key =
+  #(Kind, String)
+
+type Event {
+  External(Message)
+  RetryTimer(Key, Int)
+  Finished(Key, Pid, Result(Next, String))
+  WorkerExit(process.ExitMessage)
+}
+
+type State {
+  State(
+    self: Subject(Event),
+    done: Subject(#(Key, Pid, Result(Next, String))),
+    retry: Subject(#(Key, Int)),
+    running: Dict(Key, Pid),
+    by_pid: Dict(Pid, Key),
+    queued: List(Key),
+    dirty: Set(Key),
+    timers: Dict(Key, #(Int, process.Timer)),
+    next_timer: Int,
+  )
 }
 
 pub fn new() -> Manager {
@@ -42,7 +76,7 @@ pub fn wake_discord(manager: Manager, session: String) -> Nil {
 }
 
 pub fn send(manager: Manager, message: Message) -> Nil {
-  actor_call.try_send(process.named_subject(manager.name), message)
+  actor_call.try_send(process.named_subject(manager.name), External(message))
 }
 
 pub fn start(
@@ -50,50 +84,44 @@ pub fn start(
   access: ledger.Access,
   allowed: discord.Allowed,
   reply: discord.Reply,
-) -> Result(actor.Started(process.Subject(Message)), actor.StartError) {
+) -> Result(actor.Started(Nil), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     io.println_error("honcho: delivery worker started")
-    process.send(self, Start)
-    Ok(actor.initialised(#(self, dict.new())) |> actor.returning(self))
+    process.trap_exits(True)
+    let done: Subject(#(Key, Pid, Result(Next, String))) = process.new_subject()
+    let retry: Subject(#(Key, Int)) = process.new_subject()
+    let selector =
+      process.new_selector()
+      |> process.select(self)
+      |> process.select_map(done, fn(item: #(Key, Pid, Result(Next, String))) {
+        Finished(item.0, item.1, item.2)
+      })
+      |> process.select_map(retry, fn(item: #(Key, Int)) {
+        RetryTimer(item.0, item.1)
+      })
+      |> process.select_trapped_exits(WorkerExit)
+    process.send(self, External(Start))
+    let state =
+      State(
+        self:,
+        done:,
+        retry:,
+        running: dict.new(),
+        by_pid: dict.new(),
+        queued: [],
+        dirty: set.new(),
+        timers: dict.new(),
+        next_timer: 1,
+      )
+    Ok(
+      actor.initialised(state)
+      |> actor.selecting(selector)
+      |> actor.returning(Nil),
+    )
   })
   |> actor.named(manager.name)
-  |> actor.on_message(fn(state, message) {
-    let #(self, timers) = state
-    let timers = case message {
-      Start -> {
-        let jobs =
-          storage.reading(access.storage, fn(conn) {
-            use owner <- result.try(sql.sessions(conn))
-            use incoming <- result.map(discord_sql.sessions(conn))
-            list.append(list.map(owner, Wake), list.map(incoming, DiscordWake))
-          })
-        case jobs {
-          Ok(jobs) -> list.each(jobs, process.send(self, _))
-          Error(_) -> {
-            let _ = albedo_clock.send_after(self, 5000, Start)
-            Nil
-          }
-        }
-        timers
-      }
-      Wake(session) ->
-        schedule(self, timers, message, run_owner(access, session))
-      DiscordWake(session) ->
-        schedule(
-          self,
-          timers,
-          message,
-          discord.step(allowed, access, session, reply)
-            |> result.map(fn(step) {
-              case step {
-                discord.More -> More
-                discord.Later(delay) -> Later(delay)
-                discord.Empty -> Idle
-              }
-            }),
-        )
-    }
-    actor.continue(#(self, timers))
+  |> actor.on_message(fn(state, event) {
+    handle_event(state, event, access, allowed, reply)
   })
   |> actor.start
 }
@@ -106,36 +134,179 @@ type Next {
 
 const unconfirmed = "Unconfirmed write. Checking Honcho for its receipt."
 
-fn schedule(
-  self: process.Subject(Message),
-  timers: dict.Dict(Message, process.Timer),
-  message: Message,
-  step: Result(Next, String),
-) -> dict.Dict(Message, process.Timer) {
-  let timers = case dict.get(timers, message) {
-    Ok(timer) -> {
-      let _ = process.cancel_timer(timer)
-      dict.delete(timers, message)
-    }
-    Error(_) -> timers
-  }
-  case step {
-    Ok(More) -> {
-      process.send(self, message)
-      timers
-    }
-    Ok(Idle) -> timers
-    _ -> {
-      let delay = case step {
-        Ok(Later(ms)) -> ms
-        _ -> 5000
+fn handle_event(
+  state: State,
+  event: Event,
+  access: ledger.Access,
+  allowed: discord.Allowed,
+  reply: discord.Reply,
+) -> actor.Next(State, Event) {
+  case event {
+    External(Start) -> {
+      let jobs =
+        storage.reading(access.storage, fn(conn) {
+          use owner <- result.try(sql.sessions(conn))
+          use incoming <- result.map(discord_sql.sessions(conn))
+          list.append(
+            list.map(owner, fn(s) { #(Owner, s) }),
+            list.map(incoming, fn(s) { #(Discord, s) }),
+          )
+        })
+      case jobs {
+        Ok(jobs) ->
+          list.fold(jobs, state, enqueue)
+          |> dispatch(access, allowed, reply)
+          |> actor.continue
+        Error(_) -> {
+          let _ = albedo_clock.send_after(state.self, 5000, External(Start))
+          actor.continue(state)
+        }
       }
-      dict.insert(
-        timers,
-        message,
-        albedo_clock.send_after(self, delay, message),
-      )
     }
+    External(Wake(session)) ->
+      enqueue(state, #(Owner, session))
+      |> dispatch(access, allowed, reply)
+      |> actor.continue
+    External(DiscordWake(session)) ->
+      enqueue(state, #(Discord, session))
+      |> dispatch(access, allowed, reply)
+      |> actor.continue
+    RetryTimer(key, timer_id) ->
+      case dict.get(state.timers, key) {
+        Ok(#(current_id, _)) if current_id == timer_id ->
+          State(..state, timers: dict.delete(state.timers, key))
+          |> enqueue(key)
+          |> dispatch(access, allowed, reply)
+          |> actor.continue
+        _ -> actor.continue(state)
+      }
+    Finished(key, pid, outcome) ->
+      case dict.get(state.running, key) == Ok(pid) {
+        False -> actor.continue(state)
+        True -> {
+          let was_dirty = set.contains(state.dirty, key)
+          let state =
+            State(
+              ..state,
+              running: dict.delete(state.running, key),
+              by_pid: dict.delete(state.by_pid, pid),
+              dirty: set.delete(state.dirty, key),
+            )
+          let state = case was_dirty, outcome {
+            True, _ | _, Ok(More) -> enqueue(state, key)
+            False, Ok(Idle) -> state
+            False, Ok(Later(ms)) -> schedule_retry(state, key, int.max(1, ms))
+            False, Error(_) -> schedule_retry(state, key, 5000)
+          }
+          dispatch(state, access, allowed, reply) |> actor.continue
+        }
+      }
+    WorkerExit(exit) ->
+      case dict.get(state.by_pid, exit.pid) {
+        Ok(key) -> {
+          let was_dirty = set.contains(state.dirty, key)
+          let state =
+            State(
+              ..state,
+              running: dict.delete(state.running, key),
+              by_pid: dict.delete(state.by_pid, exit.pid),
+              dirty: set.delete(state.dirty, key),
+            )
+          let state = case was_dirty {
+            True -> enqueue(state, key)
+            False -> schedule_retry(state, key, 5000)
+          }
+          dispatch(state, access, allowed, reply) |> actor.continue
+        }
+        Error(Nil) ->
+          case exit.reason {
+            process.Normal -> actor.continue(state)
+            process.Killed | process.Abnormal(_) -> {
+              dict.values(state.running) |> list.each(process.kill)
+              actor.stop()
+            }
+          }
+      }
+  }
+}
+
+fn cancel_retry(state: State, key: Key) -> State {
+  case dict.get(state.timers, key) {
+    Ok(#(_, timer)) -> {
+      let _ = process.cancel_timer(timer)
+      State(..state, timers: dict.delete(state.timers, key))
+    }
+    Error(_) -> state
+  }
+}
+
+fn schedule_retry(state: State, key: Key, delay: Int) -> State {
+  let state = cancel_retry(state, key)
+  let id = state.next_timer
+  let timer = albedo_clock.send_after(state.retry, delay, #(key, id))
+  State(
+    ..state,
+    timers: dict.insert(state.timers, key, #(id, timer)),
+    next_timer: id + 1,
+  )
+}
+
+fn enqueue(state: State, key: Key) -> State {
+  let state = cancel_retry(state, key)
+  case dict.has_key(state.running, key) {
+    True -> State(..state, dirty: set.insert(state.dirty, key))
+    False ->
+      case list.contains(state.queued, key) {
+        True -> state
+        False -> State(..state, queued: list.append(state.queued, [key]))
+      }
+  }
+}
+
+fn dispatch(
+  state: State,
+  access: ledger.Access,
+  allowed: discord.Allowed,
+  reply: discord.Reply,
+) -> State {
+  case dict.size(state.running) < max_running, state.queued {
+    True, [key, ..rest] -> {
+      let done = state.done
+      let pid =
+        process.spawn(fn() {
+          let outcome = run_key(access, allowed, reply, key)
+          process.send(done, #(key, process.self(), outcome))
+        })
+      let state =
+        State(
+          ..state,
+          running: dict.insert(state.running, key, pid),
+          by_pid: dict.insert(state.by_pid, pid, key),
+          queued: rest,
+        )
+      dispatch(state, access, allowed, reply)
+    }
+    _, _ -> state
+  }
+}
+
+fn run_key(
+  access: ledger.Access,
+  allowed: discord.Allowed,
+  reply: discord.Reply,
+  key: Key,
+) -> Result(Next, String) {
+  case key {
+    #(Owner, session) -> run_owner(access, session)
+    #(Discord, session) ->
+      discord.step(allowed, access, session, reply)
+      |> result.map(fn(step) {
+        case step {
+          discord.More -> More
+          discord.Later(delay) -> Later(delay)
+          discord.Empty -> Idle
+        }
+      })
   }
 }
 
@@ -155,7 +326,7 @@ fn run_active(
   let delay = row.next_attempt - albedo_clock.system_ms()
   use <- bool.guard(delay > 0, Ok(Later(delay)))
   use <- bool.lazy_guard(row.clone_requested == 0, fn() {
-    run_pending(access, row)
+    deliver_batch(access, row)
   })
   use step <- result.try(
     ledger.with_default(access, fn(conn, enabled) {
@@ -191,15 +362,22 @@ fn run_active(
       report(row.session, "fork copy paused; see /honcho")
       Ok(Idle)
     }
-    forks.Ready -> run_pending(access, row)
+    forks.Ready -> deliver_batch(access, row)
   }
 }
 
-fn run_pending(
+fn deliver_batch(
   access: ledger.Access,
   row: sql.BindingRow,
 ) -> Result(Next, String) {
   let session = row.session
+  use <- bool.lazy_guard(
+    !selection.deliverable(access.storage, session, "honcho"),
+    fn() {
+      use _ <- result.map(ledger.inspection(access, session))
+      Idle
+    },
+  )
   use pending <- result.try(
     storage.reading(access.storage, sql.pending(_, session))
     |> albedo_sqlite.optional_first,

@@ -5,7 +5,9 @@ import albedo_ext_artifacts/frame
 import albedo_ext_artifacts/generated/sql/ledger_sql
 import albedo_ext_artifacts/ledger
 import albedo_ext_artifacts/waiting
+import albedo_sdk/host
 import albedo_sdk/rpc
+import albedo_sdk/web_gateway
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -15,18 +17,27 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 
 pub fn handle(
-  store: ledger.Store,
-  workspace: String,
-  session: String,
+  context: host.Context,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) { dispatch(store, workspace, session, method, args) },
-    describe,
-  )
+  case method {
+    "artifacts.web_origin" -> {
+      use _ <- result.try(
+        rpc.fields(args, [], #("invalid", "expected no arguments")),
+      )
+      web_gateway.origin()
+      |> result.map(json.string)
+      |> result.replace_error(#("unavailable", "albedo web is not running"))
+    }
+    _ ->
+      rpc.serve(
+        method,
+        args,
+        fn(method, args) { dispatch(context, context.workspace, method, args) },
+        describe,
+      )
+  }
 }
 
 fn describe(error: ledger.Error) -> #(String, String) {
@@ -39,9 +50,10 @@ fn describe(error: ledger.Error) -> #(String, String) {
 
 fn parse(
   args: dynamic.Dynamic,
+  allowed: List(String),
   decoder: decode.Decoder(a),
 ) -> Result(a, ledger.Error) {
-  rpc.args(args, decoder, ledger.Invalid("invalid artifact arguments"))
+  rpc.args(args, allowed, decoder, ledger.Invalid("invalid artifact arguments"))
 }
 
 fn id_field(next: fn(String) -> decode.Decoder(a)) -> decode.Decoder(a) {
@@ -57,23 +69,25 @@ fn known(id: String) -> Result(String, ledger.Error) {
 }
 
 fn dispatch(
-  store: ledger.Store,
+  context: host.Context,
   workspace: String,
-  session: String,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, ledger.Error) {
+  let store = context.storage
+  let session = context.session
   case method {
     "artifacts.missing" -> {
       use hashes <- result.try(parse(
         args,
+        ["hashes"],
         decode.field("hashes", decode.list(decode.string), decode.success),
       ))
       ledger.missing(store, hashes) |> result.map(json.array(_, json.string))
     }
     "artifacts.upload" -> {
       use #(hash, data) <- result.try(
-        parse(args, {
+        parse(args, ["hash", "data"], {
           use hash <- decode.field("hash", decode.string)
           use data <- decode.field("data", decode.string)
           decode.success(#(hash, data))
@@ -87,7 +101,7 @@ fn dispatch(
     }
     "artifacts.save" -> {
       use save <- result.try(
-        parse(args, {
+        parse(args, ["id", "title", "entry", "files", "cell"], {
           use id <- decode.optional_field(
             "id",
             None,
@@ -137,6 +151,14 @@ fn dispatch(
       })
       use #(artifact, created) <- result.try(ledger.save(store, save))
       waiting.changed(artifact.id)
+      context.invalidate(
+        [
+          "/extensions/artifacts/items/" <> artifact.id,
+          "/extensions/artifacts/items",
+        ],
+        [artifact.session],
+        True,
+      )
       Ok(
         json.object([
           #("artifact", summary(artifact)),
@@ -146,7 +168,7 @@ fn dispatch(
     }
     "artifacts.list" -> {
       use #(limit, current) <- result.try(
-        parse(args, {
+        parse(args, ["limit", "current"], {
           use limit <- decode.optional_field("limit", 20, decode.int)
           use current <- decode.optional_field("current", False, decode.bool)
           decode.success(#(limit, current))
@@ -160,7 +182,11 @@ fn dispatch(
       |> result.map(json.array(_, summary))
     }
     "artifacts.get" -> {
-      use #(id, version) <- result.try(parse(args, versioned()))
+      use #(id, version) <- result.try(parse(
+        args,
+        ["id", "version"],
+        versioned(),
+      ))
       use id <- result.try(known(id))
       use artifact <- result.try(ledger.get(store, id))
       use found <- result.try(ledger.version(store, id, version))
@@ -168,7 +194,7 @@ fn dispatch(
     }
     "artifacts.read" -> {
       use #(#(id, version), path) <- result.try(
-        parse(args, {
+        parse(args, ["id", "version", "path"], {
           use pair <- decode.then(versioned())
           use path <- decode.optional_field(
             "path",
@@ -195,7 +221,7 @@ fn dispatch(
       )
     }
     "artifacts.state" -> {
-      use id <- result.try(parse(args, id_field(decode.success)))
+      use id <- result.try(parse(args, ["id"], id_field(decode.success)))
       use id <- result.try(known(id))
       use _ <- result.try(ledger.get(store, id))
       use text <- result.try(ledger.state(store, id))
@@ -203,7 +229,7 @@ fn dispatch(
       Ok(json.object([#("state", json.string(text))]))
     }
     "artifacts.errors" -> {
-      use id <- result.try(parse(args, id_field(decode.success)))
+      use id <- result.try(parse(args, ["id"], id_field(decode.success)))
       use id <- result.try(known(id))
       use _ <- result.try(ledger.get(store, id))
       ledger.failures(store, id)
@@ -224,7 +250,7 @@ fn dispatch(
     // The latest version's files with their hashes, which `update` merges
     // the changed files into.
     "artifacts.manifest" -> {
-      use id <- result.try(parse(args, id_field(decode.success)))
+      use id <- result.try(parse(args, ["id"], id_field(decode.success)))
       use id <- result.try(known(id))
       use found <- result.try(ledger.version(store, id, None))
       Ok(
@@ -244,7 +270,11 @@ fn dispatch(
       )
     }
     "artifacts.frame" -> {
-      use #(id, version) <- result.try(parse(args, versioned()))
+      use #(id, version) <- result.try(parse(
+        args,
+        ["id", "version"],
+        versioned(),
+      ))
       use id <- result.try(known(id))
       use artifact <- result.try(ledger.get(store, id))
       use found <- result.try(ledger.version(store, id, version))

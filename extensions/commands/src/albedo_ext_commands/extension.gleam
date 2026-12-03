@@ -12,7 +12,6 @@ import albedo_sdk/command.{
 import albedo_sdk/context_limits
 import albedo_sdk/extension
 import gleam/dict
-import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
@@ -40,7 +39,6 @@ pub fn extension() -> extension.Extension {
         command.resource(
           "/retitle",
           "Generate a new session name from this conversation (user only).",
-          [],
         ),
         accounts(),
       ]),
@@ -141,7 +139,6 @@ fn fast() -> Command(Invocation) {
   command.resource(
     "/fast",
     "Toggle fast mode for this session (user only; may affect provider billing).",
-    [],
   )
 }
 
@@ -267,18 +264,26 @@ fn reloaded(
 /// Reloads every enabled model catalog. One that fails keeps its previous
 /// list, and the notice names it rather than claiming it was refreshed.
 fn catalogs_reload(ctx: Invocation) -> Result(#(String, json.Json), String) {
-  use value <- result.try(state(ctx, ReloadCatalogs))
-  use #(done, failed) <- result.map(
-    json.parse(json.to_string(value), {
-      use done <- decode.field("reloaded", decode.list(decode.string))
-      use failed <- decode.field(
-        "failed",
-        decode.dict(decode.string, decode.string),
-      )
-      decode.success(#(done, dict.to_list(failed)))
+  use reloaded <- result.try(typed_state(ctx, ReloadCatalogs))
+  use outcomes <- result.map(case reloaded {
+    command.CatalogsReloaded(outcomes) -> Ok(outcomes)
+    _ -> Error("could not read the reloaded model catalogs")
+  })
+  let value = command.result_json(reloaded)
+  let done =
+    list.filter_map(outcomes, fn(outcome) {
+      case outcome {
+        #(name, Ok(_)) -> Ok(name)
+        #(_, Error(_)) -> Error(Nil)
+      }
     })
-    |> result.replace_error("could not read the reloaded model catalogs"),
-  )
+  let failed =
+    list.filter_map(outcomes, fn(outcome) {
+      case outcome {
+        #(name, Error(error)) -> Ok(#(name, error))
+        #(_, Ok(_)) -> Error(Nil)
+      }
+    })
   let kept =
     failed
     |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
@@ -413,12 +418,11 @@ fn raise_cap() -> Command(Invocation) {
           use model <- result.try(case dict.get(args, "model") {
             Ok(model) -> Ok(model)
             Error(_) -> {
-              use value <- result.try(state(ctx, ModelGet))
-              json.parse(
-                json.to_string(value),
-                decode.field("model", decode.string, decode.success),
-              )
-              |> result.replace_error("could not read this session's model")
+              use value <- result.try(typed_state(ctx, ModelGet))
+              case value {
+                command.SelectedModel(selection) -> Ok(selection.model)
+                _ -> Error("could not read this session's model")
+              }
             }
           })
           let raised = list.contains(ctx.selection.raised_caps(), model)
@@ -482,5 +486,12 @@ fn context_inspect() -> Command(Invocation) {
 }
 
 fn state(ctx: Invocation, op: command.StateOp) -> Result(json.Json, String) {
+  typed_state(ctx, op) |> result.map(command.result_json)
+}
+
+fn typed_state(
+  ctx: Invocation,
+  op: command.StateOp,
+) -> Result(command.StateResult, String) {
   ctx.state(op) |> result.map_error(command.state_error_text)
 }

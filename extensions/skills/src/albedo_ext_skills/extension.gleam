@@ -47,7 +47,6 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
         65_536,
         service.dispatch,
       )),
-      harness_extension.CleanPlugin(loads_sql.delete_session),
       // Static, so a spare can preimport the module before any session
       // prepares: a failed preparation leaves the whole extension out.
       harness_extension.ToolPlugin(instructions, [], ["skills"], [], []),

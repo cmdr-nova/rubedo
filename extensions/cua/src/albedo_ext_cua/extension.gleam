@@ -1,6 +1,7 @@
 //// Native desktop GUI automation via cua-driver.
 
 import albedo_sdk/extension
+import albedo_sdk/rpc
 import albedo_sdk/settings
 import gleam/dynamic/decode
 
@@ -65,6 +66,9 @@ pub fn extension() -> extension.Extension {
     )
   extension.Extension(..module, plugins: [
     extension.SettingsPlugin(settings.declaration(config_section())),
+    extension.ToolPlugin("", [], [], [], [
+      rpc.settings_route("cua", ["cua"], ["executable", "socket"]),
+    ]),
     ..module.plugins
   ])
 }

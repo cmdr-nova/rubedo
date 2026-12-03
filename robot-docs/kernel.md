@@ -206,12 +206,12 @@ the kernel's own directory first on `sys.path`, then replaces that entry with
 the workspace. A submodule loaded on first use, as
 [the browser package](../python/albedo_plugins/browser/__init__.py) loads its
 own, can import a top-level `albedo_*` module only if startup already loaded it.
-Put a helper that only such code needs under `albedo_plugins`, which resolves
-through the package rather than `sys.path`, as
-[`proxy`](../python/albedo_plugins/proxy.py) and
-[`ws`](../python/albedo_plugins/ws.py) do. Do not put the kernel's directory
-back on `sys.path` to fix a missing module, because a workspace file would then
-shadow it.
+[The browser package](../python/albedo_plugins/browser/__init__.py) loads
+[the shared WebSocket client](../python/albedo_ws.py) and
+[hook decorators](../python/albedo_hook.py) at startup. Its lazy submodules
+import those bindings through the browser package. Do not put the kernel's
+directory back on `sys.path` to fix a missing module, because a workspace file
+would then shadow it.
 [kernel_lazy_imports_test.py](../test/harness/kernel_lazy_imports_test.py)
 imports every plugin module, then each plugin package's submodules after that
 switch.
@@ -817,14 +817,17 @@ A spare imports some plugin modules before adoption, so the adopting session
 only calls their `setup`. The runtime computes that list once at startup with
 [`selection.preload_modules`](../apps/albedo/src/albedo/composition/selection.gleam):
 the modules that the harness base and the built-in default extensions declare in
-static plugins, plus `hook`. It passes the list to `albedo_spare.py` and
-`albedo_zygote.py` as a JSON argument. The spare resolves each name with
-`albedo_api.plugin_module`, the resolver session loading uses, so bare (`mcp`)
-and qualified (`albedo_plugins.mcp`) spellings both preload. Do not keep a
-module list in Python. A module outside the list loads at adoption, before the
-workspace enters `sys.path`, like a cold kernel's modules. Users' default
-changes are left out, so every spare and the one zygote import the same list for
-the daemon's life.
+static plugins or `PythonPreloadPlugin` hints, plus `hook`. The hint imports a
+module without running its setup. Editor MCP uses it to preload the binding
+before the runtime knows which servers the editor will supply. It passes the
+list to `albedo_spare.py` and `albedo_zygote.py` as a JSON argument. The spare
+resolves each name with `albedo_api.plugin_module`, the resolver session loading
+uses, so bare (`mcp`) and qualified (`albedo_plugins.mcp`) spellings both
+preload. The reserved `hook` name resolves to
+[`albedo_hook`](../python/albedo_hook.py). Do not keep a module list in Python.
+A module outside the list loads at adoption, before the workspace enters
+`sys.path`, like a cold kernel's modules. Users' default changes are left out,
+so every spare and the one zygote import the same list for the daemon's life.
 
 The list does not cover every shipped module. A zygote exits after a minute
 without forks, and from then on each kernel it forked keeps the modules it

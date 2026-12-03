@@ -31,6 +31,7 @@ import albedo_ext_mcp/events_manager
 import albedo_ext_mcp/events_wire
 import albedo_model
 import albedo_ports
+import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -1036,7 +1037,9 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
     events_wire.poll(opened, descriptor, arguments, None, None, 5000)
   client.close(opened)
 
+  // Batches reach only sessions where `mcp` is enabled.
   let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["mcp"])
   let assert Ok(_) = conversation.initialise(db)
   let assert Ok(_) = transfers.initialise(db)
   let assert Ok(_) = moves.initialise(db)
@@ -1085,7 +1088,10 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
       json_input("{}"),
       "fingerprint",
     )
-  let host = events_manager.Host(scope, inbox.extension_inbox())
+  let host =
+    events_manager.Host(scope, inbox.extension_inbox(), fn(connection, session) {
+      selection.deliverable_in(scope, connection, session, "mcp")
+    })
   let seams =
     events_manager.Seams(fn(_) { Ok(config) }, fn(_) { events_manager.Polling })
   let assert Ok(first) = events_manager.start_with(host, seams)
@@ -1155,7 +1161,9 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
 
 /// A store with one idle session for each owner.
 fn events_store(owners: List(String)) -> #(store.Store, storage.Storage) {
+  // Batches reach only sessions where `mcp` is enabled.
   let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["mcp"])
   let assert Ok(_) = conversation.initialise(db)
   let assert Ok(_) = transfers.initialise(db)
   let assert Ok(_) = moves.initialise(db)
@@ -1272,7 +1280,10 @@ pub fn events_manager_ends_a_closed_session_and_leaves_idle_ones_alone_test() ->
         }
       },
     )
-  let host = events_manager.Host(scope, inbox.extension_inbox())
+  let host =
+    events_manager.Host(scope, inbox.extension_inbox(), fn(connection, session) {
+      selection.deliverable_in(scope, connection, session, "mcp")
+    })
   let assert Ok(manager) = events_manager.start_with(host, seams)
   await(
     fn() { events_ledger.list(scope, "closed") == Ok([]) },
@@ -1306,7 +1317,10 @@ pub fn events_manager_shares_leases_between_pairs_poll_by_poll_test() -> Nil {
     })
     set_next_at(db, owner, 0)
   })
-  let host = events_manager.Host(scope, inbox.extension_inbox())
+  let host =
+    events_manager.Host(scope, inbox.extension_inbox(), fn(connection, session) {
+      selection.deliverable_in(scope, connection, session, "mcp")
+    })
   let seams =
     events_manager.Seams(fn(_) { Ok(events_config_for(fake.url)) }, fn(_) {
       events_manager.Polling
@@ -1346,7 +1360,10 @@ pub fn a_header_mismatch_lists_the_event_types_again_and_asks_once_more_test() -
         ),
       ]),
     )
-  let host = events_manager.Host(scope, inbox.extension_inbox())
+  let host =
+    events_manager.Host(scope, inbox.extension_inbox(), fn(connection, session) {
+      selection.deliverable_in(scope, connection, session, "mcp")
+    })
   let seams =
     events_manager.Seams(fn(_) { Ok(events_config_for(fake.url)) }, fn(_) {
       events_manager.Polling

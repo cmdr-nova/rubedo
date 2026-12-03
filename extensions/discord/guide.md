@@ -4,8 +4,8 @@ Connect a Discord bot to a persistent session so channel messages, mentions,
 reactions, and direct messages reach the agent and the agent can answer in
 Discord.
 
-The `discord` extension is off by default. Enable `discord` in `/extensions`
-before adding a bot.
+The `discord` extension is off by default. Enable `discord` globally in
+`/extensions` or for individual sessions before adding or running a bot.
 
 ## Create a Discord bot
 
@@ -26,14 +26,20 @@ fields:
 - **Name.** Set the label shown in `/discord`.
 - **Session.** Choose the persistent session that owns the bot. Each session can
   have at most one bot.
-- **Token.** Paste the bot token from the Discord Developer Portal. Tokens are
-  write-only and never read back to clients.
+- **Token.** Paste the bot token from the Discord Developer Portal. Tokens live
+  in `creds.json`, are write-only, and are not copied when moving a session
+  between daemons.
 - **Your Discord user ID.** Enter your 17-20 digit owner ID, which is always
   allowed to DM the bot.
 
 Once created, the bot card shows its status (`off`, `connecting`, `online`,
-`reconnecting`, or `failed`) and a **Copy invite** link using the bot's
-application ID with `scope=bot`. Open that link to add the bot to a server.
+`reconnecting`, `disabled`, or `failed`) and a **Copy invite** link using the
+bot's application ID with `scope=bot`. Open that link to add the bot to a
+server. If you move a session to another daemon, the move checklist lists its
+bot, and the destination's move report names it with its id. The bot stays
+`disabled` (`bot token missing; edit the bot to add a token`) until you edit it
+and enter its token on the new daemon. A token change that fails leaves the
+bot's old token in place.
 
 ## Configure channels and delivery
 

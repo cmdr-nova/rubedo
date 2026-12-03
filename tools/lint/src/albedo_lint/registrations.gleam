@@ -54,6 +54,8 @@ const discord_manager = "extensions/discord/src/albedo_ext_discord/manager.gleam
 
 const honcho_worker = "extensions/honcho/src/albedo_ext_honcho/worker.gleam"
 
+const imagegen_calls = "extensions/imagegen/src/albedo_ext_imagegen/calls.gleam"
+
 const photon_manager = "extensions/photon/src/albedo_ext_photon/manager.gleam"
 
 const clock = "packages/albedo_clock/src/albedo_clock.gleam"
@@ -101,6 +103,24 @@ pub const reviewed = [
     "gleam/erlang/process.named_subject",
     HandleName,
     "published session callbacks wake the worker after supervisor restarts",
+  ),
+  Allowed(
+    imagegen_calls,
+    "gleam/otp/actor.named",
+    HandleName,
+    "the OneForAll supervisor restarts the imagegen admission gate under its fresh per-admission name",
+  ),
+  Allowed(
+    imagegen_calls,
+    "gleam/erlang/process.named_subject",
+    HandleName,
+    "the Admission handle and factory starter address the supervised gate across restarts",
+  ),
+  Allowed(
+    imagegen_calls,
+    "gleam/erlang/process.named",
+    HandleName,
+    "lease workers and gate_pid observe the gate's live pid to re-acquire session leases after a restart",
   ),
   Allowed(
     photon_manager,

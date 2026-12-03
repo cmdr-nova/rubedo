@@ -343,14 +343,25 @@ transfer.Adapter(
   import fails with `transfer_collision`.
 - `workspaces` lists `#(table, column)` cells that hold a workspace path. The
   import rewrites them for the destination.
+- `redacted` lists `#(table, column)` TEXT cells that hold a secret. The export
+  writes a random `credentials` reference that names no secret in their place,
+  so the archive carries no secret. `rewrites` change a cell as it imports, such
+  as the secret a source from before redaction exported. `disabled` lists
+  `#(table, column)` INTEGER flags exported as `0`. Use it to turn off a row
+  whose redacted secret a daemon that reads the column as the secret itself
+  would act on, because anyone who reads the archive knows that value. See
+  [staged extension secrets](../robot-docs/auth.md#staged-extension-secrets).
 - `activate` runs on the target as the import goes live, inside the activation's
   transaction. It receives a `transfer.Activation` with the imported `sessions`,
   the extension's `storage` handle, the daemon's `inbox`, and the transaction's
-  connection. Post with `inbox.post_in` on that connection so the input commits
-  with the import. The checklist posts each imported session with open items a
-  note, keyed `input.Latest`, so a retried activation replaces a note still
-  waiting instead of adding another. It ignores a full inbox, because a courtesy
-  note must not fail a move.
+  connection. It answers what must be set up again on the target, such as a
+  moved bot's token, and the import's status lists those notes under `lost`. The
+  target names them itself, so a move from a source that listed no bindings
+  still shows them. Post with `inbox.post_in` on that connection so the input
+  commits with the import. The checklist posts each imported session with open
+  items a note, keyed `input.Latest`, so a retried activation replaces a note
+  still waiting instead of adding another. It ignores a full inbox, because a
+  courtesy note must not fail a move.
 
 List a table that should not move in `exclusions`, with the reason. The transfer
 code does not read exclusions, but
@@ -592,9 +603,8 @@ describe the required failure boundaries.
 observes work must send the event to its owner and return `hook.proceed`
 promptly.
 
-For calls inside Python cells, use
-[`albedo_plugins.hook`](../python/albedo_plugins/hook.py). Use
-`reported(name, fields)` when method parameters map to hook arguments, or
+For calls inside Python cells, use [`albedo_hook`](../python/albedo_hook.py).
+Use `reported(name, fields)` when method parameters map to hook arguments, or
 `around(name, arguments, run)` for an asynchronous callback. Execute with the
 rewritten arguments, not the original arguments. Use `before` and `after` when
 completion must be reported separately.

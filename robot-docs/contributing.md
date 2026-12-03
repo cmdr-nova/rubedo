@@ -80,7 +80,10 @@ Erlang module, move whatever Gleam can express in the same change.
 
 Keep typed values through internal operations and encode JSON at the wire
 boundary. Do not encode an observation to JSON and parse it again to add fields.
-See [`command.StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam).
+A [`command.StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)
+returns a typed `StateResult`, so add a variant when a caller needs an
+operation's data rather than decoding `JsonState`. See
+[contributing commands](commands.md#contributing-commands).
 
 Tests follow the same rule. Write a test, or a test support module, in Gleam,
 with `@external` bindings for the OTP calls it needs. Do not `-include` a
@@ -171,22 +174,11 @@ runner do.
 Use [`albedo_file.read_within`](../packages/albedo_file/src/albedo_file.gleam)
 for canonical root-contained bounded file reads. It resolves every path
 component and symbolic link inside the canonical root, requires a regular file,
-and returns `TooLarge` when the file exceeds the byte limit. OTP opens files
-only by name, with no `openat` or `O_NOFOLLOW`, so `read_within` reads from the
-descriptor it opened, checks that the descriptor is the file the containment
-walk found, and walks the path again after opening. A component swapped for a
-symbolic link before the open is refused. Each walk still checks components by
-name, one at a time, so a writer that times repeated swaps of a parent directory
-against each walk's individual steps and the open is not detected. The walk
-looks at the final name immediately before the open. A link there is
-`OutsideRoot`, and anything else that is not a regular file, or an opened
-descriptor that is not one, is `NotRegular`. A FIFO swapped in after that look
-cannot hang the caller: the read gives up after 10 seconds. The blocked open
-still holds a dirty I/O scheduler thread, as the
-[package README](../packages/albedo_file/README.md#limits-of-read_within)
-explains, so a lock held across `read_within` can be held for those 10 seconds.
-Do not resolve a path with `resolve_within` and then open the result by name
-yourself.
+and returns `TooLarge` when the file exceeds the byte limit. The reader opens
+each component relative to a directory descriptor with no-follow and nonblocking
+flags. It checks the opened file's type and identity before reading. A FIFO is
+refused as `NotRegular` without waiting for a writer. Do not resolve a path with
+`resolve_within` and then open the result by name yourself.
 
 Keep a path's identity out of lossily decoded text. A lossy decode turns each
 invalid UTF-8 sequence into U+FFFD, so a decoded name can spell another file's
@@ -238,6 +230,14 @@ for work that is not an actor call and whose duration a slow disk, a hung mount,
 or a held lock can stretch. It runs the work in a helper process and kills that
 helper at the deadline. Killing the helper frees any lock it held, while the
 blocked system call still returns on its own.
+
+Serve extension HTTP routes through `service.routes` and `http_api.Route`, which
+settle `404`, `405`, content negotiation, query parameters, and body shape
+before a handler runs. Send validators in `ETag` and `If-Match` headers, refuse
+`limit` below 1, and call `invalidate` after every committed write, whether it
+came from a route, an RPC, or a command. Update `docs/openapi.yaml`, the CLI,
+and the web client in the same change as a route's shape. See
+[HTTP services](plugins.md#http-services).
 
 A daemon route that clients use to find a live daemon must not wait unboundedly
 on such work. `GET /server` omits quota readings and the dismissed-notice filter
@@ -300,6 +300,20 @@ write commits. Publish the result after commit, not after enqueueing. Call
 notifications on the writer. A rolled-back transaction drops registered
 callbacks. A run that returns an error without rolling back keeps them, because
 what it wrote has committed. Each callback must only send.
+
+Never read settings or take the settings lock inside a writer callback. The only
+lock order is settings lock, then writer: core configuration, default
+publishing, and `credentials.replace` hold the settings lock while they wait for
+the writer, so a writer callback that waits for that lock stalls every write
+until the lock times out. Read what the callback needs first, such as an
+extension's settings, and pass the value in. A value read before the writer can
+be stale by the time the callback commits, so a check that must hold at commit
+reads SQLite inside the callback instead: read global extension defaults with
+[`selection.default_in`](../packages/albedo_sdk/src/albedo_sdk/selection.gleam),
+`session_enabled_in`, or `deliverable_in`, which read the defaults published to
+`extension_defaults`. Keep `creds.json` writes outside the writer as well. Use
+[staged extension secrets](auth.md#staged-extension-secrets) when a secret must
+stay consistent with a row.
 
 Keep SDK mail insertion and stored-image writes on the connection supplied by
 the feature transaction. Notify clients after that transaction commits.
@@ -463,3 +477,11 @@ its fixture, revision, environment, command, and result artifact. See
 - [Test execution](testing.md)
 - [Test policy](writing-tests.md)
 - [Workspace packages](workspace-packages.md)
+
+## Share provider wire codecs
+
+Keep protocol encoders and replay reduction in the shared provider wire
+packages. Put gateway routing and billing policy in the extension layer. Run
+`Upstream.count` and `Upstream.stream` under the resolved outbound route so
+credential acquisition and the provider call see the same transport. See
+[provider requests](provider-requests.md).

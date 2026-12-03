@@ -106,6 +106,41 @@ pub fn export(
   output_path: String,
   max_bytes: Int,
 ) -> Result(Segment, String) {
+  export_redacted(
+    table,
+    owner,
+    db,
+    sessions,
+    workspace,
+    images,
+    output_path,
+    max_bytes,
+    [],
+    [],
+  )
+}
+
+/// How `export_redacted` writes one column's cells.
+type Export {
+  Copied
+  /// A random reference that names no secret.
+  Redacted
+  /// `0`, a row turned off.
+  Disabled
+}
+
+pub fn export_redacted(
+  table: Table,
+  owner: String,
+  db: sqlight.Connection,
+  sessions: List(String),
+  workspace: String,
+  images: List(String),
+  output_path: String,
+  max_bytes: Int,
+  redacted: List(String),
+  disabled: List(String),
+) -> Result(Segment, String) {
   case max_bytes >= 0 && max_bytes <= max_int {
     False -> Error("invalid transfer byte limit")
     True -> {
@@ -113,10 +148,30 @@ pub fn export(
       use table_id <- result.try(sqlite_identifier.parse(table.name))
       use columns <- result.try(columns(db, table.name))
       let target = sqlite_identifier.sql(table_id)
-      let column_sql = list.map(columns, sqlite_identifier.sql)
+      let column_entries =
+        list.map(columns, fn(column) {
+          let raw = sqlite_identifier.name(column)
+          let cell = case
+            list.contains(redacted, raw),
+            list.contains(disabled, raw)
+          {
+            True, _ -> Redacted
+            False, True -> Disabled
+            False, False -> Copied
+          }
+          #(raw, sqlite_identifier.sql(column), cell)
+        })
       let #(scope, arguments) = scope(sessions, workspace, images)
       let sizes =
-        column_sql |> list.map(codec_sql.cell_bytes) |> string.join(" + ")
+        column_entries
+        |> list.map(fn(entry) {
+          case entry.2 {
+            Redacted -> codec_sql.redacted_cell_bytes
+            Disabled -> codec_sql.disabled_cell_bytes
+            Copied -> codec_sql.cell_bytes(entry.1)
+          }
+        })
+        |> string.join(" + ")
       let check =
         codec_sql.oversized_row(
           scope:,
@@ -135,8 +190,14 @@ pub fn export(
         }),
       )
       let select =
-        column_sql
-        |> list.map(codec_sql.typed_cell)
+        column_entries
+        |> list.map(fn(entry) {
+          case entry.2 {
+            Redacted -> codec_sql.redacted_cell
+            Disabled -> codec_sql.disabled_cell
+            Copied -> codec_sql.typed_cell(entry.1)
+          }
+        })
         |> string.join(",")
       with_statement(
         db,

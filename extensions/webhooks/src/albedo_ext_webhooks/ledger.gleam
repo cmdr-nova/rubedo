@@ -11,10 +11,13 @@ import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_sdk/credentials
 import albedo_sdk/input
 import albedo_sdk/mail
+import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/sessions
+import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/transfer
 import albedo_sdk/webhook_address as webhook_intake
@@ -119,6 +122,9 @@ pub fn initialise(
     // url there, or '' when it has none. `moved_noted` once a refused
     // delivery told the session.
     use _ <- result.try(ledger_sql.add_hook_columns(db: connection))
+    // `secret_ref` holds a copy of `secret` when that is a staged-secret
+    // reference (`credentials.SecretColumn`).
+    use _ <- result.try(ledger_sql.add_secret_ref(db: connection))
     // Build indexes after the columns they reference exist.
     use _ <- result.try(ledger_sql.initialise_indexes(db: connection))
     use checked <- result.try(ledger_sql.upgrade_done(db: connection))
@@ -438,13 +444,13 @@ pub fn to_json(hook: Hook, port: Result(Int, Nil)) -> json.Json {
     #("enabled", json.bool(hook.enabled)),
     #("url", json.string(webhook_intake.delivery_path(hook.id))),
     #(
-      "intakeUrl",
+      "intake_url",
       json.nullable(option.from_result(port), fn(port) {
         json.string(webhook_intake.delivery_url(port, hook.id))
       }),
     ),
-    #("signatureHeader", json.string(hook.signature_header)),
-    #("signaturePrefix", json.string(hook.signature_prefix)),
+    #("signature_header", json.string(hook.signature_header)),
+    #("signature_prefix", json.string(hook.signature_prefix)),
     #("revision", json.int(hook.revision)),
   ])
 }
@@ -456,8 +462,20 @@ pub fn create(
   name: String,
   supplied_secret: Option(String),
 ) -> Result(Provisioned, Error) {
-  create_configured(
+  create_at(db, settings.home(), actor, session, name, supplied_secret)
+}
+
+pub fn create_at(
+  db: storage.Storage,
+  home: String,
+  actor: Actor,
+  session: String,
+  name: String,
+  supplied_secret: Option(String),
+) -> Result(Provisioned, Error) {
+  create_configured_at(
     db,
+    home,
     actor,
     session,
     Definition(name, True, "x-albedo-signature", "sha256="),
@@ -472,41 +490,70 @@ pub fn create_configured(
   definition: Definition,
   supplied_secret: Option(String),
 ) -> Result(Provisioned, Error) {
+  create_configured_at(
+    db,
+    settings.home(),
+    actor,
+    session,
+    definition,
+    supplied_secret,
+  )
+}
+
+pub fn create_configured_at(
+  db: storage.Storage,
+  home: String,
+  actor: Actor,
+  session: String,
+  definition: Definition,
+  supplied_secret: Option(String),
+) -> Result(Provisioned, Error) {
   use _ <- result.try(validate_definition(definition))
   use secret <- result.try(secret_value(supplied_secret))
-  storage.query(db, fn(connection) {
-    use _ <- result.try(ensure_session(db, connection, session))
-    use _ <- result.try(permitted(connection, actor, session))
-    use existing <- result.try(
-      ledger_sql.find_hook_by_name(
-        db: connection,
-        session: session,
-        name: definition.name,
-      )
-      |> result.map_error(Storage),
-    )
-    case existing {
-      [_, ..] -> Error(Invalid("name already used"))
-      [] ->
-        ledger_sql.insert_hook_within_limit(
-          db: connection,
-          id: new_id(),
-          session: session,
-          name: definition.name,
-          secret: secret,
-          enabled: case definition.enabled {
-            True -> 1
-            False -> 0
-          },
-          header: string.lowercase(definition.header),
-          prefix: definition.prefix,
+  let id = new_id()
+  // The key is staged in creds.json and the row that stores its reference is
+  // inserted under the settings lock. A failed insert drops the staged key;
+  // a crash between the two leaves an orphan that `sweep_secrets` removes.
+  use hook <- result.map(
+    replace_secret(home, id, secret, fn(reference) {
+      storage.query(db, fn(connection) {
+        use _ <- result.try(ensure_settled(db, connection, session))
+        use _ <- result.try(permitted(connection, actor, session))
+        use existing <- result.try(
+          ledger_sql.find_hook_by_name(
+            db: connection,
+            session: session,
+            name: definition.name,
+          )
+          |> result.map_error(Storage),
         )
-        |> result.map(list.map(_, hook_from_row))
-        |> result.map_error(Storage)
-        |> albedo_sqlite.first(missing: Invalid("session webhook limit reached"))
-        |> result.map(Provisioned(_, secret))
-    }
-  })
+        case existing {
+          [_, ..] -> Error(Invalid("name already used"))
+          [] ->
+            ledger_sql.insert_hook_within_limit(
+              db: connection,
+              id: id,
+              session: session,
+              name: definition.name,
+              secret: reference,
+              secret_ref: reference,
+              enabled: case definition.enabled {
+                True -> 1
+                False -> 0
+              },
+              header: string.lowercase(definition.header),
+              prefix: definition.prefix,
+            )
+            |> result.map(list.map(_, hook_from_row))
+            |> result.map_error(Storage)
+            |> albedo_sqlite.first(missing: Invalid(
+              "session webhook limit reached",
+            ))
+        }
+      })
+    }),
+  )
+  Provisioned(hook, secret)
 }
 
 fn validate_definition(definition: Definition) -> Result(Nil, Error) {
@@ -579,6 +626,26 @@ fn ensure_session(
       Some(_) -> Ok(Nil)
     }
   })
+}
+
+/// Refuses a key edit to a session a transfer is still importing, as
+/// `Conflict`: its activation replaces every imported key, so the edit
+/// would be lost. Checked in the writer transaction that saves the key, so
+/// it orders with the activation.
+fn ensure_settled(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  session: String,
+) -> Result(Nil, Error) {
+  use standing <- result.try(
+    sessions.standing_in(db, connection, session)
+    |> result.map_error(Storage),
+  )
+  case standing {
+    None -> Error(NotFound)
+    Some(session_info.Standing(importing: True, ..)) -> Error(Conflict)
+    Some(_) -> Ok(Nil)
+  }
 }
 
 fn permission_on(
@@ -843,15 +910,47 @@ pub fn rotate(
   revision: Int,
   supplied_secret: Option(String),
 ) -> Result(Provisioned, Error) {
+  rotate_at(db, settings.home(), actor, session, id, revision, supplied_secret)
+}
+
+pub fn rotate_at(
+  db: storage.Storage,
+  home: String,
+  actor: Actor,
+  session: String,
+  id: String,
+  revision: Int,
+  supplied_secret: Option(String),
+) -> Result(Provisioned, Error) {
   use secret <- result.try(secret_value(supplied_secret))
-  mutate_owned(db, actor, session, id, ledger_sql.rotate(
-    db: _,
-    id: id,
-    session: session,
-    revision: revision,
-    secret: secret,
-  ))
-  |> result.map(Provisioned(_, secret))
+  // Refuse a request that cannot rotate before staging anything.
+  use _ <- result.try(get(db, actor, session, id))
+  // The new key is staged under a fresh name while the old one stays active,
+  // and the revision-checked update selects it. A failed save or update
+  // leaves the old key working, and of two rotations at one revision only
+  // the one whose update commits publishes its key. The settings lock is held
+  // from the stage to the cleanup, so cleanup and sweeps order by that
+  // commit, never by a clock.
+  use hook <- result.map(
+    replace_secret(home, id, secret, fn(reference) {
+      storage.query(db, fn(connection) {
+        use _ <- result.try(ensure_settled(db, connection, session))
+        use _ <- result.try(find_owned(connection, actor, session, id))
+        ledger_sql.rotate(
+          db: connection,
+          id: id,
+          session: session,
+          revision: revision,
+          secret: reference,
+          secret_ref: Some(reference),
+        )
+        |> result.map_error(Storage)
+        |> albedo_sqlite.first(missing: Conflict)
+        |> result.map(hook_from_row)
+      })
+    }),
+  )
+  Provisioned(hook, secret)
 }
 
 fn secret_value(supplied: Option(String)) -> Result(String, Error) {
@@ -962,12 +1061,64 @@ pub fn delete(
   id: String,
   revision: Int,
 ) -> Result(Hook, Error) {
-  mutate_owned(db, actor, session, id, ledger_sql.delete(
-    db: _,
-    id: id,
-    session: session,
-    revision: revision,
+  delete_at(db, settings.home(), actor, session, id, revision)
+}
+
+pub fn delete_at(
+  db: storage.Storage,
+  home: String,
+  actor: Actor,
+  session: String,
+  id: String,
+  revision: Int,
+) -> Result(Hook, Error) {
+  use deleted <- result.map(
+    storage.query(db, fn(connection) {
+      use _ <- result.try(find_owned(connection, actor, session, id))
+      ledger_sql.delete(
+        db: connection,
+        id: id,
+        session: session,
+        revision: revision,
+      )
+      |> result.map_error(Storage)
+      |> albedo_sqlite.first(missing: Conflict)
+    }),
+  )
+  // The row is gone, so its key can no longer verify anything. The delete
+  // does not read creds.json, so an unreadable file cannot stop it, and a
+  // failure to remove the key here leaves it for `sweep_secrets`.
+  let _ =
+    credentials.forget(
+      home,
+      creds_section,
+      deleted.id,
+      credentials.SecretColumn(deleted.secret, deleted.secret_ref),
+    )
+  hook_from_row(ledger_sql.HookRow(
+    id: deleted.id,
+    session: deleted.session,
+    name: deleted.name,
+    enabled: deleted.enabled,
+    signature_header: deleted.signature_header,
+    signature_prefix: deleted.signature_prefix,
+    revision: deleted.revision,
   ))
+}
+
+/// Removes the keys in creds.json that no hook selects: those of deleted
+/// hooks, including the hooks a session deletion cascaded, and those an
+/// interrupted create or rotation staged. It reads the hooks under the
+/// settings lock that every key change holds until its cleanup.
+pub fn sweep_secrets(db: storage.Storage, home: String) -> Result(Nil, String) {
+  credentials.sweep(home, creds_section, fn() {
+    use rows <- result.map(storage.reading(db, ledger_sql.secret_refs(db: _)))
+    dict.from_list(
+      list.map(rows, fn(row) {
+        #(row.id, credentials.SecretColumn(row.secret, row.secret_ref))
+      }),
+    )
+  })
 }
 
 /// The hooks of `sessions` that still take deliveries here.
@@ -1027,10 +1178,27 @@ pub fn accept(
   body: BitArray,
   event_key: Option(String),
 ) -> Result(String, Error) {
+  accept_at(db, inbox, settings.home(), id, headers, body, event_key)
+}
+
+pub fn accept_at(
+  db: storage.Storage,
+  inbox: input.Inbox,
+  home: String,
+  id: String,
+  headers: List(#(String, String)),
+  body: BitArray,
+  event_key: Option(String),
+) -> Result(String, Error) {
   case bit_array.byte_size(body) > 65_536, invalid_event_key(event_key) {
     True, _ -> Error(Invalid("webhook body exceeds 64 KiB"))
     _, True -> Error(Invalid("event id must be 1–128 bytes with no newlines"))
-    False, False ->
+    False, False -> {
+      // creds.json is read under the settings lock, so read it before taking
+      // the writer. Only a hook whose column holds a reference needs it: an
+      // unreadable file leaves hooks with legacy keys working. A rotation
+      // that commits between the two reads is read again, not refused.
+      use staged <- consistently(home)
       storage.query(db, fn(connection) {
         use row <- result.try(
           ledger_sql.find_hook_for_delivery(db: connection, id: id)
@@ -1056,15 +1224,22 @@ pub fn accept(
         }
         let signature =
           list.key_find(headers, row.signature_header) |> result.unwrap("")
-        case
-          verify(body, signature, row.secret, row.signature_prefix),
-          moved,
-          event_key
-        {
-          False, _, _ -> Error(Unauthorized)
+        let column = credentials.SecretColumn(row.secret, row.secret_ref)
+        // Once no rereads remain, the missing key verifies nothing.
+        use <- bool.guard(
+          credentials.misses(staged, id, column),
+          Ok(credentials.Reread(Error(Unauthorized))),
+        )
+        use secret <- result.try(
+          credentials.resolve(staged, id, column)
+          |> result.map_error(Storage),
+        )
+        use <- answer
+        case verify(body, signature, secret, row.signature_prefix), moved {
+          False, _ -> Error(Unauthorized)
           // Refused for good: the first refusal marks the hook noted, so only
           // it tells the session.
-          True, Some(#(url, noted)), _ -> {
+          True, Some(#(url, noted)) -> {
             use _ <- result.try(
               ledger_sql.mark_move_noted(db: connection, id: id)
               |> result.map_error(Storage),
@@ -1075,30 +1250,53 @@ pub fn accept(
             }
             Error(Gone(session, name, url, !noted))
           }
-          True, None, Some(key) -> {
-            use earlier <- result.try(
-              transfer.occurred_in(db, connection, transfer.Webhook, id, key)
-              |> result.map_error(Storage),
-            )
-            case earlier {
-              // The daemon this session moved from took it after its export.
-              Some(occurrence) -> Ok(option.unwrap(occurrence.detail, key))
-              None ->
-                enqueue_new(
-                  connection,
-                  inbox,
-                  id,
-                  name,
-                  session,
-                  body,
-                  event_key,
-                )
+          True, None ->
+            case selection.deliverable_in(db, connection, session, "webhooks") {
+              False -> Error(NotFound)
+              True ->
+                case event_key {
+                  Some(key) -> {
+                    use earlier <- result.try(
+                      transfer.occurred_in(
+                        db,
+                        connection,
+                        transfer.Webhook,
+                        id,
+                        key,
+                      )
+                      |> result.map_error(Storage),
+                    )
+                    case earlier {
+                      // The daemon this session moved from took it after its export.
+                      Some(occurrence) ->
+                        Ok(option.unwrap(occurrence.detail, key))
+                      None ->
+                        enqueue_new(
+                          connection,
+                          inbox,
+                          id,
+                          name,
+                          session,
+                          body,
+                          event_key,
+                        )
+                    }
+                  }
+                  None ->
+                    enqueue_new(
+                      connection,
+                      inbox,
+                      id,
+                      name,
+                      session,
+                      body,
+                      event_key,
+                    )
+                }
             }
-          }
-          True, None, None ->
-            enqueue_new(connection, inbox, id, name, session, body, event_key)
         }
       })
+    }
   }
 }
 
@@ -1210,13 +1408,15 @@ fn fingerprint(body: BitArray) -> String {
 
 /// Whether `signature` is `prefix` followed by exactly 64 hex characters that
 /// encode the HMAC-SHA-256 of `body` under `secret`. Either hex case is
-/// accepted, and the digests are compared in constant time.
+/// accepted, and the digests are compared in constant time. An empty `secret`
+/// always returns `False`.
 pub fn verify(
   body: BitArray,
   signature: String,
   secret: String,
   prefix: String,
 ) -> Bool {
+  use <- bool.guard(secret == "", False)
   case decode.run(dynamic.string(signature), decode.string) {
     Error(_) -> False
     Ok(signature) -> verify_text(body, signature, secret, prefix)
@@ -1250,10 +1450,37 @@ fn verify_text(
   }
 }
 
+/// Runs `attempt` with the staged keys, as `credentials.consistently`, and
+/// answers what it decided.
+fn consistently(
+  home: String,
+  attempt: fn(Result(credentials.Staged, String)) ->
+    Result(credentials.Read(Result(a, Error)), Error),
+) -> Result(a, Error) {
+  credentials.consistently(home, creds_section, attempt) |> result.flatten
+}
+
+fn answer(
+  decide: fn() -> Result(a, Error),
+) -> Result(credentials.Read(Result(a, Error)), Error) {
+  Ok(credentials.Answer(decide()))
+}
+
 fn new_id() -> String {
   ids.random_hex(16)
 }
 
 fn new_secret() -> String {
   ids.random_url(32)
+}
+
+const creds_section = "webhooks"
+
+fn replace_secret(
+  home: String,
+  id: String,
+  secret: String,
+  commit: fn(String) -> Result(a, Error),
+) -> Result(a, Error) {
+  credentials.replace(home, creds_section, id, secret, commit, Storage)
 }

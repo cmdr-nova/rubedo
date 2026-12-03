@@ -13,7 +13,9 @@ import albedo_sdk/command
 import albedo_sdk/conversation_text
 import albedo_sdk/core_tables
 import albedo_sdk/extension
+import albedo_sdk/extension/grants
 import albedo_sdk/follow
+import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/host
 import albedo_sdk/input
 import albedo_sdk/kernel
@@ -426,10 +428,12 @@ fn test_store() -> store.Store {
     store.start(
       ":memory:",
       fn(conn) {
-        albedo_sqlite.exec(
+        use _ <- result.try(albedo_sqlite.exec(
           "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY); INSERT INTO sessions VALUES('s');",
           on: conn,
-        )
+        ))
+        use _ <- result.try(extension_sql.create_session_extensions(conn))
+        grants.publish_in(conn, ["honcho"])
       },
       tables,
     )
@@ -493,13 +497,16 @@ fn tool_context(
     session_state: command.Context(
       fn(_) { Error(command.Other("unused")) },
       session,
+      fn() { Error(Nil) },
     ),
     control: fn(_) { Ok(session_control.RunningState(False)) },
     stage_media: fn(_, _) { Error("unused") },
     kernel_resources: kernel.Resources(recorded: fn(_) { Error("unused") }),
     origins: worktree.no_origins(),
     peers: peer_registry,
+    invalidate: fn(_, _, _) { Nil },
     storage: scoped,
+    intake_port: fn() { Error(Nil) },
   )
 }
 
@@ -563,14 +570,13 @@ pub fn owner_memory_ledger_fails_closed_when_discord_attachment_is_unavailable_t
         0,
       ))
       // With no Discord bot attached (epoch = ""), attachment Ok(#(None, "")) permits export.
-      let ok_access =
-        ledger.Access(scope, fn() { True }, fn(_) { Ok(#(None, "")) })
+      let ok_access = ledger.Access(scope, fn(_) { Ok(#(None, "")) })
       let assert Ok(row) = ledger.current_in(ok_access, True, conn, "s", dest)
       assert row.session == "s"
 
       // When Discord attachment state is unavailable, owner memory fails closed.
       let unavailable_access =
-        ledger.Access(scope, fn() { True }, fn(_) {
+        ledger.Access(scope, fn(_) {
           Error("Discord attachment state is unavailable")
         })
       let assert Error("Discord attachment state is unavailable") =
@@ -579,7 +585,7 @@ pub fn owner_memory_ledger_fails_closed_when_discord_attachment_is_unavailable_t
     })
   // Owner-memory export capture also refuses to enqueue when attachment is unavailable.
   let unavailable_access =
-    ledger.Access(scope, fn() { True }, fn(_) {
+    ledger.Access(scope, fn(_) {
       Error("Discord attachment state is unavailable")
     })
   let assert Error("Discord attachment state is unavailable") =
@@ -615,6 +621,12 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
     )
     == peers.Unavailable
 
+  // Selection and the grant pass first, so only Discord's state can refuse.
+  let scope = extension.storage_of(installed, db)
+  let assert Ok(Some(_)) =
+    storage.writing(scope, fn(conn) {
+      selection.acquire_effective_grant_in(scope, conn, "s", True)
+    })
   let route = honcho_route(installed)
   let ctx =
     tool_context(extension.session_storage_of(installed, db, "s"), reg, "s")
@@ -630,7 +642,7 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
     )
   let assert Some(memory) = peers.lookup(reg, peers.discord_memory())
   let assert Error("Discord attachment state is unavailable") =
-    memory.capture(peers.DiscordEvent(
+    memory.prepare()(peers.DiscordEvent(
       "s",
       "bot",
       "author",
@@ -666,7 +678,7 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
   let assert Ok(_) = route2(ctx2, "honcho.status", dynamic.properties([]))
   let assert Some(memory2) = peers.lookup(reg2, peers.discord_memory())
   let assert Ok(False) =
-    memory2.capture(peers.DiscordEvent(
+    memory2.prepare()(peers.DiscordEvent(
       "s",
       "bot",
       "author",
@@ -712,16 +724,16 @@ pub fn recall_reply_refused_before_sending_is_kept_and_sent_at_most_once_test() 
   let assert Ok(#([installed], [])) =
     extension.install([honcho], ["honcho"], [], startup)
   let scope = extension.storage_of(installed, db)
-  let access =
-    ledger.Access(scope, fn() { True }, fn(_) { Ok(#(Some("bot"), "epoch")) })
+  let access = ledger.Access(scope, fn(_) { Ok(#(Some("bot"), "epoch")) })
   let allowed: discord.Allowed = fn(_, _, _, _, _) { Ok(True) }
   let enqueue = fn(message) {
+    let destination = config.discord()
     let assert Ok(True) =
       storage.writing(scope, fn(conn) {
         discord.capture(
           scope,
           conn,
-          True,
+          destination,
           access.attachment,
           discord.Event(
             "s",

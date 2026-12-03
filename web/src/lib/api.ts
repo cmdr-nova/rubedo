@@ -2069,11 +2069,12 @@ export async function createDiscordBot(
 
 export async function editDiscordBot(
   id: string,
+  etag: string,
   patch: components['schemas']['DiscordBotPatch'],
 ): Promise<DiscordBot> {
   return unwrap(
     await apiClient.PATCH('/extensions/discord/bots/{bot_id}', {
-      params: { path: { bot_id: id } },
+      params: { path: { bot_id: id }, header: { 'If-Match': etag } },
       body: patch,
     }),
   );
@@ -2081,11 +2082,11 @@ export async function editDiscordBot(
 
 export async function deleteDiscordBot(
   id: string,
-  revision: number,
+  etag: string,
 ): Promise<unknown> {
   return unwrap(
     await apiClient.DELETE('/extensions/discord/bots/{bot_id}', {
-      params: { path: { bot_id: id }, query: { revision } },
+      params: { path: { bot_id: id }, header: { 'If-Match': etag } },
     }),
   );
 }

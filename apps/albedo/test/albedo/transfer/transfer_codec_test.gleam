@@ -8,6 +8,7 @@ import albedo/transfer/codec
 import albedo_bytes/digest
 import albedo_file
 import albedo_protect
+import albedo_sdk/credentials
 import albedo_sdk/transfer.{Segment, Table}
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -418,6 +419,69 @@ fn read_all(path: String, offset: Int, acc: BitArray) -> BitArray {
       read_all(path, offset + size, bit_array.append(acc, piece))
     _ -> panic as "a chunk longer than the chunk size"
   }
+}
+
+/// Redacted columns leave as a reference to no secret and disabled columns
+/// as 0, in a segment with the table's own columns, and the row imports.
+pub fn export_redacted_replaces_listed_columns_without_changing_shape_test() -> Nil {
+  use db, dir <- fixture
+  let schema =
+    "CREATE TABLE creds (id TEXT PRIMARY KEY, secret TEXT NOT NULL, enabled INTEGER NOT NULL, note TEXT)"
+  exec(db, schema)
+  exec(db, "INSERT INTO creds VALUES ('h1', 'live-secret-token', 1, 'keep-me')")
+  let path = albedo_file.join(dir, "redacted.seg")
+  let assert Ok(segment) =
+    codec.export_redacted(
+      Table("creds", 1, "1"),
+      "owner",
+      db,
+      [],
+      "/w",
+      [],
+      path,
+      unlimited,
+      ["secret"],
+      ["enabled"],
+    )
+  assert segment.columns == ["id", "secret", "enabled", "note"]
+  assert segment.rows == 1
+  let assert Ok(raw) = albedo_file.read(path)
+  assert !contains(raw, <<"live-secret-token">>)
+  assert contains(raw, <<"keep-me">>)
+  assert codec.verify(path, segment) == Ok(Nil)
+  use dst, _ <- fixture
+  exec(dst, schema)
+  let assert Ok(codec.Cursor(rows: 1, ..)) =
+    codec.insert(
+      dst,
+      path,
+      segment,
+      codec.Changes([], [], [], "/w", "/w"),
+      False,
+      codec.Cursor(0, 0),
+      10,
+      1_048_576,
+    )
+  let assert Ok(rows) =
+    sqlight.query("SELECT id, secret, enabled, note FROM creds", dst, [], {
+      use id <- decode.field(0, decode.string)
+      use secret <- decode.field(1, decode.string)
+      use enabled <- decode.field(2, decode.int)
+      use note <- decode.field(3, decode.string)
+      decode.success(#(id, secret, enabled, note))
+    })
+  // A build that read the column as the secret would act on the row, so it
+  // arrives turned off.
+  let assert [#("h1", secret, 0, "keep-me")] = rows
+  // Redacted to a reference that names no staged secret: unusable here, and
+  // unguessable to an older build that reads the column as the secret.
+  assert secret != ""
+  assert credentials.resolve(
+      Ok(credentials.no_staged()),
+      "h1",
+      credentials.SecretColumn(secret, Some(secret)),
+    )
+    == Ok("")
 }
 
 fn fixture(run: fn(sqlight.Connection, String) -> Nil) -> Nil {

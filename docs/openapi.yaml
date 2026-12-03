@@ -6029,6 +6029,10 @@ paths:
         - $ref: '#/components/parameters/Next'
       x-albedo-audience: extension
       x-albedo-recovery: safe-read
+      x-albedo-problem-codes:
+        - invalid_request
+        - continuation_expired
+        - invalid_continuation
     post:
       operationId: createWork
       summary: Create a work resource
@@ -6310,6 +6314,10 @@ paths:
             $ref: '#/components/schemas/ID'
       x-albedo-audience: extension
       x-albedo-recovery: safe-read
+      x-albedo-problem-codes:
+        - invalid_request
+        - continuation_expired
+        - invalid_continuation
   /extensions/artifacts/items/{artifact_id}:
     get:
       operationId: getArtifact
@@ -6535,6 +6543,8 @@ paths:
           $ref: '#/components/responses/Problem404'
         '413':
           $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
       parameters:
         - name: frame
           in: path
@@ -6558,7 +6568,8 @@ paths:
               $ref: '#/components/schemas/ArtifactState'
         description:
           JSON sent as text/plain, so a sandboxed page can send it without a
-          preflight.
+          preflight. application/json is accepted too, and a request with no
+          Content-Type reads as text; any other type is 415.
       x-albedo-audience: extension
       x-albedo-recovery: no-automatic-replay
   /extensions/artifacts/frame/{frame}/{version}/.albedo/errors:
@@ -6586,6 +6597,8 @@ paths:
           $ref: '#/components/responses/Problem404'
         '413':
           $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
       parameters:
         - name: frame
           in: path
@@ -6609,7 +6622,8 @@ paths:
               $ref: '#/components/schemas/ArtifactError'
         description:
           JSON sent as text/plain, so a sandboxed page can send it without a
-          preflight.
+          preflight. application/json is accepted too, and a request with no
+          Content-Type reads as text; any other type is 415.
       x-albedo-audience: extension
       x-albedo-recovery: no-automatic-replay
   /extensions/artifacts/frame/{frame}/{version}/.albedo/version:
@@ -6714,6 +6728,10 @@ paths:
         - $ref: '#/components/parameters/Next'
       x-albedo-audience: extension
       x-albedo-recovery: safe-read
+      x-albedo-problem-codes:
+        - invalid_request
+        - continuation_expired
+        - invalid_continuation
     post:
       operationId: createPaperclips
       summary: Create a paperclips resource
@@ -7046,6 +7064,10 @@ paths:
         - $ref: '#/components/parameters/Next'
       x-albedo-audience: extension
       x-albedo-recovery: safe-read
+      x-albedo-problem-codes:
+        - invalid_request
+        - continuation_expired
+        - invalid_continuation
     post:
       operationId: createSchedule
       summary: Create a schedule resource
@@ -7371,6 +7393,11 @@ paths:
         - $ref: '#/components/parameters/Next'
       x-albedo-audience: extension
       x-albedo-recovery: safe-read
+      x-albedo-problem-codes:
+        - invalid_request
+        - continuation_expired
+        - invalid_continuation
+        - link_migration_conflict
     post:
       operationId: mergeLinkGroups
       summary: Merge two observed workspace groups
@@ -7522,6 +7549,10 @@ paths:
         - $ref: '#/components/parameters/Next'
       x-albedo-audience: extension
       x-albedo-recovery: safe-read
+      x-albedo-problem-codes:
+        - invalid_request
+        - continuation_expired
+        - invalid_continuation
     post:
       operationId: createHook
       summary: Create a hook and disclose its secret once
@@ -7856,6 +7887,10 @@ paths:
         - $ref: '#/components/parameters/Next'
       x-albedo-audience: extension
       x-albedo-recovery: safe-read
+      x-albedo-problem-codes:
+        - invalid_request
+        - continuation_expired
+        - invalid_continuation
     post:
       operationId: deliverWebhook
       summary: Accept signed external data durably
@@ -8128,6 +8163,11 @@ paths:
       responses:
         '201':
           description: Successful result.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+            ETag:
+              $ref: '#/components/headers/DiscordBotETag'
           content:
             application/json:
               schema:
@@ -8173,6 +8213,9 @@ paths:
       responses:
         '200':
           description: Successful result.
+          headers:
+            ETag:
+              $ref: '#/components/headers/DiscordBotETag'
           content:
             application/json:
               schema:
@@ -8201,12 +8244,15 @@ paths:
       x-albedo-recovery: safe-read
     patch:
       operationId: patchDiscordBot
-      summary: Edit a Discord bot at an observed revision
+      summary: Edit a Discord bot at an observed ETag
       tags:
         - discord
       responses:
         '200':
           description: Successful result.
+          headers:
+            ETag:
+              $ref: '#/components/headers/DiscordBotETag'
           content:
             application/json:
               schema:
@@ -8231,15 +8277,19 @@ paths:
           $ref: '#/components/responses/Problem404'
         '412':
           $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
       description:
-        A token or enabled change restarts or stops the bot process. A stale
-        revision is 412 precondition_failed.
+        A token or enabled change restarts or stops the bot process. A missing
+        If-Match header is 428 precondition_required and a stale ETag is 412
+        precondition_failed.
       parameters:
         - name: bot_id
           in: path
           required: true
           schema:
             $ref: '#/components/schemas/ID'
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         content:
@@ -8249,6 +8299,10 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: extension
       x-albedo-recovery: refresh-before-edit
+      x-albedo-problem-codes:
+        - invalid_request
+        - precondition_required
+        - precondition_failed
     delete:
       operationId: deleteDiscordBot
       summary: Delete a Discord bot and its channel and DM settings
@@ -8273,24 +8327,29 @@ paths:
           $ref: '#/components/responses/Problem406'
         '503':
           $ref: '#/components/responses/Problem503'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
         '404':
           $ref: '#/components/responses/Problem404'
         '412':
           $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
       parameters:
         - name: bot_id
           in: path
           required: true
           schema:
             $ref: '#/components/schemas/ID'
-        - name: revision
-          in: query
-          required: true
-          schema:
-            type: integer
-            minimum: 1
+        - $ref: '#/components/parameters/IfMatch'
       x-albedo-audience: extension
       x-albedo-recovery: no-automatic-replay
+      x-albedo-problem-codes:
+        - invalid_request
+        - precondition_required
+        - precondition_failed
   /extensions/discord/bots/{bot_id}/guilds:
     get:
       operationId: listDiscordGuilds
@@ -8363,6 +8422,7 @@ paths:
           $ref: '#/components/responses/Problem404'
       description:
         Delivery off removes the channel; threads follow their parent channel.
+        Any change to the bot's channels gives it a new DiscordBotETag.
       parameters:
         - name: bot_id
           in: path
@@ -8451,7 +8511,7 @@ paths:
           $ref: '#/components/responses/Problem404'
       description:
         A null name is resolved from Discord when the bot is online. Allowing
-        removes a pending request.
+        removes a pending request and gives the bot a new DiscordBotETag.
       parameters:
         - name: bot_id
           in: path
@@ -8498,7 +8558,9 @@ paths:
           $ref: '#/components/responses/Problem503'
         '404':
           $ref: '#/components/responses/Problem404'
-      description: The owner cannot be removed (400).
+      description:
+        The owner cannot be removed (400). Removing a person gives the bot a new
+        DiscordBotETag.
       parameters:
         - name: bot_id
           in: path
@@ -10358,6 +10420,17 @@ components:
       description:
         Opaque strong validator for the complete canonical JSON representation.
         Mutation envelopes carry their resource validator inside the body.
+      schema:
+        $ref: '#/components/schemas/ETag'
+    DiscordBotETag:
+      description:
+        Strong validator for the Discord bot's configuration, from a revision
+        that advances on every configuration write - its name, owner, enabled
+        flag, token, channels, and DM allow list - a token change included,
+        though the token is never shown. It does not change with the bot's live
+        gateway state, user, or pending DM requests. PATCH and DELETE compare
+        If-Match with the revision inside the write's transaction. A client
+        whose copy is older gets 412 and reads the bot again.
       schema:
         $ref: '#/components/schemas/ETag'
     Location:
@@ -20853,14 +20926,18 @@ components:
           x-max-utf8-bytes: 4096
           maxLength: 4096
         delay_seconds:
-          type: integer
-          minimum: 0
-          maximum: 31536000
+          anyOf:
+            - type: integer
+              minimum: 0
+              maximum: 31536000
+            - type: 'null'
           default: 0
         every_seconds:
-          type: integer
-          minimum: 60
-          maximum: 31536000
+          anyOf:
+            - type: integer
+              minimum: 60
+              maximum: 31536000
+            - type: 'null'
       required: [session_id, kind, prompt]
       additionalProperties: false
       allOf:
@@ -20869,10 +20946,14 @@ components:
               kind:
                 const: once
           then:
-            not:
-              required: [every_seconds]
+            properties:
+              every_seconds:
+                type: 'null'
           else:
             required: [every_seconds]
+            properties:
+              every_seconds:
+                type: integer
     SchedulePatch:
       type: object
       properties:
@@ -20885,9 +20966,11 @@ components:
           x-max-utf8-bytes: 4096
           maxLength: 4096
         delay_seconds:
-          type: integer
-          minimum: 0
-          maximum: 31536000
+          anyOf:
+            - type: integer
+              minimum: 0
+              maximum: 31536000
+            - type: 'null'
         every_seconds:
           anyOf:
             - type: integer
@@ -21213,9 +21296,12 @@ components:
           $ref: '#/components/schemas/DiscordID'
         enabled:
           type: boolean
-        revision:
-          type: integer
-          minimum: 1
+        etag:
+          allOf:
+            - $ref: '#/components/schemas/ETag'
+          description:
+            The bot's configuration revision, as the DiscordBotETag header
+            describes.
         state:
           type: string
           enum: [disabled, connecting, online, reconnecting, failed]
@@ -21250,7 +21336,7 @@ components:
           name,
           owner_id,
           enabled,
-          revision,
+          etag,
           state,
           detail,
           user,
@@ -21315,9 +21401,6 @@ components:
     DiscordBotPatch:
       type: object
       properties:
-        revision:
-          type: integer
-          minimum: 1
         name:
           type: string
           minLength: 1
@@ -21331,7 +21414,6 @@ components:
           pattern: ^[0-9]{17,20}$
         enabled:
           type: boolean
-      required: [revision]
       additionalProperties: false
     DiscordDeletion:
       type: object

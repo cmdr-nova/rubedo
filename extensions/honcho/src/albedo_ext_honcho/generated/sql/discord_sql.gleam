@@ -61,18 +61,6 @@ pub fn finish(db db: sqlight.Connection, id id: Int) -> Result(Nil, String) {
   )
 }
 
-/// Generated from src/albedo_ext_honcho/discord/sql/forget_epoch.sql
-pub fn forget_epoch(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM honcho_owner_epochs WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
-  )
-}
-
 /// Generated from src/albedo_ext_honcho/discord/sql/forget_jobs.sql
 pub fn forget_jobs(
   db db: sqlight.Connection,

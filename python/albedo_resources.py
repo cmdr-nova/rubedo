@@ -15,6 +15,7 @@ import os
 import struct
 import subprocess
 import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 import albedo_memory
@@ -241,6 +242,14 @@ def session_record(owner: dict, processes: list[dict]) -> dict:
         "total": total,
         "processes": sorted(processes, key=lambda p: (p["job_id"] or "", p["pid"])),
     }
+
+
+async def _no_jobs() -> dict[str, int]:
+    """The local job owner supplies groups when the run binding is active."""
+    return {}
+
+
+local_job_groups: Callable[[], Awaitable[dict[str, int]]] = _no_jobs
 
 
 async def collect(

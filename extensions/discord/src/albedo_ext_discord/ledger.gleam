@@ -1,8 +1,15 @@
 //// Durable Discord bots: one per session, the channels each one sees, the
 //// people allowed to DM it, refused DMs, and the newest message seen in each
-//// channel. Tokens leave this module only through `runnable`, for the bot
-//// process environment. The handles and message numbers the session uses
-//// are in `refs`.
+//// channel. Bot tokens are staged in `creds.json` under top-level `"discord"`
+//// (`credentials.replace`), and `discord_bots.token` holds the reference that
+//// selects the active one, with a copy in `token_ref` that marks it as a
+//// reference. A token write that fails or is interrupted before its SQLite
+//// commit leaves the bot on its previous token. A token saved by an older
+//// build stays in `token` with no matching marker and is read as it is. Tokens
+//// leave this module only through `runnable` / `runnable_at` (for the bot
+//// process environment) and `tokens_at` with `resolve_token` (for ingest and
+//// memory checks). The handles and message numbers the session uses are in
+//// `refs`.
 
 import albedo_clock
 import albedo_ext_discord/generated/sql/bots_sql
@@ -13,11 +20,15 @@ import albedo_sqlite
 
 import albedo_bytes/scalars
 import albedo_ext_discord/generated/sql/refs_sql
+import albedo_sdk/credentials
 import albedo_sdk/input
 import albedo_sdk/mail
+import albedo_sdk/session_info
 import albedo_sdk/sessions
+import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/bit_array
+import gleam/dict
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -54,8 +65,15 @@ pub type Overview {
 }
 
 /// What the manager needs to run a bot.
+/// A bot to keep connected. `token` is its token, or why it could not be
+/// read; one unreadable token never hides the other bots.
 pub type Runnable {
-  Runnable(id: String, token: String, enabled: Bool)
+  Runnable(
+    id: String,
+    session: String,
+    token: Result(String, String),
+    enabled: Bool,
+  )
 }
 
 pub type Channel {
@@ -105,12 +123,90 @@ pub fn initialise(
   use _ <- result.try(inbox.initialise(db))
   storage.query(db, fn(connection) {
     use _ <- result.try(ledger_sql.initialise_schema(db: connection))
+    // `token_ref` holds a copy of `token` when that is a staged-secret
+    // reference (`credentials.SecretColumn`).
+    use _ <- result.try(ledger_sql.add_token_ref(db: connection))
     use _ <- result.try(refs_sql.initialise_schema(db: connection))
     use _ <- result.try(memory_sql.initialise(connection))
     // A fresh install runs before the host creates sessions. Only existing
     // bots need an epoch backfilled from a previous database.
     use sessions <- result.try(memory_sql.untracked_bots(connection))
     list.try_each(sessions, memory_sql.seed_epoch(connection, _))
+  })
+}
+
+const creds_section = "discord"
+
+/// The bot tokens staged in `creds.json`, or why they could not be read. Read
+/// them outside the writer: the file is read under the settings lock. Only a
+/// bot whose column holds a reference needs them, so an unreadable file
+/// leaves bots with legacy tokens working.
+pub type Tokens =
+  Result(credentials.Staged, String)
+
+pub fn tokens_at(home: String) -> Tokens {
+  credentials.staged(home, creds_section)
+}
+
+/// Whether a bot's column names a token `tokens` lacks, which a rotation
+/// committing between the two reads also shows (`credentials.misses`).
+pub fn token_misses(
+  tokens: Tokens,
+  bot: String,
+  stored: String,
+  marker: Option(String),
+) -> Bool {
+  credentials.misses(tokens, bot, credentials.SecretColumn(stored, marker))
+}
+
+/// Runs `attempt` with the staged tokens, and again with both read afresh
+/// while it answers `Reread` (`credentials.consistently`).
+pub fn with_tokens(
+  home: String,
+  attempt: fn(Tokens) -> Result(credentials.Read(a), e),
+) -> Result(a, e) {
+  credentials.consistently(home, creds_section, attempt)
+}
+
+pub fn no_tokens() -> Tokens {
+  Ok(credentials.no_staged())
+}
+
+/// The token a bot's `discord_bots.token` and `token_ref` select: a staged
+/// token, `""` when its reference names none (as after a move), or a legacy
+/// token kept in SQLite. An error means the bot holds a reference and
+/// `creds.json` could not be read.
+pub fn resolve_token(
+  tokens: Tokens,
+  bot: String,
+  stored: String,
+  marker: Option(String),
+) -> Result(String, String) {
+  credentials.resolve(tokens, bot, credentials.SecretColumn(stored, marker))
+}
+
+/// The token for describing a bot, `""` when it cannot be read.
+fn shown_token(
+  tokens: Tokens,
+  bot: String,
+  stored: String,
+  marker: Option(String),
+) -> String {
+  resolve_token(tokens, bot, stored, marker) |> result.unwrap("")
+}
+
+/// Removes the tokens in creds.json that no bot selects: those of deleted
+/// bots, including the bots a session deletion cascaded, and those an
+/// interrupted create or edit left. It reads the bots under the settings lock
+/// that every token change holds until its cleanup.
+pub fn sweep_tokens(db: storage.Storage, home: String) -> Result(Nil, String) {
+  credentials.sweep(home, creds_section, fn() {
+    use rows <- result.map(storage.reading(db, ledger_sql.token_refs(db: _)))
+    dict.from_list(
+      list.map(rows, fn(row) {
+        #(row.id, credentials.SecretColumn(row.token, row.token_ref))
+      }),
+    )
   })
 }
 
@@ -143,7 +239,7 @@ fn stored_bot(
   )
 }
 
-fn bot_from_row(row: bots_sql.BotRow) -> Bot {
+fn bot_from_row_with_token(row: bots_sql.BotRow, token: String) -> Bot {
   stored_bot(
     row.id,
     row.session,
@@ -154,12 +250,26 @@ fn bot_from_row(row: bots_sql.BotRow) -> Bot {
     row.user_id,
     row.username,
     row.revision,
-    row.token,
+    token,
   )
 }
 
-/// Every session's bots, for the human's Discord page.
-fn overview_from_row(row: bots_sql.OverviewRow) -> Overview {
+fn bot_from_row_at(home: String, row: bots_sql.BotRow) -> Result(Bot, Error) {
+  case row.application_id {
+    Some(_) -> Ok(bot_from_row_with_token(row, ""))
+    None ->
+      Ok(bot_from_row_with_token(
+        row,
+        shown_token(tokens_at(home), row.id, row.token, row.token_ref),
+      ))
+  }
+}
+
+fn overview_from_row_with_tokens(
+  row: bots_sql.OverviewRow,
+  tokens: Tokens,
+) -> Overview {
+  let token = shown_token(tokens, row.id, row.token, row.token_ref)
   Overview(
     stored_bot(
       row.id,
@@ -171,7 +281,7 @@ fn overview_from_row(row: bots_sql.OverviewRow) -> Overview {
       row.user_id,
       row.username,
       row.revision,
-      row.token,
+      token,
     ),
     row.channels,
     row.allowed,
@@ -180,35 +290,85 @@ fn overview_from_row(row: bots_sql.OverviewRow) -> Overview {
 }
 
 pub fn list_all(db: storage.Storage) -> Result(List(Overview), Error) {
-  storage.snapshot(db, bots_sql.list_all(db: _))
-  |> result.map_error(Storage)
-  |> result.map(list.map(_, overview_from_row))
+  list_all_at(db, settings.home())
+}
+
+pub fn list_all_at(
+  db: storage.Storage,
+  home: String,
+) -> Result(List(Overview), Error) {
+  use rows <- result.try(
+    storage.snapshot(db, bots_sql.list_all(db: _))
+    |> result.map_error(Storage),
+  )
+  let need_tokens =
+    list.any(rows, fn(row) { option.is_none(row.application_id) })
+  let tokens = case need_tokens {
+    True -> tokens_at(home)
+    False -> no_tokens()
+  }
+  Ok(list.map(rows, overview_from_row_with_tokens(_, tokens)))
 }
 
 pub fn overview(db: storage.Storage, id: String) -> Result(Overview, Error) {
-  storage.snapshot(db, bots_sql.overview(db: _, id: id))
-  |> result.map_error(Storage)
-  |> albedo_sqlite.first(missing: NotFound)
-  |> result.map(overview_from_row)
+  overview_at(db, settings.home(), id)
+}
+
+pub fn overview_at(
+  db: storage.Storage,
+  home: String,
+  id: String,
+) -> Result(Overview, Error) {
+  use row <- result.try(
+    storage.snapshot(db, bots_sql.overview(db: _, id: id))
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: NotFound),
+  )
+  let tokens = case row.application_id {
+    Some(_) -> no_tokens()
+    None -> tokens_at(home)
+  }
+  Ok(overview_from_row_with_tokens(row, tokens))
 }
 
 pub fn find(db: storage.Storage, id: String) -> Result(Bot, Error) {
-  storage.snapshot(db, find_on(_, id))
+  find_at(db, settings.home(), id)
 }
 
-fn find_on(connection: sqlight.Connection, id: String) -> Result(Bot, Error) {
+pub fn find_at(
+  db: storage.Storage,
+  home: String,
+  id: String,
+) -> Result(Bot, Error) {
+  use row <- result.try(storage.snapshot(db, find_raw_on(_, id)))
+  bot_from_row_at(home, row)
+}
+
+fn find_raw_on(
+  connection: sqlight.Connection,
+  id: String,
+) -> Result(bots_sql.BotRow, Error) {
   bots_sql.find(db: connection, id: id)
   |> result.map_error(Storage)
   |> albedo_sqlite.first(missing: NotFound)
-  |> result.map(bot_from_row)
 }
 
 /// The bot a session acts through.
 pub fn for_session(db: storage.Storage, session: String) -> Result(Bot, Error) {
-  storage.snapshot(db, bots_sql.for_session(db: _, session: session))
-  |> result.map_error(Storage)
-  |> albedo_sqlite.first(missing: NotFound)
-  |> result.map(bot_from_row)
+  for_session_at(db, settings.home(), session)
+}
+
+pub fn for_session_at(
+  db: storage.Storage,
+  home: String,
+  session: String,
+) -> Result(Bot, Error) {
+  use row <- result.try(
+    storage.snapshot(db, bots_sql.for_session(db: _, session: session))
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: NotFound),
+  )
+  bot_from_row_at(home, row)
 }
 
 /// The enabled bots of `sessions`, each with the names of the channels it
@@ -217,19 +377,39 @@ pub fn armed(
   db: storage.Storage,
   sessions: List(String),
 ) -> Result(List(#(Bot, List(String))), String) {
-  storage.snapshot(db, fn(connection) {
-    use bots <- result.try(
-      bots_sql.armed_bots(
+  armed_at(db, settings.home(), sessions)
+}
+
+pub fn armed_at(
+  db: storage.Storage,
+  home: String,
+  sessions: List(String),
+) -> Result(List(#(Bot, List(String))), String) {
+  use entries <- result.try(
+    storage.snapshot(db, fn(connection) {
+      use bots <- result.try(bots_sql.armed_bots(
         db: connection,
         sessions: json.to_string(json.array(sessions, json.string)),
-      )
-      |> result.map(list.map(_, bot_from_row)),
-    )
-    list.try_map(bots, fn(bot) {
-      ledger_sql.armed(db: connection, id: bot.id)
-      |> result.map(fn(channels) { #(bot, channels) })
-    })
-  })
+      ))
+      list.try_map(bots, fn(bot) {
+        ledger_sql.armed(db: connection, id: bot.id)
+        |> result.map(fn(channels) { #(bot, channels) })
+      })
+    }),
+  )
+  let need_tokens =
+    list.any(entries, fn(entry) { option.is_none({ entry.0 }.application_id) })
+  let tokens = case need_tokens {
+    True -> tokens_at(home)
+    False -> no_tokens()
+  }
+  Ok(
+    list.map(entries, fn(entry) {
+      let #(row, channels) = entry
+      let token = shown_token(tokens, row.id, row.token, row.token_ref)
+      #(bot_from_row_with_token(row, token), channels)
+    }),
+  )
 }
 
 /// Turns a session's bot off on this daemon, for a session that moved; its
@@ -244,15 +424,35 @@ pub fn retire(
 
 /// Bots the manager keeps connected; a session still being imported has none.
 pub fn runnable(db: storage.Storage) -> Result(List(Runnable), Error) {
-  use bots <- result.try(
-    storage.reading(db, ledger_sql.runnable(db: _))
-    |> result.map(
-      list.map(_, fn(row) {
-        #(row.session, Runnable(row.id, row.token, row.enabled == 1))
-      }),
+  runnable_at(db, settings.home())
+}
+
+pub fn runnable_at(
+  db: storage.Storage,
+  home: String,
+) -> Result(List(Runnable), Error) {
+  // The tokens are read before the rows, and both again when a rotation
+  // committed between the two reads.
+  use bots <- result.try({
+    use tokens <- with_tokens(home)
+    use rows <- result.map(
+      storage.reading(db, ledger_sql.runnable(db: _))
+      |> result.map_error(Storage),
     )
-    |> result.map_error(Storage),
-  )
+    let bots =
+      list.map(rows, fn(row) {
+        let token = resolve_token(tokens, row.id, row.token, row.token_ref)
+        #(row.session, Runnable(row.id, row.session, token, row.enabled == 1))
+      })
+    case
+      list.any(rows, fn(row) {
+        token_misses(tokens, row.id, row.token, row.token_ref)
+      })
+    {
+      True -> credentials.Reread(bots)
+      False -> credentials.Answer(bots)
+    }
+  })
   use importing <- result.map(
     sessions.importing(db, list.map(bots, fn(bot) { bot.0 }))
     |> result.map_error(Storage),
@@ -272,47 +472,98 @@ pub fn create(
   token: String,
   owner_id: String,
 ) -> Result(Bot, Error) {
+  create_at(db, settings.home(), session, name, token, owner_id)
+}
+
+pub fn create_at(
+  db: storage.Storage,
+  home: String,
+  session: String,
+  name: String,
+  token: String,
+  owner_id: String,
+) -> Result(Bot, Error) {
   use _ <- result.try(validate_name(name))
   use _ <- result.try(validate_token(token))
   use _ <- result.try(validate_owner(owner_id))
-  storage.query(db, fn(connection) {
-    use standing <- result.try(
-      sessions.standing_in(db, connection, session)
-      |> result.map_error(Storage),
-    )
-    use existing <- result.try(
-      ledger_sql.count_session_bots(db: connection, session: session)
-      |> result.map_error(Storage)
-      |> albedo_sqlite.optional_first
-      |> result.map(option.unwrap(_, 0)),
-    )
-    case standing, existing {
-      None, _ -> Error(SessionNotFound)
-      _, 0 -> {
-        let id = mail.new_id()
+  use _ <- result.try(storage.snapshot(db, check_create_slot(db, _, session)))
+  let id = mail.new_id()
+  // The token is staged in creds.json and the row that stores its reference
+  // is inserted under the settings lock. A failed insert drops the token; a
+  // crash between the two leaves an orphan that `sweep_tokens` removes.
+  use row <- result.map(
+    replace_token(home, id, token, fn(reference) {
+      storage.query(db, fn(connection) {
+        use <- storage.transaction_with(connection, Storage)
+        use _ <- result.try(check_create_slot(db, connection, session))
         use _ <- result.try(
           ledger_sql.insert_bot(
             db: connection,
             id: Some(id),
             session: session,
             name: name,
-            token: token,
+            token: reference,
+            token_ref: Some(reference),
             owner_id: owner_id,
             created_at: Some(albedo_clock.system_ms()),
           )
           |> result.map_error(Storage),
         )
-        find_on(connection, id)
-      }
-      _, _ -> Error(Exists)
-    }
-  })
+        find_raw_on(connection, id)
+      })
+    }),
+  )
+  bot_from_row_with_token(row, token)
+}
+
+fn replace_token(
+  home: String,
+  id: String,
+  token: String,
+  commit: fn(String) -> Result(a, Error),
+) -> Result(a, Error) {
+  credentials.replace(home, creds_section, id, token, commit, Storage)
+}
+
+fn check_create_slot(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  session: String,
+) -> Result(Nil, Error) {
+  use standing <- result.try(
+    sessions.standing_in(db, connection, session)
+    |> result.map_error(Storage),
+  )
+  use existing <- result.try(
+    ledger_sql.count_session_bots(db: connection, session: session)
+    |> result.map_error(Storage)
+    |> albedo_sqlite.optional_first
+    |> result.map(option.unwrap(_, 0)),
+  )
+  case standing, existing {
+    None, _ -> Error(SessionNotFound)
+    // Its activation replaces every imported token, so a bot created now
+    // would lose the one it was given.
+    Some(session_info.Standing(importing: True, ..)), _ -> Error(Conflict)
+    _, 0 -> Ok(Nil)
+    _, _ -> Error(Exists)
+  }
 }
 
 /// One revision guards the whole edit. A new token is a new bot user, so
-/// what READY recorded for the old one is cleared.
+/// what READY recorded for the old one is cleared and the memory epoch rotates.
 pub fn patch(
   db: storage.Storage,
+  id: String,
+  revision: Int,
+  patch: Patch,
+) -> Result(Bot, Error) {
+  patch_at(db, settings.home(), id, revision, patch)
+}
+
+pub fn patch_at(
+  db: storage.Storage,
+  home: String,
   id: String,
   revision: Int,
   patch: Patch,
@@ -320,31 +571,105 @@ pub fn patch(
   use _ <- result.try(check(patch.name, validate_name))
   use _ <- result.try(check(patch.token, validate_token))
   use _ <- result.try(check(patch.owner_id, validate_owner))
-  storage.query(db, fn(connection) {
-    use current <- result.try(find_on(connection, id))
-    use _ <- result.try(case current.revision == revision {
-      True -> Ok(Nil)
-      False -> Error(Conflict)
-    })
-    use _ <- result.try(
-      ledger_sql.update_bot(
-        db: connection,
-        name: patch.name,
-        token: patch.token,
-        owner_id: patch.owner_id,
-        enabled: option.map(patch.enabled, fn(enabled) {
-          case enabled {
-            True -> 1
-            False -> 0
-          }
+  case patch.token {
+    None -> {
+      use row <- result.try(
+        storage.query(db, fn(connection) {
+          use <- storage.transaction_with(connection, Storage)
+          apply_patch(db, connection, id, revision, patch, None)
         }),
-        id: id,
-        revision: revision,
       )
-      |> result.map_error(Storage),
-    )
-    find_on(connection, id)
+      bot_from_row_at(home, row)
+    }
+    Some(token) -> {
+      use _ <- result.try(storage.snapshot(db, check_revision(_, id, revision)))
+      // The new token is staged under a fresh name while the bot keeps its
+      // old one, and the revision-checked update, which also rotates the
+      // memory epoch, selects it. The settings lock is held from the stage
+      // to the cleanup, so cleanup and sweeps order by that commit, never by
+      // a clock.
+      use row <- result.map(
+        replace_token(home, id, token, fn(reference) {
+          storage.query(db, fn(connection) {
+            use <- storage.transaction_with(connection, Storage)
+            apply_patch(db, connection, id, revision, patch, Some(reference))
+          })
+        }),
+      )
+      bot_from_row_with_token(row, token)
+    }
+  }
+}
+
+fn check_revision(
+  connection: sqlight.Connection,
+  id: String,
+  revision: Int,
+) -> Result(bots_sql.BotRow, Error) {
+  use current <- result.try(find_raw_on(connection, id))
+  case current.revision == revision {
+    True -> Ok(current)
+    False -> Error(Conflict)
+  }
+}
+
+fn apply_patch(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  id: String,
+  revision: Int,
+  patch: Patch,
+  stored_token: Option(String),
+) -> Result(bots_sql.BotRow, Error) {
+  use current <- result.try(check_revision(connection, id, revision))
+  use _ <- result.try(case stored_token {
+    Some(_) -> ensure_settled(db, connection, current.session)
+    None -> Ok(Nil)
   })
+  use _ <- result.try(
+    ledger_sql.update_bot(
+      db: connection,
+      name: patch.name,
+      token: stored_token,
+      token_ref: stored_token,
+      owner_id: patch.owner_id,
+      enabled: option.map(patch.enabled, fn(enabled) {
+        case enabled {
+          True -> 1
+          False -> 0
+        }
+      }),
+      id: id,
+      revision: revision,
+    )
+    |> result.map_error(Storage),
+  )
+  use _ <- result.try(case stored_token {
+    Some(_) ->
+      memory_sql.rotate_epoch(db: connection, session: current.session)
+      |> result.map_error(Storage)
+    None -> Ok(Nil)
+  })
+  find_raw_on(connection, id)
+}
+
+/// Refuses a token edit to a session a transfer is still importing, as
+/// `Conflict`: its activation replaces every imported token, so the edit
+/// would be lost. Checked in the writer transaction that saves the token, so
+/// it orders with the activation.
+fn ensure_settled(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  session: String,
+) -> Result(Nil, Error) {
+  use standing <- result.try(
+    sessions.standing_in(db, connection, session)
+    |> result.map_error(Storage),
+  )
+  case standing {
+    Some(session_info.Standing(importing: True, ..)) -> Error(Conflict)
+    _ -> Ok(Nil)
+  }
 }
 
 fn check(
@@ -362,16 +687,41 @@ pub fn delete(
   id: String,
   revision: Int,
 ) -> Result(Bot, Error) {
-  storage.query(db, fn(connection) {
-    use current <- result.try(find_on(connection, id))
-    use _ <- result.try(case current.revision == revision {
-      True -> Ok(Nil)
-      False -> Error(Conflict)
-    })
-    ledger_sql.delete(db: connection, id: id)
-    |> result.map_error(Storage)
-    |> result.replace(current)
-  })
+  delete_at(db, settings.home(), id, revision)
+}
+
+pub fn delete_at(
+  db: storage.Storage,
+  home: String,
+  id: String,
+  revision: Int,
+) -> Result(Bot, Error) {
+  // Read before the delete, which the reply describes, and before the
+  // writer, since creds.json is read under the settings lock. The delete
+  // does not need it: an unreadable file only blanks the token it describes.
+  let tokens = tokens_at(home)
+  use row <- result.map(
+    storage.query(db, fn(connection) {
+      use <- storage.transaction_with(connection, Storage)
+      use row <- result.try(check_revision(connection, id, revision))
+      ledger_sql.delete(db: connection, id: id)
+      |> result.map_error(Storage)
+      |> result.replace(row)
+    }),
+  )
+  // The bot keeps its token until its row is gone. A failure to remove the
+  // token here leaves it for `sweep_tokens`.
+  let _ =
+    credentials.forget(
+      home,
+      creds_section,
+      id,
+      credentials.SecretColumn(row.token, row.token_ref),
+    )
+  bot_from_row_with_token(
+    row,
+    shown_token(tokens, id, row.token, row.token_ref),
+  )
 }
 
 /// What READY said the bot is.
@@ -431,6 +781,14 @@ pub fn channel_config(
 }
 
 /// "off" removes the row: no row means the bot does not see the channel.
+/// A configuration write to the bot other than its own fields, a channel or
+/// an allowed person, is a new revision, so a client's older copy no longer
+/// matches.
+fn bump(connection: sqlight.Connection, bot: String) -> Result(Nil, Error) {
+  ledger_sql.bump_revision(db: connection, id: bot)
+  |> result.map_error(Storage)
+}
+
 pub fn set_channel(
   db: storage.Storage,
   bot: String,
@@ -442,7 +800,9 @@ pub fn set_channel(
   })
   use _ <- result.try(validate_snowflake(channel.channel_id, "channel id"))
   storage.query(db, fn(connection) {
-    use _ <- result.try(find_on(connection, bot))
+    use <- storage.transaction_with(connection, Storage)
+    use _ <- result.try(find_raw_on(connection, bot))
+    use _ <- result.try(bump(connection, bot))
     case channel.delivery {
       "off" ->
         ledger_sql.delete_channel(
@@ -497,7 +857,9 @@ pub fn allow(
 ) -> Result(Allowed, Error) {
   use _ <- result.try(validate_snowflake(user_id, "user id"))
   storage.query(db, fn(connection) {
-    use _ <- result.try(find_on(connection, bot))
+    use <- storage.transaction_with(connection, Storage)
+    use _ <- result.try(find_raw_on(connection, bot))
+    use _ <- result.try(bump(connection, bot))
     use _ <- result.try(
       ledger_sql.upsert_allowed_user(
         db: connection,
@@ -518,17 +880,26 @@ pub fn allow(
   })
 }
 
+/// Deletes one row of the bot's; with `configuration`, the row is part of
+/// the bot's configuration, so its revision advances with the delete.
 fn remove(
   db: storage.Storage,
   bot: String,
+  configuration: Bool,
   delete: fn(sqlight.Connection) -> Result(List(String), String),
 ) -> Result(Nil, Error) {
   storage.query(db, fn(connection) {
-    use _ <- result.try(find_on(connection, bot))
-    delete(connection)
-    |> result.map_error(Storage)
-    |> albedo_sqlite.first(missing: NotFound)
-    |> result.replace(Nil)
+    use <- storage.transaction_with(connection, Storage)
+    use _ <- result.try(find_raw_on(connection, bot))
+    use _ <- result.try(
+      delete(connection)
+      |> result.map_error(Storage)
+      |> albedo_sqlite.first(missing: NotFound),
+    )
+    case configuration {
+      True -> bump(connection, bot)
+      False -> Ok(Nil)
+    }
   })
 }
 
@@ -537,15 +908,17 @@ pub fn disallow(
   bot: String,
   user_id: String,
 ) -> Result(Nil, Error) {
-  remove(db, bot, ledger_sql.disallow(db: _, bot: bot, user_id: user_id))
+  remove(db, bot, True, ledger_sql.disallow(db: _, bot: bot, user_id: user_id))
 }
 
+/// A pending request is not configuration, so dismissing one leaves the
+/// revision.
 pub fn dismiss(
   db: storage.Storage,
   bot: String,
   user_id: String,
 ) -> Result(Nil, Error) {
-  remove(db, bot, ledger_sql.dismiss(db: _, bot: bot, user_id: user_id))
+  remove(db, bot, False, ledger_sql.dismiss(db: _, bot: bot, user_id: user_id))
 }
 
 /// Whether `user_id` may DM the bot, and so be DMed by it.

@@ -269,9 +269,10 @@ turn ended, the model would only receive it after already reporting to the user.
 
 The kernel's [`albedo_notices`](../python/albedo_notices.py) chooses each
 notice's key and sends `{key, display, text}` to `jobs.completed` or
-`cells.completed`
-([`sdk/notice`](../packages/albedo_sdk/src/albedo_sdk/notice.gleam)), posted
-`Once` under that key. It watches the notice until everything it names was read,
+`cells.completed`. [The SDK](../packages/albedo_sdk/src/albedo_sdk/notice.gleam)
+posts the notice as `Once` under that key. The job route also accepts metadata
+from local and remote jobs so kernels can deliver notices across daemon
+upgrades. The kernel watches the notice until everything it names was read,
 awaited, or stopped here, then withdraws it by key (`jobs.withdraw`,
 `cells.withdraw`). A cell awaits `albedo_notices.settle` before it reports its
 result, so a notice made obsolete by the cell is withdrawn before the step can

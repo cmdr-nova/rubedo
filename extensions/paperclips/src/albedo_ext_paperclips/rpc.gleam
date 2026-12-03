@@ -6,6 +6,7 @@ import albedo_ext_paperclips/ledger as paperclips
 import albedo_sdk/rpc
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/option.{Some}
 import gleam/result
@@ -17,10 +18,21 @@ pub fn handle(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
+  handle_with(store, cwd, session, fn(_, _, _) { Nil }, method, args)
+}
+
+pub fn handle_with(
+  store: paperclips.Store,
+  cwd: String,
+  session: String,
+  invalidate: fn(List(String), List(String), Bool) -> Nil,
+  method: String,
+  args: dynamic.Dynamic,
+) -> Result(json.Json, #(String, String)) {
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(store, cwd, session, method, args) },
+    fn(method, args) { dispatch(store, cwd, session, invalidate, method, args) },
     describe,
   )
 }
@@ -36,15 +48,31 @@ fn describe(error: paperclips.Error) -> #(String, String) {
 
 fn parse(
   args: dynamic.Dynamic,
+  allowed: List(String),
   decoder: decode.Decoder(a),
 ) -> Result(a, paperclips.Error) {
-  rpc.args(args, decoder, paperclips.Invalid("invalid vent arguments"))
+  rpc.args(args, allowed, decoder, paperclips.Invalid("invalid vent arguments"))
+}
+
+fn invalidate_vent(
+  invalidate: fn(List(String), List(String), Bool) -> Nil,
+  vent: paperclips.Vent,
+) -> Nil {
+  invalidate(
+    [
+      "/extensions/paperclips/items/" <> int.to_string(vent.id),
+      "/extensions/paperclips/items",
+    ],
+    [],
+    True,
+  )
 }
 
 fn dispatch(
   store: paperclips.Store,
   cwd: String,
   session: String,
+  invalidate: fn(List(String), List(String), Bool) -> Nil,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, paperclips.Error) {
@@ -59,10 +87,11 @@ fn dispatch(
       }
       use #(topic, message, title, suggestion) <- result.try(parse(
         args,
+        ["topic", "message", "title", "suggestion"],
         decoder,
       ))
       use topic <- result.try(paperclips.parse_topic(topic))
-      paperclips.create(
+      use vent <- result.try(paperclips.create(
         store,
         cwd,
         topic,
@@ -70,8 +99,9 @@ fn dispatch(
         message,
         suggestion,
         Some(session),
-      )
-      |> result.map(paperclips.to_json)
+      ))
+      invalidate_vent(invalidate, vent)
+      Ok(paperclips.to_json(vent))
     }
     "paperclips.resolve" -> {
       let decoder = {
@@ -79,16 +109,17 @@ fn dispatch(
         use note <- decode.field("note", decode.string)
         decode.success(#(id, note))
       }
-      use #(id, note) <- result.try(parse(args, decoder))
-      paperclips.resolve(store, id, note, session)
-      |> result.map(paperclips.to_json)
+      use #(id, note) <- result.try(parse(args, ["id", "note"], decoder))
+      use vent <- result.try(paperclips.resolve(store, id, note, session))
+      invalidate_vent(invalidate, vent)
+      Ok(paperclips.to_json(vent))
     }
     "paperclips.list" -> {
       let decoder = {
         use limit <- decode.optional_field("limit", 20, decode.int)
         decode.success(limit)
       }
-      use limit <- result.try(parse(args, decoder))
+      use limit <- result.try(parse(args, ["limit"], decoder))
       paperclips.list(store, limit)
       |> result.map(json.array(_, paperclips.to_json))
     }

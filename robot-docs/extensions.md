@@ -234,7 +234,19 @@ provider contracts:
   preconditions, revision validators, and paging tokens shared with the daemon.
   It reads `Accept` headers through `albedo_web/accept`.
 - [`sdk/worker`](../packages/albedo_sdk/src/albedo_sdk/worker.gleam) handles
-  owned worker startup and adoption.
+  owned worker startup, trap-exit custom lifetime loops (`spawn_owned`),
+  adoption, and bounded parallel shutdown (`close_all`), while
+  [`sdk/supervisor_owner`](../packages/albedo_sdk/src/albedo_sdk/supervisor_owner.gleam)
+  supervises background extension managers against the store owner with explicit
+  `supervisor.restart_tolerance`. Its `start_owned` answers the owner's PID,
+  which outlives the supervisor's restarts and exits once the supervisor gives
+  up or the store closes. Monitor it, not a restarted child, to learn when
+  nothing the supervisor runs will return.
+- [`sdk/helper_port`](../packages/albedo_sdk/src/albedo_sdk/helper_port.gleam)
+  manages long-lived line-delimited JSON helper ports: `open` monitors the
+  spawned reader before handshake, `max_line_bytes` (16 MiB) bounds incomplete
+  line buffers with `albedo_process.collect_over` before idle waits, and `close`
+  waits synchronously for reader and port shutdown.
 - [`sdk/startup`](../packages/albedo_sdk/src/albedo_sdk/startup.gleam) records
   boot-stage timing under `ALBEDO_BOOT_TIMING=1`.
 - [`sdk/host`](../packages/albedo_sdk/src/albedo_sdk/host.gleam) defines the
@@ -264,12 +276,45 @@ provider contracts:
 - [`sdk/rpc`](../packages/albedo_sdk/src/albedo_sdk/rpc.gleam) handles host-call
   dispatch and argument decoding.
 - [`sdk/selection`](../packages/albedo_sdk/src/albedo_sdk/selection.gleam)
-  defines the `Selection` record of the `selection` capability, which reports
-  whether an extension is enabled by default, whether the session permits it,
-  and which models have a raised context cap.
-  [Core selection](../apps/albedo/src/albedo/composition/selection.gleam) builds
-  it. `session_allows` checks the session override for a globally enabled
-  extension, and a failed read denies delivery.
+  defines the `Selection` record of the `selection` capability (whether an
+  extension is enabled by default, whether the session permits a globally
+  enabled extension, and which models have a raised context cap) together with
+  `default_in`, `with_effective_default`, `session_enabled`,
+  `session_enabled_in`, `deliverable`, and `deliverable_in`. These read the
+  global defaults that core selection publishes to the `extension_defaults`
+  table
+  ([`grants.publish`](../packages/albedo_sdk/src/albedo_sdk/extension/grants.gleam)),
+  never `extensions.json`, so they are safe inside a writer callback. Check a
+  delivery with `deliverable_in` inside the transaction that records it, so a
+  default change, session choice, or move that commits first refuses it. A value
+  read before the writer can be stale by commit. See
+  [the writer rule](contributing.md#keep-actor-handlers-responsive).
+  `Selection.enabled_by_default` reads settings and is for code outside a
+  writer. Core selection publishes the defaults under the settings lock:
+  - at install, once the schema has committed and before any startup plugin
+    delivers;
+  - after successfully saving `extensions.json` (`selection.save_then_publish`).
+    Delivery continues to use the last published defaults until publication
+    commits. If publication fails after the save, reconciliation can retry it. A
+    settings group committed to its recovery journal follows the normal settings
+    recovery procedure if file replacement is interrupted;
+  - for every `extensions` settings patch, including one that changes no file,
+    so repeating a patch brings SQLite up to date;
+  - and whenever `selection.reconcile_defaults` finds the published defaults
+    behind `extensions.json`, as after a hand edit. Session preparation, a
+    settings read, and each maintenance sweep check this with one reader query
+    and take the settings lock only for a change, so a hand edit reaches
+    deliveries within one sweep even while no session is prepared.
+    [Core selection](../apps/albedo/src/albedo/composition/selection.gleam)
+    builds the capability and supplies the global defaults callback in
+    [`core_tables.Tables`](../packages/albedo_sdk/src/albedo_sdk/core_tables.gleam).
+    `session_enabled` resolves explicit `session_extensions` overrides over the
+    global default (letting per-session opt-ins run even when globally
+    disabled), and `deliverable` adds
+    `Standing(importing: False, moved: False)`. Inbound pollers, workers, and
+    HTTP intake (`mcp`, `photon`, `discord`, `webhooks`, `honcho`) gate delivery
+    on `deliverable` / `deliverable_in` under `capability.Selection` without
+    requiring `Sessions`. Failed reads deny delivery.
 - [`sdk/command`](../packages/albedo_sdk/src/albedo_sdk/command.gleam) defines
   session command declarations and state operations.
 - [`sdk/follow`](../packages/albedo_sdk/src/albedo_sdk/follow.gleam) defines
@@ -283,8 +328,11 @@ provider contracts:
   defines the compaction `Strategy` contract, its `Context`, and request
   preparation. See [compaction](compaction.md).
 - [`sdk/transfer`](../packages/albedo_sdk/src/albedo_sdk/transfer.gleam) defines
-  transfer adapters, the tables and files a session's move carries, and
-  `occurred_in`. See [moving a session](workspaces.md#moving-a-session).
+  transfer adapters (`Adapter`, including `redacted` TEXT columns replaced on
+  export by a random `credentials` reference that names no secret, `disabled`
+  INTEGER flags exported as `0`, and `activate` notes for the move's report),
+  the tables and files a session's move carries, and `occurred_in`. See
+  [moving a session](workspaces.md#moving-a-session).
 - [`sdk/client_api`](../packages/albedo_sdk/src/albedo_sdk/client_api.gleam)
   defines declarative client HTTP operations.
 - [`sdk/imagegen`](../packages/albedo_sdk/src/albedo_sdk/imagegen.gleam) defines
@@ -316,18 +364,28 @@ provider contracts:
   maintains the registry of declared extension settings and validates their
   values. See [extension settings](#extension-settings).
 - [`sdk/credentials`](../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
-  handles credential recovery, persistence, notifications, `mcp_secrets`, and
-  `update_section` updates to an extension-owned section of `creds.json`. Only
-  the sections in `credentials.extension_sections` (`honcho`, `mcp`) are
-  writable this way; `accounts` and every other section belong to the host's
-  credential store. Its `change` callback may update other sections under the
-  reentrant settings lock, and the document is reread before merging so those
-  writes survive. A nested update to a section whose update is already running
-  fails before its callback runs, so the outer update's result is what persists.
-  Homes match by the settings lock's absolute path, and an outer update whose
-  section changed underneath it fails rather than overwrite that change. `text`
-  and `lenient_text` treat missing or non-string credential fields as empty
-  strings.
+  handles credential recovery, persistence, notifications, `mcp_secrets`,
+  `section` reads of a named service section in `creds.json` (a missing file or
+  section reads as empty), and `update_section` updates to an extension-owned
+  section. Only the sections in `credentials.extension_sections` (`discord`,
+  `honcho`, `mcp`, `webhooks`) are writable this way, and an empty result
+  removes the section. `accounts` and every other section belong to the host's
+  credential store; `promote_section` is the one path that moves an extension's
+  legacy section into `accounts.<section>`, in a single write. The `change`
+  callback may update other sections under the reentrant settings lock, and the
+  document is reread before merging so those writes survive. A nested update to
+  a section whose update is already running fails before its callback runs, so
+  the outer update's result is what persists. Homes match by the settings lock's
+  absolute path, and an outer update whose section changed underneath it fails
+  rather than overwrite that change. `promote_section` rereads the document
+  after its `account` callback and refuses to promote a legacy section that
+  callback changed. `replace`, `forget`, `sweep`, `staged`, `resolve`,
+  `is_reference`, `unusable`, and `SecretColumn` implement
+  [staged extension secrets](auth.md#staged-extension-secrets), and
+  [`sdk/credential_sweeper`](../packages/albedo_sdk/src/albedo_sdk/credential_sweeper.gleam)
+  runs an extension's sweep at startup and every `interval_ms` under its store.
+  `text` and `lenient_text` treat missing or non-string credential fields as
+  empty strings.
 - [`sdk/key_accounts`](../packages/albedo_sdk/src/albedo_sdk/key_accounts.gleam)
   builds typed snapshots of profile-bound key accounts. `fast_mode` selects the
   current connection before invoking the provider's support callback, and a
@@ -378,8 +436,12 @@ The SDK also provides these helpers:
   SDK modules (`read`, `object`, `with_lock`, `commit_group`, `mcp_secrets`).
   `albedo_extension_raw_store` blocks `albedo_sdk/settings_documents` in
   extension and shared-library code, which instead uses
-  `settings.read_extension_section`, `credentials.mcp_secrets`, and
-  `credentials.update_section`.
+  `settings.read_extension_section`, `credentials.mcp_secrets`,
+  `credentials.section`, and `credentials.update_section`. An extension that
+  must keep a credential consistent with its own tables stages it
+  ([staged extension secrets](auth.md#staged-extension-secrets)). It must not
+  take `settings_store.lock` inside a writer callback. Holding the lock while
+  waiting for the writer is the allowed order, which `credentials.replace` uses.
 - [`sdk/host_resources`](../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam)
   exposes what the host lends the SDK outside any session. That includes
   Albedo's `priv` directory, the two Python launch policies (`open_python` for a
@@ -740,11 +802,14 @@ with no extension, no tables, and every capability. Do not call `storage.new`,
 `storage.ledger`, `storage.core`, `storage.is_host`, `storage.require_host`, or
 `storage.reads_any_session_or_bound` from an extension.
 
-Register a generated query or a callback that calls owner-local generated
-queries in `CleanPlugin`. The host runs it on the session deletion transaction's
-connection. Register owner-local generated migration scripts with
-`SchemaMigration`, and keep any required ordering and backfill in the owning
-migration callback.
+A table keyed by session references `sessions(id)` with `ON DELETE CASCADE`, and
+session deletion removes its rows. For rows a cascade cannot reach, register a
+generated query or a callback that calls owner-local generated queries in
+`CleanPlugin`. The host runs it on the session deletion transaction's
+connection, for every installed extension, so skip a table that does not exist
+yet. See [database access](contributing.md#use-marmot-for-database-access).
+Register owner-local generated migration scripts with `SchemaMigration`, and
+keep any required ordering and backfill in the owning migration callback.
 
 Nothing parses query SQL to check its table scope at run time, though
 `storage.declares_table` checks declared tables at run time for operations such
@@ -983,12 +1048,11 @@ choice. Global defaults confer no explicit grant.
 
 Use `effective_grant_in` and `acquire_effective_grant_in` for deliveries
 authorized by the daemon default or an explicit choice. Call them inside
-`selection.with_effective_default`, passing it the
-`Selection.enabled_by_default` lookup. It observes the setting on the writer and
-commits any revocations before your callback starts its transaction. A session
-choice takes precedence. Equivalent enabled choices keep the same token.
-Disabling the effective selection revokes it, so an earlier delivery cannot
-reuse it after re-enrollment.
+`selection.with_effective_default`, which reads the published default on the
+writer, passes it to your callback, and commits any revocations before your
+callback starts its transaction. A session choice takes precedence. Equivalent
+enabled choices keep the same token. Disabling the effective selection revokes
+it, so an earlier delivery cannot reuse it after re-enrollment.
 
 ## Extension capabilities
 
@@ -1021,7 +1085,7 @@ constructor. A record update such as
 | `History`         | none (the SDK reads another session's history)                                                                                       |
 | `Correspondence`  | none (the SDK reads and changes another session's letters)                                                                           |
 | `Remote`          | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`                                             |
-| `Intake`          | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`                                               |
+| `Intake`          | `intake_port` on `Daemon`, `Preparation`, `host.Context` and `command.Invocation`, and `transfer.BindingsContext.intake_url`         |
 | `ShellOutput`     | `host.Context.read_shell_output`                                                                                                     |
 | `Upstream`        | `Daemon.upstream`                                                                                                                    |
 | `Models`          | `Daemon.models` and `Daemon.efforts`                                                                                                 |
@@ -1081,8 +1145,9 @@ with a stand-in of the same type:
   `Error(Nil)` as it does while the listener is down, and job book reads return
   `Unavailable` with that text.
 - `Daemon.models`, the reader `Daemon.efforts` returns, `Daemon.sessions`, and
-  the selection's `raised_caps` return an empty list, while `session_allows` and
-  `enabled_by_default` return `False`. `invalidate` and `tell_refused` do
+  the selection's `raised_caps` return an empty list, while `session_allows`,
+  `enabled_by_default`, `session_enabled`, `session_enabled_in`, `deliverable`,
+  and `deliverable_in` return `False`. `invalidate` and `tell_refused` do
   nothing, `hook_gone` returns the refusal text as its description, and
   `intake_url` returns `None`.
 - On `host.Context`, a denied `Providers` capability passes empty lists for
@@ -1115,9 +1180,11 @@ and `host.Context.peers`, both gated under `capability.Providers`.
 Each service is identified by an opaque `peers.Key(id, publisher, consumers)`,
 such as `peers.discord_memory()` (publisher `"honcho"`, consumer `"discord"`)
 and `peers.discord_gateway()` (publisher `"discord"`, consumer `"honcho"`).
-`peers.register` succeeds only on a scoped handle whose owner equals
-`key.publisher` and remains active. `peers.lookup_status` returns
-`peers.Status`:
+`DiscordMemory.prepare` runs before Discord enters its writer and reads the
+settings memory capture needs. The capture function it returns runs inside the
+writer and must not read settings. `peers.register` succeeds only on a scoped
+handle whose owner equals `key.publisher` and remains active.
+`peers.lookup_status` returns `peers.Status`:
 
 - `Present(service)` when the caller is `"host"` (unscoped) or an active
   extension listed in `key.consumers`, startup has settled, and the publisher
@@ -1454,6 +1521,13 @@ headers through
 and an extension that projects history, such as the proxy, passes that repair
 directly.
 
+`message_content` shares one decoder per field. `replay_parts` reads an item's
+text, refusal, and calls together and refuses the item when any is malformed,
+because cross-provider projection rebuilds the item from all of them. Use
+`calls` to pair tool results and `output_text` to show an answer: each reads
+only its own fields, so a malformed sibling, such as a numeric `refusal`, hides
+neither a valid call nor the answer text.
+
 [`sdk/request_history`](../packages/albedo_sdk/src/albedo_sdk/request_history.gleam)
 owns the request `Prefix` type. Its `last_turn` returns the latest successful
 transcript turn's input identity, and background pings do not replace that
@@ -1566,11 +1640,6 @@ their existing owners.
 provide binary framing, native text conversion, and legacy term-order
 operations. Keep those conversions at foreign-data boundaries.
 
-[`albedo_openai/opencode`](../packages/albedo_openai/src/albedo_openai/opencode.gleam)
-shares gateway request encoding, Responses replay reduction, and charged,
-allowance, and list-cost interpretation. Provider routing, account identity, and
-headers remain with each provider.
-
 ## Shared extension libraries
 
 Code used by several extensions lives in a shared library, a
@@ -1581,6 +1650,9 @@ capability, it reads no capability itself. Instead, it runs under whichever
 extension calls it and takes what it needs as a parameter. Importing a shared
 library does not enable an extension or substitute for selecting a provider.
 
+- [`albedo_opencode`](../packages/albedo_opencode/src/albedo_opencode.gleam)
+  shares gateway request encoding, Responses replay reduction, and usage cost
+  interpretation between OpenCode Go and Zen.
 - [`albedo_models_dev`](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
   owns shared model enrichment from the models.dev catalogue and its cache
   refresh policy. The `models` extension declares its settings and catalog, and

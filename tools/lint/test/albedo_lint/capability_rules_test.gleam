@@ -129,6 +129,8 @@ pub fn run(root: String) {
         ),
         #("albedo_sdk/extension", "Service", "extension.Daemon"),
         #("albedo_sdk/service", "json", "extension.Daemon"),
+        #("albedo_sdk/service", "routes", "extension.Daemon"),
+        #("albedo_sdk/http_api", "Route", "extension.Daemon"),
         #("albedo_sdk/extension", "Extension", "extension.Setup"),
         #("albedo_sdk/transfer", "Adapter", "transfer.BindingsContext"),
         #("albedo_sdk/extension", "HookPlugin", "hook.Context"),
@@ -412,12 +414,12 @@ pub fn run(root: String) {
     ),
     #(
       "capability.History",
-      "pub fn go(daemon: extension.Daemon, id) { let op = command.KernelRead(fn(_) { Ok(Nil) })\n daemon.session_state(id).state(op) }",
+      "pub fn go(daemon: extension.Daemon, id) { let op = command.KernelRead\n daemon.session_state(id).state(op) }",
     ),
     // The session's state bound with `let` first.
     #(
       "capability.History",
-      "pub fn go(daemon: extension.Daemon, id) { let state = daemon.session_state(id)\n state.state(command.KernelRead(fn(_) { Ok(Nil) })) }",
+      "pub fn go(daemon: extension.Daemon, id) { let state = daemon.session_state(id)\n state.state(command.KernelRead) }",
     ),
     // An operation kept in a module constant.
     #(
@@ -951,6 +953,26 @@ pub fn run(root: String) {
     root,
     "alpha/extension.gleam",
     "import albedo_sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.sessions() }) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    "import albedo_sdk/service\nimport albedo_sdk/http_api\nimport gleam/http\npub fn plugin() { service.routes(1024, fn(daemon) { [http_api.Route(http.Get, [], http_api.JsonRepresentation, http_api.Query([]), http_api.EmptyBody, fn(d, _, _) { d.sessions() })] }) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "import albedo_sdk/command\npub fn plugin() { extension.CommandPlugin([command.Command(\"/x\", \"\", [], False, False, False, None, fn(ctx, _, _) { ctx.invalidate([], [], False) Ok(command.Data(todo)) })]) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.invalidate([], [], False) Ok(todo) })]) }",
     1,
   )
   check(

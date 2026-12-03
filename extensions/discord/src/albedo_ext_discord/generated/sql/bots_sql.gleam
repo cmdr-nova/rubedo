@@ -19,6 +19,7 @@ pub type BotRow {
     username: Option(String),
     revision: Int,
     token: String,
+    token_ref: Option(String),
   )
 }
 
@@ -37,6 +38,7 @@ pub type OverviewRow {
     username: Option(String),
     revision: Int,
     token: String,
+    token_ref: Option(String),
     channels: Int,
     allowed: Int,
     requests: Int,
@@ -54,6 +56,7 @@ fn bot_row_decoder() -> decode.Decoder(BotRow) {
   use username <- decode.field(7, decode.optional(decode.string))
   use revision <- decode.field(8, decode.int)
   use token <- decode.field(9, decode.string)
+  use token_ref <- decode.field(10, decode.optional(decode.string))
   decode.success(BotRow(
     id:,
     session:,
@@ -65,6 +68,7 @@ fn bot_row_decoder() -> decode.Decoder(BotRow) {
     username:,
     revision:,
     token:,
+    token_ref:,
   ))
 }
 
@@ -79,9 +83,10 @@ fn overview_row_decoder() -> decode.Decoder(OverviewRow) {
   use username <- decode.field(7, decode.optional(decode.string))
   use revision <- decode.field(8, decode.int)
   use token <- decode.field(9, decode.string)
-  use channels <- decode.field(10, decode.int)
-  use allowed <- decode.field(11, decode.int)
-  use requests <- decode.field(12, decode.int)
+  use token_ref <- decode.field(10, decode.optional(decode.string))
+  use channels <- decode.field(11, decode.int)
+  use allowed <- decode.field(12, decode.int)
+  use requests <- decode.field(13, decode.int)
   decode.success(OverviewRow(
     id:,
     session:,
@@ -93,6 +98,7 @@ fn overview_row_decoder() -> decode.Decoder(OverviewRow) {
     username:,
     revision:,
     token:,
+    token_ref:,
     channels:,
     allowed:,
     requests:,
@@ -105,7 +111,7 @@ pub fn armed_bots(
   sessions sessions: String,
 ) -> Result(List(BotRow), String) {
   albedo_sqlite.rows(
-    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token FROM discord_bots b WHERE b.enabled=1 AND b.session IN (SELECT value FROM json_each(@sessions)) ORDER BY b.name",
+    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token,b.token_ref FROM discord_bots b WHERE b.enabled=1 AND b.session IN (SELECT value FROM json_each(@sessions)) ORDER BY b.name",
     on: db,
     with: [sqlight.text(sessions)],
     expecting: bot_row_decoder(),
@@ -118,7 +124,7 @@ pub fn find(
   id id: String,
 ) -> Result(List(BotRow), String) {
   albedo_sqlite.rows(
-    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token FROM discord_bots b WHERE b.id=@id",
+    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token,b.token_ref FROM discord_bots b WHERE b.id=@id",
     on: db,
     with: [sqlight.text(id)],
     expecting: bot_row_decoder(),
@@ -131,7 +137,7 @@ pub fn for_session(
   session session: String,
 ) -> Result(List(BotRow), String) {
   albedo_sqlite.rows(
-    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token FROM discord_bots b WHERE b.session=@session",
+    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token,b.token_ref FROM discord_bots b WHERE b.session=@session",
     on: db,
     with: [sqlight.text(session)],
     expecting: bot_row_decoder(),
@@ -143,7 +149,7 @@ pub fn list_all(
   db db: sqlight.Connection,
 ) -> Result(List(OverviewRow), String) {
   albedo_sqlite.rows(
-    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token ,CAST((SELECT count(*) FROM discord_channels c WHERE c.bot=b.id) AS INTEGER) AS channels, CAST((SELECT count(*) FROM discord_allowed a WHERE a.bot=b.id) AS INTEGER) AS allowed, CAST((SELECT count(*) FROM discord_requests r WHERE r.bot=b.id) AS INTEGER) AS requests FROM discord_bots b ORDER BY b.session,b.name",
+    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token,b.token_ref ,CAST((SELECT count(*) FROM discord_channels c WHERE c.bot=b.id) AS INTEGER) AS channels, CAST((SELECT count(*) FROM discord_allowed a WHERE a.bot=b.id) AS INTEGER) AS allowed, CAST((SELECT count(*) FROM discord_requests r WHERE r.bot=b.id) AS INTEGER) AS requests FROM discord_bots b ORDER BY b.session,b.name",
     on: db,
     with: [],
     expecting: overview_row_decoder(),
@@ -156,7 +162,7 @@ pub fn overview(
   id id: String,
 ) -> Result(List(OverviewRow), String) {
   albedo_sqlite.rows(
-    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token ,CAST((SELECT count(*) FROM discord_channels c WHERE c.bot=b.id) AS INTEGER) AS channels, CAST((SELECT count(*) FROM discord_allowed a WHERE a.bot=b.id) AS INTEGER) AS allowed, CAST((SELECT count(*) FROM discord_requests r WHERE r.bot=b.id) AS INTEGER) AS requests FROM discord_bots b WHERE b.id=@id",
+    "SELECT b.id AS id,b.session AS session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token,b.token_ref ,CAST((SELECT count(*) FROM discord_channels c WHERE c.bot=b.id) AS INTEGER) AS channels, CAST((SELECT count(*) FROM discord_allowed a WHERE a.bot=b.id) AS INTEGER) AS allowed, CAST((SELECT count(*) FROM discord_requests r WHERE r.bot=b.id) AS INTEGER) AS requests FROM discord_bots b WHERE b.id=@id",
     on: db,
     with: [sqlight.text(id)],
     expecting: overview_row_decoder(),

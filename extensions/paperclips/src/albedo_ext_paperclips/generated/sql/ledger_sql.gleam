@@ -121,7 +121,7 @@ pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo_ext_paperclips/ledger/sql/initialise_schema.sql",
-      "CREATE TABLE IF NOT EXISTS paperclips (\n id INTEGER PRIMARY KEY AUTOINCREMENT,\n topic TEXT NOT NULL CHECK(topic IN ('harness','workflow','bug','user','other')),\n title TEXT NOT NULL DEFAULT '',\n message TEXT NOT NULL CHECK(length(trim(message)) > 0),\n suggestion TEXT NOT NULL DEFAULT '',\n reply TEXT NOT NULL DEFAULT '',\n resolution TEXT NOT NULL DEFAULT '',\n resolved_by TEXT,\n status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','acknowledged','resolved','dismissed')),\n session TEXT,\n cwd TEXT NOT NULL,\n created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n revision INTEGER NOT NULL DEFAULT 1,\n updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n);",
+      "CREATE TABLE IF NOT EXISTS paperclips (\n id INTEGER PRIMARY KEY AUTOINCREMENT,\n topic TEXT NOT NULL CHECK(topic IN ('harness','workflow','bug','user','other')),\n title TEXT NOT NULL DEFAULT '',\n message TEXT NOT NULL CHECK(length(trim(message)) > 0),\n suggestion TEXT NOT NULL DEFAULT '',\n reply TEXT NOT NULL DEFAULT '',\n resolution TEXT NOT NULL DEFAULT '',\n resolved_by TEXT,\n status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','acknowledged','resolved','dismissed')),\n session TEXT,\n cwd TEXT NOT NULL,\n created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n revision INTEGER NOT NULL DEFAULT 1,\n updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n);\nCREATE INDEX IF NOT EXISTS paperclips_session ON paperclips(session);",
     ),
     on: db,
   )

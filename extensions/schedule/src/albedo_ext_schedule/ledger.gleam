@@ -1,5 +1,6 @@
 import albedo_clock
 import albedo_ext_schedule/generated/sql/ledger_sql
+import albedo_sdk/session_info
 import albedo_sdk/sessions
 import albedo_sdk/storage
 import albedo_sqlite
@@ -15,6 +16,7 @@ import sqlight
 
 pub type Error {
   NotFound
+  SessionNotFound
   Changed
   Invalid(String)
   Storage(String)
@@ -23,6 +25,7 @@ pub type Error {
 pub fn error_text(error: Error) -> String {
   case error {
     NotFound -> "schedule not found"
+    SessionNotFound -> "session not found"
     Changed -> "schedule changed"
     Invalid(message) | Storage(message) -> message
   }
@@ -45,7 +48,7 @@ pub fn get(
   session: String,
   id: Int,
 ) -> Result(Job, Error) {
-  storage.query(db, ledger_sql.get(db: _, id: id, session: session))
+  storage.reading(db, ledger_sql.get(db: _, id: id, session: session))
   |> result.map_error(Storage)
   |> albedo_sqlite.first(missing: NotFound)
 }
@@ -112,15 +115,26 @@ pub fn save(
   let next = albedo_clock.system_seconds() + delay
   storage.query(db, fn(connection) {
     case id {
-      None ->
-        ledger_sql.create(
-          db: connection,
-          session: session,
-          kind: kind,
-          prompt: prompt,
-          next_at: next,
-          every: every,
+      None -> {
+        use standing <- result.try(
+          sessions.standing_in(db, connection, session)
+          |> result.map_error(Storage),
         )
+        case standing {
+          Some(session_info.Standing(importing: False, moved: False)) ->
+            ledger_sql.create(
+              db: connection,
+              session: session,
+              kind: kind,
+              prompt: prompt,
+              next_at: next,
+              every: every,
+            )
+            |> result.map_error(Storage)
+            |> albedo_sqlite.first(missing: NotFound)
+          _ -> Error(SessionNotFound)
+        }
+      }
       Some(id) ->
         ledger_sql.reschedule(
           db: connection,
@@ -131,9 +145,9 @@ pub fn save(
           next_at: next,
           every: every,
         )
+        |> result.map_error(Storage)
+        |> albedo_sqlite.first(missing: NotFound)
     }
-    |> result.map_error(Storage)
-    |> albedo_sqlite.first(missing: NotFound)
   })
 }
 
@@ -188,7 +202,7 @@ pub fn to_json(job: Job) -> json.Json {
 }
 
 pub fn find(db: storage.Storage, id: Int) -> Result(Job, Error) {
-  storage.query(db, ledger_sql.find(db: _, id: id))
+  storage.reading(db, ledger_sql.find(db: _, id: id))
   |> result.map_error(Storage)
   |> albedo_sqlite.first(missing: NotFound)
 }

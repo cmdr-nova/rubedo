@@ -531,9 +531,8 @@ class DiscordTests(unittest.TestCase):
         self.assertEqual(owner.exception.code, 400)
 
         self.app.idle(self.session, timeout=40)
-        revision = self.bot()["revision"]
         with self.app.api(
-            f"{self.route}?revision={revision}", method="DELETE"
+            self.route, method="DELETE", headers={"If-Match": self.bot()["etag"]}
         ) as response:
             self.assertEqual(json.load(response), {"deleted": bot["id"]})
         self.fake.wait_for(

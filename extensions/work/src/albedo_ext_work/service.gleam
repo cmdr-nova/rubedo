@@ -29,273 +29,344 @@ fn failure(error: work.Error) -> api.Failure {
   }
 }
 
+pub fn routes(_daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
+  [
+    api.Route(
+      method: Get,
+      path: [api.Lit("items")],
+      representation: api.JsonRepresentation,
+      query: api.Query(["workspace", "limit", "next"]),
+      body: api.EmptyBody,
+      handle: list_items,
+    ),
+    api.Route(
+      method: Post,
+      path: [api.Lit("items")],
+      representation: api.JsonRepresentation,
+      query: api.Query(["workspace"]),
+      body: api.JsonBody,
+      handle: create_item,
+    ),
+    api.Route(
+      method: Get,
+      path: [api.Lit("items"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query(["workspace"]),
+      body: api.EmptyBody,
+      handle: get_item,
+    ),
+    api.Route(
+      method: Patch,
+      path: [api.Lit("items"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query(["workspace"]),
+      body: api.JsonBody,
+      handle: patch_item,
+    ),
+    api.Route(
+      method: Delete,
+      path: [api.Lit("items"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query(["workspace", "notify_session_id"]),
+      body: api.EmptyBody,
+      handle: delete_item,
+    ),
+  ]
+}
+
 pub fn dispatch(
   daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use query <- result.try(
-    api.parameters(req, case req.method, path {
-      Get, ["items"] -> ["workspace", "limit", "next"]
-      Delete, ["items", _] -> ["workspace", "notify_session_id"]
-      _, _ -> ["workspace"]
-    }),
-  )
+  Ok(api.dispatch(routes(daemon), daemon, path, req))
+}
+
+fn workspace_parameter(
+  query: List(#(String, String)),
+) -> Result(String, api.Failure) {
   use workspace <- result.try(
     list.key_find(query, "workspace")
     |> result.replace_error(api.invalid("workspace is required")),
   )
-  use _ <- result.try(
-    case workspace == "" || string.byte_size(workspace) > 4096 {
-      True -> Error(api.invalid("invalid workspace"))
-      False -> Ok(Nil)
-    },
-  )
-  case req.method, path {
-    Get, ["items"] -> {
-      use limit <- result.try(api.integer_parameter(query, "limit", 50, 200))
-      use _ <- result.try(case limit > 0 {
-        True -> Ok(Nil)
-        False -> Error(api.invalid("limit must be positive"))
-      })
-      use after <- result.try(after(query, workspace, daemon.home))
-      use items <- result.try(
-        work.list(daemon.storage, daemon.origins, workspace, after, limit)
-        |> result.map_error(failure),
-      )
-      let supplied = list.length(items)
-      let encoded = api.bounded_items(items, 350_000, 0, resource(_, workspace))
-      let items = list.map(encoded, fn(item) { item.0 })
-      let next =
-        api.next_page(
-          daemon.home,
-          "work:" <> workspace,
-          supplied == limit || list.length(items) < supplied,
-          list.last(items) |> result.map(fn(item) { int.to_string(item.id) }),
-        )
-      use client_page <- result.try(
-        descriptor(encoded, workspace)
-        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
-      )
-      Ok(api.reply(
-        200,
-        json.object([
-          #("items", json.array(encoded, fn(item) { item.1 })),
-          #("next", next),
-          #("page", client_page),
-        ]),
-      ))
-    }
-    Post, ["items"] -> {
-      use value <- result.try(
-        api.body(
-          req,
-          [
-            "title",
-            "notes",
-            "parent_id",
-            "session_id",
-            "run_id",
-            "notify_session_id",
-          ],
-          {
-            use title <- decode.field("title", decode.string)
-            use notes <- decode.optional_field("notes", "", decode.string)
-            use parent <- decode.optional_field(
-              "parent_id",
-              None,
-              decode.optional(decode.string),
-            )
-            use session <- decode.optional_field(
-              "session_id",
-              None,
-              decode.optional(decode.string),
-            )
-            use run <- decode.optional_field(
-              "run_id",
-              None,
-              decode.optional(decode.string),
-            )
-            use notify <- decode.optional_field(
-              "notify_session_id",
-              None,
-              decode.optional(decode.string),
-            )
-            decode.success(#(title, notes, parent, session, run, notify))
-          },
-        ),
-      )
-      use _ <- result.try(identities([value.3, value.4, value.5]))
-      use parent <- result.try(case value.2 {
-        None -> Ok(None)
-        Some(id) -> identifier(id) |> result.map(Some)
-      })
-      use item <- result.try(
-        work.create_assigned(
-          daemon.storage,
-          daemon.origins,
-          workspace,
-          value.0,
-          value.1,
-          parent,
-          value.3,
-          value.4,
-        )
-        |> result.map_error(failure),
-      )
-      let target = option_target(value.5, value.3)
-      Ok(
-        api.reply(
-          201,
-          change(daemon, item, workspace, notify(daemon, target, item, "added")),
-        )
-        |> response.set_header("location", url(item.id, workspace)),
-      )
-    }
-    Get, ["items", id] -> {
-      use id <- result.try(identifier(id))
-      use item <- result.try(
-        work.get(daemon.storage, daemon.origins, workspace, id)
-        |> result.map_error(failure),
-      )
-      Ok(api.reply(200, value(item)) |> response.set_header("etag", etag(item)))
-    }
-    Patch, ["items", id] -> {
-      use id <- result.try(identifier(id))
-      use current <- result.try(
-        work.get(daemon.storage, daemon.origins, workspace, id)
-        |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, etag(current)))
-      use fields <- result.try(
-        api.body(
-          req,
-          [
-            "title",
-            "notes",
-            "session_id",
-            "run_id",
-            "status",
-            "notify_session_id",
-          ],
-          {
-            use title <- decode.optional_field(
-              "title",
-              current.title,
-              decode.string,
-            )
-            use notes <- decode.optional_field(
-              "notes",
-              current.notes,
-              decode.string,
-            )
-            use session <- decode.optional_field(
-              "session_id",
-              current.session,
-              decode.optional(decode.string),
-            )
-            use run <- decode.optional_field(
-              "run_id",
-              current.run,
-              decode.optional(decode.string),
-            )
-            use status <- decode.optional_field(
-              "status",
-              work.status_name(current.status),
-              decode.string,
-            )
-            use notify <- decode.optional_field(
-              "notify_session_id",
-              None,
-              decode.optional(decode.string),
-            )
-            decode.success(#(title, notes, session, run, status, notify))
-          },
-        ),
-      )
-      use _ <- result.try(identities([fields.2, fields.3, fields.5]))
-      use status <- result.try(
-        work.parse_status(fields.4) |> result.map_error(failure),
-      )
-      use changed <- result.try(
-        work.update(
-          daemon.storage,
-          daemon.origins,
-          workspace,
-          work.Item(
-            ..current,
-            title: fields.0,
-            notes: fields.1,
-            session: fields.2,
-            run: fields.3,
-            status: status,
-          ),
-        )
-        |> result.map_error(failure),
-      )
-      Ok(api.reply(
-        200,
-        change(
-          daemon,
-          changed,
-          workspace,
-          notify(
-            daemon,
-            option_target(fields.5, changed.session),
-            changed,
-            "changed",
-          ),
-        ),
-      ))
-    }
-    Delete, ["items", id] -> {
-      use id <- result.try(identifier(id))
-      use current <- result.try(
-        work.get(daemon.storage, daemon.origins, workspace, id)
-        |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, etag(current)))
-      let requested =
-        list.key_find(query, "notify_session_id") |> option.from_result
-      use _ <- result.try(identities([requested]))
-      use deleted <- result.try(
-        work.delete(
-          daemon.storage,
-          daemon.origins,
-          workspace,
-          id,
-          current.revision,
-        )
-        |> result.map_error(failure),
-      )
-      daemon.invalidate(
-        [
-          url(id, workspace),
-          "/extensions/work/items?workspace=" <> uri.percent_encode(workspace),
-        ],
-        [],
-        True,
-      )
-      Ok(api.reply(
-        200,
-        json.object([
-          #("id", json.string(int.to_string(id))),
-          #(
-            "notification",
-            api.notification(notify(
-              daemon,
-              option_target(requested, deleted.session),
-              deleted,
-              "removed",
-            )),
-          ),
-        ]),
-      ))
-    }
-    _, ["items"] | _, ["items", _] ->
-      Error(api.Failure(405, "method_not_allowed", "unsupported work method"))
-    _, _ -> Error(api.Failure(404, "not_found", "work resource not found"))
+  case workspace == "" || string.byte_size(workspace) > 4096 {
+    True -> Error(api.invalid("invalid workspace"))
+    False -> Ok(workspace)
   }
+}
+
+fn param_id(params: List(String)) -> Result(Int, api.Failure) {
+  case params {
+    [id] -> identifier(id)
+    _ -> Error(api.invalid("invalid work id"))
+  }
+}
+
+fn list_items(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  let query = matched.query
+  use workspace <- result.try(workspace_parameter(query))
+  use limit <- result.try(api.limit_parameter(query, 50, 200))
+  use after <- result.try(after(query, workspace, daemon.home))
+  use items <- result.try(
+    work.list(daemon.storage, daemon.origins, workspace, after, limit)
+    |> result.map_error(failure),
+  )
+  let supplied = list.length(items)
+  let encoded = api.bounded_items(items, 350_000, 0, resource(_, workspace))
+  let items = list.map(encoded, fn(item) { item.0 })
+  let next =
+    api.next_page(
+      daemon.home,
+      "work:" <> workspace,
+      supplied == limit || list.length(items) < supplied,
+      list.last(items) |> result.map(fn(item) { int.to_string(item.id) }),
+    )
+  use client_page <- result.try(
+    descriptor(encoded, workspace)
+    |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+  )
+  Ok(api.reply(
+    200,
+    json.object([
+      #("items", json.array(encoded, fn(item) { item.1 })),
+      #("next", next),
+      #("page", client_page),
+    ]),
+  ))
+}
+
+fn create_item(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use workspace <- result.try(workspace_parameter(matched.query))
+  use raw <- result.try(option.to_result(
+    matched.body,
+    api.invalid("request body is required"),
+  ))
+  use value <- result.try(
+    api.body_from(
+      raw,
+      [
+        "title",
+        "notes",
+        "parent_id",
+        "session_id",
+        "run_id",
+        "notify_session_id",
+      ],
+      {
+        use title <- decode.field("title", decode.string)
+        use notes <- decode.optional_field("notes", "", decode.string)
+        use parent <- decode.optional_field(
+          "parent_id",
+          None,
+          decode.optional(decode.string),
+        )
+        use session <- decode.optional_field(
+          "session_id",
+          None,
+          decode.optional(decode.string),
+        )
+        use run <- decode.optional_field(
+          "run_id",
+          None,
+          decode.optional(decode.string),
+        )
+        use notify <- decode.optional_field(
+          "notify_session_id",
+          None,
+          decode.optional(decode.string),
+        )
+        decode.success(#(title, notes, parent, session, run, notify))
+      },
+    ),
+  )
+  use _ <- result.try(identities([value.3, value.4, value.5]))
+  use parent <- result.try(case value.2 {
+    None -> Ok(None)
+    Some(id) -> identifier(id) |> result.map(Some)
+  })
+  use item <- result.try(
+    work.create_assigned(
+      daemon.storage,
+      daemon.origins,
+      workspace,
+      value.0,
+      value.1,
+      parent,
+      value.3,
+      value.4,
+    )
+    |> result.map_error(failure),
+  )
+  let target = option_target(value.5, value.3)
+  Ok(api.created(
+    url(item.id, workspace),
+    change(daemon, item, workspace, notify(daemon, target, item, "added")),
+  ))
+}
+
+fn get_item(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use workspace <- result.try(workspace_parameter(matched.query))
+  use id <- result.try(param_id(matched.params))
+  use item <- result.try(
+    work.get(daemon.storage, daemon.origins, workspace, id)
+    |> result.map_error(failure),
+  )
+  Ok(api.reply_with_etag(200, etag(item), value(item)))
+}
+
+fn patch_item(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use workspace <- result.try(workspace_parameter(matched.query))
+  use id <- result.try(param_id(matched.params))
+  use current <- result.try(
+    work.get(daemon.storage, daemon.origins, workspace, id)
+    |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, etag(current)))
+  use raw <- result.try(option.to_result(
+    matched.body,
+    api.invalid("request body is required"),
+  ))
+  use fields <- result.try(
+    api.body_from(
+      raw,
+      [
+        "title",
+        "notes",
+        "session_id",
+        "run_id",
+        "status",
+        "notify_session_id",
+      ],
+      {
+        use title <- decode.optional_field(
+          "title",
+          current.title,
+          decode.string,
+        )
+        use notes <- decode.optional_field(
+          "notes",
+          current.notes,
+          decode.string,
+        )
+        use session <- decode.optional_field(
+          "session_id",
+          current.session,
+          decode.optional(decode.string),
+        )
+        use run <- decode.optional_field(
+          "run_id",
+          current.run,
+          decode.optional(decode.string),
+        )
+        use status <- decode.optional_field(
+          "status",
+          work.status_name(current.status),
+          decode.string,
+        )
+        use notify <- decode.optional_field(
+          "notify_session_id",
+          None,
+          decode.optional(decode.string),
+        )
+        decode.success(#(title, notes, session, run, status, notify))
+      },
+    ),
+  )
+  use _ <- result.try(identities([fields.2, fields.3, fields.5]))
+  use status <- result.try(
+    work.parse_status(fields.4) |> result.map_error(failure),
+  )
+  use changed <- result.try(
+    work.update(
+      daemon.storage,
+      daemon.origins,
+      workspace,
+      work.Item(
+        ..current,
+        title: fields.0,
+        notes: fields.1,
+        session: fields.2,
+        run: fields.3,
+        status: status,
+      ),
+    )
+    |> result.map_error(failure),
+  )
+  Ok(api.reply(
+    200,
+    change(
+      daemon,
+      changed,
+      workspace,
+      notify(
+        daemon,
+        option_target(fields.5, changed.session),
+        changed,
+        "changed",
+      ),
+    ),
+  ))
+}
+
+fn delete_item(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  let query = matched.query
+  use workspace <- result.try(workspace_parameter(query))
+  use id <- result.try(param_id(matched.params))
+  use current <- result.try(
+    work.get(daemon.storage, daemon.origins, workspace, id)
+    |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, etag(current)))
+  let requested =
+    list.key_find(query, "notify_session_id") |> option.from_result
+  use _ <- result.try(identities([requested]))
+  use deleted <- result.try(
+    work.delete(daemon.storage, daemon.origins, workspace, id, current.revision)
+    |> result.map_error(failure),
+  )
+  daemon.invalidate(
+    [
+      url(id, workspace),
+      "/extensions/work/items?workspace=" <> uri.percent_encode(workspace),
+    ],
+    [],
+    True,
+  )
+  Ok(api.reply(
+    200,
+    json.object([
+      #("id", json.string(int.to_string(id))),
+      #(
+        "notification",
+        api.notification(notify(
+          daemon,
+          option_target(requested, deleted.session),
+          deleted,
+          "removed",
+        )),
+      ),
+    ]),
+  ))
 }
 
 fn option_target(
@@ -313,12 +384,10 @@ fn after(
   workspace: String,
   secret: String,
 ) -> Result(Int, api.Failure) {
-  case list.key_find(query, "next") {
-    Error(_) -> Ok(0)
-    Ok(token) ->
-      api.page_state(secret, "work:" <> workspace, token)
-      |> result.replace_error(api.invalid("invalid page token"))
-      |> result.try(identifier)
+  use cursor <- result.try(api.page_cursor(secret, query, "work:" <> workspace))
+  case cursor {
+    None -> Ok(0)
+    Some(token) -> identifier(token)
   }
 }
 
@@ -540,7 +609,7 @@ fn actions(workspace: String) -> List(client_api.Action) {
   ]
 }
 
-fn glance(items: List(work.Item), workspace: String) -> json.Json {
+fn glance(items: List(work.Item), workspace: String) -> client_api.Glance {
   let rows =
     items
     |> list.filter(fn(item) {
@@ -548,26 +617,22 @@ fn glance(items: List(work.Item), workspace: String) -> json.Json {
     })
     |> list.take(12)
     |> list.map(fn(item) {
-      json.object([
-        #("id", json.string(int.to_string(item.id))),
-        #("text", json.string(api.content_preview(item.title, 64))),
-        #("badge", json.string(work.status_name(item.status))),
-        #("tone", json.string("plain")),
-        #("detail", json.null()),
-        #("resource", json.null()),
-      ])
+      client_api.PageRow(
+        id: int.to_string(item.id),
+        text: api.content_preview(item.title, 64),
+        badge: Some(work.status_name(item.status)),
+        tone: "plain",
+        detail: None,
+        resource: json.null(),
+      )
     })
-  json.object([
-    #("extension", json.string("work")),
-    #("title", json.string("pending work")),
-    #("rows", json.array(rows, fn(row) { row })),
-    #(
-      "url",
-      json.string(
-        "/extensions/work/items?workspace=" <> uri.percent_encode(workspace),
-      ),
-    ),
-  ])
+  client_api.Glance(
+    extension: "work",
+    title: "pending work",
+    url: "/extensions/work/items?workspace=" <> uri.percent_encode(workspace),
+    rows: rows,
+    data: None,
+  )
 }
 
 fn identities(ids: List(Option(String))) -> Result(Nil, api.Failure) {

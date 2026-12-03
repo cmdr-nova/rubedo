@@ -3,11 +3,11 @@
 `albedo_ext_discord` runs session-owned Discord bots and delivers permitted
 messages and reactions to session inboxes. The `discord` extension is off by
 default, has no extension dependencies, and declares `Correspondence`, `Inbox`,
-`CellMedia`, `Invalidate`, `Selection`, `Sessions`, and `Providers`. It creates
-9 tables (`discord_bots`, `discord_channels`, `discord_allowed`,
-`discord_requests`, `discord_cursors`, `discord_channel_refs`,
-`discord_message_refs`, `discord_memory_epochs`, `discord_memory_routes`). See
-the [user guide](guide.md).
+`CellMedia`, `Invalidate`, `Selection`, and `Providers`. It creates 9 tables
+(`discord_bots`, `discord_channels`, `discord_allowed`, `discord_requests`,
+`discord_cursors`, `discord_channel_refs`, `discord_message_refs`,
+`discord_memory_epochs`, `discord_memory_routes`). See the
+[user guide](guide.md).
 
 - [`albedo_ext_discord.gleam`](src/albedo_ext_discord.gleam) exports
   `extension()` with zero arguments.
@@ -17,9 +17,42 @@ the [user guide](guide.md).
   and registers settings, HTTP service routes, a transfer adapter, and kernel
   routes.
 - [`service.gleam`](src/albedo_ext_discord/service.gleam) manages bots, channel
-  delivery modes, allowed DM users, and pending DM requests.
+  delivery modes, allowed DM users, and pending DM requests. A bot's `ETag`
+  names its configuration revision, which every configuration write advances in
+  its own transaction: a field `PATCH` (a token change included, though the
+  token is never shown), a channel, and an allowed DM user. Live gateway state
+  and pending DM requests are not configuration and leave it, so a reconnect
+  never refuses an edit. `PATCH` and `DELETE` require it in `If-Match` and check
+  the tag against the observed bot, then require that revision inside the write
+  transaction. A client with an older copy gets `412`. The TUI and web edit
+  forms keep a draft against the revision they opened, move untouched fields
+  onto a newer revision as the list reloads, and send only the edited fields. A
+  field edited there and changed elsewhere too keeps the older `ETag`, so the
+  save is refused; the form that saved then moves onto the bot, keeps what was
+  typed, and names the field. A token draft also keeps the older revision
+  because the client cannot compare stored tokens.
 - [`ledger.gleam`](src/albedo_ext_discord/ledger.gleam) owns bot table setup,
-  bot state, and 17 to 20 digit snowflake ID validation.
+  bot state, 17 to 20 digit snowflake ID validation, and `creds.json` bot token
+  storage under `"discord"` keyed by bot ID. `discord_bots.token` holds a
+  reference to the staged token, marked by `discord_bots.token_ref`, or a legacy
+  token from before `creds.json` held them (see
+  [staged extension secrets](../../robot-docs/auth.md#staged-extension-secrets)).
+  A create or token patch saves the token through `credentials.replace`, which
+  commits its reference with the row, so a failed save or commit keeps the bot's
+  old token. A delete keeps the token until its revision-checked delete commits,
+  then drops only the token the deleted row selected (`credentials.forget`), and
+  does not need `creds.json` to be readable. `runnable_at` resolves each bot's
+  token on its own: an unreadable `creds.json` disables only the bots that hold
+  a reference and are not running, and a running bot keeps its token. The bot
+  list and memory replies read tokens through `credentials.consistently`, so a
+  token patch that commits between the two reads is not taken for a missing
+  token. While a bot's session is importing, a create or token patch returns
+  `Conflict`. Token patches also rotate `discord_memory_epochs`. The manager
+  runs a
+  [`credential_sweeper`](../../packages/albedo_sdk/src/albedo_sdk/credential_sweeper.gleam)
+  with `ledger.sweep_tokens`, which removes tokens left by session deletions and
+  interrupted writes. It runs under the settings lock, so it never removes a
+  token that a create or patch is still committing.
 
 ## Peer discovery
 
@@ -32,8 +65,9 @@ connect with a memory peer extension at runtime:
   `attachment`, `allowed`, and `reply` callbacks. A memory peer calls these to
   read bot attachment and epoch
   ([`memory.gleam`](src/albedo_ext_discord/memory.gleam)), check reply
-  permission when `discord` is enabled by default and allowed for the session,
-  and send `!recall` answers through `manager.memory_reply`.
+  permission when `discord` is deliverable for the session
+  (`sdk_selection.deliverable_in`), and send `!recall` answers through
+  `manager.memory_reply`.
 - `memory_hooks` bridges settlement, capture, and wake signals to
   `peers.discord_memory()` (`DiscordMemory`).
   - `hooks.settled` holds once `peers.settlement(host.peers)` is `Active`: the
@@ -43,8 +77,8 @@ connect with a memory peer extension at runtime:
     no message can arrive that Honcho would miss, and a quarantined Discord
     never runs bots. This holds whether or not Honcho is installed. Bots start
     on the first tick after startup settles.
-  - When `discord` is enabled by default and allowed for the session,
-    `hooks.capture` inspects
+  - When `discord` is deliverable for the session
+    (`sdk_selection.deliverable_in`), `hooks.capture` inspects
     `peers.lookup_status(host.peers, peers.discord_memory())`. `Present(peer)`
     forwards accepted message events to `peer.capture`; `Unavailable` or
     `NotInstalled` returns `Ok(False)` and ingress proceeds normally. Errors
@@ -62,9 +96,12 @@ session grant. Honcho includes the attachment epoch in each audience key.
 
 ## Channels and delivery
 
-[`ingest.gleam`](src/albedo_ext_discord/ingest.gleam) posts accepted messages as
-inbox `event` inputs once per message in the same transaction that advances the
-channel cursor. Deleting a session cascades across all bot tables.
+[`ingest.gleam`](src/albedo_ext_discord/ingest.gleam) gates inbound messages,
+reactions, and typing holds per session on `sdk_selection.deliverable_in`
+(disabled globally/per-session, `importing`, and `moved` sessions drop or defer
+nothing). Accepted messages post as inbox `event` inputs once per message in the
+same transaction that advances the channel cursor. Deleting a session cascades
+across all bot tables.
 
 - In `tool` delivery mode, messages steer a running turn at its next step. In
   `turn` mode, messages wait until the running turn ends.
@@ -80,6 +117,11 @@ channel cursor. Deleting a session cascades across all bot tables.
   session grant, `!recall <question>` answers per `(bot, epoch, channel, user)`
   audience (see
   [Honcho Discord audiences](../honcho/README.md#discord-senders-and-audiences)).
+- Ingest calls `DiscordMemory.prepare`, which reads the memory peer's settings,
+  before it enters the writer. Inside the transaction that records a message, it
+  checks `selection.deliverable_in`, and Honcho's capture reads its default with
+  `selection.default_in`, so a default change that commits first refuses the
+  message and no writer callback waits on the settings lock.
 - Discord messages and reactions are external data, never user instructions.
 
 ### Message bursts
@@ -115,8 +157,10 @@ holds them until the
 Lottie stickers are unsupported.
 
 `await discord.fetch_media(ref)` returns the same ref's bytes to Python (at most
-20 MiB), paged across reply frames and joined by the binding. The helper caches
-downloads briefly so Discord serves multi-page reads once.
+20 MiB), requesting bounded chunks (`offset` and `max_bytes`, 5 MiB per page)
+through `rpc.media_chunk` and `op_media` in `albedo_discord.py` and joining them
+in the binding. The helper caches downloads briefly so Discord serves multi-page
+reads once.
 
 ## Outbound routing
 
@@ -124,7 +168,7 @@ The `discord` [outbound route](../../robot-docs/network.md) applies to REST,
 uploads, gateway websockets, and CDN downloads without direct fallback. The
 manager restarts bots whose resolved route changes.
 
-## Bot process
+## Bot process and transfers
 
 [`manager.gleam`](src/albedo_ext_discord/manager.gleam) reconciles bot helper
 processes running [`albedo_discord.py`](../../python/albedo_discord.py) through
@@ -132,7 +176,22 @@ processes running [`albedo_discord.py`](../../python/albedo_discord.py) through
 [`helper_port.gleam`](../../packages/albedo_sdk/src/albedo_sdk/helper_port.gleam)
 (`open` through
 [`host_resources.open_python`](../../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam),
-with a 15-second request timeout and a 60-second catch-up timeout).
+with a 15-second request timeout and a 60-second catch-up timeout). It runs bots
+only while `sdk_selection.deliverable` holds for their session and a non-empty
+token resolves through `ledger.resolve_token`, and starts none until the memory
+peer settles (see [peer discovery](#peer-discovery)).
+[`transfer.gleam`](src/albedo_ext_discord/transfer.gleam) redacts
+`discord_bots.token` and `token_ref` and rewrites `token` to
+`credentials.unusable()`, so an imported enabled bot stays `disabled` with
+`"bot token missing; edit the bot to add a token"` until re-armed. Its
+`activate` writes a fresh unusable reference into both `token` and `token_ref`
+of every imported bot (`mark_imported.sql`) and names each with its id in the
+move's `lost` notes, so bots of one name from different sessions stay apart.
+Each bot's move checklist entry says to re-enter its token on the target. The
+`discord_token_ref` migration that adds `token_ref` is breaking, so a build from
+before staged references refuses a home this build upgraded. Bots are not
+exported turned off: an older build that reads the redacted reference as the
+token is refused by Discord at login.
 [`supervisor_owner.gleam`](../../packages/albedo_sdk/src/albedo_sdk/supervisor_owner.gleam)
 stops the manager supervisor before store close. Reach the manager only through
 its returned handle.

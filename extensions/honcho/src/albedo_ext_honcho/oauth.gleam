@@ -1,18 +1,22 @@
-//// A Honcho sign-in that refreshes itself. The stored credential mirrors the
-//// shape a Hermes `honcho.json` host block uses, so a grant can be copied
-//// across: `apiKey` holds the current access token and `oauth` the rotating
-//// refresh grant. Refresh tokens are single-use, so exchanges run under a
-//// file lock and the rotation is written back before the token is used.
+//// A Honcho sign-in that refreshes itself. Canonical sign-in credentials live
+//// under `accounts.honcho` in `creds.json`, with read-only fallback to the
+//// legacy top-level `honcho` section for manual `apiKey` setups; an expired
+//// legacy OAuth grant is promoted under the settings lock and refreshes through
+//// `accounts.honcho`. Refresh tokens are single-use, so exchanges serialize
+//// under `settings_store.lock` and the promotion is saved before the token is
+//// used.
 
+import albedo_bytes/ids
 import albedo_clock
-import albedo_file
 import albedo_http/buffered
 import albedo_sdk/credentials
 import albedo_sdk/http
+import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/int
 import gleam/json
 import gleam/list
@@ -22,7 +26,10 @@ import gleam/result
 /// Refresh this long before the access token expires.
 const skew_seconds = 120
 
-const refresh_wait_ms = 30_000
+pub const missing_message =
+  "Sign in to Honcho or set honcho.apiKey in creds.json to a valid bearer key"
+
+const refused_message = "Honcho sign-in was refused; sign in again"
 
 pub type Grant {
   Grant(
@@ -79,9 +86,36 @@ pub fn fresh(access: String, grant: Grant, now: Int) -> Bool {
   access != "" && grant.expires_at - now > skew_seconds
 }
 
+type RefreshOutcome {
+  Renewed(Stored)
+  Unexpired(Stored)
+  RefusedFailure
+  TransientFailure(String)
+}
+
+/// Resolve the bearer token from canonical `accounts.honcho` first, falling
+/// back read-only to the legacy top-level `honcho` section for static keys or
+/// promoting expired legacy OAuth grants before refreshing them.
+pub fn resolve(home: String, endpoint: String) -> Result(String, String) {
+  use accounts <- result.try(credentials.accounts(home, "honcho", decoder()))
+  case accounts {
+    [_, ..] ->
+      case credentials.order("honcho", accounts, "", fn(_) { "honcho" }, None) {
+        [account, ..] -> account_access(account, endpoint)
+        [] -> Error(refused_message)
+      }
+    [] ->
+      case credentials.service(home, "honcho", decoder()) {
+        Ok(stored) -> access(home, endpoint, stored)
+        Error(_) -> Error(missing_message)
+      }
+  }
+}
+
 /// The bearer token to send: the stored access token when it is fresh, a
-/// refreshed one when a grant can renew it, or the stored token unchanged
-/// when no grant is saved.
+/// refreshed one when a grant can renew it (promoting legacy `honcho` grants
+/// into `accounts.honcho`), or the stored token unchanged when no grant is
+/// saved.
 pub fn access(
   home: String,
   endpoint: String,
@@ -92,75 +126,48 @@ pub fn access(
     Some(grant) ->
       case fresh(stored.access, grant, now_seconds()) {
         True -> Ok(stored.access)
-        False -> refreshed(home, endpoint, stored)
+        False -> refreshed(home, endpoint)
       }
   }
 }
 
-fn refreshed(
-  home: String,
-  endpoint: String,
-  stored: Stored,
-) -> Result(String, String) {
-  let run = fn() { refresh_locked(home, endpoint) }
-  case
-    albedo_file.with_lock(
-      albedo_file.join(home, "honcho-oauth"),
-      albedo_file.Within(refresh_wait_ms),
-      run,
-    )
-  {
-    Ok(answer) -> answer
-    // Another process is refreshing. A token that has not expired yet is
-    // still worth sending; an expired one must wait for the next attempt.
-    Error(Nil) ->
-      case stored.grant {
-        Some(grant) ->
-          case stored.access != "" && grant.expires_at > now_seconds() {
-            True -> Ok(stored.access)
-            False ->
-              Error("Honcho sign-in is still refreshing; try again shortly")
-          }
-        _ -> Error("Honcho sign-in is still refreshing; try again shortly")
-      }
-  }
-}
-
-fn refresh_locked(home: String, endpoint: String) -> Result(String, String) {
-  use stored <- result.try(
-    credentials.service(home, "honcho", decoder())
-    |> result.replace_error("Honcho credential is unavailable"),
+fn refreshed(home: String, endpoint: String) -> Result(String, String) {
+  use account <- result.try(
+    settings_store.lock(home, fn() { selected_for_refresh(home) }, fn(failure) {
+      Error(settings_store.reason(failure, busy: "settings store is busy"))
+    }),
   )
-  case stored.grant {
-    None -> Ok(stored.access)
-    Some(grant) ->
-      case fresh(stored.access, grant, now_seconds()) {
-        // Another process refreshed while this one waited for the lock.
-        True -> Ok(stored.access)
-        False -> exchange(home, endpoint, stored, grant)
-      }
-  }
+  account_access(account, endpoint)
 }
 
-fn exchange(
+fn selected_for_refresh(
   home: String,
-  endpoint: String,
-  stored: Stored,
-  grant: Grant,
-) -> Result(String, String) {
-  use next <- result.map(exchange_tokens(endpoint, stored, grant))
-  persist(home, next)
-  next.access
+) -> Result(credentials.Stored(Stored), String) {
+  use saved <- result.try(credentials.accounts(home, "honcho", decoder()))
+  use saved <- result.try(case saved {
+    [_, ..] -> Ok(saved)
+    [] -> {
+      use stored <- result.try(
+        credentials.service(home, "honcho", decoder())
+        |> result.replace_error("Honcho credential is unavailable"),
+      )
+      use _ <- result.try(promote_legacy(home, stored))
+      credentials.accounts(home, "honcho", decoder())
+    }
+  })
+  credentials.order("honcho", saved, "", fn(_) { "honcho" }, None)
+  |> list.first
+  |> result.replace_error(refused_message)
 }
 
 /// Exchange the grant's refresh token for a new credential, without saving
 /// it. Callers that hold the credential as an account let `credentials.renew`
-/// save the result; the saved-section path persists it itself.
-fn exchange_tokens(
+/// save the result; the legacy fallback path promotes it into `accounts.honcho`.
+fn exchange_outcome(
   endpoint: String,
   stored: Stored,
   grant: Grant,
-) -> Result(Stored, String) {
+) -> RefreshOutcome {
   let url = case grant.token_endpoint {
     "" -> endpoint <> "/oauth/token"
     saved -> saved
@@ -172,35 +179,39 @@ fn exchange_tokens(
   ]
   case http.post_form(url, [], fields, buffered.Timeouts(15_000, 15_000)) {
     Ok(#(status, body)) if status >= 200 && status < 300 ->
-      renewed(stored, body, now_seconds())
+      case renewed(stored, body, now_seconds()) {
+        Ok(next) -> Renewed(next)
+        Error(reason) -> TransientFailure(reason)
+      }
     Ok(#(status, body)) ->
       case credentials.refused(status, body) {
-        True -> Error("Honcho sign-in was refused; sign in again")
+        True -> RefusedFailure
         False ->
-          transient_stored(
+          transient_outcome(
             stored,
             grant,
             "Honcho returned HTTP " <> int.to_string(status),
           )
       }
-    Error(reason) -> transient_stored(stored, grant, reason)
+    Error(reason) -> transient_outcome(stored, grant, reason)
   }
 }
 
-fn transient_stored(
+fn transient_outcome(
   stored: Stored,
   grant: Grant,
   reason: String,
-) -> Result(Stored, String) {
+) -> RefreshOutcome {
   case transient(stored, grant, reason) {
-    Ok(_) -> Ok(stored)
-    Error(reason) -> Error(reason)
+    Ok(_) -> Unexpired(stored)
+    Error(reason) -> TransientFailure(reason)
   }
 }
 
 /// The bearer token for a signed-in account, refreshing through
 /// `credentials.renew` when its access token is stale so the rotation is
-/// saved back onto that account.
+/// saved back onto that account, or marking `credentials.refuse` when the
+/// refresh token is definitively rejected.
 pub fn account_access(
   account: credentials.Stored(Stored),
   endpoint: String,
@@ -212,6 +223,7 @@ pub fn account_access(
       case fresh(stored.access, grant, now_seconds()) {
         True -> Ok(stored.access)
         False -> {
+          let refused = process.new_subject()
           let renewed =
             credentials.renew(
               account,
@@ -225,13 +237,29 @@ pub fn account_access(
                     case fresh(current.access, current_grant, now_seconds()) {
                       // Another refresh landed while this one waited.
                       True -> Ok(current)
-                      False -> exchange_tokens(endpoint, current, current_grant)
+                      False ->
+                        case
+                          exchange_outcome(endpoint, current, current_grant)
+                        {
+                          Renewed(next) | Unexpired(next) -> Ok(next)
+                          RefusedFailure -> {
+                            process.send(refused, Nil)
+                            Error(refused_message)
+                          }
+                          TransientFailure(reason) -> Error(reason)
+                        }
                     }
                 }
               },
             )
-          use updated <- result.map(renewed)
-          credentials.value(updated).access
+          case renewed, process.receive(refused, 0) {
+            Ok(updated), _ -> Ok(credentials.value(updated).access)
+            Error(reason), Ok(Nil) -> {
+              let _ = credentials.refuse(account)
+              Error(reason)
+            }
+            Error(reason), Error(Nil) -> Error(reason)
+          }
         }
       }
   }
@@ -387,12 +415,37 @@ pub fn granted(
   }
 }
 
-fn persist(home: String, stored: Stored) -> Nil {
-  let _ =
-    credentials.update_section(home, "honcho", fn(section) {
-      Ok(dict.merge(section, encode(stored)))
-    })
-  Nil
+/// Moves the legacy `honcho` section, merged with `stored`, into
+/// `accounts.honcho` in one write. The caller holds the settings lock.
+fn promote_legacy(home: String, stored: Stored) -> Result(Nil, String) {
+  credentials.promote_section(home, "honcho", fn(section) {
+    Ok(legacy_account_entry(section, stored))
+  })
+}
+
+fn legacy_account_entry(
+  section: Dict(String, Dynamic),
+  stored: Stored,
+) -> Dict(String, Dynamic) {
+  let merged = dict.merge(section, encode(stored))
+  case dict.get(merged, "_albedo_account_id") {
+    Ok(existing) ->
+      case decode.run(existing, decode.string) {
+        Ok("") | Error(_) ->
+          dict.insert(
+            merged,
+            "_albedo_account_id",
+            dynamic.string(ids.random_hex(16)),
+          )
+        Ok(_) -> merged
+      }
+    Error(_) ->
+      dict.insert(
+        merged,
+        "_albedo_account_id",
+        dynamic.string(ids.random_hex(16)),
+      )
+  }
 }
 
 fn grant_dynamic(grant: Grant) -> Dynamic {

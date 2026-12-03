@@ -42,17 +42,6 @@ pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
   sql.add_copy_columns(conn) |> result.replace(Nil)
 }
 
-pub fn forget(
-  conn: sqlight.Connection,
-  session: String,
-) -> Result(Nil, String) {
-  use _ <- result.try(discord_sql.forget_epoch(conn, session))
-  use _ <- result.try(discord_sql.forget_jobs(conn, session))
-  use _ <- result.try(sql.forget(conn, session))
-  use _ <- result.try(sql.forget_fork(conn, session))
-  sql.forget_boundary(conn, session)
-}
-
 pub fn follow(
   context: follow.Context,
   change: follow.Change,
@@ -97,11 +86,7 @@ pub type Lookup =
   fn(String) -> Result(#(Option(String), String), String)
 
 pub type Access {
-  Access(
-    storage: storage.Storage,
-    enabled_by_default: fn() -> Bool,
-    attachment: Lookup,
-  )
+  Access(storage: storage.Storage, attachment: Lookup)
 }
 
 fn owner_epoch(access: Access, session: String) -> Result(String, String) {
@@ -125,24 +110,41 @@ pub fn with_default(
   access: Access,
   run: fn(sqlight.Connection, Bool) -> Result(a, String),
 ) -> Result(a, String) {
-  selection.with_effective_default(
-    access.storage,
-    access.enabled_by_default,
-    run,
-  )
+  selection.with_effective_default(access.storage, run)
 }
 
 pub type Opening {
   Opening(token: String, upper: Int, dest: Destination, epoch: String)
 }
 
-/// Preparing takes a snapshot but does not enroll or wake the worker. Only
-/// a callback on a published contribution may use this opening.
-pub fn opening(access: Access, session: String) -> Result(Opening, String) {
+/// Clears queued outbound owner and Discord jobs for an active standing
+/// session whose Honcho grant was revoked, preserving `honcho_bindings` and
+/// `honcho_receipts` so re-enrollment and forks retain remote history.
+pub fn retire_session(
+  conn: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use _ <- result.try(sql.clear_outbox(conn, session))
+  discord_sql.forget_jobs(conn, session)
+}
+
+/// Build an enrollment `Opening` for a previously captured transcript boundary
+/// `upper`. Only a callback on a published contribution (or explicit `/honcho
+/// bind`) may acquire a grant and bind.
+pub fn opening_at(
+  access: Access,
+  session: String,
+  upper: Int,
+) -> Result(Opening, String) {
   use dest <- result.try(config.load())
   use #(token, epoch) <- result.try(
     with_default(access, fn(conn, enabled) {
       use <- storage.transaction(conn)
+      use _ <- result.try(standing(access.storage, conn, session))
+      use <- bool.guard(
+        !selection.deliverable_in(access.storage, conn, session, "honcho"),
+        Error("Enable Honcho for this session or in the daemon defaults"),
+      )
       use epoch <- result.try(owner_epoch(access, session))
       use token <- result.map(selection.acquire_effective_grant_in(
         access.storage,
@@ -157,8 +159,16 @@ pub fn opening(access: Access, session: String) -> Result(Opening, String) {
     token,
     "Enable Honcho for this session or in the daemon defaults",
   ))
-  use snapshot <- result.map(history.snapshot(access.storage, session))
-  Opening(token, snapshot.upper, dest, epoch)
+  Ok(Opening(token, upper, dest, epoch))
+}
+
+/// Preparing takes a snapshot but does not enroll or wake the worker. Only
+/// a callback on a published contribution or explicit `/honcho bind` may use
+/// this opening.
+pub fn opening(access: Access, session: String) -> Result(Opening, String) {
+  use _ <- result.try(config.load())
+  use snapshot <- result.try(history.snapshot(access.storage, session))
+  opening_at(access, session, snapshot.upper)
 }
 
 fn standing(
@@ -197,6 +207,10 @@ pub fn bind(
   use conn, enabled <- with_default(access)
   use <- storage.transaction(conn)
   use _ <- result.try(standing(access.storage, conn, session))
+  use <- bool.guard(
+    !selection.deliverable_in(access.storage, conn, session, "honcho"),
+    Error("Enable Honcho for this session or in the daemon defaults"),
+  )
   use token <- result.try(selection.effective_grant_in(
     access.storage,
     conn,
@@ -304,37 +318,48 @@ fn inspect_in(
   enabled: Bool,
   conn: sqlight.Connection,
   session: String,
-  config: Destination,
+  dest_result: Result(Destination, String),
 ) -> Result(Inspection, String) {
-  use #(bot, epoch) <- result.try(access.attachment(session))
-  use <- bool.guard(
-    bot != None,
-    Ok(Inactive("Owner memory is disabled while a Discord bot is attached")),
-  )
-  use previous <- result.try(bound_epoch(conn, session))
-  use <- bool.guard(
-    previous != epoch,
-    Ok(Inactive("Use /honcho bind to enroll after detaching Discord")),
-  )
   use status <- result.try(sessions.standing_in(access.storage, conn, session))
   use <- bool.guard(
     status != Some(session_info.Standing(False, False)),
     Ok(Inactive("Session has moved, is importing, or is unavailable")),
   )
-  use rows <- result.try(sql.binding(conn, session))
-  case rows {
-    [] -> Ok(Inactive("Honcho session has no binding"))
-    [row, ..] -> {
-      use grant <- result.map(selection.effective_grant_in(
-        access.storage,
-        conn,
-        session,
-        enabled,
-      ))
-      case grant == Some(row.grant_token), dest(row) == config {
-        False, _ -> Inactive("Honcho session enrollment was revoked")
-        _, False -> Inactive("Honcho destination changed; use /honcho bind")
-        True, True -> Active(row)
+  use grant <- result.try(selection.effective_grant_in(
+    access.storage,
+    conn,
+    session,
+    enabled,
+  ))
+  let deliverable =
+    selection.deliverable_in(access.storage, conn, session, "honcho")
+  use <- bool.lazy_guard(!deliverable || grant == None, fn() {
+    use _ <- result.map(retire_session(conn, session))
+    Inactive("Honcho session enrollment was revoked")
+  })
+  case dest_result {
+    Error(reason) -> Ok(Inactive(reason))
+    Ok(config) -> {
+      use #(bot, epoch) <- result.try(access.attachment(session))
+      use <- bool.guard(
+        bot != None,
+        Ok(Inactive("Owner memory is disabled while a Discord bot is attached")),
+      )
+      use previous <- result.try(bound_epoch(conn, session))
+      use <- bool.guard(
+        previous != epoch,
+        Ok(Inactive("Use /honcho bind to enroll after detaching Discord")),
+      )
+      use rows <- result.try(sql.binding(conn, session))
+      case rows {
+        [] -> Ok(Inactive("Honcho session has no binding"))
+        [row, ..] ->
+          case grant == Some(row.grant_token), dest(row) == config {
+            False, _ -> Ok(Inactive("Honcho session enrollment was revoked"))
+            _, False ->
+              Ok(Inactive("Honcho destination changed; use /honcho bind"))
+            True, True -> Ok(Active(row))
+          }
       }
     }
   }
@@ -351,13 +376,11 @@ pub fn inspection(
   access: Access,
   session: String,
 ) -> Result(Inspection, String) {
-  case config.load() {
-    Error(reason) -> Ok(Inactive(reason))
-    Ok(d) ->
-      with_default(access, fn(conn, enabled) {
-        inspect_in(access, enabled, conn, session, d)
-      })
-  }
+  let loaded = config.load()
+  with_default(access, fn(conn, enabled) {
+    use <- storage.transaction(conn)
+    inspect_in(access, enabled, conn, session, loaded)
+  })
 }
 
 pub fn current_in(
@@ -367,7 +390,8 @@ pub fn current_in(
   session: String,
   config: Destination,
 ) -> Result(sql.BindingRow, String) {
-  inspect_in(access, enabled, conn, session, config) |> result.try(required)
+  inspect_in(access, enabled, conn, session, Ok(config))
+  |> result.try(required)
 }
 
 pub fn current(

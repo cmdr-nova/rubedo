@@ -104,18 +104,21 @@ pub fn kernel() -> command.Command(command.Invocation) {
       let session = dict.get(args, "session") |> result.unwrap("")
       case action, session, caller {
         "restart", "", command.UserCall ->
-          ctx.state(command.KernelRestart)
+          command.state_json(ctx.state, command.KernelRestart)
           |> result.map_error(command.state_error_text)
         "restart", "", command.ModelCall -> Error(model_restart_only)
         "restart", _, _ ->
-          ctx.state(command.KernelRestartOf(session, caller))
+          command.state_json(
+            ctx.state,
+            command.KernelRestartOf(session, caller),
+          )
           |> result.map_error(command.state_error_text)
         "", "", _ ->
-          ctx.state(command.KernelReport)
+          command.state_json(ctx.state, command.KernelReport)
           |> result.map_error(command.state_error_text)
         _, _, command.ModelCall -> Error(model_restart_only)
         "upgrade", "", _ ->
-          ctx.state(command.KernelUpgrade)
+          command.state_json(ctx.state, command.KernelUpgrade)
           |> result.map_error(command.state_error_text)
         "", _, _ | "upgrade", _, _ -> Error("only restart takes a session")
         other, _, _ ->

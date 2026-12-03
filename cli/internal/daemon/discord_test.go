@@ -11,13 +11,13 @@ import (
 	"testing"
 )
 
-const discordBotJSON = `{"id":"b1","session_id":"s","name":"albedo","owner_id":"80351110224678912","enabled":true,"revision":4,"state":"online","detail":null,"user":{"id":"1100","username":"albedo-infra"},"application_id":"1100","invite_url":"https://discord.com/oauth2/authorize?client_id=1100","channels":2,"allowed":1,"requests":0}`
+const discordBotJSON = `{"id":"b1","session_id":"s","name":"albedo","owner_id":"80351110224678912","enabled":true,"etag":"\"discord_bot-b1-4\"","state":"online","detail":null,"user":{"id":"1100","username":"albedo-infra"},"application_id":"1100","invite_url":"https://discord.com/oauth2/authorize?client_id=1100","channels":2,"allowed":1,"requests":0}`
 
 func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 	var seen []string
 	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		seen = append(seen, r.Method+" "+r.URL.String()+" "+r.Header.Get("Content-Type")+" "+string(body))
+		seen = append(seen, r.Method+" "+r.URL.String()+" "+r.Header.Get("Content-Type")+" "+r.Header.Get("If-Match")+" "+string(body))
 		switch {
 		case r.Method == http.MethodPatch:
 			_, _ = io.WriteString(w, discordBotJSON)
@@ -32,10 +32,10 @@ func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 		}
 	})
 	enabled := false
-	if bot, err := EditDiscordBot(t.Context(), conn, "b1", DiscordBotPatch{Revision: 4, Enabled: protocol.SetPatch(enabled)}); err != nil || bot.Username != "albedo-infra" || bot.Invite == "" {
+	if bot, err := EditDiscordBot(t.Context(), conn, "b1", `"discord_bot-b1-4"`, DiscordBotPatch{Enabled: protocol.SetPatch(enabled)}); err != nil || bot.Username != "albedo-infra" || bot.Invite == "" || bot.ETag != `"discord_bot-b1-4"` {
 		t.Fatalf("edit = %+v, %v", bot, err)
 	}
-	if err := DeleteDiscordBot(t.Context(), conn, "b1", 4); err != nil {
+	if err := DeleteDiscordBot(t.Context(), conn, "b1", `"discord_bot-b1-4"`); err != nil {
 		t.Fatal(err)
 	}
 	change := DiscordChannelChange{GuildID: "g1", GuildName: "lab", ChannelID: "c1", ChannelName: "albedos", Delivery: "tool", MentionsOnly: true}
@@ -49,11 +49,11 @@ func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		`PATCH /extensions/discord/bots/b1 application/merge-patch+json {"enabled":false,"revision":4}`,
-		`DELETE /extensions/discord/bots/b1?revision=4 application/json `,
-		`PUT /extensions/discord/bots/b1/channels/c1 application/json {"channel_name":"albedos","delivery":"tool","guild_id":"g1","guild_name":"lab","mentions_only":true}`,
-		`PUT /extensions/discord/bots/b1/dms/70351110224678914 application/json {"name":null}`,
-		`DELETE /extensions/discord/bots/b1/requests/70351110224678914 application/json `,
+		`PATCH /extensions/discord/bots/b1 application/merge-patch+json "discord_bot-b1-4" {"enabled":false}`,
+		`DELETE /extensions/discord/bots/b1 application/json "discord_bot-b1-4" `,
+		`PUT /extensions/discord/bots/b1/channels/c1 application/json  {"channel_name":"albedos","delivery":"tool","guild_id":"g1","guild_name":"lab","mentions_only":true}`,
+		`PUT /extensions/discord/bots/b1/dms/70351110224678914 application/json  {"name":null}`,
+		`DELETE /extensions/discord/bots/b1/requests/70351110224678914 application/json  `,
 	}
 	if strings.Join(seen, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("requests:\n%s\nwant:\n%s", strings.Join(seen, "\n"), strings.Join(want, "\n"))
@@ -66,6 +66,27 @@ func TestDiscordBotsRefuseAnUnknownState(t *testing.T) {
 	})
 	if bots, err := ListDiscordBots(t.Context(), conn); err == nil {
 		t.Fatalf("a bot in an unknown state was listed: %+v", bots)
+	}
+}
+
+func TestDiscordBotsRequireObservedETag(t *testing.T) {
+	requests := 0
+	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusPreconditionFailed)
+		_, _ = io.WriteString(w, `{"type":"about:blank","title":"Changed","status":412,"code":"precondition_failed","detail":"the bot changed; reload it"}`)
+	})
+	if _, err := EditDiscordBot(t.Context(), conn, "b1", "", DiscordBotPatch{Enabled: protocol.SetPatch(false)}); err == nil || requests != 0 {
+		t.Fatalf("expected unobserved edit rejection without HTTP call, got err=%v requests=%d", err, requests)
+	}
+	if err := DeleteDiscordBot(t.Context(), conn, "b1", ""); err == nil || requests != 0 {
+		t.Fatalf("expected unobserved delete rejection without HTTP call, got err=%v requests=%d", err, requests)
+	}
+	if _, err := EditDiscordBot(t.Context(), conn, "b1", `"discord_bot-b1-4"`, DiscordBotPatch{Enabled: protocol.SetPatch(false)}); err == nil || requests != 1 {
+		t.Fatalf("expected single 412 conflict on edit, got err=%v requests=%d", err, requests)
+	}
+	if err := DeleteDiscordBot(t.Context(), conn, "b1", `"discord_bot-b1-4"`); err == nil || requests != 2 {
+		t.Fatalf("expected single 412 conflict on delete, got err=%v requests=%d", err, requests)
 	}
 }
 

@@ -22,10 +22,10 @@ from io import BufferedReader
 from pathlib import Path, PurePosixPath
 from typing import Generic, NoReturn, Sequence, TypeVar, cast
 
+import albedo_hook as hook
 import albedo_trace
-from albedo_api import Host, PythonApi, Text
+from albedo_api import Host, HostError, PythonApi, Text, scoped_host
 from albedo_file_values import Rows, refuse_listing
-from albedo_plugins import hook
 from albedo_plugins import run as jobs
 
 host: Host
@@ -528,7 +528,7 @@ class Files:
             matched += kind == "match"
         partial = status == 2 and searched > 0
         if status not in (0, 1) and not partial:
-            raise RuntimeError(f"search failed with exit status {status}")
+            raise FilesError("failed", f"search failed with exit status {status}")
         if results:
             return Rows(results, truncated=clipped or partial)
         skipped = [
@@ -1175,7 +1175,11 @@ def _missing(target: Path, original: str | os.PathLike[str]) -> str:
     )
 
 
+class FilesError(HostError):
+    pass
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     global host
-    host = api.host
-    return {"files": Files(), "FilesError": api.HostError}
+    host = scoped_host(api.host, FilesError)
+    return {"files": Files(), "FilesError": FilesError}

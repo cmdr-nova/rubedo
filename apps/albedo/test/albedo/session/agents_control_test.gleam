@@ -458,13 +458,17 @@ fn context(world: World, caller: String) -> host.Context {
     fn(_, _, _) { Error("no mail") },
     fn(_, _, _) { Ok(None) },
     fn(_, _) { Ok(None) },
-    command.Context(fn(_) { Ok(json.null()) }, caller),
+    command.Context(fn(_) { Ok(command.JsonState(json.null())) }, caller, fn() {
+      Error(Nil)
+    }),
     coordinator(world.asked, running),
     fn(_, _) { Error("no cell media") },
     sdk_kernel.Resources(recorded: fn(_) { Ok(dict.new()) }),
     worktree.origins(),
     peers.empty(),
+    fn(_, _, _) { Nil },
     storage.host(runtime.ledger(world.host)),
+    fn() { Error(Nil) },
   )
 }
 

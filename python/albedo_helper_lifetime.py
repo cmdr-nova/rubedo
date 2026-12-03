@@ -38,14 +38,15 @@ def read_request() -> bytes:
 
 
 class Commands:
-    def __init__(self) -> None:
+    def __init__(self, control: int | None = None) -> None:
         self._lock = threading.Lock()
         self._processes: set[subprocess.Popen[bytes]] = set()
         self._cancelled = False
-        threading.Thread(target=self._watch, daemon=True).start()
+        control = sys.stdin.fileno() if control is None else control
+        threading.Thread(target=self._watch, args=(control,), daemon=True).start()
 
-    def _watch(self) -> None:
-        os.read(sys.stdin.fileno(), 1)
+    def _watch(self, control: int) -> None:
+        os.read(control, 1)
         try:
             self.close()
         except OSError as error:
@@ -55,7 +56,7 @@ class Commands:
 
     def start(
         self,
-        command: str,
+        command: str | list[str],
         *,
         cwd: str | None,
         stdin: IO[bytes],
@@ -67,7 +68,7 @@ class Commands:
                 raise RuntimeError("helper cancelled")
             process = subprocess.Popen(
                 command,
-                shell=True,
+                shell=isinstance(command, str),
                 cwd=cwd,
                 stdin=stdin,
                 stdout=stdout,
@@ -134,3 +135,26 @@ def await_stopped(group: int) -> None:
         if time.monotonic() >= deadline:
             raise OSError(f"command group {group} did not stop")
         time.sleep(0.01)
+
+
+def main(control: int, argv: list[str]) -> None:
+    """Pass a protocol's stdio through while owning the child process group."""
+    commands = Commands(control)
+    process = commands.start(
+        argv,
+        cwd=None,
+        stdin=sys.stdin.buffer,
+        stdout=sys.stdout.buffer,
+        stderr=sys.stderr.buffer,
+    )
+    try:
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+    except ChildProcessError:
+        # The control thread closed the process after the host disappeared.
+        return
+    finally:
+        commands.finish(process)
+
+
+if __name__ == "__main__":
+    main(int(sys.argv[1]), sys.argv[2:])

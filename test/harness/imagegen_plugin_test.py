@@ -12,28 +12,29 @@ failure point a daemon could, without a provider or a kernel.
 
 import asyncio
 import base64
-from contextlib import redirect_stdout
-from dataclasses import dataclass, field
 import io
 import json
 import os
-from pathlib import Path
 import struct
 import sys
 import tempfile
-from typing import Any, Awaitable, Callable, cast
 import unittest
-from unittest.mock import patch
 import zlib
+from contextlib import redirect_stdout
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Awaitable, Callable, cast
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(ROOT / "test"))
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
-from albedo_plugins import hook  # noqa: E402
+import albedo_hook as hook  # noqa: E402
 import albedo_plugins.imagegen as imagegen_module  # noqa: E402
+import hypothesis_profiles  # noqa: E402
 from albedo_plugins.imagegen import Imagegen  # noqa: E402
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 
 
 def png(width: int, height: int) -> bytes:

@@ -5,6 +5,13 @@
 //// because the daemon only loads albedo's own registry, so the rule is
 //// checked here against deliberately broken extensions.
 
+import albedo_ext_artifacts/extension as artifacts
+import albedo_ext_checklist/extension as checklist
+import albedo_ext_honcho
+import albedo_ext_mcp/extension as mcp
+import albedo_ext_schedule/extension as schedule
+import albedo_ext_webhooks/extension as webhooks
+
 import albedo/composition/selection
 import albedo/session/family as core_family
 import albedo/storage/core_store
@@ -24,6 +31,7 @@ import albedo_model as types
 import albedo_sdk/client_api
 import albedo_sdk/command
 import albedo_sdk/extension
+import albedo_sdk/hook
 import albedo_sdk/peers
 import albedo_sdk/settings
 import albedo_sdk/storage
@@ -1251,7 +1259,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
   let peer = healthy("peer")
   let peer =
     extension.Extension(..peer, plugins: [
-      extension.CommandPlugin([command.resource("/shared", "peer command", [])]),
+      extension.CommandPlugin([command.resource("/shared", "peer command")]),
       ..peer.plugins
     ])
   let broken =
@@ -1285,7 +1293,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
         extension.ManagedPlugin(fn(_) {
           Ok(
             extension.Managed(..extension.empty(), commands: [
-              command.resource("/prepared", "prepared command", []),
+              command.resource("/prepared", "prepared command"),
             ]),
           )
         }),
@@ -1500,4 +1508,39 @@ pub fn a_dependent_of_a_failed_requirement_claims_no_name_test() -> Nil {
   composed([dependent, rival, failed], ledger)
   |> should.equal(#(["b"], ["b", "x"], ["t"]))
   assert store.close(ledger) == Ok(Nil)
+}
+
+pub fn spare_preloads_static_modules_without_preparing_editor_servers_test() -> Nil {
+  let installed = [
+    artifacts.extension(),
+    schedule.extension(),
+    webhooks.extension(),
+    mcp.editor_extension(),
+  ]
+  let defaults = list.map(installed, fn(item) { item.name })
+  let modules =
+    selection.preload_modules(base.contribution(), installed, defaults)
+  assert list.contains(modules, "artifacts")
+  assert list.contains(modules, "webhooks")
+  assert list.contains(modules, "mcp")
+  let assert [part] = extension.declared(schedule.extension())
+  assert list.any(part.commands, fn(command) { command.name == "/schedule" })
+}
+
+pub fn lifecycle_hooks_preserve_inner_call_filter_test() -> Nil {
+  let probe =
+    plugin_only(
+      "probe",
+      extension.FilteredHookPlugin(fn(_, _) { hook.proceed }, fn() {
+        Some(["probe.run"])
+      }),
+    )
+  let #(runtime, session) =
+    host([checklist.extension(), albedo_ext_honcho.extension(), probe])
+  let active = composition.extensions(session.composition)
+  assert list.any(active, fn(owner) { owner.name == "honcho" })
+  assert list.any(active, fn(owner) { owner.name == "checklist" })
+  assert composition.inner_hook_calls(session.composition)
+    == Some(["probe.run"])
+  runtime.stop(runtime)
 }

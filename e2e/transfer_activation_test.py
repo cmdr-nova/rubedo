@@ -687,7 +687,9 @@ class ActivationTests(unittest.TestCase):
         """An export carries mail and webhook deliveries in the columns daemons
         before letters were filed carry, so either can import it; and receipts
         an older daemon exported, with letters it posted unfiled, show on this
-        one as soon as the import goes live."""
+        one as soon as the import goes live. A hook leaves without its key and
+        turned off; one an older daemon exported with its key arrives unable
+        to verify with it, and the move names it to set up again."""
         # The target serves the webhooks resources, as the shared daemon does.
         self.target.install_shared_features()
         session = self.app.session(name="webhook receipts move")
@@ -697,6 +699,7 @@ class ActivationTests(unittest.TestCase):
         ) as response:
             created = json.load(response)
         hook, secret = created["resource"]["value"]["id"], created["secret"]
+        label = created["resource"]["value"]["name"]
         route = f"/extensions/webhooks/hooks/{hook}/deliveries"
         body = b'{"status":"down"}'
         signature = "sha256=" + hmac.new(secret.encode(), body, sha256).hexdigest()
@@ -731,9 +734,39 @@ class ActivationTests(unittest.TestCase):
         )
         segments[index] = data
         segment.update(bytes=len(data), digest=hashlib.sha256(data).hexdigest())
+        # The hook leaves without its key and turned off, since a daemon from
+        # before staged secrets reads the secret column as the key.
+        index, segment = find_segment(manifest, "webhooks", "webhook_hooks")
+        self.assertNotIn(secret.encode(), segments[index])
+        hooks = [dict(zip(segment["columns"], row)) for row in rows(segments[index])]
+        self.assertEqual([row["enabled"] for row in hooks], [0])
+        # What such a daemon exports: the key itself, turned on, with no
+        # column marking a reference.
+        kept = [column for column in segment["columns"] if column != "secret_ref"]
+        data = b"".join(
+            encode([{**row, "secret": secret, "enabled": 1}[c] for c in kept])
+            for row in hooks
+        )
+        segments[index] = data
+        segment.update(
+            columns=kept, bytes=len(data), digest=hashlib.sha256(data).hexdigest()
+        )
         self.stage(transfer, json.dumps(manifest).encode(), segments)
         self.activate(transfer)
-        self.assertIsNone(self.until(transfer, {"active"})["error"])
+        status = self.until(transfer, {"active"})
+        self.assertIsNone(status["error"])
+        self.assertTrue(any(label in note for note in status["lost"]), status)
+        # The key the archive carried verifies nothing here.
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    self.target.base + route,
+                    data=body,
+                    headers={"X-Albedo-Signature": signature},
+                ),
+                timeout=25,
+            )
+        self.assertEqual(json.load(refused.exception)["code"], "invalid_signature")
 
         def receipts(state):
             found = answer(self.target, "GET", f"{route}?state={state}")

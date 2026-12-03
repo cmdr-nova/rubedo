@@ -17,6 +17,7 @@ pub fn routes() -> List(host.Route) {
         "transcript.grep" -> {
           use #(pattern, limit, offset, after, before) <- result.try(rpc.args(
             args,
+            ["pattern", "limit", "offset", "after_seq", "before_seq"],
             {
               use pattern <- decode.field("pattern", decode.string)
               use limit <- decode.optional_field("limit", 10, decode.int)
@@ -49,6 +50,7 @@ pub fn routes() -> List(host.Route) {
         "transcript.read" -> {
           use #(seq, through, offset, limit) <- result.try(rpc.args(
             args,
+            ["seq", "through", "offset", "limit"],
             {
               use seq <- decode.field("seq", decode.int)
               use through <- decode.optional_field(

@@ -89,20 +89,42 @@ fn handle(
       let text = fn(field) {
         rpc.args(
           args,
+          [field],
           decode.field(field, decode.string, decode.success),
           "expected " <> field,
         )
       }
       case method {
-        "memory.read" -> read(own) |> result.map(json.string)
+        "memory.read" -> {
+          use _ <- result.try(rpc.fields(
+            args,
+            [],
+            "memory.read takes no arguments",
+          ))
+          read(own) |> result.map(json.string)
+        }
         "memory.save" -> text("text") |> result.try(save(own, _)) |> path
         "memory.append" -> text("text") |> result.try(append(own, _)) |> path
         "memory.journal" -> {
-          use date <- result.try(text("date"))
-          use entry <- result.try(text("text"))
+          let decoder = {
+            use date <- decode.field("date", decode.string)
+            use text <- decode.field("text", decode.string)
+            decode.success(#(date, text))
+          }
+          use #(date, entry) <- result.try(rpc.args(
+            args,
+            ["date", "text"],
+            decoder,
+            "expected date and text",
+          ))
           journal(own, date, entry) |> path
         }
         "memory.documents" -> {
+          use _ <- result.try(rpc.fields(
+            args,
+            [],
+            "memory.documents takes no arguments",
+          ))
           use #(found, truncated) <- result.map(documents(group))
           json.object([
             #(

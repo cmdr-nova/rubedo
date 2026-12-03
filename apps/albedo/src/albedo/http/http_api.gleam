@@ -1160,16 +1160,7 @@ pub fn limit_parameter(
   parameters: List(#(String, String)),
   default: Int,
 ) -> Result(Int, sdk_http_api.Failure) {
-  use limit <- result.try(sdk_http_api.integer_parameter(
-    parameters,
-    "limit",
-    default,
-    200,
-  ))
-  case limit > 0 {
-    True -> Ok(limit)
-    False -> Error(sdk_http_api.invalid("limit must be between 1 and 200"))
-  }
+  sdk_http_api.limit_parameter(parameters, default, 200)
 }
 
 pub fn workspace_failure(failure: location.Failure) -> sdk_http_api.Failure {

@@ -158,9 +158,20 @@ pub type Adapter {
     exclusions: List(Excluded),
     /// Files to carry from the source.
     files: fn(Scope) -> Result(List(File), String),
-    /// Number columns to shift, and payloads to rewrite, on import.
+    /// Number columns to shift, payloads to rewrite on import, and
+    /// `#(table, column)` secret TEXT columns redacted on export to a random
+    /// `credentials` reference that names no secret, so the archive carries
+    /// no secret. Anyone who reads the archive knows that value, and an older
+    /// build reads such a column as the secret itself, so turn the row off
+    /// with `disabled` where that value would let someone act through it.
     shifts: List(Shift),
     rewrites: List(Rewrite),
+    redacted: List(#(String, String)),
+    /// `#(table, column)` INTEGER flags exported as `0`, turning off a row
+    /// whose secret the archive redacted. The redacted value is known to
+    /// anyone who reads the archive, so a build that would read it as the
+    /// secret itself must not act on the row.
+    disabled: List(#(String, String)),
     /// Tables whose rows are content-addressed: a row already there is kept.
     shared: List(String),
     /// `#(table, column)` cells holding a workspace path: the source
@@ -189,8 +200,10 @@ pub type Adapter {
     remap: fn(Occurrence, fn(Sequence) -> Int) -> Occurrence,
     /// Settles this owner's imported rows of the context's sessions as the
     /// import goes live, inside the activation's transaction on the
-    /// connection it receives.
-    activate: fn(Activation, sqlight.Connection) -> Result(Nil, String),
+    /// connection it receives. Answers what must be set up again here, such
+    /// as a moved bot's token, for the move's report. The target names it,
+    /// so a move from a build that did not list it still shows it.
+    activate: fn(Activation, sqlight.Connection) -> Result(List(String), String),
   )
 }
 
@@ -237,6 +250,8 @@ pub fn declare(
     [],
     [],
     [],
+    [],
+    [],
     fn(_, _) { Ok([]) },
     fn(_, _, _) { Ok([]) },
     fn(_) { Ok([]) },
@@ -244,7 +259,7 @@ pub fn declare(
     fn(_, _, _) { Ok([]) },
     fn(_, _) { Ok(None) },
     fn(occurrence, _) { occurrence },
-    fn(_, _) { Ok(Nil) },
+    fn(_, _) { Ok([]) },
   )
 }
 

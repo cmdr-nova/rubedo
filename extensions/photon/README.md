@@ -11,26 +11,64 @@ See the [Photon user guide](guide.md), [Discord](../discord/README.md), and
 - **Tables**: `photon_checkpoints`, `photon_messages`, `photon_outbox`,
   `photon_pending_reads`, `photon_reactions`, `photon_replies`, `photon_sends`
 - **Plugins**: `StartupPlugin` (`StartedTool`, `status.plugin`,
-  `StartedManaged`), `SettingsPlugin`, `ExternalAnswerPlugin`, `TransferPlugin`,
-  `CleanPlugin`
+  `StartedManaged`), `SettingsPlugin`, `ExternalAnswerPlugin`, `TransferPlugin`
 
-[`manager.gleam`](src/albedo_ext_photon/manager.gleam) owns the helper process,
-selection checks, and direct network route enforcement.
+Every table references `sessions(id)` with `ON DELETE CASCADE`, so session
+deletion removes its rows without a `CleanPlugin`.
+
+[`manager.gleam`](src/albedo_ext_photon/manager.gleam) owns the helper process
+(under a supervisor with `restart_tolerance(intensity: 10, period: 60)`),
+`selection.deliverable` checks, and direct network route enforcement.
 
 ## Pairing and readiness
 
 The extension declares a read-only pairing `Info` field and an editable
-`photon.replyStyle` setting (`message` default, or `thread`). The manager reads
-that style when sending queued automatic answers, while explicit replies keep
-their own `thread` flag.
+`photon.replyStyle` setting (`message` default, or `thread`). The manager caches
+pairing config, `selection.deliverable` permission, and `photon.replyStyle` on
+each `Tick` so incoming lines and `Lookup` queries avoid disk reads and SQLite
+queries, disconnecting and resetting crash backoff when the pairing or config
+changes or delivery is revoked.
+
+The pairing a helper serves is published in SQLite. When the manager reads a
+pairing that differs from the one it last published, it calls
+`ledger.publish_pairing`, which stores the pairing in `photon_pairing` and bumps
+its generation, and starts each helper under the generation it published. Every
+`event` line rereads `photon.json` first, so a re-pairing found then is
+published before the event is recorded. `ledger.receive_event` and
+`ledger.claim_queued` check, inside their writer transactions, that the helper's
+generation is still the published one. A re-pairing published before the
+transaction refuses the event or claim and records nothing; one published after
+it waits for the writer. The manager acknowledges an event only when it was
+recorded. After a refusal it disconnects instead, leaving the event
+unacknowledged and the old pairing's cursor unchanged. When an automatic reply's
+sender exits, the manager rereads the pairing before it drains the next one, and
+a helper started under an older generation sends nothing. The reread takes no
+settings lock: `photon setup` replaces `photon.json` with one rename and never
+takes the daemon's lock, so the read sees one whole pairing. `photon_pairing`
+stays on the source daemon when a session moves.
+
+Because `Tick` does not pre-gate on `enabled_by_default("photon")`, a
+per-session opt-in runs Photon even when `"photon"` is disabled globally.
 
 [`spectrum.mjs`](../../tools/photon/spectrum.mjs) writes `photon.json` inside
-the Albedo home. [`config.gleam`](src/albedo_ext_photon/config.gleam) reads
-session, project, and E.164 contact fields with the same non-empty validation so
-the helper ignores partial files instead of crashing. The helper exchanges
+the Albedo home. [`config.gleam`](src/albedo_ext_photon/config.gleam) acquires
+`settings_store.lock` (reentrant with settings `Info` callbacks), inspects
+`photon.json` with `albedo_file/info.read_link`, and requires a regular file at
+most 65,536 bytes with no group or world access bits (`mode & 0o077 == 0`). Only
+a missing file (`info.Missing`) falls back to legacy environment variables;
+unreadable paths, symlinks, directories, oversized files, or permissive modes
+return no pairing without falling back to the environment. The module validates
+session, project, and E.164 contact fields with the same checks as the helper so
+partial or refused files never enter a restart loop. The helper exchanges
 project credentials for renewable iMessage credentials.
 [`status.gleam`](src/albedo_ext_photon/status.gleam) reports ready after the
 helper finishes its first replay and the daemon acknowledges the checkpoint.
+
+The manager monitors the helper reader PID alongside `"exited"` lines so dead
+helpers transition promptly, stops helpers cleanly via `helper_port.close` when
+disconnecting or stopping, and restarts failed helpers with exponential backoff
+(doubling from 1s up to 60s via `albedo_clock.delay_ms`, reset on `"ready"` or
+pairing/config change).
 
 To connect an existing Advanced iMessage server:
 
@@ -38,7 +76,7 @@ To connect an existing Advanced iMessage server:
 2. Set `ALBEDO_PHOTON_SESSION_ID`, `ALBEDO_PHOTON_ADDRESS` (`host:port`),
    `ALBEDO_PHOTON_RECIPIENT` (email or E.164), and either
    `ALBEDO_PHOTON_TOKEN_FILE` or `PHOTON_TOKEN`.
-3. Enable `"photon"` globally and on the session, then restart the daemon.
+3. Enable `"photon"` globally or on the session, then restart the daemon.
 
 Outside Nix, install `npm ci --prefix tools/photon`, add `tools/photon` to
 `PATH`, and provide Pillow plus `pillow-heif` for Linux HEIC conversion
@@ -52,9 +90,41 @@ and resolves the recipient's direct chat.
 using the first replay to establish the starting sequence and subsequent replays
 to admit incoming texts from the paired sender and chat.
 
-[`ledger.gleam`](src/albedo_ext_photon/ledger.gleam) posts each event to the
-[inbox](../../robot-docs/inbox.md) and advances the checkpoint in one
-transaction. Replayed deliveries deduplicate by inbox keys containing the
+The manager's `start` command sends the helper the daemon's limits, so the
+helper follows them rather than copies:
+
+- `frame`: the longest output line the daemon reads
+  (`helper_port.max_line_bytes`, 16 MiB). It drops a longer line unread, and
+  replay would wait for that event's acknowledgement.
+- `text`: the longest text the ledger admits whole (`ledger.max_text_bytes`),
+  below the inbox's 1 MiB body limit (`input.max_body_bytes`) by room for the
+  body's prefix and the ledger's notes.
+- `guid`: the longest message GUID the ledger admits (`ledger.max_guid_bytes`,
+  256 bytes). Photon's GUIDs are far shorter. The bound keeps the GUID in a
+  body's `iMessage [guid]:` prefix from crowding out the notes after it.
+
+`eventFrame` in [`bridge.mjs`](../../tools/photon/bridge.mjs) keeps every event
+line within `frame`. Text over `text` loses its end. A frame still too long then
+drops its images, and the end of its text if it must. Each loss adds a note
+before the text, as do attachment notes and the ledger's note for an image that
+did not decode, so no cut at the end of the text removes them. A message whose
+GUID is over `guid` or is not well-formed Unicode, or whose smallest cut still
+exceeds `frame`, is sent as a `lost` event of a few dozen bytes. The ledger
+records a `Lost` event, and a GUID over the bound that reaches it anyway, as the
+`ledger.lost` note under a key built from the event's sequence. Replay keeps the
+sequence, so a replayed loss posts no second note, and the key names no GUID, so
+no reply or Tapback can address it. Either way the event is acknowledged and
+replay continues.
+
+Each acknowledgement has a five-minute deadline starting before the helper emits
+the frame. On expiry the helper exits. The daemon restarts it and replays from
+its checkpoint, where inbox keys deduplicate what was already recorded.
+
+[`ledger.gleam`](src/albedo_ext_photon/ledger.gleam) gates event intake and
+outbound reservations on `selection.deliverable_in` inside `require_active`,
+which reads the published global default inside the transaction, posting each
+event to the [inbox](../../robot-docs/inbox.md) and advancing the checkpoint in
+one transaction. Replayed deliveries deduplicate by inbox keys containing the
 message GUID. Photon marks the whole chat read, so the manager waits for inbox
 delivery of the newest accepted text before sending a `read` chat action.
 
@@ -88,9 +158,12 @@ disconnected, nothing changes Photon's state.
 
 On successful completion of an incoming iMessage turn, `ExternalAnswerPlugin`
 queues the visible final answer in the turn-completion transaction, drained once
-the helper is ready. Ordinary UI and scheduled turns do not auto-send to
-iMessage. [`markdown.mjs`](../../tools/photon/markdown.mjs) converts inline
-bold, italic, and strikethrough to native formatting while preserving code.
+the helper is ready. The manager runs each automatic reply send in an unlinked,
+monitored worker guarded by `albedo_protect.attempt` so sender failures clear
+`sender` state without crashing the manager actor. Ordinary UI and scheduled
+turns do not auto-send to iMessage.
+[`markdown.mjs`](../../tools/photon/markdown.mjs) converts inline bold, italic,
+and strikethrough to native formatting while preserving code.
 
 Python bindings use the `photon` route in
 [`albedo_ext_photon.gleam`](src/albedo_ext_photon.gleam):

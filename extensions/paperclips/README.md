@@ -15,14 +15,16 @@ Urgent issues belong in the normal assistant reply.
 [`paperclips.py`](../../python/albedo_plugins/paperclips.py) exposes three async
 functions:
 
-- `await vent(topic, message, suggestion="", title="")` records a report where
-  `topic` is `harness`, `workflow`, `bug`, `user`, or `other`.
-- `await vents(limit=20)` lists open vents across sessions to avoid duplicates.
-- `await resolve_vent(id, note)` closes an open or acknowledged vent fixed by
-  the current change.
+- `await paperclips.vent(topic, message, suggestion="", title="")` records a
+  report where `topic` is `harness`, `workflow`, `bug`, `user`, or `other`.
+- `await paperclips.list(limit=20)` lists open vents across sessions to avoid
+  duplicates.
+- `await paperclips.resolve(id, note)` closes an open or acknowledged vent fixed
+  by the current change.
 
 [`rpc.gleam`](src/albedo_ext_paperclips/rpc.gleam) connects Python RPC calls to
-the ledger.
+the ledger and invalidates `/extensions/paperclips/items` views after committed
+writes.
 
 ## Review service
 
@@ -37,10 +39,18 @@ without rolling back a saved reply.
 
 [`ledger.gleam`](src/albedo_ext_paperclips/ledger.gleam) stores vents globally
 across sessions with workspace, status, reply, and resolution metadata and
-validates text lengths before writing. The extension declares five additive
-`MigrationPlugin` entries (`paperclips_title`, `paperclips_scope`,
-`paperclips_reply`, `paperclips_resolution`, `paperclips_revision`) and a
-transfer adapter.
+validates text lengths before writing. Neither `session` nor `resolved_by` has a
+foreign-key cascade on `sessions` and the extension declares no `CleanPlugin`,
+so vents outlive session deletion and HTTP-created vents can leave `session`
+unset (`None`).
+
+The extension declares six additive `MigrationPlugin` entries
+(`paperclips_title`, `paperclips_scope`, `paperclips_reply`,
+`paperclips_resolution`, `paperclips_revision`, `paperclips_session`) and a
+transfer adapter ([`transfer.gleam`](src/albedo_ext_paperclips/transfer.gleam)).
+Because `transfer.session_scope` selects only rows whose `session` belongs to
+the moved set, vents with `session = None` stay on the source daemon while rows
+owned by moved sessions transfer with their `session` and remapped `cwd`.
 
 See [storage migrations](../../robot-docs/migrations.md) and
 [agents](../../robot-docs/agent-sessions.md).

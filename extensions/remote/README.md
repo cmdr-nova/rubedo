@@ -4,7 +4,7 @@
 default) lets Python sessions run tools and supervised jobs on remote SSH hosts
 over persistent connections.
 
-- **Requires**: `[]`
+- **Requires**: `run`, which owns shared job notifications and their state
 - **Uses**: `[]`
 - **Tables**: `[]`
 - **Plugins**: `ToolPlugin` (`remote` Python module), `SettingsPlugin` (`remote`
@@ -13,7 +13,8 @@ over persistent connections.
 [`remote.py`](../../python/albedo_plugins/remote.py) exposes `remote.connect`,
 `remote.configure`, `remote.connections`, and `remote.close_all`. Targets
 resolve in order from `remote.configure()`, `$ALBEDO_SSH`, and `"remote"` in
-`extensions.json`.
+`extensions.json`. The daemon supplies the configured defaults through
+`remote.settings`, including fallback values from the legacy `ssh` section.
 
 - Every remote call crosses the network and must be awaited (even calls that are
   synchronous locally).

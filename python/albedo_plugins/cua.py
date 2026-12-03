@@ -10,21 +10,23 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Callable
 import contextlib
 import json
 import os
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import uuid
 import warnings
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any, cast
 
-from albedo_api import PythonApi, Record, check_timeout, nested_record as _record
+import albedo_helper_lifetime
+import albedo_hook as hook
 import albedo_trace
-from albedo_plugins import hook
+from albedo_api import HostError, HostNow, PythonApi, Record, check_timeout
+from albedo_api import nested_record as _record
 
 STARTUP_TIMEOUT = 15.0
 CALL_TIMEOUT = 60.0
@@ -407,45 +409,23 @@ def _as_observation(raw: dict[str, Any]) -> Observation:
     return Observation(rec if isinstance(rec, dict) else {})
 
 
+_settings_call: HostNow | None = None
+
+
 def _settings() -> dict[str, str]:
-    """The `cua` section of extensions.json; malformed settings raise CuaError."""
-    home = os.environ.get("ALBEDO_HOME") or os.path.expanduser("~/.albedo")
+    if _settings_call is None:
+        return {}
     try:
-        with (
-            albedo_trace.unobserved(),
-            open(os.path.join(home, "extensions.json"), "rb") as handle,
-        ):
-            sections = json.load(handle)
-    except FileNotFoundError:
-        return {}
-    except Exception as error:
-        raise CuaError(
-            f"could not read extensions.json: {error}",
-            code="invalid_settings",
-        ) from error
-    if not isinstance(sections, dict):
-        raise CuaError(
-            "extensions.json must hold an object",
-            code="invalid_settings",
-        )
-    section = sections.get("cua")
-    if section is None:
-        return {}
-    if not isinstance(section, dict):
-        raise CuaError(
-            "extensions.json cua section must be an object",
-            code="invalid_settings",
-        )
-    result: dict[str, str] = {}
-    for key in ("executable", "socket"):
-        if key in section:
-            if not isinstance(section[key], str) or not section[key].strip():
-                raise CuaError(
-                    f"extensions.json cua.{key} must be a non-empty string",
-                    code="invalid_settings",
-                )
-            result[key] = section[key].strip()
-    return result
+        section = _settings_call("cua.settings", {})
+    except HostError as error:
+        raise CuaError(str(error), code="invalid_settings") from error
+    settings = cast(dict[str, str], section)
+    for key, value in settings.items():
+        if not value.strip():
+            raise CuaError(
+                f"cua.{key} must be a non-empty string", code="invalid_settings"
+            )
+    return {key: value.strip() for key, value in settings.items()}
 
 
 def _candidate_paths() -> list[Path]:
@@ -745,6 +725,7 @@ class _DriverClient:
 
     def __init__(self) -> None:
         self._process: asyncio.subprocess.Process | None = None
+        self._driver_control: int | None = None
         self._executable: str | None = None
         self._socket: str | None = None
         self._lock = asyncio.Lock()
@@ -786,10 +767,15 @@ class _DriverClient:
         env.setdefault("DO_NOT_TRACK", "1")
         env.setdefault("CUA_TELEMETRY", "0")
         self._stderr_tail.clear()
+        reading, writing = os.pipe()
         try:
             with albedo_trace.unobserved():
                 process = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    albedo_helper_lifetime.__file__,
+                    str(reading),
                     *argv,
+                    pass_fds=(reading,),
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
@@ -797,11 +783,18 @@ class _DriverClient:
                     limit=STREAM_LIMIT,
                 )
         except OSError as error:
+            os.close(writing)
             raise CuaError(
                 f"failed to start cua-driver ({executable}): {error}",
                 code="launch_failed",
                 executable=executable,
             ) from error
+        except BaseException:
+            os.close(writing)
+            raise
+        finally:
+            os.close(reading)
+        self._driver_control = writing
         self._process = process
         self._executable = executable
         self._socket = socket
@@ -820,7 +813,7 @@ class _DriverClient:
                 },
                 timeout=min(timeout, STARTUP_TIMEOUT),
             )
-        except Exception:
+        except BaseException:
             await self._stop_process()
             raise
 
@@ -965,15 +958,16 @@ class _DriverClient:
     async def _stop_process(self) -> None:
         process, self._process = self._process, None
         stderr_task, self._stderr_task = self._stderr_task, None
+        control, self._driver_control = self._driver_control, None
+        if control is not None:
+            os.close(control)
         if process is not None:
             if process.stdin is not None:
                 with contextlib.suppress(Exception):
                     process.stdin.close()
             if process.returncode is None:
-                with contextlib.suppress(Exception):
-                    process.terminate()
                 try:
-                    await asyncio.wait_for(process.wait(), timeout=2.0)
+                    await asyncio.wait_for(process.wait(), timeout=5.0)
                 except asyncio.TimeoutError:
                     with contextlib.suppress(Exception):
                         process.kill()
@@ -2068,6 +2062,8 @@ async def _cleanup() -> None:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
+    global _settings_call
+    _settings_call = api.host_now
     global attach_media
     attach_media = api.attach_media
     api.on_shutdown(_cleanup)

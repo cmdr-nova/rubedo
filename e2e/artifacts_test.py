@@ -186,10 +186,11 @@ class ArtifactsTest(unittest.TestCase):
             f"/extensions/artifacts/frame/{self.artifact}.{'0' * 32}/1/",
             frame + "/2/",
             frame + "/1/missing.js",
-            frame + "/1/.albedo/state",
         ]:
             with self.subTest(path=path):
                 self.assertEqual(self.refused(path), 404, path)
+        # The save route is no asset: reading it is the wrong method.
+        self.assertEqual(self.refused(frame + "/1/.albedo/state"), 405)
 
         # files= changes only what it names; the first version stays as it was.
         output, trace = self.run_cell(session, "revise script")

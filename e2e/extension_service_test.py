@@ -25,14 +25,17 @@ class ExtensionServiceTests(unittest.TestCase):
             ]
             for route, body_limit, field in routes:
                 with self.subTest(route=route):
-                    with app.api(
-                        route, headers={"Accept": "application/json"}
-                    ) as response:
-                        self.assertIn(field, json.load(response))
+                    # A client that ranks events first still accepts JSON, the
+                    # one representation these routes have, as core routes do.
+                    for accept in [
+                        "application/json",
+                        "text/event-stream, application/json;q=0.5",
+                    ]:
+                        with app.api(route, headers={"Accept": accept}) as response:
+                            self.assertIn(field, json.load(response))
                     for headers, status in [
                         ({"Authorization": "Bearer invalid"}, 401),
                         ({"Accept": "text/event-stream"}, 406),
-                        ({"Accept": "text/event-stream, application/json;q=0.5"}, 406),
                     ]:
                         with self.subTest(headers=headers):
                             with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -71,14 +74,15 @@ class ExtensionServiceTests(unittest.TestCase):
             ]
             for route, body, field, body_limit in routes:
                 with self.subTest(route=route):
-                    with app.api(
-                        route, body, headers={"Accept": "application/json"}
-                    ) as response:
-                        self.assertIn(field, json.load(response))
                     for accept in [
-                        "text/event-stream",
+                        "application/json",
                         "text/event-stream, application/json;q=0.5",
                     ]:
+                        with app.api(
+                            route, body, headers={"Accept": accept}
+                        ) as response:
+                            self.assertIn(field, json.load(response))
+                    for accept in ["text/event-stream"]:
                         with self.subTest(accept=accept):
                             with self.assertRaises(urllib.error.HTTPError) as caught:
                                 app.api(route, body, headers={"Accept": accept})

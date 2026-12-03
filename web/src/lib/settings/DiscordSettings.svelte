@@ -21,6 +21,14 @@
     type DiscordGuild,
     type Session,
   } from '../api';
+  import {
+    followEdit,
+    openEdit,
+    refuse,
+    sequence,
+    submission,
+    type DiscordEdit,
+  } from './discord-edit';
 
   // The TUI's /discord: one bot per session, which brings the channels and
   // DMs it is allowed into that session. Served by the discord extension; a
@@ -48,18 +56,16 @@
     token: string;
     owner: string;
   } | null>(null);
-  let editing = $state<{
-    id: string;
-    name: string;
-    owner: string;
-    token: string;
-  } | null>(null);
+  let editing = $state<DiscordEdit | null>(null);
   let removing = $state<string | null>(null);
   let open = $state<string | null>(null);
   let guilds = $state<DiscordGuild[] | 'loading' | string>('loading');
   let dms = $state<DiscordDMs | 'loading' | string>('loading');
   let adding = $state({ user: '', name: '' });
   let copied = $state('');
+  // A read started before a newer one, or before a saved bot was shown, is
+  // dropped when it lands.
+  const reads = sequence();
 
   $effect(() => {
     if (active) load();
@@ -90,18 +96,37 @@
       (session) => !bots.some((bot) => bot.session_id === session.id),
     ),
   );
+  const fieldLabel = {
+    name: 'name',
+    owner: 'your Discord user ID',
+    token: 'bot token',
+  };
   const discordId = (value: string) => /^\d{15,22}$/.test(value.trim());
+  // Any write to a bot changes its ETag, so its own controls wait for it.
+  const writing = (bot: DiscordBot) =>
+    busy === bot.id ||
+    busy === `dm:${bot.id}` ||
+    !!busy?.startsWith(`channel:${bot.id}:`);
 
   async function load() {
+    const read = reads.start();
     try {
       const [list, roots] = await Promise.all([
         listDiscordBots(),
         listSessions().then((page) => page.items),
       ]);
+      if (!reads.take(read)) return;
       bots = list;
+      if (editing) {
+        const refused = editing.rebase;
+        editing = followEdit(editing, list);
+        if (refused && editing?.conflicts.length)
+          problem = `Also changed elsewhere: ${editing.conflicts.map((field) => fieldLabel[field]).join(', ')}. What you typed is kept; save again to replace it.`;
+      }
       sessions = roots;
       off = false;
     } catch (error) {
+      if (!reads.take(read)) return;
       if (error instanceof ApiError && error.status === 404) {
         off = true;
         bots = [];
@@ -111,45 +136,64 @@
     }
   }
 
-  async function act(id: string, run: () => Promise<unknown>) {
+  // `form` is the edit form that saved; a refusal moves that form, if it is
+  // still open, onto the bot as it is now.
+  async function act(id: string, run: () => Promise<unknown>, form?: number) {
     busy = id;
     problem = '';
     try {
       await run();
       await load();
     } catch (error) {
-      problem =
-        error instanceof ApiError && error.status === 412
-          ? 'This bot changed elsewhere; it now shows as it is. Nothing was overwritten.'
-          : message(error);
+      const stale = error instanceof ApiError && error.status === 412;
+      const mine = stale && form !== undefined && editing?.form === form;
+      if (stale) {
+        reads.applied();
+        if (form !== undefined) editing = refuse(editing, form);
+      }
+      problem = !stale
+        ? message(error)
+        : mine
+          ? 'This bot changed elsewhere; nothing was overwritten. Check the form and save again.'
+          : 'This bot changed elsewhere; it now shows as it is. Nothing was overwritten.';
       await load();
     } finally {
       busy = null;
     }
   }
 
+  // The bot a PATCH answered with shows at once, ahead of the reload.
+  function show(saved: DiscordBot) {
+    bots = bots.map((item) => (item.id === saved.id ? saved : item));
+    reads.applied();
+  }
+
   const toggle = (bot: DiscordBot) =>
-    act(bot.id, () =>
-      editDiscordBot(bot.id, { revision: bot.revision, enabled: !bot.enabled }),
+    act(bot.id, async () =>
+      show(await editDiscordBot(bot.id, bot.etag, { enabled: !bot.enabled })),
     );
 
   function saveEdit(bot: DiscordBot) {
     if (!editing) return;
-    const { name, owner, token } = editing;
-    return act(bot.id, async () => {
-      await editDiscordBot(bot.id, {
-        revision: bot.revision,
-        name: name.trim(),
-        owner_id: owner.trim(),
-        ...(token.trim() ? { token: token.trim() } : {}),
-      });
+    const sent = submission(editing);
+    if (!sent) {
       editing = null;
-    });
+      return;
+    }
+    const form = editing.form;
+    return act(
+      bot.id,
+      async () => {
+        show(await editDiscordBot(bot.id, sent.etag, sent.patch));
+        if (editing?.form === form) editing = null;
+      },
+      form,
+    );
   }
 
   const remove = (bot: DiscordBot) =>
     act(bot.id, async () => {
-      await deleteDiscordBot(bot.id, bot.revision);
+      await deleteDiscordBot(bot.id, bot.etag);
       removing = null;
       if (open === bot.id) open = null;
     });
@@ -215,11 +259,13 @@
     delivery: DiscordDelivery,
     mentions: boolean,
   ) {
-    busy = `channel:${item.id}`;
+    busy = `channel:${bot.id}:${item.id}`;
     problem = '';
     try {
       await setDiscordChannel(bot.id, guild, item, delivery, mentions);
-      await readGuilds(bot);
+      // A channel change is a configuration write and so moves the bot's
+      // ETag, which its next edit needs.
+      await Promise.all([readGuilds(bot), load()]);
     } catch (error) {
       problem = message(error);
     } finally {
@@ -290,7 +336,7 @@
               class:enabled={bot.enabled}
               aria-pressed={bot.enabled}
               aria-label={`${bot.enabled ? 'Turn off' : 'Turn on'} ${bot.name}`}
-              disabled={busy === bot.id}
+              disabled={writing(bot)}
               onclick={() => toggle(bot)}>{bot.enabled ? 'on' : 'off'}</button
             >
           </div>
@@ -313,21 +359,32 @@
             </div>{/if}
 
           {#if editing?.id === bot.id}
+            <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape cancels the edit whose field has focus) -->
             <form
               class="grid"
               onsubmit={(event) => {
                 event.preventDefault();
                 saveEdit(bot);
               }}
+              onkeydown={(event) => {
+                if (event.key !== 'Escape') return;
+                event.stopPropagation();
+                editing = null;
+              }}
             >
               <label
-                ><span>name</span><input
-                  bind:value={editing.name}
-                  maxlength="64"
-                /></label
+                ><span
+                  >name{#if editing.conflicts.includes('name')}{' '}<em
+                      >(also changed elsewhere)</em
+                    >{/if}</span
+                ><input bind:value={editing.name} maxlength="64" /></label
               >
               <label
-                ><span>your Discord user ID</span><input
+                ><span
+                  >your Discord user ID{#if editing.conflicts.includes('owner')}{' '}<em
+                      >(also changed elsewhere)</em
+                    >{/if}</span
+                ><input
                   bind:value={editing.owner}
                   inputmode="numeric"
                   spellcheck="false"
@@ -348,7 +405,7 @@
                 <button
                   class="primary"
                   type="submit"
-                  disabled={busy === bot.id ||
+                  disabled={writing(bot) ||
                     !editing.name.trim() ||
                     !discordId(editing.owner)}>save</button
                 ><button type="button" onclick={() => (editing = null)}
@@ -361,7 +418,7 @@
               <span>delete {bot.name} and its channel and DM settings?</span
               ><button
                 class="danger"
-                disabled={busy === bot.id}
+                disabled={writing(bot)}
                 onclick={() => remove(bot)}>delete</button
               ><button onclick={() => (removing = null)}>keep</button>
             </div>
@@ -376,12 +433,7 @@
               >
               <button
                 onclick={() => {
-                  editing = {
-                    id: bot.id,
-                    name: bot.name,
-                    owner: bot.owner_id,
-                    token: '',
-                  };
+                  editing = openEdit(bot);
                   removing = null;
                 }}>edit</button
               >
@@ -416,7 +468,7 @@
                           <select
                             aria-label={`How #${item.name} reaches the session`}
                             value={item.delivery}
-                            disabled={busy === `channel:${item.id}`}
+                            disabled={busy === `channel:${bot.id}:${item.id}`}
                             onchange={(event) =>
                               channel(
                                 bot,
@@ -435,7 +487,7 @@
                               type="checkbox"
                               checked={item.mentions_only}
                               disabled={item.delivery === 'off' ||
-                                busy === `channel:${item.id}`}
+                                busy === `channel:${bot.id}:${item.id}`}
                               onchange={(event) =>
                                 channel(
                                   bot,

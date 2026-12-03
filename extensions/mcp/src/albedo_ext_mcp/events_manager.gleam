@@ -58,7 +58,11 @@ type Message {
 }
 
 pub type Host {
-  Host(storage: storage.Storage, inbox: input.Inbox)
+  Host(
+    storage: storage.Storage,
+    inbox: input.Inbox,
+    deliverable: events_ledger.Deliverable,
+  )
 }
 
 /// Whether a session's subscriptions are polled.
@@ -553,7 +557,15 @@ fn settle(
       case context.seams.standing(sub.session) {
         Suspended | Ended -> Nil
         Polling ->
-          case events_ledger.accept(host.storage, host.inbox, sub, batch) {
+          case
+            events_ledger.accept(
+              host.storage,
+              host.inbox,
+              host.deliverable,
+              sub,
+              batch,
+            )
+          {
             Ok(_) -> Nil
             Error(reason) -> fail(host, [sub], client.Lost(reason))
           }

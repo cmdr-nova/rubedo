@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import TypedDict, cast
 
-from albedo_api import Host, PythonApi, Record
+import albedo_hook as hook
 import albedo_trace
-from albedo_plugins import hook
+from albedo_api import Host, PythonApi, Record
 
 
 class WebSearch(Record):

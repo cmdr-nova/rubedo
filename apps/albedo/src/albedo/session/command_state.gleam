@@ -6,20 +6,21 @@
 //// session id on `extension.Daemon`, and a context bound to the calling
 //// session on `host.Context`. Core calls `context` directly.
 
+import albedo/http/webhook_intake
+
 import albedo_process/registry.{type Registry}
 import albedo_sdk/command
 import gleam/erlang/atom
-import gleam/json
 
 /// The command context for `session`. Its state calls serialize through the
 /// session's actor, and answer "session unavailable" when that session has no
 /// actor here.
 pub fn context(session: String) -> command.Context {
-  command.Context(fn(op) { call(session, op) }, session)
+  command.Context(fn(op) { call(session, op) }, session, webhook_intake.port)
 }
 
 type StateCall =
-  fn(command.StateOp) -> Result(json.Json, command.StateError)
+  fn(command.StateOp) -> Result(command.StateResult, command.StateError)
 
 /// The table `albedo_commands`, from session id to the state closure its
 /// actor registered.
@@ -42,7 +43,7 @@ pub fn forget(session: String) -> Nil {
 fn call(
   session: String,
   op: command.StateOp,
-) -> Result(json.Json, command.StateError) {
+) -> Result(command.StateResult, command.StateError) {
   registry.call_with(
     closures(),
     session,

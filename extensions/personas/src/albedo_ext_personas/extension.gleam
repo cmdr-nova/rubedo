@@ -3,9 +3,12 @@ import albedo_ext_personas/ledger
 import albedo_ext_personas/loader
 import albedo_ext_personas/service
 import albedo_ext_personas/transfer
+import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/host
 import albedo_sdk/service as http_service
+
+pub const uses = [capability.Invalidate]
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -26,10 +29,10 @@ pub fn extension() -> extension.Extension {
           }),
         ],
       ),
-      extension.ServicePlugin(http_service.json(1_200_000, service.dispatch)),
+      extension.ServicePlugin(http_service.routes(1_200_000, service.routes)),
     ],
     extension.schema_initialise(ledger_sql.initialise_schema),
     tables: ledger.tables,
-    uses: [],
+    uses: uses,
   )
 }

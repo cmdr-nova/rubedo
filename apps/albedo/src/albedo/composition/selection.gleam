@@ -756,10 +756,11 @@ pub fn summaries(
           case plugin {
             extension.ContextPlugin(_) -> "context"
             extension.ToolPlugin(..) -> "tool"
+            extension.PythonPreloadPlugin(_) -> "python_preload"
             extension.OwnedManagedPlugin(_) | extension.ManagedPlugin(_) ->
               "managed"
             extension.CommandPlugin(_) -> "commands"
-            extension.HookPlugin(_) -> "hook"
+            extension.HookPlugin(_) | extension.FilteredHookPlugin(..) -> "hook"
             extension.ExternalAnswerPlugin(_) -> "external_answer"
             extension.CompactionPlugin(_) -> "compaction"
             extension.NotesPlugin(_) -> "notes"

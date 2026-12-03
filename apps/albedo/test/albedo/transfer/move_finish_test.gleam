@@ -56,6 +56,7 @@ pub fn missing_optional_schema_is_skipped_but_an_incomplete_schema_refuses_test(
   transfer_pair.session(source, "broken", "/source", [])
   let assert Ok(Nil) =
     store.writing(source.ledger, discord_sql.initialise_schema)
+  let assert Ok(_) = store.writing(source.ledger, discord_sql.add_token_ref)
   let assert Ok(Nil) =
     store.query(source.ledger, fn(db) {
       albedo_sqlite.exec(
@@ -74,6 +75,7 @@ pub fn missing_optional_schema_is_skipped_but_an_incomplete_schema_refuses_test(
   let assert Ok(Nil) =
     store.writing(source.ledger, webhook_sql.initialise_schema)
   let assert Ok(_) = store.writing(source.ledger, webhook_sql.add_hook_columns)
+  let assert Ok(_) = store.writing(source.ledger, webhook_sql.add_secret_ref)
   let assert Ok(Nil) =
     store.writing(source.ledger, albedo_sqlite.exec(
       "DROP TABLE webhook_deliveries",

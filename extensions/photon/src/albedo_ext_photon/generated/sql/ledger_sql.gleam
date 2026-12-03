@@ -39,42 +39,6 @@ pub fn cursor(
   )
 }
 
-/// Generated from src/albedo_ext_photon/ledger/sql/delete_checkpoints.sql
-pub fn delete_checkpoints(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM photon_checkpoints WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
-  )
-}
-
-/// Generated from src/albedo_ext_photon/ledger/sql/delete_messages.sql
-pub fn delete_messages(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM photon_messages WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
-  )
-}
-
-/// Generated from src/albedo_ext_photon/ledger/sql/delete_outbox.sql
-pub fn delete_outbox(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM photon_outbox WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
-  )
-}
-
 /// Generated from src/albedo_ext_photon/ledger/sql/delete_pending_letter.sql
 pub fn delete_pending_letter(
   db db: sqlight.Connection,
@@ -96,18 +60,6 @@ pub fn delete_pending_letter(
   )
 }
 
-/// Generated from src/albedo_ext_photon/ledger/sql/delete_pending_reads.sql
-pub fn delete_pending_reads(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM photon_pending_reads WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
-  )
-}
-
 /// Generated from src/albedo_ext_photon/ledger/sql/delete_queued.sql
 pub fn delete_queued(
   db db: sqlight.Connection,
@@ -125,42 +77,6 @@ pub fn delete_queued(
       sqlight.text(recipient),
       sqlight.text(guid),
     ],
-  )
-}
-
-/// Generated from src/albedo_ext_photon/ledger/sql/delete_reactions.sql
-pub fn delete_reactions(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM photon_reactions WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
-  )
-}
-
-/// Generated from src/albedo_ext_photon/ledger/sql/delete_replies.sql
-pub fn delete_replies(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM photon_replies WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
-  )
-}
-
-/// Generated from src/albedo_ext_photon/ledger/sql/delete_sends.sql
-pub fn delete_sends(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM photon_sends WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
   )
 }
 
@@ -191,7 +107,7 @@ pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo_ext_photon/ledger/sql/initialise_schema.sql",
-      "CREATE TABLE IF NOT EXISTS photon_checkpoints (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, sequence INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_messages (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_replies (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL, sent_guid TEXT,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_reactions (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      attempted_at INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE INDEX IF NOT EXISTS photon_reactions_recent\n      ON photon_reactions(session, server, recipient, attempted_at);\n    CREATE TABLE IF NOT EXISTS photon_pending_reads (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, letter_id TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_outbox (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_sends (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, send_key TEXT NOT NULL,\n      client_id TEXT NOT NULL, text TEXT NOT NULL, sent_guid TEXT,\n      PRIMARY KEY (session, server, recipient, send_key));",
+      "CREATE TABLE IF NOT EXISTS photon_checkpoints (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, sequence INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_messages (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_replies (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL, sent_guid TEXT,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_reactions (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      attempted_at INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE INDEX IF NOT EXISTS photon_reactions_recent\n      ON photon_reactions(session, server, recipient, attempted_at);\n    CREATE TABLE IF NOT EXISTS photon_pending_reads (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, letter_id TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_outbox (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_sends (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, send_key TEXT NOT NULL,\n      client_id TEXT NOT NULL, text TEXT NOT NULL, sent_guid TEXT,\n      PRIMARY KEY (session, server, recipient, send_key));\n    CREATE TABLE IF NOT EXISTS photon_pairing (\n      id INTEGER PRIMARY KEY CHECK (id = 1),\n      generation INTEGER NOT NULL,\n      session TEXT, server TEXT, recipient TEXT);",
     ),
     on: db,
   )
@@ -215,6 +131,32 @@ pub fn insert_message_receipt(
       sqlight.text(guid),
     ],
     expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/pairing.sql
+pub type PairingRow {
+  PairingRow(
+    generation: Int,
+    session: Option(String),
+    server: Option(String),
+    recipient: Option(String),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/pairing.sql
+pub fn pairing(db db: sqlight.Connection) -> Result(List(PairingRow), String) {
+  albedo_sqlite.rows(
+    "SELECT generation,session,server,recipient FROM photon_pairing WHERE id=1",
+    on: db,
+    with: [],
+    expecting: {
+      use generation <- decode.field(0, decode.int)
+      use session <- decode.field(1, decode.optional(decode.string))
+      use server <- decode.field(2, decode.optional(decode.string))
+      use recipient <- decode.field(3, decode.optional(decode.string))
+      decode.success(PairingRow(generation:, session:, server:, recipient:))
+    },
   )
 }
 
@@ -275,6 +217,25 @@ pub fn previous_send(
       use sent_guid <- decode.field(1, decode.optional(decode.string))
       decode.success(PreviousSendRow(text:, sent_guid:))
     },
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/publish_pairing.sql
+pub fn publish_pairing(
+  db db: sqlight.Connection,
+  session session: Option(String),
+  server server: Option(String),
+  recipient recipient: Option(String),
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "INSERT INTO photon_pairing(id,generation,session,server,recipient) VALUES(1,1,@session,@server,@recipient) ON CONFLICT(id) DO UPDATE SET generation=generation+1,session=excluded.session,server=excluded.server,recipient=excluded.recipient RETURNING generation",
+    on: db,
+    with: [
+      sqlight.nullable(sqlight.text, session),
+      sqlight.nullable(sqlight.text, server),
+      sqlight.nullable(sqlight.text, recipient),
+    ],
+    expecting: decode.field(0, decode.int, decode.success),
   )
 }
 

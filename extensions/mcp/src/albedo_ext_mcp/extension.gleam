@@ -16,8 +16,7 @@ import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/family
 import albedo_sdk/rpc
-import albedo_sdk/session_info
-import albedo_sdk/sessions
+import albedo_sdk/selection
 import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/supervisor_owner
@@ -210,6 +209,7 @@ pub fn editor_extension() -> extension.Extension {
     "MCP servers an ACP editor supplies for its session",
     [],
     [
+      extension.PythonPreloadPlugin(["mcp"]),
       extension.OwnedManagedPlugin(prepare_editor),
       extension.EditorMcpPlugin(probe_editor),
     ],
@@ -428,6 +428,9 @@ fn route(
     fn(method, args) {
       case string.split_once(method, ".") {
         Ok(#(_, "list")) -> {
+          use _ <- result.try(
+            rpc.fields(args, [], #("invalid", "list takes no arguments")),
+          )
           bundle.definitions_json(handle)
         }
         Ok(#(_, "call")) -> {
@@ -437,7 +440,7 @@ fn route(
             decode.success(#(name, arguments))
           }
           use #(name, arguments) <- result.try(
-            rpc.args(args, decoder, #(
+            rpc.args(args, ["name", "arguments"], decoder, #(
               "invalid",
               "mcp.call needs name and arguments",
             )),
@@ -532,17 +535,12 @@ pub const editor_uses = [capability.EditorOverlay]
 fn start_events(
   host: extension.Startup,
 ) -> Result(List(extension.Started), String) {
-  let manager_host = events_manager.Host(host.storage, host.inbox)
-  let selection = host.selection
   let db = host.storage
-  let polled = fn(session) {
-    selection.enabled_by_default("mcp")
-    && selection.session_allows(db, session, "mcp")
-    && case sessions.standing(db, session) {
-      Ok(Some(session_info.Standing(importing: False, moved: False))) -> True
-      _ -> False
-    }
-  }
+  let manager_host =
+    events_manager.Host(host.storage, host.inbox, fn(connection, session) {
+      selection.deliverable_in(db, connection, session, "mcp")
+    })
+  let polled = fn(session) { selection.deliverable(db, session, "mcp") }
   // A closed child or peer takes no more mail, so its subscriptions end. A
   // failed read ends nothing.
   let standing = fn(session) {
@@ -557,6 +555,7 @@ fn start_events(
       storage.owner(host.storage),
       fn() {
         supervisor.new(supervisor.OneForOne)
+        |> supervisor.restart_tolerance(intensity: 10, period: 60)
         |> supervisor.add(
           supervision.worker(fn() {
             events_manager.start(manager_host, standing)

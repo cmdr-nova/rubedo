@@ -3,8 +3,11 @@
 Accept signed HTTP webhooks from external services and deliver their payloads to
 a persistent session.
 
-The `webhooks` extension is off by default. Enable `webhooks` in `/extensions`
-before creating a hook.
+The `webhooks` extension is off by default. Enable `webhooks` globally in
+`/extensions` before creating a hook. The webhook pages and delivery URLs exist
+only while it is enabled globally, so enabling it for a single session is not
+enough. To stop deliveries to one session, disable `webhooks` for that session.
+Its hooks then refuse deliveries with `404` until you enable it again.
 
 ## Create a webhook
 
@@ -59,11 +62,23 @@ Explain what incoming hooks mean in the session that owns them:
 ## Rotate secrets and agent management
 
 Use `/webhooks` to enable or disable a hook, inspect deliveries, or rotate its
-signing secret.
+signing secret. A rotation that fails leaves the old secret working.
+
+Signing secrets are kept locally in `creds.json` and are not copied when a
+session moves to another daemon. Hooks arrive turned off. A hook moved from a
+daemon running an older Albedo can arrive turned on, but it still refuses every
+delivery. The move checklist lists each hook, and the destination's move report
+names each with its id. After the move completes, rotate each hook's secret on
+the destination daemon (`POST /extensions/webhooks/hooks/{id}/secret` or
+`/webhooks` rotate) and turn it on if it is off. The hook refuses deliveries
+until you do. While the move is still importing, the destination refuses to
+create or rotate the session's hooks.
 
 By default, only a human can create, edit, rotate, enable, disable, or delete
 hooks. Turn on **agent management** for a session on `/webhooks` to let the
-agent manage its own hooks. Agents can always list hooks and read deliveries.
+agent manage its own hooks. Agents can always list hooks and read deliveries. In
+Python, a hook from `await webhooks.list()` exposes `intake_url`,
+`signature_header`, and `signature_prefix`.
 
 See the [Webhooks extension reference](README.md) for storage and transfer
 details.

@@ -15,24 +15,19 @@ ledger's model tests
 """
 
 import asyncio
+import sys
+import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
-import sys
 from typing import cast
-import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from albedo_api import PythonApi  # noqa: E402
 import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
+from albedo_api import HostError, PythonApi  # noqa: E402
 from albedo_plugins import mcp as binding  # noqa: E402
-
-
-class HostError(Exception):
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 
 
 @dataclass
@@ -170,7 +165,7 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(refused.exception.code, "unavailable")
         # setup() hands the daemon's error type to the binding as McpError.
         exports = run(binding.setup(api(self.stub)))
-        self.assertIs(exports["McpError"], HostError)
+        self.assertIs(exports["McpError"], binding.McpError)
 
 
 CATALOGUE = [
@@ -235,7 +230,7 @@ class MintingTest(unittest.TestCase):
         self.assertFalse(callable(mcp.docs.name))
         # Everything stays reachable through the catalogue and call().
         self.assertIn("events/list", [row.name for row in run(mcp.tools())])
-        self.assertIs(exports["McpError"], HostError)
+        self.assertIs(exports["McpError"], binding.McpError)
 
     def test_minting_keeps_the_events_binding_usable(self):
         stub = Stub({"mcp.list": CATALOGUE, "editor_mcp.list": []})

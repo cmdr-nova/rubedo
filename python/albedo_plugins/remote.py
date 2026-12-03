@@ -15,34 +15,41 @@ to command mode -- only rem.run() -- and says so at connect.
 
 from __future__ import annotations
 
-from albedo_output import JobOutput, plain
-
 import asyncio
 import base64
 import contextlib
 import json
 import os
+import secrets
 import shlex
 import struct
 import time
-import secrets
+from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from collections.abc import Callable, Generator, Iterator
 from typing import Any, NotRequired, TypedDict, cast
 
-from albedo_protocol import RemoteCall, RemoteMessage, parse_remote
-
-from albedo_capture import MAX_CLIP_BYTES
-from albedo_api import OutputCapture, PythonApi, ReadyList, Text, check_timeout, excerpt
+import albedo_hook as hook
 import albedo_notices
-from albedo_values import InvalidValue, decode
 import albedo_shell
 import albedo_ssh
-from albedo_plugins import hook
+from albedo_api import (
+    HostError,
+    HostNow,
+    OutputCapture,
+    PythonApi,
+    ReadyList,
+    Text,
+    check_timeout,
+    excerpt,
+)
+from albedo_capture import MAX_CLIP_BYTES
 from albedo_file_values import refuse_listing
+from albedo_output import JobOutput, plain
 from albedo_plugins.run import NOTICE_RETRY, JobFailed, PendingText, notice, notices
+from albedo_protocol import RemoteCall, RemoteMessage, parse_remote
+from albedo_values import InvalidValue, decode
 
 CONNECT_TIMEOUT = 60  # seconds before an unreachable target gives up
 HANDSHAKE_TIMEOUT = 60  # seconds for the remote kernel to say ready
@@ -187,57 +194,49 @@ def parse_target(arg: str) -> dict[str, str | None]:
     return {"host": arg if remote_cwd is None else head, "remote_cwd": remote_cwd}
 
 
+_settings_call: HostNow | None = None
+
+
 def _settings() -> dict[str, str]:
-    """The `remote` section of extensions.json, each key missing from it taken
-    from the older `ssh` section; errors raise."""
-    home = os.environ.get("ALBEDO_HOME") or os.path.expanduser("~/.albedo")
-    try:
-        with open(os.path.join(home, "extensions.json"), "rb") as handle:
-            sections = json.load(handle)
-    except FileNotFoundError:
+    if _settings_call is None:
         return {}
-    if not isinstance(sections, dict):
-        raise RemoteError("extensions.json must hold an object")
-    section: dict[str, object] = {}
-    for name in ("ssh", "remote"):
-        part = sections.get(name)
-        if part is None:
-            continue
-        if not isinstance(part, dict):
-            raise RemoteError(f"extensions.json {name} section must be an object")
-        section.update(part)
-    result: dict[str, str] = {}
-    for key in ("host", "remoteCwd", "python"):
-        if key not in section:
-            continue
-        value = section[key]
-        if not isinstance(value, str):
-            raise RemoteError(f"extensions.json remote.{key} must be a string")
-        result[key] = value
-    return result
+    try:
+        section = _settings_call("remote.settings", {})
+    except HostError as error:
+        raise RemoteError(str(error)) from error
+    return cast(dict[str, str], section)
 
 
 def resolve(
     host: str | None = None, remote_cwd: str | None = None, python: str | None = None
 ) -> dict[str, str | None]:
     """The target a connection runs against, or a misuse error naming every source."""
-    if host is None and configured:
+    settings: dict[str, str] | None = None
+    use_configured_target = host is None and bool(configured)
+    if use_configured_target:
         target = dict(configured)
     else:
         if host is None:
-            host = os.environ.get("ALBEDO_SSH") or _settings().get("host")
+            host = os.environ.get("ALBEDO_SSH") or None
+        if host is None:
+            settings = _settings()
+            host = settings.get("host")
         if host is None:
             raise RemoteError(
                 "no remote target: pass host=, call remote.configure(), set $ALBEDO_SSH, "
                 'or add a "remote" section to extensions.json'
             )
         target = parse_target(host)
-        if target["remote_cwd"] is None:
-            target["remote_cwd"] = _settings().get("remoteCwd")
     if remote_cwd is not None:
         target["remote_cwd"] = remote_cwd
-    if python is None:
-        python = _settings().get("python")
+    use_settings_cwd = not use_configured_target and target["remote_cwd"] is None
+    if use_settings_cwd or python is None:
+        if settings is None:
+            settings = _settings()
+        if use_settings_cwd:
+            target["remote_cwd"] = settings.get("remoteCwd")
+        if python is None:
+            python = settings.get("python")
     target["python"] = python
     return target
 
@@ -921,7 +920,7 @@ class RemoteConnection:
             except Exception as error:
                 # The host route may not be up yet; anything else means the
                 # daemon is gone, or the session is shutting down.
-                if getattr(error, "code", "") != "unknown":
+                if getattr(error, "code", "") not in ("not_found", "unknown"):
                     return
                 await asyncio.sleep(NOTICE_RETRY)
 
@@ -1629,7 +1628,7 @@ class FallbackJob(JobOutput):
             try:
                 await call("jobs.completed", {"key": posted, **self._notice()})
             except HostErrorType as error:
-                if getattr(error, "code", "") == "unknown":
+                if getattr(error, "code", "") in ("not_found", "unknown"):
                     await asyncio.sleep(NOTICE_RETRY)
                     continue
                 self.capture.write(f"\n[completion notice not delivered: {error}]\n")
@@ -1880,6 +1879,8 @@ def cell_jobs(cell: str) -> list[tuple[str, str]]:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
+    global _settings_call
+    _settings_call = api.host_now
     global loop, host_call, HostErrorType, capture_factory, send_frame
     global attach_media, session_modules, current_cell
     loop, host_call = api.loop, api.host

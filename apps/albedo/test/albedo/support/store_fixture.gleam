@@ -1,10 +1,13 @@
 //// Opens and inspects test stores with independent fixture SQL.
 
 import albedo_sdk/core_tables
+import albedo_sdk/extension/grants
+import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/store.{type Store}
 import albedo_sqlite
 import gleam/dynamic/decode
 import gleam/otp/actor
+import gleam/result
 import sqlight
 
 pub fn start(
@@ -53,4 +56,16 @@ pub fn one(
 ) -> Result(a, String) {
   albedo_sqlite.rows(sql, on: db, with: arguments, expecting: decoder)
   |> albedo_sqlite.first(missing:)
+}
+
+/// Creates the extension selection tables and publishes `enabled` as the
+/// daemon's global defaults, as `grants.publish` does at startup.
+pub fn publish_defaults(
+  ledger: Store,
+  enabled: List(String),
+) -> Result(Nil, String) {
+  store.writing(ledger, fn(conn) {
+    use _ <- result.try(extension_sql.create_session_extensions(conn))
+    grants.publish_in(conn, enabled)
+  })
 }

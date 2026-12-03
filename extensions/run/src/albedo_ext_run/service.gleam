@@ -10,7 +10,6 @@ import albedo_sdk/http_api as api
 import albedo_sdk/input
 import albedo_sdk/kernel
 import gleam/dict.{type Dict}
-import gleam/dynamic/decode
 import gleam/http.{Get, Post}
 import gleam/http/request
 import gleam/http/response
@@ -85,21 +84,13 @@ pub fn dispatch(
         |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
       )
       let now_ms = albedo_clock.system_ms()
-      use jobs_json <- result.try(
-        daemon.session_state(id).state(
-          command.KernelJobs(fn(jobs, live_job_count) {
-            json.object(kernel.jobs_fields(jobs, live_job_count))
-          }),
-        )
-        |> result.map_error(failure),
-      )
       use #(jobs, live_job_count) <- result.try(
-        json.parse(json.to_string(jobs_json), jobs_decoder())
-        |> result.replace_error(api.Failure(
-          500,
-          "invalid_job_observation",
-          "unexpected job observation shape",
-        )),
+        case daemon.session_state(id).state(command.KernelJobs) {
+          Ok(command.RunningJobs(jobs, live_job_count)) ->
+            Ok(#(jobs, live_job_count))
+          Ok(_) -> Error(unexpected_observation())
+          Error(error) -> Error(failure(error))
+        },
       )
       let cell_ids =
         list.filter_map(jobs, fn(job) {
@@ -111,26 +102,8 @@ pub fn dispatch(
       let quiet_cells = case cell_ids {
         [] -> dict.new()
         _ ->
-          case
-            daemon.session_state(id).state(
-              command.KernelRead(fn(attached) {
-                Ok(
-                  quiet_cell_sources(book, id, attached, cell_ids)
-                  |> dict.to_list
-                  |> list.map(fn(entry) {
-                    #(entry.0, json.nullable(entry.1, json.string))
-                  })
-                  |> json.object,
-                )
-              }),
-            )
-          {
-            Ok(encoded) ->
-              json.parse(
-                json.to_string(encoded),
-                decode.dict(decode.string, decode.optional(decode.string)),
-              )
-              |> result.unwrap(dict.new())
+          case attached_kernel(daemon, id) {
+            Ok(attached) -> quiet_cell_sources(book, id, attached, cell_ids)
             Error(_) -> dict.new()
           }
       }
@@ -171,17 +144,15 @@ pub fn dispatch(
       Ok(api.reply(200, json.object([#("stopped", json.string(job))])))
     }
     Get, ["sessions", id, "jobs", "recent"], _ -> {
+      use attached <- result.try(attached_kernel(daemon, id))
       use jobs <- result.try(
-        daemon.session_state(id).state(
-          command.KernelRead(fn(attached) {
-            book.list(id, attached)
-            |> result.map(fn(jobs) { json.array(jobs, kernel.record_json) })
-            |> result.map_error(refusal)
-          }),
-        )
-        |> result.map_error(failure),
+        book.list(id, attached)
+        |> result.map_error(fn(error) { failure(refusal(error)) }),
       )
-      Ok(api.reply(200, json.object([#("items", jobs)])))
+      Ok(api.reply(
+        200,
+        json.object([#("items", json.array(jobs, kernel.record_json))]),
+      ))
     }
     Get, _, Ok(#(id, job, "output")) -> {
       use offset <- result.try(case list.key_find(parameters, "offset") {
@@ -200,17 +171,12 @@ pub fn dispatch(
         True -> Ok(Nil)
         False -> Error(api.invalid("a page holds at least four bytes"))
       })
+      use attached <- result.try(attached_kernel(daemon, id))
       use page <- result.try(
-        daemon.session_state(id).state(
-          command.KernelRead(fn(attached) {
-            book.read(id, attached, job, offset, limit)
-            |> result.map(kernel.page_json)
-            |> result.map_error(refusal)
-          }),
-        )
-        |> result.map_error(failure),
+        book.read(id, attached, job, offset, limit)
+        |> result.map_error(fn(error) { failure(refusal(error)) }),
       )
-      Ok(api.reply(200, page))
+      Ok(api.reply(200, kernel.page_json(page)))
     }
     _, ["sessions", _, "jobs"], _
     | _, ["sessions", _, "jobs", "recent"], _
@@ -220,31 +186,25 @@ pub fn dispatch(
   }
 }
 
-fn job_decoder() -> decode.Decoder(kernel.Job) {
-  use id <- decode.field("id", decode.string)
-  use pid <- decode.field("pid", decode.optional(decode.int))
-  use command <- decode.field("command", decode.string)
-  use kind <- decode.field("kind", decode.string)
-  use parent_id <- decode.field("parent_id", decode.optional(decode.string))
-  use started_at <- decode.field("started_at", decode.int)
-  decode.success(kernel.Job(
-    id:,
-    pid:,
-    command:,
-    service: False,
-    kind:,
-    parent_id:,
-    started_at:,
-  ))
+fn unexpected_observation() -> api.Failure {
+  api.Failure(
+    500,
+    "invalid_job_observation",
+    "unexpected job observation shape",
+  )
 }
 
-fn jobs_decoder() -> decode.Decoder(#(List(kernel.Job), Option(Int))) {
-  use items <- decode.field("items", decode.list(job_decoder()))
-  use live_job_count <- decode.field(
-    "live_job_count",
-    decode.optional(decode.int),
-  )
-  decode.success(#(items, live_job_count))
+/// The session's attached kernel, read from the actor; the job book is then
+/// read here, so a read that waits on the kernel never holds the session up.
+fn attached_kernel(
+  daemon: extension.Daemon,
+  id: String,
+) -> Result(Option(kernel.Kernel), api.Failure) {
+  case daemon.session_state(id).state(command.KernelRead) {
+    Ok(command.AttachedKernel(attached)) -> Ok(attached)
+    Ok(_) -> Error(unexpected_observation())
+    Error(error) -> Error(failure(error))
+  }
 }
 
 fn quiet_cell_sources(

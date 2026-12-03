@@ -36,6 +36,7 @@ fn image(
       use #(position, index, before) <- result.try(
         rpc.args(
           args,
+          ["entry", "index", "before"],
           {
             use position <- decode.optional_field(
               "entry",

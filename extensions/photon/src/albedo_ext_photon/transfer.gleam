@@ -27,6 +27,10 @@ pub fn adapter() -> transfer.Adapter {
       "Reply reservations and provider receipts belong to the source daemon that submitted each send.",
     ),
     Excluded(
+      "photon_pairing",
+      "The pairing generation orders this daemon's own photon.json changes.",
+    ),
+    Excluded(
       "photon_sends",
       "Outbound send reservations and provider receipts belong to the source daemon that submitted each send.",
     ),

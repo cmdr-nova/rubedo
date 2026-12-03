@@ -237,14 +237,8 @@ pub type Report {
   )
 }
 
-pub type ModelSelection {
-  ModelSelection(
-    provider: String,
-    model: String,
-    protocol: types.Protocol,
-    effort: Option(String),
-  )
-}
+pub type ModelSelection =
+  command.ModelSelection
 
 /// Why waiting inputs could not start a turn.
 pub type SubmissionError {
@@ -4032,73 +4026,86 @@ fn command_op(
   home: String,
   id: String,
   op: command.StateOp,
-) -> Result(json.Json, command.StateError) {
+) -> Result(command.StateResult, command.StateError) {
   case op {
     command.ModelGet ->
-      Ok(selection_json(actor.call(session, 5000, ReadSelection)))
+      Ok(command.SelectedModel(actor.call(session, 5000, ReadSelection)))
     command.ModelSelect(model, provider, effort) ->
       actor.call(session, 5000, ChangeModel(model, provider, effort, _))
-      |> result.map(selection_json)
+      |> result.map(command.SelectedModel)
       |> result.map_error(command.Other)
     command.EffortGet ->
       actor.call(session, 5000, ReadEffort)
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.EffortSelect(level) ->
       actor.call(session, 5000, ChangeEffort(level, _))
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.ExtensionChanged(url) -> {
       actor.call(session, 5000, ExtensionChanged(url, _))
-      Ok(json.null())
+      Ok(command.JsonState(json.null()))
     }
     command.NameGet ->
       actor.call(session, 5000, ReadName)
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.NameSelect(name) ->
       actor.call(session, 5000, ChangeName(name, _))
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.NameSuggest(name) ->
       actor.call(session, 5000, SuggestName(name, _))
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.CompactAtGet ->
       read_compact_at(session)
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.CompactAtSet(tokens) ->
       actor.call(session, 5000, ChangeCompactAt(tokens, _))
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
-    command.ContextSummary -> Ok(context(session))
+    command.ContextSummary -> Ok(command.JsonState(context(session)))
     // Switching strategy reloads the session's extensions first.
     command.Compact(strategy) ->
       compact_session(session, strategy)
       |> result.map_error(refusal.explain)
       |> result.map(fn(report) {
-        json.object([
-          #("state", json.string(report.state)),
-          #("strategy", json.nullable(report.effective_strategy, json.string)),
-          #(
-            "message",
-            json.string(case report.failure {
-              Some(reason) -> reason
-              None -> "Compaction " <> report.state
-            }),
-          ),
-        ])
+        command.JsonState(
+          json.object([
+            #("state", json.string(report.state)),
+            #("strategy", json.nullable(report.effective_strategy, json.string)),
+            #(
+              "message",
+              json.string(case report.failure {
+                Some(reason) -> reason
+                None -> "Compaction " <> report.state
+              }),
+            ),
+          ]),
+        )
       })
       |> result.map_error(command.Other)
     command.Shake(selectors) ->
-      shake(session, selectors) |> result.map_error(command.Other)
+      shake(session, selectors)
+      |> result.map(command.JsonState)
+      |> result.map_error(command.Other)
     command.Refresh ->
       reload(session)
       |> result.map(fn(reloaded) {
-        json.object([
-          #("reloaded", json.string("session")),
-          #("warnings", json.array(reloaded.warnings, json.string)),
-        ])
+        command.JsonState(
+          json.object([
+            #("reloaded", json.string("session")),
+            #("warnings", json.array(reloaded.warnings, json.string)),
+          ]),
+        )
       })
       |> result.map_error(command.Other)
     // Catalog fetches read no session state, so they stay off the actor.
     command.ReloadCatalogs ->
       runtime.reload_catalogs(host, id)
-      |> result.map(catalogs_json)
+      |> result.map(command.CatalogsReloaded)
       |> result.map_error(command.Other)
     command.Accounts ->
       auth_accounts.account_overview(
@@ -4106,9 +4113,11 @@ fn command_op(
         runtime.logins(host),
         runtime.key_environment(host),
       )
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.ContextPage(section, page) ->
       context_page(session, section, page)
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.Submit(display, text, client) ->
       inbox.post(
@@ -4128,113 +4137,102 @@ fn command_op(
           None,
         ),
       )
-      |> result.replace(json.object([#("submitted", json.bool(True))]))
+      |> result.replace(
+        command.JsonState(json.object([#("submitted", json.bool(True))])),
+      )
       |> result.map_error(command.Other)
-    command.QueueRead(limit, project) ->
+    command.QueueRead(limit) ->
       inbox.items(runtime.ledger(host), id, limit)
-      |> result.map(fn(read) { project(read.0, read.1) })
+      |> result.map(fn(read) { command.Queued(read.0, read.1) })
       |> result.map_error(command.Other)
     command.QueueDrop(ids) ->
       drop_queued(session, ids)
-      |> result.map(fn(dropped) {
-        json.object([#("dropped", json.array(dropped, json.string))])
-      })
+      |> result.map(command.QueueDropped)
       |> result.map_error(command.Other)
     command.QueueArrange(ids) ->
       arrange_queue(session, ids)
-      |> result.replace(json.object([#("arranged", json.bool(True))]))
+      |> result.replace(
+        command.JsonState(json.object([#("arranged", json.bool(True))])),
+      )
       |> result.map_error(command.Other)
     command.QuietTurn ->
       actor_call.try_call(session, 15_000, QuietTurn)
       |> result.replace_error("the session did not answer")
       |> result.flatten
-      |> result.replace(json.object([#("quiet", json.bool(True))]))
+      |> result.replace(
+        command.JsonState(json.object([#("quiet", json.bool(True))])),
+      )
       |> result.map_error(command.Other)
     command.KernelReport ->
       capture(session)
       |> result.map_error(refusal.explain)
       |> result.map(fn(captured) {
-        json.object([
-          #(
-            "state",
-            json.string(runtime_state.kernel_state_name(captured.kernel.state)),
-          ),
-          #(
-            "instance_id",
-            json.nullable(captured.kernel.instance_id, json.string),
-          ),
-          #("build", json.nullable(captured.kernel.build, json.string)),
-          #(
-            "live_job_count",
-            json.nullable(captured.kernel.live_job_count, json.int),
-          ),
-        ])
+        command.JsonState(
+          json.object([
+            #(
+              "state",
+              json.string(runtime_state.kernel_state_name(captured.kernel.state)),
+            ),
+            #(
+              "instance_id",
+              json.nullable(captured.kernel.instance_id, json.string),
+            ),
+            #("build", json.nullable(captured.kernel.build, json.string)),
+            #(
+              "live_job_count",
+              json.nullable(captured.kernel.live_job_count, json.int),
+            ),
+          ]),
+        )
       })
       |> result.map_error(command.Other)
     command.KernelUpgrade ->
       upgrade_kernel(session)
       |> result.map_error(refusal.explain)
       |> result.map(fn(report) {
-        json.object([
-          #("state", json.string(report.state)),
-          #("warnings", json.array(report.warnings, json.string)),
-          #("failure", json.nullable(report.failure, json.string)),
-        ])
+        command.JsonState(
+          json.object([
+            #("state", json.string(report.state)),
+            #("warnings", json.array(report.warnings, json.string)),
+            #("failure", json.nullable(report.failure, json.string)),
+          ]),
+        )
       })
       |> result.map_error(command.Other)
     command.KernelRestart ->
       restart_kernel(session, None)
       |> result.map(kernel_restart_json)
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.KernelRestartOf(to, caller) ->
       restart_another(runtime.ledger(host), id, to, caller)
+      |> result.map(command.JsonState)
       |> result.map_error(command.Other)
-    command.KernelJobs(project) ->
+    command.KernelJobs ->
       capture(session)
       |> result.map_error(refusal.explain)
       |> result.try(fn(captured) {
         case captured.kernel.running_jobs {
-          Some(jobs) -> Ok(project(jobs, captured.kernel.live_job_count))
+          Some(jobs) ->
+            Ok(command.RunningJobs(jobs, captured.kernel.live_job_count))
           None -> Error("kernel job observation unavailable")
         }
       })
       |> result.map_error(command.Other)
     command.KernelStopJob(id) ->
       actor.call(session, 5000, StopJob(id, _))
-      |> result.map(fn(_) { json.object([#("stopped", json.bool(True))]) })
-    command.KernelRead(read) ->
+      |> result.map(fn(_) {
+        command.JsonState(json.object([#("stopped", json.bool(True))]))
+      })
+    command.KernelRead ->
       actor_call.try_call(session, 5000, ReadKernel)
       |> result.replace_error(command.SessionUnavailable)
-      |> result.try(read)
+      |> result.map(command.AttachedKernel)
   }
 }
 
-/// `{"reloaded": [catalog, ..], "failed": {catalog: error, ..}}`.
-fn catalogs_json(outcomes: List(#(String, Result(Nil, String)))) -> json.Json {
-  let #(reloaded, failed) =
-    list.fold_right(outcomes, #([], []), fn(acc, outcome) {
-      case outcome {
-        #(name, Ok(_)) -> #([json.string(name), ..acc.0], acc.1)
-        #(name, Error(error)) -> #(acc.0, [#(name, json.string(error)), ..acc.1])
-      }
-    })
-  json.object([
-    #("reloaded", json.preprocessed_array(reloaded)),
-    #("failed", json.object(failed)),
-  ])
-}
-
 fn model_selection(info: conversation.Info) -> ModelSelection {
-  ModelSelection(info.provider, info.model, info.protocol, info.effort)
-}
-
-fn selection_json(selection: ModelSelection) -> json.Json {
-  json.object([
-    #("provider", json.string(selection.provider)),
-    #("model", json.string(selection.model)),
-    #("protocol", json.string(conversation.protocol(selection.protocol))),
-    #("effort", json.nullable(selection.effort, json.string)),
-  ])
+  command.ModelSelection(info.provider, info.model, info.protocol, info.effort)
 }
 
 /// A turn needs a kernel in the workspace: a local folder that still exists,

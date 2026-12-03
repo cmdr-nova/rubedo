@@ -164,7 +164,9 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       resources.capability(),
       worktree.origins(),
       peers.empty(),
+      fn(_, _, _) { Nil },
       extension.unscoped(ledger),
+      fn() { Error(Nil) },
     )
   list.each(["alpha", "beta"], fn(name) {
     let assert Ok(#(_, handle)) =

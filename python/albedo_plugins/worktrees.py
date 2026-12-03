@@ -3,49 +3,14 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
 from typing import cast
 
-from albedo_api import Host, PythonApi, Record
+import albedo_worktree
+from albedo_api import Host, PythonApi, Record, scoped_host
+from albedo_worktree import Worktree, WorktreeError
+from albedo_worktree import decode as _worktree
 
 host: Host
-
-
-@dataclass(frozen=True)
-class Worktree:
-    """A handle to a version-control worktree under ~/.albedo/wt."""
-
-    id: str
-    name: str
-    path: str
-    workspace: str
-    repo: str
-    origin: str
-    kind: str
-    revision: str | None = None
-    branch: str | None = None
-    session: str | None = None
-    exists: bool = True
-
-    async def remove(self, *, force: bool = False) -> bool:
-        """Remove this worktree from version control and delete its directory."""
-        return await worktrees.remove(self, force=force)
-
-
-def _worktree(raw: dict[str, object]) -> Worktree:
-    return Worktree(
-        id=str(raw["id"]),
-        name=str(raw["name"]),
-        path=str(raw["path"]),
-        workspace=str(raw.get("workspace") or raw["path"]),
-        repo=str(raw["repo"]),
-        origin=str(raw.get("origin") or raw["repo"]),
-        kind=str(raw["kind"]),
-        revision=cast("str | None", raw.get("revision")),
-        branch=cast("str | None", raw.get("branch")),
-        session=cast("str | None", raw.get("session")),
-        exists=bool(raw.get("exists", True)),
-    )
 
 
 def _target(target: Worktree | str) -> str:
@@ -188,9 +153,10 @@ worktrees = Worktrees()
 
 async def setup(api: PythonApi) -> dict[str, object]:
     global host
-    host = api.host
+    host = scoped_host(api.host, WorktreeError)
+    albedo_worktree.host = host
     return {
         "worktrees": worktrees,
         "Worktree": Worktree,
-        "WorktreeError": api.HostError,
+        "WorktreeError": WorktreeError,
     }

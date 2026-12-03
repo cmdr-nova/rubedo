@@ -60,7 +60,6 @@ func (p DiscordBotPatch) MarshalJSON() ([]byte, error) {
 	if p.OwnerID.present {
 		fields["owner_id"] = p.OwnerID
 	}
-	fields["revision"] = p.Revision
 	if p.Token.present {
 		fields["token"] = p.Token
 	}

@@ -50,10 +50,10 @@ class MigrationsTest(unittest.TestCase):
                     "assert not items\n"
                     "item = await work.create('new scoped item')\n"
                     "assert (await work.get(item.id)).title == 'new scoped item'\n"
-                    "legacy = [v for v in await vents(200) if v['message'] == 'legacy vent']\n"
+                    "legacy = [v for v in await paperclips.list(200) if v['message'] == 'legacy vent']\n"
                     "assert len(legacy) == 1 and legacy[0]['title'] == ''\n"
-                    "await vent('bug', 'new vent', title='new title')\n"
-                    "assert any(v['title'] == 'new title' for v in await vents())\n"
+                    "await paperclips.vent('bug', 'new vent', title='new title')\n"
+                    "assert any(v['title'] == 'new title' for v in await paperclips.list())\n"
                     "print('upgraded extension routes usable')"
                 )
                 if request["messages"][-1].get("role") == "user"

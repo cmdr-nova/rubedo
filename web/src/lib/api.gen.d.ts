@@ -2312,8 +2312,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Edit a Discord bot at an observed revision
-         * @description A token or enabled change restarts or stops the bot process. A stale revision is 412 precondition_failed.
+         * Edit a Discord bot at an observed ETag
+         * @description A token or enabled change restarts or stops the bot process. A missing If-Match header is 428 precondition_required and a stale ETag is 412 precondition_failed.
          */
         patch: operations["patchDiscordBot"];
         trace?: never;
@@ -2348,7 +2348,7 @@ export interface paths {
         get?: never;
         /**
          * Set how a channel reaches the session
-         * @description Delivery off removes the channel; threads follow their parent channel.
+         * @description Delivery off removes the channel; threads follow their parent channel. Any change to the bot's channels gives it a new DiscordBotETag.
          */
         put: operations["putDiscordChannel"];
         post?: never;
@@ -2385,13 +2385,13 @@ export interface paths {
         get?: never;
         /**
          * Allow a person to DM the session
-         * @description A null name is resolved from Discord when the bot is online. Allowing removes a pending request.
+         * @description A null name is resolved from Discord when the bot is online. Allowing removes a pending request and gives the bot a new DiscordBotETag.
          */
         put: operations["putDiscordDM"];
         post?: never;
         /**
          * Remove a person from the DM allow list
-         * @description The owner cannot be removed (400).
+         * @description The owner cannot be removed (400). Removing a person gives the bot a new DiscordBotETag.
          */
         delete: operations["deleteDiscordDM"];
         options?: never;
@@ -6962,15 +6962,15 @@ export interface components {
             kind: "once" | "recurring" | "heartbeat";
             prompt: string;
             /** @default 0 */
-            delay_seconds: number;
-            every_seconds?: number;
+            delay_seconds: number | null;
+            every_seconds?: number | null;
         } & unknown;
         /** @description Validate complete candidate: once has null repetition; recurring and heartbeat require every_seconds. */
         SchedulePatch: {
             /** @enum {string} */
             kind?: "once" | "recurring" | "heartbeat";
             prompt?: string;
-            delay_seconds?: number;
+            delay_seconds?: number | null;
             every_seconds?: number | null;
         };
         LinkConfiguration: {
@@ -7106,7 +7106,8 @@ export interface components {
             name: string;
             owner_id: components["schemas"]["DiscordID"];
             enabled: boolean;
-            revision: number;
+            /** @description The bot's configuration revision, as the DiscordBotETag header describes. */
+            etag: components["schemas"]["ETag"];
             /** @enum {string} */
             state: "disabled" | "connecting" | "online" | "reconnecting" | "failed";
             detail: string | null;
@@ -7135,7 +7136,6 @@ export interface components {
             owner_id: string;
         };
         DiscordBotPatch: {
-            revision: number;
             name?: string;
             token?: string;
             owner_id?: string;
@@ -7783,6 +7783,8 @@ export interface components {
     headers: {
         /** @description Opaque strong validator for the complete canonical JSON representation. Mutation envelopes carry their resource validator inside the body. */
         ETag: components["schemas"]["ETag"];
+        /** @description Strong validator for the Discord bot's configuration, from a revision that advances on every configuration write - its name, owner, enabled flag, token, channels, and DM allow list - a token change included, though the token is never shown. It does not change with the bot's live gateway state, user, or pending DM requests. PATCH and DELETE compare If-Match with the revision inside the write's transaction. A client whose copy is older gets 412 and reads the bot again. */
+        DiscordBotETag: components["schemas"]["ETag"];
         /** @description URL of the created resource. */
         Location: components["schemas"]["ResourceURL"];
         /** @description Includes Accept; browser responses also include Origin. */
@@ -11784,7 +11786,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description JSON sent as text/plain, so a sandboxed page can send it without a preflight. */
+        /** @description JSON sent as text/plain, so a sandboxed page can send it without a preflight. application/json is accepted too, and a request with no Content-Type reads as text; any other type is 415. */
         requestBody: {
             content: {
                 "text/plain": components["schemas"]["ArtifactState"];
@@ -11805,6 +11807,7 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];
         };
     };
@@ -11820,7 +11823,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description JSON sent as text/plain, so a sandboxed page can send it without a preflight. */
+        /** @description JSON sent as text/plain, so a sandboxed page can send it without a preflight. application/json is accepted too, and a request with no Content-Type reads as text; any other type is 415. */
         requestBody: {
             content: {
                 "text/plain": components["schemas"]["ArtifactError"];
@@ -11841,6 +11844,7 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];
         };
     };
@@ -12973,6 +12977,8 @@ export interface operations {
             /** @description Successful result. */
             201: {
                 headers: {
+                    Location: components["headers"]["Location"];
+                    ETag: components["headers"]["DiscordBotETag"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -13005,6 +13011,7 @@ export interface operations {
             /** @description Successful result. */
             200: {
                 headers: {
+                    ETag: components["headers"]["DiscordBotETag"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -13022,10 +13029,11 @@ export interface operations {
     };
     deleteDiscordBot: {
         parameters: {
-            query: {
-                revision: number;
+            query?: never;
+            header: {
+                /** @description Observed canonical representation validator. Wildcards and weak validators are not accepted. */
+                "If-Match": components["parameters"]["IfMatch"];
             };
-            header?: never;
             path: {
                 bot_id: components["schemas"]["ID"];
             };
@@ -13049,13 +13057,19 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             412: components["responses"]["Problem412"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            428: components["responses"]["Problem428"];
             503: components["responses"]["Problem503"];
         };
     };
     patchDiscordBot: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Observed canonical representation validator. Wildcards and weak validators are not accepted. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
             path: {
                 bot_id: components["schemas"]["ID"];
             };
@@ -13071,6 +13085,7 @@ export interface operations {
             /** @description Successful result. */
             200: {
                 headers: {
+                    ETag: components["headers"]["DiscordBotETag"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -13086,6 +13101,7 @@ export interface operations {
             412: components["responses"]["Problem412"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
+            428: components["responses"]["Problem428"];
             503: components["responses"]["Problem503"];
         };
     };

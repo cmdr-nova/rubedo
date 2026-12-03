@@ -12,6 +12,7 @@
 //// `Command(Context)`, which the dispatchers here run with the handle-free
 //// `Context` the host builds for a session.
 
+import albedo_model as types
 import albedo_protect
 import albedo_sdk/capability.{type Capability}
 import albedo_sdk/kernel
@@ -79,6 +80,78 @@ pub fn state_error_text(error: StateError) -> String {
   }
 }
 
+pub type ModelSelection {
+  ModelSelection(
+    provider: String,
+    model: String,
+    protocol: types.Protocol,
+    effort: Option(String),
+  )
+}
+
+/// Encode a session's active model selection for commands and state results.
+pub fn model_selection_json(selection: ModelSelection) -> json.Json {
+  json.object([
+    #("provider", json.string(selection.provider)),
+    #("model", json.string(selection.model)),
+    #("protocol", json.string(types.protocol_name(selection.protocol))),
+    #("effort", json.nullable(selection.effort, json.string)),
+  ])
+}
+
+/// Typed answers returned by `StateOp` queries and mutations.
+pub type StateResult {
+  JsonState(json.Json)
+  SelectedModel(ModelSelection)
+  CatalogsReloaded(List(#(String, Result(Nil, String))))
+  Queued(items: List(queue.Item), total: Int)
+  QueueDropped(ids: List(String))
+  RunningJobs(jobs: List(kernel.Job), live_job_count: Option(Int))
+  AttachedKernel(Option(kernel.Kernel))
+}
+
+/// Encode any `StateResult` as canonical JSON for commands returning raw data.
+pub fn result_json(result: StateResult) -> json.Json {
+  case result {
+    JsonState(value) -> value
+    SelectedModel(selection) -> model_selection_json(selection)
+    CatalogsReloaded(outcomes) -> catalogs_json(outcomes)
+    Queued(items, total) ->
+      json.object([
+        #("items", json.array(items, queue.item_json)),
+        #("total", json.int(total)),
+      ])
+    QueueDropped(ids) ->
+      json.object([#("dropped", json.array(ids, json.string))])
+    RunningJobs(jobs, live_job_count) ->
+      json.object(kernel.jobs_fields(jobs, live_job_count))
+    AttachedKernel(attached) ->
+      json.object([#("attached", json.bool(option.is_some(attached)))])
+  }
+}
+
+fn catalogs_json(outcomes: List(#(String, Result(Nil, String)))) -> json.Json {
+  let #(reloaded, failed) =
+    list.fold_right(outcomes, #([], []), fn(acc, outcome) {
+      case outcome {
+        #(name, Ok(_)) -> #([json.string(name), ..acc.0], acc.1)
+        #(name, Error(error)) -> #(acc.0, [#(name, json.string(error)), ..acc.1])
+      }
+    })
+  json.object([
+    #("reloaded", json.preprocessed_array(reloaded)),
+    #("failed", json.object(failed)),
+  ])
+}
+
+/// Run `op` through `state` and encode the resulting state as JSON.
+pub fn state_json(
+  state: fn(StateOp) -> Result(StateResult, StateError),
+  op: StateOp,
+) -> Result(json.Json, StateError) {
+  state(op) |> result.map(result_json)
+}
+
 /// Session state a command may reach. The session actor answers these through
 /// its registered bridge, reusing its ordinary message handlers; an unknown
 /// operation is unrepresentable.
@@ -107,10 +180,9 @@ pub type StateOp {
   ReloadCatalogs
   /// Announce a committed change to an extension resource on this session's stream.
   ExtensionChanged(url: String)
-  /// Project the first `limit` inputs waiting in the session's inbox, in the
-  /// order they will be read, and how many wait in all, outside the actor;
-  /// the callback is pure.
-  QueueRead(limit: Int, project: fn(List(queue.Item), Int) -> json.Json)
+  /// Read the first `limit` inputs waiting in the session's inbox, in the
+  /// order they will be read, and how many wait in all.
+  QueueRead(limit: Int)
   /// Take waiting rows out of the queue for good, answering the ones taken;
   /// a producer withdraws a notice that is no longer news this way.
   QueueDrop(ids: List(String))
@@ -129,15 +201,14 @@ pub type StateOp {
   /// Restart the kernel of the session `session` names; the model may only
   /// name its own children and peers.
   KernelRestartOf(session: String, caller: Caller)
-  /// Project one typed job snapshot outside the actor; the callback is pure.
-  KernelJobs(project: fn(List(kernel.Job), Option(Int)) -> json.Json)
+  /// Read the session's running background job snapshots and top-level count.
+  KernelJobs
   /// Terminate one background job by id.
   KernelStopJob(id: String)
   /// Provider accounts as `oauth.account_overview` describes them.
   Accounts
-  /// Run a read against the session's kernel, if it has one, outside the
-  /// actor: a read that waits on the kernel must not hold the session up.
-  KernelRead(read: fn(Option(kernel.Kernel)) -> Result(json.Json, StateError))
+  /// Read the session's attached kernel handle, if it currently has one.
+  KernelRead
 }
 
 /// What running `op` on a session other than the one a handle is bound to
@@ -159,11 +230,8 @@ pub fn other_session_needs(op: StateOp) -> Option(Capability) {
   case op {
     QueueRead(..) | QueueDrop(..) | QueueArrange(..) ->
       Some(capability.Correspondence)
-    ContextSummary
-    | ContextPage(..)
-    | Shake(..)
-    | KernelJobs(..)
-    | KernelRead(..) -> Some(capability.History)
+    ContextSummary | ContextPage(..) | Shake(..) | KernelJobs | KernelRead ->
+      Some(capability.History)
     ModelGet
     | ModelSelect(..)
     | EffortGet
@@ -217,10 +285,10 @@ pub fn operation_name(op: StateOp) -> String {
     KernelUpgrade -> "KernelUpgrade"
     KernelRestart -> "KernelRestart"
     KernelRestartOf(..) -> "KernelRestartOf"
-    KernelJobs(..) -> "KernelJobs"
+    KernelJobs -> "KernelJobs"
     KernelStopJob(..) -> "KernelStopJob"
     Accounts -> "Accounts"
-    KernelRead(..) -> "KernelRead"
+    KernelRead -> "KernelRead"
   }
 }
 
@@ -232,9 +300,10 @@ pub fn operation_name(op: StateOp) -> String {
 /// command runs.
 pub type Context {
   Context(
-    state: fn(StateOp) -> Result(json.Json, StateError),
+    state: fn(StateOp) -> Result(StateResult, StateError),
     /// The session `state` serves.
     session: String,
+    intake_port: fn() -> Result(Int, Nil),
   )
 }
 
@@ -246,12 +315,15 @@ pub type Context {
 /// copies what it captures.
 pub type Invocation {
   Invocation(
-    state: fn(StateOp) -> Result(json.Json, StateError),
+    state: fn(StateOp) -> Result(StateResult, StateError),
     /// The session `state` serves.
     session: String,
     storage: storage.Storage,
     /// The daemon's saved extension selection (`sdk/selection`).
     selection: selection.Selection,
+    /// Announce committed changes to clients, as `Daemon.invalidate` does.
+    invalidate: fn(List(String), List(String), Bool) -> Nil,
+    intake_port: fn() -> Result(Int, Nil),
   )
 }
 
@@ -314,12 +386,8 @@ pub fn bind(
 
 /// Catalog metadata for a human HTTP resource operation. Its implementation
 /// belongs to the extension service, never to the kernel command dispatcher.
-pub fn resource(
-  name: String,
-  description: String,
-  arguments: List(Argument),
-) -> Command(context) {
-  Command(name, description, arguments, False, False, True, None, fn(_, _, _) {
+pub fn resource(name: String, description: String) -> Command(context) {
+  Command(name, description, [], False, False, True, None, fn(_, _, _) {
     Error("command is an HTTP resource operation")
   })
 }

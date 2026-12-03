@@ -7,11 +7,13 @@ import albedo_file
 import albedo_file/info
 import albedo_sdk/credentials
 import albedo_sdk/settings
+import albedo_sdk/settings_store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/int
 
-const max_bytes = 1_048_576
+/// The store's own bound on `creds.json`, which every extension writes to.
+const max_bytes = settings_store.document_bytes
 
 /// `name`'s secrets in this daemon's home.
 pub fn server(name: String) -> Result(Dynamic, String) {

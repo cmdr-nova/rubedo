@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import builtins
 from typing import TypedDict, cast
-from albedo_api import Host, PythonApi, Record
+
+from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
 
 class Hook(Record):
@@ -11,9 +12,9 @@ class Hook(Record):
     name: str
     enabled: bool
     url: str
-    intakeUrl: str | None
-    signatureHeader: str
-    signaturePrefix: str
+    intake_url: str | None
+    signature_header: str
+    signature_prefix: str
     revision: int
 
 
@@ -27,7 +28,7 @@ host: Host
 
 class Webhooks:
     async def list(self) -> builtins.list[Hook]:
-        """Hooks targeting this session; a sender posts to `intakeUrl`. Agent
+        """Hooks targeting this session; a sender posts to `intake_url`. Agent
         management requires human opt-in."""
         return [
             Hook(item)
@@ -104,7 +105,11 @@ class Webhooks:
         )
 
 
+class WebhookError(HostError):
+    pass
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     global host
-    host = api.host
-    return {"webhooks": Webhooks(), "WebhookError": api.HostError}
+    host = scoped_host(api.host, WebhookError)
+    return {"webhooks": Webhooks(), "WebhookError": WebhookError}

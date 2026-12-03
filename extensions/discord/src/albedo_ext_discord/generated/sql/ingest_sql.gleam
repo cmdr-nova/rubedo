@@ -10,6 +10,7 @@ pub type RecipientRow {
     owner_id: String,
     user_id: Option(String),
     token: String,
+    token_ref: Option(String),
   )
 }
 
@@ -19,7 +20,7 @@ pub fn recipient(
   bot bot: String,
 ) -> Result(List(RecipientRow), String) {
   albedo_sqlite.rows(
-    "SELECT session,owner_id,user_id,token FROM discord_bots WHERE id=@bot AND enabled=1",
+    "SELECT session,owner_id,user_id,token,token_ref FROM discord_bots WHERE id=@bot AND enabled=1",
     on: db,
     with: [sqlight.text(bot)],
     expecting: {
@@ -27,7 +28,14 @@ pub fn recipient(
       use owner_id <- decode.field(1, decode.string)
       use user_id <- decode.field(2, decode.optional(decode.string))
       use token <- decode.field(3, decode.string)
-      decode.success(RecipientRow(session:, owner_id:, user_id:, token:))
+      use token_ref <- decode.field(4, decode.optional(decode.string))
+      decode.success(RecipientRow(
+        session:,
+        owner_id:,
+        user_id:,
+        token:,
+        token_ref:,
+      ))
     },
   )
 }

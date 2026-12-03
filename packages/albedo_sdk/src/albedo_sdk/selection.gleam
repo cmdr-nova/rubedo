@@ -66,7 +66,6 @@ pub fn acquire_grant_in(
 /// them.
 pub fn with_effective_default(
   db: storage.Storage,
-  _read_default: fn() -> Bool,
   run: fn(sqlight.Connection, Bool) -> Result(a, String),
 ) -> Result(a, String) {
   use _ <- result.try(storage.permit(

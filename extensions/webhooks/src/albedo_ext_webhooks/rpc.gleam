@@ -1,6 +1,6 @@
 import albedo_ext_webhooks/ledger as hooks
+import albedo_sdk/host
 import albedo_sdk/rpc
-import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -9,16 +9,14 @@ import gleam/option.{None}
 import gleam/result
 
 pub fn handle(
-  db: storage.Storage,
-  session: String,
-  intake_port: fn() -> Result(Int, Nil),
+  context: host.Context,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(db, session, intake_port, method, args) },
+    fn(method, args) { dispatch(context, method, args) },
     describe,
   )
 }
@@ -38,9 +36,10 @@ fn describe(error: hooks.Error) -> #(String, String) {
 
 fn parse(
   args: dynamic.Dynamic,
+  allowed: List(String),
   decoder: decode.Decoder(a),
 ) -> Result(a, hooks.Error) {
-  rpc.args(args, decoder, hooks.Invalid("invalid webhook arguments"))
+  rpc.args(args, allowed, decoder, hooks.Invalid("invalid webhook arguments"))
 }
 
 fn id_revision_decoder() -> decode.Decoder(#(String, Int)) {
@@ -49,21 +48,35 @@ fn id_revision_decoder() -> decode.Decoder(#(String, Int)) {
   decode.success(#(id, revision))
 }
 
+fn changed(context: host.Context, hook: hooks.Hook) -> Nil {
+  context.invalidate(
+    [
+      "/extensions/webhooks/hooks",
+      "/extensions/webhooks/hooks/" <> hook.id <> "?view=configuration",
+    ],
+    [hook.session],
+    False,
+  )
+}
+
 fn dispatch(
-  db: storage.Storage,
-  session: String,
-  intake_port: fn() -> Result(Int, Nil),
+  context: host.Context,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, hooks.Error) {
+  let db = context.storage
+  let session = context.session
   let actor = hooks.Agent(session)
-  let view = fn(hook) { hooks.to_json(hook, intake_port()) }
+  let view = fn(hook) { hooks.to_json(hook, context.intake_port()) }
   case method {
-    "webhooks.list" ->
+    "webhooks.list" -> {
+      use _ <- result.try(parse(args, [], decode.success(Nil)))
       hooks.list(db, actor, session) |> result.map(json.array(_, view))
+    }
     "webhooks.delivery" -> {
       use id <- result.try(parse(
         args,
+        ["id"],
         decode.field("id", decode.string, decode.success),
       ))
       use item <- result.try(hooks.delivery(db, session, id))
@@ -88,9 +101,10 @@ fn dispatch(
         )
         decode.success(#(name, secret))
       }
-      use #(name, secret) <- result.try(parse(args, decoder))
-      hooks.create(db, actor, session, name, secret)
-      |> result.map(provisioned(_, view))
+      use #(name, secret) <- result.try(parse(args, ["name", "secret"], decoder))
+      use receipt <- result.map(hooks.create(db, actor, session, name, secret))
+      changed(context, receipt.hook)
+      provisioned(receipt, view)
     }
     "webhooks.rotate" -> {
       let decoder = {
@@ -102,9 +116,21 @@ fn dispatch(
         )
         decode.success(#(id, revision, secret))
       }
-      use #(id, revision, secret) <- result.try(parse(args, decoder))
-      hooks.rotate(db, actor, session, id, revision, secret)
-      |> result.map(provisioned(_, view))
+      use #(id, revision, secret) <- result.try(parse(
+        args,
+        ["id", "revision", "secret"],
+        decoder,
+      ))
+      use receipt <- result.map(hooks.rotate(
+        db,
+        actor,
+        session,
+        id,
+        revision,
+        secret,
+      ))
+      changed(context, receipt.hook)
+      provisioned(receipt, view)
     }
     "webhooks.configure" -> {
       let decoder = {
@@ -113,13 +139,30 @@ fn dispatch(
         use prefix <- decode.field("prefix", decode.string)
         decode.success(#(id, revision, header, prefix))
       }
-      use #(id, revision, header, prefix) <- result.try(parse(args, decoder))
-      hooks.configure(db, actor, session, id, revision, header, prefix)
-      |> result.map(view)
+      use #(id, revision, header, prefix) <- result.try(parse(
+        args,
+        ["id", "revision", "header", "prefix"],
+        decoder,
+      ))
+      use updated <- result.map(hooks.configure(
+        db,
+        actor,
+        session,
+        id,
+        revision,
+        header,
+        prefix,
+      ))
+      changed(context, updated)
+      view(updated)
     }
     "webhooks.enable" | "webhooks.disable" | "webhooks.delete" -> {
-      use #(id, revision) <- result.try(parse(args, id_revision_decoder()))
-      case method {
+      use #(id, revision) <- result.try(parse(
+        args,
+        ["id", "revision"],
+        id_revision_decoder(),
+      ))
+      use updated <- result.map(case method {
         "webhooks.delete" -> hooks.delete(db, actor, session, id, revision)
         _ ->
           hooks.set_enabled(
@@ -130,8 +173,9 @@ fn dispatch(
             revision,
             method == "webhooks.enable",
           )
-      }
-      |> result.map(view)
+      })
+      changed(context, updated)
+      view(updated)
     }
     _ -> Error(hooks.Invalid("unknown webhook method"))
   }

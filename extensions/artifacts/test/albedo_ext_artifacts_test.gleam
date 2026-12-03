@@ -6,16 +6,42 @@
 //// page's own bytes. Both are pure functions over generated paths and
 //// pages.
 
+import albedo_ext_artifacts/extension
 import albedo_ext_artifacts/frame
 import albedo_ext_artifacts/generated/sql/ledger_sql
 import albedo_ext_artifacts/ledger
+import albedo_ext_artifacts/rpc
+import albedo_ext_artifacts/service
 import albedo_property
+import albedo_sdk/command
+import albedo_sdk/core_tables
+import albedo_sdk/extension as sdk_extension
+import albedo_sdk/host
+import albedo_sdk/hosts
+import albedo_sdk/http_api
+import albedo_sdk/input
+import albedo_sdk/kernel
+import albedo_sdk/location
+import albedo_sdk/mail
+import albedo_sdk/peers
+import albedo_sdk/storage
+import albedo_sdk/store
+import albedo_sdk/worktree
 import gleam/bit_array
+import gleam/bytes_tree
+import gleam/crypto
+import gleam/dict
+import gleam/dynamic
+import gleam/http
+import gleam/http/request
+import gleam/http/response
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleam/uri
 import gleeunit
+import mist
 import qcheck.{type Generator}
 
 pub fn main() -> Nil {
@@ -213,4 +239,453 @@ pub fn bridge_follows_the_whole_head_opening_tag_test() -> Nil {
     )
     |> bit_array.to_string
   assert string.starts_with(injected, opening <> "<script>window.__albedo=")
+}
+
+@external(erlang, "erlang", "put")
+fn pd_put(key: String, value: a) -> a
+
+@external(erlang, "erlang", "get")
+fn pd_get(key: String) -> List(#(List(String), List(String), Bool))
+
+@external(erlang, "erlang", "erase")
+fn pd_erase(key: String) -> a
+
+fn reset_invalidations() -> Nil {
+  let _ = pd_erase("artifacts_test_invalidations")
+  let _ = pd_put("artifacts_test_invalidations", [])
+  Nil
+}
+
+fn push_invalidation(
+  urls: List(String),
+  sessions: List(String),
+  dirty: Bool,
+) -> Nil {
+  let prev = pd_get("artifacts_test_invalidations")
+  let _ =
+    pd_put("artifacts_test_invalidations", [#(urls, sessions, dirty), ..prev])
+  Nil
+}
+
+fn take_invalidations() -> List(#(List(String), List(String), Bool)) {
+  let items = list.reverse(pd_get("artifacts_test_invalidations"))
+  reset_invalidations()
+  items
+}
+
+fn dummy_tables() -> core_tables.Tables {
+  core_tables.Tables(
+    sessions: core_tables.Sessions(
+      names: fn(_, _) { Ok([]) },
+      summaries: fn(_, _) { Error("unused") },
+      find: fn(_, _) { Error("unused") },
+      all: fn(_) { Error("unused") },
+      occupied: fn(_, _) { Error("unused") },
+      standing: fn(_, _) { Error("unused") },
+      importing: fn(_, _) { Error("unused") },
+      info: fn(_, _) { Error("unused") },
+      listing: fn(_, _, _, _) { Error("unused") },
+      acp_marker: fn(_, _) { Error("unused") },
+      context_use: fn(_, _) { Error("unused") },
+      prompts_metadata: fn(_, _) { Error("unused") },
+      prompt_snapshot: fn(_, _) { Error("unused") },
+      assistant_name: fn(_, _) { Error("unused") },
+      agent_snapshots: fn(_, _) { Error("unused") },
+      counts_by_cwd: fn(_, _) { Error("unused") },
+      in_origins: fn(_, _) { Error("unused") },
+    ),
+    family: core_tables.Family(
+      member: fn(_, _) { Error("unused") },
+      children: fn(_, _) { Error("unused") },
+      named: fn(_, _, _) { Error("unused") },
+      address: fn(_, _) { Error("unused") },
+      remote: fn(_, _, _) { Error("unused") },
+      started_by: fn(_, _) { Error("unused") },
+      role: fn(_, _) { Error("unused") },
+      set_role: fn(_, _, _) { Error("unused") },
+      verifier: fn(_, _) { Error("unused") },
+      set_verifier: fn(_, _, _) { Error("unused") },
+      peer_closed: fn(_, _) { Error("unused") },
+    ),
+    transcript: core_tables.Transcript(
+      snapshot: fn(_, _) { Error("unused") },
+      source_stats: fn(_, _, _) { Error("unused") },
+      latest_user_seq: fn(_, _, _, _) { Error("unused") },
+      rows_before: fn(_, _, _) { Error("unused") },
+      seqs: fn(_, _, _, _) { Error("unused") },
+      span: fn(_, _, _) { Error("unused") },
+      image_fits: fn(_, _, _, _) { Error("unused") },
+      sources: fn(_, _, _, _, _) { Error("unused") },
+      conversation_page: fn(_, _, _, _) { Error("unused") },
+      user_payload: fn(_, _, _) { Error("unused") },
+      uploads: fn(_, _, _, _) { Error("unused") },
+      newest: fn(_, _, _) { Error("unused") },
+      bounds: fn(_, _) { Error("unused") },
+      window: fn(_, _) { Error("unused") },
+      candidates: fn(_, _, _) { Error("unused") },
+    ),
+    mail: core_tables.Mail(
+      statuses: fn(_, _) { Error("unused") },
+      queued: fn(_, _) { Error("unused") },
+      filed: fn(_, _, _, _, _) { Error("unused") },
+      unfiled_recipients: fn(_, _) { Error("unused") },
+      file: fn(_, _, _) { Error("unused") },
+      requested: fn(_, _) { Error("unused") },
+      open_counts: fn(_, _) { Ok([]) },
+    ),
+    images: core_tables.Images(
+      payload: fn(_, _) { Error("unused") },
+      insert: fn(_, _) { Error("unused") },
+    ),
+    requests: core_tables.Requests(
+      last_turn: fn(_, _) { Error("unused") },
+      outputs: fn(_, _, _) { Error("unused") },
+    ),
+    transfers: core_tables.Transfers(occurrence: fn(_, _, _, _) {
+      Error("unused")
+    }),
+  )
+}
+
+fn test_daemon(ledger_store: store.Store) -> sdk_extension.Daemon {
+  let scoped =
+    storage.new(ledger_store, "artifacts", ledger.tables)
+    |> storage.declare(extension.uses)
+  sdk_extension.Daemon(
+    "/tmp",
+    input.Inbox(
+      initialise: fn(_) { Ok(Nil) },
+      post: fn(_, _) { Ok(False) },
+      post_in: fn(_, _) { Ok(False) },
+      post_image_event_in: fn(_, _) { Ok(False) },
+      defer_events_in: fn(_, _, _, _) { Ok(Nil) },
+      withdraw: fn(_, _, _) { Ok(False) },
+      waiting: fn(_, _, _) { Ok([]) },
+    ),
+    fn(_, _, _) { Error("unused") },
+    fn(_, _) { [] },
+    fn(_) { fn(_, _) { [] } },
+    fn() { [] },
+    fn() { Ok([]) },
+    push_invalidation,
+    fn(_, _) { Nil },
+    fn(_, _) { "" },
+    fn(s) {
+      command.Context(fn(_) { Ok(command.JsonState(json.null())) }, s, fn() {
+        Error(Nil)
+      })
+    },
+    fn(_) { Error("unused") },
+    fn() { Error(Nil) },
+    kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
+      Error(kernel.Unavailable("unused"))
+    }),
+    hosts.Hosts(
+      observe: fn(t, _) {
+        hosts.Observation(t, "unknown", None, None, None, None)
+      },
+      exists: fn(_, _) { Error(hosts.Warming) },
+      workspace: fn(_) { Error(location.Invalid("/missing")) },
+    ),
+    worktree.no_origins(),
+    fn(_) { dict.new() },
+    scoped,
+  )
+}
+
+fn expired_token(secret: String, binding: String) -> String {
+  let payload =
+    json.object([
+      #("binding", json.string(binding)),
+      #("expires", json.int(0)),
+      #("state", json.string("1:art")),
+    ])
+    |> json.to_string
+  let encoded = bit_array.base64_url_encode(<<payload:utf8>>, False)
+  let mac = crypto.hmac(<<encoded:utf8>>, crypto.Sha256, <<secret:utf8>>)
+  encoded <> "." <> bit_array.base64_url_encode(mac, False)
+}
+
+fn body_text(resp: response.Response(mist.ResponseData)) -> String {
+  let assert mist.Bytes(bytes) = resp.body
+  let assert Ok(text) = bit_array.to_string(bytes_tree.to_bit_array(bytes))
+  text
+}
+
+pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
+  reset_invalidations()
+  let assert Ok(ledger_store) =
+    store.start(":memory:", ledger_sql.initialise_schema, dummy_tables())
+  let daemon = test_daemon(ledger_store)
+  let routes = service.routes(daemon)
+
+  // Save an artifact via rpc.handle and assert invalidate fires
+  let html = <<"<!doctype html><p>hi</p>":utf8>>
+  let data = <<"hello":utf8>>
+  let hash =
+    crypto.hash(crypto.Sha256, html)
+    |> bit_array.base16_encode
+    |> string.lowercase
+  let data_hash =
+    crypto.hash(crypto.Sha256, data)
+    |> bit_array.base16_encode
+    |> string.lowercase
+  let assert Ok(_) = ledger.put(daemon.storage, hash, html)
+  let assert Ok(_) = ledger.put(daemon.storage, data_hash, data)
+  let ctx =
+    host.Context(
+      inbox: daemon.inbox,
+      letters: mail.Letters(
+        owed_requesters: fn(_, _) { Error("unused") },
+        owes_reply: fn(_, _, _) { Error("unused") },
+        crossed: fn(_, _, _) { Error("unused") },
+        open_json: fn(_, _) { Error("unused") },
+      ),
+      session: "sess-1",
+      workspace: "/tmp/ws",
+      searches: [],
+      worktrees: worktree.Worktrees(
+        create: fn(_, _) { Error("unused") },
+        create_for_agent: fn(_, _, _, _) { Error("unused") },
+        attach_session: fn(_, _, _) { Error("unused") },
+        get: fn(_, _, _) { Error("unused") },
+        for_session: fn(_, _, _) { None },
+        list: fn(_, _, _, _) { Error("unused") },
+        remove: fn(_, _, _, _) { Error("unused") },
+        running_occupant: fn(_, _) { None },
+        for_sessions: fn(_, _) { dict.new() },
+      ),
+      imagegens: [],
+      progress: fn(_) { Nil },
+      read_shell_output: fn(_, _, _) { Error("unused") },
+      send_mail: fn(_, _, _) { Error("unused") },
+      ask_moved: fn(_, _, _) { Error("unused") },
+      correspondents: fn(_, _) { Error("unused") },
+      session_state: daemon.session_state("sess-1"),
+      control: fn(_) { Error("unused") },
+      stage_media: fn(_, _) { Error("unused") },
+      kernel_resources: kernel.Resources(recorded: fn(_) { Error("unused") }),
+      origins: worktree.no_origins(),
+      peers: peers.empty(),
+      invalidate: push_invalidation,
+      storage: daemon.storage,
+      intake_port: fn() { Error(Nil) },
+    )
+  let args =
+    dynamic.properties([
+      #(dynamic.string("title"), dynamic.string("demo")),
+      #(dynamic.string("entry"), dynamic.string("index.html")),
+      #(
+        dynamic.string("files"),
+        dynamic.list([
+          dynamic.properties([
+            #(dynamic.string("path"), dynamic.string("index.html")),
+            #(dynamic.string("hash"), dynamic.string(hash)),
+            #(dynamic.string("size"), dynamic.int(bit_array.byte_size(html))),
+          ]),
+          dynamic.properties([
+            #(dynamic.string("path"), dynamic.string("data.txt")),
+            #(dynamic.string("hash"), dynamic.string(data_hash)),
+            #(dynamic.string("size"), dynamic.int(bit_array.byte_size(data))),
+          ]),
+        ]),
+      ),
+    ])
+  let assert Ok(_) = rpc.handle(ctx, "artifacts.save", args)
+  let assert [#(rpc_urls, ["sess-1"], True)] = take_invalidations()
+  assert list.contains(rpc_urls, "/extensions/artifacts/items")
+
+  // Fetch the created item to get its id and key
+  let list_req =
+    request.new() |> request.set_method(http.Get) |> request.set_body(<<>>)
+  let list_resp = http_api.dispatch(routes, daemon, ["items"], list_req)
+  assert list_resp.status == 200
+  let text = body_text(list_resp)
+  let assert Ok(#(_, after_id)) = string.split_once(text, "\"id\":\"")
+  let assert Ok(#(id, after_key)) = string.split_once(after_id, "\"")
+  let assert Ok(#(_, after_k)) = string.split_once(after_key, "\"key\":\"")
+  let assert Ok(#(key, _)) = string.split_once(after_k, "\"")
+  let id_key = #(id, key)
+  let cap = id_key.0 <> "." <> id_key.1
+
+  // 404 on unknown route
+  let not_found_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["unknown"],
+      request.new() |> request.set_method(http.Get) |> request.set_body(<<>>),
+    )
+  assert not_found_resp.status == 404
+
+  // 405 + Allow on known path wrong method
+  let bad_method_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["items"],
+      request.new() |> request.set_method(http.Post) |> request.set_body(<<>>),
+    )
+  assert bad_method_resp.status == 405
+  assert response.get_header(bad_method_resp, "allow") == Ok("GET")
+
+  // limit=0 -> 400
+  let zero_limit_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["items"],
+      request.new()
+        |> request.set_method(http.Get)
+        |> request.set_query([#("limit", "0")])
+        |> request.set_body(<<>>),
+    )
+  assert zero_limit_resp.status == 400
+
+  // Expired continuation token -> 400 continuation_expired
+  let expired_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["items"],
+      request.new()
+        |> request.set_method(http.Get)
+        |> request.set_query([
+          #("next", expired_token(daemon.home, "artifacts")),
+        ])
+        |> request.set_body(<<>>),
+    )
+  assert expired_resp.status == 400
+  assert string.contains(body_text(expired_resp), "continuation_expired")
+
+  // The literal `.albedo/state` route names the resource, not the asset
+  // wildcard that also matches it: a read is 405, allowing only POST.
+  list.each([http.Get, http.Put], fn(method) {
+    let resp =
+      http_api.dispatch(
+        routes,
+        daemon,
+        ["frame", cap, "1", ".albedo", "state"],
+        request.new() |> request.set_method(method) |> request.set_body(<<>>),
+      )
+    assert resp.status == 405
+    assert response.get_header(resp, "allow") == Ok("POST")
+  })
+
+  // POST .albedo/state with text/plain;charset=UTF-8 -> 204 and invalidate
+  let state_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["frame", cap, "1", ".albedo", "state"],
+      request.new()
+        |> request.set_method(http.Post)
+        |> request.set_header("content-type", "text/plain;charset=UTF-8")
+        |> request.set_body(<<"{\"k\":\"v\"}":utf8>>),
+    )
+  assert state_resp.status == 204
+  assert list.length(take_invalidations()) == 1
+
+  // POST .albedo/state with text/html -> 415
+  let bad_ct_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["frame", cap, "1", ".albedo", "state"],
+      request.new()
+        |> request.set_method(http.Post)
+        |> request.set_header("content-type", "text/html")
+        |> request.set_body(<<"{\"k\":\"v\"}":utf8>>),
+    )
+  assert bad_ct_resp.status == 415
+
+  // A paired frame loaded before its transport labelled saves posts none.
+  let untyped_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["frame", cap, "1", ".albedo", "state"],
+      request.new()
+        |> request.set_method(http.Post)
+        |> request.set_body(<<"{\"k\":\"w\"}":utf8>>),
+    )
+  assert untyped_resp.status == 204
+  assert list.length(take_invalidations()) == 1
+
+  // POST .albedo/errors with text/plain;charset=UTF-8 -> 204 and invalidate; unknown field -> 400
+  let err_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["frame", cap, "1", ".albedo", "errors"],
+      request.new()
+        |> request.set_method(http.Post)
+        |> request.set_header("content-type", "text/plain;charset=UTF-8")
+        |> request.set_body(<<"{\"message\":\"boom\",\"line\":3}":utf8>>),
+    )
+  assert err_resp.status == 204
+  assert list.length(take_invalidations()) == 1
+  let bad_err_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["frame", cap, "1", ".albedo", "errors"],
+      request.new()
+        |> request.set_method(http.Post)
+        |> request.set_header("content-type", "application/json")
+        |> request.set_body(<<"{\"message\":\"boom\",\"extra\":1}":utf8>>),
+    )
+  assert bad_err_resp.status == 400
+
+  // HEAD answers as GET does. The server drops the body itself, so the
+  // handler keeps it for the server to measure into content-length.
+  let get_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["frame", cap, "1", "data.txt"],
+      request.new() |> request.set_method(http.Get) |> request.set_body(<<>>),
+    )
+  let head_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["frame", cap, "1", "data.txt"],
+      request.new() |> request.set_method(http.Head) |> request.set_body(<<>>),
+    )
+  assert get_resp.status == 200
+  assert body_text(get_resp) == "hello"
+  assert head_resp.status == 200
+  assert response.get_header(head_resp, "etag")
+    == response.get_header(get_resp, "etag")
+  assert body_text(head_resp) == body_text(get_resp)
+
+  // A cache-busting query does not change which file an address names.
+  list.each([http.Get, http.Head], fn(method) {
+    let resp =
+      http_api.dispatch(
+        routes,
+        daemon,
+        ["frame", cap, "1", "data.txt"],
+        request.new()
+          |> request.set_method(method)
+          |> request.set_query([#("v", "2")])
+          |> request.set_body(<<>>),
+      )
+    assert resp.status == 200
+    assert body_text(resp) == "hello"
+  })
+
+  // DELETE /items/:id returns 204 and emits invalidate
+  let del_resp =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["items", id_key.0],
+      request.new() |> request.set_method(http.Delete) |> request.set_body(<<>>),
+    )
+  assert del_resp.status == 204
+  assert list.length(take_invalidations()) == 1
+
+  assert store.close(ledger_store) == Ok(Nil)
 }

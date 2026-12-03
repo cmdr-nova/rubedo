@@ -13,6 +13,7 @@ import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/host
 import albedo_sdk/peers
+import albedo_sdk/rpc
 import albedo_sdk/storage
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -28,6 +29,7 @@ pub const uses = [
   capability.History,
   capability.Sessions,
   capability.Providers,
+  capability.Invalidate,
 ]
 
 pub fn extension() -> extension.Extension {
@@ -70,58 +72,50 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
       None -> Error(peers.NotSent("Discord is unavailable"))
     }
   }
-  let selection = host.selection
-  let enabled_by_default = fn() { selection.enabled_by_default("honcho") }
   use _ <- result.try(peers.register(
     host.peers,
     peers.discord_memory(),
     peers.DiscordMemory(
-      capture: fn(event: peers.DiscordEvent) {
-        storage.writing(host.storage, fn(conn) {
-          discord.capture(
-            host.storage,
-            conn,
-            enabled_by_default(),
-            attachment,
-            discord.Event(
-              session: event.session,
-              bot: event.bot,
-              author: event.author,
-              channel: event.channel,
-              message: event.message,
-              content: event.content,
-              question: event.question,
-              created_at: event.created_at,
-            ),
-          )
-        })
+      prepare: fn() {
+        let destination = config.discord()
+        fn(event: peers.DiscordEvent) {
+          storage.writing(host.storage, fn(conn) {
+            discord.capture(
+              host.storage,
+              conn,
+              destination,
+              attachment,
+              discord.Event(
+                session: event.session,
+                bot: event.bot,
+                author: event.author,
+                channel: event.channel,
+                message: event.message,
+                content: event.content,
+                question: event.question,
+                created_at: event.created_at,
+              ),
+            )
+          })
+        }
       },
       wake: worker.wake_discord(manager, _),
     ),
   ))
   use started <- result.map(
-    delivery.start(
-      host,
-      manager,
-      attachment,
-      allowed,
-      reply,
-      enabled_by_default,
-      fn(ctx, event) { recall(enabled_by_default, attachment, ctx, event) },
-    ),
+    delivery.start(host, manager, attachment, allowed, reply, fn(ctx, event) {
+      recall(attachment, ctx, event)
+    }),
   )
   [
     extension.StartedTool(instructions, [], ["honcho"], [], [
-      #("honcho", fn(ctx, method, args) {
-        ask(enabled_by_default, attachment, ctx, method, args)
-      }),
+      #("honcho", fn(ctx, method, args) { ask(attachment, ctx, method, args) }),
     ]),
     ..started
   ]
 }
 
 fn recall(
-  enabled_by_default: fn() -> Bool,
   attachment: ledger.Lookup,
   context: hook.Context,
   event: hook.Event,
@@ -130,7 +124,7 @@ fn recall(
     hook.Prompted(_, Some(query)) -> {
       let answer =
         delivery.owner_query(
-          ledger.Access(context.storage, enabled_by_default, attachment),
+          ledger.Access(context.storage, attachment),
           context.session,
           fn(dest, _, check) { client.representation(dest, query, check) },
         )
@@ -169,26 +163,31 @@ pub fn recall_note(representation: String) -> String {
 }
 
 fn ask(
-  enabled_by_default: fn() -> Bool,
   attachment: ledger.Lookup,
   context: host.Context,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  let access = ledger.Access(context.storage, enabled_by_default, attachment)
+  let access = ledger.Access(context.storage, attachment)
   let answer = case method {
-    "honcho.status" -> operator.details(access, context.session)
-    _ -> {
-      use query <- result.try(
-        decode.run(
-          args,
-          decode.field("question", decode.string, decode.success),
-        )
-        |> result.replace_error("expected a question"),
-      )
-      case method, string.trim(query) {
-        "honcho.ask", "" -> Error("expected a nonempty question")
-        "honcho.ask", question -> {
+    "honcho.status" -> {
+      use _ <- result.try(rpc.fields(
+        args,
+        [],
+        "honcho.status takes no arguments",
+      ))
+      operator.details(access, context.session)
+    }
+    "honcho.ask" -> {
+      use query <- result.try(rpc.args(
+        args,
+        ["question"],
+        decode.field("question", decode.string, decode.success),
+        "expected a question",
+      ))
+      case string.trim(query) {
+        "" -> Error("expected a nonempty question")
+        question -> {
           delivery.owner_query(access, context.session, fn(dest, remote, check) {
             // A session without a delivered turn has no remote session yet.
             case client.chat(dest, remote, question, check) {
@@ -210,9 +209,9 @@ fn ask(
           })
           |> result.map(json.string)
         }
-        _, _ -> Error("unknown Honcho operation")
       }
     }
+    _ -> Error("unknown Honcho operation")
   }
   result.map_error(answer, fn(reason) { #("honcho", reason) })
 }

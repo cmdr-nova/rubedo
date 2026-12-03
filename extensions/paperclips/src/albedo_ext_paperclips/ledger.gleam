@@ -248,7 +248,7 @@ fn label(names: session_facts.Names) -> String {
 }
 
 pub fn get(store: Store, id: Int) -> Result(Vent, Error) {
-  storage.query(store, get_on(_, id))
+  storage.snapshot(store, get_on(_, id))
 }
 
 fn get_on(db: sqlight.Connection, id: Int) -> Result(Vent, Error) {
@@ -268,27 +268,30 @@ pub fn resolve(
   session: String,
 ) -> Result(Vent, Error) {
   use _ <- result.try(case string.trim(note), string.byte_size(note) > 16_384 {
-    "", _ -> Error(Invalid("say what fixed the vent: resolve_vent(id, note)"))
+    "", _ ->
+      Error(Invalid("say what fixed the vent: paperclips.resolve(id, note)"))
     _, True -> Error(Invalid("vent text is too long"))
     _, False -> Ok(Nil)
   })
-  use vent <- result.try(get(store, id))
-  use _ <- result.try(case vent.status {
-    Open | Acknowledged -> Ok(Nil)
-    status ->
-      Error(Invalid(
-        "vent #" <> int.to_string(id) <> " is already " <> status_name(status),
-      ))
+  storage.query(store, fn(db) {
+    use vent <- result.try(get_on(db, id))
+    use _ <- result.try(case vent.status {
+      Open | Acknowledged -> Ok(Nil)
+      status ->
+        Error(Invalid(
+          "vent #" <> int.to_string(id) <> " is already " <> status_name(status),
+        ))
+    })
+    ledger_sql.resolve(
+      db: db,
+      resolution: string.trim(note),
+      session: Some(session),
+      id: id,
+    )
+    |> result.try(list.try_map(_, vent_from_row))
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: NotFound)
   })
-  storage.query(store, ledger_sql.resolve(
-    db: _,
-    resolution: string.trim(note),
-    session: Some(session),
-    id: id,
-  ))
-  |> result.try(list.try_map(_, vent_from_row))
-  |> result.map_error(Storage)
-  |> albedo_sqlite.first(missing: NotFound)
 }
 
 /// A bounded stable collection page, newest first.

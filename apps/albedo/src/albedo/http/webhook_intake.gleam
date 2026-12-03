@@ -1,7 +1,7 @@
 //// The port the daemon's webhook intake listener holds. The server records it
 //// once the listener binds and forgets it when the listener gives up, and the
 //// host passes `port` to extensions as `extension.Daemon.intake_port` and
-//// `extension.Preparation.intake_port`.
+//// `extension.Preparation.intake_port`, and through host and command contexts.
 
 import albedo_sdk/webhook_address
 import gleam/dynamic.{type Dynamic}

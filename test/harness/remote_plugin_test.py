@@ -10,15 +10,15 @@ import hashlib
 import inspect
 import io
 import json
+import os
 import shlex
 import shutil
 import struct
-import os
-import sys
-import tempfile
-import tarfile
-import time
 import subprocess
+import sys
+import tarfile
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import cast
@@ -27,20 +27,21 @@ from urllib.request import build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
-from albedo_api import PythonApi  # noqa: E402
 import albedo_capture  # noqa: E402
 import albedo_cells  # noqa: E402
-from albedo_capture import Capture  # noqa: E402
 import albedo_ssh  # noqa: E402
 import albedo_uv  # noqa: E402
-
-from albedo_plugins import remote, run as local_run  # noqa: E402
+from albedo_api import PythonApi  # noqa: E402
+from albedo_capture import Capture  # noqa: E402
+from albedo_plugins import remote  # noqa: E402
+from albedo_plugins import run as local_run  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "test"))
 import hypothesis_profiles  # noqa: E402
 import scratch  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
 from fixtures.uv_release.uv_release_support import UvRelease  # noqa: E402
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 
 # Temporary workspaces and homes go under this run's scratch directory, which
 # is removed at exit.
@@ -274,42 +275,24 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await call)["value"], [None, True, {"x": 1}])
         self.assertEqual((await connection._handshake)["type"], "ready")
 
-    def test_settings_validate_strings_and_preserve_fallback_and_precedence(self):
-        home = Path(os.environ["ALBEDO_HOME"])
-        home.mkdir()
-        settings = home / "extensions.json"
-        self.assertEqual(remote._settings(), {})
-        for field in ("host", "remoteCwd", "python"):
-            for value in (None, 1, True, [], {}):
-                with self.subTest(field=field, value=value):
-                    settings.write_text(json.dumps({"remote": {field: value}}))
-                    with self.assertRaisesRegex(remote.RemoteError, field):
-                        remote._settings()
-        values = {
+    def test_host_defaults_preserve_target_precedence(self):
+        defaults = {
             "host": "settings-host",
             "remoteCwd": "/remote",
             "python": "python-custom",
         }
-        settings.write_text(json.dumps({"ssh": {**values, "unrelated": []}}))
-        self.assertEqual(remote._settings(), values)
+        self.enterContext(patch.object(remote, "_settings_call", return_value=defaults))
         self.assertEqual(remote.resolve()["host"], "loopback")
         remote.remote.configure("configured:/configured")
         self.assertEqual(remote.resolve()["host"], "configured")
-        target = remote.resolve("explicit:/path", "/override", "python-explicit")
         self.assertEqual(
-            target,
+            remote.resolve("explicit:/path", "/override", "python-explicit"),
             {
                 "host": "explicit",
                 "remote_cwd": "/override",
                 "python": "python-explicit",
             },
         )
-        # A remote section saved with only some keys still takes the rest
-        # from ssh, so saving one setting never drops the others.
-        settings.write_text(
-            json.dumps({"remote": {"host": "remote-host"}, "ssh": values})
-        )
-        self.assertEqual(remote._settings(), {**values, "host": "remote-host"})
         # ssh takes a URI target with a port; its path is the remote cwd
         self.assertEqual(
             remote.parse_target("ssh://me@box:2222/srv/app"),

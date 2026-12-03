@@ -456,9 +456,12 @@ refusal protects only rollbacks to builds that include it.
 | `coding_lcm_name`                                                                      | coding-lcm | Breaking      | Renames the `lcm` extension in settings and session choices.                                  |
 | `paperclips_title`, `paperclips_reply`, `paperclips_resolution`, `paperclips_revision` | paperclips | Additive      | Defaulted columns.                                                                            |
 | `paperclips_scope`                                                                     | paperclips | Additive      | Drops an index that a build which wants it creates again.                                     |
+| `paperclips_session`                                                                   | paperclips | Additive      | An index over `session`, which older builds ignore.                                           |
 | `work_cwd`                                                                             | work       | Additive      | A defaulted column and an index.                                                              |
 | `rolling_observation`                                                                  | rolling    | Additive      | Drops a table that cached each request's observation. An older build creates it again, empty. |
 | `schedule_revision`                                                                    | schedule   | Additive      | Defaulted columns.                                                                            |
+| `webhooks_secret_ref`                                                                  | webhooks   | Breaking      | An older build reads a staged reference or a moved hook's unusable one as the HMAC key.       |
+| `discord_token_ref`                                                                    | discord    | Breaking      | An older build reads a staged reference as the bot token, so those bots cannot log in.        |
 
 Two older rewrites run inside table initialisers and are not recorded. Every
 build with the check includes both.
@@ -484,7 +487,9 @@ Deletion looks up referencing child rows. Without an index, that lookup scans
 the child table for each deleted parent row and can block the store writer.
 [`test_every_foreign_key_column_is_indexed`](../e2e/session_delete_test.py)
 checks this invariant across the schema. Preserve it when adding or changing
-extension tables as well as core tables.
+extension tables as well as core tables. A table keyed by session declares
+`ON DELETE CASCADE` on that key, so its index also serves session deletion. See
+[database access](contributing.md#use-marmot-for-database-access).
 
 ## Persisted terms
 

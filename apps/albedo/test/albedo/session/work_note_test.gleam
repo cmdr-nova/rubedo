@@ -46,7 +46,11 @@ fn daemon(harness: h.Harness) -> extension.Daemon {
     fn(_, _) { Nil },
     fn(_, _) { "" },
     fn(session) {
-      command.Context(fn(_) { panic as "no session state is read" }, session)
+      command.Context(
+        fn(_) { panic as "no session state is read" },
+        session,
+        fn() { Error(Nil) },
+      )
     },
     fn(_) { Ok(session_control.RunningState(True)) },
     fn() { Error(Nil) },

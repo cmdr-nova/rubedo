@@ -29,7 +29,12 @@ pub const extension_package = "albedo_ext_"
 /// "Layers"). Each is a workspace package whose modules sit under its name,
 /// such as `albedo_lcm/graph`. A library is not an extension: it builds no
 /// extension, declares no capability, and any extension may import it.
-pub const libraries = ["albedo_lcm", "albedo_models_dev", "albedo_rolling"]
+pub const libraries = [
+  "albedo_lcm",
+  "albedo_models_dev",
+  "albedo_opencode",
+  "albedo_rolling",
+]
 
 /// The extension directory that owns the tables a library creates: the one
 /// whose extension the library's `storage.owned_by` names, and which

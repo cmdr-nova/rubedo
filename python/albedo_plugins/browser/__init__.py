@@ -19,6 +19,9 @@ from types import ModuleType
 from typing import TYPE_CHECKING
 
 import albedo_trace
+
+# Lazy submodules use these after the kernel replaces its startup sys.path entry.
+from albedo_hook import reported as _reported  # noqa: F401
 from albedo_ws import ConnectionClosed as _ConnectionClosed  # noqa: F401
 from albedo_ws import SimpleWebSocketClient as _SimpleWebSocketClient  # noqa: F401
 
@@ -34,12 +37,12 @@ from .errors import (
     LaunchError,
     NotActionable,
     ProtocolError,
+    RecoveryError,
     SelectionError,
     StaleReference,
+    TargetGone,
     UnsupportedOperation,
     WaitTimeout,
-    TargetGone,
-    RecoveryError,
 )
 
 if TYPE_CHECKING:

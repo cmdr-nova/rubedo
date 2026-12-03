@@ -17,7 +17,7 @@ pub fn schedules_are_session_scoped_and_advance_once_test() -> Nil {
   let assert Ok(ledger_store) =
     store_fixture.start_with_schema(
       ":memory:",
-      "CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle'); INSERT INTO sessions(id) VALUES('a'),('b');",
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle',moved TEXT); INSERT INTO sessions(id) VALUES('a'),('b');",
       core_store.tables(),
     )
   let db = storage.new(ledger_store, "schedule", schedule.tables)
@@ -55,7 +55,7 @@ pub fn due_jobs_past_the_oldest_25_are_still_offered_test() -> Nil {
   let assert Ok(ledger_store) =
     store_fixture.start_with_schema(
       ":memory:",
-      "CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle'); INSERT INTO sessions(id) VALUES('stuck'),('healthy');",
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle',moved TEXT); INSERT INTO sessions(id) VALUES('stuck'),('healthy');",
       core_store.tables(),
     )
   let db = storage.new(ledger_store, "schedule", schedule.tables)

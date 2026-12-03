@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import base64
 import builtins
-from collections.abc import Callable, Sequence
 import os
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
-from albedo_api import Host, HostMedia, PythonApi, Record, Text
+
+from albedo_api import Host, HostError, HostMedia, PythonApi, Record, Text, scoped_host
 
 host: Host
-DiscordError: type[Exception]
 active_media_cell: Callable[[], str] | None = None
 attach_host_media: Callable[[str, HostMedia, float | None], str] | None = None
 
@@ -159,10 +159,13 @@ class Discord:
         return Record(cast(dict[str, object], await host("discord.status", {})))
 
 
+class DiscordError(HostError):
+    pass
+
+
 def setup(api: PythonApi) -> dict[str, object]:
-    global host, DiscordError, active_media_cell, attach_host_media
-    host = api.host
-    DiscordError = api.HostError
+    global host, active_media_cell, attach_host_media
+    host = scoped_host(api.host, DiscordError)
     active_media_cell = api.active_media_cell
     attach_host_media = api.attach_host_media
-    return {"discord": Discord(), "DiscordError": api.HostError}
+    return {"discord": Discord(), "DiscordError": DiscordError}

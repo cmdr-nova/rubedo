@@ -15,11 +15,11 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Never, SupportsIndex, TYPE_CHECKING, Unpack
+from typing import TYPE_CHECKING, Any, Never, SupportsIndex, Unpack
 
-from albedo_plugins.hook import reported
-
-from . import hooks, javascript as js, paths, pixels
+from . import _reported as reported
+from . import hooks, paths, pixels
+from . import javascript as js
 from .capture import CaptureLimits, FrameSession, Reference, capture_frames
 from .errors import (
     ActionOutcomeUnknown,
@@ -28,26 +28,25 @@ from .errors import (
     JavaScriptError,
     NotActionable,
     ProtocolError,
+    RecoveryError,
     SelectionError,
     StaleReference,
+    TargetGone,
     UnsupportedOperation,
     WaitTimeout,
-    TargetGone,
-    RecoveryError,
 )
+from .events import EventOptions, EventScope
 from .observation import (
     Node,
     Observation,
     attributes_from_node,
     find,
 )
-from .events import EventOptions, EventScope
 from .recovery import PageCDPSession, RecoverySetting
 
 if TYPE_CHECKING:
     from .session import Browser
-from .transport import CDPSession, JSON, positive
-
+from .transport import JSON, CDPSession, positive
 
 # CALIBRATION frames learn how much each block moves on its own, then FLOOR frames measure the noise floor.
 CALIBRATION = 4

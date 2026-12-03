@@ -33,223 +33,263 @@ fn identifier(text: String) -> Result(Int, api.Failure) {
   }
 }
 
-pub fn dispatch(
+pub fn routes(_daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
+  [
+    api.Route(
+      method: Get,
+      path: [api.Lit("items")],
+      representation: api.JsonRepresentation,
+      query: api.Query(["limit", "next"]),
+      body: api.EmptyBody,
+      handle: list_items,
+    ),
+    api.Route(
+      method: Post,
+      path: [api.Lit("items")],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.JsonBody,
+      handle: create_item,
+    ),
+    api.Route(
+      method: Get,
+      path: [api.Lit("items"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: get_item,
+    ),
+    api.Route(
+      method: Patch,
+      path: [api.Lit("items"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.JsonBody,
+      handle: patch_item,
+    ),
+    api.Route(
+      method: Delete,
+      path: [api.Lit("items"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: delete_item,
+    ),
+  ]
+}
+
+fn param_id(params: List(String)) -> Result(Int, api.Failure) {
+  case params {
+    [id] -> identifier(id)
+    _ -> Error(api.invalid("invalid paperclip id"))
+  }
+}
+
+fn list_items(
   daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
+  _req: request.Request(BitArray),
+  matched: api.Matched,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use query <- result.try(
-    api.parameters(req, case req.method, path {
-      Get, ["items"] -> ["limit", "next"]
-      _, _ -> []
+  use limit <- result.try(api.limit_parameter(matched.query, 50, 200))
+  use cursor <- result.try(api.page_cursor(
+    daemon.home,
+    matched.query,
+    "paperclips",
+  ))
+  use before <- result.try(case cursor {
+    None -> Ok(0)
+    Some(token) -> identifier(token)
+  })
+  use items <- result.try(
+    ledger.page(daemon.storage, before, limit) |> result.map_error(failure),
+  )
+  use labels <- result.try(
+    ledger.session_labels(
+      daemon.storage,
+      items
+        |> list.flat_map(fn(item) {
+          option.values([item.session, item.resolved_by])
+        })
+        |> list.unique,
+    )
+    |> result.map_error(failure),
+  )
+  let supplied = list.length(items)
+  let encoded = api.bounded_items(items, 350_000, 0, resource)
+  let items = list.map(encoded, fn(item) { item.0 })
+  let next =
+    api.next_page(
+      daemon.home,
+      "paperclips",
+      supplied == limit || list.length(items) < supplied,
+      list.last(items) |> result.map(fn(item) { int.to_string(item.id) }),
+    )
+  use client_page <- result.try(
+    descriptor(encoded, labels)
+    |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+  )
+  Ok(api.reply(
+    200,
+    json.object([
+      #("items", json.array(encoded, fn(item) { item.1 })),
+      #("next", next),
+      #("page", client_page),
+    ]),
+  ))
+}
+
+fn create_item(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use raw <- result.try(option.to_result(
+    matched.body,
+    api.invalid("request body is required"),
+  ))
+  use fields <- result.try(
+    api.body_from(
+      raw,
+      ["topic", "title", "message", "suggestion", "session_id", "workspace"],
+      {
+        use topic <- decode.optional_field("topic", "other", decode.string)
+        use title <- decode.optional_field("title", "", decode.string)
+        use message <- decode.field("message", decode.string)
+        use suggestion <- decode.optional_field("suggestion", "", decode.string)
+        use session <- decode.optional_field(
+          "session_id",
+          None,
+          decode.optional(decode.string),
+        )
+        use workspace <- decode.optional_field(
+          "workspace",
+          None,
+          decode.optional(decode.string),
+        )
+        decode.success(#(topic, title, message, suggestion, session, workspace))
+      },
+    ),
+  )
+  use topic <- result.try(
+    ledger.parse_topic(fields.0) |> result.map_error(failure),
+  )
+  use item <- result.try(
+    ledger.create(
+      daemon.storage,
+      case fields.5 {
+        None -> ""
+        Some(value) -> value
+      },
+      topic,
+      fields.1,
+      fields.2,
+      fields.3,
+      fields.4,
+    )
+    |> result.map_error(failure),
+  )
+  Ok(api.created(url(item.id), change(daemon, item, api.NotRequested)))
+}
+
+fn get_item(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(param_id(matched.params))
+  use item <- result.try(
+    ledger.get(daemon.storage, id) |> result.map_error(failure),
+  )
+  Ok(api.reply_with_etag(200, etag(item), value(item)))
+}
+
+fn patch_item(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(param_id(matched.params))
+  use current <- result.try(
+    ledger.get(daemon.storage, id) |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, etag(current)))
+  use raw <- result.try(option.to_result(
+    matched.body,
+    api.invalid("request body is required"),
+  ))
+  use fields <- result.try(
+    api.body_from(raw, ["status", "reply", "resolution"], {
+      use status <- decode.optional_field(
+        "status",
+        None,
+        decode.map(decode.string, Some),
+      )
+      use reply <- decode.optional_field(
+        "reply",
+        None,
+        decode.map(decode.string, Some),
+      )
+      use resolution <- decode.optional_field(
+        "resolution",
+        current.resolution,
+        decode.string,
+      )
+      decode.success(#(status, reply, resolution))
     }),
   )
-  case req.method, path {
-    Get, ["items"] -> {
-      use limit <- result.try(api.integer_parameter(query, "limit", 50, 200))
-      use before <- result.try(case list.key_find(query, "next") {
-        Error(_) -> Ok(0)
-        Ok(token) ->
-          api.page_state(daemon.home, "paperclips", token)
-          |> result.replace_error(api.invalid("invalid page token"))
-          |> result.try(identifier)
-      })
-      use items <- result.try(
-        ledger.page(daemon.storage, before, limit) |> result.map_error(failure),
-      )
-      use labels <- result.try(
-        ledger.session_labels(
-          daemon.storage,
-          items
-            |> list.flat_map(fn(item) {
-              option.values([item.session, item.resolved_by])
-            })
-            |> list.unique,
-        )
-        |> result.map_error(failure),
-      )
-      let supplied = list.length(items)
-      let encoded = api.bounded_items(items, 350_000, 0, resource)
-      let items = list.map(encoded, fn(item) { item.0 })
-      let next =
-        api.next_page(
-          daemon.home,
-          "paperclips",
-          supplied == limit || list.length(items) < supplied,
-          list.last(items) |> result.map(fn(item) { int.to_string(item.id) }),
-        )
-      use client_page <- result.try(
-        descriptor(encoded, labels)
-        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
-      )
-      Ok(api.reply(
-        200,
-        json.object([
-          #("items", json.array(encoded, fn(item) { item.1 })),
-          #("next", next),
-          #("page", client_page),
-        ]),
-      ))
-    }
-    Post, ["items"] -> {
-      use fields <- result.try(
-        api.body(
-          req,
-          ["topic", "title", "message", "suggestion", "session_id", "workspace"],
-          {
-            use topic <- decode.optional_field("topic", "other", decode.string)
-            use title <- decode.optional_field("title", "", decode.string)
-            use message <- decode.field("message", decode.string)
-            use suggestion <- decode.optional_field(
-              "suggestion",
-              "",
-              decode.string,
-            )
-            use session <- decode.optional_field(
-              "session_id",
-              None,
-              decode.optional(decode.string),
-            )
-            use workspace <- decode.optional_field(
-              "workspace",
-              None,
-              decode.optional(decode.string),
-            )
-            decode.success(#(
-              topic,
-              title,
-              message,
-              suggestion,
-              session,
-              workspace,
-            ))
-          },
-        ),
-      )
-      use topic <- result.try(
-        ledger.parse_topic(fields.0) |> result.map_error(failure),
-      )
-      use item <- result.try(
-        ledger.create(
-          daemon.storage,
-          case fields.5 {
-            None -> ""
-            Some(value) -> value
-          },
-          topic,
-          fields.1,
-          fields.2,
-          fields.3,
-          fields.4,
-        )
-        |> result.map_error(failure),
-      )
-      Ok(
-        api.reply(201, change(daemon, item, api.NotRequested))
-        |> response.set_header("location", url(item.id)),
-      )
-    }
-    Get, ["items", id] -> {
-      use id <- result.try(identifier(id))
-      use item <- result.try(
-        ledger.get(daemon.storage, id) |> result.map_error(failure),
-      )
-      Ok(api.reply(200, value(item)) |> response.set_header("etag", etag(item)))
-    }
-    Patch, ["items", id] -> {
-      use id <- result.try(identifier(id))
-      use current <- result.try(
-        ledger.get(daemon.storage, id) |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, etag(current)))
-      use fields <- result.try(
-        api.body(req, ["status", "reply", "resolution"], {
-          use status <- decode.optional_field(
-            "status",
-            None,
-            decode.map(decode.string, Some),
-          )
-          use reply <- decode.optional_field(
-            "reply",
-            None,
-            decode.map(decode.string, Some),
-          )
-          use resolution <- decode.optional_field(
-            "resolution",
-            current.resolution,
-            decode.string,
-          )
-          decode.success(#(status, reply, resolution))
-        }),
-      )
-      use status <- result.try(case fields.0, fields.1 {
-        Some("resolved"), None -> Ok(ledger.Resolved)
-        Some("dismissed"), None -> Ok(ledger.Dismissed)
-        Some("acknowledged"), _ | None, Some(_) -> Ok(ledger.Acknowledged)
-        None, None -> Ok(current.status)
-        _, _ ->
-          Error(api.invalid(
-            "reply cannot accompany resolved or dismissed status",
-          ))
-      })
-      let reply = case fields.1 {
-        None -> current.reply
-        Some(reply) -> reply
-      }
-      use changed <- result.try(
-        ledger.patch(
-          daemon.storage,
-          ledger.Vent(
-            ..current,
-            status: status,
-            reply: reply,
-            resolution: fields.2,
-          ),
-        )
-        |> result.map_error(failure),
-      )
-      let notification = case fields.1, current.session {
-        None, _ -> api.NotRequested
-        Some(reply), Some(_) ->
-          case
-            notifications.reply(daemon.storage, daemon.inbox, current, reply)
-          {
-            Ok(_) -> api.Queued
-            Error(_) -> api.Failed("the session could not accept the reply")
-          }
-        Some(_), None ->
-          api.Failed("the paperclip records no session to answer")
-      }
-      Ok(api.reply(200, change(daemon, changed, notification)))
-    }
-    Delete, ["items", id] -> {
-      use id <- result.try(identifier(id))
-      use current <- result.try(
-        ledger.get(daemon.storage, id) |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, etag(current)))
-      use _ <- result.try(
-        ledger.delete_observed(daemon.storage, id, current.revision)
-        |> result.map_error(failure),
-      )
-      daemon.invalidate([url(id), "/extensions/paperclips/items"], [], True)
-      Ok(api.reply(
-        200,
-        json.object([
-          #("id", json.string(int.to_string(id))),
-          #("notification", api.notification(api.NotRequested)),
-        ]),
-      ))
-    }
-    _, ["items"] | _, ["items", _] ->
-      Error(api.Failure(
-        405,
-        "method_not_allowed",
-        "unsupported paperclips method",
-      ))
+  use status <- result.try(case fields.0, fields.1 {
+    Some("resolved"), None -> Ok(ledger.Resolved)
+    Some("dismissed"), None -> Ok(ledger.Dismissed)
+    Some("acknowledged"), _ | None, Some(_) -> Ok(ledger.Acknowledged)
+    None, None -> Ok(current.status)
     _, _ ->
-      Error(api.Failure(404, "not_found", "paperclips resource not found"))
+      Error(api.invalid("reply cannot accompany resolved or dismissed status"))
+  })
+  let reply = case fields.1 {
+    None -> current.reply
+    Some(reply) -> reply
   }
+  use changed <- result.try(
+    ledger.patch(
+      daemon.storage,
+      ledger.Vent(..current, status: status, reply: reply, resolution: fields.2),
+    )
+    |> result.map_error(failure),
+  )
+  let notification = case fields.1, current.session {
+    None, _ -> api.NotRequested
+    Some(reply), Some(_) ->
+      case notifications.reply(daemon.storage, daemon.inbox, current, reply) {
+        Ok(_) -> api.Queued
+        Error(_) -> api.Failed("the session could not accept the reply")
+      }
+    Some(_), None -> api.Failed("the paperclip records no session to answer")
+  }
+  Ok(api.reply(200, change(daemon, changed, notification)))
+}
+
+fn delete_item(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(param_id(matched.params))
+  use current <- result.try(
+    ledger.get(daemon.storage, id) |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, etag(current)))
+  use _ <- result.try(
+    ledger.delete_observed(daemon.storage, id, current.revision)
+    |> result.map_error(failure),
+  )
+  daemon.invalidate([url(id), "/extensions/paperclips/items"], [], True)
+  Ok(api.reply(
+    200,
+    json.object([
+      #("id", json.string(int.to_string(id))),
+      #("notification", api.notification(api.NotRequested)),
+    ]),
+  ))
 }
 
 fn url(id: Int) -> String {
@@ -473,34 +513,32 @@ fn actions() -> List(client_api.Action) {
   ]
 }
 
-fn glance(items: List(ledger.Vent)) -> json.Json {
+fn glance(items: List(ledger.Vent)) -> client_api.Glance {
   let rows =
     items
     |> list.filter(fn(item) { item.status == ledger.Open })
     |> list.take(12)
     |> list.map(fn(item) {
-      json.object([
-        #("id", json.string(int.to_string(item.id))),
-        #(
-          "text",
-          json.string(api.content_preview(
-            case item.title {
-              "" -> item.message
-              title -> title
-            },
-            64,
-          )),
+      client_api.PageRow(
+        id: int.to_string(item.id),
+        text: api.content_preview(
+          case item.title {
+            "" -> item.message
+            title -> title
+          },
+          64,
         ),
-        #("badge", json.string(ledger.status_name(item.status))),
-        #("tone", json.string("plain")),
-        #("detail", json.null()),
-        #("resource", json.null()),
-      ])
+        badge: Some(ledger.status_name(item.status)),
+        tone: "plain",
+        detail: None,
+        resource: json.null(),
+      )
     })
-  json.object([
-    #("extension", json.string("paperclips")),
-    #("title", json.string("paperclips")),
-    #("rows", json.array(rows, fn(row) { row })),
-    #("url", json.string("/extensions/paperclips/items")),
-  ])
+  client_api.Glance(
+    extension: "paperclips",
+    title: "paperclips",
+    url: "/extensions/paperclips/items",
+    rows: rows,
+    data: None,
+  )
 }

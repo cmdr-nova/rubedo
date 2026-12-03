@@ -6,8 +6,23 @@ import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
-///   src/albedo_ext_webhooks/ledger/sql/configure.sql
 ///   src/albedo_ext_webhooks/ledger/sql/delete.sql
+pub type DeletedHookRow {
+  DeletedHookRow(
+    id: String,
+    session: String,
+    name: String,
+    enabled: Int,
+    signature_header: String,
+    signature_prefix: String,
+    revision: Int,
+    secret: String,
+    secret_ref: Option(String),
+  )
+}
+
+/// Shared return type for queries in this directory:
+///   src/albedo_ext_webhooks/ledger/sql/configure.sql
 ///   src/albedo_ext_webhooks/ledger/sql/find.sql
 ///   src/albedo_ext_webhooks/ledger/sql/find_hook_by_name.sql
 ///   src/albedo_ext_webhooks/ledger/sql/find_other_hook_by_name.sql
@@ -31,6 +46,29 @@ pub type HookRow {
     signature_prefix: String,
     revision: Int,
   )
+}
+
+fn deleted_hook_row_decoder() -> decode.Decoder(DeletedHookRow) {
+  use id <- decode.field(0, decode.string)
+  use session <- decode.field(1, decode.string)
+  use name <- decode.field(2, decode.string)
+  use enabled <- decode.field(3, decode.int)
+  use signature_header <- decode.field(4, decode.string)
+  use signature_prefix <- decode.field(5, decode.string)
+  use revision <- decode.field(6, decode.int)
+  use secret <- decode.field(7, decode.string)
+  use secret_ref <- decode.field(8, decode.optional(decode.string))
+  decode.success(DeletedHookRow(
+    id:,
+    session:,
+    name:,
+    enabled:,
+    signature_header:,
+    signature_prefix:,
+    revision:,
+    secret:,
+    secret_ref:,
+  ))
 }
 
 fn hook_row_decoder() -> decode.Decoder(HookRow) {
@@ -85,6 +123,20 @@ pub fn add_revision(db db: sqlight.Connection) -> Result(List(String), String) {
   schema.add_columns(on: db, table:, additions:)
 }
 
+/// Generated from src/albedo_ext_webhooks/ledger/sql/add_secret_ref.sql
+pub fn add_secret_ref(
+  db db: sqlight.Connection,
+) -> Result(List(String), String) {
+  let #(table, additions) =
+    marmot_script.additions(
+      "src/albedo_ext_webhooks/ledger/sql/add_secret_ref.sql",
+      #("webhook_hooks", [
+        #("secret_ref", "ALTER TABLE webhook_hooks ADD COLUMN secret_ref TEXT;"),
+      ]),
+    )
+  schema.add_columns(on: db, table:, additions:)
+}
+
 /// Generated from src/albedo_ext_webhooks/ledger/sql/configure.sql
 pub fn configure(
   db db: sqlight.Connection,
@@ -114,12 +166,12 @@ pub fn delete(
   id id: String,
   session session: String,
   revision revision: Int,
-) -> Result(List(HookRow), String) {
+) -> Result(List(DeletedHookRow), String) {
   albedo_sqlite.rows(
-    "DELETE FROM webhook_hooks WHERE id=@id AND session=@session AND revision=@revision RETURNING id AS id,session AS session,name,enabled,signature_header,signature_prefix,revision",
+    "DELETE FROM webhook_hooks WHERE id=@id AND session=@session AND revision=@revision RETURNING id AS id,session AS session,name,enabled,signature_header,signature_prefix,revision,secret,secret_ref",
     on: db,
     with: [sqlight.text(id), sqlight.text(session), sqlight.int(revision)],
-    expecting: hook_row_decoder(),
+    expecting: deleted_hook_row_decoder(),
   )
 }
 
@@ -253,6 +305,7 @@ pub type FindHookForDeliveryRow {
     session: String,
     name: String,
     secret: String,
+    secret_ref: Option(String),
     signature_header: String,
     signature_prefix: String,
     moved_to: Option(String),
@@ -266,21 +319,23 @@ pub fn find_hook_for_delivery(
   id id: String,
 ) -> Result(List(FindHookForDeliveryRow), String) {
   albedo_sqlite.rows(
-    "SELECT session,name,secret,signature_header,signature_prefix,moved_to,moved_noted FROM webhook_hooks WHERE id=@id AND (enabled=1 OR moved_to IS NOT NULL)",
+    "SELECT session,name,secret,secret_ref,signature_header,signature_prefix,moved_to,moved_noted FROM webhook_hooks WHERE id=@id AND (enabled=1 OR moved_to IS NOT NULL)",
     on: db,
     with: [sqlight.text(id)],
     expecting: {
       use session <- decode.field(0, decode.string)
       use name <- decode.field(1, decode.string)
       use secret <- decode.field(2, decode.string)
-      use signature_header <- decode.field(3, decode.string)
-      use signature_prefix <- decode.field(4, decode.string)
-      use moved_to <- decode.field(5, decode.optional(decode.string))
-      use moved_noted <- decode.field(6, decode.int)
+      use secret_ref <- decode.field(3, decode.optional(decode.string))
+      use signature_header <- decode.field(4, decode.string)
+      use signature_prefix <- decode.field(5, decode.string)
+      use moved_to <- decode.field(6, decode.optional(decode.string))
+      use moved_noted <- decode.field(7, decode.int)
       decode.success(FindHookForDeliveryRow(
         session:,
         name:,
         secret:,
+        secret_ref:,
         signature_header:,
         signature_prefix:,
         moved_to:,
@@ -373,18 +428,20 @@ pub fn insert_hook_within_limit(
   session session: String,
   name name: String,
   secret secret: String,
+  secret_ref secret_ref: String,
   enabled enabled: Int,
   header header: String,
   prefix prefix: String,
 ) -> Result(List(HookRow), String) {
   albedo_sqlite.rows(
-    "INSERT INTO webhook_hooks(id,session,name,secret,enabled,signature_header,signature_prefix) SELECT @id,@session,@name,@secret,@enabled,@header,@prefix WHERE (SELECT count(*) FROM webhook_hooks WHERE session=@session) < 32 RETURNING id AS id,session,name,enabled,signature_header,signature_prefix,revision",
+    "INSERT INTO webhook_hooks(id,session,name,secret,secret_ref,enabled,signature_header,signature_prefix) SELECT @id,@session,@name,@secret,@secret_ref,@enabled,@header,@prefix WHERE (SELECT count(*) FROM webhook_hooks WHERE session=@session) < 32 RETURNING id AS id,session,name,enabled,signature_header,signature_prefix,revision",
     on: db,
     with: [
       sqlight.text(id),
       sqlight.text(session),
       sqlight.text(name),
       sqlight.text(secret),
+      sqlight.text(secret_ref),
       sqlight.int(enabled),
       sqlight.text(header),
       sqlight.text(prefix),
@@ -509,20 +566,44 @@ pub fn retire(
 pub fn rotate(
   db db: sqlight.Connection,
   secret secret: String,
+  secret_ref secret_ref: Option(String),
   id id: String,
   session session: String,
   revision revision: Int,
 ) -> Result(List(HookRow), String) {
   albedo_sqlite.rows(
-    "UPDATE webhook_hooks SET secret=@secret,revision=revision+1 WHERE id=@id AND session=@session AND revision=@revision RETURNING id AS id,session AS session,name,enabled,signature_header,signature_prefix,revision",
+    "UPDATE webhook_hooks SET secret=@secret,secret_ref=@secret_ref,revision=revision+1 WHERE id=@id AND session=@session AND revision=@revision RETURNING id AS id,session AS session,name,enabled,signature_header,signature_prefix,revision",
     on: db,
     with: [
       sqlight.text(secret),
+      sqlight.nullable(sqlight.text, secret_ref),
       sqlight.text(id),
       sqlight.text(session),
       sqlight.int(revision),
     ],
     expecting: hook_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo_ext_webhooks/ledger/sql/secret_refs.sql
+pub type SecretRefsRow {
+  SecretRefsRow(id: String, secret: String, secret_ref: Option(String))
+}
+
+/// Generated from src/albedo_ext_webhooks/ledger/sql/secret_refs.sql
+pub fn secret_refs(
+  db db: sqlight.Connection,
+) -> Result(List(SecretRefsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id AS id,secret,secret_ref FROM webhook_hooks",
+    on: db,
+    with: [],
+    expecting: {
+      use id <- decode.field(0, decode.string)
+      use secret <- decode.field(1, decode.string)
+      use secret_ref <- decode.field(2, decode.optional(decode.string))
+      decode.success(SecretRefsRow(id:, secret:, secret_ref:))
+    },
   )
 }
 

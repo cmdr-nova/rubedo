@@ -11,12 +11,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-/// `intake_port` reads the webhook intake's port each time a hook is shown.
-pub fn command(
-  db: storage.Storage,
-  session: String,
-  intake_port: fn() -> Result(Int, Nil),
-) -> Command(command.Invocation) {
+pub fn command() -> Command(command.Invocation) {
   Command(
     "/webhooks",
     "Manage signed webhooks targeting this session. Agent management requires the human opt-in on the Webhooks screen. Generated secrets are returned only on create or rotate.",
@@ -38,7 +33,9 @@ pub fn command(
     False,
     False,
     None,
-    fn(_, caller, args) {
+    fn(invocation: command.Invocation, caller, args) {
+      let command.Invocation(storage: db, session:, intake_port:, ..) =
+        invocation
       let #(action, details) = page.args(args, "")
       let view = fn(hook) { hooks.to_json(hook, intake_port()) }
       let receipt = fn(provisioned, generated) {
@@ -55,15 +52,23 @@ pub fn command(
           |> result.map(fn(items) { Data(json.array(items, view)) })
         "agent_on", UserCall | "agent_off", UserCall -> {
           let on = action == "agent_on"
-          check(hooks.allow_agent(db, session, on))
-          |> result.map(fn(_) { done("Agent webhook management " <> if_on(on)) })
+          use _ <- result.map(check(hooks.allow_agent(db, session, on)))
+          invocation.invalidate(
+            ["/extensions/webhooks/permissions/" <> session],
+            [session],
+            False,
+          )
+          done("Agent webhook management " <> if_on(on))
         }
         "agent_on", ModelCall | "agent_off", ModelCall ->
           Error("only a human can change the agent permission")
         "create", _ | "create_with_secret", _ -> {
           let #(name, secret) = secret_args(action, details)
-          check(hooks.create(db, actor, session, name, secret))
-          |> result.map(fn(p) { receipt(p, secret == None) })
+          use p <- result.map(
+            check(hooks.create(db, actor, session, name, secret)),
+          )
+          changed(invocation, p.hook)
+          receipt(p, secret == None)
         }
         "create_in", UserCall -> {
           let #(target_session, rest) = page.split(details)
@@ -72,8 +77,11 @@ pub fn command(
             "" -> None
             _ -> Some(supplied)
           }
-          check(hooks.create(db, actor, target_session, name, secret))
-          |> result.map(fn(p) { receipt(p, secret == None) })
+          use p <- result.map(
+            check(hooks.create(db, actor, target_session, name, secret)),
+          )
+          changed(invocation, p.hook)
+          receipt(p, secret == None)
         }
         "create_in", ModelCall ->
           Error("an agent can only create hooks for its own session")
@@ -81,44 +89,71 @@ pub fn command(
           let #(id, setting) = page.split(details)
           let #(header, prefix) = page.split(setting)
           use hook <- result.try(target(db, actor, session, id))
-          check(hooks.configure(
-            db,
-            actor,
-            hook.session,
-            id,
-            hook.revision,
-            header,
-            prefix,
-          ))
-          |> result.map(fn(updated) { Data(view(updated)) })
+          use updated <- result.map(
+            check(hooks.configure(
+              db,
+              actor,
+              hook.session,
+              id,
+              hook.revision,
+              header,
+              prefix,
+            )),
+          )
+          changed(invocation, updated)
+          Data(view(updated))
         }
         "rotate", _ | "rotate_with_secret", _ -> {
           let #(id, secret) = secret_args(action, details)
           use hook <- result.try(target(db, actor, session, id))
-          check(hooks.rotate(db, actor, hook.session, id, hook.revision, secret))
-          |> result.map(fn(p) { receipt(p, secret == None) })
+          use p <- result.map(
+            check(hooks.rotate(
+              db,
+              actor,
+              hook.session,
+              id,
+              hook.revision,
+              secret,
+            )),
+          )
+          changed(invocation, p.hook)
+          receipt(p, secret == None)
         }
         "enable", _ | "disable", _ | "delete", _ -> {
           use hook <- result.try(target(db, actor, session, details))
-          case action {
-            "delete" ->
-              hooks.delete(db, actor, hook.session, details, hook.revision)
-            _ ->
-              hooks.set_enabled(
-                db,
-                actor,
-                hook.session,
-                details,
-                hook.revision,
-                action == "enable",
-              )
-          }
-          |> check
-          |> result.map(fn(updated) { Data(view(updated)) })
+          use updated <- result.map(
+            case action {
+              "delete" ->
+                hooks.delete(db, actor, hook.session, details, hook.revision)
+              _ ->
+                hooks.set_enabled(
+                  db,
+                  actor,
+                  hook.session,
+                  details,
+                  hook.revision,
+                  action == "enable",
+                )
+            }
+            |> check,
+          )
+          changed(invocation, updated)
+          Data(view(updated))
         }
         _, _ -> Error("unknown webhook action")
       }
     },
+  )
+}
+
+fn changed(invocation: command.Invocation, hook: hooks.Hook) -> Nil {
+  invocation.invalidate(
+    [
+      "/extensions/webhooks/hooks",
+      "/extensions/webhooks/hooks/" <> hook.id <> "?view=configuration",
+    ],
+    [hook.session],
+    False,
   )
 }
 

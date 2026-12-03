@@ -1,42 +1,24 @@
 from __future__ import annotations
 
 import ast
-import base64
-import albedo_alarms
-import albedo_api
-import albedo_output
-import albedo_bundle
-import albedo_state
-from albedo_values import Unencodable, decode, encode
-import albedo_capture
-from albedo_capture import Capture, CELL_PREVIEW, MAX_CLIP_BYTES, PREVIEW
-import albedo_link
-import albedo_memory
-import albedo_notices
-import albedo_spill
-from albedo_protocol import parse_incoming
-import albedo_proc
-import albedo_quiescence
-import albedo_shell
-from collections.abc import Awaitable, Callable, Iterable, Sequence
-from typing import NamedTuple, cast
-from types import CodeType, FrameType, ModuleType
-import albedo_trace
 import asyncio
-import contextlib
+import base64
 import builtins
 import codecs
 import collections
+import contextlib
 import contextvars
 import dataclasses
 import faulthandler
-import inspect
 import importlib
+import inspect
 import io
 import json
 import os
 import pathlib
+import re
 import reprlib
+import secrets
 import select
 import shutil
 import signal
@@ -45,10 +27,29 @@ import tempfile
 import threading
 import time
 import traceback
-import re
-import secrets
 import warnings
 import weakref
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from types import CodeType, FrameType, ModuleType
+from typing import NamedTuple, cast
+
+import albedo_alarms
+import albedo_api
+import albedo_bundle
+import albedo_capture
+import albedo_link
+import albedo_memory
+import albedo_notices
+import albedo_output
+import albedo_proc
+import albedo_quiescence
+import albedo_shell
+import albedo_spill
+import albedo_state
+import albedo_trace
+from albedo_capture import CELL_PREVIEW, MAX_CLIP_BYTES, PREVIEW, Capture
+from albedo_protocol import parse_incoming
+from albedo_values import Unencodable, decode, encode
 
 CLEANUP_DEADLINE = (
     1.5  # seconds: plugins must finish cleanup inside the supervisor's patience
@@ -509,10 +510,8 @@ def interrupt_queued(message: albedo_api.Interrupt) -> None:
         INTERRUPTS[message["id"]] = reason
 
 
-class WorkError(Exception):
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code: str = code
+class WorkError(albedo_api.HostError):
+    pass
 
 
 def unobserved_hook(method: str, args: dict[str, object]) -> bool:

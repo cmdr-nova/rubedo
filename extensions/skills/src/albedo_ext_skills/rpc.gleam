@@ -26,9 +26,10 @@ pub fn handle(
 
 fn parse(
   args: dynamic.Dynamic,
+  allowed: List(String),
   decoder: decode.Decoder(a),
 ) -> Result(a, String) {
-  rpc.args(args, decoder, "invalid skills arguments")
+  rpc.args(args, allowed, decoder, "invalid skills arguments")
 }
 
 fn dispatch(
@@ -41,6 +42,7 @@ fn dispatch(
     "skills.resources" -> {
       use name <- result.try(parse(
         args,
+        ["name"],
         decode.field("name", decode.string, decode.success),
       ))
       catalog.resources(snapshot, name) |> result.map(resources_json)
@@ -57,7 +59,11 @@ fn dispatch(
         use limit <- decode.optional_field("limit", 16_384, decode.int)
         decode.success(#(name, resource, offset, limit))
       }
-      use #(name, resource, offset, limit) <- result.try(parse(args, decoder))
+      use #(name, resource, offset, limit) <- result.try(parse(
+        args,
+        ["name", "resource", "offset", "limit"],
+        decoder,
+      ))
       use page <- result.try(catalog.read(
         snapshot,
         name,

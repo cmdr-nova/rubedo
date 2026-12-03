@@ -20,9 +20,16 @@ import (
 // is never shown; a new one replaces it.
 type discordForm struct {
 	form
-	// Editing is the bot being edited; nil for a new bot.
+	// Editing is the bot the draft is based on, whose ETag a save sends and
+	// against which a field counts as edited; nil for a new bot.
 	Editing *daemon.DiscordBot
+	// Conflicts are the edited fields another client also changed, which the
+	// form keeps as typed after a refused save moved it onto the bot.
+	Conflicts []string
 	sessionChoice
+	// rebase moves this form onto the bot as the next load reads it, after
+	// the daemon refused its save made against an older copy.
+	rebase bool
 }
 
 var discordFields = []string{discordFieldName, discordFieldSession, discordFieldToken, discordFieldOwner}
@@ -68,6 +75,49 @@ func (f *discordForm) update(msg tea.Msg) (submit bool, cmd tea.Cmd) {
 	return false, cmd
 }
 
+// shared is a field the form edits and the bot stores: its value there.
+var shared = map[string]func(daemon.DiscordBot) string{
+	discordFieldName:  func(b daemon.DiscordBot) string { return b.Name },
+	discordFieldOwner: func(b daemon.DiscordBot) string { return b.OwnerID },
+}
+
+// edited reports a stored field typed away from the bot the draft is based on.
+func (f *discordForm) edited(key string) bool {
+	return f.value(key) != shared[key](*f.Editing)
+}
+
+// collides reports an edited field that fresh also changed, to another value.
+func (f *discordForm) collides(fresh daemon.DiscordBot) bool {
+	return len(f.collisions(fresh)) > 0
+}
+
+func (f *discordForm) collisions(fresh daemon.DiscordBot) []string {
+	var keys []string
+	for _, key := range []string{discordFieldName, discordFieldOwner} {
+		was, now := shared[key](*f.Editing), shared[key](fresh)
+		if f.edited(key) && now != was && now != f.value(key) {
+			keys = append(keys, key)
+		}
+	}
+	if fresh.ETag != f.Editing.ETag && f.value(discordFieldToken) != "" {
+		keys = append(keys, discordFieldToken)
+	}
+	return keys
+}
+
+// move bases the draft on fresh: a field left as it was takes fresh's value,
+// and an edited one keeps what was typed. Conflicts are the edited fields
+// fresh changed too.
+func (f *discordForm) move(fresh daemon.DiscordBot) {
+	f.Conflicts = f.collisions(fresh)
+	for _, key := range []string{discordFieldName, discordFieldOwner} {
+		if !f.edited(key) {
+			f.Inputs[key].SetValue(shared[key](fresh))
+		}
+	}
+	f.Editing = &fresh
+}
+
 // create is the new bot the form describes, once it is valid.
 func (f *discordForm) create() (daemon.DiscordBotCreate, error) {
 	name, token, owner := f.value(discordFieldName), f.value(discordFieldToken), f.value(discordFieldOwner)
@@ -95,16 +145,17 @@ func (f *discordForm) patch() (*daemon.DiscordBotPatch, error) {
 	case !discordUserID.MatchString(owner):
 		return nil, errors.New("your Discord user ID: 17–20 digits")
 	}
-	bot := f.Editing
-	patch := daemon.DiscordBotPatch{Revision: bot.Revision}
+	// Only the edited fields: one left as it was never replaces a change
+	// another client made to it.
+	patch := daemon.DiscordBotPatch{}
 	changed := false
-	if name != bot.Name {
+	if f.edited(discordFieldName) {
 		patch.Name, changed = protocol.SetPatch(name), true
 	}
 	if token != "" {
 		patch.Token, changed = protocol.SetPatch(token), true
 	}
-	if owner != bot.OwnerID {
+	if f.edited(discordFieldOwner) {
 		patch.OwnerID, changed = protocol.SetPatch(owner), true
 	}
 	if !changed {

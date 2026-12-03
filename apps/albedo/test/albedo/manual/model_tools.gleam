@@ -9,16 +9,12 @@ import albedo_ext_discord/extension as discord
 import albedo_ext_honcho
 import albedo_ext_mcp/extension as mcp
 import albedo_ext_photon
-import albedo_ext_schedule/extension as schedule
 import albedo_ext_skills/extension as skills
-import albedo_ext_webhooks/command as webhook_command
-import albedo_ext_webhooks/extension as webhooks
 import albedo_model
 import albedo_openai/request
 import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/skills/catalog
-import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/io
 import gleam/json
@@ -51,14 +47,14 @@ To regenerate this page, run these commands from the root inside `nix develop`.
 nix fmt
 ```",
   )
-  section(base.contribution(), storage.host(ledger))
+  section(base.contribution())
   extensions.declared().extensions
   |> list.sort(fn(a, b) { string.compare(a.name, b.name) })
-  |> list.each(section(_, storage.host(ledger)))
+  |> list.each(section)
   assert store.close(ledger) == Ok(Nil)
 }
 
-fn section(owner: extension.Extension, db: storage.Storage) -> Nil {
+fn section(owner: extension.Extension) -> Nil {
   let declared = extension.declared(owner)
   let tools = list.flat_map(declared, fn(part) { part.tools })
   let instructions = list.map(declared, fn(part) { part.instructions })
@@ -68,7 +64,6 @@ fn section(owner: extension.Extension, db: storage.Storage) -> Nil {
     "discord" -> [discord.instructions]
     "honcho" -> [albedo_ext_honcho.instructions]
     "photon" -> [albedo_ext_photon.instructions]
-    "webhooks" -> [webhooks.instructions]
     "editor-mcp" -> [mcp.binding_instructions]
     "mcp" -> [mcp.binding_instructions, mcp.event_instructions]
     _ -> []
@@ -80,8 +75,6 @@ fn section(owner: extension.Extension, db: storage.Storage) -> Nil {
         catalog.scan_at("", "", "priv/skills", readable: Ok)
       list.map(catalog.commands(bundled), skills.skill_command(bundled, _))
     }
-    "schedule" -> [schedule.command()]
-    "webhooks" -> [webhook_command.command(db, "", fn() { Error(Nil) })]
     _ -> []
   }
   let rows =

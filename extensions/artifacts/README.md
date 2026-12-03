@@ -2,7 +2,7 @@
 
 `albedo_ext_artifacts` stores versioned web pages in a daemon-wide gallery that
 outlives individual sessions. The `artifacts` extension is enabled by default,
-has no extension dependencies, declares no capabilities, and creates
+has no extension dependencies, declares `["invalidate"]`, and creates
 `artifacts`, `artifact_versions`, `artifact_files`, `artifact_uploads`,
 `artifact_state`, and `artifact_errors`. See the [user guide](guide.md).
 
@@ -95,6 +95,15 @@ and no daemon access.
   [`artifact-file-selectors.json`](../../test/fixtures/artifact-file-selectors.json))
   because [`albedo-iroh`](../../native/iroh/src/routes.rs) rejects those
   characters in paths.
+- **Saves.** `shell.js` hands `serveFrame` a page's body as bytes, so
+  `serveFrame` labels each `.albedo/state` and `.albedo/errors` post
+  `text/plain;charset=UTF-8`, as the bridge's string body is labelled under
+  `albedo web`. The daemon reads a post with no `Content-Type` as text too, so a
+  frame loaded before that label still saves, and answers any other type with
+  `415`.
+- **Asset queries.** A file address ignores its query, so `style.css?v=2` reads
+  `style.css`. Only `.albedo/file` and `.albedo/version` read their query, and
+  refuse unknown parameters.
 - **Unsupported in paired frames.** Paired frames do not support runtime
   relative `element.style` URLs, script-initiated navigation (`location`,
   `window.open`, form submits), sync `XHR`, computed `import(expr)`, late-added

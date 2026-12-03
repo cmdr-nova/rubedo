@@ -8,31 +8,116 @@ import albedo_sdk/http_api as api
 import albedo_sdk/storage
 import gleam/dict
 import gleam/dynamic/decode
-import gleam/http.{type Method, Delete, Get, Patch, Post, Put}
+import gleam/http.{Delete, Get, Patch, Post, Put}
 import gleam/http/request
 import gleam/http/response
-import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import mist
 
-pub fn admission(_path: List(String), _method: Method) -> extension.Admission {
-  extension.Admission(extension.DaemonToken, 16_384)
-}
-
-pub fn handle(
+pub fn routes(
   gateway: manager.Manager,
   daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
-  _live: request.Request(mist.Connection),
-) -> response.Response(mist.ResponseData) {
-  case dispatch(gateway, daemon.storage, daemon.invalidate, path, req) {
-    Ok(reply) -> reply
-    Error(error) -> api.fail(error)
-  }
+) -> List(api.Route(extension.Daemon)) {
+  let _ = daemon
+  [
+    api.Route(
+      method: Get,
+      path: [api.Lit("bots")],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: fn(daemon, _req, _matched) { list_bots(gateway, daemon) },
+    ),
+    api.Route(
+      method: Post,
+      path: [api.Lit("bots")],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.JsonBody,
+      handle: fn(daemon, _req, matched) { create_bot(gateway, daemon, matched) },
+    ),
+    api.Route(
+      method: Get,
+      path: [api.Lit("bots"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: fn(daemon, _req, matched) { get_bot(gateway, daemon, matched) },
+    ),
+    api.Route(
+      method: Patch,
+      path: [api.Lit("bots"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.JsonBody,
+      handle: fn(daemon, req, matched) {
+        patch_bot(gateway, daemon, req, matched)
+      },
+    ),
+    api.Route(
+      method: Delete,
+      path: [api.Lit("bots"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: fn(daemon, req, matched) {
+        delete_bot(gateway, daemon, req, matched)
+      },
+    ),
+    api.Route(
+      method: Get,
+      path: [api.Lit("bots"), api.Param, api.Lit("guilds")],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: fn(daemon, _req, matched) {
+        list_guilds(gateway, daemon, matched)
+      },
+    ),
+    api.Route(
+      method: Put,
+      path: [api.Lit("bots"), api.Param, api.Lit("channels"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.JsonBody,
+      handle: fn(daemon, _req, matched) { put_channel(daemon, matched) },
+    ),
+    api.Route(
+      method: Get,
+      path: [api.Lit("bots"), api.Param, api.Lit("dms")],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: fn(daemon, _req, matched) { get_dms(daemon, matched) },
+    ),
+    api.Route(
+      method: Put,
+      path: [api.Lit("bots"), api.Param, api.Lit("dms"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.JsonBody,
+      handle: fn(daemon, _req, matched) { allow_dm(gateway, daemon, matched) },
+    ),
+    api.Route(
+      method: Delete,
+      path: [api.Lit("bots"), api.Param, api.Lit("dms"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: fn(daemon, _req, matched) { disallow_dm(daemon, matched) },
+    ),
+    api.Route(
+      method: Delete,
+      path: [api.Lit("bots"), api.Param, api.Lit("requests"), api.Param],
+      representation: api.JsonRepresentation,
+      query: api.Query([]),
+      body: api.EmptyBody,
+      handle: fn(daemon, _req, matched) { dismiss_request(daemon, matched) },
+    ),
+  ]
 }
 
 pub fn failure(error: ledger.Error) -> api.Failure {
@@ -56,237 +141,279 @@ fn stored(outcome: Result(a, ledger.Error)) -> Result(a, api.Failure) {
   result.map_error(outcome, failure)
 }
 
-fn dispatch(
+fn single_param(matched: api.Matched) -> Result(String, api.Failure) {
+  case matched.params {
+    [id] -> Ok(id)
+    _ -> Error(api.Failure(404, "not_found", "discord resource not found"))
+  }
+}
+
+fn pair_params(matched: api.Matched) -> Result(#(String, String), api.Failure) {
+  case matched.params {
+    [first, second] -> Ok(#(first, second))
+    _ -> Error(api.Failure(404, "not_found", "discord resource not found"))
+  }
+}
+
+fn list_bots(
   gateway: manager.Manager,
-  db: storage.Storage,
-  invalidate: manager.Invalidate,
-  path: List(String),
-  req: request.Request(BitArray),
+  daemon: extension.Daemon,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use _ <- result.try(api.accepts_json(req))
-  use query <- result.try(
-    api.parameters(req, case req.method, path {
-      Delete, ["bots", _] -> ["revision"]
-      _, _ -> []
+  use found <- result.try(
+    stored(ledger.list_all_at(daemon.storage, daemon.home)),
+  )
+  let statuses = manager.statuses(gateway)
+  Ok(api.reply(
+    200,
+    json.object([
+      #(
+        "items",
+        json.array(found, fn(item) {
+          bot_json(
+            item,
+            dict.get(statuses, item.bot.id)
+              |> result.unwrap(manager.unknown()),
+          )
+        }),
+      ),
+    ]),
+  ))
+}
+
+fn create_bot(
+  gateway: manager.Manager,
+  daemon: extension.Daemon,
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(session, name, token, owner) <- result.try(
+    api.matched_body(matched, ["session_id", "name", "token", "owner_id"], {
+      use session <- decode.field("session_id", api.bounded_string(256, True))
+      use name <- decode.field("name", decode.string)
+      use token <- decode.field("token", decode.string)
+      use owner <- decode.field("owner_id", decode.string)
+      decode.success(#(session, name, token, owner))
     }),
   )
-  case req.method, path {
-    Get, ["bots"] -> {
-      use found <- result.try(stored(ledger.list_all(db)))
-      let statuses = manager.statuses(gateway)
-      Ok(api.reply(
-        200,
+  use bot <- result.try(
+    stored(ledger.create_at(
+      daemon.storage,
+      daemon.home,
+      session,
+      name,
+      token,
+      owner,
+    )),
+  )
+  manager.reconcile(gateway)
+  manager.changed(daemon.invalidate, bot.id)
+  created_bot_reply(gateway, daemon.storage, daemon.home, bot.id)
+}
+
+fn get_bot(
+  gateway: manager.Manager,
+  daemon: extension.Daemon,
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  bot_reply(gateway, daemon.storage, daemon.home, id, 200)
+}
+
+fn patch_bot(
+  gateway: manager.Manager,
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  use observed <- result.try(api.if_match(req))
+  use revision <- result.try(observed_revision(daemon, id, observed))
+  use patch <- result.try(
+    api.matched_body(matched, ["name", "token", "owner_id", "enabled"], {
+      use name <- optional("name", decode.string)
+      use token <- optional("token", decode.string)
+      use owner <- optional("owner_id", decode.string)
+      use enabled <- optional("enabled", decode.bool)
+      decode.success(ledger.Patch(name, token, owner, enabled))
+    }),
+  )
+  use bot <- result.try(
+    stored(ledger.patch_at(daemon.storage, daemon.home, id, revision, patch)),
+  )
+  manager.reconcile(gateway)
+  manager.changed(daemon.invalidate, bot.id)
+  bot_reply(gateway, daemon.storage, daemon.home, id, 200)
+}
+
+fn delete_bot(
+  gateway: manager.Manager,
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  use observed <- result.try(api.if_match(req))
+  use revision <- result.try(observed_revision(daemon, id, observed))
+  use _ <- result.try(
+    stored(ledger.delete_at(daemon.storage, daemon.home, id, revision)),
+  )
+  manager.reconcile(gateway)
+  manager.changed(daemon.invalidate, id)
+  Ok(api.reply(200, json.object([#("deleted", json.string(id))])))
+}
+
+fn list_guilds(
+  gateway: manager.Manager,
+  daemon: extension.Daemon,
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  use _ <- result.try(stored(ledger.find_at(daemon.storage, daemon.home, id)))
+  use channels <- result.try(stored(ledger.channels(daemon.storage, id)))
+  use answer <- result.try(
+    manager.request(gateway, id, [#("op", json.string("guilds"))])
+    |> result.map_error(offline),
+  )
+  use guilds <- result.try(
+    decode.run(answer, decode.list(guild_decoder()))
+    |> result.replace_error(offline("the bot process answered unexpectedly")),
+  )
+  Ok(api.reply(
+    200,
+    json.object([
+      #("guilds", json.array(guilds, guild_json(_, channels))),
+    ]),
+  ))
+}
+
+fn put_channel(
+  daemon: extension.Daemon,
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(id, channel) <- result.try(pair_params(matched))
+  use row <- result.try(
+    api.matched_body(
+      matched,
+      [
+        "delivery",
+        "mentions_only",
+        "guild_id",
+        "guild_name",
+        "channel_name",
+      ],
+      {
+        use delivery <- decode.field("delivery", decode.string)
+        use mentions_only <- decode.optional_field(
+          "mentions_only",
+          False,
+          decode.bool,
+        )
+        use guild <- nullable("guild_id")
+        use guild_name <- nullable("guild_name")
+        use channel_name <- nullable("channel_name")
+        decode.success(ledger.Channel(
+          channel,
+          guild,
+          guild_name,
+          channel_name,
+          delivery,
+          mentions_only,
+        ))
+      },
+    ),
+  )
+  use _ <- result.try(stored(ledger.set_channel(daemon.storage, id, row)))
+  manager.changed(daemon.invalidate, id)
+  Ok(api.reply(
+    200,
+    json.object([
+      #("channel_id", json.string(channel)),
+      #("delivery", json.string(row.delivery)),
+      #("mentions_only", json.bool(row.delivery != "off" && row.mentions_only)),
+    ]),
+  ))
+}
+
+fn get_dms(
+  daemon: extension.Daemon,
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  use bot <- result.try(stored(ledger.find_at(daemon.storage, daemon.home, id)))
+  use allowed <- result.try(stored(ledger.allowed(daemon.storage, id)))
+  use requests <- result.try(stored(ledger.requests(daemon.storage, id)))
+  Ok(api.reply(
+    200,
+    json.object([
+      #(
+        "owner",
         json.object([
-          #(
-            "items",
-            json.array(found, fn(item) {
-              bot_json(
-                item,
-                dict.get(statuses, item.bot.id)
-                  |> result.unwrap(manager.unknown()),
-              )
-            }),
-          ),
+          #("user_id", json.string(bot.owner_id)),
+          #("name", json.null()),
         ]),
-      ))
-    }
-    Post, ["bots"] -> {
-      use #(session, name, token, owner) <- result.try(
-        api.body(req, ["session_id", "name", "token", "owner_id"], {
-          use session <- decode.field(
-            "session_id",
-            api.bounded_string(256, True),
-          )
-          use name <- decode.field("name", decode.string)
-          use token <- decode.field("token", decode.string)
-          use owner <- decode.field("owner_id", decode.string)
-          decode.success(#(session, name, token, owner))
+      ),
+      #("allowed", json.array(allowed, allowed_json)),
+      #(
+        "requests",
+        json.array(requests, fn(item) {
+          json.object([
+            #("user_id", json.string(item.user_id)),
+            #("username", json.string(item.username)),
+            #("preview", json.string(item.preview)),
+            #("last_at", json.int(item.last_at)),
+            #("count", json.int(item.count)),
+          ])
         }),
-      )
-      use bot <- result.try(
-        stored(ledger.create(db, session, name, token, owner)),
-      )
-      manager.reconcile(gateway)
-      manager.changed(invalidate, bot.id)
-      use reply <- result.try(bot_reply(gateway, db, bot.id, 201))
-      Ok(response.set_header(
-        reply,
-        "location",
-        "/extensions/discord/bots/" <> bot.id,
-      ))
-    }
-    Get, ["bots", id] -> bot_reply(gateway, db, id, 200)
-    Patch, ["bots", id] -> {
-      use #(revision, patch) <- result.try(
-        api.body(req, ["revision", "name", "token", "owner_id", "enabled"], {
-          use revision <- decode.field("revision", decode.int)
-          use name <- optional("name", decode.string)
-          use token <- optional("token", decode.string)
-          use owner <- optional("owner_id", decode.string)
-          use enabled <- optional("enabled", decode.bool)
-          decode.success(#(revision, ledger.Patch(name, token, owner, enabled)))
-        }),
-      )
-      use bot <- result.try(stored(ledger.patch(db, id, revision, patch)))
-      manager.reconcile(gateway)
-      manager.changed(invalidate, bot.id)
-      bot_reply(gateway, db, id, 200)
-    }
-    Delete, ["bots", id] -> {
-      use _ <- result.try(api.empty_body(req))
-      use revision <- result.try(
-        list.key_find(query, "revision")
-        |> result.try(int.parse)
-        |> result.replace_error(api.invalid(
-          "revision query parameter is required",
-        )),
-      )
-      use _ <- result.try(stored(ledger.delete(db, id, revision)))
-      manager.reconcile(gateway)
-      manager.changed(invalidate, id)
-      Ok(api.reply(200, json.object([#("deleted", json.string(id))])))
-    }
-    Get, ["bots", id, "guilds"] -> {
-      use _ <- result.try(stored(ledger.find(db, id)))
-      use channels <- result.try(stored(ledger.channels(db, id)))
-      use answer <- result.try(
-        manager.request(gateway, id, [#("op", json.string("guilds"))])
-        |> result.map_error(offline),
-      )
-      use guilds <- result.try(
-        decode.run(answer, decode.list(guild_decoder()))
-        |> result.replace_error(offline("the bot process answered unexpectedly")),
-      )
-      Ok(api.reply(
-        200,
-        json.object([
-          #("guilds", json.array(guilds, guild_json(_, channels))),
-        ]),
-      ))
-    }
-    Put, ["bots", id, "channels", channel] -> {
-      use row <- result.try(
-        api.body(
-          req,
-          [
-            "delivery",
-            "mentions_only",
-            "guild_id",
-            "guild_name",
-            "channel_name",
-          ],
-          {
-            use delivery <- decode.field("delivery", decode.string)
-            use mentions_only <- decode.optional_field(
-              "mentions_only",
-              False,
-              decode.bool,
-            )
-            use guild <- nullable("guild_id")
-            use guild_name <- nullable("guild_name")
-            use channel_name <- nullable("channel_name")
-            decode.success(ledger.Channel(
-              channel,
-              guild,
-              guild_name,
-              channel_name,
-              delivery,
-              mentions_only,
-            ))
-          },
-        ),
-      )
-      use _ <- result.try(stored(ledger.set_channel(db, id, row)))
-      manager.changed(invalidate, id)
-      Ok(api.reply(
-        200,
-        json.object([
-          #("channel_id", json.string(channel)),
-          #("delivery", json.string(row.delivery)),
-          #(
-            "mentions_only",
-            json.bool(row.delivery != "off" && row.mentions_only),
-          ),
-        ]),
-      ))
-    }
-    Get, ["bots", id, "dms"] -> {
-      use bot <- result.try(stored(ledger.find(db, id)))
-      use allowed <- result.try(stored(ledger.allowed(db, id)))
-      use requests <- result.try(stored(ledger.requests(db, id)))
-      Ok(api.reply(
-        200,
-        json.object([
-          #(
-            "owner",
-            json.object([
-              #("user_id", json.string(bot.owner_id)),
-              #("name", json.null()),
-            ]),
-          ),
-          #("allowed", json.array(allowed, allowed_json)),
-          #(
-            "requests",
-            json.array(requests, fn(item) {
-              json.object([
-                #("user_id", json.string(item.user_id)),
-                #("username", json.string(item.username)),
-                #("preview", json.string(item.preview)),
-                #("last_at", json.int(item.last_at)),
-                #("count", json.int(item.count)),
-              ])
-            }),
-          ),
-        ]),
-      ))
-    }
-    Put, ["bots", id, "dms", user] -> {
-      use name <- result.try(api.body(
-        req,
-        ["name"],
-        nullable("name", decode.success),
-      ))
-      use _ <- result.try(stored(ledger.find(db, id)))
-      let name = case name {
-        Some(_) -> name
-        None -> resolve_name(gateway, id, user)
-      }
-      use allowed <- result.try(stored(ledger.allow(db, id, user, name)))
-      manager.changed(invalidate, id)
-      Ok(api.reply(200, allowed_json(allowed)))
-    }
-    Delete, ["bots", id, "dms", user] -> {
-      use _ <- result.try(api.empty_body(req))
-      use bot <- result.try(stored(ledger.find(db, id)))
-      use _ <- result.try(case user == bot.owner_id {
-        True -> Error(api.invalid("the owner can always DM the bot"))
-        False -> Ok(Nil)
-      })
-      use _ <- result.try(stored(ledger.disallow(db, id, user)))
-      manager.changed(invalidate, id)
-      Ok(api.reply(200, json.object([#("deleted", json.string(user))])))
-    }
-    Delete, ["bots", id, "requests", user] -> {
-      use _ <- result.try(api.empty_body(req))
-      use _ <- result.try(stored(ledger.dismiss(db, id, user)))
-      manager.changed(invalidate, id)
-      Ok(api.reply(200, json.object([#("deleted", json.string(user))])))
-    }
-    _, ["bots"]
-    | _, ["bots", _]
-    | _, ["bots", _, "guilds"]
-    | _, ["bots", _, "channels", _]
-    | _, ["bots", _, "dms"]
-    | _, ["bots", _, "dms", _]
-    | _, ["bots", _, "requests", _]
-    ->
-      Error(api.Failure(
-        405,
-        "method_not_allowed",
-        "method not allowed for discord resource",
-      ))
-    _, _ -> Error(api.Failure(404, "not_found", "discord route not found"))
+      ),
+    ]),
+  ))
+}
+
+fn allow_dm(
+  gateway: manager.Manager,
+  daemon: extension.Daemon,
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(id, user) <- result.try(pair_params(matched))
+  use name <- result.try(api.matched_body(
+    matched,
+    ["name"],
+    nullable("name", decode.success),
+  ))
+  use _ <- result.try(stored(ledger.find_at(daemon.storage, daemon.home, id)))
+  let name = case name {
+    Some(_) -> name
+    None -> resolve_name(gateway, id, user)
   }
+  use allowed <- result.try(
+    stored(ledger.allow(daemon.storage, id, user, name)),
+  )
+  manager.changed(daemon.invalidate, id)
+  Ok(api.reply(200, allowed_json(allowed)))
+}
+
+fn disallow_dm(
+  daemon: extension.Daemon,
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(id, user) <- result.try(pair_params(matched))
+  use bot <- result.try(stored(ledger.find_at(daemon.storage, daemon.home, id)))
+  use _ <- result.try(case user == bot.owner_id {
+    True -> Error(api.invalid("the owner can always DM the bot"))
+    False -> Ok(Nil)
+  })
+  use _ <- result.try(stored(ledger.disallow(daemon.storage, id, user)))
+  manager.changed(daemon.invalidate, id)
+  Ok(api.reply(200, json.object([#("deleted", json.string(user))])))
+}
+
+fn dismiss_request(
+  daemon: extension.Daemon,
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(id, user) <- result.try(pair_params(matched))
+  use _ <- result.try(stored(ledger.dismiss(daemon.storage, id, user)))
+  manager.changed(daemon.invalidate, id)
+  Ok(api.reply(200, json.object([#("deleted", json.string(user))])))
 }
 
 fn optional(
@@ -333,14 +460,51 @@ fn resolve_name(
   |> result.unwrap(None)
 }
 
+/// The bot's ETag: its configuration revision, which every configuration
+/// write advances, a token change included though the token is never shown.
+/// Live gateway state and pending requests are not configuration and leave
+/// it, so a reconnect never refuses an edit.
+fn bot_etag(bot: ledger.Bot) -> String {
+  api.revision_etag_key("discord_bot", bot.id, bot.revision)
+}
+
+fn observed_revision(
+  daemon: extension.Daemon,
+  id: String,
+  etag: String,
+) -> Result(Int, api.Failure) {
+  use bot <- result.try(stored(ledger.find_at(daemon.storage, daemon.home, id)))
+  case bot_etag(bot) == etag {
+    True -> Ok(bot.revision)
+    False -> Error(failure(ledger.Conflict))
+  }
+}
+
 fn bot_reply(
   gateway: manager.Manager,
   db: storage.Storage,
+  home: String,
   id: String,
   status: Int,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use item <- result.try(stored(ledger.overview(db, id)))
-  Ok(api.reply(status, bot_json(item, manager.status(gateway, id))))
+  use item <- result.try(stored(ledger.overview_at(db, home, id)))
+  let live = manager.status(gateway, id)
+  Ok(api.reply_with_etag(status, bot_etag(item.bot), bot_json(item, live)))
+}
+
+fn created_bot_reply(
+  gateway: manager.Manager,
+  db: storage.Storage,
+  home: String,
+  id: String,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use item <- result.try(stored(ledger.overview_at(db, home, id)))
+  let live = manager.status(gateway, id)
+  Ok(api.created_with_etag(
+    "/extensions/discord/bots/" <> id,
+    bot_etag(item.bot),
+    bot_json(item, live),
+  ))
 }
 
 pub fn invite_url(application: String) -> String {
@@ -366,12 +530,12 @@ fn bot_json(item: ledger.Overview, status: manager.Status) -> json.Json {
   let bot = item.bot
   let application = application(bot, status)
   json.object([
+    #("etag", json.string(bot_etag(bot))),
     #("id", json.string(bot.id)),
     #("session_id", json.string(bot.session)),
     #("name", json.string(bot.name)),
     #("owner_id", json.string(bot.owner_id)),
     #("enabled", json.bool(bot.enabled)),
-    #("revision", json.int(bot.revision)),
     #("state", json.string(status.state)),
     #("detail", json.nullable(status.detail, json.string)),
     #("user", json.nullable(user(bot, status), user_json)),

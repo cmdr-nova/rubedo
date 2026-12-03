@@ -108,11 +108,9 @@ Otherwise an adoption could copy `memory.md` before another workspace's import
 and its receipt after, losing the imported text for good. The workspace lock is
 always taken first and the legacy lock second, never the other way round. The
 copy reads each legacy file under both locks, since reading outside them would
-lose that pairing. A FIFO swapped in for a legacy file just before its open can
-hold both locks for up to the 10 seconds `read_within` waits, after which the
-read and the adoption are refused, as the
-[`albedo_file` README](../../packages/albedo_file/README.md#limits-of-read_within)
-describes.
+lose that pairing. The
+[contained reader](../../packages/albedo_file/README.md#contained-reads) uses
+nonblocking opens, so a FIFO is refused without waiting for a writer.
 
 The legacy lock is keyed by the directory's device and inode, not by its slug.
 Different slugs can name one directory: `Foo_Bar` and `foo-bar` on a

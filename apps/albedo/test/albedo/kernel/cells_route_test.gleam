@@ -20,12 +20,13 @@ pub fn both_end_turn_and_no_reply_routes_quiet_a_running_turn_test() -> Nil {
     command.Context(
       fn(op) {
         case op, running {
-          command.QuietTurn, True -> Ok(json.null())
+          command.QuietTurn, True -> Ok(command.JsonState(json.null()))
           command.QuietTurn, False -> Error(command.Other("no turn is running"))
           _, _ -> Error(command.Other("unexpected operation"))
         }
       },
       "s",
+      fn() { Error(Nil) },
     )
   }
   list.each(["cells.end_turn", "cells.no_reply"], fn(method) {
@@ -35,7 +36,7 @@ pub fn both_end_turn_and_no_reply_routes_quiet_a_running_turn_test() -> Nil {
       "s",
       context(True),
       method,
-      dynamic.nil(),
+      dynamic.properties([]),
     )
     |> should.equal(Ok(json.null()))
     cells.handle(
@@ -44,7 +45,7 @@ pub fn both_end_turn_and_no_reply_routes_quiet_a_running_turn_test() -> Nil {
       "s",
       context(False),
       method,
-      dynamic.nil(),
+      dynamic.properties([]),
     )
     |> should.equal(Error(#("cell", "no turn is running")))
   })

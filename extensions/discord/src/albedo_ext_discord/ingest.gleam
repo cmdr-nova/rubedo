@@ -13,9 +13,12 @@ import albedo_ext_discord/media_refs
 import albedo_ext_discord/memory
 import albedo_ext_discord/refs
 import albedo_protect
+import albedo_sdk/credentials
 import albedo_sdk/input
 import albedo_sdk/letter as mail_value
 import albedo_sdk/mail
+import albedo_sdk/selection as sdk_selection
+import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/transfer
 import albedo_sqlite
@@ -192,7 +195,11 @@ pub fn ingest_reaction(
       use recipient <- result.try(recipient(connection, bot))
       case recipient {
         None -> Ok(False)
-        Some(ingest_sql.RecipientRow(session, owner, stored_self, _)) -> {
+        Some(ingest_sql.RecipientRow(session, owner, stored_self, _, _)) -> {
+          use <- bool.guard(
+            !sdk_selection.deliverable_in(db, connection, session, "discord"),
+            Ok(False),
+          )
           let self_id = option.or(self_id, stored_self)
           use <- bool.guard(self_id == Some(reaction.author.id), Ok(False))
           use delivery <- result.try(reaction_delivery(
@@ -348,16 +355,78 @@ pub fn with_memory(
   memory: Option(memory.Hooks),
   token: Option(String),
 ) -> Result(Bool, String) {
-  use #(posted, session) <- result.map(
+  with_memory_at(
+    db,
+    settings.home(),
+    inbox,
+    bot,
+    self_id,
+    message,
+    debounce_ms,
+    memory,
+    token,
+  )
+}
+
+pub fn with_memory_at(
+  db: storage.Storage,
+  home: String,
+  inbox: input.Inbox,
+  bot: String,
+  self_id: Option(String),
+  message: Message,
+  debounce_ms: Int,
+  memory: Option(memory.Hooks),
+  token: Option(String),
+) -> Result(Bool, String) {
+  // The memory peer's settings come from files under the settings lock,
+  // which a settings writer may hold while it waits for this store, so they
+  // are read here, before the writer. The global default is read inside the
+  // transaction from SQLite.
+  let capture = option.map(memory, fn(hooks) { hooks.prepare() })
+  // The tokens are read before the writer too, and both again when a
+  // rotation committed between the two reads.
+  let read_tokens = fn(attempt) {
+    case token {
+      Some(_) -> ledger.with_tokens(home, attempt)
+      None ->
+        attempt(ledger.no_tokens())
+        |> result.map(fn(read) {
+          case read {
+            credentials.Answer(answer) | credentials.Reread(answer) -> answer
+          }
+        })
+    }
+  }
+  use #(posted, session) <- result.map({
+    use tokens <- read_tokens
     storage.query(db, fn(connection) {
       use <- storage.transaction(connection)
       use found <- result.try(recipient(connection, bot))
       case found {
-        None -> Ok(#(ignored, ""))
-        Some(ingest_sql.RecipientRow(session, owner, stored_self, stored_token)) -> {
+        None -> Ok(credentials.Answer(#(ignored, "")))
+        Some(ingest_sql.RecipientRow(
+          session,
+          owner,
+          stored_self,
+          stored_token,
+          stored_marker,
+        )) -> {
           use <- bool.guard(
-            option.is_some(token) && token != Some(stored_token),
-            Ok(#(ignored, "")),
+            !sdk_selection.deliverable_in(db, connection, session, "discord"),
+            Ok(credentials.Answer(#(ignored, ""))),
+          )
+          // A token that cannot be read matches no message.
+          let expected =
+            ledger.resolve_token(tokens, bot, stored_token, stored_marker)
+            |> result.unwrap("")
+          use <- bool.guard(
+            option.is_some(token)
+              && { expected == "" || token != Some(expected) },
+            case ledger.token_misses(tokens, bot, stored_token, stored_marker) {
+              True -> Ok(credentials.Reread(#(ignored, "")))
+              False -> Ok(credentials.Answer(#(ignored, "")))
+            },
           )
           let self_id = option.or(self_id, stored_self)
           let own = Some(message.author.id) == self_id
@@ -374,7 +443,7 @@ pub fn with_memory(
                 own,
                 message,
                 debounce_ms,
-                memory,
+                capture,
                 question,
               )
             False ->
@@ -387,15 +456,15 @@ pub fn with_memory(
                 own,
                 message,
                 debounce_ms,
-                memory,
+                capture,
                 question,
               )
           })
-          #(posted, session)
+          credentials.Answer(#(posted, session))
         }
       }
-    }),
-  )
+    })
+  })
   case posted.captured, memory {
     True, Some(hooks) -> {
       let _ =
@@ -421,13 +490,19 @@ pub fn typing(
     storage.transaction(connection, fn() {
       use found <- result.try(recipient(connection, bot))
       case found {
-        Some(ingest_sql.RecipientRow(session, _, _, _)) ->
-          inbox.defer_events_in(
-            connection,
-            session,
-            burst_group(bot, channel, author),
-            input.Typing,
-          )
+        Some(ingest_sql.RecipientRow(session, _, _, _, _)) ->
+          case
+            sdk_selection.deliverable_in(db, connection, session, "discord")
+          {
+            True ->
+              inbox.defer_events_in(
+                connection,
+                session,
+                burst_group(bot, channel, author),
+                input.Typing,
+              )
+            False -> Ok(Nil)
+          }
         None -> Ok(Nil)
       }
     })
@@ -462,7 +537,7 @@ fn direct(
   own: Bool,
   message: Message,
   debounce_ms: Int,
-  hooks: Option(memory.Hooks),
+  capture: Option(memory.Capture),
   question: Option(String),
 ) -> Result(Accepted, String) {
   use allowed <- result.try(ledger.whitelisted(
@@ -489,7 +564,7 @@ fn direct(
       ))
       approved(
         question,
-        hooks,
+        capture,
         db,
         connection,
         inbox,
@@ -521,7 +596,7 @@ fn guild(
   own: Bool,
   message: Message,
   debounce_ms: Int,
-  hooks: Option(memory.Hooks),
+  capture: Option(memory.Capture),
   question: Option(String),
 ) -> Result(Accepted, String) {
   use config <- result.try(ledger.channel_config(
@@ -548,7 +623,7 @@ fn guild(
           }
           approved(
             question,
-            hooks,
+            capture,
             db,
             connection,
             inbox,
@@ -568,7 +643,7 @@ fn guild(
 /// failing `capture` rolls back only its own writes.
 fn approved(
   question: Option(String),
-  hooks: Option(memory.Hooks),
+  capture: Option(memory.Capture),
   db: storage.Storage,
   conn: sqlight.Connection,
   inbox: input.Inbox,
@@ -597,13 +672,13 @@ fn approved(
     Some(_) -> Ok(False)
   })
   let letter = option.is_none(question) && posted
-  case hooks, posted, message.author.bot {
-    Some(hooks), True, False -> {
+  case capture, posted, message.author.bot {
+    Some(capture), True, False -> {
       let captured =
         storage.transaction(conn, fn() {
           use active <- result.try(
             albedo_protect.guarded(fn() {
-              hooks.capture(
+              capture(
                 conn,
                 memory.Event(
                   session:,

@@ -4,6 +4,8 @@
 
 import albedo_ext_discord/generated/sql/memory_sql as sql
 import albedo_ext_discord/ledger
+import albedo_sdk/credentials
+import albedo_sdk/storage
 import albedo_sqlite
 import gleam/option.{type Option}
 import gleam/result
@@ -32,7 +34,11 @@ pub type Hooks {
     /// never runs bots and no message arrives that the memory peer could
     /// miss.
     settled: fn() -> Bool,
-    capture: Capture,
+    /// Reads the settings capture depends on and answers the capture for one
+    /// message. Ingest calls it before taking the writer, because those
+    /// settings are read under the settings lock, and runs the answer inside
+    /// its write transaction.
+    prepare: fn() -> Capture,
     wake: fn(String) -> Nil,
   )
 }
@@ -69,13 +75,58 @@ pub fn allowed(
   }
 }
 
+/// The token a recall reply to `message` sends with, read so that a rotation
+/// committing between reading the tokens and the route is read again.
 pub fn reply_token(
-  db: sqlight.Connection,
+  db: storage.Storage,
+  home: String,
   session: String,
   bot: String,
   channel: String,
   message: String,
 ) -> Result(String, String) {
+  ledger.with_tokens(home, fn(tokens) {
+    storage.reading(db, read_reply_token(
+      _,
+      session,
+      bot,
+      channel,
+      message,
+      tokens,
+    ))
+  })
+  |> result.flatten
+}
+
+pub fn reply_token_with(
+  db: sqlight.Connection,
+  session: String,
+  bot: String,
+  channel: String,
+  message: String,
+  tokens: ledger.Tokens,
+) -> Result(String, String) {
+  use read <- result.try(read_reply_token(
+    db,
+    session,
+    bot,
+    channel,
+    message,
+    tokens,
+  ))
+  case read {
+    credentials.Answer(token) | credentials.Reread(token) -> token
+  }
+}
+
+fn read_reply_token(
+  db: sqlight.Connection,
+  session: String,
+  bot: String,
+  channel: String,
+  message: String,
+  tokens: ledger.Tokens,
+) -> Result(credentials.Read(Result(String, String)), String) {
   use row <- result.try(
     sql.reply_route(
       db: db,
@@ -87,9 +138,18 @@ pub fn reply_token(
     |> albedo_sqlite.first("Discord recall route is unavailable"),
   )
   use allowed <- result.try(permitted(db, bot, channel, row))
-  case allowed && row.recall == 1 {
-    True -> Ok(row.token)
-    False -> Error("Discord recall route is no longer permitted")
+  let token =
+    ledger.resolve_token(tokens, bot, row.token, row.token_ref)
+    |> result.unwrap("")
+  case allowed && row.recall == 1 && token != "" {
+    True -> Ok(credentials.Answer(Ok(token)))
+    False -> {
+      let refused = Error("Discord recall route is no longer permitted")
+      case ledger.token_misses(tokens, bot, row.token, row.token_ref) {
+        True -> Ok(credentials.Reread(refused))
+        False -> Ok(credentials.Answer(refused))
+      }
+    }
   }
 }
 

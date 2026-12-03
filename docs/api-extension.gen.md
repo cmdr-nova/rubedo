@@ -48,6 +48,12 @@ Recovery: `safe-read`.
 
 Recovery: `safe-read`.
 
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `continuation_expired`
+- `invalid_continuation`
+
 ## getArtifact
 
 `GET /extensions/artifacts/items/{artifact_id}`
@@ -84,11 +90,23 @@ Recovery: `safe-read`.
 
 Recovery: `refresh-before-edit`.
 
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `precondition_required`
+- `precondition_failed`
+
 ## deleteDiscordBot
 
 `DELETE /extensions/discord/bots/{bot_id}`
 
 Recovery: `no-automatic-replay`.
+
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `precondition_required`
+- `precondition_failed`
 
 ## putDiscordChannel
 
@@ -144,6 +162,13 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `safe-read`.
 
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `continuation_expired`
+- `invalid_continuation`
+- `link_migration_conflict`
+
 ## mergeLinkGroups
 
 `POST /extensions/links/groups`
@@ -191,6 +216,12 @@ Recovery: `no-automatic-replay`.
 `GET /extensions/paperclips/items`
 
 Recovery: `safe-read`.
+
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `continuation_expired`
+- `invalid_continuation`
 
 ## createPaperclips
 
@@ -318,6 +349,12 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `safe-read`.
 
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `continuation_expired`
+- `invalid_continuation`
+
 ## createSchedule
 
 `POST /extensions/schedule/jobs`
@@ -372,6 +409,12 @@ Recovery: `safe-read`.
 
 Recovery: `safe-read`.
 
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `continuation_expired`
+- `invalid_continuation`
+
 ## createHook
 
 `POST /extensions/webhooks/hooks`
@@ -402,6 +445,12 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `safe-read`.
 
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `continuation_expired`
+- `invalid_continuation`
+
 ## deliverWebhook
 
 `POST /extensions/webhooks/hooks/{hook_id}/deliveries`
@@ -431,6 +480,12 @@ Recovery: `refresh-before-edit`.
 `GET /extensions/work/items`
 
 Recovery: `safe-read`.
+
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `continuation_expired`
+- `invalid_continuation`
 
 ## createWork
 

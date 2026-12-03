@@ -179,15 +179,50 @@ pub type PageRow {
   )
 }
 
+pub type Glance {
+  Glance(
+    extension: String,
+    title: String,
+    url: String,
+    rows: List(PageRow),
+    data: Option(json.Json),
+  )
+}
+
 pub type Page {
   Page(
     title: String,
     summary: String,
     empty_state: String,
-    glance: Option(json.Json),
+    glance: Option(Glance),
     actions: Actions,
     rows: List(PageRow),
   )
+}
+
+fn page_row(row: PageRow) -> json.Json {
+  json.object([
+    #("id", json.string(row.id)),
+    #("text", json.string(row.text)),
+    #("badge", json.nullable(row.badge, json.string)),
+    #("tone", json.string(row.tone)),
+    #("detail", json.nullable(row.detail, json.string)),
+    #("resource", row.resource),
+  ])
+}
+
+/// Encode a glance summary, bounding rows to OpenAPI's 12-item ceiling.
+pub fn glance(value: Glance) -> json.Json {
+  json.object([
+    #("extension", json.string(value.extension)),
+    #("title", json.string(value.title)),
+    #("rows", json.array(list.take(value.rows, 12), page_row)),
+    #("url", json.string(value.url)),
+    ..case value.data {
+      None -> []
+      Some(data) -> [#("data", data)]
+    }
+  ])
 }
 
 /// Encode a resource page with validated actions and extension-owned row data.
@@ -196,21 +231,9 @@ pub fn page(value: Page) -> json.Json {
     #("title", json.string(value.title)),
     #("summary", json.string(value.summary)),
     #("empty_state", json.string(value.empty_state)),
-    #("glance", json.nullable(value.glance, fn(value) { value })),
+    #("glance", json.nullable(value.glance, glance)),
     #("actions", json.array(value.actions.values, action)),
-    #(
-      "rows",
-      json.array(value.rows, fn(row) {
-        json.object([
-          #("id", json.string(row.id)),
-          #("text", json.string(row.text)),
-          #("badge", json.nullable(row.badge, json.string)),
-          #("tone", json.string(row.tone)),
-          #("detail", json.nullable(row.detail, json.string)),
-          #("resource", row.resource),
-        ])
-      }),
-    ),
+    #("rows", json.array(value.rows, page_row)),
   ])
 }
 

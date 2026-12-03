@@ -5,7 +5,7 @@ by default) owns the persona catalog, immutable definitions, explicit file
 import, and human service routes under `/extensions/personas`.
 
 - **Requires**: `[]`
-- **Uses**: `[]`
+- **Uses**: `["invalidate"]`
 - **Tables**: `persona_definitions`, `persona_file_baselines`, `persona_heads`
 - **Plugins**: `FollowPlugin`, `ServicePlugin`, `ToolPlugin`, `TransferPlugin`
 

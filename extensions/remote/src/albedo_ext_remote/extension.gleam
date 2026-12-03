@@ -1,6 +1,7 @@
 //// Remote kernels: the session's tools on another machine over SSH.
 
 import albedo_sdk/extension as harness_extension
+import albedo_sdk/rpc
 import albedo_sdk/settings
 import gleam/dynamic/decode
 
@@ -64,10 +65,17 @@ pub fn extension() -> harness_extension.Extension {
         <> " extensions.json); remote.connections() lists connections, and await rem.close()"
         <> " and await remote.close_all() end them. A dropped connection stays dropped:"
         <> " connect again. Failures raise RemoteError.",
-      [],
+      ["run"],
     )
   harness_extension.Extension(..module, plugins: [
     harness_extension.SettingsPlugin(settings.declaration(config_section())),
+    harness_extension.ToolPlugin("", [], [], [], [
+      rpc.settings_route("remote", ["ssh", "remote"], [
+        "host",
+        "remoteCwd",
+        "python",
+      ]),
+    ]),
     ..module.plugins
   ])
 }

@@ -99,6 +99,7 @@ fn dispatch(
     "worktrees.create" -> {
       use #(name, revision, branch, kind, cwd) <- result.try(rpc.args(
         args,
+        ["name", "revision", "branch", "kind", "cwd"],
         {
           use name <- optional("name", decode.string)
           use revision <- optional("revision", decode.string)
@@ -126,6 +127,7 @@ fn dispatch(
     "worktrees.get" -> {
       use #(target, cwd) <- result.try(rpc.args(
         args,
+        ["target", "cwd"],
         {
           use target <- decode.field("target", decode.string)
           use cwd <- optional("cwd", decode.string)
@@ -140,6 +142,7 @@ fn dispatch(
     "worktrees.list" -> {
       use #(cwd, repo, all, to) <- result.try(rpc.args(
         args,
+        ["cwd", "repo", "all", "to"],
         {
           use cwd <- optional("cwd", decode.string)
           use repo <- optional("repo", decode.string)
@@ -157,6 +160,7 @@ fn dispatch(
     "worktrees.remove" -> {
       use #(target, force, cwd) <- result.try(rpc.args(
         args,
+        ["target", "force", "cwd"],
         {
           use target <- decode.field("target", decode.string)
           use force <- decode.optional_field("force", False, decode.bool)

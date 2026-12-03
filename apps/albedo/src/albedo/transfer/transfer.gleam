@@ -72,6 +72,10 @@ pub fn adapter() -> transfer.Adapter {
           "explicit selections acquire fresh delivery grants on each daemon",
         ),
         transfer.Excluded(
+          "extension_defaults",
+          "the daemon's global extension defaults, which each daemon publishes from its own settings",
+        ),
+        transfer.Excluded(
           "migrations",
           "daemon-wide markers of upgrades this home applied",
         ),

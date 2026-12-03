@@ -8,13 +8,13 @@ from __future__ import annotations
 import functools
 import inspect
 import json
-import time
 import secrets
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar, cast
 
-from albedo_api import Host, PythonApi
 import albedo_trace
+from albedo_api import Host, PythonApi
 
 Method = TypeVar("Method", bound=Callable[..., Any])
 Result = TypeVar("Result")

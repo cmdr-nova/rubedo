@@ -20,15 +20,16 @@ authoritative state with the server's ordinary tools when it matters.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
-from typing import Any, cast
 import builtins
 import keyword
 import re
+from collections.abc import Callable, Coroutine
+from typing import Any, cast
 
-from albedo_api import Host, PythonApi, Record, nested_record as _record
+import albedo_hook as hook
 import albedo_trace
-from albedo_plugins import hook
+from albedo_api import Host, HostError, PythonApi, Record, scoped_host
+from albedo_api import nested_record as _record
 
 Operation = dict[str, object]
 
@@ -98,9 +99,9 @@ class Mcp:
                 return await self._host(f"{source}.call", given)
             except self._error as error:
                 code = getattr(error, "code", None)
-                if code not in ("unavailable", "unknown"):
+                if code not in ("unavailable", "not_found", "unknown"):
                     raise
-                if failure is None or code == "unknown":
+                if failure is None or code in ("not_found", "unknown"):
                     failure = error
         raise cast(Exception, failure)
 
@@ -298,10 +299,14 @@ class Server:
         self.name = name
 
 
+class McpError(HostError):
+    pass
+
+
 async def setup(api: PythonApi) -> dict[str, object]:
     """Mint `mcp.<server>.<tool>` from the boot catalogue; an operation whose
     identifiers clash or are not mintable stays reachable through mcp.call."""
-    mcp = Mcp(api.host, api.HostError)
+    mcp = Mcp(scoped_host(api.host, McpError), McpError)
     servers: dict[str, Server] = {}
     for item in await mcp._operations():
         server = _identifier(str(item.get("server", "")))
@@ -315,4 +320,4 @@ async def setup(api: PythonApi) -> dict[str, object]:
             setattr(holder, tool, _method(mcp, item))
     for server, holder in servers.items():
         setattr(mcp, server, holder)
-    return {"mcp": mcp, "McpError": api.HostError}
+    return {"mcp": mcp, "McpError": McpError}

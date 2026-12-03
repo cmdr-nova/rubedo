@@ -20,10 +20,15 @@ import gleam/result
 pub fn session(
   cwd: String,
   method: String,
-  _args: dynamic.Dynamic,
+  args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
   case method {
-    "session.cwd" -> Ok(json.string(cwd))
+    "session.cwd" -> {
+      use _ <- result.try(
+        rpc.fields(args, [], #("invalid", "session.cwd takes no arguments")),
+      )
+      Ok(json.string(cwd))
+    }
     _ -> Error(#("session", "unknown session operation"))
   }
 }
@@ -44,26 +49,34 @@ pub fn handle(
         "cells.completed" -> {
           use posted <- result.try(parse(
             args,
+            ["key", "display", "text"],
             notice.posted_decoder(session, "cell"),
           ))
           notice.post(inbox, scope, posted)
         }
         "cells.withdraw" -> {
-          use keys <- result.try(parse(args, notice.keys_decoder()))
+          use keys <- result.try(parse(
+            args,
+            ["keys", "ids"],
+            notice.keys_decoder(),
+          ))
           notice.withdraw(inbox, scope, session, keys)
           |> result.replace(json.null())
         }
         "cells.waiting" -> {
-          use keys <- result.try(parse(args, notice.keys_decoder()))
+          use keys <- result.try(parse(
+            args,
+            ["keys", "ids"],
+            notice.keys_decoder(),
+          ))
           notice.waiting(inbox, scope, session, keys)
         }
         "cells.list" -> {
-          let limit =
-            decode.run(
-              args,
-              decode.optional_field("limit", 20, decode.int, decode.success),
-            )
-            |> result.unwrap(20)
+          use limit <- result.try(parse(
+            args,
+            ["limit"],
+            decode.optional_field("limit", 20, decode.int, decode.success),
+          ))
           case limit < 1 || limit > 200 {
             True -> Error("1 <= limit <= 200 required")
             False ->
@@ -73,9 +86,15 @@ pub fn handle(
         }
         // A turn that needs no user-facing output may end cleanly via
         // `cells.end_turn`; `cells.no_reply` stays accepted for older kernels.
-        "cells.end_turn" | "cells.no_reply" ->
-          session_state.state(command.QuietTurn)
+        "cells.end_turn" | "cells.no_reply" -> {
+          use _ <- result.try(rpc.fields(
+            args,
+            [],
+            "end_turn takes no arguments",
+          ))
+          command.state_json(session_state.state, command.QuietTurn)
           |> result.map_error(command.state_error_text)
+        }
         "cells.read"
         | "cells.trace"
         | "cells.draft"
@@ -130,9 +149,10 @@ fn status(cell: journal.Cell) -> String {
 
 fn parse(
   args: dynamic.Dynamic,
+  allowed: List(String),
   decoder: decode.Decoder(a),
 ) -> Result(a, String) {
-  rpc.args(args, decoder, "invalid cell arguments")
+  rpc.args(args, allowed, decoder, "invalid cell arguments")
 }
 
 fn replacements_decoder() -> decode.Decoder(List(#(String, String))) {
@@ -150,25 +170,31 @@ fn cells(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
-  use id <- result.try(parse(
-    args,
-    decode.field("id", decode.string, decode.success),
-  ))
+  use id <- result.try(
+    decode.run(args, decode.field("id", decode.string, decode.success))
+    |> result.replace_error("invalid cell arguments"),
+  )
   use cell <- result.try(journal.get(scope, id))
   use _ <- result.try(case cell.session == session {
     True -> Ok(Nil)
     False -> Error("cell belongs to another session")
   })
   case method {
-    "cells.read" -> Ok(to_json(cell))
-    "cells.trace" ->
+    "cells.read" -> {
+      use _ <- result.try(parse(args, ["id"], decode.success(Nil)))
+      Ok(to_json(cell))
+    }
+    "cells.trace" -> {
+      use _ <- result.try(parse(args, ["id"], decode.success(Nil)))
       journal.trace(scope, id)
       |> option.to_result(
         "no trace for that cell; a trace is recorded when the cell finishes",
       )
+    }
     "cells.started" -> {
       use call <- result.try(parse(
         args,
+        ["id", "call"],
         decode.optional_field(
           "call",
           None,
@@ -181,6 +207,7 @@ fn cells(
     "cells.finish" -> {
       use outcome <- result.try(parse(
         args,
+        ["id", "outcome"],
         decode.field("outcome", python.outcome_decoder(), decode.success),
       ))
       case outcome.id == id {
@@ -191,7 +218,11 @@ fn cells(
       }
     }
     "cells.draft" -> {
-      use replacements <- result.try(parse(args, replacements_decoder()))
+      use replacements <- result.try(parse(
+        args,
+        ["id", "replacements"],
+        replacements_decoder(),
+      ))
       journal.draft(scope, id, replacements) |> result.map(json.string)
     }
     "cells.prepare" -> {
@@ -200,7 +231,11 @@ fn cells(
         use allow <- decode.field("allow_partial", decode.bool)
         decode.success(#(replacements, allow))
       }
-      use #(replacements, allow) <- result.try(parse(args, decoder))
+      use #(replacements, allow) <- result.try(parse(
+        args,
+        ["id", "replacements", "allow_partial"],
+        decoder,
+      ))
       journal.prepare(scope, id, replacements, allow) |> result.map(to_json)
     }
     _ -> Error("unknown cell operation")

@@ -746,6 +746,15 @@ pub type Plugin {
   /// managed contribution's hook. Use a managed contribution only when the
   /// hook needs something prepared, such as `Preparation.letters`.
   HookPlugin(hook: fn(hook.Context, hook.Event) -> hook.Verdict)
+  /// Restricts inner events to the named calls, or to lifecycle events with
+  /// an empty list. The host resolves the list when composing a session.
+  FilteredHookPlugin(
+    hook: fn(hook.Context, hook.Event) -> hook.Verdict,
+    inner_hook_calls: fn() -> Option(List(String)),
+  )
+  /// Import these modules into the spare. Session preparation decides whether
+  /// the kernel should set up their bindings after adopting the spare.
+  PythonPreloadPlugin(modules: List(String))
   /// Records a final answer to an isolated external input. The callback runs
   /// inside the turn completion transaction and may only write its own tables.
   ExternalAnswerPlugin(
@@ -1281,13 +1290,15 @@ pub fn scoped(
 /// `value`'s commands as the host runs them for `extension`: each call's
 /// `command.Invocation` carries the extension's handle, bound to the
 /// session of the `command.Context` the host runs it with, as `scoped`
-/// gives its tools and routes theirs, and the host's `selection`, denied
-/// unless `extension` declares `Selection`.
+/// gives its tools and routes theirs, and the host's `selection` and
+/// `invalidate`, denied unless `extension` declares `Selection` and
+/// `Invalidate`.
 pub fn scoped_commands(
   value: Managed,
   extension: Extension,
   ledger: store.Store,
   selection: selection.Selection,
+  invalidate: fn(List(String), List(String), Bool) -> Nil,
 ) -> List(command.Command(command.Context)) {
   let scope = storage_of(extension, ledger)
   list.map(
@@ -1299,6 +1310,8 @@ pub fn scoped_commands(
           context.session,
           storage.bind(scope, context.session),
           selection,
+          invalidate,
+          context.intake_port,
         ),
         extension,
       )
@@ -1351,6 +1364,7 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
   let providers = declares(extension, capability.Providers)
   host.Context(
     ..context,
+    intake_port: gated_port(extension, context.intake_port),
     inbox: gated_inbox(extension, context.inbox),
     letters: gated_letters(extension, context.letters),
     searches: case providers {
@@ -1403,6 +1417,7 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
       kernel.Resources(recorded: fn(_) { Error(refusal()) })
     },
     peers: gated_peers(extension, context.peers),
+    invalidate: gated_invalidate(extension, context.invalidate),
   )
 }
 
@@ -1458,20 +1473,24 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
       fn(_, _) { refusal() }
     },
     session_state: {
-      use refusal <- gate(
-        extension,
-        capability.SessionState,
-        case list.all(capability.state_operations(), declares(extension, _)) {
-          True -> daemon.session_state
-          False -> fn(session) {
-            ruled_state(daemon.session_state(session), daemon.storage)
-          }
-        },
-      )
+      use refusal <- gate(extension, capability.SessionState, fn(session) {
+        let state = daemon.session_state(session)
+        let state = case
+          list.all(capability.state_operations(), declares(extension, _))
+        {
+          True -> state
+          False -> ruled_state(state, daemon.storage)
+        }
+        command.Context(
+          ..state,
+          intake_port: gated_port(extension, state.intake_port),
+        )
+      })
       fn(session) {
         command.Context(
           state: fn(_) { Error(command.Other(refusal())) },
           session:,
+          intake_port: gated_port(extension, daemon.intake_port),
         )
       }
     },
@@ -1609,15 +1628,17 @@ pub fn gate_activation(
   transfer.Activation(..context, inbox: gated_inbox(extension, context.inbox))
 }
 
-/// `invocation` with its `selection` denied unless `extension` declares
-/// `Selection`.
+/// `invocation` with its `selection` and `invalidate` denied unless
+/// `extension` declares `Selection` and `Invalidate`.
 pub fn gate_invocation(
   invocation: command.Invocation,
   extension: Extension,
 ) -> command.Invocation {
   command.Invocation(
     ..invocation,
+    intake_port: gated_port(extension, invocation.intake_port),
     selection: gated_selection(extension, invocation.selection),
+    invalidate: gated_invalidate(extension, invocation.invalidate),
   )
 }
 
@@ -1724,6 +1745,11 @@ fn gated_state(
   extension: Extension,
   state: command.Context,
 ) -> command.Context {
+  let state =
+    command.Context(
+      ..state,
+      intake_port: gated_port(extension, state.intake_port),
+    )
   use refusal <- gate(extension, capability.SessionState, state)
   command.Context(..state, state: fn(_) { Error(command.Other(refusal())) })
 }
@@ -2326,6 +2352,8 @@ pub fn declare(plugin: Plugin) -> Option(Managed) {
       )
     CommandPlugin(commands) -> Some(Managed(..empty(), commands: commands))
     HookPlugin(ask) -> Some(Managed(..empty(), hook: Some(ask)))
+    FilteredHookPlugin(ask, calls) ->
+      Some(Managed(..empty(), hook: Some(ask), inner_hook_calls: calls()))
     _ -> None
   }
 }
@@ -3278,9 +3306,10 @@ pub fn unique_python_modules(modules: List(String)) -> List(String) {
 }
 
 fn canonical_module(name: String) -> String {
-  case string.contains(name, ".") {
-    True -> name
-    False -> "albedo_plugins." <> name
+  case name, string.contains(name, ".") {
+    "hook", _ | "albedo_hook", _ | "albedo_plugins.hook", _ -> "albedo_hook"
+    _, True -> name
+    _, False -> "albedo_plugins." <> name
   }
 }
 

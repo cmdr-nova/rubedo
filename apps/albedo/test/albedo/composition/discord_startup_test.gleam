@@ -7,11 +7,11 @@ import albedo/storage/core_store
 import albedo/support/store_fixture
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
-import albedo_ext_discord/owner
 import albedo_sdk/settings
 import albedo_sdk/settings_store
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/supervisor_owner
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/list
 import gleam/otp/static_supervisor as supervisor
@@ -35,7 +35,7 @@ fn tree(
           storage.new(db, "discord", ledger.tables),
           inbox.extension_inbox(),
           fn(_, _, _) { Nil },
-          fn() { True },
+          fn(_) { True },
         )
       })
       |> supervision.timeout(0),
@@ -53,7 +53,9 @@ fn tree(
 pub fn a_failed_startup_leaves_nothing_running_test() -> Nil {
   let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
   let gateway = manager.new()
-  owner.start(store.owner(db), fn() { Error("injected") }, fn(_) { Ok(Nil) })
+  supervisor_owner.start(store.owner(db), fn() { Error("injected") }, fn(_) {
+    Ok(Nil)
+  })
   |> should.equal(Error("injected"))
   manager.pid(gateway) |> should.equal(Error(Nil))
   let refused = fn(_) { Error("injected rejection") }
@@ -62,7 +64,11 @@ pub fn a_failed_startup_leaves_nothing_running_test() -> Nil {
   |> list.each(fn(register) {
     let started = process.new_subject()
     let assert Error(_) =
-      owner.start(store.owner(db), tree(gateway, db, started), register)
+      supervisor_owner.start(
+        store.owner(db),
+        tree(gateway, db, started),
+        register,
+      )
     // The owner stops the tree before it answers.
     let assert Ok(supervisor) = process.receive(started, 0)
     process.is_alive(supervisor) |> should.be_false
@@ -86,7 +92,7 @@ pub fn startup_answers_once_the_manager_is_owned_test() -> Nil {
   }
   process.spawn(fn() {
     let outcome =
-      owner.start(
+      supervisor_owner.start(
         store.owner(db),
         fn() {
           gate()
@@ -133,9 +139,17 @@ pub fn each_store_gets_its_own_manager_test() -> Nil {
   let two = manager.new()
   let started = process.new_subject()
   let register = fn(db) { fn(stop) { store.stop_before_close(db, stop) } }
-  owner.start(store.owner(first), tree(one, first, started), register(first))
+  supervisor_owner.start(
+    store.owner(first),
+    tree(one, first, started),
+    register(first),
+  )
   |> should.equal(Ok(Nil))
-  owner.start(store.owner(second), tree(two, second, started), register(second))
+  supervisor_owner.start(
+    store.owner(second),
+    tree(two, second, started),
+    register(second),
+  )
   |> should.equal(Ok(Nil))
   let assert Ok(kept) = manager.pid(two)
   assert store.close(first) == Ok(Nil)

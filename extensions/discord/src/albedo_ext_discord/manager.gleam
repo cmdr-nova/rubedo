@@ -1,8 +1,8 @@
 //// The daemon's Discord gateway owner: one bot process per enabled bot while
-//// the discord extension is enabled globally. It keeps each bot's live state,
-//// restarts a crashed process with backoff, never restarts one that reported
-//// a fatal failure until its token or enabled flag changes, and turns the
-//// messages a process reports into letters.
+//// the discord extension is deliverable for its session. It keeps each bot's
+//// live state, restarts a crashed process with backoff, never restarts one
+//// that reported a fatal failure until its token or enabled flag changes, and
+//// turns the messages a process reports into letters.
 ////
 //// Startup creates the `Manager` handle and passes it to the routes, service,
 //// and transfer adapter it returns. The handle names the actor with a name made
@@ -21,6 +21,7 @@ import albedo_process/actor_call
 import albedo_sdk/input
 import albedo_sdk/network
 import albedo_sdk/peers
+import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -92,13 +93,13 @@ type Live {
 type State {
   State(
     db: storage.Storage,
+    home: String,
     /// Where ingested messages and reactions are posted.
     inbox: input.Inbox,
     /// Announces committed bot changes to clients.
     invalidate: Invalidate,
-    /// Whether the discord extension is enabled for sessions without their
-    /// own choice, which is what mounts its service.
-    enabled: fn() -> Bool,
+    /// Whether the discord extension may deliver for `session`.
+    deliverable: fn(String) -> Bool,
     debounce_ms: Int,
     /// Starts a bot process: `port.open` outside tests.
     open: port.Opener,
@@ -109,7 +110,7 @@ type State {
   )
 }
 
-/// How often the manager rereads bots and the global selection.
+/// How often the manager rereads bots and selection.
 const tick_ms = 2000
 
 /// The longest restart pause after repeated crashes.
@@ -137,9 +138,9 @@ pub fn start(
   db: storage.Storage,
   inbox: input.Inbox,
   invalidate: Invalidate,
-  enabled: fn() -> Bool,
+  deliverable: fn(String) -> Bool,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
-  start_with(manager, db, inbox, invalidate, enabled, port.open, None)
+  start_with_memory(manager, db, inbox, invalidate, deliverable, None)
 }
 
 /// Starts the gateway with a consumer for approved external messages.
@@ -148,19 +149,30 @@ pub fn start_with_memory(
   db: storage.Storage,
   inbox: input.Inbox,
   invalidate: Invalidate,
-  enabled: fn() -> Bool,
+  deliverable: fn(String) -> Bool,
   memory: Option(memory.Hooks),
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
-  start_with(manager, db, inbox, invalidate, enabled, port.open, memory)
+  start_with(
+    manager,
+    db,
+    settings.home(),
+    inbox,
+    invalidate,
+    deliverable,
+    port.open,
+    memory,
+  )
 }
 
-/// `start_with_memory`, with bot processes started by `open`.
+/// `start_with_memory`, reading credentials under `home` and starting bot
+/// processes with `open`.
 pub fn start_with(
   manager: Manager,
   db: storage.Storage,
+  home: String,
   inbox: input.Inbox,
   invalidate: Invalidate,
-  enabled: fn() -> Bool,
+  deliverable: fn(String) -> Bool,
   open: port.Opener,
   memory: Option(memory.Hooks),
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
@@ -169,9 +181,10 @@ pub fn start_with(
     Ok(
       actor.initialised(State(
         db,
+        home,
         inbox,
         invalidate,
-        enabled,
+        deliverable,
         // The queued reconciliation reads settings before launching any bot.
         config.default_debounce,
         open,
@@ -308,7 +321,10 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(state)
     }
     MemoryReply(session, bot, channel, msg, reply) -> {
-      let permitted = case dict.get(state.bots, bot), state.enabled() {
+      let permitted = case
+        dict.get(state.bots, bot),
+        state.deliverable(session)
+      {
         Ok(Live(
           bot: Some(helper),
           token: token,
@@ -317,15 +333,14 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         )),
           True
         -> {
-          use current <- result.try(
-            storage.reading(state.db, memory.reply_token(
-              _,
-              session,
-              bot,
-              channel,
-              msg,
-            )),
-          )
+          use current <- result.try(memory.reply_token(
+            state.db,
+            state.home,
+            session,
+            bot,
+            channel,
+            msg,
+          ))
           case current == token {
             True -> Ok(helper)
             False -> Error("Discord bot credentials changed")
@@ -397,10 +412,9 @@ fn reconciled(state: State) -> State {
     None -> True
   }
   use <- bool.guard(!settled, state)
-  case ledger.runnable(state.db) {
+  case ledger.runnable_at(state.db, state.home) {
     Error(_) -> state
     Ok(rows) -> {
-      let global = state.enabled()
       let wanted = list.map(rows, fn(row) { row.id })
       let state =
         dict.fold(state.bots, state, fn(state, bot, live) {
@@ -414,38 +428,67 @@ fn reconciled(state: State) -> State {
           }
         })
       let route = network.resolve(network.Discord)
-      list.fold(rows, state, fn(state, row) {
-        reconcile_bot(state, global, route, row)
-      })
+      list.fold(rows, state, fn(state, row) { reconcile_bot(state, route, row) })
     }
   }
 }
 
+/// A bot whose token could not be read keeps the one it runs with, so its
+/// enabled flag and standing still apply; one that is not running stays
+/// down with the reason until the token reads again.
 fn reconcile_bot(
   state: State,
-  global: Bool,
   route: Result(route.Route, String),
   row: ledger.Runnable,
 ) -> State {
+  let current = dict.get(state.bots, row.id)
+  case row.token, current {
+    Ok(token), _ -> reconcile_with(state, route, row, token)
+    Error(_), Ok(Live(bot: Some(_), token:, ..)) ->
+      reconcile_with(state, route, row, token)
+    Error(reason), _ ->
+      case state.deliverable(row.session) && row.enabled {
+        False -> reconcile_with(state, route, row, "")
+        True -> {
+          let live = case current {
+            Ok(live) -> stop(live)
+            Error(Nil) -> fresh("", route)
+          }
+          put(
+            state,
+            row.id,
+            disabled(live, "bot token could not be read: " <> reason),
+          )
+        }
+      }
+  }
+}
+
+fn reconcile_with(
+  state: State,
+  route: Result(route.Route, String),
+  row: ledger.Runnable,
+  token: String,
+) -> State {
   let live = case dict.get(state.bots, row.id) {
-    Ok(live) if live.token == row.token && live.route == route -> live
+    Ok(live) if live.token == token && live.route == route -> live
     Ok(live) -> {
       let _ = stop(live)
-      fresh(row.token, route)
+      fresh(token, route)
     }
-    Error(_) -> fresh(row.token, route)
+    Error(_) -> fresh(token, route)
   }
-  case global, row.enabled {
-    False, _ ->
+  case state.deliverable(row.session), row.enabled, token {
+    False, _, _ ->
       put(
         state,
         row.id,
         disabled(
           stop(live),
-          "the discord extension is off globally; enable it in /extensions",
+          "the discord extension is disabled for this session; enable it in /extensions",
         ),
       )
-    True, False ->
+    True, False, _ ->
       put(
         state,
         row.id,
@@ -459,7 +502,24 @@ fn reconcile_bot(
           "bot is disabled",
         ),
       )
-    True, True ->
+    True, True, "" ->
+      put(
+        state,
+        row.id,
+        Live(
+          ..stop(live),
+          fatal: False,
+          failures: 0,
+          retry_at: albedo_clock.monotonic_ms(),
+          status: Status(
+            "disabled",
+            Some("bot token missing; edit the bot to add a token"),
+            None,
+            None,
+          ),
+        ),
+      )
+    True, True, _ ->
       case live.route {
         Error(reason) -> put(state, row.id, disabled(stop(live), reason))
         Ok(route) ->
@@ -669,8 +729,9 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
     Ok(Seen(message)) -> {
       let self_id = option.map(live.status.user, fn(user) { user.id })
       case
-        ingest.with_memory(
+        ingest.with_memory_at(
           state.db,
+          state.home,
           state.inbox,
           bot,
           self_id,

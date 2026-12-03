@@ -1,20 +1,25 @@
 import albedo_ext_discord/config
+import albedo_ext_discord/generated/sql/ledger_sql
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
 import albedo_ext_discord/memory
-import albedo_ext_discord/owner
 import albedo_ext_discord/rpc
 import albedo_ext_discord/service
 import albedo_ext_discord/transfer
 import albedo_sdk/capability
+import albedo_sdk/credential_sweeper
 import albedo_sdk/extension
 import albedo_sdk/host
+import albedo_sdk/migration
 import albedo_sdk/peers
 import albedo_sdk/rpc as host_rpc
 import albedo_sdk/selection as sdk_selection
+import albedo_sdk/service as http_service
 import albedo_sdk/settings
 import albedo_sdk/storage
+import albedo_sdk/supervisor_owner
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None, Some}
@@ -31,6 +36,19 @@ pub fn extension() -> extension.Extension {
     [
       extension.SettingsPlugin(settings.declaration(config.section())),
       extension.StartupPlugin(fn(host) { start_manager(host, manager.new()) }),
+      // `token_ref` gives `token` a new meaning: a reference to a token in
+      // creds.json. A build without it logs in with the reference itself, and
+      // accepts an archive whose token column anyone who reads it knows, so
+      // the home records this migration and such a build refuses it.
+      // `initialise` adds the column; this repeats the guarded batch to
+      // record it in the same transaction.
+      extension.MigrationPlugin(
+        extension.column_migration(
+          "discord_token_ref",
+          migration.Breaking,
+          fn(db) { ledger_sql.add_token_ref(db:) },
+        ),
+      ),
     ],
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
     tables: ledger.tables,
@@ -43,9 +61,7 @@ fn plugins(gateway: manager.Manager) -> List(extension.Started) {
   [
     extension.StartedTransfer(transfer.adapter(gateway)),
     extension.StartedService(
-      extension.Service(service.admission, fn(daemon, path, req, live) {
-        service.handle(gateway, daemon, path, req, live)
-      }),
+      http_service.routes(16_384, service.routes(gateway, _)),
     ),
     extension.StartedTool(
       instructions: instructions,
@@ -83,7 +99,7 @@ fn show_media(
     decode.success(#(cell, ref))
   }
   use #(cell, ref) <- result.try(
-    host_rpc.args(args, decoder, #(
+    host_rpc.args(args, ["cell_id", "ref"], decoder, #(
       "invalid",
       "show media from a running cell with a discord media ref",
     )),
@@ -120,18 +136,18 @@ fn fetch_media(
     decode.success(#(ref, offset))
   }
   use #(ref, offset) <- result.try(
-    host_rpc.args(args, decoder, #(
+    host_rpc.args(args, ["ref", "offset"], decoder, #(
       "invalid",
       "fetch the bytes of a discord media ref",
     )),
   )
-  use data <- result.try(rpc.media(
+  use #(page, next) <- result.try(rpc.media_chunk(
     gateway,
     context.storage,
     context.session,
     ref,
+    offset,
   ))
-  use #(page, next) <- result.try(rpc.media_page(data, offset))
   Ok(
     json.object([
       #("data", json.string(bit_array.base64_encode(page, True))),
@@ -153,13 +169,6 @@ fn start_manager(
   gateway: manager.Manager,
 ) -> Result(List(extension.Started), String) {
   let db = host.storage
-  let selection = host.selection
-  let permits = fn(conn, session) {
-    case selection.enabled_by_default("discord") {
-      False -> Ok(False)
-      True -> sdk_selection.session_allows_in(db, conn, session)
-    }
-  }
   use _ <- result.try(peers.register(
     host.peers,
     peers.discord_gateway(),
@@ -167,10 +176,11 @@ fn start_manager(
       attachment: fn(session) {
         storage.writing(db, memory.attachment(_, session))
       },
+      // A memory peer calls this inside its own writer transaction, so it
+      // reads the published default there and never takes the settings lock.
       allowed: fn(session, bot, channel, author, message) {
         storage.writing(db, fn(conn) {
-          use selected <- result.try(permits(conn, session))
-          case selected {
+          case sdk_selection.deliverable_in(db, conn, session, "discord") {
             True -> memory.allowed(conn, session, bot, channel, author, message)
             False -> Ok(False)
           }
@@ -182,8 +192,8 @@ fn start_manager(
     ),
   ))
   let hooks = memory_hooks(host)
-  use _ <- result.map(
-    owner.start(
+  use _ <- result.try(
+    supervisor_owner.start(
       storage.owner(db),
       fn() {
         supervisor.new(supervisor.OneForOne)
@@ -195,7 +205,7 @@ fn start_manager(
               db,
               host.inbox,
               host.invalidate,
-              fn() { selection.enabled_by_default("discord") },
+              fn(session) { sdk_selection.deliverable(db, session, "discord") },
               Some(hooks),
             )
           })
@@ -210,43 +220,56 @@ fn start_manager(
       fn(stop) { storage.stop_before_close(db, stop) },
     ),
   )
+  // Removes the tokens in creds.json that no bot selects, such as those of
+  // bots a session deletion cascaded.
+  use _ <- result.map(
+    credential_sweeper.start(db, "discord", fn() {
+      ledger.sweep_tokens(db, settings.home())
+    }),
+  )
   plugins(gateway)
+}
+
+/// The memory peer as `prepare` found it.
+type Peer {
+  Capturing(fn(peers.DiscordEvent) -> Result(Bool, String))
+  PeerStarting
+  NoPeer
 }
 
 /// Memory capture and wake hooks bridged to a peer memory extension.
 pub fn memory_hooks(host: extension.Startup) -> memory.Hooks {
   let db = host.storage
-  let selection = host.selection
-  let permits = fn(conn, session) {
-    case selection.enabled_by_default("discord") {
-      False -> Ok(False)
-      True -> sdk_selection.session_allows_in(db, conn, session)
-    }
-  }
   memory.Hooks(
     // Discord itself must have survived startup quarantine; once it has, the
     // memory peer's status is final too.
     settled: fn() { peers.settlement(host.peers) == peers.Active },
-    capture: fn(conn, event: memory.Event) {
-      use selected <- result.try(permits(conn, event.session))
-      case selected {
-        False -> Ok(False)
-        True ->
-          case peers.lookup_status(host.peers, peers.discord_memory()) {
-            peers.Present(peer) ->
-              peer.capture(peers.DiscordEvent(
-                session: event.session,
-                bot: event.bot,
-                author: event.author,
-                channel: event.channel,
-                message: event.message,
-                content: event.content,
-                question: event.question,
-                created_at: event.created_at,
-              ))
-            peers.Starting -> Error("Honcho memory peer is still starting")
-            peers.Unavailable | peers.NotInstalled -> Ok(False)
-          }
+    prepare: fn() {
+      let peer = case peers.lookup_status(host.peers, peers.discord_memory()) {
+        peers.Present(peer) -> Capturing(peer.prepare())
+        peers.Starting -> PeerStarting
+        peers.Unavailable | peers.NotInstalled -> NoPeer
+      }
+      fn(conn, event: memory.Event) {
+        use <- bool.guard(
+          !sdk_selection.deliverable_in(db, conn, event.session, "discord"),
+          Ok(False),
+        )
+        case peer {
+          Capturing(capture) ->
+            capture(peers.DiscordEvent(
+              session: event.session,
+              bot: event.bot,
+              author: event.author,
+              channel: event.channel,
+              message: event.message,
+              content: event.content,
+              question: event.question,
+              created_at: event.created_at,
+            ))
+          PeerStarting -> Error("Honcho memory peer is still starting")
+          NoPeer -> Ok(False)
+        }
       }
     },
     wake: fn(session) {
@@ -261,14 +284,14 @@ pub fn memory_hooks(host: extension.Startup) -> memory.Hooks {
 /// The host capabilities this extension uses: it posts Discord messages to bot
 /// sessions, reads whether those letters were posted or delivered from its
 /// gateway manager, whose handle is bound to no session because it acts for
-/// every bot's, announces bot changes, checks session selection, discovers
-/// peer memory extensions, and runs bots only while enabled by default.
+/// every bot's, announces bot changes, checks per-session delivery eligibility,
+/// discovers peer memory extensions, and runs bots only when deliverable for
+/// their session.
 pub const uses = [
   capability.Correspondence,
   capability.Inbox,
   capability.CellMedia,
   capability.Invalidate,
   capability.Selection,
-  capability.Sessions,
   capability.Providers,
 ]

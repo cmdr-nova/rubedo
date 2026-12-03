@@ -22,7 +22,7 @@ to turns and kernel calls.
 See
 [`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam),
 [the model loop](../apps/albedo/src/albedo/model_loop/loop.gleam), and
-[Python reporting](../python/albedo_plugins/hook.py).
+[Python reporting](../python/albedo_hook.py).
 
 ## Hook context
 
@@ -36,27 +36,30 @@ sessions, and workspaces from the context instead of capturing handles during
 preparation because compositions copy across processes
 ([extension storage](extensions.md#extension-storage)).
 
-Managed hooks can set `inner_hook_calls` to filter Python call reporting
-(`["mail.submit"]` for `agents`, unfiltered for command hooks). The daemon sends
-the union to kernels, waits for unrestricted reporting acknowledgment before
-live rebinds, clears filters on detach or reattach, and rejects stale replays.
+Managed hooks and `FilteredHookPlugin` can set `inner_hook_calls` to filter
+Python call reporting. Checklist and Honcho observe lifecycle events and declare
+an empty list. At composition time, the command hooks extension allows all inner
+reports when it has `PreToolUse` or `PostToolUse` commands and otherwise allows
+none. The daemon sends the union to kernels, waits for unrestricted reporting
+acknowledgment before live rebinds, clears filters on detach or reattach, and
+rejects stale replays.
 
 ## Combining verdicts
 
 [`hook.ask`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam) calls hooks in
 [`composition.hooks`](../apps/albedo/src/albedo/composition/composition.gleam)
 order. It runs the harness base first, followed by selected extensions in
-registry order (`HookPlugin` in plugin order before managed hooks). Do not
+registry order (static hooks in plugin order before managed hooks). Do not
 reorder hooks elsewhere. Argument replacements chain sequentially so later
 gating hooks inspect final arguments. First block and first halt win, context
 and notes accumulate, and crashed hooks add a note and proceed.
 
 `hook.route` handles kernel inner-call reports and returns a halt as a refusal.
 Outer notes publish to the user via the model loop, while
-[`hook.py`](../python/albedo_plugins/hook.py) prints inner notes and context
-into cell output (capped at 65,536 characters). Synchronous `host_now` reporting
-in [`albedo_cells.py`](../python/albedo_cells.py) waits up to 30 seconds,
-whereas async reporting waits without that timeout. Ordinary errors fail open.
+[`albedo_hook.py`](../python/albedo_hook.py) prints inner notes and context into
+cell output (capped at 65,536 characters). Synchronous `host_now` reporting in
+[`albedo_cells.py`](../python/albedo_cells.py) waits up to 30 seconds, whereas
+async reporting waits without that timeout. Ordinary errors fail open.
 
 ## Command hooks
 

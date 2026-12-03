@@ -49,18 +49,11 @@ pub fn contribution() -> extension.Extension {
             )
           }),
           #("user_shell_output", python_tool.read_shell_output),
+          #("session", fn(context: host.Context, method, args) {
+            cells.session(context.workspace, method, args)
+          }),
         ],
       ),
-      extension.ManagedPlugin(fn(preparation) {
-        let workspace = preparation.workspace
-        Ok(
-          extension.Managed(..extension.empty(), routes: [
-            #("session", fn(_, method, args) {
-              cells.session(workspace, method, args)
-            }),
-          ]),
-        )
-      }),
     ],
     // The kernel's tables, cleanup and startup reconciliation are the
     // runtime's.

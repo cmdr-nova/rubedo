@@ -91,7 +91,6 @@ albedo_ext_cua@extension
 albedo_ext_discord@extension
 albedo_ext_discord@ledger
 albedo_ext_discord@manager
-albedo_ext_discord@owner
 albedo_ext_discord@transfer
 albedo_ext_exa@extension
 albedo_ext_imagegen@calls

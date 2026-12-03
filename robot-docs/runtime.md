@@ -78,7 +78,11 @@ and the link group of the session's workspace that extensions such as memory
 read while they prepare. If the two keys differ, the preparation closes the
 composition in its worker and fails with
 `"composition inputs changed during preparation"`. Waiters receive that error,
-and the session's next preparation reads the current inputs.
+and the session's next preparation reads the current inputs. If storage closes
+while a worker is composing, the
+[pinned prompt read](../apps/albedo/src/albedo/storage/session_prompts.gleam)
+can return a store error. Preparation closes the unpublished composition before
+settling that error.
 
 The runtime does not retry preparation automatically, so repeated changes cannot
 keep an open call waiting indefinitely because each preparation is one attempt.

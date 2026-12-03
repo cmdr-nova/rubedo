@@ -206,7 +206,7 @@ class PluginOwnershipTest(unittest.TestCase):
         self.assertEqual(done["status"], "ok", done)
 
     def test_an_open_cua_driver_is_owned_until_closed(self) -> None:
-        kernel = Kernel(["cua"])
+        kernel = Kernel(["cua"], host=lambda method, args: {})
         self.addCleanup(kernel.close)
         driver = Path(kernel.workspace) / "fake-cua-driver"
         driver.write_text(FAKE_CUA_DRIVER)
@@ -247,7 +247,9 @@ class PluginOwnershipTest(unittest.TestCase):
         for script in (bin_ / "ssh", old / "python3", old / "uname", old / "loginsh"):
             script.chmod(0o755)
         kernel = Kernel(
-            ["remote"], env={"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
+            ["remote"],
+            env={"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"},
+            host=lambda method, args: {},
         )
         self.addCleanup(kernel.close)
         self.assertFalse(self.owned(kernel))

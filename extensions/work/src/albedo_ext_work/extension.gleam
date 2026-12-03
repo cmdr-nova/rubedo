@@ -3,7 +3,7 @@ import albedo_ext_work/ledger as work
 import albedo_ext_work/migrations/cwd
 import albedo_ext_work/rpc
 import albedo_sdk/client_api
-import albedo_sdk/command.{Argument}
+import albedo_sdk/command
 import albedo_sdk/extension as harness_extension
 import albedo_sdk/follow
 import albedo_sdk/host
@@ -26,20 +26,6 @@ pub fn extension() -> harness_extension.Extension {
         command.resource(
           "/work",
           "Show the shared work ledger, or change it: add <title>, edit <id> <title>, status <id> <status>, remove <id>. The agent is told about every change.",
-          [
-            Argument(
-              "action",
-              "what to change; omit to list the ledger",
-              False,
-              ["add", "edit", "status", "remove"],
-            ),
-            Argument(
-              "details",
-              "add: <title> · edit: <id> <title> · status: <id> <open|active|blocked|done|cancelled> · remove: <id>",
-              False,
-              [],
-            ),
-          ],
         ),
       ]),
       harness_extension.ClientPlugin([
@@ -59,9 +45,9 @@ pub fn extension() -> harness_extension.Extension {
         ),
       ]),
       harness_extension.GlancePlugin(service.sidebar, service.resource_url),
-      harness_extension.ServicePlugin(http_service.json(
+      harness_extension.ServicePlugin(http_service.routes(
         65_536,
-        service.dispatch,
+        service.routes,
       )),
       // A defaulted column and an index: a build without them reads the
       // rows it knows.
@@ -86,10 +72,11 @@ pub fn extension() -> harness_extension.Extension {
         [],
         [
           #("work", fn(context: host.Context, method, args) {
-            rpc.handle(
+            rpc.handle_with(
               context.storage,
               context.origins,
               context.workspace,
+              context.invalidate,
               method,
               args,
             )

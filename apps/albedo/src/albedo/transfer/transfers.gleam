@@ -522,14 +522,23 @@ fn export_rows(
 ) -> Result(List(Entry), Refusal) {
   adapters
   |> list.flat_map(fn(adapter) {
-    list.map(adapter.tables, fn(table) { #(adapter.name, table) })
+    list.map(adapter.tables, fn(table) { #(adapter, table) })
   })
   |> list.index_map(fn(item, index) { #(index, item) })
   |> list.try_map(fn(indexed) {
-    let #(index, #(owner, table)) = indexed
+    let #(index, #(adapter, table)) = indexed
+    let owner = adapter.name
+    let of_table = fn(entries: List(#(String, String))) {
+      list.filter_map(entries, fn(entry) {
+        case entry.0 == table.name {
+          True -> Ok(entry.1)
+          False -> Error(Nil)
+        }
+      })
+    }
     let path = dir <> "/" <> int.to_string(index) <> ".seg"
     albedo_protect.guarded(fn() {
-      use segment <- result.try(codec.export(
+      use segment <- result.try(codec.export_redacted(
         table,
         owner,
         db,
@@ -538,6 +547,8 @@ fn export_rows(
         images,
         path,
         unbounded,
+        of_table(adapter.redacted),
+        of_table(adapter.disabled),
       ))
       transfer_files.private(path) |> result.replace(segment)
     })
@@ -1613,9 +1624,10 @@ fn install(
       }),
     )
     // Each owner settles the rows it imported, such as webhooks filing the
-    // letters an older daemon posted unfiled.
-    use _ <- result.try(
-      list.try_each(adapters, fn(adapter) {
+    // letters an older daemon posted unfiled, and names what must be set up
+    // again here.
+    use notes <- result.try(
+      list.try_map(adapters, fn(adapter) {
         albedo_protect.guarded(fn() {
           adapter.activate(
             transfer.Activation(
@@ -1631,7 +1643,11 @@ fn install(
     )
     Ok(#(
       Active,
-      Activation(..current.activation, lost: list.unique(lost), error: None),
+      Activation(
+        ..current.activation,
+        lost: list.unique(list.append(lost, list.flatten(notes))),
+        error: None,
+      ),
     ))
   })
 }

@@ -19,6 +19,12 @@ pub fn delete_row(table table: String, condition condition: String) -> String {
   "DELETE FROM " <> table <> " WHERE " <> condition
 }
 
+/// Generated from src/albedo/transfer/codec/sql/disabled_cell.sql
+pub const disabled_cell = "'integer',0"
+
+/// Generated from src/albedo/transfer/codec/sql/disabled_cell_bytes.sql
+pub const disabled_cell_bytes = "9"
+
 /// Generated from src/albedo/transfer/codec/sql/empty_scope.sql
 pub const empty_scope = "SELECT NULL WHERE 0"
 
@@ -94,6 +100,12 @@ pub fn oversized_row(
 pub fn probe_row(table table: String, condition condition: String) -> String {
   "SELECT 1 FROM " <> table <> " WHERE " <> condition <> " LIMIT 1"
 }
+
+/// Generated from src/albedo/transfer/codec/sql/redacted_cell.sql
+pub const redacted_cell = "'text','albedo-creds:'||lower(hex(randomblob(32)))"
+
+/// Generated from src/albedo/transfer/codec/sql/redacted_cell_bytes.sql
+pub const redacted_cell_bytes = "82"
 
 /// Generated from src/albedo/transfer/codec/sql/row_match.sql
 pub fn row_match(table table: String, condition condition: String) -> String {

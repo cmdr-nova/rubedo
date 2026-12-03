@@ -14,6 +14,9 @@ projects prepared commands read by the
 [CLI catalog client](../cli/internal/daemon/command_catalog.go). Resource
 commands bind HTTP operations instead of exposing an arbitrary execution
 endpoint.
+[`command.resource(name, description)`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)
+declares one with no arguments and no handler. Its client calls the extension's
+service, so give the service's routes the arguments instead.
 
 ## Contributing commands
 
@@ -23,7 +26,17 @@ scoped extension storage, and a typed `StateOp` interface. The host binds each
 command into `Command(Context)` (`command.bind`). Commands hold no inbox. Turns
 and state changes use `StateOp` and user turns, while inbox posting belongs to
 host routes and startup workers
-([add a slash command](../docs/extensions.md#add-a-slash-command)).
+([add a slash command](../docs/extensions.md#add-a-slash-command)). A handler
+that writes extension rows calls `Invocation.invalidate` with the changed
+resource URLs, which requires the `Invalidate` capability.
+
+A `StateOp` answers with a typed `StateResult`. `ModelGet` and `ModelSelect`
+return `SelectedModel`, `ReloadCatalogs` returns `CatalogsReloaded`,
+`QueueRead(limit)` returns `Queued`, `QueueDrop` returns `QueueDropped`,
+`KernelJobs` returns `RunningJobs`, and `KernelRead` returns `AttachedKernel`.
+Other operations return `JsonState`. Match the variant your operation returns
+and treat any other variant as an error. Encode JSON only at the wire with
+`command.result_json`, or run and encode in one step with `command.state_json`.
 
 [`command_state`](../apps/albedo/src/albedo/session/command_state.gleam) stores
 each session actor's state closure (`command_state.context`), running calls in

@@ -5,6 +5,7 @@ import albedo_sdk/host
 import albedo_sdk/location
 import albedo_sdk/personas as persona_catalog
 import albedo_sdk/prompts
+import albedo_sdk/rpc
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
@@ -28,16 +29,20 @@ pub fn personas(
     }
     "personas.load" -> {
       use #(id, workspace) <- result.try(
-        decode.run(args, {
-          use id <- decode.field("id", decode.string)
-          use workspace <- decode.optional_field(
-            "workspace",
-            context.workspace,
-            decode.string,
-          )
-          decode.success(#(id, workspace))
-        })
-        |> result.map_error(fn(_) { #("invalid", "id must be a string") }),
+        rpc.args(
+          args,
+          ["id", "workspace"],
+          {
+            use id <- decode.field("id", decode.string)
+            use workspace <- decode.optional_field(
+              "workspace",
+              context.workspace,
+              decode.string,
+            )
+            decode.success(#(id, workspace))
+          },
+          #("invalid", "id must be a string"),
+        ),
       )
       use _ <- result.try(valid_workspace(workspace))
       use definition <- result.try(
@@ -56,18 +61,17 @@ fn workspace(
   fallback: String,
 ) -> Result(String, #(String, String)) {
   use value <- result.try(
-    decode.run(
+    rpc.args(
       args,
+      ["workspace"],
       decode.optional_field(
         "workspace",
         fallback,
         decode.string,
         decode.success,
       ),
-    )
-    |> result.map_error(fn(_) {
-      #("invalid", "workspace must be a string or omitted")
-    }),
+      #("invalid", "workspace must be a string or omitted"),
+    ),
   )
   use _ <- result.try(valid_workspace(value))
   Ok(value)

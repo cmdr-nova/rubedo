@@ -73,7 +73,7 @@ CREATE TABLE checklist_items (
   completion_order INTEGER,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
-CREATE TABLE compaction_notes(session TEXT PRIMARY KEY,users INTEGER NOT NULL CHECK(users >= 0),fingerprint TEXT NOT NULL,text TEXT NOT NULL);
+CREATE TABLE compaction_notes(session TEXT PRIMARY KEY,users INTEGER NOT NULL CHECK(users >= 0),fingerprint TEXT NOT NULL,digest TEXT,text TEXT NOT NULL);
 CREATE TABLE continuation_markers(operation_id TEXT NOT NULL,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,payload BLOB NOT NULL, timestamp INTEGER, turn_id TEXT,UNIQUE(session,operation_id));
 CREATE TABLE discord_allowed (
  bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
@@ -94,7 +94,7 @@ CREATE TABLE discord_bots (
  username TEXT,
  revision INTEGER NOT NULL DEFAULT 1,
  created_at INTEGER
-);
+, token_ref TEXT);
 CREATE TABLE discord_channel_refs (
  bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
  channel_id TEXT NOT NULL,
@@ -151,6 +151,7 @@ CREATE TABLE discord_requests (
  count INTEGER NOT NULL DEFAULT 1,
  PRIMARY KEY(bot,user_id)
 );
+CREATE TABLE extension_defaults (name TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE family_remote (
  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
  member TEXT NOT NULL,
@@ -373,6 +374,10 @@ CREATE TABLE photon_outbox (
       server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,
       text TEXT NOT NULL,
       PRIMARY KEY (session, server, recipient, guid));
+CREATE TABLE photon_pairing (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      generation INTEGER NOT NULL,
+      session TEXT, server TEXT, recipient TEXT);
 CREATE TABLE photon_pending_reads (
       session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       server TEXT NOT NULL, recipient TEXT NOT NULL, letter_id TEXT NOT NULL,
@@ -392,7 +397,7 @@ CREATE TABLE photon_sends (
       server TEXT NOT NULL, recipient TEXT NOT NULL, send_key TEXT NOT NULL,
       client_id TEXT NOT NULL, text TEXT NOT NULL, sent_guid TEXT,
       PRIMARY KEY (session, server, recipient, send_key));
-CREATE TABLE provider_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER,kind TEXT NOT NULL,profile TEXT NOT NULL,provider TEXT NOT NULL,account TEXT,model TEXT NOT NULL,started_ms INTEGER NOT NULL,finished_ms INTEGER NOT NULL,outcome TEXT NOT NULL,status INTEGER,error TEXT,input_tokens INTEGER,cached_input_tokens INTEGER,cache_creation_tokens INTEGER,cache_write_5m_tokens INTEGER,cache_write_1h_tokens INTEGER,output_tokens INTEGER,reasoning_tokens INTEGER,head_hash TEXT NOT NULL,inputs INTEGER NOT NULL,replaced INTEGER,projection_hash TEXT,strategy TEXT,cache_marks TEXT NOT NULL DEFAULT '[]',cost TEXT, run_id TEXT, input_chain TEXT, first_event_ms INTEGER, streamed_events INTEGER, streamed_thinking_bytes INTEGER, streamed_output_bytes INTEGER, first_byte_ms INTEGER, total_tokens INTEGER, response_id TEXT, model_version TEXT, trace_id TEXT, effort TEXT);
+CREATE TABLE provider_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER,kind TEXT NOT NULL,profile TEXT NOT NULL,provider TEXT NOT NULL,account TEXT,model TEXT NOT NULL,started_ms INTEGER NOT NULL,finished_ms INTEGER NOT NULL,outcome TEXT NOT NULL,status INTEGER,error TEXT,input_tokens INTEGER,cached_input_tokens INTEGER,cache_creation_tokens INTEGER,cache_write_5m_tokens INTEGER,cache_write_1h_tokens INTEGER,output_tokens INTEGER,reasoning_tokens INTEGER,head_hash TEXT NOT NULL,inputs INTEGER NOT NULL,replaced INTEGER,projection_hash TEXT,strategy TEXT,cache_marks TEXT NOT NULL DEFAULT '[]',cost TEXT, run_id TEXT, input_chain TEXT, first_event_ms INTEGER, streamed_events INTEGER, streamed_thinking_bytes INTEGER, streamed_output_bytes INTEGER, first_byte_ms INTEGER, total_tokens INTEGER, response_id TEXT, model_version TEXT, trace_id TEXT, effort TEXT, max_output_tokens INTEGER, output_room INTEGER);
 CREATE TABLE quota_sample (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  account TEXT NOT NULL,
@@ -514,7 +519,7 @@ CREATE TABLE webhook_hooks (
  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
  signature_header TEXT NOT NULL DEFAULT 'x-albedo-signature',
  signature_prefix TEXT NOT NULL DEFAULT 'sha256=',
- revision INTEGER NOT NULL DEFAULT 1, moved_to TEXT, moved_noted INTEGER NOT NULL DEFAULT 0,
+ revision INTEGER NOT NULL DEFAULT 1, moved_to TEXT, moved_noted INTEGER NOT NULL DEFAULT 0, secret_ref TEXT,
  UNIQUE(session,name)
 );
 CREATE TABLE webhook_permissions (
@@ -609,6 +614,7 @@ CREATE INDEX mcp_event_subscriptions_session ON mcp_event_subscriptions(session)
 CREATE INDEX operations_compactions_active ON operations(target) WHERE kind='compaction' AND terminal_at IS NULL;
 CREATE INDEX operations_expiry ON operations(terminal_at) WHERE terminal_at IS NOT NULL;
 CREATE INDEX operations_turn ON operations(turn_id) WHERE turn_id IS NOT NULL;
+CREATE INDEX paperclips_session ON paperclips(session);
 CREATE INDEX pending_inputs_session ON pending_inputs(session,seq);
 CREATE INDEX photon_reactions_recent
       ON photon_reactions(session, server, recipient, attempted_at);

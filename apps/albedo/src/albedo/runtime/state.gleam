@@ -58,6 +58,9 @@ pub type Installed {
     /// included, so saved schedules keep firing as they did when the registry
     /// read the ledger itself.
     schedules: List(fn(store.Store, Int) -> Result(List(extension.Due), String)),
+    /// The session cleaners of every declared extension, quarantined ones
+    /// included, so a quarantined extension's rows still clean up on deletion.
+    cleaners: List(extension.Cleaner),
     /// The key environment lookups of every declared extension, quarantined
     /// ones included, which every key account reader is given.
     keys: KeyEnvironment,

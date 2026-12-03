@@ -113,30 +113,22 @@ fn failure(error: command.StateError) -> api.Failure {
   }
 }
 
-/// The bridge answers JSON; a list of ids comes back out of it.
-fn strings(
-  value: json.Json,
-  decoder: decode.Decoder(List(String)),
-) -> Result(List(String), api.Failure) {
-  json.parse(json.to_string(value), decoder)
-  |> result.replace_error(api.Failure(
-    500,
-    "queue_unreadable",
-    "queue unreadable",
-  ))
+fn unreadable() -> api.Failure {
+  api.Failure(500, "queue_unreadable", "queue unreadable")
 }
 
 fn ids(
   daemon: extension.Daemon,
   session: String,
 ) -> Result(List(String), api.Failure) {
-  daemon.session_state(session).state(
-    command.QueueRead(mail.pending_limit, fn(items, _) {
-      json.array(items, fn(item: queue.Item) { json.string(item.id) })
-    }),
-  )
-  |> result.map_error(failure)
-  |> result.try(strings(_, decode.list(decode.string)))
+  case
+    daemon.session_state(session).state(command.QueueRead(mail.pending_limit))
+  {
+    Ok(command.Queued(items, _)) ->
+      Ok(list.map(items, fn(item: queue.Item) { item.id }))
+    Ok(_) -> Error(unreadable())
+    Error(error) -> Error(failure(error))
+  }
 }
 
 fn drop(
@@ -144,12 +136,11 @@ fn drop(
   session: String,
   ids: List(String),
 ) -> Result(List(String), api.Failure) {
-  daemon.session_state(session).state(command.QueueDrop(ids))
-  |> result.map_error(failure)
-  |> result.try(strings(
-    _,
-    decode.field("dropped", decode.list(decode.string), decode.success),
-  ))
+  case daemon.session_state(session).state(command.QueueDrop(ids)) {
+    Ok(command.QueueDropped(dropped)) -> Ok(dropped)
+    Ok(_) -> Error(unreadable())
+    Error(error) -> Error(failure(error))
+  }
 }
 
 fn arrange(
@@ -170,18 +161,20 @@ fn page(
     actions(session)
     |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
   )
-  daemon.session_state(session).state(
-    command.QueueRead(shown, fn(items, total) {
-      json.object([
-        #("items", json.array(items, queue.item_json)),
-        #("total", json.int(total)),
-        #("limit", json.int(mail.pending_limit)),
-        #("page", descriptor(actions, items, total)),
-      ])
-    }),
-  )
-  |> result.map(api.reply(200, _))
-  |> result.map_error(failure)
+  case daemon.session_state(session).state(command.QueueRead(shown)) {
+    Ok(command.Queued(items, total)) ->
+      Ok(api.reply(
+        200,
+        json.object([
+          #("items", json.array(items, queue.item_json)),
+          #("total", json.int(total)),
+          #("limit", json.int(mail.pending_limit)),
+          #("page", descriptor(actions, items, total)),
+        ]),
+      ))
+    Ok(_) -> Error(unreadable())
+    Error(error) -> Error(failure(error))
+  }
 }
 
 fn descriptor(

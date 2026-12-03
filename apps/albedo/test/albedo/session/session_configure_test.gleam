@@ -42,7 +42,7 @@ fn catalog() -> h.Catalog {
 
 fn state(harness: h.Harness, op: command.StateOp) -> Result(String, String) {
   case command_state.context(harness.id).state(op) {
-    Ok(value) -> Ok(json.to_string(value))
+    Ok(value) -> Ok(json.to_string(command.result_json(value)))
     Error(error) -> Error(command.state_error_text(error))
   }
 }

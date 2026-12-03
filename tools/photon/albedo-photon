@@ -8,7 +8,7 @@ import {
   ErrorCode,
   ValidationError,
 } from '@photon-ai/advanced-imessage/grpc';
-import { BridgeError, replayBatch } from './bridge.mjs';
+import { BridgeError, eventFrame, replayBatch, within } from './bridge.mjs';
 import { formatMessage } from './markdown.mjs';
 import { manage, managedConnection, readPairing } from './spectrum.mjs';
 
@@ -50,18 +50,37 @@ process.stdout.on('error', (error) => {
   }
   throw error;
 });
+function writeLine(line) {
+  if (!closed) process.stdout.write(line + '\n');
+}
 function writeFrame(frame) {
-  if (!closed) process.stdout.write(JSON.stringify(frame) + '\n');
+  writeLine(JSON.stringify(frame));
 }
 const stop = new AbortController();
 let pendingAck;
+// The daemon's frame, text, and GUID limits, from its `start` command.
+let limits;
+
+// The daemon acknowledges an event once its ledger records it, usually within
+// milliseconds. An acknowledgement that never comes would stall replay, so
+// the helper ends instead; the daemon restarts it, and it replays the event.
+const ackTimeoutMs = 300_000;
 
 async function publish(sequence, message) {
-  const acknowledged = new Promise((resolve) => {
-    pendingAck = { sequence, resolve };
-  });
-  writeFrame({ type: 'event', sequence, message });
-  await acknowledged;
+  try {
+    await within(
+      () =>
+        new Promise((resolve, reject) => {
+          stop.signal.throwIfAborted();
+          pendingAck = { sequence, resolve, reject };
+          writeLine(eventFrame(sequence, message, limits));
+        }),
+      ackTimeoutMs,
+      'Photon event was not acknowledged',
+    );
+  } finally {
+    pendingAck = undefined;
+  }
 }
 
 async function receive(client, chatGuid, sequence, assignedNumber) {
@@ -221,6 +240,15 @@ async function run(commands) {
   ) {
     throw new BridgeError('Invalid Photon start cursor');
   }
+  if (
+    !['frame', 'text', 'guid'].every(
+      (name) =>
+        Number.isSafeInteger(start.limits?.[name]) && start.limits[name] > 0,
+    )
+  ) {
+    throw new BridgeError('Invalid Photon start limits');
+  }
+  limits = start.limits;
   const projectPath = process.env.PHOTON_PROJECT_FILE;
   const connection = projectPath
     ? await connectedProject(projectPath)
@@ -245,6 +273,7 @@ async function run(commands) {
       closed = true;
       stop.abort();
       receiving.catch(() => {});
+      pendingAck?.reject(new BridgeError('Photon connection closed'));
       await actions;
     }
   } finally {

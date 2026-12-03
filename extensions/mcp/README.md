@@ -41,8 +41,9 @@ environment references. Instead, the transport resolves them when it starts.
 [`secrets.gleam`](src/albedo_ext_mcp/secrets.gleam) reads a server's
 `creds.json` entry through `credentials.mcp_secrets` in
 [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
-and refuses files that are not regular files, exceed 1 MiB, or grant group or
-other permissions.
+and refuses files that are not regular files, exceed
+`settings_store.document_bytes` (2 MiB, the bound the shared writer uses), or
+grant group or other permissions.
 [`events_config.gleam`](src/albedo_ext_mcp/events_config.gleam) reads configured
 server definitions through `settings.read_extension_section` in
 [`albedo_sdk/settings`](../../packages/albedo_sdk/src/albedo_sdk/settings.gleam).
@@ -145,7 +146,9 @@ Python kernel, resuming after daemon restart even for idle sessions. Every
 second it wakes pairs with due subscriptions. Idle workers recheck once a minute
 and close connections when none remain.
 
-Before starting a worker, the manager checks session standing. Disabling `mcp`
+Before starting a worker, the manager checks session standing through
+`selection.deliverable(db, session, "mcp")` in
+[`extension.gleam`](src/albedo_ext_mcp/extension.gleam). Disabling `mcp`
 globally or per session, or moving or importing a session, suspends polling, and
 suspended sessions recheck once a minute. Closed children and peers have their
 subscriptions (including paused ones) removed, and a 10-minute sweep cleans up
@@ -154,18 +157,28 @@ closed sessions whose subscriptions are never due.
 Every network step (open, list, and each poll) takes one of eight FIFO leases.
 Workers waiting a minute without a lease leave their poll due. Event-type
 list-change bursts coalesce into one invalidation. A poll rejected with
-`HeaderMismatch` (`-32020`) refreshes event types and retries once. The manager
-stops before storage closes.
+`HeaderMismatch` (`-32020`) refreshes event types and retries once.
+`start_events` runs the manager under a `OneForOne` supervisor with
+`supervisor.restart_tolerance(intensity: 10, period: 60)` and stops it before
+storage closes.
 
 ### Cursors, deduplication, and limits
 
 [`events_ledger.gleam`](src/albedo_ext_mcp/events_ledger.gleam) stores
 subscriptions and cursors in `mcp_event_subscriptions`. Cursor advancement,
-recent event IDs, and inbox insertion commit in one transaction. A full inbox
-leaves the cursor unchanged for retry. Unsubscribing stops polling without
-clearing already queued inbox letters. Subscriptions transfer with sessions, and
-changed server fingerprints pause the subscription instead of replaying an old
-cursor against a changed server. `resume` also refuses a stale fingerprint.
+recent event IDs, and inbox insertion commit in one transaction. That
+transaction checks again that the session takes MCP events, through the
+`events_ledger.Deliverable` check that
+[`extension.gleam`](src/albedo_ext_mcp/extension.gleam) supplies. The check runs
+`selection.deliverable_in` on the transaction's connection, which reads the
+published global default there, so a default change that commits first refuses
+the letter and the shared ledger module reads no capability itself. A session
+that disabled `mcp`, moved, or started importing while the poll ran gets no
+letter, and its cursor stays unchanged. A full inbox leaves the cursor unchanged
+for retry. Unsubscribing stops polling without clearing already queued inbox
+letters. Subscriptions transfer with sessions, and changed server fingerprints
+pause the subscription instead of replaying an old cursor against a changed
+server. `resume` also refuses a stale fingerprint.
 
 `truncated: true` warns that events may have been missed. Empty polls do not
 wake the model, so `truncated` stays visible in `subscriptions()` and arrives

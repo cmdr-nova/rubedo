@@ -12,6 +12,7 @@ import albedo_sdk/credential_store
 import albedo_sdk/credentials
 import albedo_sdk/key_accounts
 import albedo_sdk/key_environment
+import albedo_sdk/model_lists
 import albedo_sdk/oauth
 import albedo_sdk/profiles
 import albedo_sdk/settings
@@ -19,9 +20,11 @@ import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import qcheck
 
@@ -366,4 +369,93 @@ fn pack_bytes(codes: List(Int), acc: BitArray) -> BitArray {
     [] -> acc
     [code, ..rest] -> pack_bytes(rest, <<acc:bits, code:8>>)
   }
+}
+
+pub fn renewal_releases_the_settings_lock_while_waiting_for_the_provider_test() -> Nil {
+  with_temp_dir("renewal", fn(home) {
+    let path = albedo_file.join(home, "creds.json")
+    let assert Ok(Nil) =
+      albedo_file.write(path, <<
+        "{\"accounts\":{\"provider\":{\"id\":\"one\",\"access\":\"old\",\"_albedo_account_id\":\"one\"}}}":utf8,
+      >>)
+    let decoder = {
+      use id <- decode.field("id", decode.string)
+      use token <- decode.field("access", decode.string)
+      decode.success(#(id, token))
+    }
+    let assert Ok([account]) = credentials.accounts(home, "provider", decoder)
+    let entered = process.new_subject()
+    let answers = process.new_subject()
+    let run = fn() {
+      process.send(
+        answers,
+        credentials.renew(
+          account,
+          decoder,
+          fn(value) { value.0 },
+          fn(value) { json.object([#("access", json.string(value.1))]) },
+          fn(value) {
+            case value.1 {
+              "old" -> {
+                let resume = process.new_subject()
+                process.send(entered, resume)
+                use Nil <- result.map(
+                  process.receive(resume, 10_000)
+                  |> result.replace_error("refresh gate timed out"),
+                )
+                #(value.0, "new")
+              }
+              _ -> Ok(value)
+            }
+          },
+        ),
+      )
+    }
+    let _ = process.spawn_unlinked(run)
+    let assert Ok(resume) = process.receive(entered, 10_000)
+    let _ = process.spawn_unlinked(run)
+    let reader = process.new_subject()
+    let _ =
+      process.spawn_unlinked(fn() {
+        process.send(reader, credentials.accounts(home, "provider", decoder))
+      })
+    let read_before_resume = process.receive(reader, 10_000)
+    process.send(resume, Nil)
+    let assert Ok(Ok([previous])) = read_before_resume
+    assert credentials.value(previous) == #("one", "old")
+    let assert Ok(Ok(first)) = process.receive(answers, 10_000)
+    let assert Ok(Ok(second)) = process.receive(answers, 10_000)
+    assert credentials.value(first) == #("one", "new")
+    assert credentials.value(second) == #("one", "new")
+    Nil
+  })
+}
+
+pub fn model_list_caches_keep_homes_separate_test() -> Nil {
+  with_temp_dir("lists_a", fn(first) {
+    with_temp_dir("lists_b", fn(second) {
+      let saved = albedo_env.lookup("ALBEDO_HOME")
+      albedo_protect.finally(
+        fn() {
+          albedo_env.set("ALBEDO_HOME", first)
+          let owner = ids.random_hex(8)
+          assert model_lists.refetch(owner, "shared", fn() { Ok(["first"]) })
+            == Ok(["first"])
+          albedo_env.set("ALBEDO_HOME", second)
+          assert model_lists.saved(owner, "shared") == Error(Nil)
+          assert model_lists.refetch(owner, "shared", fn() { Ok(["second"]) })
+            == Ok(["second"])
+          albedo_env.set("ALBEDO_HOME", first)
+          assert model_lists.saved(owner, "shared") == Ok(["first"])
+          Nil
+        },
+        fn() {
+          case saved {
+            Some(home) -> albedo_env.set("ALBEDO_HOME", home)
+            None -> albedo_env.unset("ALBEDO_HOME")
+          }
+        },
+      )
+    })
+  })
 }

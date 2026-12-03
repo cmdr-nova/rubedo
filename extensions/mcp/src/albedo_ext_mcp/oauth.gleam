@@ -202,12 +202,16 @@ fn refresh(
       case token_request(saved, form) {
         Tokens(tokens) -> {
           let next = with_tokens(saved, tokens, field(saved, "scope"))
-          update(home, name, url, fn(_) { next })
+          use _ <- result.try(update(home, name, url, fn(_) { next }))
           Ok(text(next, "access"))
         }
         Refused(_) -> {
           let reason = "the saved sign-in expired; sign in again"
-          update(home, name, url, fn(current) { needs_sign_in(current, reason) })
+          use _ <- result.try(
+            update(home, name, url, fn(current) {
+              needs_sign_in(current, reason)
+            }),
+          )
           Error(reason)
         }
         Unasked(reason) ->
@@ -223,7 +227,9 @@ fn refresh(
     }
     None -> {
       let reason = "the sign-in expired; sign in again"
-      update(home, name, url, fn(current) { needs_sign_in(current, reason) })
+      use _ <- result.try(
+        update(home, name, url, fn(current) { needs_sign_in(current, reason) }),
+      )
       Error(reason)
     }
   }
@@ -252,13 +258,17 @@ pub fn challenged(
         "the server needs wider access ("
         <> wider
         <> "); sign in again to grant it"
-      update(home, name, url, fn(current) {
-        current
-        |> dict.insert("stepUp", dynamic.string(wider))
-        |> dict.insert("reason", dynamic.string(reason))
-        |> with_challenge(metadata, None)
-      })
-      reason
+      let saved =
+        update(home, name, url, fn(current) {
+          current
+          |> dict.insert("stepUp", dynamic.string(wider))
+          |> dict.insert("reason", dynamic.string(reason))
+          |> with_challenge(metadata, None)
+        })
+      case saved {
+        Ok(_) -> reason
+        Error(error) -> error
+      }
     }
     _, _ -> {
       let reason = case option.then(record(home, name, url), text(_, "state")) {
@@ -267,10 +277,14 @@ pub fn challenged(
         Some("signed_out") -> "signed out"
         _ -> "the server asks you to sign in"
       }
-      update(home, name, url, fn(current) {
-        needs_sign_in(current, reason) |> with_challenge(metadata, scope)
-      })
-      reason
+      let saved =
+        update(home, name, url, fn(current) {
+          needs_sign_in(current, reason) |> with_challenge(metadata, scope)
+        })
+      case saved {
+        Ok(_) -> reason
+        Error(error) -> error
+      }
     }
   }
 }
@@ -935,9 +949,12 @@ fn register(
                   #("clientSecret", secret),
                   #("authMethod", dynamic.string(method)),
                 ])
-              update(plan.home, plan.name, plan.url, fn(current) {
-                dict.insert(current, "registration", to_dynamic(registration))
-              })
+              use _ <- result.try(
+                update(plan.home, plan.name, plan.url, fn(current) {
+                  dict.insert(current, "registration", to_dynamic(registration))
+                })
+                |> result.map_error(Failed),
+              )
               Ok(Registered(id, secret, dynamic.string(method)))
             }
             None ->
@@ -1332,33 +1349,31 @@ fn update(
   name: String,
   url: String,
   change: fn(Object) -> Object,
-) -> Nil {
-  let _ =
-    credentials.update_section(home, "mcp", fn(servers) {
-      use secrets <- result.map(
-        dict.get(servers, name)
-        |> result.unwrap(to_dynamic(dict.new()))
-        |> decode.run(object_decoder())
-        |> result.replace_error("invalid settings"),
-      )
-      let current = case owned(to_dynamic(secrets), url) {
-        Ok(current) -> current
-        Error(Nil) ->
-          dict.from_list([
-            #("resource", dynamic.string(url)),
-            #("state", dynamic.string("needs_sign_in")),
-          ])
+) -> Result(Nil, String) {
+  credentials.update_section(home, "mcp", fn(servers) {
+    use secrets <- result.map(
+      dict.get(servers, name)
+      |> result.unwrap(to_dynamic(dict.new()))
+      |> decode.run(object_decoder())
+      |> result.replace_error("invalid settings"),
+    )
+    let current = case owned(to_dynamic(secrets), url) {
+      Ok(current) -> current
+      Error(Nil) ->
+        dict.from_list([
+          #("resource", dynamic.string(url)),
+          #("state", dynamic.string("needs_sign_in")),
+        ])
+    }
+    let next = change(current)
+    case next == current {
+      True -> servers
+      False -> {
+        let secrets = dict.insert(secrets, "oauth", to_dynamic(next))
+        dict.insert(servers, name, to_dynamic(secrets))
       }
-      let next = change(current)
-      case next == current {
-        True -> servers
-        False -> {
-          let secrets = dict.insert(secrets, "oauth", to_dynamic(next))
-          dict.insert(servers, name, to_dynamic(secrets))
-        }
-      }
-    })
-  Nil
+    }
+  })
 }
 
 // ---- values -------------------------------------------------------------

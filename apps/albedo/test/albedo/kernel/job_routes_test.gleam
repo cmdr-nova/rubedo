@@ -64,8 +64,8 @@ fn saved_book(home: String) -> Nil {
 fn daemon(home: String, ledger: store.Store) -> extension.Daemon {
   let state = fn(op) {
     case op {
-      command.KernelRead(read) -> read(None)
-      command.KernelStopJob("j1") -> Ok(json.null())
+      command.KernelRead -> Ok(command.AttachedKernel(None))
+      command.KernelStopJob("j1") -> Ok(command.JsonState(json.null()))
       command.KernelStopJob(_) -> Error(command.JobNotFound)
       _ -> panic as "the job routes asked for another operation"
     }
@@ -81,7 +81,7 @@ fn daemon(home: String, ledger: store.Store) -> extension.Daemon {
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
     fn(_, _) { "" },
-    fn(session) { command.Context(state, session) },
+    fn(session) { command.Context(state, session, fn() { Error(Nil) }) },
     fn(_) { Ok(session_control.RunningState(True)) },
     fn() { Error(Nil) },
     jobs.capability(home),

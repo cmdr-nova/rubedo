@@ -266,7 +266,7 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertTrue(reply["ok"])
         self.assertIn("handle", reply)
         value = reply["value"]
-        self.assertEqual(value["__list__"], "albedo_plugins.files.Rows")
+        self.assertEqual(value["__list__"], "albedo_file_values.Rows")
         self.assertEqual(value["items"][0]["__class__"], "albedo_plugins.files.Match")
         self.assertEqual(value["items"][0]["fields"]["line"], 1)
         self.assertEqual(len(value["items"]), 2)

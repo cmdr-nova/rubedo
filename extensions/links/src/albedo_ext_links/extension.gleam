@@ -12,7 +12,7 @@ import albedo_ext_links/presence.{type Presence, Gone}
 import albedo_ext_links/service
 import albedo_ext_links/transfer
 import albedo_sdk/capability
-import albedo_sdk/command.{Argument}
+import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/hosts.{type Hosts}
@@ -49,17 +49,6 @@ pub fn extension() -> extension.Extension {
         command.resource(
           "/link",
           "Show the workspaces linked with this one, or change them: add <workspace>, remove <workspace>. Linked workspaces share memory and work items; each keeps its own, so removing one loses nothing.",
-          [
-            Argument("action", "what to change; omit to list the links", False, [
-              "add", "remove",
-            ]),
-            Argument(
-              "details",
-              "add: <path or host:/path> · remove: <workspace as listed>",
-              False,
-              [],
-            ),
-          ],
         ),
       ]),
       extension.ClientPlugin([

@@ -33,35 +33,38 @@ pub fn adapter() -> transfer.Adapter {
 fn activate(
   context: transfer.Activation,
   db: sqlight.Connection,
-) -> Result(Nil, String) {
-  list.try_each(context.sessions, fn(session) {
-    use open <- result.try(ledger.open_in(db, session))
-    case open {
-      [] -> Ok(Nil)
-      _ -> {
-        let lines =
-          list.map(open, fn(item) {
-            "- #" <> int.to_string(item.id) <> " " <> item.text
+) -> Result(List(String), String) {
+  use _ <- result.map(
+    list.try_each(context.sessions, fn(session) {
+      use open <- result.try(ledger.open_in(db, session))
+      case open {
+        [] -> Ok(Nil)
+        _ -> {
+          let lines =
+            list.map(open, fn(item) {
+              "- #" <> int.to_string(item.id) <> " " <> item.text
+            })
+          let text =
+            "This session moved to another daemon. Its open checklist items came with it, renumbered:\n"
+            <> string.join(lines, "\n")
+          let display =
+            int.to_string(list.length(open)) <> " open checklist items moved"
+          input.Input(
+            ..input.note(session, "checklist", display, text),
+            key: input.Latest("checklist:moved:" <> session),
+          )
+          |> context.inbox.post_in(db, _)
+          |> result.replace(Nil)
+          |> result.try_recover(fn(refused) {
+            case refused {
+              // The note is a courtesy: a full inbox must not fail the move.
+              input.Full -> Ok(Nil)
+              input.Failed(reason) -> Error(reason)
+            }
           })
-        let text =
-          "This session moved to another daemon. Its open checklist items came with it, renumbered:\n"
-          <> string.join(lines, "\n")
-        let display =
-          int.to_string(list.length(open)) <> " open checklist items moved"
-        input.Input(
-          ..input.note(session, "checklist", display, text),
-          key: input.Latest("checklist:moved:" <> session),
-        )
-        |> context.inbox.post_in(db, _)
-        |> result.replace(Nil)
-        |> result.try_recover(fn(refused) {
-          case refused {
-            // The note is a courtesy: a full inbox must not fail the move.
-            input.Full -> Ok(Nil)
-            input.Failed(reason) -> Error(reason)
-          }
-        })
+        }
       }
-    }
-  })
+    }),
+  )
+  []
 }

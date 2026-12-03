@@ -33,3 +33,7 @@ CREATE TABLE IF NOT EXISTS photon_checkpoints (
       server TEXT NOT NULL, recipient TEXT NOT NULL, send_key TEXT NOT NULL,
       client_id TEXT NOT NULL, text TEXT NOT NULL, sent_guid TEXT,
       PRIMARY KEY (session, server, recipient, send_key));
+    CREATE TABLE IF NOT EXISTS photon_pairing (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      generation INTEGER NOT NULL,
+      session TEXT, server TEXT, recipient TEXT);

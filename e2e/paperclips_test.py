@@ -19,20 +19,20 @@ import unittest
 from harness import Albedo, Provider, exclusive, exclusive_class, python, text
 
 VENT = (
-    "v = await vent('harness', 'a background job stopped responding',"
+    "v = await paperclips.vent('harness', 'a background job stopped responding',"
     " suggestion='report the blocked job', title='job stalled')\n"
     "print(v['id'])"
 )
 
-READ_BACK = "print([(v['id'], v['status']) for v in await vents()])"
+READ_BACK = "print([(v['id'], v['status']) for v in await paperclips.list()])"
 
 # Prints the vent this session filed, then the whole global listing: the
 # second line proves another session's vent is visible to the model.
 VENT_AND_LIST = (
-    "v = await vent('harness', 'a background job stopped responding',"
+    "v = await paperclips.vent('harness', 'a background job stopped responding',"
     " suggestion='report the blocked job', title='job stalled')\n"
     "print(v['id'])\n"
-    "print([v['id'] for v in await vents()])"
+    "print([v['id'] for v in await paperclips.list()])"
 )
 
 READER_TURN = "print('the reader turns')"
@@ -42,7 +42,7 @@ RESOLVE = (
     "vent_id = v['id']\n"
     "for note in ('  ', 'the blocked job now reports its state', 'again'):\n"
     "    try:\n"
-    "        v = await resolve_vent(vent_id, note)\n"
+    "        v = await paperclips.resolve(vent_id, note)\n"
     "        print('resolved:', v['status'], v['resolution'])\n"
     "    except Exception as error:\n"
     "        print('refused:', error)"

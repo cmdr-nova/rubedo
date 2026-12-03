@@ -18,11 +18,6 @@ Warming also requires a matching TTL and at least `warm.minCachedTokens`
 (default `1024`) of cached input plus cache-creation tokens on the captured
 call.
 
-- Budgeted thinking cannot be warmed because Anthropic requires the thinking
-  budget below `max_tokens` (so a 1-token ping fails, and dropping thinking
-  breaks the prefix). `anthropic-api` refuses such a ping before sending, ending
-  warming for that idle stretch. Adaptive thinking has no budget and warms
-  normally.
 - Explicit cache marks supply their shortest TTL. Otherwise, the first clock
   tier of a matching `Refresh` or `Fixed` entry in the
   [cache TTL table](../../robot-docs/cache-ttl.md) supplies the TTL (see
@@ -46,9 +41,11 @@ call.
 
 ## Background requests and restoration
 
-`ping` clones the captured request with `patient = False` and
-`max_output_tokens = 1` (Chat Completions) or `16` (Responses), preserving its
-prefix identity through `Session.call`.
+`ping` clones the captured request with `patient = False` and preserves its
+prefix identity through `Session.call`. It sets an output cap of 16 for
+Responses and 1 for Chat Completions. Claude on Chat Completions gets 5024
+tokens so the request can carry the minimum 1024 thinking tokens and 4000 tokens
+reserved for output.
 
 After a daemon restart,
 [`session_last_call.gleam`](../../apps/albedo/src/albedo/session/session_last_call.gleam)

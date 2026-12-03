@@ -267,12 +267,18 @@ pub fn runtime_killed_during_preparation_ends_the_owned_resource_test() -> Nil {
   prepare_async(host, "victim", workspace, reply)
   let #(_, preparer, resource) = await_started(notes)
   await_entered(notes, "gated")
+  // A store can stop while the preparation worker is inside an extension.
+  assert store.close(runtime.ledger(host)) == Ok(Nil)
   process.kill(runtime_pid(host))
   await_down(resource)
   // The preparation worker was still at its gate when the resource ended.
   process.is_alive(preparer) |> should.be_true
+  let monitor = process.monitor(preparer)
   process.send(release, Nil)
-  await_down(preparer)
+  assert process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down.reason })
+    |> process.selector_receive(10_000)
+    == Ok(process.Normal)
   scratch.cleanup(workspace)
 }
 

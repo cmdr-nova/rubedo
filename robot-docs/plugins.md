@@ -128,6 +128,19 @@ in [work](../extensions/work/src/albedo_ext_work/extension.gleam) and
 Use `context.workspace` for their loaded workspace. The database's desired
 workspace and the process working directory can differ from it.
 
+Kernel RPC methods take argument objects. Use
+[`rpc.args`](../packages/albedo_sdk/src/albedo_sdk/rpc.gleam) with the keys the
+method accepts, including optional keys. The kernel receives one error envelope
+with a code and message. Bindings use [`scoped_host`](../python/albedo_api.py)
+to raise an extension-specific `HostError` subtype while preserving both fields.
+Keep configuration reads in host routes that return only the fields the binding
+needs.
+
+Routes with the `Intake` capability read the listener port from
+`host.Context.intake_port`. Static commands read the same capability through
+their
+[`command.Invocation`](../packages/albedo_sdk/src/albedo_sdk/command.gleam).
+
 ## Image generation drivers
 
 `ImagegenPlugin` contributes a named
@@ -210,9 +223,10 @@ does not track. Core reads the follower list with `runtime.followers`.
   [the worktree service](../apps/albedo/src/albedo/workspace/worktree.gleam),
   which extensions reach through the `worktrees` capability.
 
-`lcm-memory` follows forks and truncations for the LCM graph. `work` follows
-worktree removal for the work ledger. `links` checks legacy memberships after
-either change.
+`lcm-memory` follows forks and truncations for the LCM graph. `notes`,
+`rolling`, and `snapcompact-memory` follow truncations for their saved state.
+`work` and `personas` follow worktree removal for their workspace rows. `links`
+checks legacy memberships after either change.
 
 ### LinkedSummaryPlugin
 
@@ -291,8 +305,8 @@ no variant for them and the compiler rejects returning one. Install checks the
 default selection again after startup, so a returned tool, command, route, or
 Python module that clashes quarantines its extension. Declarations that need no
 started resource stay in the static plugin list. The
-[Discord extension](../extensions/discord/README.md#bot-process) returns its
-routes, service, and transfer adapter this way, and the
+[Discord extension](../extensions/discord/README.md#bot-process-and-transfers)
+returns its routes, service, and transfer adapter this way, and the
 [image generation extension](../extensions/imagegen/README.md#cancellation-and-recovery)
 returns the prepared contribution whose routes reach its call admission.
 
@@ -363,6 +377,10 @@ enabled globally. Session selection does not control these routes. The
 [daemon ingress](../apps/albedo/src/albedo/lifecycle/server.gleam) applies the
 service's admission policy before calling its handler. After a successful
 feature write, call the supplied `Daemon.invalidate` callback to notify clients.
+An RPC or command that writes the same rows calls `host.Context.invalidate` or
+`command.Invocation.invalidate` the same way. Each needs the `Invalidate`
+capability. Percent-encode a session ID or other path value in the URLs it
+names.
 
 A route that acts on a session named in its path, such as the
 [run jobs](../extensions/run/src/albedo_ext_run/service.gleam) and
@@ -380,12 +398,40 @@ current port. Every `Daemon` field except `home`, `storage`, and `origins` is a
 [capability](extensions.md#extension-capabilities), and `extension.service`
 replaces each undeclared capability with a denying stand-in.
 
+[`service.routes(body_limit, build)`](../packages/albedo_sdk/src/albedo_sdk/service.gleam)
+supplies daemon-token authentication and a fixed body limit, and dispatches the
+buffered request against the `http_api.Route` list that `build` returns for the
+daemon. Each route names a method, a path pattern of `Lit`, `Param`, and a tail
+`Rest` segment, the representation it serves, its accepted query parameters, and
+its body kind.
+[`http_api.dispatch`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam)
+checks them in this order before the handler runs:
+
+1. An unmatched path returns `404`. A matched path with another method returns
+   `405` with an `Allow` header. When patterns of different shapes match one
+   path, only the most specific name the resource. A literal segment outranks a
+   `Param`, which outranks `Rest`, and a pattern that ends outranks a `Rest`
+   that matched nothing, so `/x` answers for `/x` even beside `/x/*`.
+2. The `Accept` header must allow the route's representation.
+   `JsonRepresentation` serves JSON whenever the client accepts it at any
+   quality, as core routes do, and refuses with `406` only a client that does
+   not accept JSON. `JsonOrEvents` reports the client's preferred one in
+   `Matched.wants_events`.
+3. An unknown or repeated query parameter returns `400`.
+4. `JsonBody` decodes a strict JSON body, and `EmptyBody` refuses any body.
+
+The handler receives the captured path parameters, the query, and the decoded
+body as `Matched`. Because routing finishes first, a handler never decodes
+parameters or reads SQLite for a request that would fail routing. Use
+`http_api.limit_parameter`, which refuses `limit` outside `1..maximum`, and
+`http_api.page_cursor`, which returns a `PageStateError` that
+`http_api.page_failure` maps to a problem response rather than silently
+restarting the page. A `204` response carries no body.
+
 [`service.json(body_limit, handle)`](../packages/albedo_sdk/src/albedo_sdk/service.gleam)
-supplies daemon-token authentication and a fixed body limit. Its handler
-receives the daemon, path segments below the mount, and a buffered
-`Request(BitArray)`. It returns a response or `http_api.Failure`. The adapter
-renders failures as problem responses and rejects negotiation that selects an
-event stream with `406 not_acceptable`.
+remains for services that route by hand. Its handler receives the daemon, path
+segments below the mount, and a buffered `Request(BitArray)`, and it returns a
+response or `http_api.Failure`. New JSON services use `service.routes`.
 
 [`sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam) owns the
 HTTP contract that extension services share with the daemon. It defines
@@ -400,9 +446,8 @@ definitions and keeps session creation, input admission, ACP attachment, and
 daemon failure codes. Extensions import the SDK module, never the daemon
 adapter.
 
-Route dispatch, query and body decoding, and domain error mapping remain
-extension-owned. Services that stream, serve non-JSON content, or need different
-admission policies use
+Domain error mapping remains extension-owned. Services that stream, serve
+non-JSON content, or need different admission policies use
 [`extension.Service`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
 directly. See
 [Expose a JSON service](../docs/extensions.md#expose-a-json-service) for
@@ -411,9 +456,11 @@ registration steps.
 [`http_api.resource(url, etag, value)`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam)
 encodes resource envelopes. `revision_etag(namespace, id, revision)` formats
 integer-ID validators, and `notification(status)` encodes `NotRequested`,
-`Queued`, or `Failed(detail)`. Callers retain URL and payload selection,
-fingerprint inputs, notification effects, invalidation, transactions, and
-precondition checks.
+`Queued`, or `Failed(detail)`. A mutable resource sends its validator as an
+`ETag` header (`http_api.reply_with_etag`, `created_with_etag`) and takes the
+client's copy back in `If-Match`, not in a body field. Callers retain URL and
+payload selection, fingerprint inputs, notification effects, invalidation,
+transactions, and precondition checks.
 
 ## Client declarations
 

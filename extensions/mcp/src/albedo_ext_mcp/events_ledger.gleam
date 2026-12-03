@@ -15,6 +15,7 @@ import albedo_sdk/session_info
 import albedo_sdk/sessions
 import albedo_sdk/storage
 import albedo_sqlite
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -478,11 +479,22 @@ fn posted(
   )
 }
 
+/// Whether a session still takes MCP events. The extension that runs the
+/// poll supplies it, so this module reads no capability of its own. It runs
+/// inside the acceptance transaction, on its connection, so it must read only
+/// SQLite and never take the settings lock.
+pub type Deliverable =
+  fn(sqlight.Connection, String) -> Bool
+
 /// A full inbox rolls back the cursor and dedup history. Empty polls update
 /// only the subscription, retaining a gap warning until a nonempty delivery.
+/// A session that stopped taking MCP events while the poll ran, whether its
+/// choice or the daemon default changed, gets nothing: its inbox and cursor
+/// stay as they were, so the events arrive if it opts in again.
 pub fn accept(
   scope: storage.Storage,
   inbox: input.Inbox,
+  deliverable: Deliverable,
   observed: Subscription,
   batch: events_wire.Batch,
 ) -> Result(Nil, String) {
@@ -491,6 +503,7 @@ pub fn accept(
     storage.transaction(connection, fn() {
       use row <- result.try(current(connection, observed))
       use _ <- result.try(live(scope, connection, observed.session))
+      use <- bool.guard(!deliverable(connection, observed.session), Ok(Nil))
       use seen <- result.try(
         json.parse(row.seen, decode.list(decode.string))
         |> result.replace_error("invalid stored MCP dedup history"),

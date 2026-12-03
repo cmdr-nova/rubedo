@@ -12,11 +12,11 @@ import albedo_ext_discord/refs
 import albedo_ext_discord/service
 import albedo_json
 import albedo_sdk/rpc
+import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
-import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -59,9 +59,15 @@ fn describe(error: Error) -> #(String, String) {
 
 fn parse(
   args: dynamic.Dynamic,
+  allowed: List(String),
   decoder: decode.Decoder(a),
 ) -> Result(a, Error) {
-  rpc.args(args, decoder, Refused("invalid", "invalid discord arguments"))
+  rpc.args(
+    args,
+    allowed,
+    decoder,
+    Refused("invalid", "invalid discord arguments"),
+  )
 }
 
 fn stored(outcome: Result(a, ledger.Error)) -> Result(a, Error) {
@@ -93,7 +99,7 @@ fn dispatch(
   case method {
     "discord.send" -> {
       use #(channel, content, reply_to, files) <- result.try(
-        parse(args, {
+        parse(args, ["channel", "text", "reply_to", "files"], {
           use channel <- text("channel")
           use content <- text("text")
           use reply_to <- optional_text("reply_to")
@@ -123,7 +129,7 @@ fn dispatch(
     }
     "discord.dm" -> {
       use #(user, content, files) <- result.try(
-        parse(args, {
+        parse(args, ["user", "text", "files"], {
           use user <- text("user")
           use content <- text("text")
           use files <- decode.optional_field(
@@ -158,7 +164,7 @@ fn dispatch(
     }
     "discord.history" -> {
       use #(channel, limit, before) <- result.try(
-        parse(args, {
+        parse(args, ["channel", "limit", "before"], {
           use channel <- text("channel")
           use limit <- decode.optional_field("limit", 20, decode.int)
           use before <- optional_text("before")
@@ -180,7 +186,7 @@ fn dispatch(
     }
     "discord.react" -> {
       use #(channel, message, emoji) <- result.try(
-        parse(args, {
+        parse(args, ["channel", "message", "emoji"], {
           use channel <- text("channel")
           use message <- text("message")
           use emoji <- text("emoji")
@@ -198,6 +204,7 @@ fn dispatch(
       |> result.replace(json.null())
     }
     "discord.channels" -> {
+      use _ <- result.try(parse(args, [], decode.success(Nil)))
       use rows <- result.try(numbered(db, bot))
       Ok(
         json.array(rows, fn(entry) {
@@ -213,6 +220,7 @@ fn dispatch(
       )
     }
     "discord.status" -> {
+      use _ <- result.try(parse(args, [], decode.success(Nil)))
       let status = manager.status(gateway, bot.id)
       let application = service.application(bot, status)
       Ok(
@@ -377,51 +385,54 @@ pub fn media(
   session: String,
   ref: String,
 ) -> Result(BitArray, #(String, String)) {
-  fetch_media(gateway, db, session, ref) |> result.map_error(describe)
+  media_at(gateway, db, settings.home(), session, ref)
+}
+
+pub fn media_at(
+  gateway: manager.Manager,
+  db: storage.Storage,
+  home: String,
+  session: String,
+  ref: String,
+) -> Result(BitArray, #(String, String)) {
+  fetch_media(gateway, db, home, session, ref) |> result.map_error(describe)
+}
+
+pub fn media_chunk(
+  gateway: manager.Manager,
+  db: storage.Storage,
+  session: String,
+  ref: String,
+  offset: Int,
+) -> Result(#(BitArray, Option(Int)), #(String, String)) {
+  media_chunk_at(gateway, db, settings.home(), session, ref, offset)
+}
+
+pub fn media_chunk_at(
+  gateway: manager.Manager,
+  db: storage.Storage,
+  home: String,
+  session: String,
+  ref: String,
+  offset: Int,
+) -> Result(#(BitArray, Option(Int)), #(String, String)) {
+  fetch_media_chunk(gateway, db, home, session, ref, offset)
+  |> result.map_error(describe)
 }
 
 /// The most one reply carries: a kernel frame is at most 8 MiB, and base64
 /// holds four thirds of the bytes it encodes.
 pub const media_page_bytes = 5_242_880
 
-/// One page of a file's bytes from `offset`, and where the next page starts.
-/// A file too large for one frame takes several replies.
-pub fn media_page(
-  bytes: BitArray,
-  offset: Int,
-) -> Result(#(BitArray, Option(Int)), #(String, String)) {
-  let size = bit_array.byte_size(bytes)
-  case offset < 0 {
-    True -> Error(#("invalid", "offset must be nonnegative"))
-    False -> {
-      let take = int.min(media_page_bytes, size - offset)
-      use page <- result.try(
-        bit_array.slice(bytes, offset, take)
-        |> result.replace_error(#(
-          "invalid",
-          "offset is past the end of that discord file",
-        )),
-      )
-      let next = offset + take
-      Ok(
-        #(page, case next < size {
-          True -> Some(next)
-          False -> None
-        }),
-      )
-    }
-  }
-}
-
 const max_media_bytes = 20_971_520
 
-fn fetch_media(
-  gateway: manager.Manager,
+fn prepare_media(
   db: storage.Storage,
+  home: String,
   session: String,
   ref: String,
-) -> Result(BitArray, Error) {
-  use bot <- result.try(stored(ledger.for_session(db, session)))
+) -> Result(#(ledger.Bot, List(#(String, json.Json))), Error) {
+  use bot <- result.try(stored(ledger.for_session_at(db, home, session)))
   use target <- result.try(
     media_refs.parse(ref, bot.id)
     |> result.replace_error(Refused(
@@ -429,24 +440,111 @@ fn fetch_media(
       "use a media ref from a discord event or discord.history()",
     )),
   )
-  use fields <- result.try(media_fields(db, bot, target))
+  use fields <- result.map(media_fields(db, bot, target))
+  #(bot, fields)
+}
+
+fn fetch_media_chunk(
+  gateway: manager.Manager,
+  db: storage.Storage,
+  home: String,
+  session: String,
+  ref: String,
+  offset: Int,
+) -> Result(#(BitArray, Option(Int)), Error) {
+  use _ <- result.try(require_nonnegative(offset))
+  use #(bot, fields) <- result.try(prepare_media(db, home, session, ref))
+  fetch_chunk(gateway, bot, fields, offset)
+}
+
+fn fetch_media(
+  gateway: manager.Manager,
+  db: storage.Storage,
+  home: String,
+  session: String,
+  ref: String,
+) -> Result(BitArray, Error) {
+  use #(bot, fields) <- result.try(prepare_media(db, home, session, ref))
+  fetch_media_pages(gateway, bot, fields, 0, [], 0)
+}
+
+fn fetch_media_pages(
+  gateway: manager.Manager,
+  bot: ledger.Bot,
+  fields: List(#(String, json.Json)),
+  offset: Int,
+  pages: List(BitArray),
+  total: Int,
+) -> Result(BitArray, Error) {
+  use #(page, next) <- result.try(fetch_chunk(gateway, bot, fields, offset))
+  let total = total + bit_array.byte_size(page)
+  use _ <- result.try(media_size(total, max_media_bytes))
+  let pages = [page, ..pages]
+  case next {
+    Some(next_offset) ->
+      fetch_media_pages(gateway, bot, fields, next_offset, pages, total)
+    None -> Ok(bit_array.concat(list.reverse(pages)))
+  }
+}
+
+fn require_nonnegative(offset: Int) -> Result(Nil, Error) {
+  case offset >= 0 {
+    True -> Ok(Nil)
+    False -> Error(Refused("invalid", "offset must be nonnegative"))
+  }
+}
+
+fn fetch_chunk(
+  gateway: manager.Manager,
+  bot: ledger.Bot,
+  fields: List(#(String, json.Json)),
+  offset: Int,
+) -> Result(#(BitArray, Option(Int)), Error) {
+  use _ <- result.try(require_nonnegative(offset))
   use answer <- result.try(
-    ask(gateway, bot, [#("op", json.string("media")), ..fields]),
+    ask(gateway, bot, [
+      #("op", json.string("media")),
+      #("offset", json.int(offset)),
+      #("max_bytes", json.int(media_page_bytes)),
+      ..fields
+    ]),
   )
-  use data <- result.try(
-    decode.run(answer, text("data", decode.success))
+  use #(data, next_offset) <- result.try(
+    decode.run(answer, {
+      use data <- decode.field("data", decode.string)
+      use next_offset <- decode.optional_field(
+        "next_offset",
+        None,
+        decode.optional(decode.int),
+      )
+      decode.success(#(data, next_offset))
+    })
     |> result.replace_error(Refused("discord", unexpected)),
   )
-  use _ <- result.try(media_size(
-    string.byte_size(data),
-    4 * { { max_media_bytes + 2 } / 3 },
-  ))
+  let max_b64 = 4 * { { media_page_bytes + 2 } / 3 }
+  use _ <- result.try(case string.byte_size(data) <= max_b64 {
+    True -> Ok(Nil)
+    False -> Error(Refused("discord", unexpected))
+  })
   use bytes <- result.try(
     bit_array.base64_decode(data)
     |> result.replace_error(Refused("discord", unexpected)),
   )
-  use _ <- result.try(media_size(bit_array.byte_size(bytes), max_media_bytes))
-  Ok(bytes)
+  let size = bit_array.byte_size(bytes)
+  use _ <- result.try(case size <= media_page_bytes {
+    True -> Ok(Nil)
+    False -> Error(Refused("discord", unexpected))
+  })
+  use _ <- result.try(media_size(offset + size, max_media_bytes))
+  use _ <- result.try(case next_offset {
+    None -> Ok(Nil)
+    Some(next) ->
+      case size > 0 && next == offset + size && next <= max_media_bytes {
+        True -> Ok(Nil)
+        False -> Error(Refused("discord", unexpected))
+      }
+  })
+  Ok(#(bytes, next_offset))
 }
 
 fn media_size(size: Int, max: Int) -> Result(Nil, Error) {

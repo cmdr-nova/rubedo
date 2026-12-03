@@ -1136,6 +1136,9 @@ type DiscordBot struct {
 	Detail        *string    `json:"detail" nullable:"true"`
 	Enabled       bool       `json:"enabled"`
 
+	// ETag The bot's configuration revision, as the DiscordBotETag header describes.
+	ETag ETag `json:"etag"`
+
 	// ID Opaque identity. Never infer a resource type or route from its contents.
 	ID        ID      `json:"id"`
 	InviteURL *string `json:"invite_url" nullable:"true"`
@@ -1144,7 +1147,6 @@ type DiscordBot struct {
 	// OwnerID Discord snowflake as decimal text.
 	OwnerID  DiscordID `json:"owner_id"`
 	Requests Counter   `json:"requests"`
-	Revision int64     `json:"revision"`
 
 	// SessionID Opaque identity. Never infer a resource type or route from its contents.
 	SessionID ID              `json:"session_id"`
@@ -1169,11 +1171,10 @@ type DiscordBotPage struct {
 
 // DiscordBotPatch defines model for DiscordBotPatch.
 type DiscordBotPatch struct {
-	Enabled  PatchField[bool]   `json:"enabled,omitempty"`
-	Name     PatchField[string] `json:"name,omitempty"`
-	OwnerID  PatchField[string] `json:"owner_id,omitempty"`
-	Revision int64              `json:"revision"`
-	Token    PatchField[string] `json:"token,omitempty"`
+	Enabled PatchField[bool]   `json:"enabled,omitempty"`
+	Name    PatchField[string] `json:"name,omitempty"`
+	OwnerID PatchField[string] `json:"owner_id,omitempty"`
+	Token   PatchField[string] `json:"token,omitempty"`
 }
 
 // DiscordBotUser defines model for DiscordBotUser.
@@ -3502,8 +3503,8 @@ type ScheduleChange struct {
 
 // ScheduleCreate defines model for ScheduleCreate.
 type ScheduleCreate struct {
-	DelaySeconds *int64 `json:"delay_seconds,omitempty"`
-	EverySeconds *int64 `json:"every_seconds,omitempty"`
+	DelaySeconds *int64 `json:"delay_seconds,omitempty" nullable:"true"`
+	EverySeconds *int64 `json:"every_seconds,omitempty" nullable:"true"`
 	Kind         string `json:"kind"`
 	Prompt       string `json:"prompt"`
 
@@ -3545,7 +3546,7 @@ type SchedulePage struct {
 
 // SchedulePatch Validate complete candidate: once has null repetition; recurring and heartbeat require every_seconds.
 type SchedulePatch struct {
-	DelaySeconds PatchField[int64]         `json:"delay_seconds,omitempty"`
+	DelaySeconds NullablePatchField[int64] `json:"delay_seconds,omitempty" nullable:"true"`
 	EverySeconds NullablePatchField[int64] `json:"every_seconds,omitempty" nullable:"true"`
 	Kind         PatchField[string]        `json:"kind,omitempty"`
 	Prompt       PatchField[string]        `json:"prompt,omitempty"`
@@ -5266,7 +5267,14 @@ type ListArtifactsParams struct {
 
 // DeleteDiscordBotParams defines parameters for DeleteDiscordBot.
 type DeleteDiscordBotParams struct {
-	Revision int64 `form:"revision" json:"revision"`
+	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
+	IfMatch IfMatch `json:"If-Match"`
+}
+
+// PatchDiscordBotParams defines parameters for PatchDiscordBot.
+type PatchDiscordBotParams struct {
+	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
+	IfMatch IfMatch `json:"If-Match"`
 }
 
 // ChangeHonchoSessionJSONBody defines parameters for ChangeHonchoSession.
@@ -6471,27 +6479,27 @@ type ClientInterface interface {
 	// Corresponds with GET /extensions/discord/bots/{bot_id} (the `GetDiscordBot` operationId).
 	GetDiscordBot(ctx context.Context, botID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PatchDiscordBotWithBody Edit a Discord bot at an observed revision
+	// PatchDiscordBotWithBody Edit a Discord bot at an observed ETag
 	//
-	// A token or enabled change restarts or stops the bot process. A stale revision is 412 precondition_failed.
+	// A token or enabled change restarts or stops the bot process. A missing If-Match header is 428 precondition_required and a stale ETag is 412 precondition_failed.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /extensions/discord/bots/{bot_id} (the `PatchDiscordBot` operationId).
-	PatchDiscordBotWithBody(ctx context.Context, botID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PatchDiscordBotWithBody(ctx context.Context, botID ID, params *PatchDiscordBotParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PatchDiscordBotWithApplicationMergePatchPlusJSONBody Edit a Discord bot at an observed revision
+	// PatchDiscordBotWithApplicationMergePatchPlusJSONBody Edit a Discord bot at an observed ETag
 	//
-	// A token or enabled change restarts or stops the bot process. A stale revision is 412 precondition_failed.
+	// A token or enabled change restarts or stops the bot process. A missing If-Match header is 428 precondition_required and a stale ETag is 412 precondition_failed.
 	//
 	// Takes a body of the `application/merge-patch+json` content type.
 	//
 	// Corresponds with PATCH /extensions/discord/bots/{bot_id} (the `PatchDiscordBot` operationId).
-	PatchDiscordBotWithApplicationMergePatchPlusJSONBody(ctx context.Context, botID ID, body PatchDiscordBotApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PatchDiscordBotWithApplicationMergePatchPlusJSONBody(ctx context.Context, botID ID, params *PatchDiscordBotParams, body PatchDiscordBotApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutDiscordChannelWithBody Set how a channel reaches the session
 	//
-	// Delivery off removes the channel; threads follow their parent channel.
+	// Delivery off removes the channel; threads follow their parent channel. Any change to the bot's channels gives it a new DiscordBotETag.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6500,7 +6508,7 @@ type ClientInterface interface {
 
 	// PutDiscordChannel Set how a channel reaches the session
 	//
-	// Delivery off removes the channel; threads follow their parent channel.
+	// Delivery off removes the channel; threads follow their parent channel. Any change to the bot's channels gives it a new DiscordBotETag.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -6514,14 +6522,14 @@ type ClientInterface interface {
 
 	// DeleteDiscordDM Remove a person from the DM allow list
 	//
-	// The owner cannot be removed (400).
+	// The owner cannot be removed (400). Removing a person gives the bot a new DiscordBotETag.
 	//
 	// Corresponds with DELETE /extensions/discord/bots/{bot_id}/dms/{user_id} (the `DeleteDiscordDM` operationId).
 	DeleteDiscordDM(ctx context.Context, botID ID, userID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutDiscordDMWithBody Allow a person to DM the session
 	//
-	// A null name is resolved from Discord when the bot is online. Allowing removes a pending request.
+	// A null name is resolved from Discord when the bot is online. Allowing removes a pending request and gives the bot a new DiscordBotETag.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6530,7 +6538,7 @@ type ClientInterface interface {
 
 	// PutDiscordDM Allow a person to DM the session
 	//
-	// A null name is resolved from Discord when the bot is online. Allowing removes a pending request.
+	// A null name is resolved from Discord when the bot is online. Allowing removes a pending request and gives the bot a new DiscordBotETag.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8799,15 +8807,15 @@ func (c *Client) GetDiscordBot(ctx context.Context, botID ID, reqEditors ...Requ
 	return c.Client.Do(req)
 }
 
-// PatchDiscordBotWithBody Edit a Discord bot at an observed revision
+// PatchDiscordBotWithBody Edit a Discord bot at an observed ETag
 //
-// A token or enabled change restarts or stops the bot process. A stale revision is 412 precondition_failed.
+// A token or enabled change restarts or stops the bot process. A missing If-Match header is 428 precondition_required and a stale ETag is 412 precondition_failed.
 //
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PATCH /extensions/discord/bots/{bot_id} (the `PatchDiscordBot` operationId).
-func (c *Client) PatchDiscordBotWithBody(ctx context.Context, botID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPatchDiscordBotRequestWithBody(c.Server, botID, contentType, body)
+func (c *Client) PatchDiscordBotWithBody(ctx context.Context, botID ID, params *PatchDiscordBotParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchDiscordBotRequestWithBody(c.Server, botID, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -8818,15 +8826,15 @@ func (c *Client) PatchDiscordBotWithBody(ctx context.Context, botID ID, contentT
 	return c.Client.Do(req)
 }
 
-// PatchDiscordBotWithApplicationMergePatchPlusJSONBody Edit a Discord bot at an observed revision
+// PatchDiscordBotWithApplicationMergePatchPlusJSONBody Edit a Discord bot at an observed ETag
 //
-// A token or enabled change restarts or stops the bot process. A stale revision is 412 precondition_failed.
+// A token or enabled change restarts or stops the bot process. A missing If-Match header is 428 precondition_required and a stale ETag is 412 precondition_failed.
 //
 // Takes a body of the `application/merge-patch+json` content type.
 //
 // Corresponds with PATCH /extensions/discord/bots/{bot_id} (the `PatchDiscordBot` operationId).
-func (c *Client) PatchDiscordBotWithApplicationMergePatchPlusJSONBody(ctx context.Context, botID ID, body PatchDiscordBotApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPatchDiscordBotRequestWithApplicationMergePatchPlusJSONBody(c.Server, botID, body)
+func (c *Client) PatchDiscordBotWithApplicationMergePatchPlusJSONBody(ctx context.Context, botID ID, params *PatchDiscordBotParams, body PatchDiscordBotApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchDiscordBotRequestWithApplicationMergePatchPlusJSONBody(c.Server, botID, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -8839,7 +8847,7 @@ func (c *Client) PatchDiscordBotWithApplicationMergePatchPlusJSONBody(ctx contex
 
 // PutDiscordChannelWithBody Set how a channel reaches the session
 //
-// Delivery off removes the channel; threads follow their parent channel.
+// Delivery off removes the channel; threads follow their parent channel. Any change to the bot's channels gives it a new DiscordBotETag.
 //
 // Takes any type of body and a specified content type.
 //
@@ -8858,7 +8866,7 @@ func (c *Client) PutDiscordChannelWithBody(ctx context.Context, botID ID, channe
 
 // PutDiscordChannel Set how a channel reaches the session
 //
-// Delivery off removes the channel; threads follow their parent channel.
+// Delivery off removes the channel; threads follow their parent channel. Any change to the bot's channels gives it a new DiscordBotETag.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -8892,7 +8900,7 @@ func (c *Client) GetDiscordDMs(ctx context.Context, botID ID, reqEditors ...Requ
 
 // DeleteDiscordDM Remove a person from the DM allow list
 //
-// The owner cannot be removed (400).
+// The owner cannot be removed (400). Removing a person gives the bot a new DiscordBotETag.
 //
 // Corresponds with DELETE /extensions/discord/bots/{bot_id}/dms/{user_id} (the `DeleteDiscordDM` operationId).
 func (c *Client) DeleteDiscordDM(ctx context.Context, botID ID, userID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -8909,7 +8917,7 @@ func (c *Client) DeleteDiscordDM(ctx context.Context, botID ID, userID ID, reqEd
 
 // PutDiscordDMWithBody Allow a person to DM the session
 //
-// A null name is resolved from Discord when the bot is online. Allowing removes a pending request.
+// A null name is resolved from Discord when the bot is online. Allowing removes a pending request and gives the bot a new DiscordBotETag.
 //
 // Takes any type of body and a specified content type.
 //
@@ -8928,7 +8936,7 @@ func (c *Client) PutDiscordDMWithBody(ctx context.Context, botID ID, userID ID, 
 
 // PutDiscordDM Allow a person to DM the session
 //
-// A null name is resolved from Discord when the bot is online. Allowing removes a pending request.
+// A null name is resolved from Discord when the bot is online. Allowing removes a pending request and gives the bot a new DiscordBotETag.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -13833,32 +13841,22 @@ func NewDeleteDiscordBotRequest(server string, botID ID, params *DeleteDiscordBo
 		return nil, err
 	}
 
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "revision", params.Revision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
 	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("If-Match", headerParam0)
+
 	}
 
 	return req, nil
@@ -13899,18 +13897,18 @@ func NewGetDiscordBotRequest(server string, botID ID) (*http.Request, error) {
 }
 
 // NewPatchDiscordBotRequestWithApplicationMergePatchPlusJSONBody calls the generic PatchDiscordBot builder with application/merge-patch+json body
-func NewPatchDiscordBotRequestWithApplicationMergePatchPlusJSONBody(server string, botID ID, body PatchDiscordBotApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
+func NewPatchDiscordBotRequestWithApplicationMergePatchPlusJSONBody(server string, botID ID, params *PatchDiscordBotParams, body PatchDiscordBotApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewPatchDiscordBotRequestWithBody(server, botID, "application/merge-patch+json", bodyReader)
+	return NewPatchDiscordBotRequestWithBody(server, botID, params, "application/merge-patch+json", bodyReader)
 }
 
 // NewPatchDiscordBotRequestWithBody constructs an http.Request for the PatchDiscordBot method, with any body, and a specified content type
-func NewPatchDiscordBotRequestWithBody(server string, botID ID, contentType string, body io.Reader) (*http.Request, error) {
+func NewPatchDiscordBotRequestWithBody(server string, botID ID, params *PatchDiscordBotParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -13941,6 +13939,19 @@ func NewPatchDiscordBotRequestWithBody(server string, botID ID, contentType stri
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("If-Match", headerParam0)
+
+	}
 
 	return req, nil
 }

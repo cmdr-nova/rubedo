@@ -7,6 +7,7 @@ import albedo/acp/acp_overlay
 import albedo/http/webhook_intake
 import albedo/kernel/base
 import albedo/kernel/tool as cell_tool
+import albedo/observation/bus
 import albedo/settings/capability_preferences
 import albedo/storage/mail
 import albedo/workspace/instruction_files
@@ -578,18 +579,25 @@ pub fn python_modules(composition: Composition) -> List(String) {
   }
 }
 
-/// The modules a composition of `extensions` loads from their static
-/// declarations, with `hook`: what a spare imports before any session adopts
-/// it. A managed plugin prepares per session, so the modules it adds (an
-/// editor's `mcp`) and whether it hooks are unknown until then; `hook` is
-/// counted because default sessions hook (agents does). An extension whose
-/// module should load early declares it in a `ToolPlugin`.
+/// Imports a spare can make before it knows the session. Preparation still
+/// decides which of the imported modules supply bindings for that session.
 pub fn declared_python_modules(
   extensions: List(extension.Extension),
 ) -> List(String) {
   extensions
-  |> list.flat_map(extension.declared)
-  |> list.flat_map(extension.all_python_modules)
+  |> list.flat_map(fn(owner) {
+    list.flat_map(owner.plugins, fn(plugin) {
+      case plugin {
+        extension.ToolPlugin(
+          python_modules: modules,
+          shared_python_modules: shared,
+          ..,
+        ) -> list.append(modules, shared)
+        extension.PythonPreloadPlugin(modules) -> modules
+        _ -> []
+      }
+    })
+  })
   |> extension.unique_python_modules
   |> list.append(["hook"])
 }
@@ -631,6 +639,7 @@ fn bound_commands(
         candidate,
         composition.ledger,
         composition.selection,
+        bus.invalidate,
       )
     Error(Nil) -> []
   }

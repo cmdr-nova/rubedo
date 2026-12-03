@@ -12,20 +12,27 @@
 //// receipt pages of each live hook must equal the model. A full inbox is
 //// `webhooks_test.full_inbox_refuses_new_delivery_test`.
 
+import albedo/composition/sdk_c_support
 import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/support/store_fixture
 import albedo/transfer/transfers
+import albedo_ext_webhooks/extension as webhooks_ext
 import albedo_ext_webhooks/ledger as webhooks
 import albedo_property
+import albedo_sdk/credentials
+import albedo_sdk/generated/sql/extension_sql
+import albedo_sdk/settings_documents
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
 import qcheck.{type Generator}
 import sqlight
@@ -47,6 +54,7 @@ type Op {
   Accept(hook: Int, key: Option(String), body: Int, signature: Signature)
   Rotate(hook: Int)
   Enable(hook: Int, enabled: Bool)
+  Select(hook: Int, enabled: Bool)
   Delete(hook: Int)
   /// The session reads the letter of the `n`th stored delivery.
   Read(n: Int)
@@ -63,6 +71,7 @@ type Hook {
     secret: String,
     old: String,
     enabled: Bool,
+    selected: Bool,
     live: Bool,
   )
 }
@@ -108,6 +117,7 @@ fn ops() -> List(#(Int, Generator(Op))) {
     }),
     #(1, qcheck.map(hook, Rotate)),
     #(2, qcheck.map2(hook, qcheck.bool(), Enable)),
+    #(2, qcheck.map2(hook, qcheck.bool(), Select)),
     #(1, qcheck.map(hook, Delete)),
     #(3, qcheck.map(qcheck.bounded_int(0, 9), Read)),
   ]
@@ -121,18 +131,31 @@ fn database() -> storage.Storage {
       core_store.tables(),
     )
   let assert Ok(_) = transfers.initialise(db)
-  let db = storage.new(db, "webhooks", webhooks.tables)
+  let assert Ok(Nil) =
+    store.writing(db, fn(connection) {
+      use _ <- result.try(extension_sql.create_session_extensions(connection))
+      albedo_sqlite.run(
+        "INSERT INTO session_extensions(session,name,enabled) VALUES('infra','webhooks',1),('other','webhooks',1)",
+        on: connection,
+        with: [],
+      )
+    })
+  let db =
+    storage.declare(
+      storage.new(db, "webhooks", webhooks.tables),
+      webhooks_ext.uses,
+    )
   let assert Ok(Nil) = webhooks.initialise(db, inbox.extension_inbox())
   db
 }
 
-fn start(db: storage.Storage) -> Model {
+fn start(db: storage.Storage, home: String) -> Model {
   let hooks =
     [#(0, "infra"), #(1, "other")]
     |> list.map(fn(entry) {
       let assert Ok(webhooks.Provisioned(hook, secret)) =
-        webhooks.create(db, webhooks.Human, entry.1, "alerts", None)
-      #(entry.0, Hook(hook.id, entry.1, secret, secret, True, True))
+        webhooks.create_at(db, home, webhooks.Human, entry.1, "alerts", None)
+      #(entry.0, Hook(hook.id, entry.1, secret, secret, True, True, True))
     })
   Model(dict.from_list(hooks), [])
 }
@@ -147,7 +170,7 @@ fn revision(db: storage.Storage, id: String) -> Int {
   found.revision
 }
 
-fn apply(db: storage.Storage, model: Model, op: Op) -> Model {
+fn apply(db: storage.Storage, home: String, model: Model, op: Op) -> Model {
   case op {
     Accept(n, key, b, signature) -> {
       let target = hook(model, n)
@@ -161,9 +184,10 @@ fn apply(db: storage.Storage, model: Model, op: Op) -> Model {
         Missing -> []
       }
       let got =
-        webhooks.accept(
+        webhooks.accept_at(
           db,
           inbox.extension_inbox(),
+          home,
           target.id,
           headers,
           bytes,
@@ -176,28 +200,38 @@ fn apply(db: storage.Storage, model: Model, op: Op) -> Model {
         list.find(model.stored, fn(s) {
           s.hook == n && key != None && s.key == key
         })
-      case b == 3, target.live && target.enabled, signed, earlier {
-        True, _, _, _ -> {
+      case
+        b == 3,
+        target.live && target.enabled,
+        signed,
+        target.selected,
+        earlier
+      {
+        True, _, _, _, _ -> {
           let assert Error(webhooks.Invalid(_)) = got
           model
         }
-        _, False, _, _ -> {
+        _, False, _, _, _ -> {
           assert got == Error(webhooks.NotFound)
           model
         }
-        _, _, False, _ -> {
+        _, _, False, _, _ -> {
           assert got == Error(webhooks.Unauthorized)
           model
         }
-        _, _, _, Ok(previous) if previous.body == b -> {
+        _, _, _, False, _ -> {
+          assert got == Error(webhooks.NotFound)
+          model
+        }
+        _, _, _, _, Ok(previous) if previous.body == b -> {
           assert got == Ok(previous.id)
           model
         }
-        _, _, _, Ok(_) -> {
+        _, _, _, _, Ok(_) -> {
           assert got == Error(webhooks.Conflict)
           model
         }
-        _, _, _, Error(Nil) -> {
+        _, _, _, _, Error(Nil) -> {
           let assert Ok(id) = got
           assert !list.any(model.stored, fn(s) { s.id == id })
           Model(
@@ -213,8 +247,9 @@ fn apply(db: storage.Storage, model: Model, op: Op) -> Model {
         False -> model
         True -> {
           let assert Ok(webhooks.Provisioned(_, secret)) =
-            webhooks.rotate(
+            webhooks.rotate_at(
               db,
+              home,
               webhooks.Human,
               target.session,
               target.id,
@@ -243,14 +278,31 @@ fn apply(db: storage.Storage, model: Model, op: Op) -> Model {
         }
       }
     }
+    Select(n, enabled) -> {
+      let target = hook(model, n)
+      let flag = case enabled {
+        True -> 1
+        False -> 0
+      }
+      let assert Ok(_) =
+        storage.query(db, fn(connection) {
+          albedo_sqlite.run(
+            "INSERT INTO session_extensions(session,name,enabled) VALUES(?,'webhooks',?) ON CONFLICT(session,name) DO UPDATE SET enabled=excluded.enabled",
+            on: connection,
+            with: [sqlight.text(target.session), sqlight.int(flag)],
+          )
+        })
+      set(model, n, Hook(..target, selected: enabled))
+    }
     Delete(n) -> {
       let target = hook(model, n)
       case target.live {
         False -> model
         True -> {
           let assert Ok(_) =
-            webhooks.delete(
+            webhooks.delete_at(
               db,
+              home,
               webhooks.Human,
               target.session,
               target.id,
@@ -315,11 +367,41 @@ fn letters(db: storage.Storage) -> List(String) {
   found
 }
 
-fn check(db: storage.Storage, model: Model) -> Nil {
+fn check(db: storage.Storage, home: String, model: Model) -> Nil {
+  let assert Ok(creds) = settings_documents.read(home, "creds.json")
+  let assert Ok(secrets) = settings_documents.object(creds, "webhooks")
   dict.each(model.hooks, fn(n, target) {
     case target.live {
-      False -> Nil
+      False -> {
+        assert !dict.has_key(secrets, target.id)
+      }
       True -> {
+        // The column selects the hook's one staged key, and never holds the
+        // key itself.
+        let assert Ok([#(column, marker)]) =
+          storage.snapshot(db, fn(connection) {
+            albedo_sqlite.rows(
+              "SELECT secret, secret_ref FROM webhook_hooks WHERE id=?",
+              on: connection,
+              with: [sqlight.text(target.id)],
+              expecting: {
+                use column <- decode.field(0, decode.string)
+                use marker <- decode.field(1, decode.optional(decode.string))
+                decode.success(#(column, marker))
+              },
+            )
+          })
+        assert column != target.secret
+        assert credentials.resolve(
+            credentials.staged(home, "webhooks"),
+            target.id,
+            credentials.SecretColumn(column, marker),
+          )
+          == Ok(target.secret)
+        let assert Ok(row) = dict.get(secrets, target.id)
+        assert decode.run(row, decode.dict(decode.string, decode.dynamic))
+          |> result.map(dict.size)
+          == Ok(1)
         let mine = list.filter(model.stored, fn(s) { s.hook == n })
         let want = fn(read) {
           mine
@@ -349,13 +431,15 @@ pub fn the_ledger_matches_a_model_test_() -> albedo_property.Timed {
     150,
     albedo_property.sequence(ops(), 1, 25),
   )
+  use home <- sdk_c_support.home
   let db = database()
-  let model = start(db)
-  list.fold(history, model, fn(model, op) {
-    let model = apply(db, model, op)
-    check(db, model)
-    model
-  })
+  let model = start(db, home)
+  let _ =
+    list.fold(history, model, fn(model, op) {
+      let model = apply(db, home, model, op)
+      check(db, home, model)
+      model
+    })
   assert store.close(storage.ledger(db)) == Ok(Nil)
   Nil
 }

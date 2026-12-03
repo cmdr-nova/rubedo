@@ -15,11 +15,10 @@ type DiscordBot struct {
 	ID, SessionID, Name, OwnerID string
 	// State is disabled, connecting, online, reconnecting or failed; Detail
 	// says why when the daemon knows.
-	State, Detail                           string
-	UserID, Username, ApplicationID, Invite string
-	Revision                                int64
-	Channels, Allowed, Requests             int
-	Enabled                                 bool
+	State, Detail                                 string
+	UserID, Username, ApplicationID, Invite, ETag string
+	Channels, Allowed, Requests                   int
+	Enabled                                       bool
 }
 
 // DiscordGuild is one server the bot is in, with the channels it can see.
@@ -72,12 +71,12 @@ var discordStates = []string{"disabled", "connecting", "online", "reconnecting",
 var discordDeliveries = []string{"off", "turn", "tool"}
 
 func discordBot(w protocol.DiscordBot) (DiscordBot, error) {
-	if w.ID == "" || w.SessionID == "" || !slices.Contains(discordStates, w.State) {
+	if w.ID == "" || w.SessionID == "" || w.ETag == "" || !slices.Contains(discordStates, w.State) {
 		return DiscordBot{}, fieldError("discord bot")
 	}
 	bot := DiscordBot{
 		ID: w.ID, SessionID: w.SessionID, Name: w.Name, OwnerID: w.OwnerID, State: w.State, Detail: value(w.Detail),
-		ApplicationID: value(w.ApplicationID), Invite: value(w.InviteURL), Revision: w.Revision,
+		ApplicationID: value(w.ApplicationID), Invite: value(w.InviteURL), ETag: w.ETag,
 		Channels: int(w.Channels), Allowed: int(w.Allowed), Requests: int(w.Requests), Enabled: w.Enabled,
 	}
 	if w.User != nil {
@@ -128,18 +127,24 @@ func CreateDiscordBot(ctx context.Context, conn *Connection, request DiscordBotC
 	}, Body: request, Policy: noRecovery}, http.StatusCreated)
 }
 
-// EditDiscordBot changes a bot at the revision it was read at; a stale
-// revision is refused.
-func EditDiscordBot(ctx context.Context, conn *Connection, id string, patch DiscordBotPatch) (DiscordBot, error) {
+// EditDiscordBot changes a bot at the ETag it was read at; a stale ETag is
+// refused.
+func EditDiscordBot(ctx context.Context, conn *Connection, id, etag string, patch DiscordBotPatch) (DiscordBot, error) {
+	if err := requireObservedETag(etag); err != nil {
+		return DiscordBot{}, err
+	}
 	return botChange(ctx, conn, operation{Name: "edit discord bot", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewPatchDiscordBotRequestWithApplicationMergePatchPlusJSONBody(base, id, patch)
-	}, Headers: http.Header{"Content-Type": {"application/merge-patch+json"}}, Body: patch, Policy: noRecovery}, http.StatusOK)
+		return protocol.NewPatchDiscordBotRequestWithBody(base, id, &protocol.PatchDiscordBotParams{IfMatch: etag}, "application/merge-patch+json", body)
+	}, Body: patch, Policy: noRecovery}, http.StatusOK)
 }
 
 // DeleteDiscordBot removes a bot with its channels and DM lists.
-func DeleteDiscordBot(ctx context.Context, conn *Connection, id string, revision int64) error {
+func DeleteDiscordBot(ctx context.Context, conn *Connection, id, etag string) error {
+	if err := requireObservedETag(etag); err != nil {
+		return err
+	}
 	return discordDeletion(ctx, conn, "delete discord bot", id, func(base string) (*http.Request, error) {
-		return protocol.NewDeleteDiscordBotRequest(base, id, &protocol.DeleteDiscordBotParams{Revision: revision})
+		return protocol.NewDeleteDiscordBotRequest(base, id, &protocol.DeleteDiscordBotParams{IfMatch: etag})
 	})
 }
 

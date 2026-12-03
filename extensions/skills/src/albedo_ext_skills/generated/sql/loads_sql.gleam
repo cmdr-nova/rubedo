@@ -3,18 +3,6 @@ import albedo_sqlite/marmot_script
 import gleam/dynamic/decode
 import sqlight
 
-/// Generated from src/albedo_ext_skills/loads/sql/delete_session.sql
-pub fn delete_session(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "DELETE FROM skill_loads WHERE session=@session",
-    on: db,
-    with: [sqlight.text(session)],
-  )
-}
-
 /// Generated from src/albedo_ext_skills/loads/sql/initialise_schema.sql
 pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(

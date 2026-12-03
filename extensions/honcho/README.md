@@ -2,10 +2,12 @@
 
 `albedo_ext_honcho` syncs enrolled conversations to Honcho and recalls human
 peer memories on user prompts. The `honcho` extension is off by default, has no
-extension dependencies, declares `Selection`, `History`, `Sessions`, and
-`Providers`, and creates `honcho_bindings`, `honcho_boundaries`,
-`honcho_discord_jobs`, `honcho_fork_runs`, `honcho_forks`, `honcho_outbox`,
-`honcho_owner_epochs`, and `honcho_receipts`.
+extension dependencies, declares `Selection`, `History`, `Sessions`,
+`Providers`, and `Invalidate`, and creates `honcho_bindings`,
+`honcho_boundaries`, `honcho_discord_jobs`, `honcho_fork_runs`, `honcho_forks`,
+`honcho_outbox`, `honcho_owner_epochs`, and `honcho_receipts`. Each table
+cascades from `sessions(id)`, directly or through its parent binding or fork, so
+session deletion needs no `CleanPlugin`.
 
 - [`albedo_ext_honcho.gleam`](src/albedo_ext_honcho.gleam) exports `extension()`
   with zero arguments. In built-in extension order
@@ -17,19 +19,24 @@ extension dependencies, declares `Selection`, `History`, `Sessions`, and
   [`sign_in.gleam`](src/albedo_ext_honcho/sign_in.gleam), and
   [`oauth.gleam`](src/albedo_ext_honcho/oauth.gleam) manage settings (`honcho`:
   `workspace`, `humanPeer`, `assistantPeer`, optional `endpoint`), device OAuth
-  login, and single-use refresh token rotation. Signed-in accounts renew through
+  login, and single-use refresh token rotation. They read canonical
+  `accounts.honcho` accounts in `creds.json`, which renew through
   `credentials.renew` in
   [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
-  under the settings lock. Legacy saved-section credentials refresh under the
-  `honcho-oauth` file lock and persist via
-  `credentials.update_section(home, "honcho", ...)` under the settings lock.
-  They also read `honcho.apiKey` from `creds.json`. Give each daemon its own
-  sign-in.
+  under the settings lock and are marked with `credentials.refuse` when the
+  sign-in is rejected. They keep a read-only fallback to the top-level legacy
+  `honcho` section (`honcho.apiKey`). An expired legacy OAuth grant refreshes
+  under the settings lock (`settings_store.lock`) and is promoted into
+  `accounts.honcho` through `credentials.update_section`, which then removes the
+  legacy section. Give each daemon its own sign-in.
 
 ## Enrollment and operator commands
 
-[`delivery.gleam`](src/albedo_ext_honcho/delivery.gleam) binds new sessions and
-records the transcript boundary when their prepared composition enters service.
+[`delivery.gleam`](src/albedo_ext_honcho/delivery.gleam) supervises the worker
+under `OneForOne` (`restart_tolerance(intensity: 10, period: 60)`). Preparation
+reads only the session's transcript boundary (`history.snapshot`); `published`
+acquires the grant and binds (`ledger.opening_at` + `ledger.bind`) only when
+`selection.deliverable` permits Honcho.
 [`operator.gleam`](src/albedo_ext_honcho/operator.gleam) serves `/honcho`
 actions on `/extensions/honcho/sessions/{session_id}`:
 
@@ -45,14 +52,27 @@ actions on `/extensions/honcho/sessions/{session_id}`:
   maps, preserving the child's stable ID and passing
   `reasoning.enabled = false`.
 
-Disabling Honcho for a session revokes its local binding, and re-enabling starts
-from a fresh boundary. Rewinding drops unsent parts past the cut.
+Disabling Honcho for an active standing session revokes its local grant and
+clears queued owner and Discord jobs (`retire_session`) while preserving
+`honcho_bindings` and `honcho_receipts` across re-enable and forks. Importing or
+moved sessions neither acquire grants nor enqueue or deliver work. Rewinding
+drops unsent parts past the cut.
+
+Grant checks inside writer transactions read the global default that core
+selection publishes to SQLite: the ledger through
+`selection.with_effective_default`, and Discord capture
+([`discord.gleam`](src/albedo_ext_honcho/discord.gleam)) through
+`selection.default_in`. They never read `extensions.json`, whose settings lock
+core configuration holds while it waits for the writer.
 
 ## Delivery, recall, and Python binding
 
-- [`worker.gleam`](src/albedo_ext_honcho/worker.gleam) delivers queued text
-  split at 25,000 Unicode scalars per part, one part at a time outside the
-  database.
+- [`worker.gleam`](src/albedo_ext_honcho/worker.gleam) runs bounded concurrent
+  per-session delivery workers (`max_running = 8`, at most one in-flight task
+  per `#(Kind, session)`), FIFO queueing, `dirty` wake coalescing, per-key retry
+  timers, and linked worker tasks with trapped exits. Queued text splits at
+  25,000 Unicode scalars per part, delivered outside the database when
+  `selection.deliverable` holds.
 - A prompt hook queries the human peer on user prompts and adds up to 4,000
   Unicode scalars as a hidden note. **Honcho observations** in web settings or
   `/v` in the TUI display that note.

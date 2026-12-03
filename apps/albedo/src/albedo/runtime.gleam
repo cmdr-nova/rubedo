@@ -361,6 +361,7 @@ pub fn start_with_options(
         quarantined,
         extension.followers(config.extensions),
         extension.schedules(config.extensions),
+        extension.cleaners(installed),
         extension.key_environment(config.extensions),
         selection.preload_modules(harness, installed, default_enabled),
         peer_registry,
@@ -481,12 +482,12 @@ pub fn migrate(
 }
 
 /// The kernel's and the worktree service's cleanup for a deleted session,
-/// then every installed extension's.
+/// then each installed extension's.
 pub fn cleaners(runtime: Runtime) -> List(extension.Cleaner) {
   [
     link.forget_session,
     worktree_sql.forget_session,
-    ..extension.cleaners(installed(runtime))
+    ..shared.read(runtime.installed).cleaners
   ]
 }
 

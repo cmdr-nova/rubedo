@@ -7,6 +7,8 @@ import albedo_http/buffered
 import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/http
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment
 import albedo_sdk/settings
 import albedo_sdk/web_search
 import gleam/bit_array
@@ -14,7 +16,7 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
@@ -55,8 +57,8 @@ pub fn extension() -> extension.Extension {
 
 fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   let home = settings.home()
-  use key <- result.try(api_key(home))
   use endpoint <- result.try(settings.load_section(config_section()))
+  use key <- result.try(api_key(home, endpoint))
   let body =
     json.object([
       #("query", json.string(query.text)),
@@ -104,7 +106,30 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
 }
 
 /// The key under `exa.apiKey` in creds.json.
-fn api_key(home: String) -> Result(String, String) {
+fn api_key(home: String, endpoint: String) -> Result(String, String) {
+  let source = key_accounts.Profile(home, "exa", "", key_environment.empty())
+  use selected <- result.try(key_accounts.select_with(
+    source,
+    "",
+    key_accounts.Unbound(
+      fn(account) {
+        let own = key_accounts.endpoint(account)
+        {
+          own == ""
+          && string.remove_suffix(endpoint, "/") == "https://api.exa.ai"
+        }
+        || string.remove_suffix(own, "/") == string.remove_suffix(endpoint, "/")
+      },
+      fn() { Ok([]) },
+    ),
+  ))
+  case selected {
+    Some(account) -> Ok(key_accounts.key(account))
+    None -> legacy_key(home)
+  }
+}
+
+fn legacy_key(home: String) -> Result(String, String) {
   let missing = "Exa needs an API key: set exa.apiKey in creds.json"
   use key <- result.try(
     credentials.service(home, "exa", decode.at(["apiKey"], decode.string))

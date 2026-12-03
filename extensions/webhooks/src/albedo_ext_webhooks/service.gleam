@@ -3,7 +3,7 @@
 import albedo_bytes/digest
 import albedo_ext_webhooks/ledger as hooks
 import albedo_sdk/extension
-import albedo_sdk/http_api as api
+import albedo_sdk/http_api.{Lit, Param} as api
 import albedo_sdk/storage
 import albedo_sdk/webhook_address as webhook_intake
 import albedo_web/etag
@@ -36,10 +36,101 @@ pub fn handle(
   req: request.Request(BitArray),
   _live: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon, path, req) {
-    Ok(reply) -> reply
-    Error(error) -> api.fail(error)
-  }
+  api.dispatch(routes(daemon), daemon, path, req)
+}
+
+pub fn routes(daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
+  let _ = daemon
+  [
+    api.Route(
+      Get,
+      [Lit("hooks")],
+      api.JsonRepresentation,
+      api.Query(["session_id", "limit", "next"]),
+      api.EmptyBody,
+      handle_list_hooks,
+    ),
+    api.Route(
+      Post,
+      [Lit("hooks")],
+      api.JsonRepresentation,
+      api.Query([]),
+      api.JsonBody,
+      handle_create_hook,
+    ),
+    api.Route(
+      Get,
+      [Lit("hooks"), Param],
+      api.JsonRepresentation,
+      api.Query(["view"]),
+      api.EmptyBody,
+      handle_get_hook,
+    ),
+    api.Route(
+      Patch,
+      [Lit("hooks"), Param],
+      api.JsonRepresentation,
+      api.Query(["view"]),
+      api.JsonBody,
+      handle_patch_hook,
+    ),
+    api.Route(
+      Delete,
+      [Lit("hooks"), Param],
+      api.JsonRepresentation,
+      api.Query(["view"]),
+      api.EmptyBody,
+      handle_delete_hook,
+    ),
+    api.Route(
+      Post,
+      [Lit("hooks"), Param, Lit("secret")],
+      api.JsonRepresentation,
+      api.Query([]),
+      api.JsonBody,
+      handle_rotate_secret,
+    ),
+    api.Route(
+      Post,
+      [Lit("hooks"), Param, Lit("deliveries")],
+      api.JsonRepresentation,
+      api.Query([]),
+      api.RawBody,
+      handle_deliver,
+    ),
+    api.Route(
+      Get,
+      [Lit("hooks"), Param, Lit("deliveries")],
+      api.JsonRepresentation,
+      api.Query(["state", "limit", "next"]),
+      api.EmptyBody,
+      handle_list_deliveries,
+    ),
+    api.Route(
+      Get,
+      [Lit("deliveries"), Param],
+      api.JsonRepresentation,
+      api.Query([]),
+      api.EmptyBody,
+      handle_get_delivery,
+    ),
+    api.Route(
+      Get,
+      [Lit("permissions"), Param],
+      api.JsonRepresentation,
+      api.Query([]),
+      api.EmptyBody,
+      handle_get_permission,
+    ),
+    api.Route(
+      Patch,
+      [Lit("permissions"), Param],
+      api.JsonRepresentation,
+      api.Query([]),
+      api.JsonBody,
+      handle_patch_permission,
+    ),
+  ]
 }
 
 fn failure(error: hooks.Error) -> api.Failure {
@@ -74,433 +165,460 @@ fn failure(error: hooks.Error) -> api.Failure {
   }
 }
 
-fn dispatch(
-  daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
-) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use _ <- result.try(api.accepts_json(req))
-  use query <- result.try(
-    api.parameters(req, case req.method, path {
-      Get, ["hooks"] -> ["session_id", "limit", "next"]
-      Get, ["hooks", _] | Patch, ["hooks", _] | Delete, ["hooks", _] -> ["view"]
-      Get, ["hooks", _, "deliveries"] -> ["state", "limit", "next"]
-      _, _ -> []
-    }),
-  )
-  case req.method, path {
-    Get, ["hooks"] -> {
-      use limit <- result.try(page_limit(query))
-      let session = list.key_find(query, "session_id") |> option.from_result
-      use _ <- result.try(case session {
-        Some(value) ->
-          case
-            string.trim(value) != "",
-            api.scalar_prefix(value, 256) == value
-          {
-            True, True -> Ok(Nil)
-            _, _ ->
-              Error(api.invalid("session_id must contain 1 to 256 characters"))
-          }
-        None -> Ok(Nil)
-      })
-      use after <- result.try(page_after(
-        daemon.home,
-        query,
-        "hooks:" <> option.unwrap(session, ""),
-      ))
-      use found <- result.try(
-        hooks.list_page(daemon.storage, session, after, limit + 1)
-        |> result.map_error(failure),
-      )
-      let encoded =
-        api.bounded_items(
-          list.take(found, limit),
-          api.response_limit - 1025,
-          1,
-          hook_view(_, daemon.intake_port()),
-        )
-      let items = list.map(encoded, fn(item) { item.0 })
-      let next =
-        api.next_page(
-          daemon.home,
-          "hooks:" <> option.unwrap(session, ""),
-          list.length(items) < list.length(found),
-          list.last(items) |> result.map(fn(item) { item.hook.id }),
-        )
-      Ok(api.reply(
-        200,
-        json.object([
-          #("items", json.array(encoded, fn(item) { item.1 })),
-          #("next", next),
-        ]),
-      ))
-    }
-    Post, ["hooks"] -> {
-      use fields <- result.try(
-        api.body(
-          req,
-          [
-            "session_id",
-            "name",
-            "enabled",
-            "signature_header",
-            "signature_prefix",
-            "secret",
-          ],
-          {
-            use session <- decode.field(
-              "session_id",
-              api.bounded_string(256, True),
-            )
-            use name <- decode.field("name", decode.string)
-            use enabled <- decode.optional_field("enabled", True, decode.bool)
-            use header <- decode.optional_field(
-              "signature_header",
-              "x-albedo-signature",
-              decode.string,
-            )
-            use prefix <- decode.optional_field(
-              "signature_prefix",
-              "sha256=",
-              decode.string,
-            )
-            use secret <- decode.optional_field(
-              "secret",
-              None,
-              decode.string |> decode.map(Some),
-            )
-            decode.success(#(
-              session,
-              hooks.Definition(name, enabled, header, prefix),
-              secret,
-            ))
-          },
-        ),
-      )
-      use provisioned <- result.try(
-        hooks.create_configured(
-          daemon.storage,
-          hooks.Human,
-          fields.0,
-          fields.1,
-          fields.2,
-        )
-        |> result.map_error(fn(error) {
-          case error {
-            hooks.Conflict ->
-              api.Failure(
-                409,
-                "hook_conflict",
-                "hook name already exists or session hook limit reached",
-              )
-            _ -> failure(error)
-          }
-        }),
-      )
-      changed(daemon, provisioned.hook)
-      Ok(
-        api.reply(201, change(provisioned.hook, Some(provisioned.secret)))
-        |> response.set_header(
-          "location",
-          configuration_url(provisioned.hook.id),
-        ),
-      )
-    }
-    Get, ["hooks", id] -> {
-      let db = daemon.storage
-      use #(hook, overview) <- result.try(
-        storage.snapshot(db, fn(connection) {
-          use hook <- result.try(
-            hooks.find_in(connection, id) |> result.map_error(failure),
-          )
-          use view <- result.try(configuration_view(query, False))
-          use overview <- result.map(case view {
-            True -> Ok(None)
-            False ->
-              hooks.overview_in(db, connection, hook)
-              |> result.map_error(failure)
-              |> result.map(Some)
-          })
-          #(hook, overview)
-        }),
-      )
-      let value = case overview {
-        None -> configuration(hook)
-        Some(overview) -> hook_view(overview, daemon.intake_port())
-      }
-      Ok(api.reply(200, value) |> response.set_header("etag", hook_etag(hook)))
-    }
-    Patch, ["hooks", id] -> {
-      use _ <- result.try(configuration_view(query, True))
-      use current <- result.try(
-        hooks.find(daemon.storage, id) |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, hook_etag(current)))
-      use definition <- result.try(
-        api.body(
-          req,
-          ["name", "enabled", "signature_header", "signature_prefix"],
-          {
-            use name <- decode.optional_field(
-              "name",
-              current.name,
-              decode.string,
-            )
-            use enabled <- decode.optional_field(
-              "enabled",
-              current.enabled,
-              decode.bool,
-            )
-            use header <- decode.optional_field(
-              "signature_header",
-              current.signature_header,
-              decode.string,
-            )
-            use prefix <- decode.optional_field(
-              "signature_prefix",
-              current.signature_prefix,
-              decode.string,
-            )
-            decode.success(hooks.Definition(name, enabled, header, prefix))
-          },
-        ),
-      )
-      use hook <- result.try(
-        hooks.patch(daemon.storage, hooks.Human, current, definition)
-        |> result.map_error(failure),
-      )
-      changed(daemon, hook)
-      Ok(api.reply(200, change(hook, None)))
-    }
-    Delete, ["hooks", id] -> {
-      use _ <- result.try(configuration_view(query, True))
-      use _ <- result.try(api.empty_body(req))
-      use current <- result.try(
-        hooks.find(daemon.storage, id) |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, hook_etag(current)))
-      use hook <- result.try(
-        hooks.delete(
-          daemon.storage,
-          hooks.Human,
-          current.session,
-          id,
-          current.revision,
-        )
-        |> result.map_error(failure),
-      )
-      changed(daemon, hook)
-      Ok(api.reply(
-        200,
-        json.object([
-          #("id", json.string(id)),
-          #("notification", api.notification(api.NotRequested)),
-        ]),
-      ))
-    }
-    Post, ["hooks", id, "secret"] -> {
-      use current <- result.try(
-        hooks.find(daemon.storage, id) |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, hook_etag(current)))
-      use secret <- result.try(api.body(
-        req,
-        ["secret"],
-        decode.optional_field(
-          "secret",
-          None,
-          decode.string |> decode.map(Some),
-          decode.success,
-        ),
-      ))
-      use provisioned <- result.try(
-        hooks.rotate(
-          daemon.storage,
-          hooks.Human,
-          current.session,
-          id,
-          current.revision,
-          secret,
-        )
-        |> result.map_error(failure),
-      )
-      changed(daemon, provisioned.hook)
-      Ok(api.reply(200, change(provisioned.hook, Some(provisioned.secret))))
-    }
-    Post, ["hooks", id, "deliveries"] -> {
-      let event_key =
-        request.get_header(req, "x-albedo-event-id") |> option.from_result
-      use delivery <- result.try(
-        hooks.accept(
-          daemon.storage,
-          daemon.inbox,
-          id,
-          req.headers,
-          req.body,
-          event_key,
-        )
-        |> result.map_error(fn(error) {
-          case error {
-            hooks.Conflict ->
-              api.Failure(
-                409,
-                "event_conflict",
-                "event id already used for a different body",
-              )
-            hooks.Gone(session, name, url, first) -> {
-              case first {
-                True ->
-                  daemon.tell_refused(session, "A delivery to webhook " <> name)
-                False -> Nil
-              }
-              api.Failure(410, "session_moved", daemon.hook_gone(session, url))
-            }
-            _ -> failure(error)
-          }
-        }),
-      )
-      daemon.invalidate(
-        [
-          "/extensions/webhooks/hooks/" <> id,
-          "/extensions/webhooks/hooks/" <> id <> "/deliveries",
-        ],
-        [],
-        False,
-      )
-      Ok(api.reply(202, json.object([#("delivery_id", json.string(delivery))])))
-    }
-    Get, ["hooks", id, "deliveries"] -> {
-      use limit <- result.try(page_limit(query))
-      let state = list.key_find(query, "state") |> result.unwrap("all")
-      use _ <- result.try(
-        case list.contains(["pending", "delivered", "all"], state) {
-          True -> Ok(Nil)
-          False -> Error(api.invalid("invalid delivery state"))
-        },
-      )
-      let binding = "deliveries:" <> id <> ":" <> state
-      use after <- result.try(page_after(daemon.home, query, binding))
-      use found <- result.try(
-        hooks.receipts(daemon.storage, id, state, after, limit + 1)
-        |> result.map_error(failure),
-      )
-      let encoded =
-        api.bounded_items(
-          list.take(found, limit),
-          api.response_limit - 1025,
-          1,
-          receipt,
-        )
-      let items = list.map(encoded, fn(item) { item.0 })
-      let next =
-        api.next_page(
-          daemon.home,
-          binding,
-          list.length(items) < list.length(found),
-          list.last(items) |> result.map(fn(item) { item.id }),
-        )
-      Ok(api.reply(
-        200,
-        json.object([
-          #("items", json.array(encoded, fn(item) { item.1 })),
-          #("next", next),
-        ]),
-      ))
-    }
-    Get, ["deliveries", id] -> {
-      use #(item, body) <- result.try(
-        hooks.receipt(daemon.storage, id) |> result.map_error(failure),
-      )
-      let #(encoding, data) = case bit_array.to_string(body) {
-        Ok(text) -> #("utf8", text)
-        Error(_) -> #("base64", digest.base64(body))
-      }
-      Ok(api.reply(
-        200,
-        json.object(
-          list.append(receipt_fields(item), [
-            #(
-              "payload",
-              json.object([
-                #("encoding", json.string(encoding)),
-                #("data", json.string(data)),
-              ]),
-            ),
-          ]),
-        ),
-      ))
-    }
-    Get, ["permissions", session] -> {
-      use permission <- result.try(
-        hooks.permission(daemon.storage, session) |> result.map_error(failure),
-      )
-      Ok(
-        api.reply(200, permission_value(permission))
-        |> response.set_header("etag", permission_etag(permission)),
-      )
-    }
-    Patch, ["permissions", session] -> {
-      use current <- result.try(
-        hooks.permission(daemon.storage, session) |> result.map_error(failure),
-      )
-      use _ <- result.try(api.require_match(req, permission_etag(current)))
-      use enabled <- result.try(api.body(
-        req,
-        ["agent_manage"],
-        decode.optional_field(
-          "agent_manage",
-          current.agent_manage,
-          decode.bool,
-          decode.success,
-        ),
-      ))
-      use permission <- result.try(
-        hooks.patch_permission(daemon.storage, current, enabled)
-        |> result.map_error(failure),
-      )
-      daemon.invalidate(
-        ["/extensions/webhooks/permissions/" <> session],
-        [session],
-        False,
-      )
-      Ok(api.reply(
-        200,
-        json.object([
-          #(
-            "resource",
-            api.resource(
-              "/extensions/webhooks/permissions/" <> session,
-              permission_etag(permission),
-              permission_value(permission),
-            ),
-          ),
-          #("notification", api.notification(api.NotRequested)),
-        ]),
-      ))
-    }
-    _, ["hooks"]
-    | _, ["hooks", _]
-    | _, ["hooks", _, "secret"]
-    | _, ["hooks", _, "deliveries"]
-    | _, ["deliveries", _]
-    | _, ["permissions", _]
-    ->
-      Error(api.Failure(
-        405,
-        "method_not_allowed",
-        "method not allowed for webhook resource",
-      ))
-    _, _ -> Error(api.Failure(404, "not_found", "webhook route not found"))
+fn single_param(matched: api.Matched) -> Result(String, api.Failure) {
+  case matched.params {
+    [id] -> Ok(id)
+    _ -> Error(api.Failure(404, "not_found", "webhook route not found"))
   }
 }
 
-fn page_limit(query: List(#(String, String))) -> Result(Int, api.Failure) {
-  use limit <- result.try(api.integer_parameter(query, "limit", 50, 200))
-  case limit > 0 {
-    True -> Ok(limit)
-    False -> Error(api.invalid("limit must be positive"))
+fn handle_list_hooks(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use limit <- result.try(api.limit_parameter(matched.query, 50, 200))
+  let session = list.key_find(matched.query, "session_id") |> option.from_result
+  use _ <- result.try(case session {
+    Some(value) ->
+      case string.trim(value) != "", api.scalar_prefix(value, 256) == value {
+        True, True -> Ok(Nil)
+        _, _ ->
+          Error(api.invalid("session_id must contain 1 to 256 characters"))
+      }
+    None -> Ok(Nil)
+  })
+  use after <- result.try(page_after(
+    daemon.home,
+    matched.query,
+    "hooks:" <> option.unwrap(session, ""),
+  ))
+  use found <- result.try(
+    hooks.list_page(daemon.storage, session, after, limit + 1)
+    |> result.map_error(failure),
+  )
+  let encoded =
+    api.bounded_items(
+      list.take(found, limit),
+      api.response_limit - 1025,
+      1,
+      hook_view(_, daemon.intake_port()),
+    )
+  let items = list.map(encoded, fn(item) { item.0 })
+  let next =
+    api.next_page(
+      daemon.home,
+      "hooks:" <> option.unwrap(session, ""),
+      list.length(items) < list.length(found),
+      list.last(items) |> result.map(fn(item) { item.hook.id }),
+    )
+  Ok(api.reply(
+    200,
+    json.object([
+      #("items", json.array(encoded, fn(item) { item.1 })),
+      #("next", next),
+    ]),
+  ))
+}
+
+fn handle_create_hook(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use fields <- result.try(
+    api.matched_body(
+      matched,
+      [
+        "session_id",
+        "name",
+        "enabled",
+        "signature_header",
+        "signature_prefix",
+        "secret",
+      ],
+      {
+        use session <- decode.field("session_id", api.bounded_string(256, True))
+        use name <- decode.field("name", decode.string)
+        use enabled <- decode.optional_field("enabled", True, decode.bool)
+        use header <- decode.optional_field(
+          "signature_header",
+          "x-albedo-signature",
+          decode.string,
+        )
+        use prefix <- decode.optional_field(
+          "signature_prefix",
+          "sha256=",
+          decode.string,
+        )
+        use secret <- decode.optional_field(
+          "secret",
+          None,
+          decode.string |> decode.map(Some),
+        )
+        decode.success(#(
+          session,
+          hooks.Definition(name, enabled, header, prefix),
+          secret,
+        ))
+      },
+    ),
+  )
+  use provisioned <- result.try(
+    hooks.create_configured_at(
+      daemon.storage,
+      daemon.home,
+      hooks.Human,
+      fields.0,
+      fields.1,
+      fields.2,
+    )
+    |> result.map_error(fn(error) {
+      case error {
+        hooks.Conflict ->
+          api.Failure(
+            409,
+            "hook_conflict",
+            "hook name already exists or session hook limit reached",
+          )
+        _ -> failure(error)
+      }
+    }),
+  )
+  changed(daemon, provisioned.hook)
+  Ok(
+    api.reply(201, change(provisioned.hook, Some(provisioned.secret)))
+    |> response.set_header("location", configuration_url(provisioned.hook.id)),
+  )
+}
+
+fn handle_get_hook(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  let db = daemon.storage
+  use #(hook, overview) <- result.try(
+    storage.snapshot(db, fn(connection) {
+      use hook <- result.try(
+        hooks.find_in(connection, id) |> result.map_error(failure),
+      )
+      use view <- result.try(configuration_view(matched.query, False))
+      use overview <- result.map(case view {
+        True -> Ok(None)
+        False ->
+          hooks.overview_in(db, connection, hook)
+          |> result.map_error(failure)
+          |> result.map(Some)
+      })
+      #(hook, overview)
+    }),
+  )
+  let value = case overview {
+    None -> configuration(hook)
+    Some(overview) -> hook_view(overview, daemon.intake_port())
   }
+  Ok(api.reply(200, value) |> response.set_header("etag", hook_etag(hook)))
+}
+
+fn handle_patch_hook(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  use _ <- result.try(configuration_view(matched.query, True))
+  use current <- result.try(
+    hooks.find(daemon.storage, id) |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, hook_etag(current)))
+  use definition <- result.try(
+    api.matched_body(
+      matched,
+      ["name", "enabled", "signature_header", "signature_prefix"],
+      {
+        use name <- decode.optional_field("name", current.name, decode.string)
+        use enabled <- decode.optional_field(
+          "enabled",
+          current.enabled,
+          decode.bool,
+        )
+        use header <- decode.optional_field(
+          "signature_header",
+          current.signature_header,
+          decode.string,
+        )
+        use prefix <- decode.optional_field(
+          "signature_prefix",
+          current.signature_prefix,
+          decode.string,
+        )
+        decode.success(hooks.Definition(name, enabled, header, prefix))
+      },
+    ),
+  )
+  use hook <- result.try(
+    hooks.patch(daemon.storage, hooks.Human, current, definition)
+    |> result.map_error(failure),
+  )
+  changed(daemon, hook)
+  Ok(api.reply(200, change(hook, None)))
+}
+
+fn handle_delete_hook(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  use _ <- result.try(configuration_view(matched.query, True))
+  use current <- result.try(
+    hooks.find(daemon.storage, id) |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, hook_etag(current)))
+  use hook <- result.try(
+    hooks.delete_at(
+      daemon.storage,
+      daemon.home,
+      hooks.Human,
+      current.session,
+      id,
+      current.revision,
+    )
+    |> result.map_error(failure),
+  )
+  changed(daemon, hook)
+  Ok(api.reply(
+    200,
+    json.object([
+      #("id", json.string(id)),
+      #("notification", api.notification(api.NotRequested)),
+    ]),
+  ))
+}
+
+fn handle_rotate_secret(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  use current <- result.try(
+    hooks.find(daemon.storage, id) |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, hook_etag(current)))
+  use secret <- result.try(api.matched_body(
+    matched,
+    ["secret"],
+    decode.optional_field(
+      "secret",
+      None,
+      decode.string |> decode.map(Some),
+      decode.success,
+    ),
+  ))
+  use provisioned <- result.try(
+    hooks.rotate_at(
+      daemon.storage,
+      daemon.home,
+      hooks.Human,
+      current.session,
+      id,
+      current.revision,
+      secret,
+    )
+    |> result.map_error(failure),
+  )
+  changed(daemon, provisioned.hook)
+  Ok(api.reply(200, change(provisioned.hook, Some(provisioned.secret))))
+}
+
+fn handle_deliver(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  let event_key =
+    request.get_header(req, "x-albedo-event-id") |> option.from_result
+  use delivery <- result.try(
+    hooks.accept_at(
+      daemon.storage,
+      daemon.inbox,
+      daemon.home,
+      id,
+      req.headers,
+      req.body,
+      event_key,
+    )
+    |> result.map_error(fn(error) {
+      case error {
+        hooks.Conflict ->
+          api.Failure(
+            409,
+            "event_conflict",
+            "event id already used for a different body",
+          )
+        hooks.Gone(session, name, url, first) -> {
+          case first {
+            True ->
+              daemon.tell_refused(session, "A delivery to webhook " <> name)
+            False -> Nil
+          }
+          api.Failure(410, "session_moved", daemon.hook_gone(session, url))
+        }
+        _ -> failure(error)
+      }
+    }),
+  )
+  let sessions = case hooks.find(daemon.storage, id) {
+    Ok(hook) -> [hook.session]
+    Error(_) -> []
+  }
+  daemon.invalidate(
+    [
+      "/extensions/webhooks/hooks",
+      "/extensions/webhooks/hooks/" <> id,
+      "/extensions/webhooks/hooks/" <> id <> "/deliveries",
+    ],
+    sessions,
+    False,
+  )
+  Ok(api.reply(202, json.object([#("delivery_id", json.string(delivery))])))
+}
+
+fn handle_list_deliveries(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  use limit <- result.try(api.limit_parameter(matched.query, 50, 200))
+  let state = list.key_find(matched.query, "state") |> result.unwrap("all")
+  use _ <- result.try(
+    case list.contains(["pending", "delivered", "all"], state) {
+      True -> Ok(Nil)
+      False -> Error(api.invalid("invalid delivery state"))
+    },
+  )
+  let binding = "deliveries:" <> id <> ":" <> state
+  use after <- result.try(page_after(daemon.home, matched.query, binding))
+  use found <- result.try(
+    hooks.receipts(daemon.storage, id, state, after, limit + 1)
+    |> result.map_error(failure),
+  )
+  let encoded =
+    api.bounded_items(
+      list.take(found, limit),
+      api.response_limit - 1025,
+      1,
+      receipt,
+    )
+  let items = list.map(encoded, fn(item) { item.0 })
+  let next =
+    api.next_page(
+      daemon.home,
+      binding,
+      list.length(items) < list.length(found),
+      list.last(items) |> result.map(fn(item) { item.id }),
+    )
+  Ok(api.reply(
+    200,
+    json.object([
+      #("items", json.array(encoded, fn(item) { item.1 })),
+      #("next", next),
+    ]),
+  ))
+}
+
+fn handle_get_delivery(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(single_param(matched))
+  use #(item, body) <- result.try(
+    hooks.receipt(daemon.storage, id) |> result.map_error(failure),
+  )
+  let #(encoding, data) = case bit_array.to_string(body) {
+    Ok(text) -> #("utf8", text)
+    Error(_) -> #("base64", digest.base64(body))
+  }
+  Ok(api.reply(
+    200,
+    json.object(
+      list.append(receipt_fields(item), [
+        #(
+          "payload",
+          json.object([
+            #("encoding", json.string(encoding)),
+            #("data", json.string(data)),
+          ]),
+        ),
+      ]),
+    ),
+  ))
+}
+
+fn handle_get_permission(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use session <- result.try(single_param(matched))
+  use permission <- result.try(
+    hooks.permission(daemon.storage, session) |> result.map_error(failure),
+  )
+  Ok(
+    api.reply(200, permission_value(permission))
+    |> response.set_header("etag", permission_etag(permission)),
+  )
+}
+
+fn handle_patch_permission(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use session <- result.try(single_param(matched))
+  use current <- result.try(
+    hooks.permission(daemon.storage, session) |> result.map_error(failure),
+  )
+  use _ <- result.try(api.require_match(req, permission_etag(current)))
+  use enabled <- result.try(api.matched_body(
+    matched,
+    ["agent_manage"],
+    decode.optional_field(
+      "agent_manage",
+      current.agent_manage,
+      decode.bool,
+      decode.success,
+    ),
+  ))
+  use permission <- result.try(
+    hooks.patch_permission(daemon.storage, current, enabled)
+    |> result.map_error(failure),
+  )
+  daemon.invalidate(
+    ["/extensions/webhooks/permissions/" <> session],
+    [session],
+    False,
+  )
+  Ok(api.reply(
+    200,
+    json.object([
+      #(
+        "resource",
+        api.resource(
+          "/extensions/webhooks/permissions/" <> session,
+          permission_etag(permission),
+          permission_value(permission),
+        ),
+      ),
+      #("notification", api.notification(api.NotRequested)),
+    ]),
+  ))
 }
 
 fn page_after(
@@ -508,12 +626,8 @@ fn page_after(
   query: List(#(String, String)),
   binding: String,
 ) -> Result(String, api.Failure) {
-  case list.key_find(query, "next") {
-    Error(_) -> Ok("")
-    Ok(token) ->
-      api.page_state(home, binding, token)
-      |> result.map_error(fn(error) { api.invalid(api.page_state_code(error)) })
-  }
+  api.page_cursor(home, query, binding)
+  |> result.map(option.unwrap(_, ""))
 }
 
 fn configuration_view(

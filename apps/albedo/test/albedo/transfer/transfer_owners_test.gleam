@@ -16,6 +16,7 @@ import albedo/kernel/journal as cells
 import albedo/runtime
 import albedo/support/store_fixture
 import albedo/transfer/codec
+import albedo/transfer/moves
 import albedo/transfer/transfer as core_transfer
 import albedo/transfer/transfers
 import albedo/workspace/worktree
@@ -77,6 +78,7 @@ fn ledger(
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
+  let assert Ok(_) = moves.initialise(ledger)
   list.each(owners, fn(initialise) {
     let assert Ok(_) = initialise(ledger)
   })

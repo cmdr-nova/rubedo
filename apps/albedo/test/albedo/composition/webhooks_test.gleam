@@ -1,19 +1,34 @@
 //// A full inbox must reject new webhook deliveries rather than silently lose mail.
 
+import albedo/composition/sdk_c_support
+import albedo/kernel/jobs
 import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/support/store_fixture
+import albedo/support/trace_lock
+import albedo/workspace/locations
+import albedo/workspace/worktree
+import albedo_ext_webhooks/extension as webhooks_ext
 import albedo_ext_webhooks/ledger as webhooks
 import albedo_ext_webhooks/transfer as webhooks_transfer
+import albedo_sdk/command
+import albedo_sdk/credentials
+import albedo_sdk/extension
+import albedo_sdk/generated/sql/extension_sql
+import albedo_sdk/session_control
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transfer
+import albedo_sqlite
 import gleam/bit_array
 import gleam/crypto
+import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
+import gleam/http
+import gleam/http/request
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -38,15 +53,29 @@ fn database() -> storage.Storage {
       "PRAGMA foreign_keys=ON; CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle',moved TEXT); INSERT INTO sessions(id) VALUES('infra'),('other');",
       core_store.tables(),
     )
-  let db = storage.new(db, "webhooks", webhooks.tables)
+  let assert Ok(Nil) =
+    store.writing(db, fn(connection) {
+      use _ <- result.try(extension_sql.create_session_extensions(connection))
+      albedo_sqlite.run(
+        "INSERT INTO session_extensions(session,name,enabled) VALUES('infra','webhooks',1),('other','webhooks',1)",
+        on: connection,
+        with: [],
+      )
+    })
+  let db =
+    storage.declare(
+      storage.new(db, "webhooks", webhooks.tables),
+      webhooks_ext.uses,
+    )
   let assert Ok(Nil) = webhooks.initialise(db, inbox.extension_inbox())
   db
 }
 
 pub fn full_inbox_refuses_new_delivery_test() -> Nil {
+  use home <- sdk_c_support.home
   let db = database()
   let assert Ok(webhooks.Provisioned(hook, key)) =
-    webhooks.create(db, webhooks.Human, "infra", "outage", None)
+    webhooks.create_at(db, home, webhooks.Human, "infra", "outage", None)
   storage.query(db, fn(connection) {
     sqlight.query(
       "WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM nums WHERE n<1000) INSERT INTO mail(id,recipient,sender_name,kind,body,created_at) SELECT 'seed-'||n,'infra','outage','webhook','x',0 FROM nums",
@@ -57,9 +86,10 @@ pub fn full_inbox_refuses_new_delivery_test() -> Nil {
   })
   |> should.be_ok
   let body = bit_array.from_string("outage")
-  webhooks.accept(
+  webhooks.accept_at(
     db,
     inbox.extension_inbox(),
+    home,
     hook.id,
     headers(sign(body, key)),
     body,
@@ -83,6 +113,7 @@ pub fn full_inbox_refuses_new_delivery_test() -> Nil {
 /// `sqlight:query/4` in the store's own process. An in-memory store runs
 /// every query, read or write, in that process.
 fn counted(db: storage.Storage, run: fn() -> a) -> #(Int, a) {
+  use <- trace_lock.exclusive
   let owner = storage.owner(db)
   let query = #(atom.create("sqlight"), atom.create("query"), 4)
   trace_pattern(query, True, [Local])
@@ -257,11 +288,12 @@ fn page(
 /// few statements. A dropped letter was never delivered, so its delivery
 /// stays pending.
 pub fn a_receipt_page_reads_a_page_not_the_history_test() -> Nil {
+  use home <- sdk_c_support.home
   let db = database()
   let assert Ok(webhooks.Provisioned(busy, _)) =
-    webhooks.create(db, webhooks.Human, "infra", "busy", None)
+    webhooks.create_at(db, home, webhooks.Human, "infra", "busy", None)
   let assert Ok(webhooks.Provisioned(quiet, _)) =
-    webhooks.create(db, webhooks.Human, "infra", "quiet", None)
+    webhooks.create_at(db, home, webhooks.Human, "infra", "quiet", None)
   deliveries(db, busy.id, "a", 10_000)
   letters(db, "a", Delivered, True)
   deliveries(db, busy.id, "d", 10_000)
@@ -309,13 +341,21 @@ pub fn a_receipt_page_reads_a_page_not_the_history_test() -> Nil {
 
 /// Overview reads share one queue lookup across every hook.
 pub fn management_overviews_batch_queue_reads_test() -> Nil {
+  use home <- sdk_c_support.home
   let db = database()
   let assert Ok(webhooks.Provisioned(busy, _)) =
-    webhooks.create(db, webhooks.Human, "infra", "busy", None)
+    webhooks.create_at(db, home, webhooks.Human, "infra", "busy", None)
   let assert Ok(webhooks.Provisioned(quiet, _)) =
-    webhooks.create(db, webhooks.Human, "infra", "quiet", None)
+    webhooks.create_at(db, home, webhooks.Human, "infra", "quiet", None)
   let assert Ok(webhooks.Provisioned(other, _)) =
-    webhooks.create(db, webhooks.Human, "other", "another-session", None)
+    webhooks.create_at(
+      db,
+      home,
+      webhooks.Human,
+      "other",
+      "another-session",
+      None,
+    )
   deliveries(db, busy.id, "b", 2)
   letters(db, "b", Waiting, True)
   exec(
@@ -383,9 +423,10 @@ fn shown(db: storage.Storage, hook: String) -> Nil {
 /// delivery the filed letter `accept` gives a new one, once: a page at a
 /// time, and on no later startup.
 pub fn an_upgrade_files_each_delivery_once_test() -> Nil {
+  use home <- sdk_c_support.home
   let db = database()
   let assert Ok(webhooks.Provisioned(hook, _)) =
-    webhooks.create(db, webhooks.Human, "infra", "outage", None)
+    webhooks.create_at(db, home, webhooks.Human, "infra", "outage", None)
   older(db, hook.id)
   // The home has not upgraded yet.
   exec(db, "DELETE FROM webhook_upgrades")
@@ -412,11 +453,22 @@ pub fn an_upgrade_files_each_delivery_once_test() -> Nil {
 
 /// Sessions an import brings from an older daemon are settled as the import
 /// goes live, through the transfer adapter, so their receipts show at once.
+///
+/// Regression: the hooks such an import brings hold the reference to no key
+/// that the import wrote in place of their secret, and no marker, because an
+/// older build exported neither. The move's report named nothing to set up
+/// again, since an older source lists no bindings. `activate` now marks the
+/// reference and names each imported hook.
 pub fn an_import_settles_its_sessions_deliveries_test() -> Nil {
+  use home <- sdk_c_support.home
   let db = database()
   let assert Ok(webhooks.Provisioned(hook, _)) =
-    webhooks.create(db, webhooks.Human, "infra", "outage", None)
+    webhooks.create_at(db, home, webhooks.Human, "infra", "outage", None)
   older(db, hook.id)
+  exec(
+    db,
+    "UPDATE webhook_hooks SET secret='albedo-creds:imported', secret_ref=NULL",
+  )
   webhooks.receipts(db, hook.id, "pending", "", 50)
   |> should.equal(Ok([]))
   let adapter = webhooks_transfer.adapter()
@@ -429,8 +481,270 @@ pub fn an_import_settles_its_sessions_deliveries_test() -> Nil {
         )
       })
     })
-  settled |> should.equal(Ok(Nil))
+  let assert Ok([_]) = settled
   { statements < 200 } |> should.be_true
   shown(db, hook.id)
+  ints(db, "SELECT count(*) FROM webhook_hooks WHERE secret_ref IS secret")
+  |> should.equal([1])
+  assert store.close(storage.ledger(db)) == Ok(Nil)
+}
+
+/// The intake reaches a hook through the mounted service, which exists only
+/// while `webhooks` is enabled globally. A session that disabled `webhooks`
+/// refuses deliveries through that route.
+pub fn the_mounted_intake_honors_a_session_disable_test() -> Nil {
+  use home <- sdk_c_support.home
+  let db = database()
+  let assert Ok(webhooks.Provisioned(hook, secret)) =
+    webhooks.create_at(db, home, webhooks.Human, "infra", "outage", None)
+  let assert Ok(service) =
+    extension.service([webhooks_ext.extension()], "webhooks")
+  let path = ["hooks", hook.id, "deliveries"]
+  service.admission(path, http.Post).authorization
+  |> should.equal(extension.SignedBody)
+  let body = bit_array.from_string("{\"status\":\"down\"}")
+  let deliver = fn() {
+    let req =
+      request.new()
+      |> request.set_method(http.Post)
+      |> request.set_header("x-albedo-signature", sign(body, secret))
+      |> request.set_body(body)
+    service.handle(
+      routing_daemon(home, storage.ledger(db)),
+      path,
+      req,
+      request.new() |> request.set_body(coerce(Nil)),
+    ).status
+  }
+  deliver() |> should.equal(202)
+  exec(
+    db,
+    "UPDATE session_extensions SET enabled=0 WHERE session='infra' AND name='webhooks'",
+  )
+  deliver() |> should.equal(404)
+  assert store.close(storage.ledger(db)) == Ok(Nil)
+}
+
+/// Regression: intake read creds.json before its writer callback read the
+/// hook, so a rotation that committed between the two left the hook naming
+/// a key the file it had read lacked, and a delivery signed with the new key
+/// was refused. Intake now reads both again.
+pub fn a_delivery_during_a_rotation_verifies_with_the_new_key_test() -> Nil {
+  use home <- sdk_c_support.home
+  let db = database()
+  let assert Ok(webhooks.Provisioned(hook, _)) =
+    webhooks.create_at(db, home, webhooks.Human, "infra", "rotating", None)
+  // Hold the writer, so the delivery reads creds.json and then waits.
+  let held = process.new_subject()
+  process.spawn(fn() {
+    storage.writing(db, fn(connection) {
+      let release = process.new_subject()
+      process.send(held, release)
+      let assert Ok(reference) = process.receive(release, 5000)
+      // The rotation's commit, ahead of the delivery.
+      albedo_sqlite.run(
+        "UPDATE webhook_hooks SET secret=?, secret_ref=? WHERE id=?",
+        on: connection,
+        with: [
+          sqlight.text(reference),
+          sqlight.text(reference),
+          sqlight.text(hook.id),
+        ],
+      )
+    })
+  })
+  let assert Ok(release) = process.receive(held, 5000)
+  let new_secret = "rotated-secret-0123456789"
+  let body = bit_array.from_string("{\"event\":\"ping\"}")
+  let accepted = process.new_subject()
+  process.spawn(fn() {
+    process.send(
+      accepted,
+      webhooks.accept_at(
+        db,
+        inbox.extension_inbox(),
+        home,
+        hook.id,
+        headers(sign(body, new_secret)),
+        body,
+        None,
+      ),
+    )
+  })
+  // Let the delivery read creds.json before the new key is staged.
+  process.sleep(200)
+  let assert Ok(reference) =
+    credentials.stage(home, "webhooks", hook.id, new_secret)
+  process.send(release, reference)
+  let assert Ok(outcome) = process.receive(accepted, 5000)
+  outcome |> result.is_ok |> should.be_true
+}
+
+fn routing_daemon(home: String, ledger: store.Store) -> extension.Daemon {
+  extension.Daemon(
+    home,
+    inbox.extension_inbox(),
+    fn(_, _, _) { Error("no upstream") },
+    fn(_, _) { [] },
+    fn(_) { fn(_, _) { [] } },
+    fn() { [] },
+    fn() { Ok([]) },
+    fn(_, _, _) { Nil },
+    fn(_, _) { Nil },
+    fn(_, _) { "" },
+    fn(session) {
+      command.Context(
+        fn(_) { panic as "no session state is read" },
+        session,
+        fn() { Error(Nil) },
+      )
+    },
+    fn(_) { Ok(session_control.RunningState(True)) },
+    fn() { Error(Nil) },
+    jobs.capability(home),
+    locations.capability(),
+    worktree.origins(),
+    fn(_) { dict.new() },
+    extension.unscoped(ledger),
+  )
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b
+
+pub fn per_session_selection_gates_intake_while_moved_returns_gone_test() -> Nil {
+  use home <- sdk_c_support.home
+  let db = database()
+  let assert Ok(webhooks.Provisioned(hook, secret)) =
+    webhooks.create_at(db, home, webhooks.Human, "infra", "outage", None)
+  let body = bit_array.from_string("{\"status\":\"down\"}")
+  let valid = headers(sign(body, secret))
+
+  exec(
+    db,
+    "UPDATE session_extensions SET enabled=0 WHERE session='infra' AND name='webhooks'",
+  )
+  webhooks.accept_at(
+    db,
+    inbox.extension_inbox(),
+    home,
+    hook.id,
+    valid,
+    body,
+    None,
+  )
+  |> should.equal(Error(webhooks.NotFound))
+  webhooks.accept_at(
+    db,
+    inbox.extension_inbox(),
+    home,
+    hook.id,
+    headers(sign(body, "wrong-secret-0000")),
+    body,
+    None,
+  )
+  |> should.equal(Error(webhooks.Unauthorized))
+
+  exec(
+    db,
+    "UPDATE session_extensions SET enabled=1 WHERE session='infra' AND name='webhooks'",
+  )
+  webhooks.accept_at(
+    db,
+    inbox.extension_inbox(),
+    home,
+    hook.id,
+    valid,
+    body,
+    None,
+  )
+  |> should.be_ok
+
+  exec(
+    db,
+    "UPDATE sessions SET moved='{\"transfer_id\":\"t1\"}' WHERE id='infra'",
+  )
+  webhooks.retire(db, hook.id, "http://127.0.0.1:9999/hook")
+  |> should.equal(Ok(Nil))
+  webhooks.accept_at(
+    db,
+    inbox.extension_inbox(),
+    home,
+    hook.id,
+    valid,
+    body,
+    None,
+  )
+  |> should.equal(
+    Error(webhooks.Gone(
+      "infra",
+      "outage",
+      Some("http://127.0.0.1:9999/hook"),
+      True,
+    )),
+  )
+  assert store.close(storage.ledger(db)) == Ok(Nil)
+}
+
+pub fn legacy_sqlite_fallback_and_empty_secret_rejection_test() -> Nil {
+  use home <- sdk_c_support.home
+  let db = database()
+  let legacy_secret = "legacy-sqlite-secret-0123456789"
+  let assert Ok(Nil) =
+    storage.writing(db, fn(connection) {
+      albedo_sqlite.run(
+        "INSERT INTO webhook_hooks(id,session,name,secret) VALUES('legacy-id','infra','legacy',?),('empty-id','infra','empty','')",
+        on: connection,
+        with: [sqlight.text(legacy_secret)],
+      )
+    })
+
+  let body = bit_array.from_string("{\"event\":\"ping\"}")
+  webhooks.accept_at(
+    db,
+    inbox.extension_inbox(),
+    home,
+    "legacy-id",
+    headers(sign(body, legacy_secret)),
+    body,
+    None,
+  )
+  |> should.be_ok
+
+  let assert Ok(webhooks.Provisioned(_, new_secret)) =
+    webhooks.rotate_at(db, home, webhooks.Human, "infra", "legacy-id", 1, None)
+  webhooks.accept_at(
+    db,
+    inbox.extension_inbox(),
+    home,
+    "legacy-id",
+    headers(sign(body, legacy_secret)),
+    body,
+    None,
+  )
+  |> should.equal(Error(webhooks.Unauthorized))
+  webhooks.accept_at(
+    db,
+    inbox.extension_inbox(),
+    home,
+    "legacy-id",
+    headers(sign(body, new_secret)),
+    body,
+    None,
+  )
+  |> should.be_ok
+
+  let empty_sig = sign(body, "")
+  webhooks.verify(body, empty_sig, "", "sha256=") |> should.be_false
+  webhooks.accept_at(
+    db,
+    inbox.extension_inbox(),
+    home,
+    "empty-id",
+    headers(empty_sig),
+    body,
+    None,
+  )
+  |> should.equal(Error(webhooks.Unauthorized))
   assert store.close(storage.ledger(db)) == Ok(Nil)
 }

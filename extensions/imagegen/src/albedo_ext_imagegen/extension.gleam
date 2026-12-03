@@ -97,7 +97,12 @@ fn handle(
   args: Dynamic,
 ) -> Result(json.Json, #(String, String)) {
   let answer = case method {
-    "imagegen.providers" ->
+    "imagegen.providers" -> {
+      use _ <- result.try(rpc.fields(
+        args,
+        [],
+        "imagegen.providers takes no arguments",
+      ))
       Ok(
         json.array(context.imagegens, fn(provider) {
           json.object([
@@ -106,6 +111,7 @@ fn handle(
           ])
         }),
       )
+    }
     "imagegen.references" -> {
       let decoder = {
         use after <- decode.optional_field("after", 0, decode.int)
@@ -114,6 +120,7 @@ fn handle(
       }
       use #(after, limit) <- result.try(rpc.args(
         args,
+        ["after", "limit"],
         decoder,
         "after and limit must be integers",
       ))
@@ -129,6 +136,7 @@ fn handle(
     "imagegen.begin" -> {
       use call_id <- result.try(rpc.args(
         args,
+        ["call_id"],
         decode.field("call_id", decode.string, decode.success),
         "call_id required",
       ))
@@ -138,6 +146,7 @@ fn handle(
     "imagegen.cancel" -> {
       use call_id <- result.try(rpc.args(
         args,
+        ["call_id"],
         decode.field("call_id", decode.string, decode.success),
         "call_id required",
       ))
@@ -147,6 +156,13 @@ fn handle(
     "imagegen.generate" -> {
       use request <- result.try(rpc.args(
         args,
+        [
+          "prompt",
+          "references",
+          "transparent_background",
+          "call_id",
+          "provider",
+        ],
         generate_decoder(),
         "invalid image generation arguments",
       ))

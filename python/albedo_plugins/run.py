@@ -20,29 +20,6 @@ share one notice, and notices waiting together start one turn.
 
 from __future__ import annotations
 
-from albedo_output import JobOutput, plain, read_window
-
-from collections import OrderedDict
-from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
-from typing import NoReturn, NotRequired, TypedDict, TypeVar, cast
-from albedo_api import (
-    OUTPUT_PREVIEW,
-    Host,
-    PythonApi,
-    OutputCapture,
-    PartialSave,
-    Send,
-    Text,
-    check_timeout,
-)
-import albedo_capture
-import albedo_direnv
-import albedo_notices
-import albedo_proc
-import albedo_shell
-from albedo_plugins import hook
-import albedo_shims
-import albedo_trace
 import asyncio
 import base64
 import contextlib
@@ -50,12 +27,36 @@ import contextvars
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import sys
 import tempfile
 import time
-import secrets
+from collections import OrderedDict
+from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
+from typing import NoReturn, NotRequired, TypedDict, TypeVar, cast
+
+import albedo_capture
+import albedo_direnv
+import albedo_hook as hook
+import albedo_notices
+import albedo_proc
+import albedo_resources
+import albedo_shell
+import albedo_shims
+import albedo_trace
+from albedo_api import (
+    OUTPUT_PREVIEW,
+    Host,
+    OutputCapture,
+    PartialSave,
+    PythonApi,
+    Send,
+    Text,
+    check_timeout,
+)
+from albedo_output import JobOutput, plain, read_window
 
 loop: asyncio.AbstractEventLoop
 capture_factory: Callable[[str], OutputCapture]
@@ -1119,7 +1120,7 @@ async def _announce() -> None:
             except Exception as error:
                 # The daemon may have stored it before the call broke off; the
                 # same key stores it once.
-                if getattr(error, "code", "") == "unknown":
+                if getattr(error, "code", "") in ("not_found", "unknown"):
                     await asyncio.sleep(NOTICE_RETRY)
                     continue
                 for job in batch:
@@ -1307,6 +1308,12 @@ def cell_jobs(cell: str) -> list[tuple[str, str]]:
     ]
 
 
+async def _local_job_groups() -> dict[str, int]:
+    pending = [job._spawn() for job in list(active.values()) if job.process is None]
+    await asyncio.gather(*pending, return_exceptions=True)
+    return {job.id: group.pgid for job in active.values() if (group := job.claim())}
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     global loop, capture_factory, preview_limit, jobs, active, retained, send
     global host, watch_output, forget_output, current_cell
@@ -1327,6 +1334,7 @@ def setup(api: PythonApi) -> dict[str, object]:
         return {"ok": True} if ending.gone else {"ok": False, "error": ending.report()}
 
     jobs, active, retained = {}, {}, OrderedDict()
+    albedo_resources.local_job_groups = _local_job_groups
     api.background_handle(Job)
     if api.on_state is not None:
         api.on_state("run", save_jobs, restore_jobs)

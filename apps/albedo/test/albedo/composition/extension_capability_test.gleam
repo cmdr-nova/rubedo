@@ -348,6 +348,7 @@ fn world() -> World {
   let assert Ok(_) = moves.initialise(ledger)
   let assert Ok(_) = core_family.initialise(ledger)
   let assert Ok(_) = transcript_text.install(ledger)
+  let assert Ok(_) = store_fixture.publish_defaults(ledger, ["run"])
   let assert Ok(_) = worktree.initialise(host)
   list.each([own, other], fn(id) {
     session(ledger, id)
@@ -510,13 +511,17 @@ fn host_context(world: World) -> host.Context {
     fn(_, _, _) { Error("no mail") },
     fn(_, _, _) { Ok(None) },
     fn(_, _) { Ok(None) },
-    command.Context(fn(_) { Ok(json.null()) }, own),
+    command.Context(fn(_) { Ok(command.JsonState(json.null())) }, own, fn() {
+      Error(Nil)
+    }),
     fn(_) { Ok(session_control.RunningState(True)) },
     fn(_, _) { Ok(host.MediaReceipt("ticket", "image/png", 1, 1, 80)) },
     sdk_kernel.Resources(recorded: fn(_) { Ok(dict.new()) }),
     worktree.origins(),
     world.peers,
+    fn(_, _, _) { process.send(world.heard, "invalidate") },
     storage.host(world.ledger),
+    fn() { Ok(10_001) },
   )
 }
 
@@ -533,7 +538,13 @@ fn daemon(world: World) -> extension.Daemon {
     fn(_, _, _) { process.send(world.heard, "invalidate") },
     fn(_, _) { process.send(world.heard, "tell_refused") },
     fn(_, _) { "host" },
-    fn(session) { command.Context(fn(_) { Ok(json.null()) }, session) },
+    fn(session) {
+      command.Context(
+        fn(_) { Ok(command.JsonState(json.null())) },
+        session,
+        fn() { Error(Nil) },
+      )
+    },
     fn(_) { Ok(session_control.RunningState(True)) },
     fn() { Ok(1) },
     sdk_kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
@@ -596,10 +607,12 @@ fn activation(world: World) -> transfer.Activation {
 
 fn invocation(world: World) -> command.Invocation {
   command.Invocation(
-    fn(_) { Ok(json.null()) },
+    fn(_) { Ok(command.JsonState(json.null())) },
     own,
     storage.host(world.ledger),
     selection_answering(),
+    fn(_, _, _) { process.send(world.heard, "invalidate") },
+    fn() { Ok(10_001) },
   )
 }
 
@@ -624,7 +637,8 @@ fn contexts(
         "inbox", "letters", "session", "workspace", "searches", "worktrees",
         "imagegens", "progress", "read_shell_output", "send_mail", "ask_moved",
         "correspondents", "session_state", "control", "stage_media",
-        "kernel_resources", "origins", "peers", "storage",
+        "kernel_resources", "origins", "peers", "invalidate", "storage",
+        "intake_port",
       ],
       record_values(host_context(world)),
       fn(fixture) {
@@ -688,7 +702,7 @@ fn contexts(
     ),
     #(
       "command.Invocation",
-      ["state", "session", "storage", "selection"],
+      ["state", "session", "storage", "selection", "invalidate", "intake_port"],
       record_values(invocation(world)),
       fn(fixture) {
         record_values(extension.gate_invocation(invocation(world), fixture))
@@ -802,7 +816,14 @@ fn field_calls(world: World) -> List(Call) {
   let letters_answer = letters_answer(world)
   let worktrees_answer = worktrees_answer(world)
   [
+    on_host("intake_port", [capability.Intake], fn(c) {
+      port_answers(c.intake_port)
+    }),
     on_host("inbox", [capability.Inbox], fn(c) { inbox_answer(c.inbox) }),
+    on_host("invalidate", [capability.Invalidate], fn(c) {
+      c.invalidate([], [], False)
+      heard(world, "invalidate")
+    }),
     on_host("letters", [capability.Mail], fn(c) { letters_answer(c.letters) }),
     on_host("send_mail", [capability.Mail], fn(c) {
       outcome(c.send_mail(own, "text", letter.Message))
@@ -942,6 +963,11 @@ fn field_calls(world: World) -> List(Call) {
     field("transfer.Activation", "inbox", [capability.Inbox], fn(fixture) {
       inbox_answer(extension.gate_activation(activation(world), fixture).inbox)
     }),
+    field("command.Invocation", "intake_port", [capability.Intake], fn(fixture) {
+      port_answers(
+        extension.gate_invocation(invocation(world), fixture).intake_port,
+      )
+    }),
     field(
       "command.Invocation",
       "selection",
@@ -950,6 +976,19 @@ fn field_calls(world: World) -> List(Call) {
         selection_answers(
           extension.gate_invocation(invocation(world), fixture).selection,
         )
+      },
+    ),
+    field(
+      "command.Invocation",
+      "invalidate",
+      [capability.Invalidate],
+      fn(fixture) {
+        extension.gate_invocation(invocation(world), fixture).invalidate(
+          [],
+          [],
+          False,
+        )
+        heard(world, "invalidate")
       },
     ),
   ]
@@ -979,11 +1018,7 @@ fn function_calls(world: World) -> List(Call) {
       [capability.Selection],
       None,
       fn(h, _) {
-        outcome(
-          sdk_selection.with_effective_default(h, fn() { True }, fn(_, _) {
-            Ok(Nil)
-          }),
-        )
+        outcome(sdk_selection.with_effective_default(h, fn(_, _) { Ok(Nil) }))
       },
     ),
     listed(
@@ -1007,6 +1042,48 @@ fn function_calls(world: World) -> List(Call) {
       [capability.Selection],
       Some(capability.Sessions),
       fn(h, s) { in_connection(h, sdk_selection.session_allows_in(h, _, s)) },
+    ),
+    listed(
+      "albedo_sdk/selection.default_in",
+      [capability.Selection],
+      None,
+      fn(h, _) {
+        storage.query(h, fn(conn) {
+          present(sdk_selection.default_in(h, conn, "run"))
+        })
+      },
+    ),
+    listed(
+      "albedo_sdk/selection.session_enabled",
+      [capability.Selection],
+      None,
+      fn(h, s) { present(sdk_selection.session_enabled(h, s, "run")) },
+    ),
+    listed(
+      "albedo_sdk/selection.session_enabled_in",
+      [capability.Selection],
+      None,
+      fn(h, s) {
+        storage.query(h, fn(conn) {
+          present(sdk_selection.session_enabled_in(h, conn, s, "run"))
+        })
+      },
+    ),
+    listed(
+      "albedo_sdk/selection.deliverable",
+      [capability.Selection],
+      None,
+      fn(h, s) { present(sdk_selection.deliverable(h, s, "run")) },
+    ),
+    listed(
+      "albedo_sdk/selection.deliverable_in",
+      [capability.Selection],
+      None,
+      fn(h, s) {
+        storage.query(h, fn(conn) {
+          present(sdk_selection.deliverable_in(h, conn, s, "run"))
+        })
+      },
     ),
     // Discovery: answers another session's ID, or whether one works there.
     beyond("albedo_sdk/history.sessions", sessions_, fn(h) {
@@ -1041,6 +1118,9 @@ fn function_calls(world: World) -> List(Call) {
     beyond("albedo/workspace/worktree.for_session", sessions_, fn(h) {
       some(worktree.for_session(h, other, "/elsewhere"))
     }),
+    beyond("albedo/workspace/worktree.for_sessions", sessions_, fn(h) {
+      present(worktree.for_sessions(h, [#(other, "/elsewhere")]) != dict.new())
+    }),
     beyond("albedo/workspace/worktree.for_workspace", sessions_, fn(h) {
       some(worktree.for_workspace(h, "/work/wt"))
     }),
@@ -1066,6 +1146,12 @@ fn function_calls(world: World) -> List(Call) {
     }),
     beyond("albedo_sdk/sessions.occupied", sessions_, fn(h) {
       outcome(sessions.occupied(h, "/work"))
+    }),
+    beyond("albedo_sdk/sessions.counts_by_cwd", sessions_, fn(h) {
+      outcome(sessions.counts_by_cwd(h, ["/work"]))
+    }),
+    beyond("albedo_sdk/sessions.in_origins", sessions_, fn(h) {
+      outcome(sessions.in_origins(h, ["/work"]))
     }),
     beyond("albedo_sdk/family.set_role", [capability.SessionControl], fn(h) {
       outcome(family.set_role(h, other, "lead"))
@@ -1098,6 +1184,12 @@ fn function_calls(world: World) -> List(Call) {
       Some(capability.Sessions),
       fn(h, s) { outcome(sessions.describe(h, [s])) },
     ),
+    listed(
+      "albedo_sdk/sessions.agent_snapshots",
+      [],
+      Some(capability.Sessions),
+      fn(h, s) { outcome(sessions.agent_snapshots(h, [s])) },
+    ),
     // A session's stored history.
     reads("albedo_sdk/history.get", fn(h, s) { outcome(history.get(h, s)) }),
     reads("albedo_sdk/history.find", fn(h, s) { outcome(history.find(h, s)) }),
@@ -1106,6 +1198,9 @@ fn function_calls(world: World) -> List(Call) {
     }),
     reads("albedo_sdk/history.snapshot", fn(h, s) {
       outcome(history.snapshot(h, s))
+    }),
+    reads("albedo_sdk/history.in_snapshot", fn(h, s) {
+      outcome(history.in_snapshot(h, s, fn(_, _, _) { Ok(Nil) }))
     }),
     reads("albedo_sdk/history.source_stats", fn(h, s) {
       outcome(history.source_stats(h, forged(s), 1_000_000))
@@ -1237,6 +1332,9 @@ fn function_calls(world: World) -> List(Call) {
       [capability.Mail, capability.Sessions],
       fn(h, s) { outcome(sdk_mail.requested(h, s)) },
     ),
+    letters("albedo_sdk/mail.open_counts", [capability.Mail], fn(h, s) {
+      outcome(sdk_mail.open_counts(h, [s]))
+    }),
     // The inbox and letters the host hands extensions, by field.
     letters("albedo_sdk/input.withdraw", [], fn(h, s) {
       outcome(inbox.extension_inbox().withdraw(h, s, s <> "-spare"))
@@ -1355,7 +1453,7 @@ fn operations() -> List(command.StateOp) {
     command.Submit("d", "t", "c"),
     command.Refresh,
     command.ReloadCatalogs,
-    command.QueueRead(1, fn(_, _) { json.null() }),
+    command.QueueRead(1),
     command.QueueDrop([]),
     command.QueueArrange([]),
     command.QuietTurn,
@@ -1363,10 +1461,10 @@ fn operations() -> List(command.StateOp) {
     command.KernelUpgrade,
     command.KernelRestart,
     command.KernelRestartOf("s", command.UserCall),
-    command.KernelJobs(fn(_, _) { json.null() }),
+    command.KernelJobs,
     command.KernelStopJob("j"),
     command.Accounts,
-    command.KernelRead(fn(_) { Ok(json.null()) }),
+    command.KernelRead,
     command.ExtensionChanged("/extensions/example"),
     command.Shake([]),
   ]

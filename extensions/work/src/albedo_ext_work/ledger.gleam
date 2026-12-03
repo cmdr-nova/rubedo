@@ -147,7 +147,7 @@ pub fn list(
   case after < 0 || limit < 1 || limit > 200 {
     True -> Error(Invalid("after >= 0 and 1 <= limit <= 200 required"))
     False ->
-      storage.query(store, fn(db) {
+      storage.snapshot(store, fn(db) {
         case links.members(db, origins, cwd) {
           [workspace] ->
             ledger_sql.list_in_workspace(db:, workspace:, after:, limit:)
@@ -172,7 +172,7 @@ pub fn get(
   id: Int,
 ) -> Result(Item, Error) {
   use _ <- result.try(valid_cwd(cwd))
-  storage.query(store, find(_, origins, cwd, id))
+  storage.snapshot(store, find(_, origins, cwd, id))
   |> albedo_sqlite.first(missing: NotFound)
 }
 
@@ -336,8 +336,14 @@ pub fn forget_session(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  use _ <- result.try(ledger_sql.forget_session(db: db, session: session))
-  ledger_sql.delete_session_items(db: db, session: session)
+  use tables <- result.try(ledger_sql.find_work_table(db: db))
+  case tables {
+    [] -> Ok(Nil)
+    _ -> {
+      use _ <- result.try(ledger_sql.forget_session(db: db, session: session))
+      ledger_sql.delete_session_items(db: db, session: session)
+    }
+  }
 }
 
 /// The sidebar reads only the twelve active records it can display.

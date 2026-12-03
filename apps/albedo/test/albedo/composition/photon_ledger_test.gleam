@@ -10,21 +10,28 @@
 //// touching another session, or an inactive/moved session reserving a send.
 //// The ledger is a store owner, so an in-memory store is the cheapest tier.
 
+import albedo/generated/sql/composition/selection_sql
 import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/support/store_fixture
 import albedo_ext_photon/ledger.{type Pair, Pair}
 import albedo_property
+import albedo_sdk/generated/sql/extension_sql
+import albedo_sdk/input
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/dict.{type Dict}
+import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/set.{type Set}
 import gleam/string
 import gleeunit/should
 import qcheck.{type Generator}
+import sqlight
 
 type KeyName {
   Slot(Int)
@@ -120,12 +127,50 @@ fn open_store() -> #(store.Store, storage.Storage) {
   let assert Ok(ledger_store) =
     store_fixture.start_with_schema(
       ":memory:",
-      "CREATE TABLE sessions(id TEXT PRIMARY KEY, stage TEXT NOT NULL DEFAULT 'idle', moved TEXT);"
+      "PRAGMA foreign_keys=ON;"
+        <> "CREATE TABLE sessions(id TEXT PRIMARY KEY, stage TEXT NOT NULL DEFAULT 'idle', moved TEXT);"
         <> "INSERT INTO sessions(id, stage, moved) VALUES"
         <> "('s1', 'idle', NULL), ('s2', 'idle', NULL),"
+        <> "('disabled', 'idle', NULL), ('revoked', 'idle', NULL),"
         <> "('moved', 'idle', 'other-daemon'), ('importing', 'importing', NULL);",
       core_store.tables(),
     )
+  let assert Ok(Nil) =
+    store.writing(ledger_store, fn(conn) {
+      use _ <- result.try(extension_sql.create_session_extensions(db: conn))
+      use _ <- result.try(selection_sql.set_extension_enabled(
+        db: conn,
+        session: "s1",
+        name: "photon",
+        enabled: 1,
+      ))
+      use _ <- result.try(selection_sql.set_extension_enabled(
+        db: conn,
+        session: "s2",
+        name: "photon",
+        enabled: 1,
+      ))
+      // Photon is on for the moved and importing sessions too, so only their
+      // standing refuses them.
+      use _ <- result.try(selection_sql.set_extension_enabled(
+        db: conn,
+        session: "moved",
+        name: "photon",
+        enabled: 1,
+      ))
+      use _ <- result.try(selection_sql.set_extension_enabled(
+        db: conn,
+        session: "importing",
+        name: "photon",
+        enabled: 1,
+      ))
+      selection_sql.set_extension_enabled(
+        db: conn,
+        session: "revoked",
+        name: "photon",
+        enabled: 0,
+      )
+    })
   let db = storage.new(ledger_store, "photon", ledger.tables)
   let assert Ok(Nil) = ledger.initialise(db, inbox.extension_inbox())
   #(ledger_store, db)
@@ -140,12 +185,17 @@ pub fn outbound_send_ledger_matches_model_test_() -> albedo_property.Timed {
   let #(ledger_store, db) = open_store()
   let _ =
     list.fold(ops, Model(dict.new(), set.new(), set.new()), fn(model, op) {
-      step(db, model, op)
+      step(ledger_store, db, model, op)
     })
   assert store.close(ledger_store) == Ok(Nil)
 }
 
-fn step(db: storage.Storage, model: Model, op: Op) -> Model {
+fn step(
+  ledger_store: store.Store,
+  db: storage.Storage,
+  model: Model,
+  op: Op,
+) -> Model {
   case op {
     ReserveKeyed(pair_id, key_name, text_id) -> {
       let pair = pair_for(pair_id)
@@ -253,9 +303,20 @@ fn step(db: storage.Storage, model: Model, op: Op) -> Model {
       }
       model
     }
+    // Deleting the session row is all the host does for photon: every photon
+    // table cascades from it, so no row may survive into the re-created one.
     Forget(pair_id) -> {
-      let pair = pair_for(pair_id)
-      let assert Ok(Nil) = storage.writing(db, ledger.forget(_, pair.session))
+      let session = sqlight.text(pair_for(pair_id).session)
+      let assert Ok(Nil) =
+        store_fixture.write(ledger_store, "DELETE FROM sessions WHERE id = ?1", [
+          session,
+        ])
+      let assert Ok(Nil) =
+        store_fixture.write(
+          ledger_store,
+          "INSERT INTO sessions(id, stage, moved) VALUES(?1, 'idle', NULL)",
+          [session],
+        )
       let kept =
         dict.filter(model.entries, fn(entry_key, _) { entry_key.0 != pair_id })
       Model(..model, entries: kept)
@@ -268,13 +329,14 @@ fn step(db: storage.Storage, model: Model, op: Op) -> Model {
 pub fn duplicate_reply_refusal_names_photon_send_test() -> Nil {
   let #(ledger_store, db) = open_store()
   let pair = pair_for(0)
-  let assert Ok(Nil) =
+  let assert Ok(True) =
     ledger.receive_event(
       db,
       inbox.extension_inbox(),
       pair,
+      paired(db, pair),
       1,
-      Some(ledger.Text("incoming-1", "hello", [])),
+      Some(ledger.Received(ledger.Text("incoming-1", "hello", []))),
     )
   let assert Ok(ledger.Send) =
     ledger.reserve_reply(db, pair, "incoming-1", "first answer")
@@ -285,14 +347,108 @@ pub fn duplicate_reply_refusal_names_photon_send_test() -> Nil {
   assert store.close(ledger_store) == Ok(Nil)
 }
 
-/// Moved, importing, and missing sessions cannot reserve outbound sends.
+/// Regression: the note that an image did not decode followed the text, so
+/// the cut that bounds a long text to the inbox's body limit removed it, and
+/// the session never learned an image was lost. The note now comes first.
+pub fn a_long_text_keeps_its_undecodable_image_note_test() -> Nil {
+  let #(ledger_store, db) = open_store()
+  let pair = pair_for(0)
+  let long = string.repeat("😀", input.max_body_bytes / 2)
+  let assert Ok(True) =
+    ledger.receive_event(
+      db,
+      inbox.extension_inbox(),
+      pair,
+      paired(db, pair),
+      1,
+      Some(ledger.Received(ledger.Text("incoming-1", long, ["not base64!"]))),
+    )
+  let assert Ok([#(body, display)]) =
+    storage.snapshot(db, fn(connection) {
+      albedo_sqlite.rows(
+        "SELECT body, display FROM mail WHERE recipient=?",
+        on: connection,
+        with: [sqlight.text(pair.session)],
+        expecting: {
+          use body <- decode.field(0, decode.string)
+          use display <- decode.field(1, decode.string)
+          decode.success(#(body, display))
+        },
+      )
+    })
+  assert string.byte_size(body) <= input.max_body_bytes
+  assert string.contains(body, ledger.undecodable)
+  assert string.byte_size(display) <= input.max_body_bytes
+  assert string.starts_with(display, ledger.undecodable)
+  assert store.close(ledger_store) == Ok(Nil)
+}
+
+/// Regression: the GUID went into the body's prefix unbounded, so a 1 MiB
+/// GUID filled the body limit and the cut removed the note that an image did
+/// not decode. A GUID over `max_guid_bytes` now posts a bounded note in the
+/// text's place, under a key no reply can address, and replaying the event
+/// posts nothing more.
+pub fn an_oversized_guid_posts_a_bounded_note_test() -> Nil {
+  let #(ledger_store, db) = open_store()
+  let pair = pair_for(0)
+  let guid = string.repeat("g", input.max_body_bytes)
+  let event = Some(ledger.Received(ledger.Text(guid, "hello", ["not base64!"])))
+  let generation = paired(db, pair)
+  let assert Ok(True) =
+    ledger.receive_event(
+      db,
+      inbox.extension_inbox(),
+      pair,
+      generation,
+      1,
+      event,
+    )
+  let assert Ok(True) =
+    ledger.receive_event(
+      db,
+      inbox.extension_inbox(),
+      pair,
+      generation,
+      1,
+      event,
+    )
+  let assert Ok([#(id, body)]) =
+    storage.snapshot(db, fn(connection) {
+      albedo_sqlite.rows(
+        "SELECT id, body FROM mail WHERE recipient=?",
+        on: connection,
+        with: [sqlight.text(pair.session)],
+        expecting: {
+          use id <- decode.field(0, decode.string)
+          use body <- decode.field(1, decode.string)
+          decode.success(#(id, body))
+        },
+      )
+    })
+  assert string.byte_size(body) < ledger.max_guid_bytes
+  assert ledger.letter_guid(pair, id) == None
+  assert ledger.cursor(db, pair) == Ok(Some(1))
+  assert store.close(ledger_store) == Ok(Nil)
+}
+
+/// Moved, importing, disabled, revoked, and missing sessions cannot reserve
+/// outbound sends.
 pub fn inactive_sessions_cannot_reserve_outbound_sends_test() -> Nil {
   let #(ledger_store, db) = open_store()
-  list.each(["moved", "importing", "missing"], fn(session_id) {
-    let pair = Pair(session_id, "spectrum:p1", "+15550101111")
-    let assert Error(_) =
-      ledger.reserve_send(db, pair, Some("alert-1"), "hello")
-    let assert Error(_) = ledger.reserve_send(db, pair, None, "hello")
-  })
+  list.each(
+    ["moved", "importing", "disabled", "revoked", "missing"],
+    fn(session_id) {
+      let pair = Pair(session_id, "spectrum:p1", "+15550101111")
+      let assert Error(_) =
+        ledger.reserve_send(db, pair, Some("alert-1"), "hello")
+      let assert Error(_) = ledger.reserve_send(db, pair, None, "hello")
+    },
+  )
   assert store.close(ledger_store) == Ok(Nil)
+}
+
+/// The generation that publishes `pair`, publishing it when it is not.
+fn paired(db: storage.Storage, pair: ledger.Pair) -> Int {
+  let assert Ok(generation) = ledger.publish_pairing(db, Some(pair))
+  generation
 }

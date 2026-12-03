@@ -221,12 +221,13 @@ class MixedVersionMoves(unittest.TestCase):
         other = Path(tempfile.mkdtemp(prefix="linked-", dir=self.root))
         session = self.session(daemon, workspace)
         self.say(daemon, session, "hello from the source")
+        vent = "vent" if daemon is self.reference else "paperclips.vent"
         self.cell(
             daemon,
             session,
             f"memory.append({NOTE!r})\n"
             f"await work.create({WORK!r})\n"
-            f"await vent('harness', 'moved mid-copy', title={VENT!r})\n"
+            f"await {vent}('harness', 'moved mid-copy', title={VENT!r})\n"
             "print('cell ran on the source')",
         )
         job = {
@@ -324,7 +325,7 @@ class MixedVersionMoves(unittest.TestCase):
             "print('cell ran on the target')\n"
             f"print(memory.grep({NOTE!r}))\n"
             "print(sorted(i.title for i in await work.list()))\n"
-            "print([v['title'] for v in await vents()])",
+            "print([v['title'] for v in await paperclips.list()])",
         )
         self.assertIn("cell ran on the target", output)
         self.assertIn(NOTE, output)

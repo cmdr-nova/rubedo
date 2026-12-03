@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"albedo/cli/internal/tui/chrome"
@@ -19,10 +20,12 @@ import (
 // and the people who may DM it. Bots connect on their own time, so the
 // screen polls while it is open.
 type DiscordPageModel struct {
-	Conn      *daemon.Connection
-	Form      *discordForm
-	Person    *discordPersonForm
-	now       func() time.Time
+	Conn   *daemon.Connection
+	Form   *discordForm
+	Person *discordPersonForm
+	now    func() time.Time
+	// editBot sends a bot's PATCH: daemon.EditDiscordBot outside tests.
+	editBot   func(context.Context, *daemon.Connection, string, string, daemon.DiscordBotPatch) (daemon.DiscordBot, error)
 	SessionID string
 	// Open is the bot whose channels or DMs are shown; empty for the list.
 	Open      string
@@ -54,6 +57,10 @@ type DiscordPageModel struct {
 	Loaded     bool
 	// Missing reports a daemon without the extension at all.
 	Missing bool
+	// seen orders what the screen shows: the sequence of the newest load it
+	// took, or of a saved bot it applied. A background load started before
+	// either is older than the screen and is dropped.
+	seen int
 }
 
 type discordTab int
@@ -64,13 +71,15 @@ const (
 )
 
 type discordLoadedMsg struct {
-	Err        error
-	GuildsErr  error
-	DMs        *daemon.DiscordDMs
-	Sessions   []daemon.Session
-	Bots       []daemon.DiscordBot
-	Guilds     []daemon.DiscordGuild
-	Gen        int
+	Err       error
+	GuildsErr error
+	DMs       *daemon.DiscordDMs
+	Sessions  []daemon.Session
+	Bots      []daemon.DiscordBot
+	Guilds    []daemon.DiscordGuild
+	Gen       int
+	// Seq orders loads that share a generation, as background ones do.
+	Seq        int
 	Quiet      bool
 	Mounted    bool
 	SessionOff bool
@@ -78,7 +87,11 @@ type discordLoadedMsg struct {
 }
 
 type discordSavedMsg struct {
-	Err    error
+	Err error
+	// Bot is the bot as the daemon answered a PATCH, shown before the reload.
+	Bot *daemon.DiscordBot
+	// Form is the edit form open when the change began.
+	Form   *discordForm
 	Notice string
 	Gen    int
 	Reload bool
@@ -102,6 +115,7 @@ func NewDiscordPageModel(conn *daemon.Connection, sessionID string) DiscordPageM
 		inner:      newListView("find a channel"),
 		ticker:     nextPageGeneration(),
 		now:        time.Now,
+		editBot:    daemon.EditDiscordBot,
 	}
 }
 
@@ -129,8 +143,9 @@ func (m DiscordPageModel) tick() tea.Cmd {
 func (m DiscordPageModel) loadCmd(gen int, quiet bool) tea.Cmd {
 	conn, session, open := m.Conn, m.SessionID, m.Open
 	wantGuilds := open != "" && (!quiet || m.Guilds == nil)
+	seq := nextPageGeneration()
 	return func() tea.Msg {
-		msg := discordLoadedMsg{Gen: gen, Quiet: quiet, Mounted: true}
+		msg := discordLoadedMsg{Gen: gen, Seq: seq, Quiet: quiet, Mounted: true}
 		if conn == nil {
 			msg.Err = errors.New("daemon connection unavailable")
 			return msg
@@ -188,19 +203,32 @@ func (m DiscordPageModel) reload() (DiscordPageModel, tea.Cmd) {
 }
 
 // begin runs one change and reports it with notice; reload reads everything
-// again afterwards.
-func (m DiscordPageModel) begin(notice string, reload bool, change func(context.Context, *daemon.Connection) error) (DiscordPageModel, tea.Cmd) {
+// again afterwards. A change that answers with the bot returns it, to show
+// before the reload.
+func (m DiscordPageModel) begin(notice string, reload bool, change func(context.Context, *daemon.Connection) (*daemon.DiscordBot, error)) (DiscordPageModel, tea.Cmd) {
 	m.Error, m.Notice, m.pollErr = "", "", ""
 	m.Saving = true
 	m.Generation = nextPageGeneration()
-	conn, gen := m.Conn, m.Generation
+	conn, gen, form := m.Conn, m.Generation, m.Form
 	return m, func() tea.Msg {
 		if conn == nil {
-			return discordSavedMsg{Gen: gen, Err: errors.New("daemon connection unavailable")}
+			return discordSavedMsg{Gen: gen, Form: form, Err: errors.New("daemon connection unavailable")}
 		}
-		return discordSavedMsg{Gen: gen, Notice: notice, Reload: reload, Err: change(context.Background(), conn)}
+		bot, err := change(context.Background(), conn)
+		return discordSavedMsg{Gen: gen, Form: form, Bot: bot, Notice: notice, Reload: reload, Err: err}
 	}
 }
+
+// edited is the bot a PATCH answered, for begin.
+func edited(bot daemon.DiscordBot, err error) (*daemon.DiscordBot, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &bot, nil
+}
+
+// done is a change that answers without the bot, for begin.
+func done(err error) (*daemon.DiscordBot, error) { return nil, err }
 
 func (m DiscordPageModel) Update(msg tea.Msg) (DiscordPageModel, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -216,13 +244,29 @@ func (m DiscordPageModel) Update(msg tea.Msg) (DiscordPageModel, tea.Cmd) {
 			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
 				return m, nil
 			}
+			if refusedConfiguration(msg.Err) {
+				// Nothing was written: show the bot as it is now, and let the
+				// form that saved, if it is still open, save again against it
+				// with what was typed.
+				m.Error = "The bot changed elsewhere; it now shows as it is. Nothing was overwritten."
+				if m.Form != nil && m.Form == msg.Form && m.Form.Editing != nil {
+					m.Error = "The bot changed elsewhere; nothing was overwritten. Check the form and save again."
+					m.Form.rebase = true
+				}
+			}
 			// What was shown ahead of the daemon may be wrong now.
 			m.Loading, m.Generation = true, nextPageGeneration()
 			return m, m.loadCmd(m.Generation, false)
 		}
 		m.Form, m.Person, m.Notice = nil, nil, msg.Notice
+		if msg.Bot != nil {
+			m.apply(*msg.Bot)
+		}
 		if !msg.Reload {
-			return m, nil
+			// A channel change is a configuration write and so moves the
+			// bot's ETag: read the bots again quietly, keeping the channels
+			// shown.
+			return m, m.loadCmd(m.Generation, true)
 		}
 		m.Loading, m.Generation = true, nextPageGeneration()
 		return m, m.loadCmd(m.Generation, false)
@@ -253,9 +297,10 @@ func (m DiscordPageModel) Update(msg tea.Msg) (DiscordPageModel, tea.Cmd) {
 // loaded takes a load's reply. A background refresh that fails shows its
 // failure until one succeeds; one that succeeds never moves the cursor.
 func (m DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
-	if msg.Gen != m.Generation {
+	if msg.Gen != m.Generation || msg.Quiet && msg.Seq < m.seen {
 		return m
 	}
+	m.seen = max(m.seen, msg.Seq)
 	if msg.Quiet {
 		if msg.Err != nil {
 			m.Error, m.pollErr = msg.Err.Error(), msg.Err.Error()
@@ -274,6 +319,7 @@ func (m DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
 		m.Sessions = msg.Sessions
 	}
 	m.setBots(msg.Bots)
+	m.followForm()
 	if m.selected != "" && slices.ContainsFunc(m.Bots, func(b daemon.DiscordBot) bool { return b.ID == m.selected }) {
 		m.selectRow(m.selected)
 		m.selected = ""
@@ -297,6 +343,51 @@ func (m DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
 	}
 	m.setInner()
 	return m
+}
+
+// followForm keeps the edit form on the bot's newest configuration. The
+// ETag is the bot's configuration revision, so it moves only when a
+// configuration write lands. The form then takes the new revision and the
+// new values of the fields left as they were, unless a field typed in it was
+// changed there too: it then keeps the older ETag, the daemon refuses the
+// save, and nothing typed overwrites the change unseen. After that refusal
+// the form moves onto the bot, keeps what was typed, and names the fields
+// that collided.
+func (m *DiscordPageModel) followForm() {
+	if m.Form == nil || m.Form.Editing == nil {
+		return
+	}
+	form := m.Form
+	fresh, ok := m.bot(form.Editing.ID)
+	switch {
+	case !ok:
+		m.Form, m.Error = nil, "The bot was deleted elsewhere."
+		return
+	case fresh.ETag == form.Editing.ETag:
+	case form.rebase || !form.collides(fresh):
+		form.move(fresh)
+		if form.rebase && len(form.Conflicts) > 0 {
+			labels := make([]string, len(form.Conflicts))
+			for i, key := range form.Conflicts {
+				labels[i] = discordFieldLabels[key]
+			}
+			m.Error = "Also changed elsewhere: " + strings.Join(labels, ", ") + ". What you typed is kept; save again to replace it."
+		}
+	}
+	form.rebase = false
+}
+
+// apply shows the bot a PATCH answered with at once. A background load
+// started before the answer is older and is dropped.
+func (m *DiscordPageModel) apply(bot daemon.DiscordBot) {
+	i := slices.IndexFunc(m.Bots, func(b daemon.DiscordBot) bool { return b.ID == bot.ID })
+	if i < 0 {
+		return
+	}
+	bots := slices.Clone(m.Bots)
+	bots[i] = bot
+	m.setBots(bots)
+	m.seen = nextPageGeneration()
 }
 
 // setBots lists the bots under the sessions they speak for, current first,
@@ -411,9 +502,8 @@ func (m DiscordPageModel) formKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cm
 			return m, nil
 		}
 		note := "Added " + request.Name + ". Copy its invite link with ctrl+l, then choose its channels."
-		return m.begin(note, true, func(ctx context.Context, conn *daemon.Connection) error {
-			_, err := daemon.CreateDiscordBot(ctx, conn, request)
-			return err
+		return m.begin(note, true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
+			return edited(daemon.CreateDiscordBot(ctx, conn, request))
 		})
 	}
 	patch, err := m.Form.patch()
@@ -426,10 +516,9 @@ func (m DiscordPageModel) formKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cm
 		m.Error, m.Notice = "", "No changes made."
 		return m, nil
 	}
-	id, name := m.Form.Editing.ID, m.Form.value(discordFieldName)
-	return m.begin("Saved "+name+".", true, func(ctx context.Context, conn *daemon.Connection) error {
-		_, err := daemon.EditDiscordBot(ctx, conn, id, *patch)
-		return err
+	id, etag, name, edit := m.Form.Editing.ID, m.Form.Editing.ETag, m.Form.value(discordFieldName), m.editBot
+	return m.begin("Saved "+name+".", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
+		return edited(edit(ctx, conn, id, etag, *patch))
 	})
 }
 
@@ -451,9 +540,9 @@ func (m DiscordPageModel) personKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 		return m, nil
 	}
 	bot := m.Open
-	return m.begin("They can DM the bot now.", true, func(ctx context.Context, conn *daemon.Connection) error {
+	return m.begin("They can DM the bot now.", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
 		_, err := daemon.AllowDiscordDM(ctx, conn, bot, user, name)
-		return err
+		return done(err)
 	})
 }
 
@@ -472,13 +561,13 @@ func (m DiscordPageModel) confirmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea
 			return m, nil
 		}
 		m.Open = ""
-		return m.begin("Deleted "+bot.Name+".", true, func(ctx context.Context, conn *daemon.Connection) error {
-			return daemon.DeleteDiscordBot(ctx, conn, bot.ID, bot.Revision)
+		return m.begin("Deleted "+bot.Name+".", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
+			return done(daemon.DeleteDiscordBot(ctx, conn, bot.ID, bot.ETag))
 		})
 	case "remove":
 		bot := m.Open
-		return m.begin("Removed. Their DMs will show up as requests again.", true, func(ctx context.Context, conn *daemon.Connection) error {
-			return daemon.RemoveDiscordDM(ctx, conn, bot, target)
+		return m.begin("Removed. Their DMs will show up as requests again.", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
+			return done(daemon.RemoveDiscordDM(ctx, conn, bot, target))
 		})
 	}
 	return m, nil
@@ -540,10 +629,10 @@ func (m DiscordPageModel) toggleBot(bot daemon.DiscordBot) (DiscordPageModel, te
 	if enabled {
 		note = bot.Name + " is on; it is connecting to Discord."
 	}
-	patch := daemon.DiscordBotPatch{Revision: bot.Revision, Enabled: protocol.SetPatch(enabled)}
-	return m.begin(note, true, func(ctx context.Context, conn *daemon.Connection) error {
-		_, err := daemon.EditDiscordBot(ctx, conn, bot.ID, patch)
-		return err
+	patch := daemon.DiscordBotPatch{Enabled: protocol.SetPatch(enabled)}
+	edit := m.editBot
+	return m.begin(note, true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
+		return edited(edit(ctx, conn, bot.ID, bot.ETag, patch))
 	})
 }
 
@@ -602,9 +691,9 @@ func (m DiscordPageModel) channelKey(msg tea.KeyPressMsg) (DiscordPageModel, tea
 	m.setChannel(channel)
 	change := daemon.DiscordChannelChange{GuildID: guild.ID, GuildName: guild.Name, ChannelID: channel.ID, ChannelName: channel.Name, Delivery: channel.Delivery, MentionsOnly: channel.MentionsOnly}
 	bot := m.Open
-	return m.begin("", false, func(ctx context.Context, conn *daemon.Connection) error {
+	return m.begin("", false, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
 		_, err := daemon.SetDiscordChannel(ctx, conn, bot, change)
-		return err
+		return done(err)
 	})
 }
 
@@ -619,17 +708,17 @@ func (m DiscordPageModel) dmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd)
 		return m, nil
 	case "enter":
 		if selected && kind == "request" {
-			return m.begin("Allowed. Their next DM reaches the session.", true, func(ctx context.Context, conn *daemon.Connection) error {
+			return m.begin("Allowed. Their next DM reaches the session.", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
 				_, err := daemon.AllowDiscordDM(ctx, conn, bot, user, "")
-				return err
+				return done(err)
 			})
 		}
 		return m, nil
 	case "ctrl+x", "ctrl+d":
 		switch {
 		case selected && kind == "request" && msg.String() == "ctrl+x":
-			return m.begin("Dismissed. If they DM again, they show up here again.", true, func(ctx context.Context, conn *daemon.Connection) error {
-				return daemon.DismissDiscordRequest(ctx, conn, bot, user)
+			return m.begin("Dismissed. If they DM again, they show up here again.", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
+				return done(daemon.DismissDiscordRequest(ctx, conn, bot, user))
 			})
 		case selected && kind == "allowed":
 			m.Error = ""

@@ -38,6 +38,11 @@ fn route(
 ) -> Result(json.Json, String) {
   case string.split_once(method, ".") {
     Ok(#(_, "subscriptions")) -> {
+      use _ <- result.try(rpc.fields(
+        args,
+        [],
+        "subscriptions takes no arguments",
+      ))
       use subscriptions <- result.map(events_ledger.list(
         context.storage,
         context.session,
@@ -45,18 +50,22 @@ fn route(
       json.array(subscriptions, encode_subscription)
     }
     Ok(#(_, "unsubscribe")) -> {
-      use id <- result.try(
-        decode.run(args, decode.field("id", decode.string, decode.success))
-        |> result.replace_error("unsubscribe needs a subscription id"),
-      )
+      use id <- result.try(rpc.args(
+        args,
+        ["id"],
+        decode.field("id", decode.string, decode.success),
+        "unsubscribe needs a subscription id",
+      ))
       events_ledger.remove(context.storage, context.session, id)
       |> result.map(json.bool)
     }
     Ok(#(_, "resume")) -> {
-      use id <- result.try(
-        decode.run(args, decode.field("id", decode.string, decode.success))
-        |> result.replace_error("resume needs a subscription id"),
-      )
+      use id <- result.try(rpc.args(
+        args,
+        ["id"],
+        decode.field("id", decode.string, decode.success),
+        "resume needs a subscription id",
+      ))
       use found <- result.try(events_ledger.get(
         context.storage,
         context.session,
@@ -76,10 +85,12 @@ fn route(
       |> result.map(encode_subscription)
     }
     Ok(#(_, "list")) -> {
-      use server <- result.try(
-        decode.run(args, decode.field("server", decode.string, decode.success))
-        |> result.replace_error("events.list needs a server"),
-      )
+      use server <- result.try(rpc.args(
+        args,
+        ["server"],
+        decode.field("server", decode.string, decode.success),
+        "events.list needs a server",
+      ))
       events_config.with_endpoint(server, fn(_, connection) {
         events_wire.list(connection.client, connection.call_timeout)
         |> result.map(fn(events) { json.array(events, encode_descriptor) })
@@ -106,12 +117,12 @@ fn subscribe(
     )
     decode.success(#(server, name, arguments, max_age_ms))
   }
-  use #(server, name, arguments, max_age_ms) <- result.try(
-    decode.run(args, decoder)
-    |> result.replace_error(
-      "subscribe needs server, name, and object arguments",
-    ),
-  )
+  use #(server, name, arguments, max_age_ms) <- result.try(rpc.args(
+    args,
+    ["server", "name", "arguments", "max_age_ms"],
+    decoder,
+    "subscribe needs server, name, and object arguments",
+  ))
   use _ <- result.try(
     decode.run(arguments, decode.dict(decode.string, decode.dynamic))
     |> result.replace_error("subscription arguments must be an object"),

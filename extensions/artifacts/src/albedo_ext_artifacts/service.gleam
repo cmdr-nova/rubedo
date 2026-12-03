@@ -9,7 +9,7 @@ import albedo_ext_artifacts/ledger
 import albedo_ext_artifacts/waiting
 import albedo_process/memo
 import albedo_sdk/extension
-import albedo_sdk/http_api as api
+import albedo_sdk/http_api.{Lit, Param, Rest} as api
 import albedo_sdk/priv
 import gleam/bit_array
 import gleam/bool
@@ -68,10 +68,103 @@ pub fn handle(
   req: request.Request(BitArray),
   _live: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon, path, req) {
-    Ok(response) -> response
-    Error(error) -> api.fail(error)
-  }
+  api.dispatch(routes(daemon), daemon, path, req)
+}
+
+pub fn routes(daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
+  let _ = daemon
+  [
+    api.Route(
+      Get,
+      [Lit("items")],
+      api.JsonRepresentation,
+      api.Query(["limit", "next", "session"]),
+      api.EmptyBody,
+      gallery,
+    ),
+    api.Route(
+      Get,
+      [Lit("items"), Param],
+      api.JsonRepresentation,
+      api.Query([]),
+      api.EmptyBody,
+      handle_get_item,
+    ),
+    api.Route(
+      Delete,
+      [Lit("items"), Param],
+      api.JsonRepresentation,
+      api.Query([]),
+      api.EmptyBody,
+      handle_delete_item,
+    ),
+    api.Route(
+      Post,
+      [Lit("frame"), Param, Param, Lit(".albedo"), Lit("state")],
+      api.AnyRepresentation,
+      api.Query([]),
+      api.RawBody,
+      handle_save_state,
+    ),
+    api.Route(
+      Post,
+      [Lit("frame"), Param, Param, Lit(".albedo"), Lit("errors")],
+      api.AnyRepresentation,
+      api.Query([]),
+      api.RawBody,
+      handle_report_error,
+    ),
+    api.Route(
+      Get,
+      [Lit("frame"), Param, Param, Lit(".albedo"), Lit("version")],
+      api.AnyRepresentation,
+      api.Query(["after"]),
+      api.EmptyBody,
+      handle_frame_version,
+    ),
+    // A frame answers HEAD as it answers GET. The server drops the body and
+    // keeps the GET's headers, its content-length too.
+    api.Route(
+      Head,
+      [Lit("frame"), Param, Param, Lit(".albedo"), Lit("version")],
+      api.AnyRepresentation,
+      api.Query(["after"]),
+      api.EmptyBody,
+      handle_frame_version,
+    ),
+    api.Route(
+      Get,
+      [Lit("frame"), Param, Param, Lit(".albedo"), Lit("file")],
+      api.AnyRepresentation,
+      api.Query(["name"]),
+      api.EmptyBody,
+      handle_frame_file,
+    ),
+    api.Route(
+      Head,
+      [Lit("frame"), Param, Param, Lit(".albedo"), Lit("file")],
+      api.AnyRepresentation,
+      api.Query(["name"]),
+      api.EmptyBody,
+      handle_frame_file,
+    ),
+    api.Route(
+      Get,
+      [Lit("frame"), Param, Param, Rest],
+      api.AnyRepresentation,
+      api.IgnoredQuery,
+      api.EmptyBody,
+      handle_frame_asset,
+    ),
+    api.Route(
+      Head,
+      [Lit("frame"), Param, Param, Rest],
+      api.AnyRepresentation,
+      api.IgnoredQuery,
+      api.EmptyBody,
+      handle_frame_asset,
+    ),
+  ]
 }
 
 fn failure(error: ledger.Error) -> api.Failure {
@@ -86,149 +179,201 @@ fn not_found() -> api.Failure {
   api.Failure(404, "not_found", "no such artifact")
 }
 
-fn dispatch(
+fn emit_invalidation(
   daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
+  id: String,
+  session: String,
+) -> Nil {
+  daemon.invalidate(
+    ["/extensions/artifacts/items/" <> id, "/extensions/artifacts/items"],
+    [session],
+    True,
+  )
+}
+
+fn handle_get_item(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  case req.method, path {
-    // A `HEAD` of a file gets what a `GET` would, with the same status and
-    // headers. The server sends no body for it.
-    Head, ["frame", ..] -> dispatch(daemon, path, request.set_method(req, Get))
-    Get, ["items"] -> gallery(daemon, req)
-    Get, ["items", id] -> {
-      use _ <- result.try(json_only(req))
-      use id <- result.try(identifier(id))
-      use artifact <- result.try(
-        ledger.get(daemon.storage, id) |> result.map_error(failure),
-      )
-      use history <- result.try(
-        ledger.history(daemon.storage, id) |> result.map_error(failure),
-      )
-      use labels <- result.try(
-        ledger.sessions(daemon.storage, [artifact.session])
-        |> result.map_error(failure),
-      )
-      Ok(api.reply(
-        200,
-        json.object(
-          list.append(fields(artifact, labels), [
-            #("history", json.array(history, version_json)),
-          ]),
-        ),
-      ))
-    }
-    Delete, ["items", id] -> {
-      use id <- result.try(identifier(id))
-      use _ <- result.try(
-        ledger.delete(daemon.storage, id) |> result.map_error(failure),
-      )
-      waiting.changed(id)
-      Ok(api.no_content())
-    }
-    Post, ["frame", capability, version, ".albedo", "state"] -> {
-      use #(artifact, _) <- result.try(framed(daemon, capability, version))
-      use state <- result.try(
-        text(req)
-        |> result.try(fn(body) {
-          json.parse(body, decode.dict(decode.string, decode.string))
-          |> result.replace_error(api.invalid(
-            "state is a JSON object of strings",
-          ))
-        }),
-      )
-      use _ <- result.try(
-        ledger.set_state(daemon.storage, artifact.id, state)
-        |> result.map_error(failure),
-      )
-      Ok(api.no_content())
-    }
-    Post, ["frame", capability, version, ".albedo", "errors"] -> {
-      use #(artifact, found) <- result.try(framed(daemon, capability, version))
-      use reported <- result.try(
-        text(req)
-        |> result.try(fn(body) {
-          json.parse(body, reported_decoder(found.version))
-          |> result.replace_error(api.invalid("an error needs a message"))
-        }),
-      )
-      use _ <- result.try(
-        ledger.record_failure(
-          daemon.storage,
-          artifact.id,
-          ledger_sql.FailuresRow(..reported, at: albedo_clock.system_ms()),
-        )
-        |> result.map_error(failure),
-      )
-      Ok(api.no_content())
-    }
-    Get, ["frame", capability, version, ".albedo", "version"] -> {
-      use #(artifact, _) <- result.try(framed(daemon, capability, version))
-      use query <- result.try(api.parameters(req, ["after"]))
-      use after <- result.try(api.integer_parameter(
-        query,
-        "after",
-        0,
-        1_000_000_000,
-      ))
-      use newest <- result.try(newer(
-        daemon,
-        artifact.id,
-        artifact.version,
-        after,
-      ))
-      Ok(
-        api.reply(200, json.object([#("version", json.int(newest))]))
-        |> response.set_header("cache-control", "no-store"),
-      )
-    }
-    // A file whose name holds `#`, `?`, or `%`, which a paired browser cannot
-    // put in a path (extensions/artifacts/README.md): `.albedo/file?name=`, with the
-    // name taken exactly as given.
-    Get, ["frame", capability, version, ".albedo", "file"] -> {
-      use #(artifact, found) <- result.try(framed(daemon, capability, version))
-      use query <- result.try(api.parameters(req, ["name"]))
-      use name <- result.try(case query {
-        [#("name", name)] -> Ok(name)
-        _ -> Error(api.invalid("a file selector takes one name"))
+  use id <- result.try(case matched.params {
+    [id] -> identifier(id)
+    _ -> Error(not_found())
+  })
+  use artifact <- result.try(
+    ledger.get(daemon.storage, id) |> result.map_error(failure),
+  )
+  use history <- result.try(
+    ledger.history(daemon.storage, id) |> result.map_error(failure),
+  )
+  use labels <- result.try(
+    ledger.sessions(daemon.storage, [artifact.session])
+    |> result.map_error(failure),
+  )
+  Ok(api.reply(
+    200,
+    json.object(
+      list.append(fields(artifact, labels), [
+        #("history", json.array(history, version_json)),
+      ]),
+    ),
+  ))
+}
+
+fn handle_delete_item(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use id <- result.try(case matched.params {
+    [id] -> identifier(id)
+    _ -> Error(not_found())
+  })
+  use artifact <- result.try(
+    ledger.get(daemon.storage, id) |> result.map_error(failure),
+  )
+  use _ <- result.try(
+    ledger.delete(daemon.storage, id) |> result.map_error(failure),
+  )
+  waiting.changed(id)
+  emit_invalidation(daemon, id, artifact.session)
+  Ok(api.no_content())
+}
+
+fn handle_save_state(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(capability, version) <- result.try(case matched.params {
+    [capability, version] -> Ok(#(capability, version))
+    _ -> Error(not_found())
+  })
+  use #(artifact, _) <- result.try(framed(daemon, capability, version))
+  use _ <- result.try(require_text_or_json_content_type(req))
+  use raw <- result.try(api.strict_json_bytes(req.body))
+  use state <- result.try(
+    decode.run(raw, decode.dict(decode.string, decode.string))
+    |> result.replace_error(api.invalid("state is a JSON object of strings")),
+  )
+  use _ <- result.try(
+    ledger.set_state(daemon.storage, artifact.id, state)
+    |> result.map_error(failure),
+  )
+  emit_invalidation(daemon, artifact.id, artifact.session)
+  Ok(api.no_content())
+}
+
+fn handle_report_error(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(capability, version) <- result.try(case matched.params {
+    [capability, version] -> Ok(#(capability, version))
+    _ -> Error(not_found())
+  })
+  use #(artifact, found) <- result.try(framed(daemon, capability, version))
+  use _ <- result.try(require_text_or_json_content_type(req))
+  use raw <- result.try(api.strict_json_bytes(req.body))
+  use reported <- result.try(api.body_from(
+    raw,
+    ["message", "source", "line", "column", "stack"],
+    reported_decoder(found.version),
+  ))
+  use _ <- result.try(
+    ledger.record_failure(
+      daemon.storage,
+      artifact.id,
+      ledger_sql.FailuresRow(..reported, at: albedo_clock.system_ms()),
+    )
+    |> result.map_error(failure),
+  )
+  emit_invalidation(daemon, artifact.id, artifact.session)
+  Ok(api.no_content())
+}
+
+fn handle_frame_version(
+  daemon: extension.Daemon,
+  _req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(capability, version) <- result.try(case matched.params {
+    [capability, version] -> Ok(#(capability, version))
+    _ -> Error(not_found())
+  })
+  use #(artifact, _) <- result.try(framed(daemon, capability, version))
+  use after <- result.try(api.integer_parameter(
+    matched.query,
+    "after",
+    0,
+    1_000_000_000,
+  ))
+  use newest <- result.try(newer(daemon, artifact.id, artifact.version, after))
+  Ok(
+    api.reply(200, json.object([#("version", json.int(newest))]))
+    |> response.set_header("cache-control", "no-store"),
+  )
+}
+
+// A file whose name holds `#`, `?`, or `%`, which a paired browser cannot
+// put in a path (extensions/artifacts/README.md): `.albedo/file?name=`, with the
+// name taken exactly as given.
+fn handle_frame_file(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(capability, version) <- result.try(case matched.params {
+    [capability, version] -> Ok(#(capability, version))
+    _ -> Error(not_found())
+  })
+  use #(artifact, found) <- result.try(framed(daemon, capability, version))
+  use name <- result.try(case matched.query {
+    [#("name", name)] -> Ok(name)
+    _ -> Error(api.invalid("a file selector takes one name"))
+  })
+  use <- bool.lazy_guard(!ledger.valid_path(name), fn() { Error(no_file(name)) })
+  file(daemon, req, artifact, found, version == "latest", name)
+}
+
+fn handle_frame_asset(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  matched: api.Matched,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use #(capability, version, raw_rest) <- result.try(case matched.params {
+    [capability, version, raw_rest] -> Ok(#(capability, version, raw_rest))
+    _ -> Error(not_found())
+  })
+  use #(artifact, found) <- result.try(framed(daemon, capability, version))
+  let following = version == "latest"
+  // A page asks for `my%20photo.png`; the manifest names `my photo.png`.
+  let path = case raw_rest {
+    "" -> ""
+    _ ->
+      string.split(raw_rest, "/")
+      |> list.map(fn(segment) {
+        uri.percent_decode(segment) |> result.unwrap(segment)
       })
-      use <- bool.lazy_guard(!ledger.valid_path(name), fn() {
-        Error(no_file(name))
-      })
-      file(daemon, req, artifact, found, version == "latest", name)
-    }
-    Get, ["frame", capability, version, ..rest] -> {
-      use #(artifact, found) <- result.try(framed(daemon, capability, version))
-      let following = version == "latest"
-      // A page asks for `my%20photo.png`; the manifest names `my photo.png`.
-      let path =
-        rest
-        |> list.map(fn(segment) {
-          uri.percent_decode(segment) |> result.unwrap(segment)
-        })
-        |> string.join("/")
-      // A page's relative paths resolve against the folder in its address:
-      // a bare version would put them outside it, and an entry in a folder
-      // needs that folder.
-      use <- bool.lazy_guard(
-        path == "" && !string.ends_with(req.path, "/"),
-        fn() { Ok(redirect(version <> "/")) },
-      )
-      use <- bool.lazy_guard(
-        path == "" && string.contains(found.entry, "/"),
-        fn() { Ok(redirect(frame.encoded_path(found.entry))) },
-      )
-      let path = case path, string.ends_with(req.path, "/") {
-        "", _ -> found.entry
-        // Segments drop the trailing slash that asks for a folder's index.
-        _, True -> path <> "/"
-        _, False -> path
-      }
-      file(daemon, req, artifact, found, following, path)
-    }
-    _, ["items"] | _, ["items", _] -> Error(method_not_allowed())
-    _, _ -> Error(not_found())
+      |> string.join("/")
   }
+  // A page's relative paths resolve against the folder in its address:
+  // a bare version would put them outside it, and an entry in a folder
+  // needs that folder.
+  use <- bool.lazy_guard(path == "" && !string.ends_with(req.path, "/"), fn() {
+    Ok(redirect(version <> "/"))
+  })
+  use <- bool.lazy_guard(path == "" && string.contains(found.entry, "/"), fn() {
+    Ok(redirect(frame.encoded_path(found.entry)))
+  })
+  let path = case path, string.ends_with(req.path, "/") {
+    "", _ -> found.entry
+    // Segments drop the trailing slash that asks for a folder's index.
+    _, True -> path <> "/"
+    _, False -> path
+  }
+  file(daemon, req, artifact, found, following, path)
 }
 
 fn no_file(path: String) -> api.Failure {
@@ -305,10 +450,6 @@ fn file(
   }
 }
 
-fn method_not_allowed() -> api.Failure {
-  api.Failure(405, "method_not_allowed", "method not allowed")
-}
-
 // Relative to the request, so it holds behind `albedo web`'s `/frame/` too.
 fn redirect(location: String) -> response.Response(mist.ResponseData) {
   response.new(302)
@@ -342,11 +483,28 @@ fn newer(
   }
 }
 
-fn json_only(req: request.Request(BitArray)) -> Result(Nil, api.Failure) {
-  use events <- result.try(api.wants_events(req))
-  case events {
-    True -> Error(api.Failure(406, "not_acceptable", "artifacts use JSON"))
-    False -> Ok(Nil)
+/// A page's bridge posts a string, which a browser labels `text/plain`. A
+/// paired frame loaded before its transport labelled what it forwards sends
+/// no type at all, so a missing type reads as text too.
+fn require_text_or_json_content_type(
+  req: request.Request(BitArray),
+) -> Result(Nil, api.Failure) {
+  case request.get_header(req, "content-type") {
+    Ok(content_type) ->
+      case
+        string.split(content_type, ";")
+        |> list.first
+        |> result.map(fn(value) { string.lowercase(string.trim(value)) })
+      {
+        Ok("application/json") | Ok("text/plain") -> Ok(Nil)
+        _ ->
+          Error(api.Failure(
+            415,
+            "unsupported_media_type",
+            "unsupported request media type",
+          ))
+      }
+    Error(_) -> Ok(Nil)
   }
 }
 
@@ -355,11 +513,6 @@ fn identifier(id: String) -> Result(String, api.Failure) {
     True -> Ok(id)
     False -> Error(not_found())
   }
-}
-
-fn text(req: request.Request(BitArray)) -> Result(String, api.Failure) {
-  bit_array.to_string(req.body)
-  |> result.replace_error(api.invalid("the body is not UTF-8"))
 }
 
 // `{id}.{key}` and a version number or `latest`; anything wrong is the same
@@ -412,20 +565,20 @@ fn reported_decoder(version: Int) -> decode.Decoder(ledger.Failure) {
 
 fn gallery(
   daemon: extension.Daemon,
-  req: request.Request(BitArray),
+  _req: request.Request(BitArray),
+  matched: api.Matched,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use _ <- result.try(json_only(req))
-  use query <- result.try(api.parameters(req, ["limit", "next", "session"]))
-  use limit <- result.try(api.integer_parameter(query, "limit", 50, 200))
-  use after <- result.try(case list.key_find(query, "next") {
-    Error(_) -> Ok(None)
-    Ok(token) ->
-      api.page_state(daemon.home, "artifacts", token)
-      |> result.replace_error(api.invalid("invalid page token"))
-      |> result.try(cursor)
-      |> result.map(Some)
+  use limit <- result.try(api.limit_parameter(matched.query, 50, 200))
+  use token <- result.try(api.page_cursor(
+    daemon.home,
+    matched.query,
+    "artifacts",
+  ))
+  use after <- result.try(case token {
+    None -> Ok(None)
+    Some(state) -> cursor(state) |> result.map(Some)
   })
-  let session = list.key_find(query, "session") |> option.from_result
+  let session = list.key_find(matched.query, "session") |> option.from_result
   use items <- result.try(
     ledger.page(daemon.storage, after, limit, session)
     |> result.map_error(failure),
@@ -464,8 +617,8 @@ fn cursor(state: String) -> Result(#(Int, String), api.Failure) {
     Ok(#(at, id)) ->
       int.parse(at)
       |> result.map(fn(at) { #(at, id) })
-      |> result.replace_error(api.invalid("invalid page token"))
-    Error(_) -> Error(api.invalid("invalid page token"))
+      |> result.replace_error(api.page_failure(api.ContinuationInvalid))
+    Error(_) -> Error(api.page_failure(api.ContinuationInvalid))
   }
 }
 

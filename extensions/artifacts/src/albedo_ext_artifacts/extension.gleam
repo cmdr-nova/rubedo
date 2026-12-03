@@ -3,8 +3,10 @@ import albedo_ext_artifacts/ledger
 import albedo_ext_artifacts/rpc
 import albedo_ext_artifacts/service
 import albedo_ext_artifacts/transfer
+import albedo_sdk/capability
 import albedo_sdk/extension
-import albedo_sdk/host
+
+pub const uses = [capability.Invalidate]
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -17,29 +19,13 @@ pub fn extension() -> extension.Extension {
         service.admission,
         service.handle,
       )),
-      extension.ToolPlugin(instructions, [], ["artifacts"], [], []),
-      // The prepared workspace records where an artifact was made; the
-      // gallery itself is global, and outlives the session.
-      extension.ManagedPlugin(fn(preparation) {
-        let workspace = preparation.workspace
-        Ok(
-          extension.Managed(..extension.empty(), routes: [
-            #("artifacts", fn(context: host.Context, method, args) {
-              rpc.handle(
-                context.storage,
-                workspace,
-                context.session,
-                method,
-                args,
-              )
-            }),
-          ]),
-        )
-      }),
+      extension.ToolPlugin(instructions, [], ["artifacts"], [], [
+        #("artifacts", rpc.handle),
+      ]),
     ],
     extension.schema_initialise(ledger_sql.initialise_schema),
     tables: ledger.tables,
-    uses: [],
+    uses: uses,
   )
 }
 

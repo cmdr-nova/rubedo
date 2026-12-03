@@ -1,5 +1,6 @@
 import albedo_sqlite
 import albedo_sqlite/marmot_script
+import albedo_sqlite/schema
 import gleam/dynamic/decode
 import gleam/option.{type Option}
 import sqlight
@@ -16,6 +17,20 @@ fn allowed_row_decoder() -> decode.Decoder(AllowedRow) {
   use name <- decode.field(1, decode.optional(decode.string))
   use added_at <- decode.field(2, decode.int)
   decode.success(AllowedRow(user_id:, name:, added_at:))
+}
+
+/// Generated from src/albedo_ext_discord/ledger/sql/add_token_ref.sql
+pub fn add_token_ref(
+  db db: sqlight.Connection,
+) -> Result(List(String), String) {
+  let #(table, additions) =
+    marmot_script.additions(
+      "src/albedo_ext_discord/ledger/sql/add_token_ref.sql",
+      #("discord_bots", [
+        #("token_ref", "ALTER TABLE discord_bots ADD COLUMN token_ref TEXT;"),
+      ]),
+    )
+  schema.add_columns(on: db, table:, additions:)
 }
 
 /// Generated from src/albedo_ext_discord/ledger/sql/advance_existing_cursor.sql
@@ -55,6 +70,18 @@ pub fn armed(
     on: db,
     with: [sqlight.text(id)],
     expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_discord/ledger/sql/bump_revision.sql
+pub fn bump_revision(
+  db db: sqlight.Connection,
+  id id: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE discord_bots SET revision=revision+1 WHERE id=@id",
+    on: db,
+    with: [sqlight.text(id)],
   )
 }
 
@@ -159,17 +186,19 @@ pub fn insert_bot(
   session session: String,
   name name: String,
   token token: String,
+  token_ref token_ref: Option(String),
   owner_id owner_id: String,
   created_at created_at: Option(Int),
 ) -> Result(Nil, String) {
   albedo_sqlite.run(
-    "INSERT INTO discord_bots(id,session,name,token,owner_id,created_at) VALUES(@id,@session,@name,@token,@owner_id,@created_at)",
+    "INSERT INTO discord_bots(id,session,name,token,token_ref,owner_id,created_at) VALUES(@id,@session,@name,@token,@token_ref,@owner_id,@created_at)",
     on: db,
     with: [
       sqlight.nullable(sqlight.text, id),
       sqlight.text(session),
       sqlight.text(name),
       sqlight.text(token),
+      sqlight.nullable(sqlight.text, token_ref),
       sqlight.text(owner_id),
       sqlight.nullable(sqlight.int, created_at),
     ],
@@ -275,7 +304,13 @@ pub fn retire(
 
 /// Generated from src/albedo_ext_discord/ledger/sql/runnable.sql
 pub type RunnableRow {
-  RunnableRow(session: String, id: String, token: String, enabled: Int)
+  RunnableRow(
+    session: String,
+    id: String,
+    token: String,
+    token_ref: Option(String),
+    enabled: Int,
+  )
 }
 
 /// Generated from src/albedo_ext_discord/ledger/sql/runnable.sql
@@ -283,15 +318,38 @@ pub fn runnable(
   db db: sqlight.Connection,
 ) -> Result(List(RunnableRow), String) {
   albedo_sqlite.rows(
-    "SELECT session,id AS id,token,enabled FROM discord_bots",
+    "SELECT session,id AS id,token,token_ref,enabled FROM discord_bots",
     on: db,
     with: [],
     expecting: {
       use session <- decode.field(0, decode.string)
       use id <- decode.field(1, decode.string)
       use token <- decode.field(2, decode.string)
-      use enabled <- decode.field(3, decode.int)
-      decode.success(RunnableRow(session:, id:, token:, enabled:))
+      use token_ref <- decode.field(3, decode.optional(decode.string))
+      use enabled <- decode.field(4, decode.int)
+      decode.success(RunnableRow(session:, id:, token:, token_ref:, enabled:))
+    },
+  )
+}
+
+/// Generated from src/albedo_ext_discord/ledger/sql/token_refs.sql
+pub type TokenRefsRow {
+  TokenRefsRow(id: String, token: String, token_ref: Option(String))
+}
+
+/// Generated from src/albedo_ext_discord/ledger/sql/token_refs.sql
+pub fn token_refs(
+  db db: sqlight.Connection,
+) -> Result(List(TokenRefsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id AS id,token,token_ref FROM discord_bots",
+    on: db,
+    with: [],
+    expecting: {
+      use id <- decode.field(0, decode.string)
+      use token <- decode.field(1, decode.string)
+      use token_ref <- decode.field(2, decode.optional(decode.string))
+      decode.success(TokenRefsRow(id:, token:, token_ref:))
     },
   )
 }
@@ -301,22 +359,25 @@ pub fn update_bot(
   db db: sqlight.Connection,
   name name: Option(String),
   token token: Option(String),
+  token_ref token_ref: Option(String),
   owner_id owner_id: Option(String),
   enabled enabled: Option(Int),
   id id: String,
   revision revision: Int,
-) -> Result(Nil, String) {
-  albedo_sqlite.run(
-    "UPDATE discord_bots SET name=coalesce(@name,name), token=coalesce(@token,token), owner_id=coalesce(@owner_id,owner_id), enabled=coalesce(@enabled,enabled), revision=revision+1, application_id=CASE WHEN @token IS NULL THEN application_id END, user_id=CASE WHEN @token IS NULL THEN user_id END, username=CASE WHEN @token IS NULL THEN username END WHERE id=@id AND revision=@revision",
+) -> Result(List(Option(String)), String) {
+  albedo_sqlite.rows(
+    "UPDATE discord_bots SET name=coalesce(@name,name), token=coalesce(@token,token), token_ref=coalesce(@token_ref,token_ref), owner_id=coalesce(@owner_id,owner_id), enabled=coalesce(@enabled,enabled), revision=revision+1, application_id=CASE WHEN @token IS NULL THEN application_id END, user_id=CASE WHEN @token IS NULL THEN user_id END, username=CASE WHEN @token IS NULL THEN username END WHERE id=@id AND revision=@revision RETURNING id",
     on: db,
     with: [
       sqlight.nullable(sqlight.text, name),
       sqlight.nullable(sqlight.text, token),
+      sqlight.nullable(sqlight.text, token_ref),
       sqlight.nullable(sqlight.text, owner_id),
       sqlight.nullable(sqlight.int, enabled),
       sqlight.text(id),
       sqlight.int(revision),
     ],
+    expecting: decode.field(0, decode.optional(decode.string), decode.success),
   )
 }
 

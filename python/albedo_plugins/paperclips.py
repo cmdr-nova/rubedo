@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from typing import TypedDict, cast
+import builtins
+from typing import cast
 
-from albedo_api import Host, PythonApi
+from albedo_api import Host, PythonApi, Record
 
 
-class Vent(TypedDict):
+class Vent(Record):
     id: int
     title: str
     topic: str
@@ -23,11 +24,12 @@ class Vent(TypedDict):
 host: Host
 
 
-async def vent(topic: str, message: str, suggestion: str = "", title: str = "") -> Vent:
-    """Record one complaint for the user to review in /paperclips."""
-    return cast(
-        Vent,
-        await host(
+class Paperclips:
+    async def vent(
+        self, topic: str, message: str, suggestion: str = "", title: str = ""
+    ) -> Vent:
+        """Record one complaint for the user to review in /paperclips."""
+        value = await host(
             "paperclips.vent",
             {
                 "topic": topic,
@@ -35,22 +37,21 @@ async def vent(topic: str, message: str, suggestion: str = "", title: str = "") 
                 "suggestion": suggestion,
                 "title": title,
             },
-        ),
-    )
+        )
+        return Vent(cast(dict[str, object], value))
 
+    async def list(self, limit: int = 20) -> builtins.list[Vent]:
+        """Recent vents from every session, newest first."""
+        value = await host("paperclips.list", {"limit": limit})
+        return [Vent(item) for item in cast(builtins.list[dict[str, object]], value)]
 
-async def vents(limit: int = 20) -> list[Vent]:
-    """Recent vents from every session, newest first."""
-    return cast(list[Vent], await host("paperclips.list", {"limit": limit}))
-
-
-async def resolve_vent(id: int, note: str) -> Vent:
-    """Close an open or acknowledged vent your change fixed; `note` says what
-    fixed it, and the user sees it on the vent."""
-    return cast(Vent, await host("paperclips.resolve", {"id": id, "note": note}))
+    async def resolve(self, id: int, note: str) -> Vent:
+        """Close an open or acknowledged vent your change fixed."""
+        value = await host("paperclips.resolve", {"id": id, "note": note})
+        return Vent(cast(dict[str, object], value))
 
 
 def setup(api: PythonApi) -> dict[str, object]:
     global host
     host = api.host
-    return {"vent": vent, "vents": vents, "resolve_vent": resolve_vent}
+    return {"paperclips": Paperclips()}

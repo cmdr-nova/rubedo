@@ -3,11 +3,12 @@ import albedo_ext_paperclips/generated/sql/migrations/reply_sql
 import albedo_ext_paperclips/generated/sql/migrations/resolution_sql
 import albedo_ext_paperclips/generated/sql/migrations/revision_sql
 import albedo_ext_paperclips/generated/sql/migrations/scope_sql
+import albedo_ext_paperclips/generated/sql/migrations/session_sql
 import albedo_ext_paperclips/generated/sql/migrations/title_sql
 import albedo_ext_paperclips/ledger as paperclips
 import albedo_ext_paperclips/rpc
 import albedo_sdk/client_api
-import albedo_sdk/command.{Argument}
+import albedo_sdk/command
 import albedo_sdk/extension as harness_extension
 import albedo_sdk/host
 import albedo_sdk/migration
@@ -29,17 +30,6 @@ pub fn extension() -> harness_extension.Extension {
         command.resource(
           "/paperclips",
           "Review what the model vented about: acknowledge <id>, reply <id> <text>, resolve <id>, dismiss <id>, remove <id>. A reply reaches the model as a note.",
-          [
-            Argument("action", "what to do; omit to review the vents", False, [
-              "acknowledge", "reply", "resolve", "dismiss", "remove",
-            ]),
-            Argument(
-              "details",
-              "reply: <id> <text> · the rest: <id>",
-              False,
-              [],
-            ),
-          ],
         ),
       ]),
       harness_extension.ClientPlugin([
@@ -55,9 +45,9 @@ pub fn extension() -> harness_extension.Extension {
           ),
         ),
       ]),
-      harness_extension.ServicePlugin(http_service.json(
+      harness_extension.ServicePlugin(http_service.routes(
         65_536,
-        service.dispatch,
+        service.routes,
       )),
       // Defaulted columns, and a dropped index a build that still wants it
       // creates again: a build without them reads the rows it knows.
@@ -88,14 +78,20 @@ pub fn extension() -> harness_extension.Extension {
         migration.Additive,
         revision_sql.add_revision,
       )),
+      harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+        "paperclips_session",
+        migration.Additive,
+        session_sql.create_session_index,
+      )),
       // The route's workspace records where a new vent was filed; the
       // ledger itself is global, so listing needs no workspace.
       harness_extension.ToolPlugin(vent_instructions, [], ["paperclips"], [], [
         #("paperclips", fn(context: host.Context, method, args) {
-          rpc.handle(
+          rpc.handle_with(
             context.storage,
             context.workspace,
             context.session,
+            context.invalidate,
             method,
             args,
           )
@@ -109,7 +105,7 @@ pub fn extension() -> harness_extension.Extension {
 }
 
 const vent_instructions =
-  "You have a vent channel the user reviews instead of receiving as interruptions. When the harness, a workflow, a bug, or the user's own habits cost you real work, say so once where it can be triaged: await vent(topic, message, suggestion=\"\", title=\"\") files one, with topic one of harness, workflow, bug, user, or other; the optional title is the short line the /paperclips list shows, so make it a few specific words and put the rest in message. Keep it specific and actionable: what happened, what it cost you, and what would fix it; a user vent is reviewable workflow feedback, never an insult. The user reviews vents with /paperclips and can answer them; the answer reaches you as a note and is stored on the vent as its reply. Check await vents(limit=20) before recording so you do not file the same complaint twice; vents from every session share one ledger. When a change you made fixes what an open or acknowledged vent describes, yours or another session's, await resolve_vent(id, note) closes it, with note saying what fixed it (the commit or change); the user sees the note on the vent. Resolve only what your change actually fixed; everything else stays the user's to triage. Tell the user directly in your reply if something needs their immediate attention."
+  "You have a vent channel the user reviews instead of receiving as interruptions. When the harness, a workflow, a bug, or the user's own habits cost you real work, say so once where it can be triaged: await paperclips.vent(topic, message, suggestion=\"\", title=\"\") files one, with topic one of harness, workflow, bug, user, or other; the optional title is the short line the /paperclips list shows, so make it a few specific words and put the rest in message. Keep it specific and actionable: what happened, what it cost you, and what would fix it; a user vent is reviewable workflow feedback, never an insult. The user reviews vents with /paperclips and can answer them; the answer reaches you as a note and is stored on the vent as its reply. Check await paperclips.list(limit=20) before recording so you do not file the same complaint twice; vents from every session share one ledger. When a change you made fixes what an open or acknowledged vent describes, yours or another session's, await paperclips.resolve(id, note) closes it, with note saying what fixed it (the commit or change); the user sees the note on the vent. Filing and resolving return a Vent record. Listing returns a list of Vent records. Resolve only what your change actually fixed; everything else stays the user's to triage. Tell the user directly in your reply if something needs their immediate attention."
 
 /// The host capabilities this extension uses: it posts paperclip notices to
 /// sessions and announces paperclip changes.

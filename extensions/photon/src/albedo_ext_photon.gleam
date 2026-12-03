@@ -8,6 +8,7 @@ import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/helper_port
 import albedo_sdk/host
+import albedo_sdk/rpc
 import albedo_sdk/storage
 import albedo_sdk/supervisor_owner
 import gleam/bool
@@ -37,7 +38,6 @@ pub fn extension() -> extension.Extension {
       extension.SettingsPlugin(config.declaration()),
       extension.ExternalAnswerPlugin(record_answer),
       extension.TransferPlugin(transfer.adapter()),
-      extension.CleanPlugin(ledger.forget),
     ],
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
     tables: ledger.tables,
@@ -52,6 +52,7 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
       storage.owner(host.storage),
       fn() {
         supervisor.new(supervisor.OneForOne)
+        |> supervisor.restart_tolerance(intensity: 10, period: 60)
         |> supervisor.add(
           supervision.worker(fn() { manager.start(gateway, host) })
           |> supervision.timeout(0),
@@ -123,8 +124,10 @@ fn send(
   pair: ledger.Pair,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
-  use #(text, key) <- result.try(
-    decode.run(args, {
+  use #(text, key) <- result.try(rpc.args(
+    args,
+    ["text", "key"],
+    {
       use text <- decode.field("text", decode.string)
       use key <- decode.optional_field(
         "key",
@@ -132,9 +135,9 @@ fn send(
         decode.optional(decode.string),
       )
       decode.success(#(text, key))
-    })
-    |> result.replace_error("send needs text and an optional string key"),
-  )
+    },
+    "send needs text and an optional string key",
+  ))
   use <- bool.guard(string.trim(text) == "", Error("send needs text"))
   use <- bool.guard(
     case key {
@@ -163,15 +166,17 @@ fn reply(
   pair: ledger.Pair,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
-  use #(guid, text, thread) <- result.try(
-    decode.run(args, {
+  use #(guid, text, thread) <- result.try(rpc.args(
+    args,
+    ["guid", "text", "thread"],
+    {
       use guid <- decode.field("guid", decode.string)
       use text <- decode.field("text", decode.string)
       use thread <- decode.optional_field("thread", False, decode.bool)
       decode.success(#(guid, text, thread))
-    })
-    |> result.replace_error("reply needs a message reference and text"),
-  )
+    },
+    "reply needs a message reference and text",
+  ))
   use <- bool.guard(string.trim(text) == "", Error("reply needs text"))
   case manager.connected(gateway, pair) {
     Error(reason) ->
@@ -189,14 +194,16 @@ fn react(
   pair: ledger.Pair,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
-  use #(guid, emoji) <- result.try(
-    decode.run(args, {
+  use #(guid, emoji) <- result.try(rpc.args(
+    args,
+    ["guid", "emoji"],
+    {
       use guid <- decode.field("guid", decode.string)
       use emoji <- decode.field("emoji", decode.string)
       decode.success(#(guid, emoji))
-    })
-    |> result.replace_error("Tapback needs a message reference and emoji"),
-  )
+    },
+    "Tapback needs a message reference and emoji",
+  ))
   use <- bool.guard(
     string.byte_size(emoji) > 64
       || string.pop_grapheme(emoji) != Ok(#(emoji, "")),

@@ -9,7 +9,8 @@ import gleam/json
 import gleam/list
 import gleam/string
 
-/// Unread by `/compact-at`: the store handle and selection an invocation carries.
+/// Unread by `/compact-at`: the store handle, selection, and invalidation an
+/// invocation carries.
 @external(erlang, "gleam@function", "identity")
 fn unused(value: a) -> b
 
@@ -17,10 +18,12 @@ fn unused(value: a) -> b
 fn ask(window: List(String), caller: command.Caller) -> Result(String, String) {
   let invocation =
     Invocation(
-      state: fn(op) { Ok(json.string(string.inspect(op))) },
+      state: fn(op) { Ok(command.JsonState(json.string(string.inspect(op)))) },
       session: "self",
       storage: unused(Nil),
       selection: unused(Nil),
+      invalidate: unused(Nil),
+      intake_port: fn() { Error(Nil) },
     )
   let args = list.map(window, fn(raw) { #("window", raw) }) |> dict.from_list
   case extension.compact_at().run(invocation, caller, args) {

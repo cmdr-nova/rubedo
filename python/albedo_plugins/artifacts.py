@@ -17,7 +17,7 @@ import re
 from typing import TypedDict, cast
 
 import albedo_trace
-from albedo_api import Host, PythonApi, Record
+from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
 host: Host
 
@@ -291,22 +291,26 @@ class Artifacts:
         reply = cast(
             dict, await host("artifacts.frame", {"id": id, "version": version})
         )
-        home = os.environ.get("ALBEDO_HOME") or os.path.expanduser("~/.albedo")
         try:
-            with open(os.path.join(home, "web.json")) as file:
-                web = json.load(file)
-            os.kill(int(web["pid"]), 0)
-        except OSError, ValueError, KeyError, TypeError:
-            raise RuntimeError(
-                'albedo web is not running; start it with run("albedo", "web", "--no-open", service=True)'
-            ) from None
-        return str(web["url"]).rstrip("/") + reply["path"]
+            origin = cast(str, await host("artifacts.web_origin", {}))
+        except ArtifactError as error:
+            if error.code != "unavailable":
+                raise
+            raise ArtifactError(
+                error.code,
+                'albedo web is not running; start it with run("albedo", "web", "--no-open", service=True)',
+            ) from error
+        return origin.rstrip("/") + reply["path"]
 
 
 artifacts = Artifacts()
 
 
+class ArtifactError(HostError):
+    pass
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     global host
-    host = api.host
-    return {"artifacts": artifacts, "ArtifactError": api.HostError}
+    host = scoped_host(api.host, ArtifactError)
+    return {"artifacts": artifacts, "ArtifactError": ArtifactError}

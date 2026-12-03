@@ -10,7 +10,6 @@ import albedo_sdk/search
 import albedo_sdk/session_control as agents
 import albedo_sdk/storage
 import albedo_sdk/tool
-import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/http.{Post}
@@ -18,28 +17,37 @@ import gleam/http/request
 import gleam/http/response
 import gleam/json
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/result
 import mist
 
 /// `POST /sessions/{id}/{op}` with a handle call's own arguments.
-pub fn dispatch(
+pub fn routes(
+  _daemon: extension.Daemon,
+) -> List(http_api.Route(extension.Daemon)) {
+  [
+    http_api.Route(
+      method: Post,
+      path: [http_api.Lit("sessions"), http_api.Param, http_api.Param],
+      representation: http_api.JsonRepresentation,
+      query: http_api.Query([]),
+      body: http_api.JsonBody,
+      handle: session_action,
+    ),
+  ]
+}
+
+fn session_action(
   daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
+  _req: request.Request(BitArray),
+  matched: http_api.Matched,
 ) -> Result(response.Response(mist.ResponseData), http_api.Failure) {
-  case req.method, path {
-    Post, ["sessions", target, op] -> {
-      use args <- result.try(
-        bit_array.to_string(req.body)
-        |> result.try(fn(text) {
-          json.parse(text, decode.dynamic) |> result.replace_error(Nil)
-        })
-        |> result.replace_error(http_api.invalid("the body must be JSON")),
-      )
+  case matched.params, matched.body {
+    [target, op], Some(args) ->
       act(daemon.storage, daemon.control, "", target, op, args)
       |> result.map(http_api.reply(200, _))
       |> result.map_error(http_api.Failure(422, "agents_refused", _))
-    }
+    _, None -> Error(http_api.invalid("the body must be JSON"))
     _, _ -> Error(http_api.Failure(404, "not_found", "no such agents route"))
   }
 }
@@ -79,6 +87,7 @@ pub fn act(
     "messages" -> {
       use #(seq, through, offset, limit) <- result.try(rpc.args(
         args,
+        ["id", "seq", "through", "offset", "limit"],
         {
           use seq <- decode.field("seq", decode.int)
           use through <- decode.field("through", decode.optional(decode.int))
@@ -93,6 +102,7 @@ pub fn act(
     "search_messages" -> {
       use #(pattern, limit, offset, after, before) <- result.try(rpc.args(
         args,
+        ["id", "pattern", "limit", "offset", "after_seq", "before_seq"],
         {
           use pattern <- decode.field("pattern", decode.string)
           use limit <- decode.field("limit", decode.int)
@@ -119,7 +129,7 @@ pub fn act(
 }
 
 pub fn tree_flag(args: dynamic.Dynamic) -> Result(Bool, String) {
-  rpc.args(
+  decode_projected(
     args,
     decode.field("tree", decode.bool, decode.success),
     "tree must be a boolean",
@@ -168,9 +178,17 @@ fn stop_each(
 }
 
 pub fn text(args: dynamic.Dynamic, name: String) -> Result(String, String) {
-  rpc.args(
+  decode_projected(
     args,
     decode.field(name, decode.string, decode.success),
     name <> " must be a string",
   )
+}
+
+fn decode_projected(
+  args: dynamic.Dynamic,
+  decoder: decode.Decoder(a),
+  invalid: String,
+) -> Result(a, String) {
+  decode.run(args, decoder) |> result.replace_error(invalid)
 }

@@ -4,11 +4,14 @@
 
 import albedo_protect
 import albedo_sdk/host
+import albedo_sdk/http_api
+import albedo_sdk/rpc
 import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 
 /// What a hook is asked with: the session whose turn it is, the workspace
 /// the session loaded, and the hook's own extension's storage handle bound
@@ -118,6 +121,8 @@ fn merge(first: Verdict, next: Verdict) -> Verdict {
 /// calls through; a halt inside a cell refuses the call.
 pub fn route(hooks: List(Hook)) -> host.Route {
   #("hook", fn(_context, method, args) {
+    let call_keys = ["id", "name", "arguments", "within"]
+    let invalid = #("invalid", "invalid hook event")
     let call = {
       use id <- decode.field("id", decode.string)
       use name <- decode.field("name", decode.string)
@@ -126,32 +131,37 @@ pub fn route(hooks: List(Hook)) -> host.Route {
       decode.success(Call(id, name, arguments, within))
     }
     let event = case method {
-      "hook.call" -> decode.run(args, decode.map(call, Calling))
-      _ ->
-        decode.run(args, {
-          use call <- decode.field("call", call)
-          use output <- decode.field("output", decode.string)
-          use started <- decode.field("started_ms", decode.int)
-          use finished <- decode.field("finished_ms", decode.int)
-          decode.success(Called(call, output, started, finished))
-        })
-    }
-    case event {
-      Error(_) -> Error(#("invalid", "invalid hook event"))
-      Ok(event) -> {
-        let verdict = ask(hooks, event).verdict
-        Ok(
-          json.object([
-            #(
-              "block",
-              json.nullable(option.or(verdict.block, verdict.halt), json.string),
-            ),
-            #("arguments", json.nullable(verdict.arguments, json.string)),
-            #("context", json.array(verdict.context, json.string)),
-            #("notes", json.array(verdict.notes, json.string)),
-          ]),
+      "hook.call" ->
+        rpc.args(args, call_keys, decode.map(call, Calling), invalid)
+      "hook.called" ->
+        rpc.args(
+          args,
+          ["call", "output", "started_ms", "finished_ms"],
+          {
+            use call <- decode.field("call", http_api.object(call_keys, call))
+            use output <- decode.field("output", decode.string)
+            use started <- decode.field("started_ms", decode.int)
+            use finished <- decode.field("finished_ms", decode.int)
+            decode.success(Called(call, output, started, finished))
+          },
+          invalid,
         )
-      }
+      _ -> Error(#("unknown_method", "Unknown hook method: " <> method))
+    }
+    use event <- result.try(event)
+    {
+      let verdict = ask(hooks, event).verdict
+      Ok(
+        json.object([
+          #(
+            "block",
+            json.nullable(option.or(verdict.block, verdict.halt), json.string),
+          ),
+          #("arguments", json.nullable(verdict.arguments, json.string)),
+          #("context", json.array(verdict.context, json.string)),
+          #("notes", json.array(verdict.notes, json.string)),
+        ]),
+      )
     }
   })
 }

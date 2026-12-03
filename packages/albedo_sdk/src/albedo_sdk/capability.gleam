@@ -48,7 +48,7 @@ pub type Capability {
   /// `Daemon.tell_refused` and `Daemon.hook_gone`: find and reach sessions on
   /// other daemons, and answer for sessions that moved there.
   Remote
-  /// `intake_port` on `Daemon` and `Preparation`, and the transfer
+  /// `intake_port` on daemon, preparation, route and command contexts, and the transfer
   /// `BindingsContext.intake_url`: the webhook intake listener's address.
   Intake
   /// `hosts` on `Daemon` and `Preparation`: probe the hosts workspaces live
@@ -73,7 +73,8 @@ pub type Capability {
   /// providers (`sdk/worktree.Worktrees`). A worktree names the session that
   /// works in it, so the field needs `Sessions` too.
   Worktrees
-  /// `invalidate` on `Startup` and `Daemon`: announce changes to clients.
+  /// `invalidate` on `Startup`, `Daemon`, `host.Context`, and
+  /// `command.Invocation`: announce changes to clients.
   Invalidate
   /// `Preparation.editor_overlay`: resolve the session's editor MCP overlay.
   EditorOverlay
@@ -116,6 +117,8 @@ pub const fields = [
   // `recorded` answers every session's kernels, so it also needs Sessions.
   #("host.Context", "kernel_resources", Sessions),
   #("host.Context", "peers", Providers),
+  #("host.Context", "invalidate", Invalidate),
+  #("host.Context", "intake_port", Intake),
   #("extension.Daemon", "inbox", Inbox),
   #("extension.Daemon", "upstream", Upstream),
   #("extension.Daemon", "models", Models),
@@ -145,6 +148,8 @@ pub const fields = [
   #("transfer.BindingsContext", "intake_url", Intake),
   #("transfer.Activation", "inbox", Inbox),
   #("command.Invocation", "selection", Selection),
+  #("command.Invocation", "invalidate", Invalidate),
+  #("command.Invocation", "intake_port", Intake),
 ]
 
 /// SDK functions that take only a storage handle yet act beyond the
@@ -168,6 +173,11 @@ pub const functions = [
   #("albedo_sdk/selection", "effective_grant_in", Selection),
   #("albedo_sdk/selection", "acquire_effective_grant_in", Selection),
   #("albedo_sdk/selection", "session_allows_in", Selection),
+  #("albedo_sdk/selection", "default_in", Selection),
+  #("albedo_sdk/selection", "session_enabled", Selection),
+  #("albedo_sdk/selection", "session_enabled_in", Selection),
+  #("albedo_sdk/selection", "deliverable", Selection),
+  #("albedo_sdk/selection", "deliverable_in", Selection),
   #("albedo_sdk/search", "candidates", History),
   #("albedo_sdk/family", "children", Sessions),
   #("albedo_sdk/family", "get", Sessions),
@@ -179,6 +189,7 @@ pub const functions = [
   // capability's record with their own handle.
   #("albedo/workspace/worktree", "get", Sessions),
   #("albedo/workspace/worktree", "for_session", Sessions),
+  #("albedo/workspace/worktree", "for_sessions", Sessions),
   #("albedo/workspace/worktree", "for_workspace", Sessions),
   #("albedo/workspace/worktree", "list", Sessions),
   #("albedo/workspace/worktree", "remove", Sessions),
@@ -187,8 +198,11 @@ pub const functions = [
   #("albedo_sdk/sessions", "find", Sessions),
   #("albedo_sdk/sessions", "all", Sessions),
   #("albedo_sdk/sessions", "occupied", Sessions),
+  #("albedo_sdk/sessions", "counts_by_cwd", Sessions),
+  #("albedo_sdk/sessions", "in_origins", Sessions),
   #("albedo_sdk/mail", "requested", Mail),
   #("albedo_sdk/mail", "requested", Sessions),
+  #("albedo_sdk/mail", "open_counts", Mail),
   #("albedo_sdk/mail", "statuses_in", Inbox),
   #("albedo_sdk/mail", "queued_in", Inbox),
   #("albedo_sdk/mail", "undelivered_in", Inbox),
@@ -233,6 +247,7 @@ pub const session_functions = [
   #("albedo_sdk/session_prompts", "read_for", Sessions),
   #("albedo_sdk/session_prompts", "read_assistant_name_for", Sessions),
   #("albedo_sdk/history", "get", History),
+  #("albedo_sdk/history", "in_snapshot", History),
   #("albedo_sdk/history", "find", History),
   #("albedo_sdk/history", "acp_marker", History),
   #("albedo_sdk/history", "snapshot", History),
@@ -269,6 +284,7 @@ pub const session_functions = [
   #("albedo_sdk/mail", "delivered_in", Correspondence),
   #("albedo_sdk/mail", "file_in", Correspondence),
   #("albedo_sdk/mail", "requested", Correspondence),
+  #("albedo_sdk/mail", "open_counts", Correspondence),
   // Fields of `input.Inbox` and `mail.Letters`, which the host builds.
   #("albedo_sdk/input", "withdraw", Correspondence),
   #("albedo_sdk/input", "waiting", Correspondence),
@@ -290,6 +306,7 @@ pub const session_functions = [
   #("albedo_sdk/command", "KernelRead", History),
   // A session's workspace: every `Sessions` listing shows it already.
   #("albedo_sdk/sessions", "describe", Sessions),
+  #("albedo_sdk/sessions", "agent_snapshots", Sessions),
 ]
 
 /// The capabilities `functions` lists for `function` of `module`, all of

@@ -28,11 +28,13 @@ fn ask(
     command.Invocation(
       state: fn(op) {
         process.send(asked, op)
-        Ok(json.null())
+        Ok(command.JsonState(json.null()))
       },
       session: "self",
       storage: unused(Nil),
       selection: unused(Nil),
+      invalidate: fn(_, _, _) { Nil },
+      intake_port: fn() { Error(Nil) },
     )
   let args =
     [#("action", action), #("session", session)]

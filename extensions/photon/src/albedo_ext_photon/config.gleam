@@ -4,14 +4,34 @@
 import albedo_env
 import albedo_ext_photon/ledger.{type Pair, Pair}
 import albedo_file
+import albedo_file/info
 import albedo_sdk/settings
+import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+
+const max_project_bytes = 65_536
+
+/// A validated pairing together with its helper environment and secret
+/// fingerprint, so callers detect credential rotations without exposing secrets.
+pub opaque type Loaded {
+  Loaded(
+    pair: Pair,
+    environment: List(#(String, String)),
+    secret: String,
+    assigned: Option(String),
+  )
+}
+
+type Pairing {
+  Pairing(pair: Pair, assigned: Option(String), secret: String)
+}
 
 fn section() -> settings.Section(String) {
   let style =
@@ -33,12 +53,12 @@ fn section() -> settings.Section(String) {
         settings.Info(fn() {
           case pairing() {
             None -> "unpaired"
-            Some(#(pair, line)) -> {
-              let numbers = case line {
-                Some(number) -> pair.recipient <> " → " <> number
-                None -> pair.recipient
+            Some(entry) -> {
+              let numbers = case entry.assigned {
+                Some(number) -> entry.pair.recipient <> " → " <> number
+                None -> entry.pair.recipient
               }
-              numbers <> " · session " <> pair.session
+              numbers <> " · session " <> entry.pair.session
             }
           }
         }),
@@ -71,54 +91,109 @@ pub fn project_file() -> String {
 }
 
 pub fn pair() -> Option(Pair) {
-  option.map(pairing(), fn(pairing) { pairing.0 })
+  option.map(pairing(), fn(entry) { entry.pair })
 }
 
-fn pairing() -> Option(#(Pair, Option(String))) {
-  case albedo_file.read_optional(project_file()) {
-    Ok(None) ->
+pub fn load() -> Option(Loaded) {
+  use entry <- option.map(pairing())
+  Loaded(
+    pair: entry.pair,
+    environment: environment(entry.pair),
+    secret: entry.secret,
+    assigned: entry.assigned,
+  )
+}
+
+pub fn loaded_pair(loaded: Loaded) -> Pair {
+  loaded.pair
+}
+
+pub fn loaded_environment(loaded: Loaded) -> List(#(String, String)) {
+  loaded.environment
+}
+
+@internal
+pub fn loaded_for_test(
+  pair: Pair,
+  environment: List(#(String, String)),
+  secret: String,
+) -> Loaded {
+  Loaded(pair:, environment:, secret:, assigned: None)
+}
+
+fn pairing() -> Option(Pairing) {
+  let home = settings.home()
+  settings_store.lock(home, fn() { read_pairing(home) }, fn(_) { None })
+}
+
+fn read_pairing(home: String) -> Option(Pairing) {
+  let path = albedo_file.join(home, "photon.json")
+  case info.read_link(path) {
+    Error(info.Missing) ->
       validated(Pair(
         albedo_env.get("ALBEDO_PHOTON_SESSION_ID"),
         albedo_env.get("ALBEDO_PHOTON_ADDRESS"),
         albedo_env.get("ALBEDO_PHOTON_RECIPIENT"),
       ))
-      |> option.map(fn(pair) { #(pair, None) })
-    Ok(Some(bytes)) -> {
-      let decoded = {
-        use raw <- result.try(bit_array.to_string(bytes))
-        json.parse(raw, {
-          use project <- decode.field("projectId", decode.string)
-          use secret <- decode.field("projectSecret", decode.string)
-          use session <- decode.field("session", decode.string)
-          use recipient <- decode.field("recipient", decode.string)
-          use assigned <- decode.field(
-            "assignedNumber",
-            decode.optional(decode.string),
-          )
-          decode.success(#(project, secret, session, recipient, assigned))
-        })
-        |> result.replace_error(Nil)
-      }
-      // The helper reads the same file and refuses a pairing that the daemon
-      // accepted here. Reject it first so a malformed file cannot put the
-      // manager in a loop that starts a helper which is certain to exit.
-      case decoded {
-        Ok(#(project, secret, session, recipient, assigned)) ->
-          case
-            project != ""
-            && secret != ""
-            && session != ""
-            && e164(recipient)
-            && valid_assigned(assigned)
-          {
-            True ->
-              Some(#(Pair(session, "spectrum:" <> project, recipient), assigned))
-            False -> None
+      |> option.map(fn(pair) { Pairing(pair, None, "") })
+    Error(info.Unreadable(_)) -> None
+    Ok(found) ->
+      case
+        found.kind == info.Regular
+        && found.size <= max_project_bytes
+        && int.bitwise_and(found.mode, 0o077) == 0
+      {
+        False -> None
+        True ->
+          case albedo_file.read_prefix(path, max_project_bytes + 1) {
+            Ok(bytes) ->
+              case bit_array.byte_size(bytes) <= max_project_bytes {
+                True -> decode_pairing(bytes)
+                False -> None
+              }
+            Error(_) -> None
           }
-        _ -> None
       }
-    }
-    Error(_) -> None
+  }
+}
+
+fn decode_pairing(bytes: BitArray) -> Option(Pairing) {
+  let decoded = {
+    use raw <- result.try(bit_array.to_string(bytes))
+    json.parse(raw, {
+      use project <- decode.field("projectId", decode.string)
+      use secret <- decode.field("projectSecret", decode.string)
+      use session <- decode.field("session", decode.string)
+      use recipient <- decode.field("recipient", decode.string)
+      use assigned <- decode.field(
+        "assignedNumber",
+        decode.optional(decode.string),
+      )
+      decode.success(#(project, secret, session, recipient, assigned))
+    })
+    |> result.replace_error(Nil)
+  }
+  // The helper reads the same file and refuses a pairing that the daemon
+  // accepted here. Reject it first so a malformed file cannot put the
+  // manager in a loop that starts a helper which is certain to exit.
+  case decoded {
+    Ok(#(project, secret, session, recipient, assigned)) ->
+      case
+        project != ""
+        && secret != ""
+        && session != ""
+        && e164(recipient)
+        && valid_assigned(assigned)
+      {
+        True ->
+          Some(Pairing(
+            Pair(session, "spectrum:" <> project, recipient),
+            assigned,
+            secret,
+          ))
+        False -> None
+      }
+    _ -> None
   }
 }
 

@@ -7,12 +7,12 @@ import albedo_sdk/image
 import albedo_sdk/input
 import albedo_sdk/letter
 import albedo_sdk/mail
-import albedo_sdk/session_info
-import albedo_sdk/sessions
+import albedo_sdk/selection
 import albedo_sdk/storage
 import albedo_sqlite
 import gleam/bool
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -28,9 +28,34 @@ pub type Text {
   Text(guid: String, text: String, images: List(String))
 }
 
+/// What one event of Photon's log brings the session.
+pub type Event {
+  /// A text from the paired sender.
+  Received(Text)
+  /// A text from the paired sender that cannot be admitted: the helper could
+  /// not fit it in an output line, or its GUID is over `max_guid_bytes`. The
+  /// session gets `lost` in its place, so the event is still acknowledged.
+  Lost
+}
+
+/// The longest message GUID the ledger admits. Photon's GUIDs are far
+/// shorter. The bound keeps the GUID in a body's prefix from crowding out
+/// the notes after it, and the helper sends a longer one as `Lost`.
+pub const max_guid_bytes = 256
+
+/// The longest text the helper sends whole. The rest of the inbox's body
+/// limit holds the body's prefix, with its GUID, and the ledger's own notes.
+pub fn max_text_bytes() -> Int {
+  input.max_body_bytes - 4096
+}
+
+/// What the session receives in place of a `Lost` text.
+pub const lost =
+  "[An iMessage could not be received: it was too large or malformed.]"
+
 pub const tables = [
   "photon_checkpoints", "photon_messages", "photon_replies", "photon_outbox",
-  "photon_pending_reads", "photon_reactions", "photon_sends",
+  "photon_pending_reads", "photon_reactions", "photon_sends", "photon_pairing",
 ]
 
 pub fn initialise(
@@ -39,21 +64,6 @@ pub fn initialise(
 ) -> Result(Nil, String) {
   use _ <- result.try(inbox.initialise(db))
   storage.query(db, ledger_sql.initialise_schema(db: _))
-}
-
-pub fn forget(db: sqlight.Connection, session: String) -> Result(Nil, String) {
-  list.try_each(
-    [
-      ledger_sql.delete_checkpoints,
-      ledger_sql.delete_messages,
-      ledger_sql.delete_replies,
-      ledger_sql.delete_outbox,
-      ledger_sql.delete_pending_reads,
-      ledger_sql.delete_reactions,
-      ledger_sql.delete_sends,
-    ],
-    fn(delete) { delete(db, session) },
-  )
 }
 
 pub fn cursor(db: storage.Storage, pair: Pair) -> Result(Option(Int), String) {
@@ -66,11 +76,69 @@ pub fn cursor(db: storage.Storage, pair: Pair) -> Result(Option(Int), String) {
   |> albedo_sqlite.optional_first
 }
 
-/// A moved, importing, or deleted session cannot receive or send through
-/// this daemon's pairing. Check again under the writer before every claim.
-pub fn active(db: storage.Storage, pair: Pair) -> Bool {
-  sessions.standing(db, pair.session)
-  == Ok(Some(session_info.Standing(False, False)))
+/// The pairing as SQLite orders it: what the manager last published from
+/// `photon.json`, and its generation. `photon.json` changes outside SQLite,
+/// so a transaction that compared an event with the file could commit after
+/// the file had moved on. Each helper is started under one generation, and
+/// a write for it commits only while that generation is still published.
+pub type Published {
+  Published(generation: Int, pair: Option(Pair))
+}
+
+/// Publishes `pair`, or no pairing, under a new generation, unless it is
+/// already the published pairing. Answers the generation it holds.
+pub fn publish_pairing(
+  db: storage.Storage,
+  pair: Option(Pair),
+) -> Result(Int, String) {
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  publish_pairing_in(conn, pair)
+}
+
+@internal
+pub fn publish_pairing_in(
+  conn: sqlight.Connection,
+  pair: Option(Pair),
+) -> Result(Int, String) {
+  use current <- result.try(published_in(conn))
+  case current {
+    Some(Published(generation, published)) if published == pair -> Ok(generation)
+    _ ->
+      ledger_sql.publish_pairing(
+        db: conn,
+        session: option.map(pair, fn(pair) { pair.session }),
+        server: option.map(pair, fn(pair) { pair.server }),
+        recipient: option.map(pair, fn(pair) { pair.recipient }),
+      )
+      |> albedo_sqlite.first("Photon pairing was not published")
+  }
+}
+
+fn published_in(conn: sqlight.Connection) -> Result(Option(Published), String) {
+  use rows <- result.map(ledger_sql.pairing(db: conn))
+  case rows {
+    [row, ..] -> {
+      let pair = case row.session, row.server, row.recipient {
+        Some(session), Some(server), Some(recipient) ->
+          Some(Pair(session, server, recipient))
+        _, _, _ -> None
+      }
+      Some(Published(row.generation, pair))
+    }
+    [] -> None
+  }
+}
+
+/// Whether `generation` still publishes `pair`, read in the caller's
+/// transaction.
+fn current_in(
+  conn: sqlight.Connection,
+  pair: Pair,
+  generation: Int,
+) -> Result(Bool, String) {
+  use current <- result.map(published_in(conn))
+  current == Some(Published(generation, Some(pair)))
 }
 
 fn require_active(
@@ -78,80 +146,42 @@ fn require_active(
   conn: sqlight.Connection,
   pair: Pair,
 ) -> Result(Nil, String) {
-  use standing <- result.try(sessions.standing_in(db, conn, pair.session))
-  case standing {
-    Some(session_info.Standing(False, False)) -> Ok(Nil)
-    _ -> Error("the paired session is not active on this daemon")
+  case selection.deliverable_in(db, conn, pair.session, "photon") {
+    True -> Ok(Nil)
+    False -> Error("the paired session is not active on this daemon")
   }
 }
 
+/// The note an event's text starts with when an image did not decode.
+pub const undecodable = "[An image attachment could not be decoded.]"
+
+/// Records one event of `pair`'s chat, from the helper started under
+/// `generation`: posts its text and advances the cursor in one transaction.
+/// The transaction first checks that `generation` still publishes `pair`, so
+/// a re-pairing published before it commits refuses the event, and one
+/// published after it waits for it. Answers `False` when it refused, having
+/// recorded nothing, so the caller must not acknowledge the event.
 pub fn receive_event(
   db: storage.Storage,
   inbox: input.Inbox,
   pair: Pair,
+  generation: Int,
   sequence: Int,
-  message: Option(Text),
-) -> Result(Nil, String) {
+  message: Option(Event),
+) -> Result(Bool, String) {
   use conn <- storage.writing(db)
   use <- storage.transaction(conn)
+  use current <- result.try(current_in(conn, pair, generation))
+  use <- bool.guard(!current, Ok(False))
   use _ <- result.try(require_active(db, conn, pair))
   use _ <- result.try(case message {
     None -> Ok(Nil)
-    Some(text) -> {
-      let key = letter_key(pair, text.guid)
-      let images = list.filter_map(text.images, image.from_base64)
-      let caption = case list.length(images) == list.length(text.images) {
-        True -> text.text
-        False -> text.text <> "\n[An image attachment could not be decoded.]"
+    Some(Received(text)) ->
+      case string.byte_size(text.guid) <= max_guid_bytes {
+        True -> admit(conn, inbox, pair, text)
+        False -> note_lost(conn, inbox, pair, sequence)
       }
-      let body = bounded_body("iMessage [" <> text.guid <> "]: " <> caption)
-      let display = bounded_body(caption)
-      use _ <- result.try(
-        case images {
-          [] ->
-            inbox.post_in(
-              conn,
-              input.Input(
-                pair.session,
-                input.Outside("photon"),
-                letter.Event,
-                body,
-                display,
-                letter.Alone,
-                input.Once(key),
-              ),
-            )
-          _ ->
-            inbox.post_image_event_in(
-              conn,
-              input.ImageEvent(
-                pair.session,
-                "photon",
-                key,
-                body,
-                display,
-                images,
-              ),
-            )
-        }
-        |> result.map_error(input.refused_text),
-      )
-      use inserted <- result.try(ledger_sql.insert_message_receipt(
-        db: conn,
-        session: pair.session,
-        server: pair.server,
-        recipient: pair.recipient,
-        guid: text.guid,
-      ))
-      use <- bool.guard(inserted == [], Ok(Nil))
-      ledger_sql.upsert_pending_read(
-        db: conn,
-        session: pair.session,
-        server: pair.server,
-        recipient: pair.recipient,
-        key: key,
-      )
-    }
+    Some(Lost) -> note_lost(conn, inbox, pair, sequence)
   })
   ledger_sql.advance_checkpoint(
     db: conn,
@@ -160,6 +190,98 @@ pub fn receive_event(
     recipient: pair.recipient,
     sequence: sequence,
   )
+  |> result.replace(True)
+}
+
+fn admit(
+  conn: sqlight.Connection,
+  inbox: input.Inbox,
+  pair: Pair,
+  text: Text,
+) -> Result(Nil, String) {
+  let key = letter_key(pair, text.guid)
+  let images = list.filter_map(text.images, image.from_base64)
+  // The note goes first: `bounded_body` cuts the end of a long text.
+  let caption = case list.length(images) == list.length(text.images) {
+    True -> text.text
+    False if text.text == "" -> undecodable
+    False -> undecodable <> "\n" <> text.text
+  }
+  let body = bounded_body("iMessage [" <> text.guid <> "]: " <> caption)
+  let display = bounded_body(caption)
+  use _ <- result.try(
+    case images {
+      [] ->
+        inbox.post_in(
+          conn,
+          input.Input(
+            pair.session,
+            input.Outside("photon"),
+            letter.Event,
+            body,
+            display,
+            letter.Alone,
+            input.Once(key),
+          ),
+        )
+      _ ->
+        inbox.post_image_event_in(
+          conn,
+          input.ImageEvent(pair.session, "photon", key, body, display, images),
+        )
+    }
+    |> result.map_error(input.refused_text),
+  )
+  use inserted <- result.try(ledger_sql.insert_message_receipt(
+    db: conn,
+    session: pair.session,
+    server: pair.server,
+    recipient: pair.recipient,
+    guid: text.guid,
+  ))
+  use <- bool.guard(inserted == [], Ok(Nil))
+  ledger_sql.upsert_pending_read(
+    db: conn,
+    session: pair.session,
+    server: pair.server,
+    recipient: pair.recipient,
+    key: key,
+  )
+}
+
+/// Keyed by the event's sequence, which replay keeps, so a replayed loss
+/// posts no second note. The key names no GUID, so nothing can answer it.
+fn note_lost(
+  conn: sqlight.Connection,
+  inbox: input.Inbox,
+  pair: Pair,
+  sequence: Int,
+) -> Result(Nil, String) {
+  let key =
+    json.to_string(json.array(
+      [
+        "photon-lost",
+        pair.session,
+        pair.server,
+        pair.recipient,
+        int.to_string(sequence),
+      ],
+      json.string,
+    ))
+  inbox.post_in(
+    conn,
+    input.Input(
+      pair.session,
+      input.Outside("photon"),
+      letter.Event,
+      "iMessage: " <> lost,
+      lost,
+      letter.Alone,
+      input.Once(key),
+    ),
+  )
+  |> result.map_error(input.refused_text)
+  |> result.replace(Nil)
 }
 
 /// Photon marks a whole chat read. Wait until the newest received text has
@@ -273,17 +395,22 @@ fn queued_in(
   )
 }
 
-/// Consumes one queued reply and reserves it in the same transaction. A daemon
-/// crash before that commit retains the queued reply. After the commit any
-/// missing receipt is uncertain and cannot authorize another send.
+/// Consumes one queued reply and reserves it in the same transaction, for the
+/// helper started under `generation`. A daemon crash before that commit
+/// retains the queued reply. After the commit any missing receipt is
+/// uncertain and cannot authorize another send. Nothing is claimed once
+/// another pairing is published: the reply stays queued for its own chat.
 pub fn claim_queued(
   db: storage.Storage,
   pair: Pair,
+  generation: Int,
 ) -> Result(Option(#(String, String)), String) {
   use queued <- result.try(storage.reading(db, queued_in(_, pair)))
   use <- bool.guard(queued == [], Ok(None))
   use conn <- storage.writing(db)
   use <- storage.transaction(conn)
+  use current <- result.try(current_in(conn, pair, generation))
+  use <- bool.guard(!current, Ok(None))
   use _ <- result.try(require_active(db, conn, pair))
   use queued <- result.try(queued_in(conn, pair))
   case queued {

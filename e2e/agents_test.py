@@ -1056,7 +1056,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
                     "import os\nfrom pathlib import Path\n"
                     f"Path({marker!r}).write_text(os.getcwd())\n"
                     f"await work.create(title={work_title!r})\n"
-                    f"await vent('workflow', 'workspace move route scope', "
+                    f"await paperclips.vent('workflow', 'workspace move route scope', "
                     f"title={vent_title!r})"
                 )
             return answer(request)
@@ -1383,7 +1383,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             if part["kind"] == "json" and part["field"] == "result"
         )
         self.assertEqual(execution["status"], "ok", execution)
-        self.assertIn("WorkError", execution["output"])
+        self.assertEqual(execution["output"].strip(), "MailError")
 
     def test_start_peer_and_role_are_visible_in_sessions(self):
         parent = self.app.session()

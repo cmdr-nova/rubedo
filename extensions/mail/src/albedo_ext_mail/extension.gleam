@@ -9,12 +9,12 @@ import albedo_sdk/extension
 import albedo_sdk/host
 import albedo_sdk/letter as mail_value
 import albedo_sdk/mail
-import albedo_sdk/queue as sdk_queue
+import albedo_sdk/rpc
 import albedo_sdk/service
 import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json
-import gleam/option.{None}
+
 import gleam/result
 
 pub fn extension() -> extension.Extension {
@@ -54,24 +54,11 @@ pub fn extension() -> extension.Extension {
 }
 
 /// `/queue`: what waits in the session's inbox, in the order it will be read.
+/// The queue service answers it; the command is catalog metadata only.
 fn queue_command() -> command.Command(command.Invocation) {
-  command.Command(
+  command.resource(
     "/queue",
     "Show what waits in this session's inbox: drop, reorder or clear it.",
-    [],
-    False,
-    False,
-    True,
-    None,
-    fn(ctx: command.Invocation, _caller, _args) {
-      ctx.state(
-        command.QueueRead(queue.shown, fn(items, _) {
-          json.array(items, sdk_queue.item_json)
-        }),
-      )
-      |> result.map_error(command.state_error_text)
-      |> result.map(command.Data)
-    },
   )
 }
 
@@ -91,7 +78,7 @@ fn handle(
         use body <- decode.field("body", decode.string)
         decode.success(#(to, body))
       }
-      case decode.run(args, decoder) {
+      case rpc.args(args, ["to", "body"], decoder, Nil) {
         Ok(#(to, body)) ->
           send(to, body, mail_value.RequestLetter)
           |> result.map(mail_value.receipt_json)
@@ -100,9 +87,16 @@ fn handle(
           Error(#("invalid", "mail.request(to, body) takes two strings"))
       }
     }
-    "mail.open" ->
+    "mail.open" -> {
+      use _ <- result.try(
+        rpc.args(args, [], decode.success(Nil), #(
+          "invalid",
+          "mail.open takes no arguments",
+        )),
+      )
       letters.open_json(db, session)
       |> result.map_error(fn(m) { #("invalid", m) })
+    }
     "mail.submit" -> {
       let decoder = {
         use to <- decode.field("to", decode.string)
@@ -110,7 +104,7 @@ fn handle(
         use blocker <- decode.optional_field("blocker", False, decode.bool)
         decode.success(#(to, body, blocker))
       }
-      case decode.run(args, decoder) {
+      case rpc.args(args, ["to", "body", "blocker"], decoder, Nil) {
         Ok(#(to, body, blocker)) -> {
           let body = case blocker {
             True -> "[blocker] " <> body
@@ -124,7 +118,7 @@ fn handle(
           Error(#("invalid", "mail.submit(to, body) takes two strings"))
       }
     }
-    _ -> Error(#("invalid", "mail.submit(to, body) takes two strings"))
+    _ -> Error(#("unknown_method", "Unknown mail method: " <> method))
   }
 }
 

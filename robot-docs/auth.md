@@ -9,10 +9,21 @@ and [quota](quota.md) for consumers of those choices.
 
 [`credential_store`](../packages/albedo_sdk/src/albedo_sdk/credential_store.gleam)
 owns `creds.json` under the Albedo home. Its `accounts` section holds provider
-accounts, `providers` holds profile API keys, and `mcp` holds MCP credentials.
-The file can contain secrets, though account records also contain metadata. Its
-default write uses a temporary file with mode `0600`, syncs it, and renames it
-into place. Mutations use the settings lock.
+and service accounts (including Honcho OAuth service credentials under
+`accounts.honcho`), `providers` holds profile API keys, `mcp` holds MCP
+credentials, `discord` holds Discord bot tokens keyed by bot ID, and `webhooks`
+holds webhook HMAC secrets keyed by hook ID. The file can contain secrets,
+though account records also contain metadata. Its default write uses a temporary
+file with mode `0600`, syncs it, and renames it into place. Mutations use the
+settings lock.
+
+Discord bot tokens and webhook HMAC secrets live in `creds.json`, and their
+SQLite columns select them by reference. See
+[staged extension secrets](#staged-extension-secrets).
+
+Honcho reads `accounts.honcho` as its canonical location, falling back read-only
+to the top-level `honcho` service section for static `apiKey` setups and
+promoting legacy OAuth grants under the settings lock before refreshing them.
 
 `migrate` copies legacy account, MCP, and profile-key data into `creds.json`
 before retiring the old files to backups. An unreadable credential store causes
@@ -24,6 +35,106 @@ passes
 which turns saved profiles and keys into accounts once per home. The module
 merges saved profile keys into configuration on read, and a nonempty key still
 in `config.json` takes precedence.
+
+### Staged extension secrets
+
+Discord bot tokens and webhook HMAC secrets use staged references from
+[`credentials`](../packages/albedo_sdk/src/albedo_sdk/credentials.gleam). The
+SQLite secret column (`discord_bots.token` or `webhook_hooks.secret`) holds a
+reference, `albedo-creds:` followed by a random name. A marker column
+(`discord_bots.token_ref` or `webhook_hooks.secret_ref`) holds a copy of that
+reference. `creds.json` holds the secrets under `<section>.<row id>.<name>` as
+`{"secret"}`. `credentials.SecretColumn` carries both columns. The secret column
+holds a reference only when the marker equals it. A legacy secret from before
+`creds.json` held them has no marker, even one that happens to start with
+`albedo-creds:`. A build from before the marker that rotates a row writes its
+new secret into the column and leaves the marker stale. In both cases the column
+is used as written.
+
+Every write that changes a secret goes through `credentials.replace`. It runs in
+a process of its own, which holds the settings lock from start to finish and
+which the caller only waits for:
+
+1. It saves the new secret under a fresh name.
+2. It runs the caller's `commit` with the reference. That SQLite write stores
+   the reference in both columns and is what selects the new secret.
+3. On success it keeps only the secret the reference names. On failure it drops
+   the new secret, and the row keeps the one it had.
+
+A caller that stops, as a cancelled request does, leaves the operation running:
+the write `commit` queued still runs, and the lock stays held until the writer
+answers, so no sweep drops the secret that write selects. A caller that already
+holds the settings lock runs the operation itself, because a separate process
+would wait for the caller's lock. `commit` waits for the writer while holding
+the settings lock, the order core configuration uses, so no writer callback may
+take that lock.
+
+A delete runs its revision-checked SQLite delete first, which answers the
+columns the row held, and then calls `credentials.forget` with them. `forget`
+drops only the secret those columns selected. A row saved under the same id
+after the delete, as a re-import is, keeps its own secret even when the cleanup
+runs late. Any other secret the deleted row left stays for the sweep.
+
+`credentials.resolve` reads the secret a row selects. It reads `creds.json`
+(`credentials.staged`) only for a row that holds a reference, so an unreadable
+`creds.json` stops only those rows: legacy secrets still resolve, and deletes do
+not read it. Discord resolves each bot's token separately, so an unreadable
+`creds.json` stops only the bots whose tokens it holds, and a bot already
+running keeps its token. A reference with no staged secret resolves to `""`,
+which never verifies or logs in. A failed `creds.json` save, a failed or
+stale-revision commit, or a crash between the two writes leaves the row with its
+old secret.
+
+A reader that reads a row and `creds.json` separately can see a rotation between
+the two reads: the row names the new secret before the file holds it, or the old
+one after its cleanup. `credentials.misses` reports a reference that a
+successfully read file lacks. `credentials.consistently` reads the file and then
+runs the reader's own row reads, and while the reader answers `Reread`, it reads
+both again, up to `credentials.rereads` times, before it takes the `otherwise`
+answer, which treats the secret as missing. Webhook deliveries, Discord's bot
+list, and Discord's memory replies read secrets this way, so a delivery during a
+rotation verifies with the new key instead of failing.
+
+[`credential_sweeper`](../packages/albedo_sdk/src/albedo_sdk/credential_sweeper.gleam)
+cleans up what those steps cannot. A session deletion cascades rows away without
+running extension code, and a crash can stop between the two writes. Each
+extension that stages secrets starts a sweeper owned by its store. The sweeper
+runs `credentials.sweep` at startup and every 60 seconds. A sweep takes the
+settings lock, reads the live rows, and drops every secret that no row selects.
+Because each `replace` holds that lock until its cleanup, a sweep never sees a
+secret that an operation is still committing, and no clock or grace period
+decides what stays. Row IDs are never reused, so a missing row's secrets can
+never be selected again.
+
+Session moves export these columns redacted, as a random reference that names no
+secret. A move from an older build carries the secret itself. Each extension's
+transfer `activate` therefore writes a fresh `credentials.unusable()` reference
+into both the secret column and its marker of every imported row, in one update,
+whatever the import wrote there. While a session is importing, creating or
+rotating its hooks or setting its bots' tokens returns `Conflict`, so no secret
+saved during the import is overwritten at activation.
+
+Webhook hooks also export turned off (`Adapter.disabled`), because a build from
+before staged references reads the column as the key and acts on a hook only
+while it is on. The exporter applies `disabled`, so a move from a source built
+before this rule imports its hooks with `enabled` as the source had it. Such a
+hook stays on, but its key is unusable, so it refuses every delivery until its
+secret is rotated. Discord bots are not turned off: Discord refuses a login with
+an unguessable token.
+
+A build from before staged references refuses a home this build has upgraded,
+because the `webhooks_secret_ref` and `discord_token_ref` migrations that add
+the marker columns are [breaking](migrations.md). It also refuses an archive
+from this build, because its tables lack the marker columns.
+
+A moved bot or webhook works again only after its token is entered or its secret
+is rotated on the destination daemon, and a hook exported off must also be
+turned on. The destination names each imported bot and hook, with its id, in the
+move's `lost` notes, so a move from a build that listed no bindings still shows
+them, and rows of one name from different sessions stay apart. The terminal and
+web move checklists show these notes under the target's name before the move
+finishes. Do not store `""` in these columns. A build from before staged
+references would accept a blank key.
 
 ## Custom Anthropic gateways
 
@@ -95,14 +206,13 @@ and their wire send. Effective endpoint and key equality prevents repeating the
 same transport.
 
 Selection preserves inline profile keys, explicit account membership, and
-environment discovery. The shared `select` operation does not acquire saved
-sibling accounts for an unbound profile, while provider-owned selection may have
-a different policy. Mistral and Google AI Studio take saved keys for an unbound
-profile. Each filters the saved keys and environment keys by its own endpoint
-policy, then `choose_unbound` picks among them. The user's saved selection wins
-over the other saved keys, and a key that is not rate limited wins over a
-limited one. Use `choose_unbound` for such a policy rather than copying that
-selection order. Session affinity is daemon-wide, as [rotation](#rotation)
+environment discovery. `key_accounts.select_with` owns the choice between a
+profile binding, a provider's environment fallback, and saved keys for an
+unbound profile. For an unbound profile, the provider supplies its endpoint
+filter and environment candidates. A saved selection outranks other saved keys
+and available keys outrank limited ones. OpenCode Zen retains its public lane
+when it has no key. Exa accepts a saved key for its endpoint and still reads a
+legacy `exa.apiKey`. Session affinity is daemon-wide, as [rotation](#rotation)
 describes.
 
 ### KeyEnvironment lookups
@@ -205,13 +315,13 @@ Antigravity uses its email or the empty-token fingerprint. OpenCode Go preserves
 field presence when choosing its token fallback. Listing a row does not make its
 credentials usable for a request or bypass renewal validation.
 
-`renew` rereads the captured public and provider identity under the existing
-per-home settings lock. Its callback runs in that same process and rechecks
-freshness before an exchange. The encoded patch merges into the current record,
-preserving unknown metadata and singleton or list storage. A failed write
-returns an error. Deleted or identity-replaced rows cannot be recreated by a
-renewal. The lock serializes this daemon's writers, not arbitrary external file
-editors.
+`stored_renew` allows one renewal at a time per home, credential store, and
+account. It rereads the captured account under the settings lock, releases the
+lock for the provider exchange, and reacquires it to compare and persist the
+patch. Concurrent metadata survives the merge. When credential material changes
+during the exchange, it rereads and reevaluates the current credential before
+trying again. If the account was removed or replaced, renewal can fail. Honcho
+and MCP return a persistence failure when they cannot save a rotated token.
 
 A concurrent successful refresh can replace both tokens. Provider callbacks
 accept a current fresh record with the same identity and refuse a changed
@@ -508,9 +618,14 @@ Search uses that policy without an endpoint restriction. Mistral catalogs use
 endpoint-compatible selected saved keys, then its environment keys. These
 policies live in each provider's `accounts.gleam`, not in a universal resolver.
 
-Exa reads its `exa.apiKey` service section through `credentials.service`.
-[`http.gleam`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) sends ordinary
-GET and JSON POST requests with explicit request and connect timeouts through
+Exa reads its `exa.apiKey` service section through `credentials.service`. Photon
+reads its pairing secrets from `$ALBEDO_HOME/photon.json` inside the settings
+lock after verifying via `albedo_file/info.read_link` that the path is a bounded
+regular file without group or world permissions (`mode & 0o077 == 0`); symlinks
+and group/world-readable files are refused without falling back to environment
+variables. [`http.gleam`](../packages/albedo_sdk/src/albedo_sdk/http.gleam)
+sends ordinary GET and JSON POST requests with explicit request and connect
+timeouts through
 [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam)
 under the caller's route. Streaming, provider status interpretation, and
 authentication policy remain with their existing owners. MCP credentials retain
