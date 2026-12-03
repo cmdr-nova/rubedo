@@ -34,4 +34,4 @@ profiles. Run `test/gleam-lint.sh --review` or `test/gleam-lint.sh --all`. See
 
 Do not bulk-import these scripts as a smoke check. Some consume command-line
 arguments or execute immediately on import. Ruff and ty cover their source in
-the normal gate; exercise their documented commands when changing them.
+the normal gate, so exercise their documented commands when changing them.

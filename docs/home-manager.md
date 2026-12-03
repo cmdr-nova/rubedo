@@ -286,7 +286,7 @@ work in Albedo:
 - An `env` or `headers` value that contains `{env:` or `{file:` must be a whole
   `"{env:NAME}"` placeholder with a valid variable name, except an
   `Authorization` header of exactly `"Bearer {env:NAME}"`. That header becomes
-  the server's `bearerTokenEnvVar`, which Albedo sends as the bearer token; the
+  the server's `bearerTokenEnvVar`, which Albedo sends as the bearer token. The
   header is dropped and the other headers arrive as written. Albedo fills no
   placeholder inside text anywhere else, so `"Bearer {env:TOKEN} extra"` is
   refused.

@@ -61,9 +61,9 @@ true, and leaves them out when false, including sessions in
 [removed worktrees](../robot-docs/worktrees.md#filter-sessions-by-worktree). The
 parent and family filters are mutually exclusive. `family_id` selects the
 containing root and all descendants. `children=true` keeps only sessions with a
-parent and `false` only roots; true needs `scope=all`. `search` matches display
-names, ID prefixes, and the last segment of the working directory, so a session
-is found by the name of the folder it works in. `sort=activity|frequent`
+parent and `false` only roots, and true needs `scope=all`. `search` matches
+display names, ID prefixes, and the last segment of the working directory, so a
+session is found by the name of the folder it works in. `sort=activity|frequent`
 defaults to activity. Frequent sorts by opens, activity, and ID. Pinned state
 remains available for client grouping.
 
@@ -175,7 +175,7 @@ default. A patch enabling one compaction strategy clears competing earlier true
 overrides to inheritance. Enabling multiple strategies in the same patch returns
 `400 selection_conflict`, and explicit false or null choices keep their meaning.
 When model or profile changes without an explicit effort, preserve the saved
-choice. `inherit` follows the profile override or model default; `default`
+choice. `inherit` follows the profile override or model default, and `default`
 bypasses the profile override. New sessions use `inherit` when effort is omitted
 or null. In a session PATCH, an explicit null restores legacy unset behavior.
 Explicit levels and inherited profile overrides unsupported by the selected
@@ -283,8 +283,8 @@ daemon-owned and appears in durable history.
 An `images` entry is either inline base64 or `{"upload": id}`, naming bytes the
 client sent beforehand with `PUT /sessions/{session_id}/uploads/{upload_id}`.
 Admission reads the upload and applies the same checks. Accepting the message
-takes the upload; refusing it leaves the upload for another message. An upload
-no message takes expires after a day. See
+takes the upload, whereas refusing it leaves the upload for another message. An
+upload no message takes expires after a day. See
 [raw uploads](../robot-docs/media.md#raw-uploads).
 
 A message can also carry generic `files`, each a name and base64 data. A message
@@ -343,14 +343,14 @@ consumption. Neither means that the assistant answered or a tool effect ran
 exactly once.
 
 A waiting input is a row in the session's inbox, beside letters, events, and
-completion notices. The inbox holds at most 1000 waiting rows per session; an
-input that finds it full is rejected with `429 queue_full`. A duplicate consumes
-no slot. Consumption commits transcript rows, images, input delivery state, turn
-membership, and the inbox row's delivery in one store transaction. Failure
-leaves the input pending. Preparation failure exposes a safe blocking reason. It
-cannot install a successful delivery state. Waiting accepted inputs survive
-restart. People see, reorder, and drop what waits through the queue page; see
-[the inbox](../robot-docs/inbox.md).
+completion notices. The inbox holds at most 1000 waiting rows per session, and
+an input that finds it full is rejected with `429 queue_full`. A duplicate
+consumes no slot. Consumption commits transcript rows, images, input delivery
+state, turn membership, and the inbox row's delivery in one store transaction.
+Failure leaves the input pending. Preparation failure exposes a safe blocking
+reason. It cannot install a successful delivery state. Waiting accepted inputs
+survive restart. People see, reorder, and drop what waits through the queue
+page. See [the inbox](../robot-docs/inbox.md).
 
 Known pending identities and inputs belonging to an unfinished turn never
 expire. An input becomes terminal only when delivery and its associated turn are
@@ -470,12 +470,12 @@ and `POST /sessions/{session_id}/side-questions/{question_id}/cancel` with an
 empty body. All three return `{side_question}`. Identity is a client UUIDv7.
 Replay with the same question returns the current exchange. A changed question
 conflicts, and another running exchange is busy. An unprepared session with no
-transcript history refuses admission; an unloaded session with history loads on
-demand and prepares context. Exchanges persist in `session_side_questions`
-across restarts (an in-flight `running` exchange comes back `failed`, and
-rewinding past `checkpoint` or deleting a continuation clears stale state).
-`PATCH` records whether the exchange's card is dismissed across views and
-reloads. No GET is needed: session resources, reset snapshots and
+transcript history refuses admission, whereas an unloaded session with history
+loads on demand and prepares context. Exchanges persist in
+`session_side_questions` across restarts (an in-flight `running` exchange comes
+back `failed`, and rewinding past `checkpoint` or deleting a continuation clears
+stale state). `PATCH` records whether the exchange's card is dismissed across
+views and reloads. No GET is needed: session resources, reset snapshots and
 `side_question` events carry the exchange, including `dismissed` and nullable
 answer, error and continuation session id.
 

@@ -55,10 +55,10 @@ description: Summarize merged changes since the last tag.
 Inspect commits since the latest tag and group user-visible changes by area.
 ```
 
-- **`name`**: 1–64 lowercase ASCII letters, digits, and single separating
+- **`name`**: 1-64 lowercase ASCII letters, digits, and single separating
   hyphens, matching the directory name (or omitted to inherit the directory
   name).
-- **`description`**: 1–1,024 characters shown in the skill list and command
+- **`description`**: 1-1,024 characters shown in the skill list and command
   menu.
 
 Scripts, templates, and reference files placed beside `SKILL.md` belong to the

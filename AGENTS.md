@@ -186,6 +186,8 @@ reasoning. Do not write that body for them.
   preparation, and model/tool execution.
   [extensions.gleam](apps/albedo/src/albedo/composition/extensions.gleam) owns
   the installed and default extension lists.
+- [extensions](extensions): shipped extensions (`albedo_ext_*`), implementation
+  docs (`README.md`), and single-extension user guides (`guide.md`).
 - [kernel](apps/albedo/src/albedo/kernel): Python processes, cells, jobs, and
   recovery.
 - [storage](apps/albedo/src/albedo/storage),
@@ -204,7 +206,8 @@ reasoning. Do not write that body for them.
 - [web/src](web/src): the browser client.
 - [python](python): kernel execution, job handling, bindings, and supporting
   processes.
-- [native/render](native/render): the renderer.
+- [native/render](native/render) and [native/iroh](native/iroh): the renderer
+  and the iroh pairing helper.
 - [release](release), [test](test), and [nix](nix): packaging, validation, and
   development tools.
 

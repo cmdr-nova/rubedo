@@ -111,8 +111,8 @@ field, add it to the generator of the
 which validates every generated value against `docs/openapi.yaml`. Use the
 shared real-daemon harness for wiring only the assembled daemon has, and extend
 an existing scenario where possible. The Go end-to-end suite validates the real
-responses it meets against the contract; a hand-built example does not replace
-either check.
+responses it meets against the contract, because a hand-built example does not
+replace either check.
 
 Exercise the failure modes the operation introduces. For durable mutations,
 check response loss, same-ID replay, conflicting intent, and post-failure state.

@@ -78,8 +78,8 @@ a path. Use `show=True` or `show_image(path)` to inspect the image.
 a scan for processes carrying this run's `ALBEDO_HOME`. It waits for observed
 home-matching processes to exit. It raises if a cleanup step or scan fails, or
 processes remain. An empty result means those cleanup steps completed. The home
-scan does not independently discover Chrome; its owned browser handle performs
-that cleanup.
+scan does not independently discover Chrome, because its owned browser handle
+performs that cleanup.
 
 A failed cleanup leaves the `.active` marker and retains the base lock while the
 `Review` remains alive. Retry `await ui.stop()` after investigating. If the
@@ -196,15 +196,15 @@ helper before using it to understand which state it changes.
   - `await perf.interleave({"ctl": ..., "var": ...}, reps=3)` rotates variant
     order across repetitions and returns rows plus `median [min-max]` summaries.
   - `await perf.snapshot(ui, path)` streams a V8 heap snapshot to disk. Taking a
-    snapshot permanently retains ~9–10 MB of renderer `malloc` on that page;
-    take snapshots last or call `await perf.fresh_browser(ui)` afterward.
+    snapshot permanently retains ~9-10 MB of renderer `malloc` on that page.
+    Take snapshots last or call `await perf.fresh_browser(ui)` afterward.
   - `python3 test/manual/ux/perf.py check [--seed] [--base PATH] [--dist PATH]`
     runs the standalone count and wheel-scroll budget gate across `huge_chat`,
     `tiles-basic` (focused and unfocused terminal), and `dense`, then
     `transcript_paging_check.check_history_arriving`. Without `--dist`, it
     builds this checkout's `web/` into a temporary directory so a stale
-    `<base>/dist` is never tested by accident; `--seed` rebuilds this checkout's
-    CLI and seeds a fresh base first (used by `perf-web.yml` in CI).
+    `<base>/dist` is never tested by accident, and `--seed` rebuilds this
+    checkout's CLI and seeds a fresh base first (used by `perf-web.yml` in CI).
     `ALBEDO_UX_CLI` selects an explicit prebuilt CLI instead.
   - In an Albedo kernel, run long benchmark loops directly in a cell (which
     backgrounds at 60 s and wakes the session on completion) rather than via

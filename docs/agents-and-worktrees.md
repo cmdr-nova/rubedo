@@ -6,9 +6,9 @@ tasks, schedule prompts, and share memory across related workspaces.
 ## Child and peer agents
 
 An agent can bring in other agents to investigate or implement work in parallel.
-A child reports back to the agent who brought them in; a peer is a long-lived
-agent with a session of their own. Albedo brings in help unprompted on bigger
-jobs, and you can suggest it:
+A child reports back to the agent who brought them in, while a peer is a
+long-lived agent with a session of their own. Albedo brings in help unprompted
+on bigger jobs, and you can suggest it:
 
 > this audit is a lot for one of us. want to bring in a few agents, one each for
 > the http handlers, the storage layer and the cli, and tell me what you all
@@ -50,8 +50,8 @@ agents editing the same files need one:
 
 - **Work ledger (`/work`)**: a task list shared by you and every agent in the
   workspace, with the statuses `open`, `active`, `blocked`, `done`, and
-  `cancelled`. Edit it with `/work`, or ask an agent to track their tasks there;
-  they are told about your changes.
+  `cancelled`. Edit it with `/work`, or ask an agent to track their tasks there.
+  They are told about your changes.
 - **Schedules (`/schedule`)**: run a prompt once (`add in:300 ...`), repeatedly
   (`add every:3600 ...`), or as an idle heartbeat (`heartbeat every:1800 ...`),
   with intervals from 60 to 31,536,000 seconds. Heartbeats skip an agent that is

@@ -29,13 +29,13 @@ The [checklist extension](../extensions/checklist/src/albedo_ext_checklist)
 keeps a per-session checklist. It is installed but not enabled by default. It
 makes one of each common contribution:
 
-- its own table, created when the extension is installed;
+- its own table, created when the extension is installed
 - a Python binding, `checklist.add`, `checklist.items`, and `checklist.check`,
-  backed by a host route;
-- a `/checklist` slash command;
-- a hook that holds a turn once while items are open;
+  backed by a host route
+- a `/checklist` slash command
+- a hook that holds a turn once while items are open
 - a transfer adapter that carries its rows when a session moves to another
-  daemon, and posts the moved session a note through the inbox;
+  daemon, and posts the moved session a note through the inbox
 - a cleaner that deletes its rows with their session.
 
 It is the workspace package `albedo_ext_checklist`. Besides the Gleam standard

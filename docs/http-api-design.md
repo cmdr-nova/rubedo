@@ -179,7 +179,7 @@ decoder for the client's whole life. When `GET /server` lists the
 must be one frame that declares its decoded size, which must fit the route's
 limit. Anything else is `400`. The CLI compresses bodies of 16 KiB or more. A
 paired browser's bindings ask for zstd responses other than event streams and
-decode them; see [Paired browser](../robot-docs/web.md#paired-browser).
+decode them. See [Paired browser](../robot-docs/web.md#paired-browser).
 
 Lists return `{ "items": [], "next": null }`. `next` is an opaque continuation
 token tied to the query and representation, including `limit`. Follow-up
@@ -566,7 +566,7 @@ stop that fails answers 503 `kernel_restart_failed`.
 
 `PUT /sessions/{session_id}/compactions/{action_id}` accepts immutable
 compaction intent under a current UUIDv7. It requires idle for new work. The
-same ID and intent returns the retained receipt; changed intent returns
+same ID and intent returns the retained receipt, while changed intent returns
 `409 id_conflict`. `GET` on that URL reads the receipt. Acceptance is durable
 before work starts. Connection cancellation does not cancel accepted work.
 Identified HTTP admission allows one active compaction per session and at most
@@ -590,10 +590,10 @@ session actor. It has no HTTP identity, receipt, or global admission slot.
 A completed receipt contains the compaction result, including
 `selection_applied`, the effective strategy, and any failure. A failed
 compaction preserves a strategy that was successfully selected. HTTP errors
-describe admission failures; a completed receipt can contain a failed domain
-result. ACP attachment ownership checks still apply to submission. Reload and
-kernel actions keep their synchronous responses and do not replay automatically
-after an uncertain result.
+describe admission failures, while a completed receipt can contain a failed
+domain result. ACP attachment ownership checks still apply to submission. Reload
+and kernel actions keep their synchronous responses and do not replay
+automatically after an uncertain result.
 
 ## Models, workspaces, hosts, and provider login
 
@@ -722,17 +722,17 @@ requirements.
 
 These are examples of checked behavior, not an exhaustive coverage claim:
 
-| Behavior                                                                                                                                                                                                  | Evidence                                                                                                                                               |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| An ordinary HTTP consumer creates a session, admits input, reconnects, and reads history.                                                                                                                 | [`http_consumer_test.py`](../e2e/http_consumer_test.py).                                                                                               |
-| An input id names one intent: a repeat replays its receipt, another intent is `id_conflict`, a refused write leaves no receipt or queue row, cancellation and retention change only what they should.     | [`operations_ledger_test.gleam`](../apps/albedo/test/albedo/storage/operations_ledger_test.gleam).                                                     |
-| Identified input keeps its intent, queue decision, and delivery state across a session's turns and a daemon restart.                                                                                      | [`operations_test.py`](../e2e/operations_test.py) and [`operations_lifecycle_test.py`](../e2e/operations_lifecycle_test.py).                           |
-| A current cursor replays later events in order; a replaced actor's or evicted cursor resets onto durable history; a reset that cannot read history hands out no cursor; a crashed daemon's cursor resets. | [`stream_replay_test.gleam`](../apps/albedo/test/albedo/session/stream_replay_test.gleam) and [`stream_replay_test.py`](../e2e/stream_replay_test.py). |
-| Collection queues hold at most 256 events and 1 MiB, overflow then close, wake once per rearm, and admit an invalidated session before the refresh.                                                       | [`bus_queues_test.gleam`](../apps/albedo/test/albedo/observation/bus_queues_test.gleam).                                                               |
-| A reader that stops reading blocks neither the turn nor other readers, and its reconnect resets onto durable history.                                                                                     | [`stream_pressure_test.py`](../e2e/stream_pressure_test.py).                                                                                           |
-| Unicode preview offsets and interleaved tool identities stay consistent with durable arguments.                                                                                                           | [`tool_progress_test.py`](../e2e/tool_progress_test.py).                                                                                               |
-| Conditional settings edits preserve secrets, and a blocked committed recovery reports failure until recovery can finish.                                                                                  | [`settings_test.py`](../e2e/settings_test.py). This does not establish coverage of every storage crash point.                                          |
-| Shell command retries and side-question continuation preserve identity without replaying external effects.                                                                                                | [`shell_commands_test.py`](../e2e/shell_commands_test.py) and [`side_questions_test.py`](../e2e/side_questions_test.py).                               |
+| Behavior                                                                                                                                                                                                      | Evidence                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| An ordinary HTTP consumer creates a session, admits input, reconnects, and reads history.                                                                                                                     | [`http_consumer_test.py`](../e2e/http_consumer_test.py).                                                                                               |
+| An input id names one intent: a repeat replays its receipt, another intent is `id_conflict`, a refused write leaves no receipt or queue row, cancellation and retention change only what they should.         | [`operations_ledger_test.gleam`](../apps/albedo/test/albedo/storage/operations_ledger_test.gleam).                                                     |
+| Identified input keeps its intent, queue decision, and delivery state across a session's turns and a daemon restart.                                                                                          | [`operations_test.py`](../e2e/operations_test.py) and [`operations_lifecycle_test.py`](../e2e/operations_lifecycle_test.py).                           |
+| A current cursor replays later events in order, a replaced actor's or evicted cursor resets onto durable history, a reset that cannot read history hands out no cursor, and a crashed daemon's cursor resets. | [`stream_replay_test.gleam`](../apps/albedo/test/albedo/session/stream_replay_test.gleam) and [`stream_replay_test.py`](../e2e/stream_replay_test.py). |
+| Collection queues hold at most 256 events and 1 MiB, overflow then close, wake once per rearm, and admit an invalidated session before the refresh.                                                           | [`bus_queues_test.gleam`](../apps/albedo/test/albedo/observation/bus_queues_test.gleam).                                                               |
+| A reader that stops reading blocks neither the turn nor other readers, and its reconnect resets onto durable history.                                                                                         | [`stream_pressure_test.py`](../e2e/stream_pressure_test.py).                                                                                           |
+| Unicode preview offsets and interleaved tool identities stay consistent with durable arguments.                                                                                                               | [`tool_progress_test.py`](../e2e/tool_progress_test.py).                                                                                               |
+| Conditional settings edits preserve secrets, and a blocked committed recovery reports failure until recovery can finish.                                                                                      | [`settings_test.py`](../e2e/settings_test.py). This does not establish coverage of every storage crash point.                                          |
+| Shell command retries and side-question continuation preserve identity without replaying external effects.                                                                                                    | [`shell_commands_test.py`](../e2e/shell_commands_test.py) and [`side_questions_test.py`](../e2e/side_questions_test.py).                               |
 
 Controlled [session stream tests](../cli/internal/daemon/session_stream_test.go)
 cover malformed batches and callback failure before cursor commit. The

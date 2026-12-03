@@ -82,8 +82,8 @@ To install the client and declare a login user service with home-manager, import
 [Manage albedo with home-manager](docs/home-manager.md) for configuration and
 migration steps.
 
-optional: `view`, which lets the model see its changes and code as highlighted
-images for a final review pass. needs cargo.
+Optional: `view`, which lets the model see its changes and code as highlighted
+images for a final review pass (requires Cargo).
 
 ```sh
 native/render/install.sh   # then enable `view` in /extensions
@@ -173,8 +173,9 @@ albedo web --save                                # forget the saved networks
 A network is CIDR, or an address whose trailing zeros stand for any (`10.0.0.0`
 is `10.0.0.0/8`). It then also listens on this machine's addresses in those
 networks, prints a sign-in link for each, and refuses devices from anywhere
-else. A bare `0.0.0.0` or `::` is refused; give `0.0.0.0/0` or `::/0` to allow
-every client. Set `ALBEDO_WEB_DIST` to serve a client built somewhere else.
+else. A bare `0.0.0.0` or `::` is refused, so give `0.0.0.0/0` or `::/0` to
+allow every client. Set `ALBEDO_WEB_DIST` to serve a client built somewhere
+else.
 
 What it does: new sessions (pick a folder, provider, model and effort), live
 chats with images, `/` commands and a model picker in the composer, reviews of a
@@ -193,7 +194,7 @@ home can open it, and anyone who reaches it gets full control of the daemon.
 Only run it on a network you trust. `robot-docs/web.md` describes how the client
 is put together.
 
-formatting
+## Formatting
 
 ```sh
 nix fmt                         # treefmt: Nix, Gleam, Go, Python, and shell files
@@ -206,11 +207,11 @@ ruff check                      # lint Python
 ty check                        # type-check the kernel, plugins, and tests
 ```
 
-The commit hook formats staged files and runs the Python checks; it needs
+The commit hook formats staged files and runs the Python checks, and it needs
 `gleam` on PATH. `jj` runs no git hooks, so with `jj` run `test/quick.sh` before
 each commit.
 
-tests
+## Tests
 
 ```sh
 ./test.sh               # gleam, native go cli, and daemon suites
@@ -222,26 +223,7 @@ go -C cli vet ./...     # native go cli vet
 `test/manual` holds opt-in checks that need a packaged binary or real
 credentials.
 
-todo
-
-- [] flesh out plugin system more
-- [] sdk and -p, command to print out most recent assistant message from session
-- [✓] compaction strategy plugins LCM and snapcompact
-- [] compaction evaluations: old-fact recall, corrected instructions, tool
-  pairing, images, restarts, and token/cost comparisons
-- [✓] subagents plugin
-- [] social plugins like discord
-- [✓] plugins like heartbeat and skills
-- [ish] oauth that we shamelessly rip from omp
-- [] ai powered approve for me (jev/llm)
-- [] improve verbose mode on tui
-- [ish] webui: canvas on desktop, single chat on phones
-- [] connect to other albedos on tui/webui and manage sessions
-- [ish we have remote but model opts into it, not yet able to have the model
-  natively act in a different machine] ability to offload tools like python/bash
-  onto other machines/containers
-
-## license
+## License
 
 albedo is Copyright © 2026 okami.mom, ptr.pet and aly.codes, and the other
 contributors in its git history, under the

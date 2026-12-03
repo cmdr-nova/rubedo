@@ -370,10 +370,11 @@ moved into a
 [workspace package](../robot-docs/workspace-packages.md#how-albedo-consumes-a-package).
 
 The bootstrap also starts the daemon at a lower CPU priority, raising its
-niceness by `ALBEDO_DAEMON_NICE` (default 5; 0 turns it off), so a busy turn
-yields to games and other foreground work. It exports `ALBEDO_DAEMON_NICE=0` to
-the daemon, so kernels, jobs, and any daemon they launch inherit the lowered
-priority without lowering it again. `run()` jobs add their own niceness on top.
+niceness by `ALBEDO_DAEMON_NICE` (default 5, or 0 to turn it off), so a busy
+turn yields to games and other foreground work. It exports
+`ALBEDO_DAEMON_NICE=0` to the daemon, so kernels, jobs, and any daemon they
+launch inherit the lowered priority without lowering it again. `run()` jobs add
+their own niceness on top.
 
 Cancellation ends discovery, lock acquisition, startup waits, shutdown waits,
 and the restart prompt. It does not kill a detached daemon that has already
