@@ -255,3 +255,25 @@ pub fn sdk_extras_are_accepted_and_history_still_pairs_test() -> Nil {
   ] = inputs(completion)
   assert completion.request.instructions == Some("be brief")
 }
+
+pub fn image_only_conversations_use_the_first_images_bytes_test() -> Nil {
+  let first =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+  let second =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC"
+  let request = fn(image, suffix) {
+    parse(
+      "{\"model\":\"p/m\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,"
+      <> image
+      <> "\"}}]}"
+      <> suffix
+      <> "]}",
+    )
+  }
+  let assert Ok(original) = request(first, "")
+  let assert Ok(other) = request(second, "")
+  let assert Ok(continued) =
+    request(first, ",{\"role\":\"user\",\"content\":\"another turn\"}")
+  assert original.conversation != other.conversation
+  assert original.conversation == continued.conversation
+}

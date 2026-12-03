@@ -14,6 +14,7 @@ import albedo_model/cost
 import albedo_model/refusal as openai_refusal
 import albedo_openai
 import albedo_openai/bridge
+import albedo_openai/catalog as openai_catalog
 import albedo_openai/request as openai_request
 import albedo_openai/stream as reducer
 import albedo_sdk/network_context
@@ -321,7 +322,7 @@ pub const cache_ttl_seconds = 3600
 
 /// What `encode_messages` marks, as the request ledger records it.
 pub fn cache_marks(request: Request) -> List(types.CacheMark) {
-  messages_request.cache_marks(request, cache_ttl_seconds)
+  messages_request.cache_marks(request, messages_cache_ttl(request.model))
 }
 
 /// A ChatCompletions-projected request as a Copilot `/v1/messages` exchange.
@@ -334,14 +335,20 @@ pub fn encode_messages(
 ) -> Result(albedo_openai.Exchange, Error) {
   use body <- result.map(messages_request.encode_body_cached(
     request,
-    cache_ttl_seconds,
+    messages_cache_ttl(request.model),
   ))
   let headers = [
     #("anthropic-version", "2023-06-01"),
-    #("anthropic-beta", case request.options.cache {
-      True -> "interleaved-thinking-2025-05-14,extended-cache-ttl-2025-04-11"
-      False -> "interleaved-thinking-2025-05-14"
-    }),
+    #(
+      "anthropic-beta",
+      case
+        request.options.cache
+        && messages_cache_ttl(request.model) == cache_ttl_seconds
+      {
+        True -> "interleaved-thinking-2025-05-14,extended-cache-ttl-2025-04-11"
+        False -> "interleaved-thinking-2025-05-14"
+      },
+    ),
     ..headers(client, request)
   ]
   albedo_openai.Exchange(
@@ -356,8 +363,15 @@ pub fn encode_messages(
   )
 }
 
+fn messages_cache_ttl(model: String) -> Int {
+  case family_route(served_key(model)) {
+    MessagesRoute -> cache_ttl_seconds
+    _ -> 300
+  }
+}
+
 fn base(client: Client) -> String {
-  string.remove_suffix(string.trim(client.connection.base_url), "/")
+  openai_catalog.root(string.trim(client.connection.base_url))
 }
 
 /// Copilot's strict validation rejects schemas with optional tool parameters.

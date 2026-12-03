@@ -31,6 +31,7 @@ import importlib.util
 import itertools
 import json
 import re
+import select
 import threading
 import time
 from typing import Literal
@@ -104,6 +105,7 @@ class Reply:
     delay: float = 0
     # hang sends the response headers and then nothing; silent sends nothing.
     hang: bool = False
+    disconnected: threading.Event | None = None
     silent: bool = False
     tool_name: str = "python"
     timeout_ms: int | None = None
@@ -373,7 +375,14 @@ class Provider:
 
         try:
             if reply.hang:
-                owner._closed.wait(60)
+                if reply.disconnected is None:
+                    owner._closed.wait(60)
+                elif select.select([self.connection], [], [], 15)[0]:
+                    try:
+                        if self.connection.recv(1) == b"":
+                            reply.disconnected.set()
+                    except ConnectionResetError:
+                        reply.disconnected.set()
                 return
             events = reply.events
             if events is None:

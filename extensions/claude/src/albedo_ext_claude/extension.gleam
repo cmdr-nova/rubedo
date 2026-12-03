@@ -224,10 +224,9 @@ fn resolve(
         reject: fn(connection) { expire(connection) },
       ),
       auth,
-      fn(connection, error) {
+      fn(connection, error, _) {
         case error, connection.auth {
           types.Refused(types.CredentialRejected, ..), wire.Subscription(..) -> {
-            expire(connection)
             Some(
               "Claude rejected this access token; send your message again to refresh it, or run /login",
             )
@@ -342,11 +341,8 @@ fn authenticate(
           if previous == access
         -> Ok(auth)
         _ ->
-          accounts.profile(access, context.session)
+          accounts.profile(stored, context.session)
           |> result.map(fn(profile) {
-            // An older sign-in learns its subscription once, so signing in
-            // to it again replaces it in place.
-            accounts.record_subscription(stored)
             wire.Subscription(access, profile.0, profile.1, profile.2)
           })
       })

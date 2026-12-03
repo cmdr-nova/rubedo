@@ -29,14 +29,21 @@ type Message {
 
 /// Send Converse with binary framing and the model's matching reducer.
 pub fn stream_for_mode(
-  auth: wire.Auth,
+  authenticate: fn() -> Result(wire.Auth, types.Error),
   base_url: String,
   now: Int,
   request: types.Request,
   fast: Bool,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  use exchange <- result.try(encode_for_mode(auth, base_url, now, request, fast))
+  use exchange <- result.try(encode_exchange(
+    authenticate,
+    base_url,
+    now,
+    request,
+    True,
+    fast,
+  ))
   converse_http.exchange(
     exchange,
     converse_stream.reducer_for_model(request.model),
@@ -60,7 +67,7 @@ pub fn encode_for_operation(
   request: types.Request,
   streaming: Bool,
 ) -> Result(albedo_openai.Exchange, types.Error) {
-  encode_exchange(auth, base_url, now, request, streaming, False)
+  encode_exchange(fn() { Ok(auth) }, base_url, now, request, streaming, False)
 }
 
 /// The session opt-in is explicit and validated before authentication/signing.
@@ -71,11 +78,11 @@ pub fn encode_for_mode(
   request: types.Request,
   fast_mode: Bool,
 ) -> Result(albedo_openai.Exchange, types.Error) {
-  encode_exchange(auth, base_url, now, request, True, fast_mode)
+  encode_exchange(fn() { Ok(auth) }, base_url, now, request, True, fast_mode)
 }
 
 fn encode_exchange(
-  auth: wire.Auth,
+  authenticate: fn() -> Result(wire.Auth, types.Error),
   base_url: String,
   now: Int,
   request: types.Request,
@@ -85,6 +92,7 @@ fn encode_exchange(
   use #(host, region, service) <- result.try(target(base_url))
   use _ <- result.try(fast.validate(base_url, request, fast_mode))
   use body_tree <- result.try(encode_body_for_mode(request, fast_mode))
+  use auth <- result.try(authenticate())
   let path = operation_path(request.model, streaming)
   let body = string_tree.to_string(body_tree)
   use auth_headers <- result.try(case auth {

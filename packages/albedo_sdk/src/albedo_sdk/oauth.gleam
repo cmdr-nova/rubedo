@@ -224,13 +224,9 @@ const form_type = "application/x-www-form-urlencoded"
 
 const json_type = "application/json"
 
-/// A form body with every byte outside the unreserved set of RFC 3986
-/// percent-encoded in upper case, including the sub-delimiters that
-/// `uri.query_to_string` leaves as they are.
+/// Encode OAuth form fields using the shared HTTP form encoder.
 pub fn form_encode(fields: List(#(String, String))) -> String {
-  fields
-  |> list.map(fn(field) { quote(field.0) <> "=" <> quote(field.1) })
-  |> string.join("&")
+  http.form_encode(fields)
 }
 
 /// Fields as `application/x-www-form-urlencoded`, as OTP's
@@ -248,9 +244,6 @@ pub fn form_query(fields: List(#(String, String))) -> String {
 pub fn form_component(value: String) -> String {
   compose_query_flag([#(value, True)])
 }
-
-@external(erlang, "uri_string", "quote")
-fn quote(text: String) -> String
 
 @external(erlang, "uri_string", "compose_query")
 fn compose_query(fields: List(#(String, String))) -> String

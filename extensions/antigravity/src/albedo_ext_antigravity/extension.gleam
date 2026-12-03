@@ -315,8 +315,15 @@ fn upstream(
       },
     ),
     access,
-    fn(access, error) {
-      explain_fallback(home, profile, access, error, Some(meter))
+    fn(access, error, summary) {
+      case error {
+        types.Refused(types.RateLimited(_), _, detail) ->
+          option.or(
+            option.then(summary, fn(limit) { limit.explanation }),
+            Some("Cloud Code Assist API error (429): " <> detail),
+          )
+        _ -> explain_fallback(home, profile, access, error, False)
+      }
     },
     // The Google account's email; blank credentials report no account.
     fn(access) { access.access.email },
@@ -381,17 +388,17 @@ fn profile_pool(
   rotation.Pool(
     current: fn() { connect(home, session, profile, meter) },
     mark: fn(access, limit) {
-      case limited(home, profile, access, limit, meter) {
-        Ok(limit) ->
-          Some(rotation.Marked(
-            case limit.lasting {
-              True -> types.Lasting
-              False -> types.Brief
-            },
-            room: limit.next != "",
-          ))
-        Error(_) -> None
-      }
+      limited(home, profile, access, limit, meter)
+      |> result.map(fn(limit) {
+        rotation.Limited(
+          limit.account,
+          limit.until,
+          limit.next,
+          limit.lasting,
+          Some(limit_message(account_name(access), limit)),
+        )
+      })
+      |> rotation.mark_limit
     },
     same: fn(a, b) { a.access.token == b.access.token },
     stream: fn(connection, request, on_event) {
@@ -418,7 +425,14 @@ pub fn explain(
   access: Connection,
   error: types.Error,
 ) -> Option(String) {
-  explain_fallback(home, profile, access, error, None)
+  explain_fallback(home, profile, access, error, True)
+}
+
+fn account_name(access: Connection) -> String {
+  case access.access.email {
+    "" -> "this Google account"
+    email -> email
+  }
 }
 
 fn explain_fallback(
@@ -426,15 +440,15 @@ fn explain_fallback(
   profile: String,
   access: Connection,
   error: types.Error,
-  fallback_meter: Option(String),
+  record: Bool,
 ) -> Option(String) {
-  let account = case access.access.email {
-    "" -> "this Google account"
-    email -> email
-  }
+  let account = account_name(access)
   case error {
     types.Refused(types.CredentialRejected, ..) -> {
-      accounts.expire(access.account)
+      case record {
+        True -> accounts.expire(access.account)
+        False -> Nil
+      }
       Some(
         "Antigravity rejected the sign-in for "
         <> account
@@ -442,7 +456,7 @@ fn explain_fallback(
       )
     }
     types.Refused(types.RateLimited(limit), _, detail) ->
-      case limited(home, profile, access, limit, fallback_meter) {
+      case limited(home, profile, access, limit, None) {
         Ok(limit) -> Some(limit_message(account, limit))
         Error(_) -> Some("Cloud Code Assist API error (429): " <> detail)
       }

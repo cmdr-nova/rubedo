@@ -14,17 +14,15 @@ import albedo_file
 import albedo_file/info as file_info
 import albedo_http/buffered
 import albedo_openai/catalog
+import albedo_process/once
 import albedo_process/registry.{type Registry}
-import albedo_protect
 import albedo_sdk/http
 import albedo_sdk/settings
 import gleam/bit_array
 import gleam/crypto
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid, type Subject}
-import gleam/erlang/reference.{type Reference}
 import gleam/json
 import gleam/list
 import gleam/result
@@ -99,7 +97,10 @@ pub fn ids(
       ids
     }
     Error(Nil), Error(Nil) ->
-      first(entry, fetcher(entry, owner, fetch), fallback)
+      case fetcher(entry, owner, fetch) {
+        Ok(worker) -> first(entry, worker, fallback)
+        Error(Nil) -> fallback
+      }
   }
 }
 
@@ -110,15 +111,21 @@ pub fn refetch(
   fetch: Fetch,
 ) -> Result(List(String), String) {
   let entry = entry(owner, key)
-  registry.forget(fresh_lists(), Listed(entry))
-  let monitor = process.monitor(fetcher(entry, owner, fetch))
-  let _ =
+  use worker <- result.try(
+    fetcher(entry, owner, fetch)
+    |> result.replace_error("the model list fetch could not start"),
+  )
+  let monitor = process.monitor(worker)
+  let finished =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
     |> process.selector_receive(fetch_limit_ms + 1000)
   process.demonitor_process(monitor)
-  case fresh(entry) {
-    Ok(result) -> result
+  case finished {
+    Ok(Nil) ->
+      fresh(entry)
+      |> result.replace_error("the model list fetch did not finish")
+      |> result.flatten
     Error(Nil) -> Error("the model list fetch did not finish")
   }
 }
@@ -163,24 +170,24 @@ fn first(entry: String, fetcher: Pid, fallback: List(String)) -> List(String) {
 }
 
 fn entry(owner: String, key: String) -> String {
-  crypto.hash(
-    crypto.Sha256,
-    bit_array.concat([
-      bit_array.from_string(owner),
-      <<0>>,
-      bit_array.from_string(key),
-    ]),
-  )
-  |> bit_array.base16_encode
-  |> string.lowercase
+  let digest =
+    crypto.hash(
+      crypto.Sha256,
+      bit_array.concat([
+        bit_array.from_string(owner),
+        <<0>>,
+        bit_array.from_string(key),
+      ]),
+    )
+    |> bit_array.base16_encode
+    |> string.lowercase
+  albedo_file.join_all([settings.home(), directory, digest <> ".json"])
 }
 
 /// The registry keys. A bare `Listed` entry holds the latest answer.
 type Key {
   Listed(entry: String)
   Saved(entry: String)
-  Asking(entry: String)
-  TableReady
 }
 
 /// A remembered answer and the monotonic time it lapses, the term
@@ -202,12 +209,6 @@ fn fresh_lists() -> Registry(Key, Fresh) {
 
 /// The same table read as saved lists, under `Saved` keys.
 fn saved_lists() -> Registry(Key, Result(List(String), Nil)) {
-  registry.new(atom.create("albedo_model_lists"))
-}
-
-/// The same table under the `TableReady` key, registered only to create the
-/// table the claims need.
-fn table_ready() -> Registry(Key, Bool) {
   registry.new(atom.create("albedo_model_lists"))
 }
 
@@ -262,7 +263,7 @@ fn saved_entry(entry: String) -> Result(List(String), Nil) {
   case registry.lookup(saved_lists(), Saved(entry)) {
     Ok(saved) -> saved
     Error(Nil) -> {
-      let saved = case read_saved(path(entry)) {
+      let saved = case read_saved(entry) {
         Ok(#(listed, fetched)) -> {
           let left =
             albedo_clock.delay_ms(listed_ttl_ms)
@@ -304,9 +305,9 @@ fn save(entry: String, owner: String, ids: List(String)) -> Nil {
       #("owner", json.string(owner)),
     ])
     |> json.to_string
-  let dir = albedo_file.dirname(path(entry))
+  let dir = albedo_file.dirname(entry)
   let _ =
-    albedo_file.write_private(albedo_file.join(dir, entry <> ".json"), <<
+    albedo_file.write_private(entry, <<
       saved:utf8,
     >>)
   registry.register(saved_lists(), Saved(entry), Ok(ids))
@@ -334,60 +335,12 @@ fn stale(path: String) -> Bool {
   }
 }
 
-fn path(entry: String) -> String {
-  albedo_file.join_all([settings.home(), directory, entry <> ".json"])
-}
-
 /// The process fetching this entry: the one already fetching, or a new one
 /// that records the answer, clears its claim and exits.
-fn fetcher(entry: String, owner: String, fetch: Fetch) -> Pid {
-  let claim = Asking(entry)
-  // Registering any key creates the table that the claim below needs.
-  registry.register(table_ready(), TableReady, True)
-  case ets_lookup(AlbedoModelLists, claim) {
-    [#(_, asking), ..] ->
-      case process.is_alive(asking) {
-        True -> asking
-        False -> {
-          let _ = delete_object(AlbedoModelLists, #(claim, asking))
-          fetcher(entry, owner, fetch)
-        }
-      }
-    [] -> start_fetcher(claim, entry, owner, fetch)
-  }
-}
-
-fn start_fetcher(
-  claim: Key,
-  entry: String,
-  owner: String,
-  fetch: Fetch,
-) -> Pid {
-  let go = reference_tag(reference.new())
-  let started =
-    process.spawn_unlinked(fn() {
-      process.receive_forever(process.unsafely_create_subject(
-        process.self(),
-        go,
-      ))
-      let recorded =
-        albedo_protect.attempt(fn() { record(entry, owner, fetch) })
-      let _ = ets_delete(AlbedoModelLists, claim)
-      case recorded {
-        Ok(Nil) -> Nil
-        Error(crash) -> panic as crash
-      }
-    })
-  case insert_new(AlbedoModelLists, #(claim, started)) {
-    True -> {
-      process.send(process.unsafely_create_subject(started, go), Nil)
-      started
-    }
-    False -> {
-      process.kill(started)
-      fetcher(entry, owner, fetch)
-    }
-  }
+fn fetcher(entry: String, owner: String, fetch: Fetch) -> Result(Pid, Nil) {
+  once.start_or_join(once.new("albedo_sdk/model_lists"), entry, fn() {
+    record(entry, owner, fetch)
+  })
 }
 
 /// Fetches once and remembers the answer, saving a list.
@@ -429,18 +382,6 @@ fn bounded(fetch: Fetch) -> Result(List(String), String) {
   }
 }
 
-@external(erlang, "ets", "lookup")
-fn ets_lookup(table: Table, key: Key) -> List(#(Key, Pid))
-
-@external(erlang, "ets", "insert_new")
-fn insert_new(table: Table, object: #(Key, Pid)) -> Bool
-
-@external(erlang, "ets", "delete_object")
-fn delete_object(table: Table, object: #(Key, Pid)) -> Bool
-
-@external(erlang, "ets", "delete")
-fn ets_delete(table: Table, key: Key) -> Bool
-
 @external(erlang, "ets", "select_delete")
 fn select_delete(
   table: Table,
@@ -448,6 +389,3 @@ fn select_delete(
     #(#(Atom, #(Atom, Atom, Atom)), List(#(Atom, Atom, Int)), List(Bool)),
   ),
 ) -> Int
-
-@external(erlang, "gleam_stdlib", "identity")
-fn reference_tag(reference: Reference) -> Dynamic

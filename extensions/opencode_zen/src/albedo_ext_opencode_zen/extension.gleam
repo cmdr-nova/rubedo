@@ -54,6 +54,8 @@ fn resolve(
   use #(base_url, api_key) <- result.try(accounts.access(
     context.home,
     context.profile,
+    context.session,
+    context.keys,
   ))
   case string.trim(base_url) {
     "" -> Error("OpenCode Zen base URL is invalid")

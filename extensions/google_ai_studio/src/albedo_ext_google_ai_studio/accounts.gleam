@@ -57,23 +57,21 @@ pub fn select(
   use settings <- result.try(config(home, profile))
   let source = key_accounts.Profile(home, provider_name, profile, keys)
   let endpoint = base_url(settings.endpoint)
-  let chosen = case settings.bound {
-    True -> key_accounts.select(source, session)
+  let policy = case settings.bound {
+    True -> key_accounts.ProfileOnly
     False -> {
-      use saved <- result.try(key_accounts.stored(source))
-      let saved =
-        list.filter(saved, fn(account) {
-          base_url(key_accounts.endpoint(account)) == endpoint
-        })
-      // Process environment keys serve only Google's own endpoint.
-      let automatic = case endpoint == default_endpoint {
-        True -> environment(source)
-        False -> []
-      }
-      Ok(key_accounts.choose_unbound(saved, automatic, session))
+      key_accounts.Unbound(
+        fn(account) { base_url(key_accounts.endpoint(account)) == endpoint },
+        fn() {
+          case endpoint == default_endpoint {
+            True -> Ok(environment(source))
+            False -> Ok([])
+          }
+        },
+      )
     }
   }
-  use chosen <- result.try(chosen)
+  use chosen <- result.try(key_accounts.select_with(source, session, policy))
   case chosen {
     None if endpoint == default_endpoint -> Error(missing)
     None -> Error(missing_custom)

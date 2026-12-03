@@ -17,6 +17,7 @@ import albedo_property
 import albedo_protect
 import albedo_sdk/extension as harness
 import albedo_sdk/key_environment
+import albedo_sdk/profiles
 import albedo_sdk/store
 import gleam/bit_array
 import gleam/list
@@ -204,7 +205,8 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       "arn:aws:bedrock:!:123456789012:inference-profile/us.anthropic.claude-opus-4-6-v1",
     ],
     fn(id) {
-      assert bedrock.profile_model().efforts(home, "converse", id) == Some([])
+      let assert Ok(profile) = profiles.named(home, "converse")
+      assert bedrock.profile_model().efforts(profile, id) == Some([])
     },
   )
   list.each(

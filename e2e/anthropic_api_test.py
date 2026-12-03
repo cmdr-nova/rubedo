@@ -7,7 +7,6 @@ The tests change global profiles and accounts, so each has a private daemon.
 
 import json
 import os
-import time
 import unittest
 import urllib.parse
 import urllib.error
@@ -252,7 +251,7 @@ class AnthropicApiTests(unittest.TestCase):
     def test_foreign_detail_tag_uses_portable_tool_replay(self):
         self.assert_portable_replay("opencode-go")
 
-    def test_budgeted_thinking_is_never_warmed_but_adaptive_thinking_is(self):
+    def test_cache_warming_preserves_budgeted_and_adaptive_thinking(self):
         codes = {}
 
         def reply(name):
@@ -329,30 +328,20 @@ class AnthropicApiTests(unittest.TestCase):
             rows = self.read(app, f"/sessions/{sessions[name]}/requests")["items"]
             return [row for row in rows if row["kind"] == "background"]
 
-        wait_until(
-            lambda: warm_rows("adaptive"),
-            15,
-            "adaptive thinking did not warm its waiting job",
-        )
-        # The ping keeps the turn's thinking, so the cached prefix it renews
-        # is the one the next turn reads.
-        ping = next(
-            record["request"]
-            for record in providers["adaptive"].requests
-            if record["request"]["max_tokens"] == 1
-        )
-        self.assertEqual(ping["thinking"]["type"], "adaptive")
-        self.assertEqual(ping["output_config"]["effort"], "low")
-        # A budget cannot fit a one-token ping, so the provider refuses it
-        # before it is sent. Two marked TTLs leave time for one.
-        time.sleep(6)
-        [refused] = warm_rows("budget")
-        self.assertEqual(refused["outcome"], "failed")
-        self.assertIn("max_tokens", refused["failure"]["detail"])
-        self.assertEqual(len(providers["budget"].requests), 2)
-        self.assertEqual(
-            providers["budget"].requests[-1]["request"]["thinking"]["type"], "enabled"
-        )
+        for name, thinking in (("budget", "enabled"), ("adaptive", "adaptive")):
+            wait_until(
+                lambda name=name: warm_rows(name),
+                15,
+                f"{name} thinking did not warm its waiting job",
+            )
+            self.assertEqual(warm_rows(name)[0]["outcome"], "completed")
+            ping = providers[name].requests[2]["request"]
+            self.assertEqual(ping["max_tokens"], 5024)
+            self.assertEqual(ping["thinking"]["type"], thinking)
+            if name == "budget":
+                self.assertEqual(ping["thinking"]["budget_tokens"], 1024)
+            else:
+                self.assertEqual(ping["output_config"]["effort"], "low")
         for name, gate in gates.items():
             before = len(providers[name].requests)
             wait_until(

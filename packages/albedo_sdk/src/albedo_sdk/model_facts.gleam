@@ -16,6 +16,8 @@
 
 import albedo_sdk/cached_fetch
 import albedo_sdk/layered_table
+import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/priv
 import albedo_sdk/settings
 import gleam/bit_array
@@ -355,41 +357,62 @@ const defaults = Config(Some(default_url), 24)
 /// Starts a background refresh of a stale remote copy, like the models
 /// catalog's lookups do.
 pub fn refresh() -> Nil {
-  case config() {
-    Ok(Config(url: Some(url), refresh_hours: hours)) if hours > 0 ->
-      cached_fetch.refresh(
-        remote_path(),
-        url,
-        hours * 3_600_000,
-        "albedo_model_facts_refresh",
-        label,
-        accept,
-        after_write,
-      )
-    _ -> Nil
+  let _ = {
+    use sections <- result.try(settings.sections(settings.home()))
+    use config <- result.try(config(sections))
+    case config {
+      Config(url: Some(url), refresh_hours: hours) if hours > 0 -> {
+        use routes <- result.try(settings.parse_section(
+          sections,
+          network.section(),
+        ))
+        use route <- result.map(network.route(routes, None, network.Models))
+        network_context.with_route(route, fn() {
+          cached_fetch.refresh(
+            remote_path(),
+            url,
+            hours * 3_600_000,
+            label,
+            accept,
+            after_write,
+          )
+        })
+      }
+      _ -> Ok(Nil)
+    }
   }
+  Nil
 }
 
 /// Fetch and replace the remote copy now, regardless of its age, so an
 /// explicit `/reload` never claims stale data was refreshed. A failed fetch
 /// keeps the previous copy; no configured url is nothing to do.
 pub fn reload() -> Result(Nil, String) {
-  case config() {
+  use sections <- result.try(settings.sections(settings.home()))
+  case config(sections) {
     Ok(Config(url: None, ..)) -> Ok(Nil)
-    Ok(Config(url: Some(url), ..)) ->
+    Ok(Config(url: Some(url), ..)) -> {
+      use routes <- result.try(settings.parse_section(
+        sections,
+        network.section(),
+      ))
+      use route <- result.try(network.route(routes, None, network.Models))
+      use <- network_context.with_route(route)
       cached_fetch.reload(remote_path(), url, label, accept, after_write)
+    }
     Error(reason) -> Error(reason)
   }
 }
 
 /// `modelFacts`, else the `cacheTtl` section it replaced, whose url served
 /// entries in the old shape that `lift` still reads.
-fn config() -> Result(Config, String) {
-  case settings.load("modelFacts", decode.optional(config_decoder()), None) {
-    Ok(Some(config)) -> Ok(config)
-    Ok(None) -> settings.load("cacheTtl", config_decoder(), defaults)
-    Error(reason) -> Error(reason)
-  }
+fn config(sections: Dict(String, Dynamic)) -> Result(Config, String) {
+  settings.first_section(
+    sections,
+    ["modelFacts", "cacheTtl"],
+    config_decoder(),
+    defaults,
+  )
 }
 
 fn config_decoder() -> decode.Decoder(Config) {

@@ -13,6 +13,7 @@ import albedo_file
 import albedo_http/buffered
 import albedo_model as types
 import albedo_models_dev as models
+import albedo_openai/catalog as openai_catalog
 import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/http
@@ -120,13 +121,11 @@ fn list_models(
   let home = settings.home()
   let url = option.unwrap(endpoint, "")
   let fallback = models.list(provider_name, None)
-  case accounts.discovery(home, url, keys) {
-    Ok(access) ->
+  case accounts.discovery_account(home, keys) {
+    Ok(account) ->
       extension.Remote(
-        access.session.endpoint
-          <> "\u{0000}"
-          <> accounts.identity(credentials.value(access.account)),
-        fn() { models(home, url, keys) },
+        url <> "\u{0000}" <> accounts.identity(credentials.value(account)),
+        fn() { models(home, account, url) },
         fallback,
       )
     Error(_) -> extension.Local(fallback)
@@ -135,12 +134,12 @@ fn list_models(
 
 fn models(
   home: String,
+  account: credentials.Stored(accounts.Credential),
   endpoint: String,
-  keys: KeyEnvironment,
 ) -> Result(List(String), String) {
-  use access <- result.try(accounts.discovery(home, endpoint, keys))
+  use access <- result.try(accounts.discovery(account, endpoint))
   use #(status, body) <- result.try(http.get(
-    access.session.endpoint <> "/models",
+    openai_catalog.root(access.session.endpoint) <> "/models",
     accounts.headers(access.session.token, False),
     buffered.Timeouts(10_000, 5000),
   ))

@@ -26,26 +26,24 @@ import gleam/string
 /// it; for a lasting one a sibling may have room, but waiting is pointless.
 pub type Marked {
   Marked(limit: types.Limit, room: Bool)
-}
-
-/// A Marked from a provider's own flags: whether the limit lasts, and whether
-/// a sibling still has room.
-fn marked(lasting: Bool, room: Bool) -> Marked {
-  case lasting {
-    True -> Marked(types.Lasting, room)
-    False -> Marked(types.Brief, room)
-  }
+  Recorded(summary: Limited)
 }
 
 /// A rate or usage limit parsed from an account provider's 429 response.
 pub type Limited {
-  Limited(account: String, until: String, next: String, lasting: Bool)
+  Limited(
+    account: String,
+    until: String,
+    next: String,
+    lasting: Bool,
+    explanation: Option(String),
+  )
 }
 
 /// Marks a successful limit decode against its lasting duration and sibling availability.
 pub fn mark_limit(result: Result(Limited, a)) -> Option(Marked) {
   result
-  |> result.map(fn(limit) { marked(limit.lasting, limit.next != "") })
+  |> result.map(Recorded)
   |> option.from_result
 }
 
@@ -149,7 +147,7 @@ pub fn upstream(
   protocol: types.Protocol,
   pool: Pool(account),
   first: account,
-  explain: fn(account, types.Error) -> Option(String),
+  explain: fn(account, types.Error, Option(Limited)) -> Option(String),
   label: fn(account) -> String,
   images: types.ImageLimits,
 ) -> extension.Upstream {
@@ -161,19 +159,31 @@ pub fn upstream(
       use account <- result.try(
         pool.current() |> result.map_error(types.InvalidRequest),
       )
-      served(slot, account)
+      served(slot, #(account, None))
+      let observed =
+        Pool(..pool, mark: fn(account, limit) {
+          let marked = pool.mark(account, limit)
+          case marked {
+            Some(Recorded(summary)) -> served(slot, #(account, Some(summary)))
+            _ -> Nil
+          }
+          marked
+        })
       let budget = case request.options.patient {
         True -> budget()
         // No hop left and every wait taken: the first limit ends it.
         False -> Budget(..budget(), hops: 0, waits: list.length(waits))
       }
-      stream(pool, account, request, on_event, budget, fn(account) {
-        served(slot, account)
+      stream(observed, account, request, on_event, budget, fn(account) {
+        served(slot, #(account, None))
       })
     },
-    fn(error) { explain(last_served(slot, first), error) },
+    fn(error) {
+      let #(account, summary) = last_served(slot, #(first, None))
+      explain(account, error, summary)
+    },
     fn() {
-      case string.trim(label(last_served(slot, first))) {
+      case string.trim(label(last_served(slot, #(first, None)).0)) {
         "" -> None
         account -> Some(account)
       }
@@ -200,31 +210,43 @@ pub fn stream(
   on_account: fn(account) -> Nil,
 ) -> Result(types.Turn, types.Error) {
   case pool.stream(account, request, on_event) {
-    Error(types.Refused(types.CredentialRejected, ..)) as failed
-      if !budget.renewed
-    -> {
+    Error(types.Refused(types.CredentialRejected, ..)) as failed -> {
       pool.reject(account)
-      case pool.current() {
-        Ok(next) ->
-          case pool.same(next, account) {
-            True -> failed
-            False -> {
-              on_account(next)
-              stream(
-                pool,
-                next,
-                request,
-                on_event,
-                Budget(..budget, renewed: True),
-                on_account,
-              )
-            }
+      case budget.renewed {
+        True -> failed
+        False ->
+          case pool.current() {
+            Ok(next) ->
+              case pool.same(next, account) {
+                True -> failed
+                False -> {
+                  on_account(next)
+                  stream(
+                    pool,
+                    next,
+                    request,
+                    on_event,
+                    Budget(..budget, renewed: True),
+                    on_account,
+                  )
+                }
+              }
+            Error(_) -> failed
           }
-        Error(_) -> failed
       }
     }
     Error(types.Refused(types.RateLimited(limit), ..)) as failed -> {
-      let marked = pool.mark(account, limit)
+      let marked = case pool.mark(account, limit) {
+        Some(Recorded(summary)) ->
+          Some(Marked(
+            case summary.lasting {
+              True -> types.Lasting
+              False -> types.Brief
+            },
+            summary.next != "",
+          ))
+        other -> other
+      }
       let next = case budget.hops > 0, marked {
         True, Some(Marked(_, True)) ->
           case pool.current() {
@@ -250,10 +272,10 @@ pub fn stream(
           )
         }
         None, _, Some(Marked(types.Lasting, _)) -> failed
-        None, [delay, ..], _ ->
+        None, [delay, ..], _ -> {
+          budget.pause(delay)
           case pool.current() {
             Ok(retry) -> {
-              budget.pause(delay)
               on_account(retry)
               stream(
                 pool,
@@ -266,6 +288,7 @@ pub fn stream(
             }
             Error(_) -> failed
           }
+        }
         None, [], _ -> failed
       }
     }

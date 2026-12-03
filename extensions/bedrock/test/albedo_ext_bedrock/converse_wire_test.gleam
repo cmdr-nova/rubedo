@@ -1156,3 +1156,15 @@ fn pick(values: List(a)) -> qcheck.Generator(a) {
   let assert [first, ..rest] = values
   qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
 }
+
+pub fn bearer_requests_send_one_json_content_type_test() -> Nil {
+  let auth = messages.Bearer("fixture")
+  let claude =
+    types.Request(..request(), model: "anthropic.claude-sonnet-4-20250514-v1:0")
+  let assert Ok(invoke) = messages.encode(auth, endpoint, 0, claude)
+  let assert Ok(converse) = wire.encode(auth, endpoint, 0, request())
+  list.each([invoke, converse], fn(exchange) {
+    assert list.filter(exchange.headers, fn(pair) { pair.0 == "content-type" })
+      == [#("content-type", "application/json")]
+  })
+}

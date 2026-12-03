@@ -31,7 +31,7 @@ import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleeunit/should
@@ -129,7 +129,7 @@ pub fn an_impatient_request_neither_hops_nor_waits_test() -> Nil {
       types.ChatCompletions,
       pool,
       "a1",
-      fn(_, _) { None },
+      fn(_, _, _) { None },
       fn(account) { account },
       types.any_images,
     )
@@ -565,15 +565,28 @@ pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   list.each(["plain", "pinned"], fn(profile) {
     let pool = codex.profile_pool(home, "limits", profile, plain_stream)
     let assert Ok(first) = pool.current()
-    pool.mark(first, limit_of(codex_wire.refusal(429, body)))
-    |> should.equal(Some(rotation.Marked(types.Lasting, False)))
+    assert_no_limit_sibling(pool.mark(
+      first,
+      limit_of(codex_wire.refusal(429, body)),
+    ))
   })
   let rotating = codex.profile_pool(home, "limits", "rotating", plain_stream)
   let assert Ok(second) = rotating.current()
   second.client.connection.api_key |> should.equal("codex-two")
-  rotating.mark(second, limit_of(codex_wire.refusal(429, body)))
-  |> should.equal(Some(rotation.Marked(types.Lasting, False)))
+  assert_no_limit_sibling(rotating.mark(
+    second,
+    limit_of(codex_wire.refusal(429, body)),
+  ))
   scratch.cleanup(root)
+}
+
+fn assert_no_limit_sibling(marked: Option(rotation.Marked)) -> Nil {
+  let assert Some(rotation.Recorded(rotation.Limited(
+    lasting: True,
+    next: "",
+    ..,
+  ))) = marked
+  Nil
 }
 
 fn key_accounts(provider: String, a: String, b: String) -> String {
@@ -757,8 +770,10 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   let fixed =
     opencode_go.pool(home, "rotating", "pinned", key_environment.empty())
   let assert Ok(fixed_first) = fixed.current()
-  let assert Some(rotation.Marked(types.Lasting, False)) =
-    fixed.mark(fixed_first, limit_of(opencode_go_wire.refusal(429, body)))
+  assert_no_limit_sibling(fixed.mark(
+    fixed_first,
+    limit_of(opencode_go_wire.refusal(429, body)),
+  ))
   scratch.cleanup(root)
 }
 

@@ -849,10 +849,7 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
       calls,
     )
   use item <- result.try(
-    json.parse(
-      json.to_string(message),
-      types.replay_decoder(types.ChatCompletions),
-    )
+    types.replay_from_json(types.ChatCompletions, message)
     |> result.replace_error(invalid("invalid accumulated replay")),
   )
   let call_indices =

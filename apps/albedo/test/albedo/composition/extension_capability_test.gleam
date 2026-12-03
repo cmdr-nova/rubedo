@@ -527,7 +527,7 @@ fn daemon(world: World) -> extension.Daemon {
     inbox.extension_inbox(),
     fn(_, _, _) { Error("host upstream") },
     fn(_, _) { ["model"] },
-    fn() { fn(_, _) { [coerce(1)] } },
+    fn(_) { fn(_, _) { [coerce(1)] } },
     fn() { [coerce(1)] },
     fn() { Ok([]) },
     fn(_, _, _) { process.send(world.heard, "invalidate") },
@@ -856,7 +856,7 @@ fn field_calls(world: World) -> List(Call) {
       present(d.models("profile", None) != [])
     }),
     on_daemon("efforts", [capability.Models], fn(d) {
-      present(d.efforts()("profile", "model") != [])
+      present(d.efforts(option.None)("profile", "model") != [])
     }),
     on_daemon("sessions", [capability.Sessions], fn(d) {
       present(d.sessions() != [])

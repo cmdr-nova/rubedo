@@ -1,7 +1,7 @@
 //// The one bounded fetch every url-backed cache shares: the models.dev
 //// catalog and the cache-ttl table. It fetches https or loopback http urls
-//// only. A stale cache gets one background refresh at a time per refresh
-//// key. An explicit reload reports its failure. The write is committed by a
+//// only. A stale cache gets one background refresh at a time per cache
+//// path. An explicit reload reports its failure. The write is committed by a
 //// rename that a failed fetch never reaches.
 ////
 //// `what` labels every error so each caller keeps its wording. `accept`
@@ -13,7 +13,6 @@ import albedo_file
 import albedo_http/buffered
 import albedo_process/once
 import albedo_sdk/credential_store
-import albedo_sdk/http
 import albedo_sdk/network_context
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -26,16 +25,13 @@ import gleam/string
 
 const fetch_timeout_ms = 30_000
 
-const connect_timeout_ms = 10_000
-
 /// Starts a background fetch of `url` into `cache` when the cache is missing
-/// or older than `max_age_ms`. At most one fetch runs per `refresh_key`. A
+/// or older than `max_age_ms`. At most one fetch runs per cache path. A
 /// refresh that is already running is not queued again.
 pub fn refresh(
   cache: String,
   url: String,
   max_age_ms: Int,
-  refresh_key: String,
   what: String,
   accept: fn(BitArray) -> Result(BitArray, String),
   after: fn(String) -> Nil,
@@ -46,7 +42,7 @@ pub fn refresh(
       let _ =
         once.start(
           refreshes(),
-          refresh_key,
+          cache,
           network_context.carried(fn() {
             let _ = fetch_commit(cache, url, what, accept, after)
             Nil
@@ -70,8 +66,32 @@ pub fn reload(
   after: fn(String) -> Nil,
 ) -> Result(Nil, String) {
   case safe_url(url) {
-    Ok(True) ->
-      isolated(what, fn() { fetch_commit(cache, url, what, accept, after) })
+    Ok(True) -> {
+      let reply = process.new_subject()
+      use worker <- result.try(
+        once.start(
+          refreshes(),
+          cache,
+          network_context.carried(fn() {
+            process.send(reply, fetch_commit(cache, url, what, accept, after))
+          }),
+        )
+        |> result.replace_error(what <> " refresh already in progress"),
+      )
+      let monitor = process.monitor(worker)
+      let answer =
+        process.new_selector()
+        |> process.select(reply)
+        |> process.select_specific_monitor(monitor, fn(_) {
+          // The reply may already be queued if the fetch exited before monitoring.
+          process.receive(reply, 0)
+          |> result.replace_error(what <> " request failed")
+          |> result.flatten
+        })
+        |> process.selector_receive_forever
+      process.demonitor_process(monitor)
+      answer
+    }
     Ok(False) -> Error(what <> " URL must use https or loopback http")
     Error(Nil) -> Error(what <> " URL is invalid")
   }
@@ -134,17 +154,16 @@ fn fetch(
 ) -> Result(BitArray, String) {
   let headers = [#("user-agent", "albedo"), #("accept", "application/json")]
   case
-    http.get(
+    buffered.get_validated(
+      network_context.connection_options(),
       url,
       headers,
-      buffered.Timeouts(
-        request_ms: fetch_timeout_ms,
-        connect_ms: connect_timeout_ms,
-      ),
+      fetch_timeout_ms,
+      fn(target) { safe_url(target) == Ok(True) },
     )
   {
-    Ok(#(200, body)) -> accept(body)
-    Ok(#(status, _)) ->
+    Ok(buffered.Response(200, _, body)) -> accept(body)
+    Ok(buffered.Response(status, _, _)) ->
       Error(what <> " returned HTTP " <> int.to_string(status))
     Error(_) -> Error(what <> " request failed")
   }

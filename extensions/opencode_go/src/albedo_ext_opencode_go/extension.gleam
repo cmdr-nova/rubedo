@@ -97,9 +97,7 @@ fn resolve(
       client.client.connection.protocol,
       pool,
       client,
-      fn(client, error) {
-        explain_key(context.home, context.profile, context.keys, client, error)
-      },
+      fn(_, error, summary) { explain_marked(error, summary) },
       fn(client) {
         rotation.key_label(accounts.access(credentials.value(client.account)))
       },
@@ -199,14 +197,24 @@ pub fn explain_key(
 ) -> Option(String) {
   case error {
     types.Refused(types.RateLimited(limit), ..) ->
-      case limited(home, profile, keys, client, limit) {
-        Ok(limit) if limit.next != "" ->
-          Some(rotation.next_turn_message(
-            "OpenCode Go limit reached until " <> limit.until,
-            limit.next,
-          ))
-        _ -> explain(error)
-      }
+      explain_marked(
+        error,
+        limited(home, profile, keys, client, limit) |> option.from_result,
+      )
+    _ -> explain(error)
+  }
+}
+
+fn explain_marked(
+  error: types.Error,
+  summary: Option(rotation.Limited),
+) -> Option(String) {
+  case summary {
+    Some(limit) if limit.next != "" ->
+      Some(rotation.next_turn_message(
+        "OpenCode Go limit reached until " <> limit.until,
+        limit.next,
+      ))
     _ -> explain(error)
   }
 }

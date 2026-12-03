@@ -66,7 +66,7 @@ fn is_endpoint(at: Option(String)) -> Bool {
   case at {
     None -> True
     Some(url) -> {
-      let trimmed = string.remove_suffix(string.lowercase(url), "/")
+      let trimmed = model_catalog.root(string.lowercase(url))
       string.contains(trimmed, "opencode.ai/zen")
       || string.contains(trimmed, "opencode.ai/inference/openai")
       || string.contains(trimmed, "opencode-zen")
@@ -91,7 +91,7 @@ fn list_models(
 
 /// Lists are kept per endpoint; no endpoint means the default one.
 fn list_key(endpoint: Option(String)) -> String {
-  string.remove_suffix(option.unwrap(endpoint, default_base_url), "/")
+  model_catalog.root(option.unwrap(endpoint, default_base_url))
 }
 
 fn models(_home: String, endpoint: String) -> Result(List(String), String) {

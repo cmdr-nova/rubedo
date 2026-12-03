@@ -311,7 +311,7 @@ pub fn provider_extension(
     models -> [
       extension.ProfileModelPlugin(
         extension.ProfileModel(
-          efforts: fn(_home, _profile, model) {
+          efforts: fn(_profile, model) {
             list.key_find(models, model) |> option.from_result
           },
           replay: fn(_, _, _) { Ok(Nil) },

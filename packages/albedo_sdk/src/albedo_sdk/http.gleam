@@ -11,9 +11,22 @@ import albedo_http/buffered.{type Body, type Response, type Timeouts}
 import albedo_sdk/network_context
 import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/uri
+import gleam/string
+
+/// A form body with every byte outside the unreserved set of RFC 3986
+/// percent-encoded in upper case, including the sub-delimiters that
+/// `uri.query_to_string` leaves as they are.
+pub fn form_encode(fields: List(#(String, String))) -> String {
+  fields
+  |> list.map(fn(field) { quote(field.0) <> "=" <> quote(field.1) })
+  |> string.join("&")
+}
+
+@external(erlang, "uri_string", "quote")
+fn quote(text: String) -> String
 
 /// GET a buffered response as `#(status, body)`, including non-2xx statuses.
 /// Transport failures return an error string.
@@ -58,7 +71,7 @@ pub fn post_form(
 ) -> Result(#(Int, BitArray), String) {
   let body =
     buffered.Body("application/x-www-form-urlencoded", <<
-      uri.query_to_string(fields):utf8,
+      form_encode(fields):utf8,
     >>)
   buffered("POST", url, headers, Some(body), timeouts, True)
 }

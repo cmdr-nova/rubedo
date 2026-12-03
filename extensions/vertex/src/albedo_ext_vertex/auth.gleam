@@ -7,6 +7,8 @@ import albedo_clock
 import albedo_file
 import albedo_http/buffered
 import albedo_jwt
+import albedo_process/memo
+import albedo_sdk/credentials
 import albedo_sdk/http
 import albedo_sdk/oauth
 import gleam/bit_array
@@ -116,10 +118,53 @@ fn raw_decoder() -> decode.Decoder(Raw) {
   ))
 }
 
-/// A fresh access token. There is no cache: a Vertex call costs one extra
-/// HTTP round trip for this, same tradeoff as every short-lived credential
-/// albedo does not hold a refresh loop for.
+/// Reuses an access token until shortly before its reported expiry.
 pub fn access_token(creds: Credentials) -> Result(String, String) {
+  let cache = memo.new("vertex/access-token", decode.string)
+  let material = case creds {
+    ServiceAccount(email, private_key, uri) -> [
+      "service",
+      email,
+      private_key,
+      uri,
+    ]
+    RefreshToken(id, secret, refresh, uri, basic) -> [
+      case basic {
+        True -> "basic"
+        False -> "refresh"
+      },
+      id,
+      secret,
+      refresh,
+      uri,
+    ]
+  }
+  let key =
+    material
+    |> json.array(json.string)
+    |> json.to_string
+    |> credentials.fingerprint
+  case memo.get(cache, key) {
+    Ok(token) -> Ok(token)
+    Error(Nil) -> {
+      let started = albedo_clock.system_ms()
+      use #(token, expires_in) <- result.map(mint(creds))
+      case expires_in > 60 {
+        True ->
+          memo.put_until(
+            cache,
+            key,
+            token,
+            started + { expires_in - 60 } * 1000,
+          )
+        False -> Nil
+      }
+      token
+    }
+  }
+}
+
+fn mint(creds: Credentials) -> Result(#(String, Int), String) {
   case creds {
     ServiceAccount(client_email, private_key, token_uri) ->
       service_account_token(client_email, private_key, token_uri)
@@ -153,7 +198,7 @@ fn service_account_token(
   client_email: String,
   private_key: String,
   token_uri: String,
-) -> Result(String, String) {
+) -> Result(#(String, Int), String) {
   let now = albedo_clock.system_seconds()
   let claims =
     json.object([
@@ -189,7 +234,7 @@ fn post_for_token_as(
   token_uri: String,
   body: String,
   authorization: Option(String),
-) -> Result(String, String) {
+) -> Result(#(String, Int), String) {
   let headers = case authorization {
     Some(value) -> [
       #("content-type", "application/x-www-form-urlencoded"),
@@ -200,10 +245,11 @@ fn post_for_token_as(
   let #(status, response) = http_request("POST", token_uri, headers, Some(body))
   case status {
     200 ->
-      json.parse(
-        response,
-        decode.field("access_token", decode.string, decode.success),
-      )
+      json.parse(response, {
+        use token <- decode.field("access_token", decode.string)
+        use expires <- decode.optional_field("expires_in", 0, decode.int)
+        decode.success(#(token, expires))
+      })
       |> result.replace_error("Vertex token response had no access_token")
     _ ->
       Error(

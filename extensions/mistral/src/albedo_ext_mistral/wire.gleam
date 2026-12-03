@@ -193,8 +193,7 @@ fn replay(
               ])
           }
           json.object(fields)
-          |> json.to_string
-          |> json.parse(types.replay_decoder(ChatCompletions))
+          |> types.replay_from_json(ChatCompletions, _)
           |> result.map(fn(item) { [Replay(item)] })
           |> result.replace_error(InvalidRequest(
             "replayed assistant message is not portable to Mistral",

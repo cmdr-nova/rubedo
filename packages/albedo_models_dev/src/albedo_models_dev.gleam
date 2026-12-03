@@ -73,16 +73,19 @@ fn infer_reasoning_efforts(model: String) -> List(types.Effort) {
   }
 }
 
-fn load_config() -> Result(Config, String) {
-  settings.load_section(config_section())
+fn load_config() -> Result(#(Config, network.Network), String) {
+  use sections <- result.try(settings.sections(settings.home()))
+  use config <- result.try(settings.parse_section(sections, config_section()))
+  use routes <- result.map(settings.parse_section(sections, network.section()))
+  #(config, routes)
 }
 
 /// Refresh the cache in the background when it is missing or older than the
 /// configured window. A failed fetch keeps the previous cache.
 pub fn refresh() -> Nil {
   case load_config() {
-    Ok(Config(url, hours)) if hours > 0 ->
-      case network.resolve(network.Models) {
+    Ok(#(Config(url, hours), routes)) if hours > 0 ->
+      case network.route(routes, None, network.Models) {
         Error(_) -> Nil
         Ok(route) ->
           network_context.with_route(route, fn() {
@@ -97,8 +100,9 @@ pub fn refresh() -> Nil {
 /// Unlike the opportunistic background refresh, this reports fetch failures so
 /// an explicit `/reload models` never claims stale data was refreshed.
 pub fn reload() -> Result(Nil, String) {
-  use Config(url, _) <- result.try(load_config())
-  use <- network_context.routed(network.Models)
+  use #(Config(url, _), routes) <- result.try(load_config())
+  use route <- result.try(network.route(routes, None, network.Models))
+  use <- network_context.with_route(route)
   native_reload(path(), url)
 }
 

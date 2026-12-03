@@ -83,15 +83,18 @@ fn resolve(
       client.client.connection.protocol,
       pool,
       client,
-      fn(client, error) {
-        explain_key(context.home, context.profile, context.keys, client, error)
-      },
+      fn(_, error, summary) { explain_marked(error, summary) },
       fn(client) { accounts.label(credentials.value(client.access.account)) },
       types.any_images,
     )
   // Claude models are served on the Messages route, which caches only the
   // prefixes a request marks; Copilot's other routes cache on their own.
-  extension.Upstream(..upstream, cache_marks: wire.cache_marks)
+  extension.Upstream(..upstream, cache_marks: fn(request: types.Request) {
+    case wire.route(client.client.served, request.model) {
+      wire.MessagesRoute -> wire.cache_marks(request)
+      wire.ChatRoute | wire.ResponsesRoute -> []
+    }
+  })
 }
 
 /// The profile's pinned account, explicit rotation, or single plain credential.
@@ -148,14 +151,25 @@ pub fn explain_key(
 ) -> Option(String) {
   case error {
     types.Refused(types.RateLimited(limit), ..) ->
-      case accounts.mark(home, profile, keys, client.access, limit) {
-        Ok(limit) if limit.next != "" ->
-          Some(rotation.next_turn_message(
-            "GitHub Copilot limit reached until " <> limit.until,
-            limit.next,
-          ))
-        _ -> explain(error)
-      }
+      explain_marked(
+        error,
+        accounts.mark(home, profile, keys, client.access, limit)
+          |> option.from_result,
+      )
+    _ -> explain(error)
+  }
+}
+
+fn explain_marked(
+  error: types.Error,
+  summary: Option(rotation.Limited),
+) -> Option(String) {
+  case summary {
+    Some(limit) if limit.next != "" ->
+      Some(rotation.next_turn_message(
+        "GitHub Copilot limit reached until " <> limit.until,
+        limit.next,
+      ))
     _ -> explain(error)
   }
 }

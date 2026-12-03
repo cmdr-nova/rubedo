@@ -1,7 +1,10 @@
 //// Device flow request bodies, pinned to the bytes the native encoder sent.
 
+import albedo_property
 import albedo_sdk/oauth
 import gleam/json
+import gleam/uri
+import qcheck
 
 pub fn form_bodies_percent_encode_reserved_bytes_test() -> Nil {
   assert oauth.form_encode([
@@ -29,4 +32,20 @@ pub fn json_bodies_write_fields_in_name_order_test() -> Nil {
       #("Zeta", json.int(1)),
     ])
     == "{\"Zeta\":1,\"client_id\":\"opencode-cli\",\"device_code\":\"dc\\\"é\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\",\"supports_org_scope\":true}"
+}
+
+pub fn form_fields_round_trip_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(3600)
+  use fields <- albedo_property.run(
+    200,
+    qcheck.list_from(qcheck.tuple2(qcheck.string(), qcheck.string())),
+  )
+  case fields {
+    [] -> {
+      assert oauth.form_encode(fields) == ""
+    }
+    _ -> {
+      assert uri.parse_query(oauth.form_encode(fields)) == Ok(fields)
+    }
+  }
 }

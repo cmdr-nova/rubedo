@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -368,6 +369,22 @@ class ProxyTests(unittest.TestCase):
         self.assertIn(
             "unknown model", json.load(rejected.exception)["error"]["message"]
         )
+
+    def test_client_disconnect_cancels_idle_upstream(self):
+        disconnected = threading.Event()
+        requested = threading.Event()
+
+        def hang(_request):
+            requested.set()
+            return Reply("raw", hang=True, disconnected=disconnected)
+
+        self.provider.script = hang
+        with self.post(
+            {"model": self.chat, "messages": OPENING, "stream": True}
+        ) as response:
+            self.assertTrue(response.readline().startswith(b"data: "))
+            self.assertTrue(requested.wait(10))
+        self.assertTrue(disconnected.wait(10), "upstream socket stayed open")
 
     def test_streamed_chat_deltas_usage_and_provider_routing(self):
         with self.post(

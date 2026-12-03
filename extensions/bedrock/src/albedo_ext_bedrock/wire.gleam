@@ -86,7 +86,7 @@ pub fn encode(
   use body_tree <- result.try(messages.encode_body(request))
   let body = string_tree.to_string(body_tree)
   let auth_headers = case auth {
-    Bearer(key) -> [#("x-api-key", key)]
+    Bearer(key) -> [#("x-api-key", key), #("content-type", "application/json")]
     SigV4(credentials) ->
       signed_headers(
         credentials,

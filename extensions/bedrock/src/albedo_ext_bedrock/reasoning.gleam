@@ -1,6 +1,7 @@
 //// Verified Converse reasoning controls. Model IDs are exact AWS identifiers,
 //// not name heuristics. See robot-docs/auth.md for the provider documentation.
 
+import albedo_anthropic/request as messages
 import albedo_model as types
 import gleam/bool
 import gleam/json.{type Json}
@@ -57,13 +58,13 @@ pub fn additional_fields(
         request.options,
       ))
       let name = types.effort_name(level)
-      let effort = json.object([#("effort", json.string(name))])
+      let effort = messages.output_effort(level)
       Ok(
         Some(case info.control {
           Adaptive(_) ->
             json.object([
-              #("thinking", json.object([#("type", json.string("adaptive"))])),
-              #("output_config", effort),
+              messages.adaptive_thinking(None),
+              effort,
             ])
           Opus45 ->
             json.object([
@@ -71,7 +72,7 @@ pub fn additional_fields(
                 "anthropic_beta",
                 json.array(["effort-2025-11-24"], json.string),
               ),
-              #("output_config", effort),
+              effort,
             ])
           Nova ->
             json.object([

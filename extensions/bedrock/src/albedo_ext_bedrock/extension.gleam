@@ -66,20 +66,13 @@ pub fn profile_model() -> extension.ProfileModel {
 /// `Some([])` deliberately suppresses generic guesses for unknown models.
 /// Messages profiles keep the catalog's efforts.
 fn profile_efforts(
-  home: String,
-  profile: String,
+  profile: configuration.Provider,
   model: String,
 ) -> Option(List(types.Effort)) {
-  let api =
-    configuration.settings(
-      home,
-      profile,
-      decode.optional_field("api", "messages", decode.string, decode.success),
-    )
-  case api, configuration.named(home, profile) {
-    Ok("converse"), Ok(_) -> Some(reasoning.efforts(model))
-    Ok("messages"), Ok(_) -> None
-    _, _ -> Some([])
+  case profile.api {
+    Some("converse") -> Some(reasoning.efforts(model))
+    None | Some("messages") -> None
+    Some(_) -> Some([])
   }
 }
 
@@ -173,16 +166,10 @@ fn resolve(
       fn(request, on_event) {
         case config.api {
           "converse" -> {
-            // Reject unsupported controls and invalid bodies before invoking
-            // any credential process. The signed encoder repeats this local
-            // encoding; no provider or credential probe is a preflight.
-            use _ <- result.try(fast.validate(base_url, request, context.fast))
-            use _ <- result.try(converse_wire.encode_body(request))
-            use auth <- result.try(
-              authenticate(config) |> result.map_error(types.InvalidRequest),
-            )
             converse_wire.stream_for_mode(
-              auth,
+              fn() {
+                authenticate(config) |> result.map_error(types.InvalidRequest)
+              },
               base_url,
               albedo_clock.system_seconds(),
               request,

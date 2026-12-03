@@ -314,6 +314,14 @@ pub fn sound(declaration: Declaration) -> Result(Nil, String) {
 /// empty one, so every setting takes its default.
 pub fn load_section(section: Section(a)) -> Result(a, String) {
   use sections <- result.try(sections(home()))
+  parse_section(sections, section)
+}
+
+/// Decode a declared section from an existing settings snapshot.
+pub fn parse_section(
+  sections: Dict(String, Dynamic),
+  section: Section(a),
+) -> Result(a, String) {
   parse(
     section,
     dict.get(sections, section.name) |> result.unwrap(dynamic.properties([])),
@@ -603,6 +611,29 @@ pub fn load(
   }
 }
 
+/// Decodes the first non-null section from a settings snapshot.
+pub fn first_section(
+  sections: Dict(String, Dynamic),
+  names: List(String),
+  decoder: decode.Decoder(a),
+  default: a,
+) -> Result(a, String) {
+  case
+    list.find_map(names, fn(name) {
+      use value <- result.try(dict.get(sections, name))
+      case decode.run(value, decode.optional(decode.dynamic)) {
+        Ok(None) -> Error(Nil)
+        _ -> Ok(#(name, value))
+      }
+    })
+  {
+    Error(_) -> Ok(default)
+    Ok(#(name, value)) ->
+      decode.run(value, decoder)
+      |> result.replace_error("invalid settings in section " <> name)
+  }
+}
+
 /// One object section of `extensions.json` under `home`. Missing files or
 /// missing sections read as an empty object.
 pub fn read_extension_section(
@@ -617,7 +648,8 @@ pub fn read_extension_section(
   settings_documents.object(document, section)
 }
 
-fn sections(home: String) -> Result(Dict(String, Dynamic), String) {
+/// Read one snapshot of the extension settings document.
+pub fn sections(home: String) -> Result(Dict(String, Dynamic), String) {
   use bytes <- result.try(read(home))
   json.parse_bits(bytes, decode.dict(decode.string, decode.dynamic))
   |> result.replace_error("extensions.json must contain a JSON object")

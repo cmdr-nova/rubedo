@@ -2,6 +2,7 @@
 //// These fixtures catch forgiving upstream parsing and cache compatibility bugs.
 
 import albedo_bytes/ids
+import albedo_ext_claude/accounts
 import albedo_ext_claude/catalog
 import albedo_file
 import albedo_file/info
@@ -11,6 +12,7 @@ import albedo_sdk/extension
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/erlang/process
 import gleam/int
 import gleam/json
 import gleam/option.{None, Some}
@@ -141,4 +143,19 @@ fn del_dir_r(path: String) -> Dynamic
 
 fn ok() -> Dynamic {
   atom.to_dynamic(atom.create("ok"))
+}
+
+pub fn a_profile_is_fetched_once_for_the_same_access_token_test() -> Nil {
+  let access = ids.random_hex(16)
+  let requests = process.new_subject()
+  let fetch = fn() {
+    process.send(requests, Nil)
+    Ok(<<"{\"account\":{\"uuid\":\"00000000-0000-0000-0000-000000000000\"}}">>)
+  }
+  let first = accounts.subscriber_with(access, fetch)
+  assert first.account == Some("00000000-0000-0000-0000-000000000000")
+  assert accounts.subscriber_with(access, fetch) == first
+  assert process.receive(requests, 0) == Ok(Nil)
+  assert process.receive(requests, 0) == Error(Nil)
+  Nil
 }

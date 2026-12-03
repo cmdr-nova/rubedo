@@ -485,15 +485,17 @@ pub fn label(account: Account) -> String {
   first([account.label, fallback])
 }
 
-fn renew(account: credentials.Stored(Account)) -> credentials.Stored(Account) {
+fn renew(
+  account: credentials.Stored(Account),
+) -> Result(credentials.Stored(Account), String) {
   case credentials.value(account).credential {
-    Key(_) -> account
+    Key(_) -> Ok(account)
     OAuth(previous) ->
       case
         previous.expires > albedo_clock.system_ms() + 60_000
         || option.unwrap(previous.refresh, "") == ""
       {
-        True -> account
+        True -> Ok(account)
         False ->
           credentials.renew(
             account,
@@ -520,7 +522,6 @@ fn renew(account: credentials.Stored(Account)) -> credentials.Stored(Account) {
               }
             },
           )
-          |> result.unwrap(account)
       }
   }
 }
@@ -618,7 +619,7 @@ pub fn candidates(
     decoder(),
     keys,
   ))
-  use values <- result.try(case profile.inline, profile.bound {
+  case profile.inline, profile.bound {
     True, _ -> Ok(values)
     False, True -> credentials.bound(home, name, values)
     False, False -> {
@@ -645,14 +646,6 @@ pub fn candidates(
         _ -> Ok(list.take(chosen, 1))
       }
     }
-  })
-  let ready = list.map(values, renew)
-  case list.all(ready, fn(v) { access(credentials.value(v)) != "" }) {
-    True -> Ok(ready)
-    False ->
-      Error(
-        "Profile's selected OpenCode Go account could not be refreshed; run /login",
-      )
   }
 }
 
@@ -679,6 +672,11 @@ pub fn select(
       "OpenCode Go is not authenticated; add an account or key in /login",
     ),
   )
+  use account <- result.try(renew(account))
+  use _ <- result.try(case access(credentials.value(account)) {
+    "" -> Error("OpenCode Go account has no access token; run /login")
+    _ -> Ok(Nil)
+  })
   credentials.remember(
     store,
     session,
@@ -711,14 +709,15 @@ pub fn limited(
     })
     |> result.map(fn(v) { label(credentials.value(v)) })
     |> result.unwrap("")
-  Ok(rotation.Limited("", oauth.local_time(until), next, lasting))
+  Ok(rotation.Limited("", oauth.local_time(until), next, lasting, None))
 }
 
 pub fn quota(home: String) -> List(#(String, json.Json)) {
   credentials.accounts(home, store, decoder())
   |> result.unwrap([])
   |> list.filter_map(fn(v) {
-    let account = renew(v) |> credentials.value
+    use stored <- result.try(renew(v) |> result.replace_error(Nil))
+    let account = credentials.value(stored)
     case account.credential {
       OAuth(_) ->
         case identity(account) != "" && string.trim(access(account)) != "" {
@@ -757,13 +756,17 @@ pub fn discovery(
       |> list.filter_map(fn(v) {
         let account = credentials.value(v)
         endpoint(home, name, account)
-        |> result.map(fn(url) { #(url, access(account)) })
+        |> result.map(fn(url) { #(url, v) })
       })
     })
   let at =
     list.filter(values, fn(v) {
       model_catalog.root(v.0) == model_catalog.root(requested)
     })
-  list.first(list.append(at, values))
-  |> result.replace_error("no OpenCode Go API key found")
+  use #(url, chosen) <- result.try(
+    list.first(list.append(at, values))
+    |> result.replace_error("no OpenCode Go API key found"),
+  )
+  use chosen <- result.map(renew(chosen))
+  #(url, access(credentials.value(chosen)))
 }

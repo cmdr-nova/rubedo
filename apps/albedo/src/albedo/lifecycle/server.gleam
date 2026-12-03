@@ -856,7 +856,7 @@ fn daemon(
       |> result.map_error(runtime.upstream_error_text)
     },
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
-    fn() { runtime.profile_efforts_reader(host, config.home) },
+    fn(snapshot) { runtime.profile_efforts_reader(host, config.home, snapshot) },
     fn() { registry.list(registry) |> result.unwrap([]) },
     fn() {
       runtime.global(host)

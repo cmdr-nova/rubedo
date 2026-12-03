@@ -24,11 +24,13 @@ pub fn select(
   keys: KeyEnvironment,
 ) -> Result(key_accounts.Account, String) {
   let source = key_accounts.Profile(home, "perplexity", profile, keys)
-  use selected <- result.try(key_accounts.select(source, session))
-  let selected = case selected {
-    Some(account) -> Some(account)
-    None -> key_accounts.environment(source, "PERPLEXITY_API_KEY")
-  }
+  use selected <- result.try(key_accounts.select_with(
+    source,
+    session,
+    key_accounts.Fallback(fn() {
+      key_accounts.environment(source, "PERPLEXITY_API_KEY")
+    }),
+  ))
   case selected {
     Some(account) ->
       case key_accounts.key(account) {

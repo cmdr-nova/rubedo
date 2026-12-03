@@ -39,7 +39,7 @@ fn daemon(harness: h.Harness) -> extension.Daemon {
     inbox.extension_inbox(),
     fn(_, _, _) { Error("no upstream") },
     fn(_, _) { [] },
-    fn() { fn(_, _) { [] } },
+    fn(_) { fn(_, _) { [] } },
     fn() { [] },
     fn() { Ok([]) },
     fn(_, _, _) { Nil },

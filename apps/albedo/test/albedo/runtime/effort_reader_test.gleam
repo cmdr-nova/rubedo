@@ -32,11 +32,12 @@ pub fn a_reader_answers_from_one_read_of_the_saved_profiles_test() -> Nil {
       runtime.profile_efforts(host, home, name, "openai", "m")
     })
   assert single == list.repeat([types.High], 5)
-  let reader = runtime.profile_efforts_reader(host, home)
+  let reader = runtime.profile_efforts_reader(host, home, option.None)
   // A reader that read the profiles again would now see the other endpoint.
   save(home, names, elsewhere)
   assert list.map(names, reader(_, "m")) == single
-  assert runtime.profile_efforts_reader(host, home)("p0", "m") == [types.Low]
+  assert runtime.profile_efforts_reader(host, home, option.None)("p0", "m")
+    == [types.Low]
   runtime.stop(host)
   let _ = del_dir_r(home)
   Nil

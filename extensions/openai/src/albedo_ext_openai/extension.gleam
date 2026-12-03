@@ -325,7 +325,11 @@ fn pool_mode(
   let account_profile = key_accounts.Profile(home, "openai", profile, keys)
   key_accounts.pool(
     fn() {
-      use selected <- result.try(key_accounts.select(account_profile, session))
+      use selected <- result.try(key_accounts.select_with(
+        account_profile,
+        session,
+        key_accounts.ProfileOnly,
+      ))
       case selected {
         Some(account) -> Ok(account)
         None -> Error("No API key for this profile; add a key in /login")

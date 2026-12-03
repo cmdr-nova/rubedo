@@ -835,10 +835,10 @@ pub type Plugin {
 /// profiles, without resolving an upstream or reaching the network.
 pub type ProfileModel {
   ProfileModel(
-    /// The reasoning efforts `model` accepts on saved profile `profile` under
-    /// `home`, called as `efforts(home, profile, model)`. `Some` replaces the
+    /// The reasoning efforts a saved profile accepts for a model.
+    /// `Some` replaces the
     /// catalog's list, and `Some([])` accepts none. `None` keeps the catalog's.
-    efforts: fn(String, String, String) -> Option(List(types.Effort)),
+    efforts: fn(profiles.Provider, String) -> Option(List(types.Effort)),
     /// Whether history projected for the profile can be replayed to `model`.
     /// The error is the message a model switch is refused with.
     replay: fn(profiles.Provider, String, List(types.Input)) ->
@@ -954,10 +954,10 @@ pub type Daemon {
     /// Catalog model ids for a provider extension and endpoint.
     models: fn(String, Option(String)) -> List(String),
     /// A reader of the reasoning efforts each saved profile accepts for a
-    /// model, the list sessions check theirs against. Each call reads the
-    /// saved profiles once; ask the reader it returns for every profile and
-    /// model of one answer.
-    efforts: fn() -> fn(String, String) -> List(types.Effort),
+    /// model, using the decoded settings from the caller or reading them
+    /// once when the caller has no snapshot.
+    efforts: fn(Option(Dict(String, Dynamic))) ->
+      fn(String, String) -> List(types.Effort),
     sessions: fn() -> List(session_info.Info),
     searches: fn() -> Result(List(web_search.Provider), String),
     /// Announce committed changes to clients. This does not write feature state.
@@ -1393,7 +1393,7 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
     },
     efforts: {
       use refusal <- gate(extension, capability.Models, daemon.efforts)
-      fn() {
+      fn(_) {
         fn(_, _) {
           let _ = refusal()
           []
@@ -3118,9 +3118,17 @@ pub fn upstream(
   )
   |> result.map(fn(upstream) {
     let stream = upstream.stream
-    Upstream(..upstream, stream: fn(request, on_event) {
-      network_context.with_route(route, fn() { stream(request, on_event) })
-    })
+    Upstream(
+      ..upstream,
+      stream: fn(request, on_event) {
+        network_context.with_route(route, fn() { stream(request, on_event) })
+      },
+      count: option.map(upstream.count, fn(count) {
+        fn(request) {
+          network_context.with_route(route, fn() { count(request) })
+        }
+      }),
+    )
   })
 }
 

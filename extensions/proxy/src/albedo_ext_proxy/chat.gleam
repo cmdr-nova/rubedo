@@ -3,6 +3,7 @@
 //// become completion objects and chunks.
 
 import albedo_bytes
+import albedo_bytes/digest
 import albedo_bytes/zlib
 import albedo_env/log
 import albedo_model as types
@@ -99,7 +100,7 @@ pub fn from_fields(
     Ok(#(profile, model)) -> #(profile, model)
     Error(_) -> #(requested, "")
   }
-  use #(instructions, history) <- result.try(inputs(messages))
+  use #(instructions, history, seed) <- result.try(inputs(messages))
   Ok(Completion(
     requested,
     profile,
@@ -108,7 +109,7 @@ pub fn from_fields(
     history,
     stream,
     include_usage,
-    profile <> "\n" <> first_user_text(messages),
+    profile <> "\n" <> seed,
   ))
 }
 
@@ -516,15 +517,27 @@ fn validate_options(options: types.Options) -> Result(Nil, String) {
 /// stays where the client put it, as a note the model reads in order.
 fn inputs(
   messages: List(Message),
-) -> Result(#(Option(String), List(transcript.Entry)), String) {
+) -> Result(#(Option(String), List(transcript.Entry), String), String) {
   let #(leading, rest) =
     list.split_while(messages, fn(message) { system(message.role) })
   let instructions = case list.map(leading, fn(m) { text(m.parts) }) {
     [] -> None
     texts -> Some(string.join(texts, "\n\n"))
   }
-  use input <- result.map(list.try_map(rest, input) |> result.map(list.flatten))
-  #(instructions, input)
+  use groups <- result.map(
+    list.try_map(rest, fn(message) {
+      input(message) |> result.map(fn(entries) { #(message.role, entries) })
+    }),
+  )
+  let seed =
+    list.find_map(groups, fn(group) {
+      case group {
+        #("user", [entry]) -> Ok(user_seed(entry.input))
+        _ -> Error(Nil)
+      }
+    })
+    |> result.unwrap("")
+  #(instructions, list.flat_map(groups, fn(group) { group.1 }), seed)
 }
 
 fn system(role: String) -> Bool {
@@ -712,8 +725,7 @@ fn assistant(
   calls: List(types.ToolCall),
 ) -> Result(types.Input, String) {
   replay.message(content_json(content), thinking, None, calls)
-  |> json.to_string
-  |> json.parse(types.replay_decoder(types.ChatCompletions))
+  |> types.replay_from_json(types.ChatCompletions, _)
   |> result.map(types.Replay)
   |> result.replace_error("invalid assistant tool calls")
 }
@@ -729,11 +741,24 @@ fn text(parts: List(Part)) -> String {
   |> string.join("\n")
 }
 
-fn first_user_text(messages: List(Message)) -> String {
-  messages
-  |> list.find(fn(message) { message.role == "user" })
-  |> result.map(fn(message) { text(message.parts) })
-  |> result.unwrap("")
+fn user_seed(input: types.Input) -> String {
+  case input {
+    types.User(text) -> text
+    types.UserImage(text, images) ->
+      json.array([text, ..list.map(images, media_hash)], json.string)
+      |> json.to_string
+    _ -> ""
+  }
+}
+
+fn media_hash(image: types.Image) -> String {
+  case types.image_data(image) {
+    types.InlineData(data) ->
+      bit_array.base64_decode(data)
+      |> result.map(fn(bytes) { digest.hex(digest.sha256(bytes)) })
+      |> result.lazy_unwrap(fn() { types.image_identity(image) })
+    types.StoredData(hash, ..) -> hash
+  }
 }
 
 // ---- responses -----------------------------------------------------------

@@ -79,7 +79,7 @@ class AccountsTest(unittest.TestCase):
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
         result = self.results[-1]
-        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(result["status"], "ok", result["output"])
         return result["output"]
 
     def test_accounts_lists_the_account_and_no_secret(self):

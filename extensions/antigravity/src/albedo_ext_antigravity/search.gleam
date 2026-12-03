@@ -36,7 +36,11 @@ pub fn run(
     types.Request(
       ..albedo_openai.request(context.model.id, [types.User(query.text)]),
       instructions: Some(web_search.instructions),
-      options: types.Options(..types.defaults, effort: Some(types.Low)),
+      options: types.Options(
+        ..types.defaults,
+        effort: Some(types.Low),
+        cache: False,
+      ),
     )
   let tool = json.object([#("googleSearch", json.object([]))])
   use exchange <- result.try(

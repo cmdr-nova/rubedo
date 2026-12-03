@@ -11,8 +11,10 @@ import albedo_property
 import albedo_sdk/rotation
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import qcheck.{type Generator}
 
 const waits = [4000, 8000, 15_000, 30_000]
@@ -87,6 +89,85 @@ pub fn a_request_moves_through_its_pool_only_as_rotation_allows_test_() -> albed
     assert list.length(renewals) <= 1 as "a credential was renewed twice"
     check_steps(attempts, pauses, case_)
   })
+}
+
+pub fn backoff_precedes_account_selection_test() -> Nil {
+  let refused =
+    types.Refused(
+      types.RateLimited(types.RateLimit(None, None, None)),
+      Some(429),
+      "",
+    )
+  let available = process.new_subject()
+  let pool =
+    rotation.Pool(
+      current: fn() {
+        process.receive(available, 0)
+        |> result.replace_error("still cooling down")
+      },
+      mark: fn(_, _) { Some(rotation.Marked(types.Brief, False)) },
+      same: fn(a, b) { a == b },
+      stream: fn(account, _, _) {
+        case account {
+          "limited" -> Error(refused)
+          _ -> Error(types.InvalidRequest("recovered account served"))
+        }
+      },
+      reject: fn(_) { Nil },
+    )
+  let budget =
+    rotation.Budget(0, 0, fn(_) { process.send(available, "recovered") }, False)
+  let result =
+    rotation.stream(
+      pool,
+      "limited",
+      request(),
+      fn(_) { types.Continue },
+      budget,
+      fn(_) { Nil },
+    )
+  assert result == Error(types.InvalidRequest("recovered account served"))
+  Nil
+}
+
+pub fn upstream_explains_the_limit_recorded_by_the_attempt_test() -> Nil {
+  let summary = rotation.Limited("first", "12:00", "second", True, None)
+  let refused =
+    types.Refused(
+      types.RateLimited(types.RateLimit(None, None, None)),
+      Some(429),
+      "",
+    )
+  let pool =
+    rotation.Pool(
+      current: fn() { Ok("first") },
+      mark: fn(_, _) { rotation.mark_limit(Ok(summary)) },
+      same: fn(a, b) { a == b },
+      stream: fn(_, _, _) { Error(refused) },
+      reject: fn(_) { Nil },
+    )
+  let upstream =
+    rotation.upstream(
+      "",
+      types.ChatCompletions,
+      pool,
+      "",
+      fn(account, _, marked) {
+        assert account == "first"
+        assert marked == Some(summary)
+        Some("recorded")
+      },
+      fn(account) { account },
+      types.any_images,
+    )
+  let impatient =
+    types.Request(
+      ..request(),
+      options: types.Options(..types.defaults, patient: False),
+    )
+  let assert Error(error) = upstream.stream(impatient, fn(_) { types.Continue })
+  assert upstream.explain(error) == Some("recorded")
+  Nil
 }
 
 /// Each step from one attempt to the next follows the rule for the outcome

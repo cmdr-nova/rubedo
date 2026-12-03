@@ -38,6 +38,7 @@ pub fn run(
     types.Request(
       ..albedo_openai.request(model, [types.User(query.text)]),
       instructions: Some(web_search.instructions),
+      options: types.Options(..types.defaults, cache: False),
       max_output_tokens: Some(4096),
     )
   let tool =

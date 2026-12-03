@@ -62,7 +62,7 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 }
 
 fn is_endpoint(url: String) -> Bool {
-  let trimmed = string.remove_suffix(string.lowercase(url), "/")
+  let trimmed = model_catalog.root(string.lowercase(url))
   trimmed == default_base_url
   || trimmed == "https://opencode.ai/zen/go/v1"
   || string.contains(trimmed, "opencode.ai/inference/go")
@@ -90,7 +90,7 @@ fn list_models(
 
 /// Lists are kept per endpoint; no endpoint means the default one.
 fn list_key(endpoint: Option(String)) -> String {
-  string.remove_suffix(option.unwrap(endpoint, default_base_url), "/")
+  model_catalog.root(option.unwrap(endpoint, default_base_url))
 }
 
 fn models(

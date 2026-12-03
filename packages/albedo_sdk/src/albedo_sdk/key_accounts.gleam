@@ -88,7 +88,19 @@ pub fn upstream(
     first.client.protocol,
     pool,
     first,
-    fn(_, error) { explain(error) },
+    fn(_, error, summary) {
+      case summary {
+        Some(limit) if limit.next != "" ->
+          Some(rotation.next_turn_message(
+            "API key limit reached for "
+              <> limit.account
+              <> " until "
+              <> limit.until,
+            limit.next,
+          ))
+        _ -> explain(error)
+      }
+    },
     fn(connection) { label(connection.account) },
     types.any_images,
   )
@@ -165,6 +177,37 @@ pub fn select(
       use account <- result.try(snapshot(profile, value))
       remember_native(profile.store, session, account.identity)
       Ok(Some(account))
+    }
+  }
+}
+
+/// Where selection can look when a provider has no explicit binding.
+pub type Selection {
+  ProfileOnly
+  Fallback(environment: fn() -> Option(Account))
+  Unbound(
+    owns: fn(Account) -> Bool,
+    environment: fn() -> Result(List(Account), String),
+  )
+}
+
+/// Apply the provider's default source policy while retaining the shared key
+/// snapshot, ordering, health and affinity rules.
+pub fn select_with(
+  profile: Profile,
+  session: String,
+  policy: Selection,
+) -> Result(Option(Account), String) {
+  case policy {
+    ProfileOnly -> select(profile, session)
+    Fallback(environment) -> {
+      use selected <- result.map(select(profile, session))
+      option.lazy_or(selected, environment)
+    }
+    Unbound(owns, environment) -> {
+      use saved <- result.try(stored(profile))
+      use automatic <- result.map(environment())
+      choose_unbound(list.filter(saved, owns), automatic, session)
     }
   }
 }
@@ -796,7 +839,7 @@ fn summary(
     [] -> ""
   }
   let label = credential_store.text(account, "label") |> result.unwrap(id)
-  Ok(rotation.Limited(label, accounts.local_time(until), name, lasting))
+  Ok(rotation.Limited(label, accounts.local_time(until), name, lasting, None))
 }
 
 /// Saved keys with a nonempty secret. Reads a snapshot only. Providers keep

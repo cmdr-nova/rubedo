@@ -8,6 +8,15 @@ owns the `Prefix` value type and the selection of a session's latest completed
 turn. These records support usage and cache analysis. They do not store request
 bodies.
 
+## Account rotation
+
+[`rotation.upstream`](../packages/albedo_sdk/src/albedo_sdk/rotation.gleam)
+passes the `Limited` summary from the final attempt to the provider's `explain`
+callback. Explanations can show the reset time and the next account without
+marking the same limit again. After a brief-limit backoff, the pool selects from
+the accounts available at the end of the wait. See
+[credential selection and renewal](auth.md#stored-credentials-and-renewal).
+
 ## What a row holds
 
 A row identifies the session, request kind, profile, provider, account when
@@ -68,7 +77,8 @@ billing.
 
 `Upstream.count` is a provider's own count of the input tokens a request would
 take, asked of its count endpoint, or `None` for a route that has none. Nothing
-estimates a count in its place.
+estimates a count in its place. The SDK runs count and stream under the same
+resolved outbound route, including any credential lookup made for the request.
 [`sdk/token_count`](../packages/albedo_sdk/src/albedo_sdk/token_count.gleam)
 posts the body the provider extension encoded and reads the number at the path
 its `Endpoint` names. A refusal comes back as the provider's own error. Each
@@ -205,8 +215,9 @@ builds it in the sending process, applying the cap set by
 `http.exchange`, or `http.with_body`. The
 [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam) workspace package
 is the streaming client and exposes both ordinary receive and deadline-based
-receive functions. Do not assume every stream wait has a timeout. See
-[workspace packages](workspace-packages.md) for its interface.
+receive functions. The provider pump applies the idle timeout to every read
+after the first-event deadline. See [workspace packages](workspace-packages.md)
+for its interface.
 
 The
 [openai extension](../extensions/openai/src/albedo_ext_openai/extension.gleam)
@@ -303,7 +314,8 @@ changing this path.
 
 A provider's [outbound route](network.md) belongs to its extension ID. Tunnel
 negotiation precedes destination TLS verification, and pool keys distinguish
-routes and trusted roots.
+routes and trusted roots. The SDK applies the resolved route to both streaming
+and token-count callbacks.
 
 ## Antigravity metadata
 

@@ -18,6 +18,7 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -43,8 +44,13 @@ fn lookup(
   endpoint: Option(String),
 ) -> Option(extension.ModelInfo) {
   use url <- option.then(endpoint)
+  let id = thinking.claude_id(model)
+  use <- bool.guard(
+    !string.starts_with(id, "claude-") || !wire.valid_endpoint(url),
+    None,
+  )
   use <- bool.guard(!accounts.owns_endpoint(settings.home(), url), None)
-  let raw = models.lookup_provider("anthropic", thinking.claude_id(model))
+  let raw = models.lookup_provider("anthropic", id)
   case raw {
     Some(info) -> {
       let efforts = thinking.supported_efforts(model, info.efforts)
@@ -142,7 +148,11 @@ pub fn pool(
     key_accounts.Profile(home, "anthropic-api", profile, keys)
   key_accounts.pool(
     fn() {
-      use selected <- result.try(key_accounts.select(account_profile, session))
+      use selected <- result.try(key_accounts.select_with(
+        account_profile,
+        session,
+        key_accounts.ProfileOnly,
+      ))
       case selected {
         Some(account) -> Ok(account)
         None -> Error("No API key for this profile. Add a key in /login")

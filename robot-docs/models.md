@@ -17,7 +17,10 @@ stores the catalog as `models.json` in the Albedo home. Its default URL is
 `https://models.dev/api.json`, and its default refresh interval is 24 hours. A
 refresh runs in the background when the cache is missing or old. A failed fetch
 keeps the previous cache. `refreshHours` set to zero disables that automatic
-fetch. An explicit reload reports fetch errors.
+fetch. An explicit reload reports fetch errors. A background refresh and an
+explicit reload share one claim per cache path. A reload reports when a refresh
+already holds the claim. Catalog fetches follow allowed redirects and refuse an
+HTTPS-to-HTTP downgrade.
 
 The typed
 [catalog projection](../packages/albedo_models_dev/src/albedo_models_dev/catalog.gleam)
@@ -218,10 +221,13 @@ their origin model can replay. See the
 argument. A remote listing that discovers an environment key passes it on, and
 other catalogs ignore it. Its cache stores lists separately from the general
 catalog, in the `albedo_model_lists` registry table and
-`$ALBEDO_HOME/model-lists`, and applies success and failure expiry periods.
-Consumers must handle a missing or unavailable list. The
-[proxy](../extensions/proxy/README.md) uses profile and catalog information when
-it lists models.
+`$ALBEDO_HOME/model-lists`, and applies success and failure expiry periods. The
+registry uses the cache file path as its key, so different homes do not share a
+list or its in-flight fetch. Consumers must handle a missing or unavailable
+list. Explicit refetches join a fetch already running for the same entry. The
+[proxy](../extensions/proxy/README.md) uses one saved-profile snapshot to list
+models, choose endpoints, and resolve profile efforts. Bedrock reads its API
+mode from the decoded profile supplied by the runtime.
 
 ### Custom Anthropic, Google AI Studio, and OpenAI-compatible lists
 

@@ -17,6 +17,7 @@ import albedo_model.{
 } as types
 import albedo_model/refusal as openai_refusal
 import albedo_openai.{type Client}
+import albedo_openai/catalog as openai_catalog
 import albedo_openai/replay
 import albedo_openai/request as request_encoding
 import albedo_openai/stream as reducer
@@ -71,9 +72,10 @@ pub fn encode_for_mode(
   request: Request,
   fast_enabled: Bool,
 ) -> Result(albedo_openai.Exchange, types.Error) {
+  use _ <- result.try(albedo_openai.validate_client(client))
   use body <- result.try(body(request, fast_enabled))
   Ok(albedo_openai.Exchange(
-    string.remove_suffix(client.base_url, "/") <> "/agent",
+    openai_catalog.root(client.base_url) <> "/agent",
     albedo_openai.headers(client, []),
     body,
     client.timeout_ms,

@@ -46,24 +46,20 @@ pub fn select(
 ) -> Result(key_accounts.Account, String) {
   use settings <- result.try(config(home, profile))
   let source = key_accounts.Profile(home, "mistral", profile, keys)
-  let chosen = case settings.bound {
-    True -> key_accounts.select(source, session)
+  let policy = case settings.bound {
+    True -> key_accounts.ProfileOnly
     False -> {
-      use saved <- result.try(key_accounts.stored(source))
       let endpoint = effective_endpoint(settings.endpoint)
-      let saved =
-        list.filter(saved, fn(account) {
+      key_accounts.Unbound(
+        fn(account) {
           let own = key_accounts.endpoint(account)
           own == "" || catalog.root(own) == endpoint
-        })
-      use environment <- result.try(key_accounts.environment_accounts(
-        source,
-        settings.endpoint,
-      ))
-      Ok(key_accounts.choose_unbound(saved, environment, session))
+        },
+        fn() { key_accounts.environment_accounts(source, settings.endpoint) },
+      )
     }
   }
-  use chosen <- result.try(chosen)
+  use chosen <- result.try(key_accounts.select_with(source, session, policy))
   case chosen {
     None -> Error(missing)
     Some(account) -> Ok(account)

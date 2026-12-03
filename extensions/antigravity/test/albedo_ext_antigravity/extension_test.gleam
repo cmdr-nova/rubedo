@@ -1073,3 +1073,19 @@ pub fn only_the_reference_version_names_its_build_test() -> Nil {
   assert identity.user_agent_for("9.8.7")
     == "antigravity/hub/9.8.7 (aidev_client; os_type=darwin; arch=arm64)"
 }
+
+pub fn atomically_replaced_catalog_is_visible_without_waiting_for_the_cache_test() -> Nil {
+  let home =
+    home_with_catalog(
+      "{\"models\":[{\"id\":\"first-model\",\"name\":\"First\",\"context\":1000,\"output\":100,\"images\":false}]}",
+    )
+  let assert Some(_) = catalog.lookup_in(home, "first-model")
+  let path = albedo_file.join(home, "antigravity.json")
+  let assert Ok(Nil) =
+    albedo_file.write_private(path, <<
+      "{\"models\":[{\"id\":\"second-idxx\",\"name\":\"Other\",\"context\":1000,\"output\":100,\"images\":false}]}",
+    >>)
+  assert catalog.lookup_in(home, "first-model") == None
+  let assert Some(_) = catalog.lookup_in(home, "second-idxx")
+  cleanup(home)
+}

@@ -216,15 +216,18 @@ fn access(
   Ok(Access(account, Session(..session, endpoint: endpoint)))
 }
 
-pub fn discovery(
+pub fn discovery_account(
   home: String,
-  endpoint: String,
   keys: KeyEnvironment,
-) -> Result(Access, String) {
+) -> Result(credentials.Stored(Credential), String) {
   use values <- result.try(candidates(home, "", keys))
-  use account <- result.try(
-    list.first(values) |> result.replace_error("no GitHub Copilot account"),
-  )
+  list.first(values) |> result.replace_error("no GitHub Copilot account")
+}
+
+pub fn discovery(
+  account: credentials.Stored(Credential),
+  endpoint: String,
+) -> Result(Access, String) {
   access(account, model_catalog.root(endpoint))
 }
 
@@ -257,7 +260,7 @@ pub fn mark(
     })
     |> result.map(fn(account) { label(credentials.value(account)) })
     |> result.unwrap("")
-  Ok(rotation.Limited("", oauth.local_time(until), next, lasting))
+  Ok(rotation.Limited("", oauth.local_time(until), next, lasting, None))
 }
 
 pub fn serves(home: String, endpoint: String) -> Bool {

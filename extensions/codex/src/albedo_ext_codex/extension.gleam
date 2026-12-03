@@ -267,8 +267,14 @@ fn resolve(
         },
       ),
       connection,
-      fn(client, error) {
-        profile_failure(context.home, context.profile, client, error)
+      fn(client, error, summary) {
+        case error {
+          types.Refused(types.RateLimited(_), ..) ->
+            option.map(summary, limit_message)
+          types.Refused(types.CredentialRejected, ..) ->
+            Some("ChatGPT sign-in was revoked; run /login")
+          _ -> profile_failure(context.home, context.profile, client, error)
+        }
       },
       account_label,
       types.ImageLimits(

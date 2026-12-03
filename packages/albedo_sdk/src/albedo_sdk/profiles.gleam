@@ -82,6 +82,31 @@ pub fn profiles(
   home: String,
 ) -> Result(List(Result(Provider, #(String, Failure))), Failure) {
   use config <- result.map(load(home))
+  listed(config)
+}
+
+/// Decode the profile listing and retain its raw settings from the same read.
+pub fn profiles_with_settings(
+  home: String,
+) -> Result(
+  #(List(Result(Provider, #(String, Failure))), Dict(String, Dynamic)),
+  Failure,
+) {
+  use raw <- result.try(read_for_listing(home))
+  use config <- result.map(
+    decode.run(raw, configuration_decoder())
+    |> result.replace_error(InvalidConfig),
+  )
+  let settings =
+    decode.run(
+      raw,
+      decode.at(["providers"], decode.dict(decode.string, decode.dynamic)),
+    )
+    |> result.unwrap(dict.from_list([#("default", raw)]))
+  #(listed(config), settings)
+}
+
+fn listed(config: Configuration) -> List(Result(Provider, #(String, Failure))) {
   config.providers
   |> dict.keys
   |> list.sort(string.compare)
@@ -124,17 +149,29 @@ fn configured(
 }
 
 fn load(home: String) -> Result(Configuration, Failure) {
-  use raw <- result.try(
-    read_config(home)
-    |> result.map_error(fn(error) {
-      case error {
-        Missing -> NotConfigured
-        Invalid -> InvalidConfig
-      }
-    }),
-  )
+  use raw <- result.try(read_for_listing(home))
   decode.run(raw, configuration_decoder())
   |> result.replace_error(InvalidConfig)
+}
+
+fn read_for_listing(home: String) -> Result(Dynamic, Failure) {
+  read_config(home)
+  |> result.map_error(fn(error) {
+    case error {
+      Missing -> NotConfigured
+      Invalid -> InvalidConfig
+    }
+  })
+}
+
+/// Decode and validate an already read saved profile.
+pub fn decode_saved(
+  name: String,
+  settings: Dynamic,
+) -> Result(Provider, Failure) {
+  let provider =
+    decode.run(settings, provider_decoder()) |> result.replace_error(Nil)
+  configured(Configuration(name, dict.from_list([#(name, provider)])), name)
 }
 
 fn configuration_decoder() -> decode.Decoder(Configuration) {

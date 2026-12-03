@@ -6,6 +6,8 @@ import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_http/buffered
+import albedo_process/lock
+import albedo_process/memo
 import albedo_sdk/credentials
 import albedo_sdk/http
 import albedo_sdk/usage_feed
@@ -31,6 +33,9 @@ pub type Account {
     /// The account UUID recorded from the account profile; `None` on an
     /// older sign-in that `record_subscription` has not reached yet.
     account_uuid: Option(String),
+    organization_uuid: Option(String),
+    organization_name: Option(String),
+    plan: Option(String),
   )
 }
 
@@ -62,12 +67,37 @@ pub fn decoder() -> decode.Decoder(Account) {
     None,
     decode.one_of(decode.map(decode.string, Some), [decode.success(None)]),
   )
+  use organization_uuid <- decode.optional_field(
+    "organizationUuid",
+    None,
+    decode.optional(decode.string),
+  )
+  use organization_name <- decode.optional_field(
+    "organizationName",
+    None,
+    decode.optional(decode.string),
+  )
+  use plan <- decode.optional_field(
+    "plan",
+    None,
+    decode.optional(decode.string),
+  )
   case kind {
     "oauth" ->
-      decode.success(Account(access, refresh, expires, id, email, account_uuid))
+      decode.success(Account(
+        access,
+        refresh,
+        expires,
+        id,
+        email,
+        account_uuid,
+        organization_uuid,
+        organization_name,
+        plan,
+      ))
     _ ->
       decode.failure(
-        Account("", "", None, None, None, None),
+        Account("", "", None, None, None, None, None, None, None),
         "Claude OAuth credential",
       )
   }
@@ -117,39 +147,40 @@ pub fn login_identity(credential: Dynamic) -> String {
 
 /// Record the subscription an older sign-in belongs to, read from the
 /// account profile its access token reaches, so a later sign-in to the same
-/// account replaces it. Only fields absent from the record are written, and
-/// its `accountId`, which selection names it by, is kept.
-pub fn record_subscription(stored: credentials.Stored(Account)) -> Nil {
+/// account replaces it. Its `accountId`, which selection names it by, is kept.
+fn record_subscription(
+  stored: credentials.Stored(Account),
+  found: Subscriber,
+) -> Nil {
   let raw = credentials.value(stored)
-  use <- bool.guard(option.is_some(raw.account_uuid) || raw.access == "", Nil)
-  let found = subscriber(raw.access)
-  case found.account {
-    None -> Nil
-    Some(_) -> {
-      let fields =
-        [
-          #("accountUuid", found.account),
-          #("organizationUuid", found.organization),
-          #("organizationName", found.organization_name),
-          #("plan", found.plan),
-        ]
-        |> list.filter_map(fn(field) {
-          case field.1 {
-            Some(text) -> Ok(#(field.0, json.string(text)))
-            None -> Error(Nil)
-          }
-        })
-      let _ =
-        credentials.renew(
-          stored,
-          decoder(),
-          identity,
-          fn(_) { json.object(fields) },
-          Ok,
-        )
-      Nil
-    }
-  }
+  let fields =
+    [
+      #("accountUuid", found.account, raw.account_uuid),
+      #("organizationUuid", found.organization, raw.organization_uuid),
+      #("organizationName", found.organization_name, raw.organization_name),
+      #("plan", found.plan, raw.plan),
+    ]
+    |> list.filter_map(fn(field) {
+      case field.1 {
+        Some(text) if field.1 != field.2 -> Ok(#(field.0, json.string(text)))
+        _ -> Error(Nil)
+      }
+    })
+  use <- bool.guard(fields == [], Nil)
+  let _ =
+    credentials.renew(
+      stored,
+      decoder(),
+      identity,
+      fn(_) { json.object(fields) },
+      fn(current) {
+        case current.access == raw.access {
+          True -> Ok(current)
+          False -> Error("Claude access token changed")
+        }
+      },
+    )
+  Nil
 }
 
 fn present_text(credential: Dynamic, field: String) -> Option(String) {
@@ -451,6 +482,9 @@ pub fn token(body: BitArray) -> Result(Account, String) {
         Some(credentials.fingerprint(refresh)),
         None,
         None,
+        None,
+        None,
+        None,
       ))
     _ -> Error("Anthropic token response is incomplete")
   }
@@ -524,31 +558,20 @@ pub fn quota(home: String) -> List(#(String, json.Json)) {
 /// Resolve the subscription's server identity; native code only hashes the
 /// session identifier after this HTTP response has been validated.
 pub fn profile(
-  access: String,
+  stored: credentials.Stored(Account),
   session: String,
 ) -> Result(#(String, String, String), String) {
-  case
-    http.get(
-      "https://api.anthropic.com/api/oauth/profile",
-      [#("authorization", "Bearer " <> access), #("accept", "application/json")],
-      buffered.Timeouts(30_000, 10_000),
-    )
-  {
-    Ok(#(200, body)) -> {
-      use payload <- result.try(
-        json.parse_bits(body, decode.dynamic)
-        |> result.replace_error("Claude profile response is invalid"),
-      )
-      case decode.run(payload, decode.at(["account", "uuid"], decode.string)) {
-        Ok(uuid) ->
-          case string.byte_size(uuid) == 36 {
-            True -> Ok(#(uuid, device(uuid), ids.seeded_uuid(session)))
-            False -> Error("Claude profile has no account UUID")
-          }
-        _ -> Error("Claude profile has no account UUID")
+  let found = subscriber(credentials.value(stored).access)
+  case found.account {
+    Some(uuid) ->
+      case string.byte_size(uuid) == 36 {
+        True -> {
+          record_subscription(stored, found)
+          Ok(#(uuid, device(uuid), ids.seeded_uuid(session)))
+        }
+        False -> Error("Claude profile has no account UUID")
       }
-    }
-    _ -> Error("could not read Claude account profile")
+    _ -> Error("could not read Claude account UUID")
   }
 }
 
@@ -580,22 +603,56 @@ pub fn subscription_identity(subscriber: Subscriber) -> Option(String) {
 /// profile that cannot be read reports nothing; signing in does not depend
 /// on it.
 pub fn subscriber(access: String) -> Subscriber {
-  let unknown = Subscriber(None, None, None, None, None)
-  case
-    http.get(
-      "https://api.anthropic.com/api/oauth/profile",
-      [#("authorization", "Bearer " <> access), #("accept", "application/json")],
-      buffered.Timeouts(15_000, 10_000),
-    )
-  {
-    Ok(#(200, body)) -> parse_subscriber(body) |> result.unwrap(unknown)
-    _ -> unknown
+  subscriber_with(access, fn() {
+    case
+      http.get(
+        "https://api.anthropic.com/api/oauth/profile",
+        [
+          #("authorization", "Bearer " <> access),
+          #("accept", "application/json"),
+        ],
+        buffered.Timeouts(15_000, 10_000),
+      )
+    {
+      Ok(#(200, body)) -> Ok(body)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Resolve the profile with a transport supplied by the caller.
+pub fn subscriber_with(
+  access: String,
+  fetch: fn() -> Result(BitArray, Nil),
+) -> Subscriber {
+  let cache = memo.new("claude/oauth-profile", decode.bit_array)
+  let key = credentials.fingerprint(access)
+  let resolved = case memo.get(cache, key) {
+    Ok(body) -> parse_subscriber(body)
+    Error(Nil) ->
+      lock.hold(#("claude/oauth-profile", key), lock.Within(20_000), fn() {
+        case memo.get(cache, key) {
+          Ok(body) -> parse_subscriber(body)
+          Error(Nil) -> {
+            use body <- result.try(fetch())
+            use value <- result.map(parse_subscriber(body))
+            memo.put_for(cache, key, body, 60_000)
+            value
+          }
+        }
+      })
+      |> result.flatten
   }
+  result.unwrap(resolved, Subscriber(None, None, None, None, None))
 }
 
 /// The account profile's `account` and `organization` objects as a
 /// `Subscriber`.
 pub fn parse_subscriber(body: BitArray) -> Result(Subscriber, Nil) {
+  json.parse_bits(body, subscriber_decoder()) |> result.replace_error(Nil)
+}
+
+fn subscriber_decoder() -> decode.Decoder(Subscriber) {
   let text = fn(name) {
     decode.optional_field(
       name,
@@ -632,7 +689,7 @@ pub fn parse_subscriber(body: BitArray) -> Result(Subscriber, Nil) {
     use name <- decode.then(text("name"))
     decode.success(#(uuid, name))
   }
-  let decoder = {
+  {
     use account <- decode.field("account", account)
     use organization <- decode.optional_field(
       "organization",
@@ -647,7 +704,6 @@ pub fn parse_subscriber(body: BitArray) -> Result(Subscriber, Nil) {
       account.2,
     ))
   }
-  json.parse_bits(body, decoder) |> result.replace_error(Nil)
 }
 
 fn nonempty(text: String) -> Option(String) {

@@ -49,7 +49,7 @@ import albedo_sdk/settings
 import albedo_sdk/startup
 import albedo_sdk/storage
 import albedo_sdk/store
-import gleam/dict
+import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference
@@ -2588,48 +2588,55 @@ pub fn profile_efforts(
   provider: String,
   model: String,
 ) -> List(types.Effort) {
-  let endpoint =
-    configuration.settings(home, profile, decode.dynamic)
-    |> result.map(saved_endpoint)
-    |> result.unwrap("")
-  efforts_for(runtime, home, profile, provider, endpoint, model)
+  let saved = configuration.settings(home, profile, decode.dynamic)
+  efforts_for(runtime, profile, provider, saved, model)
 }
 
-/// A reader of the efforts each saved profile accepts for a model, over one
-/// read of the saved profiles. A listing of every profile's models asks it
-/// once per model, so it must not read the settings again.
+/// Bind one saved-settings snapshot to the model listing.
 pub fn profile_efforts_reader(
   runtime: Runtime,
   home: String,
+  snapshot: Option(Dict(String, decode.Dynamic)),
 ) -> fn(String, String) -> List(types.Effort) {
-  let saved =
-    configuration.every_settings(home, decode.dynamic)
-    |> result.unwrap(dict.new())
+  let saved = case snapshot {
+    Some(saved) -> saved
+    None ->
+      configuration.every_settings(home, decode.dynamic)
+      |> result.unwrap(dict.new())
+      |> dict.to_list
+      |> list.filter_map(fn(pair) {
+        pair.1 |> result.map(fn(settings) { #(pair.0, settings) })
+      })
+      |> dict.from_list
+  }
   fn(profile, model) {
-    let #(provider, endpoint) = case dict.get(saved, profile) {
-      Ok(Ok(settings)) -> #(saved_extension(settings), saved_endpoint(settings))
-      _ -> #(configuration.default_extension(), "")
-    }
-    efforts_for(runtime, home, profile, provider, endpoint, model)
+    let settings = dict.get(saved, profile) |> result.replace_error("")
+    let provider =
+      settings
+      |> result.map(saved_extension)
+      |> result.unwrap(configuration.default_extension())
+    efforts_for(runtime, profile, provider, settings, model)
   }
 }
 
 fn efforts_for(
   runtime: Runtime,
-  home: String,
   profile: String,
   provider: String,
-  endpoint: String,
+  settings: Result(decode.Dynamic, String),
   model: String,
 ) -> List(types.Effort) {
-  case effort_override(runtime, home, profile, provider, model) {
+  case effort_override(runtime, profile, provider, settings, model) {
     Some(efforts) -> efforts
     None ->
       model_efforts(
         runtime,
         provider,
         model,
-        extension.clean_endpoint(endpoint),
+        settings
+          |> result.map(saved_endpoint)
+          |> result.unwrap("")
+          |> extension.clean_endpoint,
       )
   }
 }
@@ -2655,40 +2662,42 @@ fn saved_extension(settings: decode.Dynamic) -> String {
   |> result.unwrap(configuration.default_extension())
 }
 
-fn profile_extension(home: String, profile: String) -> String {
-  configuration.settings(home, profile, decode.dynamic)
-  |> result.map(saved_extension)
-  |> result.unwrap(configuration.default_extension())
-}
-
-/// The efforts the installed extension a saved profile names allows for
-/// `model` on that profile, enabled or not, in place of the catalog's.
-/// `None` keeps the catalog's list, as do provider-only catalog queries.
+/// The efforts the installed extension named by a saved profile allows.
 pub fn profile_effort_override(
   runtime: Runtime,
   home: String,
-  provider: String,
+  profile: String,
   model: String,
 ) -> option.Option(List(types.Effort)) {
-  effort_override(
-    runtime,
-    home,
-    provider,
-    profile_extension(home, provider),
-    model,
-  )
+  let saved = configuration.settings(home, profile, decode.dynamic)
+  let provider =
+    saved
+    |> result.map(saved_extension)
+    |> result.unwrap(configuration.default_extension())
+  effort_override(runtime, profile, provider, saved, model)
 }
 
 fn effort_override(
   runtime: Runtime,
-  home: String,
   profile: String,
   provider: String,
+  settings: Result(decode.Dynamic, String),
   model: String,
 ) -> option.Option(List(types.Effort)) {
   installed(runtime)
   |> extension.profile_model(provider)
-  |> option.then(fn(rules) { rules.efforts(home, profile, model) })
+  |> option.then(fn(rules) {
+    case
+      settings
+      |> result.try(fn(settings) {
+        configuration.decode_saved(profile, settings)
+        |> result.map_error(configuration.explain)
+      })
+    {
+      Ok(saved) -> rules.efforts(saved, model)
+      Error(_) -> Some([])
+    }
+  })
 }
 
 /// Why saved reasoning intent cannot be resolved.

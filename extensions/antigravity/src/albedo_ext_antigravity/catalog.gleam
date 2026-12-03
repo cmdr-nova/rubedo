@@ -5,12 +5,15 @@ import albedo_bytes/scalars
 import albedo_ext_antigravity/discovery
 import albedo_ext_antigravity/family.{type Family, Claude, Gemini, GptOss}
 import albedo_file
+import albedo_file/info as file_info
 import albedo_model as types
 import albedo_models_dev as models
+import albedo_process/memo
 import albedo_sdk/extension
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/settings
 import gleam/bool
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -84,8 +87,8 @@ fn decode_discovered(
   home: String,
   decoder: decode.Decoder(a),
 ) -> Result(a, Nil) {
-  use bytes <- result.try(read_discovered(home))
-  json.parse_bits(bytes, decoder) |> result.replace_error(Nil)
+  use payload <- result.try(read_discovered(home))
+  decode.run(payload, decoder) |> result.replace_error(Nil)
 }
 
 fn discovered(home: String) -> List(Model) {
@@ -407,6 +410,27 @@ fn list_models(
   }
 }
 
-fn read_discovered(home: String) -> Result(BitArray, Nil) {
-  albedo_file.read(albedo_file.join(home, "antigravity.json"))
+fn read_discovered(home: String) -> Result(Dynamic, Nil) {
+  let path = albedo_file.join(home, "antigravity.json")
+  use info <- result.try(file_info.read(path) |> result.replace_error(Nil))
+  let key =
+    path
+    <> "\u{0000}"
+    <> int.to_string(info.mtime)
+    <> ":"
+    <> int.to_string(info.size)
+    <> ":"
+    <> int.to_string(info.inode)
+  let cache = memo.new("antigravity/discovery", decode.dynamic)
+  case memo.get(cache, key) {
+    Ok(payload) -> Ok(payload)
+    Error(Nil) -> {
+      use bytes <- result.try(albedo_file.read(path))
+      use payload <- result.map(
+        json.parse_bits(bytes, decode.dynamic) |> result.replace_error(Nil),
+      )
+      memo.put_for(cache, key, payload, 300_000)
+      payload
+    }
+  }
 }

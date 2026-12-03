@@ -21,8 +21,6 @@ import gleam/result
 
 const max_bytes = 33_554_432
 
-const refresh_key = "albedo_models_refresh"
-
 /// Every error the shared fetch reports on this cache's behalf keeps this
 /// catalog's name.
 const what = "models catalog"
@@ -57,7 +55,6 @@ pub fn refresh(
     catalog,
     url,
     max_age_ms,
-    refresh_key,
     what,
     accepted(accept),
     after_write,

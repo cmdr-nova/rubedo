@@ -40,7 +40,8 @@ options, tool counts, and token limits, returning 400 on invalid input.
 profile's model catalogue (or Bedrock Converse table). Otherwise,
 `chat.check_effort` returns 400 naming accepted efforts before calling upstream.
 `none` works only when listed in the model's catalogue. Non-streaming upstream
-errors return 502, and SSE streams end with `[DONE]`.
+errors return 502, and SSE streams end with `[DONE]`. A streaming client that
+disconnects ends its upstream request even while the provider is idle.
 
 ## Thinking
 
@@ -61,7 +62,8 @@ MiB) and replays carried turns verbatim only to the originating profile. Invalid
 or altered state falls back to portable replay.
 
 Synthetic conversation IDs (`proxy-` plus 12 SHA-256 hex bytes) can also key
-provider metadata such as
+provider metadata. The seed includes the first user message and hashes of its
+inline media. One example is
 [Antigravity state](../../robot-docs/provider-requests.md#antigravity-metadata).
 Normal session deletion does not remove those synthetic rows from the daemon
 database.

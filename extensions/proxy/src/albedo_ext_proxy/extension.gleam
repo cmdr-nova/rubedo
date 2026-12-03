@@ -129,8 +129,8 @@ fn dispatch(
 /// nonstandard `efforts` field. Profiles that cannot be used are named under a nonstandard
 /// `errors` field, which clients ignore, instead of failing the list.
 fn models(daemon: extension.Daemon) -> Result(Json, String) {
-  use available <- result.try(
-    configuration.profiles(daemon.home)
+  use #(available, saved) <- result.try(
+    configuration.profiles_with_settings(daemon.home)
     |> result.map_error(configuration.explain),
   )
   let #(usable, broken) = result.partition(available)
@@ -138,20 +138,18 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
     list.reverse(usable),
     list.take(list.reverse(broken), 200),
   )
-  // One read of the saved profiles serves every entry: a listing reads
-  // nothing per profile or model, so its cost grows with what it lists.
-  let endpoints =
-    configuration.every_settings(
-      daemon.home,
-      decode.optional_field("baseUrl", "", decode.string, decode.success),
-    )
-    |> result.unwrap(dict.new())
-  let efforts = daemon.efforts()
+  let efforts = daemon.efforts(option.Some(saved))
   let ids =
     list.flat_map(profiles, fn(profile) {
       let endpoint =
-        dict.get(endpoints, profile.name)
-        |> result.try(fn(found) { found })
+        dict.get(saved, profile.name)
+        |> result.try(fn(settings) {
+          decode.run(
+            settings,
+            decode.optional_field("baseUrl", "", decode.string, decode.success),
+          )
+          |> result.replace_error(Nil)
+        })
         |> result.unwrap("")
         |> extension.clean_endpoint
       let catalog = case endpoint {
@@ -202,7 +200,7 @@ fn lookup(daemon: extension.Daemon, id: String) -> Result(Json, String) {
     configuration.named(daemon.home, name)
     |> result.replace_error("unknown model " <> id),
   )
-  entry(daemon.efforts(), profile, case model {
+  entry(daemon.efforts(option.None), profile, case model {
     "" -> profile.model
     model -> model
   })
@@ -258,7 +256,7 @@ fn complete(
     use _ <- result.try(chat.check_effort(
       model,
       completion.request.options.effort,
-      daemon.efforts()(profile.name, model),
+      daemon.efforts(option.None)(profile.name, model),
     ))
     use upstream <- result.try(daemon.upstream(
       profile.name,
@@ -323,36 +321,44 @@ fn stream(
     response.new(200) |> response.set_header("cache-control", "no-cache"),
     fn(self) {
       let sink = process.self()
-      // Linked, so a crash ends the response; a gone client is noticed by the
-      // next event and stops the upstream through its callback.
-      process.spawn(fn() {
-        let send = fn(chunk) {
-          case process.is_alive(sink) {
-            True -> {
-              process.send(self, Chunk(chunk))
-              types.Continue
+      let worker =
+        process.spawn(fn() {
+          let send = fn(chunk) {
+            process.send(self, Chunk(chunk))
+            types.Continue
+          }
+          let _ = send(chat.opening(reply))
+          let outcome =
+            upstream.stream(request, fn(event) {
+              chat.delta(reply, event)
+              |> option.map(send)
+              |> option.unwrap(types.Continue)
+            })
+          case outcome {
+            Ok(turn) ->
+              chat.carry(turn, profile, upstream.protocol)
+              |> chat.closing(reply, _, include_usage)
+              |> list.each(send)
+            Error(error) -> {
+              let _ = send(chat.error(describe(upstream, error)))
+              Nil
             }
-            False -> types.Stop
           }
-        }
-        let _ = send(chat.opening(reply))
-        let outcome =
-          upstream.stream(request, fn(event) {
-            chat.delta(reply, event)
-            |> option.map(send)
-            |> option.unwrap(types.Continue)
+          process.send(self, Done)
+        })
+      process.spawn_unlinked(fn() {
+        let selector =
+          process.new_selector()
+          |> process.select_specific_monitor(process.monitor(sink), fn(_) {
+            True
           })
-        case outcome {
-          Ok(turn) ->
-            chat.carry(turn, profile, upstream.protocol)
-            |> chat.closing(reply, _, include_usage)
-            |> list.each(send)
-          Error(error) -> {
-            let _ = send(chat.error(describe(upstream, error)))
-            Nil
-          }
+          |> process.select_specific_monitor(process.monitor(worker), fn(_) {
+            False
+          })
+        case process.selector_receive_forever(selector) {
+          True -> process.kill(worker)
+          False -> Nil
         }
-        process.send(self, Done)
       })
       Nil
     },
