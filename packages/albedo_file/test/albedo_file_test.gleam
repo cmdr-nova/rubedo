@@ -986,76 +986,32 @@ fn add_primary_filter(
 @external(erlang, "logger", "remove_primary_filter")
 fn remove_primary_filter(id: Atom) -> Dynamic
 
-/// A FIFO is refused before the open when the walk's look at the name sees
-/// it. A FIFO swapped in after that look cannot hang the read: the open
-/// waits on a writer, so the read gives up after its wait. One that gets a
-/// writer in time is opened, and the opened descriptor is refused as not a
-/// regular file.
+/// A FIFO found before or during open is refused without a writer.
 pub fn read_within_does_not_hang_on_a_swapped_in_fifo_test() -> Nil {
-  use #(window, writer) <- list.each([
-    #(AfterWalk, False),
-    #(BeforeOpen, False),
-    #(BeforeOpen, True),
-  ])
+  use window <- list.each([AfterWalk, BeforeOpen])
   use home <- scratch
-  let root = albedo_file.join(home, "root")
-  let file = albedo_file.join(root, "file.txt")
-  assert albedo_file.ensure_directory(root) == Ok(Nil)
+  let file = albedo_file.join(home, "file.txt")
   assert albedo_file.write(file, <<"inside">>) == Ok(Nil)
   let swap = fn() {
     albedo_file.delete(file)
     let _ = os_cmd(charlist.from_string("mkfifo '" <> file <> "'"))
-    // This open waits until the read opens the FIFO.
-    case writer {
-      True -> {
-        process.spawn_unlinked(fn() {
-          let assert Ok(writer) = open_for_write(file, [atom.create("write")])
-          close_writer(writer)
-        })
-        Nil
-      }
-      False -> Nil
-    }
+    Nil
   }
-  let #(after_walk, before_open, expected) = case window, writer {
-    AfterWalk, _ -> #(swap, fn() { Nil }, Error(albedo_file.NotRegular))
-    BeforeOpen, True -> #(fn() { Nil }, swap, Error(albedo_file.NotRegular))
-    BeforeOpen, False -> #(
-      fn() { Nil },
-      swap,
-      Error(albedo_file.Unreadable(atom.create("etimedout"))),
-    )
+  let #(after_walk, before_open) = case window {
+    AfterWalk -> #(swap, fn() { Nil })
+    BeforeOpen -> #(fn() { Nil }, swap)
   }
-  let read =
-    albedo_file.read_within_racing(
-      root,
+  assert albedo_file.read_within_racing(
+      home,
       "file.txt",
       100,
-      300,
+      2000,
       after_walk,
       before_open,
       fn() { Nil },
     )
-  // Release an open still waiting on the FIFO: it has a reader, so this
-  // open for writing does not wait.
-  case window, writer {
-    BeforeOpen, False -> {
-      let assert Ok(writer) = open_for_write(file, [atom.create("write")])
-      let _ = close_writer(writer)
-      Nil
-    }
-    _, _ -> Nil
-  }
-  assert read == expected
+    == Error(albedo_file.NotRegular)
 }
-
-type Writer
 
 @external(erlang, "os", "cmd")
 fn os_cmd(command: Charlist) -> Charlist
-
-@external(erlang, "file", "open")
-fn open_for_write(path: String, modes: List(Atom)) -> Result(Writer, Dynamic)
-
-@external(erlang, "file", "close")
-fn close_writer(file: Writer) -> Dynamic

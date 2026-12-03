@@ -515,6 +515,7 @@ def toolchain_key() -> str:
     ).stdout
     parts = [
         MODE,
+        "standalone-priv-v1",
         platform.system(),
         platform.machine(),
         otp,
@@ -632,8 +633,14 @@ class Builder:
             return
         staging = Path(tempfile.mkdtemp(prefix=".publish-", dir=self.cache))
         try:
-            copy_tree(source, staging / "tree")
-            os.rename(staging / "tree", destination)
+            tree = staging / "tree"
+            copy_tree(source, tree)
+            private = tree / "priv"
+            if private.is_symlink():
+                # Resolve from the original location, including relative links.
+                private.unlink()
+                copy_tree((source / "priv").resolve(strict=True), private)
+            os.rename(tree, destination)
         except OSError:
             if not destination.exists():
                 raise
@@ -810,8 +817,11 @@ class Builder:
                 args += ["--otp-app-names", apps]
             if not gleam(*args):
                 return
-            if (plan.project.dir / "priv").is_dir():
-                copy_tree(plan.project.dir / "priv", tree / "priv")
+            private = tree / "priv"
+            if private.is_symlink():
+                private.unlink()
+            if not private.exists() and (plan.project.dir / "priv").is_dir():
+                copy_tree(plan.project.dir / "priv", private)
             try:
                 os.rename(tree, destination)
             except OSError:

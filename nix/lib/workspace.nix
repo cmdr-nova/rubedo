@@ -20,6 +20,7 @@
   gleam,
   beamPackages,
   projects,
+  python3,
 }: let
   workspace = callPackage ../packages/workspace-packages.nix {};
   # esqlite, which sqlight wraps, loads the pc plugin during its Rebar3 build,
@@ -137,6 +138,7 @@
     # ../../vendor/mist. Their tests are not part of the source.
     local = lib.filter (p: p.source == "local") locked;
     seededHex = lib.filter (p: p.source == "hex" && sameAsRoot p) locked;
+    usesContainedReads = name == "albedo_file" || lib.any (p: p.name == "albedo_file") local;
   in
     stdenv.mkDerivation {
       pname = name;
@@ -153,7 +155,9 @@
           ++ lib.concatMap (p: workspace.compiled (dir + "/${p.path}")) local);
       };
       sourceRoot = "source/${relative dir}";
-      inherit nativeBuildInputs;
+      nativeBuildInputs = nativeBuildInputs ++ lib.optional usesContainedReads python3;
+      # The sandbox starts with the C locale. File APIs still use UTF-8 paths.
+      env = lib.optionalAttrs usesContainedReads {ERL_AFLAGS = "+fnu";};
       buildPhase = ''
         runHook preBuild
         export HOME="$TMPDIR/home"
@@ -181,6 +185,9 @@
         runHook preInstall
         mkdir -p $out/lib/${name}
         cp -R build/dev/erlang/${name}/ebin $out/lib/${name}/
+        if [ -d build/dev/erlang/${name}/priv ]; then
+          cp -RL build/dev/erlang/${name}/priv $out/lib/${name}/
+        fi
         gleam export package-interface --out $out/package-interface.json
         runHook postInstall
       '';

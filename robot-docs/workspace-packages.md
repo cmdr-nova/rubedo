@@ -836,9 +836,11 @@ deleted otherwise.
 A workspace package's cached artefact is compiled from its `src` alone with
 `gleam compile-package --no-dev`, so no dependency's tests are copied. Hex and
 vendored artefacts are taken from the first build that compiled them as
-dependencies. Copies share extents where the filesystem allows, and are never
-hard links, because `gleam` rewrites what it compiles in place. Entries unused
-for two weeks and every entry from another toolchain are deleted.
+dependencies. A cached package owns its `priv/` directory, including when the
+compiler created it as a link to the source. Copies share extents where the
+filesystem allows, and are never hard links, because `gleam` rewrites what it
+compiles in place. Entries unused for two weeks and every entry from another
+toolchain are deleted.
 
 The default [lint profile](gleam-lint.md) includes `apps/albedo`, `packages/`,
 and `extensions/`, and excludes each package's `build/`. glinter's rules apply

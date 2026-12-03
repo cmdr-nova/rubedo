@@ -10,7 +10,6 @@ import albedo_file/info
 import albedo_process/lock
 import albedo_protect
 import gleam/bit_array
-import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -400,27 +399,8 @@ pub fn resolve_within(
 /// Resolve `path` within `root` and read up to `limit` bytes, returning
 /// `TooLarge` if the file exceeds `limit`.
 ///
-/// OTP opens files only by name, with no `openat` or `O_NOFOLLOW`, so the
-/// name is checked twice around the open and the bytes come from the opened
-/// descriptor: the file opened must be the regular file the containment walk
-/// found (same device and inode), and walking `path` again after the open
-/// must still reach that same file inside `root`. A component swapped for a
-/// symbolic link before the open, whether or not it is swapped back after,
-/// is refused as `OutsideRoot`. Each walk still checks components by name,
-/// one at a time, so a writer that times repeated swaps of a parent
-/// directory against each walk's individual steps and the open is not
-/// detected.
-///
-/// The walk ends by reading what `path` names without following a final
-/// link, immediately before the open. It refuses a link there as
-/// `OutsideRoot` and anything else that is not a regular file as
-/// `NotRegular`. OTP has no non-blocking open, so a FIFO
-/// swapped in between that look and the open blocks the open until
-/// something writes to it. The walk, the open, the checks, and the read run
-/// in a process of their own: past `open_wait_ms` the read is refused as
-/// `Unreadable(etimedout)` and that process is killed, but its blocked open
-/// still holds a dirty I/O scheduler thread until the FIFO gets a writer.
-/// An opened file that is not a regular file is refused as `NotRegular`.
+/// The canonical target is opened relative to directory descriptors with
+/// no-follow and nonblocking flags. Only the checked regular file is read.
 pub fn read_within(
   root: String,
   path: String,
@@ -440,13 +420,7 @@ pub fn read_within(
 /// How long `read_within` waits for its walk, open, checks and read.
 const open_wait_ms = 10_000
 
-/// `read_within` with `after_walk` run between the first containment walk
-/// and its look at the file it found, `before_open` between that look and
-/// the open, and `after_open` between the open and the second check, so a
-/// test can change the file system in each window. A parent swapped for a
-/// link in the `after_walk` window makes the first check record the outside
-/// file, which the open then matches: only the second walk refuses it.
-/// Nothing but `before_open` runs between that look and the open.
+/// Exposes the path check and open boundaries to filesystem tests.
 @internal
 pub fn read_within_racing(
   root: String,
@@ -461,20 +435,49 @@ pub fn read_within_racing(
     True -> Error(Unreadable(atom.create("einval")))
     False ->
       within(wait, fn() {
+        use canonical_root <- result.try(
+          canonicalize(root) |> result.map_error(contained_info_error),
+        )
+        use checked_root <- result.try(
+          info.read_link(canonical_root)
+          |> result.map_error(contained_info_error),
+        )
         use #(target, checked) <- result.try(contained_regular(
-          root,
+          canonical_root,
           path,
           after_walk,
         ))
         before_open()
-        read_opened(root, path, limit, target, checked, after_open)
+        let opened =
+          open_contained([
+            canonical_root,
+            target,
+            int.to_string(checked_root.major_device),
+            int.to_string(checked_root.inode),
+            int.to_string(checked.major_device),
+            int.to_string(checked.inode),
+            int.to_string(limit),
+            int.to_string(wait),
+          ])
+        after_open()
+        use bytes <- result.try(result.map_error(opened, contained_open_error))
+        use #(again, rechecked) <- result.try(
+          contained_regular(canonical_root, path, fn() { Nil }),
+        )
+        case
+          again == target
+          && checked.major_device == rechecked.major_device
+          && checked.inode == rechecked.inode
+        {
+          True -> Ok(bytes)
+          False -> Error(OutsideRoot)
+        }
       })
   }
 }
 
 /// `run` in a process of its own, or `Unreadable(etimedout)` when it has not
-/// answered within `wait`. The process owns any file it opens, so killing it
-/// closes that file once its open returns.
+/// answered within `wait`. The process owns the helper port. The helper also has its own deadline.
 fn within(
   wait: Int,
   run: fn() -> Result(BitArray, ContainedError),
@@ -501,37 +504,16 @@ fn within(
   }
 }
 
-/// Opens the checked `target`, confirms it is the file both walks find, and
-/// reads it.
-fn read_opened(
-  root: String,
-  path: String,
-  limit: Int,
-  target: String,
-  checked: info.Info,
-  after_open: fn() -> Nil,
-) -> Result(BitArray, ContainedError) {
-  case open_file(target, [Read, Binary, Raw]) {
-    Error(reason) -> Error(contained_info_error(info_error(reason)))
-    Ok(file) ->
-      albedo_protect.finally(
-        run: fn() {
-          after_open()
-          use opened <- result.try(
-            info.read_handle(file) |> result.map_error(contained_info_error),
-          )
-          use _ <- result.try(same_file(checked, opened))
-          use #(again, rechecked) <- result.try(
-            contained_regular(root, path, fn() { Nil }),
-          )
-          use _ <- result.try(case again == target {
-            True -> same_file(rechecked, opened)
-            False -> Error(OutsideRoot)
-          })
-          read_open(file, limit)
-        },
-        after: fn() { close_file(file) },
-      )
+@external(erlang, "albedo_file_contained_ffi", "read")
+fn open_contained(args: List(String)) -> Result(BitArray, Atom)
+
+fn contained_open_error(reason: Atom) -> ContainedError {
+  case atom.to_string(reason) {
+    "outside_root" -> OutsideRoot
+    "not_regular" -> NotRegular
+    "too_large" -> TooLarge
+    "enoent" -> Missing
+    _ -> Unreadable(reason)
   }
 }
 
@@ -552,44 +534,6 @@ fn contained_regular(
     // A link here was swapped in after the walk saw a regular file.
     info.Symlink -> Error(OutsideRoot)
     _ -> Error(NotRegular)
-  }
-}
-
-/// The opened file is the one a containment walk found: a regular file,
-/// else `NotRegular`, with the same device and inode, else `OutsideRoot`.
-fn same_file(
-  checked: info.Info,
-  opened: info.Info,
-) -> Result(Nil, ContainedError) {
-  use <- bool.guard(opened.kind != info.Regular, Error(NotRegular))
-  case
-    opened.major_device == checked.major_device
-    && opened.minor_device == checked.minor_device
-    && opened.inode == checked.inode
-  {
-    True -> Ok(Nil)
-    False -> Error(OutsideRoot)
-  }
-}
-
-/// Up to `limit` bytes from an open file, or `TooLarge` past them.
-fn read_open(file: File, limit: Int) -> Result(BitArray, ContainedError) {
-  // `file:pread` raises `badarg` for a range the OS cannot address.
-  case albedo_protect.attempt(fn() { pread(file, 0, limit + 1) }) {
-    Error(_) -> Error(Unreadable(atom.create("einval")))
-    Ok(answer) ->
-      case answer == atom.to_dynamic(atom.create("eof")) {
-        True -> Ok(<<>>)
-        False ->
-          case decode.run(answer, ok_bytes()) {
-            Error(_) -> Error(Unreadable(atom.create("eio")))
-            Ok(bytes) ->
-              case bit_array.byte_size(bytes) > limit {
-                True -> Error(TooLarge)
-                False -> Ok(bytes)
-              }
-          }
-      }
   }
 }
 

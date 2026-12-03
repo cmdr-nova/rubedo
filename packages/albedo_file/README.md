@@ -22,35 +22,14 @@ operations within the VM. Its modules expose these functions:
   `commit`, and `recover` for recoverable groups of file replacements while the
   caller owns the lock.
 
-## Limits of `read_within`
+## Contained reads
 
-OTP opens files only by name. It has no `openat`, `O_NOFOLLOW` or `O_NONBLOCK`,
-so `read_within` cannot pin a directory while it reads. It checks the path,
-opens it, requires the opened descriptor to be the regular file the check found,
-and walks the path again after the open. A parent directory that is swapped and
-swapped back in step with each walk's individual lookups and the open is still
-not detected. Closing that race needs descriptor-relative opens, which would
-need a NIF. Do not treat `read_within` as a boundary against a writer that
-controls directories inside the root at the same time.
-
-The walk ends by reading what the path names, without following a final link,
-immediately before the open. A link found there is refused as `OutsideRoot`, and
-anything else that is not a regular file as `NotRegular`. An opened descriptor
-that is not a regular file is refused as `NotRegular` too. OTP 29's `file:open`
-offers no way to open a FIFO without waiting for a writer. Its modes add no
-`O_NONBLOCK`. `[read, write]` opens a FIFO without waiting on Linux, but it
-needs write permission on every file read and adds `O_CREAT`, which would create
-a file, or a dangling link's target outside the root, when the name changes
-before the open. `directory` adds `O_DIRECTORY`, which refuses regular files. A
-NIF would be needed.
-
-A FIFO swapped in between that last look and the open therefore still blocks the
-open until something writes to it. The walk, the open, its checks, and the read
-run in a separate process, and the read is refused as `Unreadable(etimedout)`
-after 10 seconds. Killing that process does not end the blocked open. It holds
-one of the VM's dirty I/O scheduler threads until the FIFO gets a writer, and a
-writer that wins that window repeatedly can use them all up, stalling unrelated
-file I/O. A caller that holds a lock across `read_within` holds it for up to
-those 10 seconds.
+`read_within` resolves in-root links, then uses a Python 3 helper to open the
+canonical path relative to directory descriptors on Linux and macOS. The helper
+uses no-follow and nonblocking flags and checks the identities of the opened
+root and file before reading. It closes its descriptors on success and refusal.
+Where Python exposes a search-only open mode, directory traversal needs only
+search permission. A FIFO is refused without waiting for a writer. The caller
+and the helper both have deadlines.
 
 See [the workspace packages reference](../../robot-docs/workspace-packages.md).
