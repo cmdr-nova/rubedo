@@ -396,9 +396,9 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
       )
   }
   use item <- result.try(
-    json.parse(
-      json.to_string(replay.message(json.string(text), thinking, details, calls)),
-      types.replay_decoder(types.ChatCompletions),
+    types.replay_from_json(
+      types.ChatCompletions,
+      replay.message(json.string(text), thinking, details, calls),
     )
     |> result.map_error(fn(error) {
       types.InvalidEvent(

@@ -36,7 +36,7 @@ pub fn fields(
     Some(effort), Some(Adaptive) ->
       Ok(messages.adaptive_thinking_fields(effort))
     Some(effort), Some(Budget(output_effort)) ->
-      budget_fields(request, effort, output_effort)
+      messages.budget_thinking_fields(request, effort, output_effort)
     _, _ -> Ok([])
   }
 }
@@ -120,58 +120,4 @@ fn minor(parts: List(String)) -> Option(Int) {
         _ -> Some(0)
       }
   }
-}
-
-fn budget_fields(
-  request: types.Request,
-  effort: types.Effort,
-  output_effort: Bool,
-) -> Result(List(#(String, json.Json)), types.Error) {
-  use <- bool.guard(
-    case request.options.tool_choice {
-      Some(types.AnyTool) | Some(types.NamedTool(_)) -> True
-      _ -> False
-    },
-    Error(types.InvalidRequest(
-      "Budgeted Anthropic thinking does not support forced tool_choice (any or tool); use auto or none",
-    )),
-  )
-  let desired = case effort {
-    types.NoReasoning | types.Minimal -> 1024
-    types.Low -> 4096
-    types.Medium -> 8192
-    types.High -> 16_384
-    types.XHigh | types.Max -> 32_768
-  }
-  use max_tokens <- result.try(types.required_output_limit(
-    request,
-    "Anthropic Messages",
-  ))
-  // Reserve output capacity after thinking, without changing the caller's cap.
-  let tokens = int.min(desired, max_tokens - 4000)
-  use <- bool.guard(
-    tokens < 1024,
-    Error(types.InvalidRequest(
-      "Budgeted Anthropic thinking requires max_tokens of at least 5024",
-    )),
-  )
-  let fields = [
-    #(
-      "thinking",
-      json.object([
-        #("type", json.string("enabled")),
-        #("budget_tokens", json.int(tokens)),
-      ]),
-    ),
-  ]
-  Ok(case output_effort {
-    True -> [
-      #(
-        "output_config",
-        json.object([#("effort", json.string(types.effort_name(effort)))]),
-      ),
-      ..fields
-    ]
-    False -> fields
-  })
 }
