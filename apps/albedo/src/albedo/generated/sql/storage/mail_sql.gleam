@@ -23,6 +23,13 @@ pub type CrossedRow {
 }
 
 /// Shared return type for queries in this directory:
+///   src/albedo/storage/mail/sql/awaiting_counts.sql
+///   src/albedo/storage/mail/sql/owed_counts.sql
+pub type SessionCountRow {
+  SessionCountRow(session: String, count: Int)
+}
+
+/// Shared return type for queries in this directory:
 ///   src/albedo/storage/mail/sql/filed_delivered.sql
 ///   src/albedo/storage/mail/sql/filed_pending.sql
 ///   src/albedo/storage/mail/sql/queued_statuses.sql
@@ -81,6 +88,12 @@ fn crossed_row_decoder() -> decode.Decoder(CrossedRow) {
     reply_created:,
     reply_delivered:,
   ))
+}
+
+fn session_count_row_decoder() -> decode.Decoder(SessionCountRow) {
+  use session <- decode.field(0, decode.string)
+  use count <- decode.field(1, decode.int)
+  decode.success(SessionCountRow(session:, count:))
 }
 
 fn status_row_decoder() -> decode.Decoder(StatusRow) {
@@ -184,6 +197,19 @@ pub fn arrangement(
     on: db,
     with: [sqlight.text(recipient)],
     expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo/storage/mail/sql/awaiting_counts.sql
+pub fn awaiting_counts(
+  db db: sqlight.Connection,
+  ids ids: String,
+) -> Result(List(SessionCountRow), String) {
+  albedo_sqlite.rows(
+    "WITH pairs AS ( SELECT m.sender AS session, m.recipient AS target, MAX(CASE WHEN m.kind IN ('task', 'request') THEN 1 ELSE 0 END) AS has_request, MAX(CASE WHEN m.kind IN ('task', 'request') OR f.session IS NOT NULL THEN m.delivered_at END) AS asked FROM mail m LEFT JOIN session_family f ON f.session = m.recipient AND f.parent = m.sender WHERE m.sender IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) AND m.delivered_at IS NOT NULL AND m.kind IN ('task', 'request', 'message') GROUP BY m.sender, m.recipient HAVING has_request = 1 ) SELECT p.session AS session, CAST(COUNT(*) AS INTEGER) AS count FROM pairs p WHERE p.asked IS NOT NULL AND NOT EXISTS ( SELECT 1 FROM mail r WHERE r.recipient = p.session AND r.sender = p.target AND r.created_at >= p.asked ) GROUP BY p.session",
+    on: db,
+    with: [sqlight.text(ids)],
+    expecting: session_count_row_decoder(),
   )
 }
 
@@ -670,6 +696,19 @@ pub fn latest_request(
       use created_at <- decode.field(2, decode.int)
       decode.success(LatestRequestRow(id:, preview:, created_at:))
     },
+  )
+}
+
+/// Generated from src/albedo/storage/mail/sql/owed_counts.sql
+pub fn owed_counts(
+  db db: sqlight.Connection,
+  ids ids: String,
+) -> Result(List(SessionCountRow), String) {
+  albedo_sqlite.rows(
+    "WITH pairs AS ( SELECT m.recipient AS session, m.sender AS sender, MAX(CASE WHEN m.kind IN ('task', 'request') OR f.session IS NOT NULL THEN m.delivered_at END) AS asked FROM mail m LEFT JOIN session_family f ON f.session = m.recipient AND f.parent = m.sender WHERE m.recipient IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) AND m.sender IS NOT NULL AND m.delivered_at IS NOT NULL AND m.kind IN ('task', 'request', 'message') GROUP BY m.recipient, m.sender ) SELECT p.session AS session, CAST(COUNT(*) AS INTEGER) AS count FROM pairs p WHERE p.asked IS NOT NULL AND NOT EXISTS ( SELECT 1 FROM mail r WHERE r.recipient = p.sender AND r.sender = p.session AND r.created_at >= p.asked ) GROUP BY p.session",
+    on: db,
+    with: [sqlight.text(ids)],
+    expecting: session_count_row_decoder(),
   )
 }
 

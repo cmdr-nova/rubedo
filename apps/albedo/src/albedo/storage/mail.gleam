@@ -34,6 +34,7 @@ import albedo_sdk/session_identity as identity
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/bool
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/int
@@ -185,6 +186,7 @@ pub fn operations() -> core_tables.Mail {
     unfiled_recipients:,
     file:,
     requested:,
+    open_counts:,
   )
 }
 
@@ -262,6 +264,34 @@ fn requested(
   sender: String,
 ) -> Result(List(String), String) {
   mail_sql.delivered_recipients(db: connection, sender:)
+}
+
+fn open_counts(
+  connection: sqlight.Connection,
+  ids: List(String),
+) -> Result(List(#(String, Int, Int)), String) {
+  let encoded = letter_ids(ids)
+  use owed <- result.try(mail_sql.owed_counts(db: connection, ids: encoded))
+  use awaiting <- result.try(mail_sql.awaiting_counts(
+    db: connection,
+    ids: encoded,
+  ))
+  let counts =
+    list.fold(owed, dict.new(), fn(acc, row) {
+      dict.insert(acc, row.session, #(row.count, 0))
+    })
+  let counts =
+    list.fold(awaiting, counts, fn(acc, row) {
+      let #(owed_count, _) =
+        dict.get(acc, row.session) |> result.unwrap(#(0, 0))
+      dict.insert(acc, row.session, #(owed_count, row.count))
+    })
+  dict.to_list(counts)
+  |> list.map(fn(entry) {
+    let #(session, #(owed_count, awaiting_count)) = entry
+    #(session, owed_count, awaiting_count)
+  })
+  |> Ok
 }
 
 /// The letter reads the host hands extensions in their contexts

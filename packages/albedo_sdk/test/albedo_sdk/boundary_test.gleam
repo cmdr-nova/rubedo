@@ -52,97 +52,107 @@ import sqlight
 fn coerce(value: a) -> b
 
 fn test_store() -> store.Store {
-  let tables =
-    core_tables.Tables(
-      sessions: core_tables.Sessions(
-        names: fn(_, _) { Error("unused") },
-        summaries: fn(_, _) { Error("unused") },
-        find: fn(_, _) { Error("unused") },
-        all: fn(_) { Error("unused") },
-        occupied: fn(_, _) { Error("unused") },
-        standing: fn(_, _) { Error("unused") },
-        importing: fn(_, _) { Error("unused") },
-        info: fn(_, _) { Error("unused") },
-        listing: fn(_, _, _, _) { Error("unused") },
-        acp_marker: fn(_, _) { Error("unused") },
-        context_use: fn(_, _) { Error("unused") },
-        prompts_metadata: fn(_, _) { Error("unused") },
-        prompt_snapshot: fn(_, _) { Error("unused") },
-        assistant_name: fn(_, _) { Error("unused") },
-      ),
-      family: core_tables.Family(
-        member: fn(_, _) { Error("unused") },
-        children: fn(_, _) { Error("unused") },
-        named: fn(_, _, _) { Error("unused") },
-        address: fn(_, _) { Error("unused") },
-        remote: fn(_, _, _) { Error("unused") },
-        started_by: fn(_, _) { Error("unused") },
-        role: fn(_, _) { Error("unused") },
-        set_role: fn(_, _, _) { Error("unused") },
-        verifier: fn(_, _) { Error("unused") },
-        set_verifier: fn(_, _, _) { Error("unused") },
-        peer_closed: fn(_, _) { Error("unused") },
-      ),
-      transcript: core_tables.Transcript(
-        snapshot: fn(_, _) { Error("unused") },
-        source_stats: fn(_, _, _) { Error("unused") },
-        latest_user_seq: fn(_, _, _, _) { Error("unused") },
-        rows_before: fn(_, _, _) { Error("unused") },
-        seqs: fn(_, _, _, _) { Error("unused") },
-        span: fn(_, _, _) { Error("unused") },
-        image_fits: fn(_, _, _, _) { Error("unused") },
-        sources: fn(_, _, _, _, _) { Error("unused") },
-        conversation_page: fn(_, _, _, _) { Error("unused") },
-        user_payload: fn(_, _, _) { Error("unused") },
-        uploads: fn(_, _, _, _) { Error("unused") },
-        newest: fn(_, _, _) { Error("unused") },
-        bounds: fn(_, _) { Error("unused") },
-        window: fn(_, _) { Error("unused") },
-        candidates: fn(_, _, _) { Error("unused") },
-      ),
-      mail: core_tables.Mail(
-        statuses: fn(_, _) { Error("unused") },
-        queued: fn(_, _) { Error("unused") },
-        filed: fn(_, _, _, _, _) { Error("unused") },
-        unfiled_recipients: fn(_, _) { Error("unused") },
-        file: fn(_, _, _) { Error("unused") },
-        requested: fn(_, _) { Error("unused") },
-      ),
-      images: core_tables.Images(
-        payload: fn(db, hash) {
-          albedo_sqlite.rows(
-            "SELECT data FROM images WHERE hash = ?1",
+  test_store_at(":memory:", test_tables())
+}
+
+fn test_tables() -> core_tables.Tables {
+  core_tables.Tables(
+    sessions: core_tables.Sessions(
+      names: fn(_, _) { Error("unused") },
+      summaries: fn(_, _) { Error("unused") },
+      find: fn(_, _) { Error("unused") },
+      all: fn(_) { Error("unused") },
+      occupied: fn(_, _) { Error("unused") },
+      standing: fn(_, _) { Error("unused") },
+      importing: fn(_, _) { Error("unused") },
+      info: fn(_, _) { Error("unused") },
+      listing: fn(_, _, _, _) { Error("unused") },
+      acp_marker: fn(_, _) { Error("unused") },
+      context_use: fn(_, _) { Error("unused") },
+      prompts_metadata: fn(_, _) { Error("unused") },
+      prompt_snapshot: fn(_, _) { Error("unused") },
+      assistant_name: fn(_, _) { Error("unused") },
+      agent_snapshots: fn(_, _) { Error("unused") },
+      counts_by_cwd: fn(_, _) { Error("unused") },
+      in_origins: fn(_, _) { Error("unused") },
+    ),
+    family: core_tables.Family(
+      member: fn(_, _) { Error("unused") },
+      children: fn(_, _) { Error("unused") },
+      named: fn(_, _, _) { Error("unused") },
+      address: fn(_, _) { Error("unused") },
+      remote: fn(_, _, _) { Error("unused") },
+      started_by: fn(_, _) { Error("unused") },
+      role: fn(_, _) { Error("unused") },
+      set_role: fn(_, _, _) { Error("unused") },
+      verifier: fn(_, _) { Error("unused") },
+      set_verifier: fn(_, _, _) { Error("unused") },
+      peer_closed: fn(_, _) { Error("unused") },
+    ),
+    transcript: core_tables.Transcript(
+      snapshot: fn(_, _) { Error("unused") },
+      source_stats: fn(_, _, _) { Error("unused") },
+      latest_user_seq: fn(_, _, _, _) { Error("unused") },
+      rows_before: fn(_, _, _) { Error("unused") },
+      seqs: fn(_, _, _, _) { Error("unused") },
+      span: fn(_, _, _) { Error("unused") },
+      image_fits: fn(_, _, _, _) { Error("unused") },
+      sources: fn(_, _, _, _, _) { Error("unused") },
+      conversation_page: fn(_, _, _, _) { Error("unused") },
+      user_payload: fn(_, _, _) { Error("unused") },
+      uploads: fn(_, _, _, _) { Error("unused") },
+      newest: fn(_, _, _) { Error("unused") },
+      bounds: fn(_, _) { Error("unused") },
+      window: fn(_, _) { Error("unused") },
+      candidates: fn(_, _, _) { Error("unused") },
+    ),
+    mail: core_tables.Mail(
+      statuses: fn(_, _) { Error("unused") },
+      queued: fn(_, _) { Error("unused") },
+      filed: fn(_, _, _, _, _) { Error("unused") },
+      unfiled_recipients: fn(_, _) { Error("unused") },
+      file: fn(_, _, _) { Error("unused") },
+      requested: fn(_, _) { Error("unused") },
+      open_counts: fn(_, _) { Error("unused") },
+    ),
+    images: core_tables.Images(
+      payload: fn(db, hash) {
+        albedo_sqlite.rows(
+          "SELECT data FROM images WHERE hash = ?1",
+          on: db,
+          with: [sqlight.text(hash)],
+          expecting: decode.at([0], decode.bit_array)
+            |> decode.map(core_tables.Bytes),
+        )
+        |> result.map(list.first)
+        |> result.map(option.from_result)
+      },
+      insert: fn(db, blobs) {
+        list.try_each(blobs, fn(blob) {
+          let #(hash, b64) = blob
+          let assert Ok(raw) = bit_array.base64_decode(b64)
+          albedo_sqlite.run(
+            "INSERT OR IGNORE INTO images(hash, data) VALUES(?1, ?2)",
             on: db,
-            with: [sqlight.text(hash)],
-            expecting: decode.at([0], decode.bit_array)
-              |> decode.map(core_tables.Bytes),
+            with: [sqlight.text(hash), sqlight.blob(raw)],
           )
-          |> result.map(list.first)
-          |> result.map(option.from_result)
-        },
-        insert: fn(db, blobs) {
-          list.try_each(blobs, fn(blob) {
-            let #(hash, b64) = blob
-            let assert Ok(raw) = bit_array.base64_decode(b64)
-            albedo_sqlite.run(
-              "INSERT OR IGNORE INTO images(hash, data) VALUES(?1, ?2)",
-              on: db,
-              with: [sqlight.text(hash), sqlight.blob(raw)],
-            )
-          })
-        },
-      ),
-      requests: core_tables.Requests(
-        last_turn: fn(_, _) { Error("unused") },
-        outputs: fn(_, _, _) { Error("unused") },
-      ),
-      transfers: core_tables.Transfers(occurrence: fn(_, _, _, _) {
-        Error("unused")
-      }),
-    )
+        })
+      },
+    ),
+    requests: core_tables.Requests(
+      last_turn: fn(_, _) { Error("unused") },
+      outputs: fn(_, _, _) { Error("unused") },
+    ),
+    transfers: core_tables.Transfers(occurrence: fn(_, _, _, _) {
+      Error("unused")
+    }),
+  )
+}
+
+fn test_store_at(path: String, tables: core_tables.Tables) -> store.Store {
   let assert Ok(ledger) =
     store.start(
-      ":memory:",
+      path,
       fn(db) {
         albedo_sqlite.exec(
           "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY, data BLOB);",

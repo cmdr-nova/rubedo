@@ -16,6 +16,20 @@ cannot express a required operation, address the gap in the shared tooling and
 verify the database behavior. Track existing raw paths as unfinished migration
 work. See [Generate typed queries](migrations.md#generate-typed-queries).
 
+Run a read that writes nothing on a reader. Use `storage.reading` for a single
+query and `storage.snapshot` when several queries must see one state. Keep
+`storage.query` for writes and for reads inside a write transaction, because it
+queues behind the shared writer. Read a set of sessions with one batched query,
+such as `sessions.agent_snapshots`, `sessions.in_origins`,
+`sessions.counts_by_cwd`, `mail.open_counts`, or `worktree.for_sessions`,
+instead of one query per session or a scan of every session. See
+[extension storage](extensions.md#extension-storage).
+
+Give a table keyed by session `REFERENCES sessions(id) ON DELETE CASCADE`, so
+deleting the session removes its rows in the same transaction. Register a
+`CleanPlugin` only for rows that a cascade cannot reach, such as a table with no
+foreign key to `sessions`, and do not register both for one table.
+
 ## Choose the owning layer
 
 Core modules under `apps/albedo/src/albedo` are grouped by subsystem, and the

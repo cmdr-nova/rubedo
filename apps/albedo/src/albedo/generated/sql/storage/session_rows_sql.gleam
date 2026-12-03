@@ -4,6 +4,38 @@ import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
+///   src/albedo/storage/session_rows/sql/agent_snapshots.sql
+pub type AgentSnapshotRow {
+  AgentSnapshotRow(
+    id: String,
+    name: String,
+    cwd: String,
+    role: Option(String),
+    started_by: Option(String),
+    pinned: Int,
+    prompt_tokens: Option(Int),
+    persona_metadata: Option(String),
+    has_legacy_compaction: Int,
+    parent: Option(String),
+    parent_name: Option(String),
+    depth: Option(Int),
+    closed: Int,
+  )
+}
+
+/// Shared return type for queries in this directory:
+///   src/albedo/storage/session_rows/sql/counts_by_cwd.sql
+pub type CwdCountRow {
+  CwdCountRow(cwd: String, count: Int)
+}
+
+/// Shared return type for queries in this directory:
+///   src/albedo/storage/session_rows/sql/in_origins.sql
+pub type OriginSessionRow {
+  OriginSessionRow(id: String, origin: String)
+}
+
+/// Shared return type for queries in this directory:
 ///   src/albedo/storage/session_rows/sql/all_summaries.sql
 ///   src/albedo/storage/session_rows/sql/find.sql
 ///   src/albedo/storage/session_rows/sql/summaries.sql
@@ -16,6 +48,49 @@ pub type SessionSummaryRow {
     cwd: String,
     workspace: String,
   )
+}
+
+fn agent_snapshot_row_decoder() -> decode.Decoder(AgentSnapshotRow) {
+  use id <- decode.field(0, decode.string)
+  use name <- decode.field(1, decode.string)
+  use cwd <- decode.field(2, decode.string)
+  use role <- decode.field(3, decode.optional(decode.string))
+  use started_by <- decode.field(4, decode.optional(decode.string))
+  use pinned <- decode.field(5, decode.int)
+  use prompt_tokens <- decode.field(6, decode.optional(decode.int))
+  use persona_metadata <- decode.field(7, decode.optional(decode.string))
+  use has_legacy_compaction <- decode.field(8, decode.int)
+  use parent <- decode.field(9, decode.optional(decode.string))
+  use parent_name <- decode.field(10, decode.optional(decode.string))
+  use depth <- decode.field(11, decode.optional(decode.int))
+  use closed <- decode.field(12, decode.int)
+  decode.success(AgentSnapshotRow(
+    id:,
+    name:,
+    cwd:,
+    role:,
+    started_by:,
+    pinned:,
+    prompt_tokens:,
+    persona_metadata:,
+    has_legacy_compaction:,
+    parent:,
+    parent_name:,
+    depth:,
+    closed:,
+  ))
+}
+
+fn cwd_count_row_decoder() -> decode.Decoder(CwdCountRow) {
+  use cwd <- decode.field(0, decode.string)
+  use count <- decode.field(1, decode.int)
+  decode.success(CwdCountRow(cwd:, count:))
+}
+
+fn origin_session_row_decoder() -> decode.Decoder(OriginSessionRow) {
+  use id <- decode.field(0, decode.string)
+  use origin <- decode.field(1, decode.string)
+  decode.success(OriginSessionRow(id:, origin:))
 }
 
 fn session_summary_row_decoder() -> decode.Decoder(SessionSummaryRow) {
@@ -54,6 +129,19 @@ pub fn acp_marker(
       use acp_overlay_identities <- decode.field(1, decode.string)
       decode.success(AcpMarkerRow(acp:, acp_overlay_identities:))
     },
+  )
+}
+
+/// Generated from src/albedo/storage/session_rows/sql/agent_snapshots.sql
+pub fn agent_snapshots(
+  db db: sqlight.Connection,
+  ids ids: String,
+) -> Result(List(AgentSnapshotRow), String) {
+  albedo_sqlite.rows(
+    "SELECT s.id AS id, COALESCE(f.name, NULLIF(s.name, ''), s.title) AS name, COALESCE(s.desired_workspace, s.cwd) AS cwd, NULLIF(s.role, '') AS role, s.started_by AS started_by, s.pinned AS pinned, s.usage_prompt_tokens AS prompt_tokens, s.persona_metadata AS persona_metadata, CAST(CASE WHEN json_valid(s.persona_metadata) AND json_type(s.persona_metadata, '$.id') = 'text' AND json_valid(s.persona_snapshot) AND json_type(s.persona_snapshot, '$.compaction') = 'object' THEN 1 ELSE 0 END AS INTEGER) AS has_legacy_compaction, f.parent AS parent, COALESCE(pf.name, NULLIF(p.name, ''), p.title) AS parent_name, f.depth AS depth, CAST(CASE WHEN f.session IS NOT NULL THEN f.closed_at IS NOT NULL ELSE s.peer_closed_at IS NOT NULL END AS INTEGER) AS closed FROM sessions s LEFT JOIN session_family f ON f.session = s.id LEFT JOIN sessions p ON p.id = f.parent LEFT JOIN session_family pf ON pf.session = p.id WHERE s.id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)))",
+    on: db,
+    with: [sqlight.text(ids)],
+    expecting: agent_snapshot_row_decoder(),
   )
 }
 
@@ -104,6 +192,19 @@ pub fn context_use(
   )
 }
 
+/// Generated from src/albedo/storage/session_rows/sql/counts_by_cwd.sql
+pub fn counts_by_cwd(
+  db db: sqlight.Connection,
+  workspaces workspaces: String,
+) -> Result(List(CwdCountRow), String) {
+  albedo_sqlite.rows(
+    "SELECT cwd AS cwd, CAST(COUNT(*) AS INTEGER) AS count FROM sessions WHERE stage <> 'importing' AND cwd IN (SELECT value FROM json_each(CAST(@workspaces AS TEXT))) GROUP BY cwd",
+    on: db,
+    with: [sqlight.text(workspaces)],
+    expecting: cwd_count_row_decoder(),
+  )
+}
+
 /// Generated from src/albedo/storage/session_rows/sql/exists.sql
 pub fn exists(
   db db: sqlight.Connection,
@@ -140,6 +241,19 @@ pub fn importing(
     on: db,
     with: [sqlight.text(ids)],
     expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo/storage/session_rows/sql/in_origins.sql
+pub fn in_origins(
+  db db: sqlight.Connection,
+  origins origins: String,
+) -> Result(List(OriginSessionRow), String) {
+  albedo_sqlite.rows(
+    "WITH places AS MATERIALIZED ( SELECT d.cwd AS cwd, COALESCE( (SELECT w.origin FROM worktrees w WHERE d.cwd = w.workspace OR d.cwd = w.path OR instr(d.cwd, w.path || '/') = 1 LIMIT 1), d.cwd ) AS origin FROM (SELECT DISTINCT cwd FROM sessions WHERE stage <> 'importing') d ) SELECT s.id AS id, p.origin AS origin FROM sessions s JOIN places p ON p.cwd = s.cwd WHERE s.stage <> 'importing' AND p.origin IN (SELECT value FROM json_each(CAST(@origins AS TEXT))) ORDER BY s.activity_seq DESC, s.rowid DESC",
+    on: db,
+    with: [sqlight.text(origins)],
+    expecting: origin_session_row_decoder(),
   )
 }
 

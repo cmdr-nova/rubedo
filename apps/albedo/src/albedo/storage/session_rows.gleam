@@ -10,8 +10,8 @@ import albedo/storage/session_prompts
 import albedo_model as types
 import albedo_sdk/core_tables
 import albedo_sdk/session_info.{
-  type ContextUse, type Info, type Names, type Standing, type Summary,
-  ContextUse, Info, Names, Standing, Summary,
+  type AgentSnapshot, type ContextUse, type Info, type Names, type Standing,
+  type Summary, AgentSnapshot, ContextUse, Info, Names, Standing, Summary,
 }
 import gleam/json
 import gleam/list
@@ -37,11 +37,18 @@ pub fn operations() -> core_tables.Sessions {
     prompts_metadata: session_prompts.read_metadata_in,
     prompt_snapshot: session_prompts.read_in,
     assistant_name: session_prompts.read_assistant_name_in,
+    agent_snapshots:,
+    counts_by_cwd:,
+    in_origins:,
   )
 }
 
-fn to_info(row: info_sql.InfoRow) -> Info {
-  Info(
+fn to_info(row: info_sql.InfoRow) -> Result(Info, String) {
+  use metadata <- result.try(session_prompts.decode_metadata_with_legacy(
+    row.persona_metadata,
+    row.has_legacy_compaction != 0,
+  ))
+  Ok(Info(
     row.id,
     row.title,
     row.cwd,
@@ -58,9 +65,9 @@ fn to_info(row: info_sql.InfoRow) -> Info {
     row.effort,
     row.fast != 0,
     row.cyber_access,
-    None,
-    None,
-  )
+    option.then(metadata, fn(value) { value.prompts }),
+    option.then(metadata, fn(value) { value.assistant_name }),
+  ))
 }
 
 /// The session's metadata on the caller's connection, or `None` when it has
@@ -74,9 +81,9 @@ pub fn info(
     id:,
     importing: session_info.stage_name(session_info.Importing),
   ))
-  case list.first(rows) |> option.from_result {
-    None -> Ok(None)
-    Some(row) -> with_prompt_metadata(db, to_info(row)) |> result.map(Some)
+  case list.first(rows) {
+    Error(Nil) -> Ok(None)
+    Ok(row) -> to_info(row) |> result.map(Some)
   }
 }
 
@@ -86,7 +93,7 @@ pub fn list_visible(db: sqlight.Connection) -> Result(List(Info), String) {
     db:,
     importing: session_info.stage_name(session_info.Importing),
   ))
-  list.try_map(rows, fn(row) { with_prompt_metadata(db, to_info(row)) })
+  list.try_map(rows, to_info)
 }
 
 /// `info` with a missing session as the error `session not found`. A
@@ -94,23 +101,6 @@ pub fn list_visible(db: sqlight.Connection) -> Result(List(Info), String) {
 pub fn read_info(db: sqlight.Connection, id: String) -> Result(Info, String) {
   use found <- result.try(info(db, id))
   option.to_result(found, "session not found")
-}
-
-fn with_prompt_metadata(
-  db: sqlight.Connection,
-  info: Info,
-) -> Result(Info, String) {
-  use metadata <- result.try(session_prompts.read_metadata_record_in(
-    db,
-    info.id,
-  ))
-  Ok(
-    Info(
-      ..info,
-      prompts: option.then(metadata, fn(value) { value.prompts }),
-      assistant_name: option.then(metadata, fn(value) { value.assistant_name }),
-    ),
-  )
 }
 
 fn listing(
@@ -134,7 +124,7 @@ fn listing(
     predicates: list.append(open_predicate, root_predicate),
   ))
   list.try_map(rows, fn(row) {
-    with_prompt_metadata(db, to_info(row))
+    to_info(row)
     |> result.map(fn(info) { #(info, row.family_name) })
   })
 }
@@ -234,4 +224,51 @@ fn importing(
 ) -> Result(Set(String), String) {
   session_rows_sql.importing(db:, ids: id_list(ids))
   |> result.map(set.from_list)
+}
+
+fn agent_snapshots(
+  db: sqlight.Connection,
+  ids: List(String),
+) -> Result(List(AgentSnapshot), String) {
+  use rows <- result.try(session_rows_sql.agent_snapshots(
+    db:,
+    ids: id_list(ids),
+  ))
+  list.try_map(rows, fn(row) {
+    use metadata <- result.try(session_prompts.decode_metadata_with_legacy(
+      row.persona_metadata,
+      row.has_legacy_compaction != 0,
+    ))
+    Ok(AgentSnapshot(
+      id: row.id,
+      name: row.name,
+      cwd: row.cwd,
+      role: row.role,
+      started_by: row.started_by,
+      pinned: row.pinned != 0,
+      prompt_tokens: row.prompt_tokens,
+      prompts: option.then(metadata, fn(value) { value.prompts }),
+      assistant_name: option.then(metadata, fn(value) { value.assistant_name }),
+      parent: row.parent,
+      parent_name: row.parent_name,
+      depth: row.depth,
+      closed: row.closed != 0,
+    ))
+  })
+}
+
+fn counts_by_cwd(
+  db: sqlight.Connection,
+  workspaces: List(String),
+) -> Result(List(#(String, Int)), String) {
+  session_rows_sql.counts_by_cwd(db:, workspaces: id_list(workspaces))
+  |> result.map(list.map(_, fn(row) { #(row.cwd, row.count) }))
+}
+
+fn in_origins(
+  db: sqlight.Connection,
+  origins: List(String),
+) -> Result(List(#(String, String)), String) {
+  session_rows_sql.in_origins(db:, origins: id_list(origins))
+  |> result.map(list.map(_, fn(row) { #(row.id, row.origin) }))
 }

@@ -39,6 +39,25 @@ pub type PromptSnapshot {
   )
 }
 
+/// Snapshot of a session's identity, prompt metadata, and family standing.
+pub type AgentSnapshot {
+  AgentSnapshot(
+    id: String,
+    name: String,
+    cwd: String,
+    role: Option(String),
+    started_by: Option(String),
+    pinned: Bool,
+    prompt_tokens: Option(Int),
+    prompts: Option(prompts.Metadata),
+    assistant_name: Option(String),
+    parent: Option(String),
+    parent_name: Option(String),
+    depth: Option(Int),
+    closed: Bool,
+  )
+}
+
 pub type Info {
   Info(
     id: String,

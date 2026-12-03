@@ -17,7 +17,7 @@ pub fn read(
   ledger: store.Store,
   session: String,
 ) -> Result(Option(PromptSnapshot), String) {
-  store.snapshot(ledger, read_in(_, session))
+  store.reading(ledger, read_in(_, session))
 }
 
 pub fn read_in(
@@ -144,6 +144,18 @@ fn read_metadata_raw_in(
 pub fn historical_name(raw: String) -> Result(Option(String), String) {
   decode_metadata(raw, False)
   |> result.map(fn(value) { value.assistant_name })
+}
+
+/// Decode stored prompt metadata from `sessions.persona_metadata` using a
+/// precomputed legacy compaction flag.
+pub fn decode_metadata_with_legacy(
+  raw_metadata: Option(String),
+  has_legacy_compaction: Bool,
+) -> Result(Option(MetadataRecord), String) {
+  case raw_metadata {
+    None -> Ok(None)
+    Some(raw) -> decode_metadata(raw, has_legacy_compaction) |> result.map(Some)
+  }
 }
 
 fn decode_metadata(

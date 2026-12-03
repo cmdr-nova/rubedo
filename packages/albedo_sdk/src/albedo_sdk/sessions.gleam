@@ -17,6 +17,7 @@
 import albedo_sdk/core_tables
 import albedo_sdk/session_info
 import albedo_sdk/storage
+import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -41,6 +42,10 @@ pub type Summary =
 /// to another daemon.
 pub type Standing =
   session_info.Standing
+
+/// Snapshot of a session's identity, prompt metadata, and family standing.
+pub type AgentSnapshot =
+  session_info.AgentSnapshot
 
 /// The name a session goes by among agents: its family name, else the name
 /// it was given, else its title, as `family.name_of` answers.
@@ -138,5 +143,55 @@ pub fn importing(
   case ids {
     [] -> Ok(set.new())
     _ -> storage.reading(db, rows(db).importing(_, ids))
+  }
+}
+
+/// Batched identity, prompt metadata, and family standing for `ids`, keyed by
+/// session ID. Needs `Sessions` for any session other than the one `db` is
+/// bound to.
+pub fn agent_snapshots(
+  db: storage.Storage,
+  ids: List(String),
+) -> Result(Dict(String, AgentSnapshot), String) {
+  let ids = list.unique(ids)
+  use _ <- result.try(
+    list.try_each(ids, storage.permit_session(db, module, "agent_snapshots", _)),
+  )
+  case ids {
+    [] -> Ok(dict.new())
+    _ ->
+      storage.reading(db, rows(db).agent_snapshots(_, ids))
+      |> result.map(fn(found) {
+        list.map(found, fn(item) { #(item.id, item) }) |> dict.from_list
+      })
+  }
+}
+
+/// Non-importing session counts grouped by `cwd` for `workspaces` that have
+/// at least one session. Needs `Sessions`.
+pub fn counts_by_cwd(
+  db: storage.Storage,
+  workspaces: List(String),
+) -> Result(Dict(String, Int), String) {
+  use _ <- result.try(storage.permit(db, module, "counts_by_cwd"))
+  case list.unique(workspaces) {
+    [] -> Ok(dict.new())
+    unique ->
+      storage.reading(db, rows(db).counts_by_cwd(_, unique))
+      |> result.map(dict.from_list)
+  }
+}
+
+/// Non-importing `#(session_id, origin)` pairs whose effective origin is in
+/// `origins`, most recently active first, as the session list orders them.
+/// Needs `Sessions`.
+pub fn in_origins(
+  db: storage.Storage,
+  origins: List(String),
+) -> Result(List(#(String, String)), String) {
+  use _ <- result.try(storage.permit(db, module, "in_origins"))
+  case list.unique(origins) {
+    [] -> Ok([])
+    unique -> storage.reading(db, rows(db).in_origins(_, unique))
   }
 }

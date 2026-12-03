@@ -82,6 +82,9 @@ fn test_store() -> store.Store {
         prompts_metadata: fn(_, _) { Error("unused") },
         prompt_snapshot: fn(_, _) { Error("unused") },
         assistant_name: fn(_, _) { Error("unused") },
+        agent_snapshots: fn(_, _) { Error("unused") },
+        counts_by_cwd: fn(_, _) { Error("unused") },
+        in_origins: fn(_, _) { Error("unused") },
       ),
       family: core_tables.Family(
         member: fn(_, _) { Error("unused") },
@@ -120,6 +123,7 @@ fn test_store() -> store.Store {
         unfiled_recipients: fn(_, _) { Error("unused") },
         file: fn(_, _, _) { Error("unused") },
         requested: fn(_, _) { Error("unused") },
+        open_counts: fn(_, _) { Ok([]) },
       ),
       images: core_tables.Images(
         payload: fn(_, _) { Error("unused") },

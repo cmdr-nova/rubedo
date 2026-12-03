@@ -23,8 +23,8 @@ import albedo_sdk/conversation_text
 import albedo_sdk/prompts
 import albedo_sdk/session_identity.{type Address, type Member, type Stub}
 import albedo_sdk/session_info.{
-  type ContextUse, type Info, type Names, type PromptSnapshot, type Standing,
-  type Summary,
+  type AgentSnapshot, type ContextUse, type Info, type Names,
+  type PromptSnapshot, type Standing, type Summary,
 }
 import albedo_sdk/transcript.{type Snapshot, type SourceStats}
 import albedo_sdk/transcript_codec.{type SourceRow}
@@ -88,6 +88,18 @@ pub type Sessions {
       Result(Option(PromptSnapshot), String),
     /// The immutable assistant display name captured for this session.
     assistant_name: fn(Connection, String) -> Result(Option(String), String),
+    /// Batched identity, prompt metadata, and family standing for listed
+    /// sessions that exist, in no particular order.
+    agent_snapshots: fn(Connection, List(String)) ->
+      Result(List(AgentSnapshot), String),
+    /// Non-importing session counts grouped by `cwd` for each listed workspace
+    /// that has at least one session.
+    counts_by_cwd: fn(Connection, List(String)) ->
+      Result(List(#(String, Int)), String),
+    /// Non-importing `#(session_id, origin)` pairs whose effective origin is
+    /// in the listed origins.
+    in_origins: fn(Connection, List(String)) ->
+      Result(List(#(String, String)), String),
   )
 }
 
@@ -228,6 +240,10 @@ pub type Mail {
     /// The recipients of the tasks and requests the sender delivered, each
     /// once.
     requested: fn(Connection, String) -> Result(List(String), String),
+    /// Open `#(session, owed, awaiting)` request counts for each listed
+    /// session that has any.
+    open_counts: fn(Connection, List(String)) ->
+      Result(List(#(String, Int, Int)), String),
   )
 }
 

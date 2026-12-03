@@ -24,6 +24,7 @@
 import albedo_bytes/ids
 import albedo_sdk/core_tables
 import albedo_sdk/storage
+import gleam/dict.{type Dict}
 import gleam/json
 import gleam/list
 import gleam/result
@@ -203,4 +204,25 @@ pub fn requested(
   use _ <- result.try(storage.permit(db, module, "requested"))
   use _ <- result.try(storage.permit_session(db, module, "requested", sender))
   storage.reading(db, rows(db).requested(_, sender))
+}
+
+/// Open request counts `#(owed, awaiting)` for each of `ids` that has any,
+/// keyed by session ID. Needs `Mail` and `Sessions`, and `Correspondence`
+/// for any session other than the one `db` is bound to.
+pub fn open_counts(
+  db: storage.Storage,
+  ids: List(String),
+) -> Result(Dict(String, #(Int, Int)), String) {
+  use _ <- result.try(storage.permit(db, module, "open_counts"))
+  use _ <- result.try(permit_sessions(db, "open_counts", ids))
+  let ids = list.unique(ids)
+  case ids {
+    [] -> Ok(dict.new())
+    _ ->
+      storage.snapshot(db, rows(db).open_counts(_, ids))
+      |> result.map(fn(counts) {
+        list.map(counts, fn(entry) { #(entry.0, #(entry.1, entry.2)) })
+        |> dict.from_list
+      })
+  }
 }
