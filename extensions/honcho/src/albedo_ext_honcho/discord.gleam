@@ -190,7 +190,7 @@ fn deliver(
       use answer <- result.try(client.chat(dest, remote, job.content, check))
       send_recall(allowed, access, job, answer, reply)
     }
-    // A dispatch began before a restart and its outcome is unknown.
+    // `step` drops a recall whose dispatch began before a restart.
     1, _ -> finish()
     _, 0 -> {
       use _ <- result.try(client.ensure(dest, remote, check))
@@ -279,6 +279,15 @@ pub fn step(
   )
   case head {
     None -> Ok(Empty)
+    // A recall dispatch began before a restart and its outcome is unknown, so
+    // it is dropped before any deadline, configuration, or authorization check
+    // can keep it queued.
+    Some(job) if job.recall == 1 && job.attempted != 0 -> {
+      use _ <- result.map(
+        storage.writing(access.storage, sql.finish(_, job.id)),
+      )
+      More
+    }
     Some(job) -> {
       let delay = job.next_attempt - albedo_clock.system_ms()
       use <- bool.guard(delay > 0, Ok(Later(delay)))

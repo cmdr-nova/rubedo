@@ -575,6 +575,20 @@ lookup(Table, Key) -> ets:lookup(Table, Key).
     erlang_registrations.calls(
       "-compile({no_auto_import, [whereis/1]}).\nwhereis(Name) -> Name.\nf() -> whereis(name).\ng() -> erlang:whereis(name).",
     )
+  // A shadow or import that only some builds compile cannot hide the BIF
+  // from the builds without it.
+  let assert [#("erlang:whereis", 5)] =
+    erlang_registrations.calls(
+      "-ifdef(TEST).\n-compile({no_auto_import, [whereis/1]}).\nwhereis(_) -> undefined.\n-endif.\nf(Name) -> whereis(Name).",
+    )
+  let assert [#("erlang:whereis", 4)] =
+    erlang_registrations.calls(
+      "-ifndef(PROD).\n-import(lookup, [whereis/1]).\n-endif.\nf(Name) -> whereis(Name).",
+    )
+  let assert [] =
+    erlang_registrations.calls(
+      "-ifdef(TEST).\n-define(X, 1).\n-endif.\n-compile({no_auto_import, [whereis/1]}).\nwhereis(_) -> undefined.\nf(Name) -> whereis(Name).",
+    )
   let assert [] = erlang_registrations.calls("f() -> register(a, b, c).")
   let assert [] = erlang_registrations.calls("\"unterminated")
 }

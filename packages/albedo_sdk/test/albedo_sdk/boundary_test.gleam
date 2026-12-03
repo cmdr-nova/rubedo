@@ -21,6 +21,7 @@ import albedo_sdk/peers
 import albedo_sdk/selection
 import albedo_sdk/session_control
 import albedo_sdk/settings
+import albedo_sdk/settings_store
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript_codec
@@ -1049,6 +1050,38 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
     })
   let assert Ok("outer") =
     credentials.service(home, "honcho", decode.at(["token"], decode.string))
+  // A home spelled relative to the working directory is the same section,
+  // so the nested update is still refused. A spelling the lock does not
+  // recognise takes its own lock, and the outer update then fails rather than
+  // overwrite what the nested one saved.
+  let relative =
+    "build/albedo-sdk-boundary-alias-"
+    <> int.to_string(int.absolute_value(unique_integer()))
+  let _ = make_dir(relative)
+  let absolute = settings_store.directory(relative)
+  let token = fn(home) {
+    credentials.service(home, "honcho", decode.at(["token"], decode.string))
+  }
+  let assert Ok(Nil) =
+    credentials.update_section(absolute, "honcho", fn(s) {
+      let assert Error(_) =
+        credentials.update_section(relative, "honcho", fn(inner) {
+          Ok(dict.insert(inner, "token", dynamic.string("aliased")))
+        })
+      Ok(dict.insert(s, "token", dynamic.string("outer")))
+    })
+  let assert Ok("outer") = token(absolute)
+  let detour = "build/../" <> relative
+  let assert Error(_) =
+    credentials.update_section(absolute, "honcho", fn(s) {
+      let assert Ok(Nil) =
+        credentials.update_section(detour, "honcho", fn(inner) {
+          Ok(dict.insert(inner, "token", dynamic.string("nested")))
+        })
+      Ok(dict.insert(s, "token", dynamic.string("stale")))
+    })
+  let assert Ok("nested") = token(absolute)
+  let _ = del_dir_r(relative)
 
   let _ = del_dir_r(home)
   Nil

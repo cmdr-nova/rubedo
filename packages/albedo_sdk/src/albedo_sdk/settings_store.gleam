@@ -143,7 +143,9 @@ fn is_held(key: LockKey) -> Bool {
 /// `filename:absname/1` asks the OS for the working directory even then, and
 /// that call fails when the process is out of file descriptors, which would
 /// crash a settings read that otherwise reports its error.
-fn directory(home: String) -> String {
+/// The absolute form of `home` that keys its settings lock, so callers that
+/// track per-home state under the lock agree with it on which home is which.
+pub fn directory(home: String) -> String {
   let home = characters_to_binary(home)
   case pathtype(home) == atom.create("absolute") {
     True -> home

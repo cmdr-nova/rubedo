@@ -11,6 +11,8 @@
 //// a name and arity counts, including one in an inactive `-ifdef` branch. A
 //// function clause's head is not a call, and a local function that
 //// `-compile({no_auto_import, [...]})` lets shadow a BIF is not that BIF.
+//// Only declarations outside every `-ifdef`, `-ifndef`, and `-if` block can
+//// hide a BIF, since a conditional one may be absent from the build.
 //// `ets:new` counts only when `named_table` appears in its argument list, and
 //// an OTP start only when its first argument is a `{local, _}`, `{global, _}`,
 //// or `{via, _, _}` name. `apply/3`,
@@ -137,9 +139,13 @@ type Declarations {
     /// Every module imported under each name and arity, from every
     /// `-import`, whichever conditional branch holds it.
     imports: Dict(#(String, Int), List(String)),
-    /// Names and arities listed in `-compile({no_auto_import, [...]})`.
+    /// Names and arities imported outside any conditional block.
+    unconditional_imports: Set(#(String, Int)),
+    /// Names and arities listed in `-compile({no_auto_import, [...]})`
+    /// outside any conditional block.
     no_auto_import: Set(#(String, Int)),
-    /// Names and arities of the module's own functions.
+    /// Names and arities of the module's own functions defined outside any
+    /// conditional block.
     locals: Set(#(String, Int)),
   )
 }
@@ -149,12 +155,19 @@ type Declarations {
 pub fn calls(source: String) -> List(#(String, Int)) {
   case decode.run(erl_scan_string(to_charlist(source), 1), scanned_decoder()) {
     Ok(tokens) -> {
-      let #(tokens, locals) = drop_heads(tokens, True, [], set.new())
+      let depth = conditional_depth(tokens, 0)
+      let #(tokens, locals) = drop_heads(tokens, True, depth, [], set.new())
       let declarations =
         collect_declarations(
           tokens,
           True,
-          Declarations(imports: dict.new(), no_auto_import: set.new(), locals:),
+          depth,
+          Declarations(
+            imports: dict.new(),
+            unconditional_imports: set.new(),
+            no_auto_import: set.new(),
+            locals:,
+          ),
         )
       scan(tokens, declarations, [])
     }
@@ -215,33 +228,56 @@ fn atom_name_decoder() -> decode.Decoder(String) {
   })
 }
 
+/// The conditional-compilation nesting inside the form that `tokens` starts,
+/// given the nesting `depth` before it. `-else` and `-elif` stay inside the
+/// block.
+fn conditional_depth(tokens: List(Token), depth: Int) -> Int {
+  case tokens {
+    [Mark("-", _), Atom("ifdef", _), ..]
+    | [Mark("-", _), Atom("ifndef", _), ..]
+    | [Mark("-", _), Mark("if", _), ..] -> depth + 1
+    [Mark("-", _), Atom("endif", _), ..] -> int.max(depth - 1, 0)
+    _ -> depth
+  }
+}
+
 /// Replace the name in each function clause's head, a `name(` at the start
 /// of a form or after the `;` that ends the previous clause, so it does not
 /// read as a call, and collect the names and arities it defines.
 fn drop_heads(
   tokens: List(Token),
   at_clause_start: Bool,
+  depth: Int,
   kept: List(Token),
   locals: Set(#(String, Int)),
 ) -> #(List(Token), Set(#(String, Int))) {
   case tokens {
     [] -> #(list.reverse(kept), locals)
     [Atom(name, line), Mark("(", _) as open, ..rest] if at_clause_start -> {
-      let locals = case arity(rest, 0, 0, False) {
-        Some(arity) -> set.insert(locals, #(name, arity))
-        None -> locals
+      let locals = case depth, arity(rest, 0, 0, False) {
+        0, Some(arity) -> set.insert(locals, #(name, arity))
+        _, _ -> locals
       }
-      drop_heads(rest, False, [open, Other(line), ..kept], locals)
+      drop_heads(rest, False, depth, [open, Other(line), ..kept], locals)
     }
-    [Dot(_) as token, ..rest] | [Mark(";", _) as token, ..rest] ->
-      drop_heads(rest, True, [token, ..kept], locals)
-    [token, ..rest] -> drop_heads(rest, False, [token, ..kept], locals)
+    [Dot(_) as token, ..rest] ->
+      drop_heads(
+        rest,
+        True,
+        conditional_depth(rest, depth),
+        [token, ..kept],
+        locals,
+      )
+    [Mark(";", _) as token, ..rest] ->
+      drop_heads(rest, True, depth, [token, ..kept], locals)
+    [token, ..rest] -> drop_heads(rest, False, depth, [token, ..kept], locals)
   }
 }
 
 fn collect_declarations(
   tokens: List(Token),
   at_form_start: Bool,
+  depth: Int,
   declarations: Declarations,
 ) -> Declarations {
   case tokens {
@@ -271,16 +307,31 @@ fn collect_declarations(
             }
           })
         })
+      let unconditional_imports = case depth {
+        0 ->
+          set.union(
+            declarations.unconditional_imports,
+            set.from_list(functions),
+          )
+        _ -> declarations.unconditional_imports
+      }
       collect_declarations(
         remaining,
         False,
-        Declarations(..declarations, imports:),
+        depth,
+        Declarations(..declarations, imports:, unconditional_imports:),
       )
     }
     [Mark("-", _), Atom("compile", _), ..rest] if at_form_start ->
-      compile_options(rest, declarations)
-    [Dot(_), ..rest] -> collect_declarations(rest, True, declarations)
-    [_, ..rest] -> collect_declarations(rest, False, declarations)
+      compile_options(rest, depth, declarations)
+    [Dot(_), ..rest] ->
+      collect_declarations(
+        rest,
+        True,
+        conditional_depth(rest, depth),
+        declarations,
+      )
+    [_, ..rest] -> collect_declarations(rest, False, depth, declarations)
   }
 }
 
@@ -288,11 +339,18 @@ fn collect_declarations(
 /// then go on with the next form.
 fn compile_options(
   tokens: List(Token),
+  depth: Int,
   declarations: Declarations,
 ) -> Declarations {
   case tokens {
     [] -> declarations
-    [Dot(_), ..rest] -> collect_declarations(rest, True, declarations)
+    [Dot(_), ..rest] ->
+      collect_declarations(
+        rest,
+        True,
+        conditional_depth(rest, depth),
+        declarations,
+      )
     [
       Mark("{", _),
       Atom("no_auto_import", _),
@@ -301,11 +359,17 @@ fn compile_options(
       ..rest
     ] -> {
       let #(functions, remaining) = function_list(rest, [])
-      let no_auto_import =
-        set.union(declarations.no_auto_import, set.from_list(functions))
-      compile_options(remaining, Declarations(..declarations, no_auto_import:))
+      let no_auto_import = case depth {
+        0 -> set.union(declarations.no_auto_import, set.from_list(functions))
+        _ -> declarations.no_auto_import
+      }
+      compile_options(
+        remaining,
+        depth,
+        Declarations(..declarations, no_auto_import:),
+      )
     }
-    [_, ..rest] -> compile_options(rest, declarations)
+    [_, ..rest] -> compile_options(rest, depth, declarations)
   }
 }
 
@@ -353,7 +417,8 @@ fn imported(
 
 /// Whether an unqualified call to `function` may reach the auto-imported
 /// registration BIF of that name: the call may have the BIF's arity, no
-/// `-import` takes that name and arity, and no local function shadows it.
+/// unconditional `-import` takes that name and arity, and no unconditional
+/// local function shadows it.
 fn reaches_bif(
   declarations: Declarations,
   function: String,
@@ -366,7 +431,7 @@ fn reaches_bif(
         set.contains(declarations.no_auto_import, key)
         && set.contains(declarations.locals, key)
       { arity == Some(bif) || arity == None }
-      && !dict.has_key(declarations.imports, key)
+      && !set.contains(declarations.unconditional_imports, key)
       && !shadowed
     }
     Error(Nil) -> False

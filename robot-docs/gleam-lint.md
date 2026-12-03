@@ -165,14 +165,15 @@ a `src/` finding. Meanwhile, the top-level test directory ignores in
 [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
-`albedo_*` rules on test files directly. The four non-extension rules resolve
-source modules through `layout.module_of` and run whenever any `src/` module
-with that source text is outside its owner or edge list (and `albedo_clock`
-enables the `process.sleep` and `process.send_after` check whenever any such
-module is outside `unscaled_edges`). Identical files in `test/` or an exempt
-module therefore never hide a `src/` finding. A `test/` directory nested under
-`src/` is source and gets every rule. Owners and edges are module paths, and an
-edge ending in `/` covers all modules under it.
+`albedo_*` rules on test files directly, except `albedo_package_external`, which
+still checks test bindings. The four non-extension rules resolve source modules
+through `layout.module_of` and run whenever any `src/` module with that source
+text is outside its owner or edge list (and `albedo_clock` enables the
+`process.sleep` and `process.send_after` check whenever any such module is
+outside `unscaled_edges`). Identical files in `test/` or an exempt module
+therefore never hide a `src/` finding. A `test/` directory nested under `src/`
+is source and gets every rule. Owners and edges are module paths, and an edge
+ending in `/` covers all modules under it.
 
 `albedo_clock` and `albedo_extension_raw_store` flag `qualifier.member` whenever
 `qualifier` names an import, even if a local variable shares that name. Gleam
@@ -650,7 +651,9 @@ considers every import of its name, and the BIF of that name. The call counts
 when any candidate module's call registers. A `name(` that starts a function
 clause, at the start of a form or after `;`, is a head rather than a call. A
 local function that `-compile({no_auto_import, [Function/Arity]})` lets shadow a
-BIF is not that BIF. It then matches the same `M:F` calls (including
+BIF is not that BIF. Only an import, `no_auto_import`, or function outside every
+`-ifdef`, `-ifndef`, and `-if` block can hide a BIF, because a conditional one
+may be missing from the build. It then matches the same `M:F` calls (including
 `ets:lookup`, `ets:insert`, `ets:whereis`, `ets:tab2list`, and any `pg` or
 `sqlight_ffi` call), bare `register/2`, `unregister/1`, and `whereis/1` calls,
 and bare `registered()`.

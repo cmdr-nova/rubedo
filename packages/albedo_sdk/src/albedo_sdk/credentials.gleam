@@ -176,7 +176,8 @@ pub const extension_sections = ["honcho", "mcp"]
 /// The lock is reentrant, so `change` may update other sections. The document
 /// is read again before merging so those updates survive. A nested update to
 /// a section whose update is already running is refused before its `change`
-/// runs, so only the outer update writes that section.
+/// runs, so only the outer update writes that section, and an outer update
+/// whose section changed underneath it fails rather than overwrite it.
 pub fn update_section(
   home: String,
   section: String,
@@ -186,7 +187,7 @@ pub fn update_section(
     !list.contains(extension_sections, section),
     Error("credential section " <> section <> " is not extension-owned"),
   )
-  let key = SectionUpdate(home, section)
+  let key = SectionUpdate(settings_store.directory(home), section)
   use <- bool.guard(
     updating(key),
     Error("credential section " <> section <> " is already being updated"),
@@ -198,7 +199,11 @@ pub fn update_section(
     case next == current {
       True -> Ok(Nil)
       False -> {
-        use #(document, _) <- result.try(read_section(home, section))
+        use #(document, latest) <- result.try(read_section(home, section))
+        use <- bool.guard(
+          latest != current,
+          Error("credential section " <> section <> " changed during update"),
+        )
         let updated = dict.insert(document, section, dyn(next))
         settings_documents.commit_group(
           home,

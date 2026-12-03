@@ -98,7 +98,9 @@ its authorization, before calling `reply`:
 - A successful reply, or one that fails with `MaybeSent` after a send began,
   consumes the job.
 - A job still marked dispatched on a later step, such as after a restart during
-  the send, is dropped without sending.
+  the send, is dropped without sending. The drop comes before the retry
+  deadline, configuration, and authorization checks, so none of them can keep it
+  queued.
 
 When attached to a Discord bot, each channel, DM, and thread uses a separate
 Honcho peer per `(bot, epoch, channel, user_id)` (where `epoch` rotates on bot

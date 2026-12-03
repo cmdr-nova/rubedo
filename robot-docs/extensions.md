@@ -324,8 +324,10 @@ provider contracts:
   reentrant settings lock, and the document is reread before merging so those
   writes survive. A nested update to a section whose update is already running
   fails before its callback runs, so the outer update's result is what persists.
-  `text` and `lenient_text` treat missing or non-string credential fields as
-  empty strings.
+  Homes match by the settings lock's absolute path, and an outer update whose
+  section changed underneath it fails rather than overwrite that change. `text`
+  and `lenient_text` treat missing or non-string credential fields as empty
+  strings.
 - [`sdk/key_accounts`](../packages/albedo_sdk/src/albedo_sdk/key_accounts.gleam)
   builds typed snapshots of profile-bound key accounts. `fast_mode` selects the
   current connection before invoking the provider's support callback, and a

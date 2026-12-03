@@ -1,3 +1,4 @@
+import albedo_clock
 import albedo_ext_honcho
 import albedo_ext_honcho/client
 import albedo_ext_honcho/config
@@ -779,10 +780,17 @@ pub fn recall_reply_refused_before_sending_is_kept_and_sent_at_most_once_test() 
     )
   assert pending() == None
 
-  // A dispatch a restart interrupted is dropped without sending.
+  // A dispatch a restart interrupted is dropped without sending, even while
+  // its retry deadline is still ahead.
   enqueue("interrupted")
   let assert Some(job) = pending()
   let assert Ok(Nil) = storage.writing(scope, discord_sql.attempt(_, 1, job.id))
+  let assert Ok(Nil) =
+    storage.writing(scope, discord_sql.retry(
+      _,
+      albedo_clock.system_ms() + 60_000,
+      job.id,
+    ))
   let assert Ok(discord.More) =
     discord.step(allowed, access, "s", replying(Ok(Nil)))
   assert pending() == None
