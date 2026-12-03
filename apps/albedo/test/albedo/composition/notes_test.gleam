@@ -2,9 +2,16 @@
 //// generated sequences of turns, compactions and projections. Catches a
 //// rewrite that loses the previous notes, retells history an earlier rewrite
 //// already covered, or skips history a failed rewrite left uncovered; notes
-//// that do not lead the request right after the strategy's folds; a failed
+//// that do not lead the request right after the strategy's folds; notes kept
+//// or shown after truncation removed history they describe, whether the
+//// extension followed the truncation or a build without its follower left
+//// them behind, even once a retry asks the same questions again; a follower
+//// that fails where the table was never created; a failed
 //// rewrite that fails the compaction or replaces the notes; and a cached
-//// replay that is not tried first. The layer only sees a `Context` and a
+//// replay that is not tried first. Fixed cases cover notes read through
+//// another provider's projection or after image elision, notes an older
+//// build rewrote, a session deleted where the table was never created, and
+//// the table as builds before the digest made it. The layer only sees a `Context` and a
 //// strategy's `Prepared`, so it runs here with a scripted summarizer; its
 //// store needs albedo's core tables, which the extension's own test root does
 //// not have.
@@ -18,16 +25,21 @@ import albedo_model/size
 import albedo_property
 import albedo_sdk/compaction
 import albedo_sdk/extension
+import albedo_sdk/follow
+import albedo_sdk/image_codec
 import albedo_sdk/note
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/worktree
 import gleam/erlang/process.{type Subject}
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleeunit/should
 import qcheck
+import sqlight
 
 type Op {
   Turn
@@ -35,6 +47,13 @@ type Op {
   /// `fail` is which rewrites fail: none, a cached replay only, or all.
   Compact(keep: Int, replay: Bool, fail: Fail)
   Project
+  /// History loses everything after its first `units` units. `followed` is
+  /// whether the extension's follower saw it; notes left by a build without
+  /// one are stale when they cover more than what remains.
+  Truncate(units: Int, followed: Bool)
+  /// A truncation, then a turn that asks again what the first lost turn
+  /// asked: the user messages match the old ones, the answers do not.
+  Retry(units: Int, followed: Bool)
 }
 
 type Fail {
@@ -57,6 +76,16 @@ fn op_generator() -> qcheck.Generator(Op) {
       Compact(keep, replay, fail)
     }),
     #(1, qcheck.return(Project)),
+    #(1, {
+      use units <- qcheck.bind(qcheck.bounded_int(0, 4))
+      use followed <- qcheck.map(qcheck.bool())
+      Truncate(units, followed)
+    }),
+    #(1, {
+      use units <- qcheck.bind(qcheck.bounded_int(0, 3))
+      use followed <- qcheck.map(qcheck.bool())
+      Retry(units, followed)
+    }),
   ])
 }
 
@@ -153,6 +182,17 @@ fn layer() -> compaction.Notes {
   plugin
 }
 
+fn follower() -> follow.Follower {
+  let assert [plugin] =
+    list.filter_map(notes.extension().plugins, fn(plugin) {
+      case plugin {
+        extension.FollowPlugin(follower) -> Ok(follower)
+        _ -> Error(Nil)
+      }
+    })
+  plugin
+}
+
 fn step(
   ledger: store.Store,
   layer: compaction.Notes,
@@ -161,13 +201,14 @@ fn step(
   index: Int,
 ) -> Model {
   case op {
+    // A question is named by its place, so a turn after a truncation asks
+    // what the lost one asked and gets another answer, as a retry does.
     Turn -> {
-      let n = int.to_string(index)
       Model(
         ..model,
         history: list.append(model.history, [
-          types.User("question " <> n),
-          types.Assistant("answer " <> n),
+          types.User("question " <> int.to_string(units(model.history))),
+          types.Assistant("answer " <> int.to_string(index)),
         ]),
       )
     }
@@ -183,6 +224,26 @@ fn step(
       drain(log, []) |> should.equal([])
       check_shown(prepared, model, kept)
       model
+    }
+    Retry(units, followed) ->
+      step(ledger, layer, model, Truncate(units, followed), index)
+      |> step(ledger, layer, _, Turn, index)
+    Truncate(units, followed) -> {
+      let history = list.take(model.history, 2 * units)
+      let assert Ok(Nil) = case followed {
+        True ->
+          storage.query(storage.new(ledger, "notes", notes.tables), fn(db) {
+            follower()(
+              follow.Context(db, worktree.no_origins()),
+              follow.Truncated("notes", 2 * units),
+            )
+          })
+        False -> Ok(Nil)
+      }
+      case followed || model.covered > list.length(history) {
+        True -> Model(history:, notes: None, covered: 0)
+        False -> Model(..model, history:)
+      }
     }
     Compact(keep, replay, fail) -> {
       let log = process.new_subject()
@@ -246,21 +307,317 @@ fn check_shown(
 }
 
 pub fn notes_follow_what_each_compaction_evicted_test() -> Nil {
+  let #(ledger, layer) = start()
+  use ops <- albedo_property.run(
+    120,
+    qcheck.generic_list(op_generator(), qcheck.bounded_int(0, 18)),
+  )
+  replay(ledger, layer, ops)
+}
+
+/// Regression: notes from before a rewind no follower saw stayed in the
+/// request once a retry asked the evicted questions again, because only the
+/// user messages were checked.
+pub fn a_retried_rewind_leaves_the_old_notes_stale_test() -> Nil {
+  let #(ledger, layer) = start()
+  replay(ledger, layer, [
+    Turn,
+    Turn,
+    Turn,
+    Compact(keep: 1, replay: False, fail: Never),
+    Retry(units: 1, followed: False),
+    Turn,
+    Project,
+  ])
+}
+
+fn start() -> #(store.Store, compaction.Notes) {
   let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(Nil) =
     storage.query(
       storage.new(ledger, "notes", notes.tables),
       extension_sql.initialise_schema,
     )
-  let layer = layer()
-  use ops <- albedo_property.run(
-    120,
-    qcheck.generic_list(op_generator(), qcheck.bounded_int(0, 14)),
-  )
+  #(ledger, layer())
+}
+
+fn replay(ledger: store.Store, layer: compaction.Notes, ops: List(Op)) -> Nil {
   let assert Ok(Nil) =
     store_fixture.write(ledger, "DELETE FROM compaction_notes", [])
   list.index_fold(ops, Model([], None, 0), fn(model, op, index) {
     step(ledger, layer, model, op, index)
   })
   Nil
+}
+
+/// Followers run for a quarantined extension too, which may never have
+/// created its table: a rewind there has nothing to forget and must not fail.
+pub fn a_rewind_without_the_notes_table_forgets_nothing_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(Nil) =
+    storage.query(storage.new(ledger, "notes", notes.tables), fn(db) {
+      follower()(
+        follow.Context(db, worktree.no_origins()),
+        follow.Truncated("notes", 0),
+      )
+    })
+  Nil
+}
+
+fn cleaner() -> extension.Cleaner {
+  let assert [plugin] =
+    list.filter_map(notes.extension().plugins, fn(plugin) {
+      case plugin {
+        extension.CleanPlugin(clean) -> Ok(clean)
+        _ -> Error(Nil)
+      }
+    })
+  plugin
+}
+
+fn migration() -> extension.Migration {
+  let assert [plugin] =
+    list.filter_map(notes.extension().plugins, fn(plugin) {
+      case plugin {
+        extension.MigrationPlugin(migration) -> Ok(migration)
+        _ -> Error(Nil)
+      }
+    })
+  plugin
+}
+
+/// Whether the layer puts notes in the request for `history`.
+fn shown(
+  ledger: store.Store,
+  layer: compaction.Notes,
+  history: List(types.Input),
+  kept: List(types.Input),
+) -> Bool {
+  let assert Ok(prepared) =
+    layer.project(
+      context(ledger, process.new_subject(), False, Never, [], ""),
+      history,
+      compaction.Prepared([fold, ..kept], Some(observation()), False, 1),
+    )
+  prepared.inputs != [fold, ..kept]
+}
+
+/// One compaction that keeps `kept` and writes `written`; what it asked.
+fn compact_once(
+  ledger: store.Store,
+  layer: compaction.Notes,
+  history: List(types.Input),
+  kept: List(types.Input),
+  written: String,
+) -> List(Asked) {
+  let log = process.new_subject()
+  let assert Ok(_) =
+    layer.compact(
+      context(ledger, log, False, Never, [], written),
+      history,
+      compaction.Prepared([fold, ..kept], Some(observation()), True, 1),
+    )
+  drain(log, [])
+}
+
+fn replay_item(protocol: types.Protocol, body: json.Json) -> types.Input {
+  let assert Ok(item) =
+    json.parse(json.to_string(body), types.replay_decoder(protocol))
+  types.Replay(item)
+}
+
+fn chat_reply(text: String, call: String) -> types.Input {
+  replay_item(
+    types.ChatCompletions,
+    json.object([
+      #("role", json.string("assistant")),
+      #("content", json.string(text)),
+      #(
+        "tool_calls",
+        json.preprocessed_array([
+          json.object([
+            #("id", json.string(call)),
+            #("type", json.string("function")),
+            #(
+              "function",
+              json.object([
+                #("name", json.string("python")),
+                #("arguments", json.string("{}")),
+              ]),
+            ),
+          ]),
+        ]),
+      ),
+    ]),
+  )
+}
+
+fn responses_reply(text: String, call: String) -> List(types.Input) {
+  [
+    replay_item(
+      types.Responses,
+      json.object([
+        #("type", json.string("message")),
+        #("role", json.string("assistant")),
+        #(
+          "content",
+          json.preprocessed_array([
+            json.object([
+              #("type", json.string("output_text")),
+              #("text", json.string(text)),
+            ]),
+          ]),
+        ),
+      ]),
+    ),
+    replay_item(
+      types.Responses,
+      json.object([
+        #("type", json.string("function_call")),
+        #("call_id", json.string(call)),
+        #("name", json.string("python")),
+        #("arguments", json.string("{}")),
+      ]),
+    ),
+  ]
+}
+
+/// Regression: the notes' digest hashed the inputs as one provider read
+/// them, so a provider switch, or the images a compaction elides from the
+/// tool outputs it evicted, invalidated notes just written. The same rows
+/// read as Responses items with the image elided keep them; a rewritten
+/// tool result does not.
+pub fn notes_outlive_another_reading_of_their_rows_test() -> Nil {
+  let #(ledger, layer) = start()
+  let assert Ok(picture) = types.image("image/png", "iVBORw0KGgo=", 2, 2, 8)
+  let kept = [types.User("q2"), types.Assistant("a2")]
+  let read = fn(reply, output) {
+    list.flatten([[types.User("q1")], reply, [output], kept])
+  }
+  let chat =
+    read(
+      [chat_reply("looking", "c1")],
+      types.ToolOutput("c1", "out", [picture]),
+    )
+  let log = process.new_subject()
+  let base = context(ledger, log, False, Never, [], "notes.")
+  let canonical = list.take(chat, 3)
+  let stable =
+    compaction.Context(..base, canonical_prefix: Some(fn(_) { Ok(canonical) }))
+  let prepared =
+    compaction.Prepared([fold, ..kept], Some(observation()), True, 1)
+  let assert Ok(_) = layer.compact(stable, chat, prepared)
+  let assert [_] = drain(log, [])
+  let responses =
+    read(
+      responses_reply("looking", "c1"),
+      types.ToolOutput("c1", image_codec.elision_marker("out"), []),
+    )
+  // A provider can omit reasoning, refusal text, or another saved part.
+  let projected = list.drop(responses, 2)
+  let projected = [types.User("q1"), ..projected]
+  let assert Ok(view) = layer.project(stable, projected, prepared)
+  assert view.inputs != prepared.inputs
+  let assert Ok(_) = layer.compact(stable, responses, prepared)
+  assert drain(log, []) == []
+  let rewritten =
+    compaction.Context(
+      ..base,
+      canonical_prefix: Some(fn(_) {
+        Ok([
+          types.User("q1"),
+          chat_reply("looking", "c1"),
+          types.ToolOutput("c1", "other", []),
+        ])
+      }),
+    )
+  let assert Ok(view) = layer.project(rewritten, responses, prepared)
+  assert view.inputs == prepared.inputs
+}
+
+/// Regression: an older build that compacts rewrites the notes' text and
+/// cut and leaves the digest it does not know, so after the next upgrade
+/// that digest attached its notes to a prefix that still matched. The
+/// digest binds the text and cut, so they are stale instead.
+pub fn notes_an_older_build_rewrote_are_stale_test() -> Nil {
+  let #(ledger, layer) = start()
+  let kept = [types.User("q2"), types.Assistant("a2")]
+  let history = [types.User("q1"), types.Assistant("a1"), ..kept]
+  let _ = compact_once(ledger, layer, history, kept, "notes.")
+  assert shown(ledger, layer, history, kept)
+  let cut = compaction.cut_of([types.User("q1"), types.Assistant("a1")])
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "INSERT INTO compaction_notes(session,users,fingerprint,text) VALUES(?,?,?,?) ON CONFLICT(session) DO UPDATE SET users=excluded.users,fingerprint=excluded.fingerprint,text=excluded.text",
+      [
+        sqlight.text("notes"),
+        sqlight.int(cut.users),
+        sqlight.text(cut.fingerprint),
+        sqlight.text("an older build's notes."),
+      ],
+    )
+  assert !shown(ledger, layer, history, kept)
+}
+
+/// Regression: deleting a session ran the notes cleaner's `DELETE` on a
+/// table a quarantined extension never created, which failed the deletion.
+pub fn deleting_a_session_without_the_notes_table_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(Nil) = store.query(ledger, fn(db) { cleaner()(db, "notes") })
+  Nil
+}
+
+/// The table as builds before the digest made it, with their notes, is
+/// upgraded by the extension's migration: those notes have no digest, so
+/// they are neither shown nor extended, and the next compaction writes notes
+/// that are.
+pub fn the_table_from_before_digests_is_upgraded_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "CREATE TABLE compaction_notes(session TEXT PRIMARY KEY,users INTEGER NOT NULL CHECK(users >= 0),fingerprint TEXT NOT NULL,text TEXT NOT NULL)",
+      [],
+    )
+  let kept = [types.User("q2"), types.Assistant("a2")]
+  let history = [types.User("q1"), types.Assistant("a1"), ..kept]
+  let cut = compaction.cut_of([types.User("q1"), types.Assistant("a1")])
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "INSERT INTO compaction_notes(session,users,fingerprint,text) VALUES(?,?,?,?)",
+      [
+        sqlight.text("notes"),
+        sqlight.int(cut.users),
+        sqlight.text(cut.fingerprint),
+        sqlight.text("old notes."),
+      ],
+    )
+  // Startup: the extension's tables, then its migration.
+  let assert Ok(Nil) =
+    storage.query(
+      storage.new(ledger, "notes", notes.tables),
+      extension_sql.initialise_schema,
+    )
+  let assert extension.SchemaMigration(_, _, apply) = migration()
+  let assert Ok(Nil) = store.query(ledger, apply)
+  let layer = layer()
+  assert !shown(ledger, layer, history, kept)
+  let assert [Asked(None, _, None)] =
+    compact_once(ledger, layer, history, kept, "notes.")
+  assert shown(ledger, layer, history, kept)
+}
+
+pub fn notes_survive_more_output_in_the_same_turn_test() -> Nil {
+  let #(ledger, layer) = start()
+  let first = [types.User("q"), types.Assistant("first")]
+  let assert [_] = compact_once(ledger, layer, first, [], "first notes")
+  let extra = types.Assistant("second")
+  let grown = list.append(first, [extra])
+  assert shown(ledger, layer, grown, [])
+  let assert [Asked(Some("first notes"), fresh, None)] =
+    compact_once(ledger, layer, grown, [], "updated notes")
+  assert list.contains(fresh, extra)
+  assert compact_once(ledger, layer, grown, [], "again") == []
 }

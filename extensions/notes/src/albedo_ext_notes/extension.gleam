@@ -11,10 +11,14 @@ import albedo_model as types
 import albedo_model/size
 import albedo_sdk/compaction
 import albedo_sdk/extension
+import albedo_sdk/follow
+import albedo_sdk/image_codec
+import albedo_sdk/migration
 import albedo_sdk/note
 import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sqlite
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/io
@@ -22,6 +26,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import sqlight
 
 const default_budget_tokens = 2000
 
@@ -32,9 +37,30 @@ pub type Config {
   Config(budget_tokens: Int)
 }
 
-/// The notes as last written: the history they cover, and their text.
+/// The saved cut still counts user messages for older builds. The row count
+/// records the exact end of the canonical history the notes were written from.
 type Saved {
-  Saved(cut: compaction.Cut, text: String)
+  Saved(cut: compaction.Cut, rows: Int, digest: String, text: String)
+}
+
+fn covering(
+  prefix: List(types.Input),
+  cut: compaction.Cut,
+  text: String,
+) -> String {
+  let inputs =
+    list.map(prefix, fn(input) {
+      case input {
+        types.ToolOutput(id, output, _) ->
+          types.ToolOutput(
+            id,
+            string.replace(output, image_codec.elision_marker(""), ""),
+            [],
+          )
+        _ -> input
+      }
+    })
+  compaction.fingerprint(#(inputs, cut, text))
 }
 
 fn budget() -> settings.Setting(Int) {
@@ -85,7 +111,13 @@ pub fn extension() -> extension.Extension {
           },
         ),
       ),
-      extension.CleanPlugin(extension_sql.delete_session),
+      extension.CleanPlugin(forget_session),
+      extension.FollowPlugin(follow_history),
+      extension.MigrationPlugin(extension.column_migration(
+        "notes_prefix_digest",
+        migration.Additive,
+        extension_sql.add_prefix_columns,
+      )),
     ],
     extension.schema_initialise(extension_sql.initialise_schema),
     tables: tables,
@@ -95,6 +127,35 @@ pub fn extension() -> extension.Extension {
 
 /// The table notes keeps: one rewritten summary per session.
 pub const tables = ["compaction_notes"]
+
+/// Truncated history forgets the notes, and the next compaction rewrites them
+/// from everything it evicts.
+fn follow_history(
+  context: follow.Context,
+  change: follow.Change,
+) -> Result(Nil, String) {
+  case change {
+    follow.Truncated(session, _) -> forget_session(context.db, session)
+    follow.Forked(..) | follow.WorktreeRemoved(..) | follow.WorktreeCreated ->
+      Ok(Nil)
+  }
+}
+
+/// Deletes a session's notes, for a truncated history and a deleted session
+/// alike. Both run for a quarantined extension too, which may never have
+/// created its table; then there is nothing to forget, and a deletion must
+/// not fail on it.
+fn forget_session(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use present <- result.try(extension_sql.has_notes_table(db: db))
+  case present {
+    [1] -> extension_sql.delete_session(db: db, session: session)
+    [0] -> Ok(Nil)
+    _ -> Error("could not inspect installed notes storage")
+  }
+}
 
 /// Rewrites the notes when the strategy just compacted, then puts them right
 /// after the strategy's stored folds: those change only when it compacts, so
@@ -109,12 +170,39 @@ fn apply(
 ) -> Result(compaction.Prepared, String) {
   use config <- result.try(load_config())
   use saved <- result.try(load(context.storage, context.session))
-  use #(saved, failure) <- result.try(case compacted {
-    True -> refresh(config, context, history, prepared.inputs, saved)
-    False -> Ok(#(saved, None))
+  let evicted = case compacted {
+    True -> evicted_prefix(history, prepared.inputs)
+    False -> []
+  }
+  use <- bool.guard(saved == None && evicted == [], Ok(prepared))
+  let cut = compaction.cut_of(evicted)
+  let users =
+    int.max(
+      cut.users,
+      option.unwrap(option.map(saved, fn(saved) { saved.cut.users }), 0),
+    )
+  use canonical <- result.try(case context.canonical_prefix {
+    Some(read) -> read(users)
+    None -> Ok(before_user(history, users, []))
+  })
+  let saved =
+    option.then(saved, fn(saved) {
+      let prefix =
+        list.take(before_user(canonical, saved.cut.users, []), saved.rows)
+      case
+        list.length(prefix) == saved.rows
+        && covering(prefix, saved.cut, saved.text) == saved.digest
+      {
+        True -> Some(saved)
+        False -> None
+      }
+    })
+  use #(saved, failure) <- result.try(case evicted {
+    [] -> Ok(#(saved, None))
+    _ -> refresh(config, context, history, evicted, canonical, cut, saved)
   })
   let inputs = case saved {
-    Some(Saved(_, text)) -> {
+    Some(Saved(text:, ..)) -> {
       let #(folds, rest) = list.split(prepared.inputs, prepared.folds)
       list.flatten([folds, [handoff(text)], rest])
     }
@@ -138,16 +226,24 @@ fn refresh(
   config: Config,
   context: compaction.Context,
   history: List(types.Input),
-  kept: List(types.Input),
+  evicted: List(types.Input),
+  canonical: List(types.Input),
+  cut: compaction.Cut,
   saved: Option(Saved),
 ) -> Result(#(Option(Saved), Option(String)), String) {
-  let evicted = evicted_prefix(history, kept)
+  let prefix = before_user(canonical, cut.users, [])
   let #(previous, covered) = case saved {
-    Some(Saved(cut, text)) ->
-      case compaction.resume(history, cut) {
-        Ok(#(done, _)) -> #(Some(text), list.length(done))
-        Error(_) -> #(None, 0)
+    Some(Saved(text:, ..) as saved) -> {
+      let prior = before_user(canonical, saved.cut.users, [])
+      // A provider can split a stored row. If the last covered turn grew,
+      // reread that turn in full instead of translating a row count to inputs.
+      let covered = case list.length(prior) > saved.rows, saved.cut.users {
+        True, 0 -> 0
+        True, users -> list.length(before_user(history, users - 1, []))
+        False, users -> list.length(before_user(history, users, []))
       }
+      #(Some(text), covered)
+    }
     None -> #(None, 0)
   }
   // What stays in the request starts here; a replayed rewrite names it.
@@ -157,7 +253,8 @@ fn refresh(
     fresh ->
       case write_notes(config, context, previous, fresh, kept_from) {
         Ok(text) -> {
-          let next = Saved(compaction.cut_of(evicted), text)
+          let next =
+            Saved(cut, list.length(prefix), covering(prefix, cut, text), text)
           use _ <- result.try(save(context.storage, context.session, next))
           Ok(#(Some(next), None))
         }
@@ -166,6 +263,24 @@ fn refresh(
           Ok(#(saved, Some(reason)))
         }
       }
+  }
+}
+
+/// `history`'s inputs before its user message after the first `users`, or
+/// all of it when it has no more.
+fn before_user(
+  history: List(types.Input),
+  users: Int,
+  kept: List(types.Input),
+) -> List(types.Input) {
+  case history {
+    [input, ..rest] ->
+      case compaction.is_user(input), users {
+        True, 0 -> list.reverse(kept)
+        True, _ -> before_user(rest, users - 1, [input, ..kept])
+        False, _ -> before_user(rest, users, [input, ..kept])
+      }
+    [] -> list.reverse(kept)
   }
 }
 
@@ -348,7 +463,7 @@ fn describe(
 ) -> compaction.Observation {
   let detail = case failure, saved {
     Some(reason), _ -> "; notes refresh failed: " <> reason
-    None, Some(Saved(_, text)) -> {
+    None, Some(Saved(text:, ..)) -> {
       let notes = size.total(compaction.size_inputs(sizing, [handoff(text)]))
       "; notes: "
       <> int.to_string(size.total_tokens(notes))
@@ -365,14 +480,32 @@ fn load(
   session: String,
 ) -> Result(Option(Saved), String) {
   storage.reading(handle, extension_sql.load(db: _, session: session))
+  |> albedo_sqlite.optional_first
   |> result.map(
-    list.map(_, fn(row) {
-      Saved(compaction.Cut(row.users, row.fingerprint), row.text)
+    option.then(_, fn(row) {
+      use encoded <- option.then(row.digest)
+      case string.split_once(encoded, ":") {
+        Ok(#(count, digest)) -> {
+          use rows <- option.then(option.from_result(int.parse(count)))
+          case rows > 0 {
+            True ->
+              Some(Saved(
+                compaction.Cut(row.users, row.fingerprint),
+                rows,
+                digest,
+                row.text,
+              ))
+            False -> None
+          }
+        }
+        Error(_) -> None
+      }
     }),
   )
-  |> albedo_sqlite.optional_first
 }
 
+/// Saves `saved`, with the user-message cut that builds before the input
+/// count and digest still read.
 fn save(
   handle: storage.Storage,
   session: String,
@@ -383,6 +516,7 @@ fn save(
     session: Some(session),
     users: saved.cut.users,
     fingerprint: saved.cut.fingerprint,
+    digest: Some(int.to_string(saved.rows) <> ":" <> saved.digest),
     text: saved.text,
   ))
 }
