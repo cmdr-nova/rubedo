@@ -439,7 +439,7 @@
      the sessions, instead of the whole screen. */
   .focus.docked {
     position: absolute;
-    z-index: var(--z-peek);
+    z-index: var(--z-docked-chat);
   }
   .focus.dragging {
     cursor: col-resize;

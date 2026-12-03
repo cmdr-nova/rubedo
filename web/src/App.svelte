@@ -57,14 +57,26 @@
   // slide over the canvas instead of sitting beside it, so they start hidden
   // there. On an opened foldable they are one of its two panes, so they start
   // shown. Neither choice is remembered for the desk.
-  let railOpen = $state(
-    layout.split ||
-      (!layout.compact && localStorage.getItem(RAIL_KEY) !== 'closed'),
+  let desktopRailOpen = $state(localStorage.getItem(RAIL_KEY) !== 'closed');
+  let compactRailOpen = $state(false);
+  let splitRailOpen = $state(true);
+  const railOpen = $derived(
+    layout.split
+      ? splitRailOpen
+      : layout.compact
+        ? compactRailOpen
+        : desktopRailOpen,
   );
-  $effect(() => {
-    if (layout.compact) untrack(() => (railOpen = false));
-    else if (layout.split) untrack(() => (railOpen = true));
-  });
+
+  function setRailOpen(open: boolean) {
+    if (layout.split) splitRailOpen = open;
+    else if (layout.compact) compactRailOpen = open;
+    else {
+      desktopRailOpen = open;
+      localStorage.setItem(RAIL_KEY, open ? 'open' : 'closed');
+    }
+  }
+
   const railBeside = $derived(railOpen && !layout.compact);
   let paletteOpen = $state(false);
   let paletteQuery = $state('');
@@ -140,11 +152,6 @@
     return () => {
       current = false;
     };
-  });
-
-  $effect(() => {
-    if (!layout.compact && !layout.split)
-      localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed');
   });
 
   // The MCP store stays fresh even with Settings closed, so the gear button
@@ -493,7 +500,7 @@
       category: 'session',
       label: 'toggle sidebar',
       hint: '[',
-      run: () => (railOpen = !railOpen),
+      run: () => setRailOpen(!railOpen),
     },
     {
       category: 'session',
@@ -1046,7 +1053,7 @@
       else return;
       return event.preventDefault();
     }
-    if (event.key === '[') railOpen = !railOpen;
+    if (event.key === '[') setRailOpen(!railOpen);
     else if (event.key === '{') boards.step(-1);
     else if (event.key === '}') boards.step(1);
     else if (event.key === 'F2') boards.renaming = boards.active;
@@ -1117,7 +1124,7 @@
           class="icon rail-toggle"
           aria-label={railOpen ? 'Hide sessions' : 'Show sessions'}
           title="{railOpen ? 'Hide' : 'Show'} sessions ([)"
-          onclick={() => (railOpen = !railOpen)}
+          onclick={() => setRailOpen(!railOpen)}
         >
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
             ><rect
@@ -1243,13 +1250,13 @@
           class="scrim"
           tabindex="-1"
           aria-label="Hide sessions"
-          onclick={() => (railOpen = false)}
+          onclick={() => setRailOpen(false)}
         ></button>
         <div class="drawer">
           <Rail
             bind:search
-            onnew={() => ((railOpen = false), (newOpen = true))}
-            onopen={() => (railOpen = false)}
+            onnew={() => (setRailOpen(false), (newOpen = true))}
+            onopen={() => setRailOpen(false)}
           />
         </div>
       {/if}
@@ -1262,7 +1269,14 @@
             !peekEl?.contains(event.relatedTarget as Node) &&
             unpeek()}
         >
-          <Rail bind:search onnew={() => (newOpen = true)} />
+          <Rail
+            bind:search
+            onnew={() => (newOpen = true)}
+            onopen={(session) => {
+              peek = false;
+              if (layout.split) layout.focusSession(session.id);
+            }}
+          />
         </div>
       {/if}
       {#if layout.focus && layout.split}

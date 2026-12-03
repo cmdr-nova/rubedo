@@ -1154,7 +1154,7 @@ and no chips above the composer.
 [`keyboard.ts`](../web/src/lib/keyboard.ts) decides whether there are keys to
 press: at once for a mouse or trackpad (`any-hover: hover` or
 `any-pointer: fine`), or for a keyboard alone once a key is pressed outside a
-text field, which it remembers in local storage. Until then `<html>` carries
+text field. Touch input clears that signal. Until then `<html>` carries
 `data-touch`, and the top bar, rail and empty board hide keyboard hints while
 the canvas bar lists drag, pinch and double-tap instead of keys. The empty board
 says double-tap or double-click by the pointer alone. Coarse pointers get larger

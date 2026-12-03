@@ -21,6 +21,7 @@
   --z-window-menu: 3;
   --z-board-controls: 4;
   /* over the board */
+  --z-docked-chat: 19;
   --z-peek: 20;
   --z-zen: 40;
   --z-pane: 50;

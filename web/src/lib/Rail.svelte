@@ -64,7 +64,9 @@
   // Where a finger is the pointer, what waits on you comes first with its
   // yes and no, as on the phone, and leaves the dated sections below.
   const needs = $derived(
-    layout.coarse && !query ? triage(visible, notifications.unread).needs : [],
+    layout.coarse && !query && !filter.hasTyped
+      ? triage(visible, notifications.unread).needs
+      : [],
   );
   const waiting = $derived(new Set(needs.map(({ session }) => session.id)));
   // Grouped as the terminal groups them: pinned, then by when they last moved.
@@ -169,8 +171,10 @@
     event.preventDefault();
     const first =
       visible[0] ??
-      (query || filter.effective.archived ? archived[0] : undefined);
-    if (first) boards.openSession(first);
+      (query || filter.hasTyped || filter.effective.archived
+        ? archived[0]
+        : undefined);
+    if (first) open(first);
   }
 
   // An open session's window is shown and selected, and pulses once, so it
