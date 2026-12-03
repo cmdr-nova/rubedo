@@ -11,6 +11,7 @@ import albedo_clock
 import albedo_json
 import albedo_sdk/hosts
 import albedo_web/accept
+import albedo_web/etag
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -24,7 +25,8 @@ import gleam/http/response
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/string
 import gleam/string_tree
@@ -251,13 +253,55 @@ pub fn resource(url: String, etag: String, value: json.Json) -> json.Json {
 
 /// Quoted ID/revision validator for a trusted namespace, without hashing.
 pub fn revision_etag(namespace: String, id: Int, revision: Int) -> String {
-  "\""
-  <> namespace
-  <> "-"
-  <> int.to_string(id)
-  <> "-"
-  <> int.to_string(revision)
-  <> "\""
+  revision_etag_key(namespace, int.to_string(id), revision)
+}
+
+/// Quoted string-ID/revision validator for a trusted namespace, without hashing.
+pub fn revision_etag_key(
+  namespace: String,
+  id: String,
+  revision: Int,
+) -> String {
+  "\"" <> namespace <> "-" <> id <> "-" <> int.to_string(revision) <> "\""
+}
+
+/// The strong validator for a representation: its quoted SHA-256, so any
+/// change to `value` is a new ETag. Pass the representation without its own
+/// `etag` field.
+pub fn content_etag(value: json.Json) -> String {
+  etag.strong(json.to_string(value))
+}
+
+/// Encode a JSON reply with an `etag` header.
+pub fn reply_with_etag(
+  status: Int,
+  etag: String,
+  value: json.Json,
+) -> response.Response(mist.ResponseData) {
+  reply(status, value)
+  |> response.set_header("etag", etag)
+}
+
+/// Encode a `201 Created` JSON reply with a `location` header. A mutation
+/// envelope carries its resource's validator in the body, so it sends no
+/// `etag` header.
+pub fn created(
+  location: String,
+  value: json.Json,
+) -> response.Response(mist.ResponseData) {
+  reply(201, value)
+  |> response.set_header("location", location)
+}
+
+/// Encode a `201 Created` JSON reply with `location` and `etag` headers, for
+/// a created resource whose representation is the body itself.
+pub fn created_with_etag(
+  location: String,
+  etag: String,
+  value: json.Json,
+) -> response.Response(mist.ResponseData) {
+  created(location, value)
+  |> response.set_header("etag", etag)
 }
 
 pub type Notification {
@@ -312,6 +356,31 @@ pub fn page_state_code(error: PageStateError) -> String {
   case error {
     ContinuationExpired -> "continuation_expired"
     ContinuationInvalid -> "invalid_continuation"
+  }
+}
+
+/// The HTTP failure for a rejected pagination continuation token.
+pub fn page_failure(error: PageStateError) -> Failure {
+  Failure(400, page_state_code(error), case error {
+    ContinuationExpired -> "pagination continuation expired"
+    ContinuationInvalid ->
+      "pagination continuation does not belong to this resource and query"
+  })
+}
+
+/// Decode and verify the optional `next` continuation token in `query` for
+/// `binding`.
+pub fn page_cursor(
+  secret: String,
+  query: List(#(String, String)),
+  binding: String,
+) -> Result(Option(String), Failure) {
+  case list.key_find(query, "next") {
+    Error(_) -> Ok(None)
+    Ok(token) ->
+      page_state(secret, binding, token)
+      |> result.map(Some)
+      |> result.map_error(page_failure)
   }
 }
 
@@ -529,15 +598,42 @@ pub fn bounded_string(maximum: Int, nonempty: Bool) -> decode.Decoder(String) {
   }
 }
 
+/// Decode a strict JSON payload from `bytes`, refusing duplicate keys and
+/// trailing content.
+pub fn strict_json_bytes(bytes: BitArray) -> Result(Dynamic, Failure) {
+  strict_json(bytes) |> result.map_error(invalid)
+}
+
+/// Validate allowed object keys on a parsed JSON value and decode it.
+pub fn body_from(
+  raw: Dynamic,
+  allowed: List(String),
+  decoder: decode.Decoder(value),
+) -> Result(value, Failure) {
+  use _ <- result.try(object_fields(raw, allowed))
+  decode.run(raw, decoder)
+  |> result.replace_error(invalid("request fields have invalid values"))
+}
+
+/// Decode a required JSON body already parsed by the route matcher.
+pub fn matched_body(
+  matched: Matched,
+  allowed: List(String),
+  decoder: decode.Decoder(value),
+) -> Result(value, Failure) {
+  case matched.body {
+    Some(raw) -> body_from(raw, allowed, decoder)
+    None -> Error(invalid("request body is required"))
+  }
+}
+
 pub fn body(
   req: request.Request(BitArray),
   allowed: List(String),
   decoder: decode.Decoder(value),
 ) -> Result(value, Failure) {
   use value <- result.try(json_body(req))
-  use _ <- result.try(object_fields(value, allowed))
-  decode.run(value, decoder)
-  |> result.replace_error(invalid("request fields have invalid values"))
+  body_from(value, allowed, decoder)
 }
 
 /// Read JSON with strict syntax and duplicate-key checks, leaving field policy to the caller.
@@ -568,7 +664,7 @@ pub fn json_body(req: request.Request(BitArray)) -> Result(Dynamic, Failure) {
         "a JSON content type is required",
       ))
   })
-  strict_json(req.body) |> result.map_error(invalid)
+  strict_json_bytes(req.body)
 }
 
 /// Decode a request object, rejecting duplicate and unknown fields.
@@ -577,10 +673,8 @@ pub fn decode_json(
   allowed: List(String),
   decoder: decode.Decoder(value),
 ) -> Result(value, Failure) {
-  use value <- result.try(strict_json(bytes) |> result.map_error(invalid))
-  use _ <- result.try(object_fields(value, allowed))
-  decode.run(value, decoder)
-  |> result.replace_error(invalid("request fields have invalid values"))
+  use value <- result.try(strict_json_bytes(bytes))
+  body_from(value, allowed, decoder)
 }
 
 pub fn empty_body(req: request.Request(BitArray)) -> Result(Nil, Failure) {
@@ -624,21 +718,51 @@ pub fn integer_parameter(
   }
 }
 
+/// Parse an optional `limit` query parameter within `1..maximum`, returning
+/// `default` when omitted.
+pub fn limit_parameter(
+  fields: List(#(String, String)),
+  default: Int,
+  maximum: Int,
+) -> Result(Int, Failure) {
+  case list.key_find(fields, "limit") {
+    Error(_) -> Ok(default)
+    Ok(value) ->
+      case int.parse(value) {
+        Ok(number) if number >= 1 && number <= maximum -> Ok(number)
+        _ ->
+          Error(invalid(
+            "limit must be between 1 and " <> int.to_string(maximum),
+          ))
+      }
+  }
+}
+
 pub fn require_match(
   req: request.Request(a),
   current: String,
 ) -> Result(Nil, Failure) {
-  case request.get_header(req, "if-match") {
-    Error(_) ->
-      Error(Failure(428, "precondition_required", "If-Match is required"))
-    Ok(observed) if observed == current -> Ok(Nil)
-    Ok(_) ->
+  use observed <- result.try(if_match(req))
+  case observed == current {
+    True -> Ok(Nil)
+    False ->
       Error(Failure(
         412,
         "precondition_failed",
         "the observed resource has changed",
       ))
   }
+}
+
+/// The ETag a write observed, for a handler that compares it where it reads
+/// the resource, as inside the write's transaction; 428 without one.
+pub fn if_match(req: request.Request(a)) -> Result(String, Failure) {
+  request.get_header(req, "if-match")
+  |> result.replace_error(Failure(
+    428,
+    "precondition_required",
+    "If-Match is required",
+  ))
 }
 
 pub fn require_creation(req: request.Request(a)) -> Result(Nil, Failure) {
@@ -736,4 +860,215 @@ fn negotiate(req: request.Request(a), live: Bool) -> Result(Bool, Failure) {
 
 pub fn scalar_prefix(text: String, limit: Int) -> String {
   scalars.take(text, limit)
+}
+
+/// One segment in a declarative route pattern.
+pub type Segment {
+  /// Matches an exact literal path segment.
+  Lit(String)
+  /// Captures a single path segment.
+  Param
+  /// Matches zero or more trailing segments in tail position, capturing
+  /// them joined with `"/"` (or `""` when empty). Non-tail `Rest` fails closed.
+  Rest
+}
+
+/// Which response media types a declarative route serves.
+pub type Representation {
+  JsonRepresentation
+  EventRepresentation
+  JsonOrEvents
+  AnyRepresentation
+}
+
+/// What request body validation `dispatch` runs before calling a route handler.
+pub type BodyKind {
+  JsonBody
+  EmptyBody
+  RawBody
+}
+
+/// Which query parameters a declarative route accepts.
+pub type Query {
+  /// Only these names, each at most once. Anything else is a `400`.
+  Query(List(String))
+  /// Any query, unread, as a static file server ignores a cache-busting
+  /// `?v=2`. `Matched.query` is empty.
+  IgnoredQuery
+}
+
+/// Request parts extracted and validated by `dispatch`.
+pub type Matched {
+  Matched(
+    params: List(String),
+    query: List(#(String, String)),
+    body: Option(Dynamic),
+    wants_events: Bool,
+  )
+}
+
+/// A declarative HTTP route handled by `dispatch`.
+pub type Route(ctx) {
+  Route(
+    method: http.Method,
+    path: List(Segment),
+    representation: Representation,
+    query: Query,
+    body: BodyKind,
+    handle: fn(ctx, request.Request(BitArray), Matched) ->
+      Result(response.Response(mist.ResponseData), Failure),
+  )
+}
+
+/// Match `path` against `pattern`, returning captured `Param` and trailing
+/// `Rest` strings in pattern order. `Rest` matches only in tail position and
+/// appends the remaining segments joined with `"/"` (or `""` when empty);
+/// non-tail `Rest` fails closed.
+pub fn match_segments(
+  pattern: List(Segment),
+  path: List(String),
+) -> Option(List(String)) {
+  match_segments_acc(pattern, path, [])
+}
+
+fn match_segments_acc(
+  pattern: List(Segment),
+  path: List(String),
+  acc: List(String),
+) -> Option(List(String)) {
+  case pattern, path {
+    [], [] -> Some(list.reverse(acc))
+    [Rest], rest -> Some(list.reverse([string.join(rest, "/"), ..acc]))
+    [Rest, ..], _ -> None
+    [Lit(expected), ..pat_rest], [actual, ..path_rest] if expected == actual ->
+      match_segments_acc(pat_rest, path_rest, acc)
+    [Param, ..pat_rest], [actual, ..path_rest] ->
+      match_segments_acc(pat_rest, path_rest, [actual, ..acc])
+    _, _ -> None
+  }
+}
+
+/// Return a `405 Method Not Allowed` problem response with an `Allow` header
+/// listing the distinct uppercase `allowed` methods in order.
+pub fn method_not_allowed(
+  allowed: List(http.Method),
+  detail: String,
+) -> response.Response(mist.ResponseData) {
+  let allow =
+    allowed
+    |> list.unique
+    |> list.map(fn(method) { string.uppercase(http.method_to_string(method)) })
+    |> string.join(", ")
+  fail(Failure(405, "method_not_allowed", detail))
+  |> response.set_header("allow", allow)
+}
+
+/// Match `req` against `routes` for `path`, validating method, `Accept`,
+/// query parameters, and request body before invoking the matching handler.
+/// When patterns of different shapes match one path, only the most specific
+/// ones name the resource: a literal segment outranks a `Param`, which
+/// outranks `Rest`, and a pattern that ends outranks a `Rest` that matched
+/// nothing. So a literal route's methods alone decide `405` and
+/// `Allow`, even where a wildcard would also match.
+pub fn dispatch(
+  routes: List(Route(ctx)),
+  ctx: ctx,
+  path: List(String),
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let path_matches =
+    list.filter_map(routes, fn(route) {
+      match_segments(route.path, path)
+      |> option.map(fn(params) { #(route, params) })
+      |> option.to_result(Nil)
+    })
+    |> most_specific
+  case path_matches {
+    [] -> fail(Failure(404, "not_found", "resource not found"))
+    _ ->
+      case
+        list.find(path_matches, fn(entry) { { entry.0 }.method == req.method })
+      {
+        Error(Nil) -> {
+          let allowed =
+            list.map(path_matches, fn(entry) { { entry.0 }.method })
+            |> list.unique
+          method_not_allowed(allowed, "method is not allowed for this resource")
+        }
+        Ok(#(route, params)) -> {
+          let outcome = {
+            use events <- result.try(case route.representation {
+              JsonRepresentation -> accepts_json(req) |> result.replace(False)
+              EventRepresentation -> accepts_events(req) |> result.replace(True)
+              JsonOrEvents -> wants_events(req)
+              AnyRepresentation -> Ok(False)
+            })
+            use query <- result.try(case route.query {
+              Query(allowed) -> parameters(req, allowed)
+              IgnoredQuery -> Ok([])
+            })
+            use body <- result.try(case route.body {
+              JsonBody -> json_body(req) |> result.map(Some)
+              EmptyBody -> empty_body(req) |> result.replace(None)
+              RawBody -> Ok(None)
+            })
+            route.handle(ctx, req, Matched(params, query, body, events))
+          }
+          case outcome {
+            Ok(reply) -> reply
+            Error(failure) -> fail(failure)
+          }
+        }
+      }
+  }
+}
+
+/// The matches whose patterns rank highest, in their declared order.
+fn most_specific(
+  matches: List(#(Route(ctx), List(String))),
+) -> List(#(Route(ctx), List(String))) {
+  let ranked =
+    list.map(matches, fn(entry) { #(specificity({ entry.0 }.path), entry) })
+  let best =
+    list.fold(ranked, [], fn(best, item) {
+      case compare_ranks(item.0, best) {
+        order.Gt -> item.0
+        _ -> best
+      }
+    })
+  list.filter_map(ranked, fn(item) {
+    case item.0 == best {
+      True -> Ok(item.1)
+      False -> Error(Nil)
+    }
+  })
+}
+
+/// Each segment's rank, then the pattern's end, which ranks above `Rest`: a
+/// trailing `Rest` also matches the path that stops before it, and there the
+/// pattern that ends names the resource, so `/x` outranks `/x/*` for `/x`.
+fn specificity(pattern: List(Segment)) -> List(Int) {
+  list.map(pattern, fn(segment) {
+    case segment {
+      Lit(_) -> 3
+      Param -> 2
+      Rest -> 0
+    }
+  })
+  |> list.append([1])
+}
+
+/// Segment by segment. Two patterns that match one path differ in length only
+/// by a `Rest` that matched nothing, which the end marker outranks.
+fn compare_ranks(left: List(Int), right: List(Int)) -> order.Order {
+  case left, right {
+    [], [] -> order.Eq
+    [], _ -> order.Lt
+    _, [] -> order.Gt
+    [l, ..left], [r, ..right] ->
+      case int.compare(l, r) {
+        order.Eq -> compare_ranks(left, right)
+        other -> other
+      }
+  }
 }
