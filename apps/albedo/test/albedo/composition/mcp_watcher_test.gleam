@@ -8,10 +8,10 @@
 //// until the watcher is replaced.
 
 import albedo/composition/mcp_owner_support
-import albedo_ext_mcp/owned
 import albedo_ext_mcp/watcher
 import albedo_property
 import albedo_sdk/extension
+import albedo_sdk/worker
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -73,14 +73,14 @@ pub fn queued_turn_end_uses_first_callback_and_runtime_death_stops_watcher_test(
   })
   watcher.observe(observer, True, fn(_) { process.send(wrong, Nil) })
   watcher.observe(observer, False, fn(_) { process.send(wrong, Nil) })
-  let adopt = fn() { owned.adopt(watcher.handle(watching)) }
+  let adopt = fn() { worker.adopt_handle(watcher.handle(watching)) }
   mcp_owner_support.on_runtime(runtime, adopt) |> should.equal(Ok(Nil))
   process.receive(refreshed, 5000)
   |> should.equal(Ok("MCP server a changed what it offers"))
   // The same sender's next adoption is answered after the queued activity.
   mcp_owner_support.on_runtime(runtime, adopt) |> should.equal(Ok(Nil))
   process.receive(wrong, 0) |> should.equal(Error(Nil))
-  let monitor = process.monitor(owned.pid(watcher.handle(watching)))
+  let monitor = process.monitor(worker.pid(watcher.handle(watching)))
   mcp_owner_support.kill_wait(runtime.pid)
   mcp_owner_support.down(monitor) |> should.equal(process.Normal)
 }

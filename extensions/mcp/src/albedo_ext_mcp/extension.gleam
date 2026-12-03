@@ -68,17 +68,6 @@ type Config {
   Config(servers: Dict(String, Server), retry_ms: Int)
 }
 
-type Definition {
-  Definition(
-    name: String,
-    server: String,
-    kind: String,
-    tool: String,
-    description: String,
-    parameters: Json,
-  )
-}
-
 fn retry() -> settings.Setting(Int) {
   settings.whole(
     "retryMs",
@@ -394,12 +383,12 @@ fn finish_preparation(
   warnings: List(String),
   observe: fn(extension.Session, extension.SessionEvent) -> Nil,
 ) -> Result(extension.Owned, String) {
-  case decode_definitions(bundle.definitions(handle)) {
+  case bundle.validate_definitions(handle) {
     Error(error) -> {
       bundle.close(bundle.closer(handle))
       Error(error)
     }
-    Ok(_) -> {
+    Ok(Nil) -> {
       // Lifecycle callbacks need only the process handles, not the catalogue.
       let closer = bundle.closer(handle)
       Ok(
@@ -438,10 +427,9 @@ fn route(
     args,
     fn(method, args) {
       case string.split_once(method, ".") {
-        Ok(#(_, "list")) ->
-          json.parse(bundle.definitions(handle), decode.dynamic)
-          |> result.map(types.encode_value)
-          |> result.replace_error(#("mcp", "MCP catalogue is invalid"))
+        Ok(#(_, "list")) -> {
+          bundle.definitions_json(handle)
+        }
         Ok(#(_, "call")) -> {
           let decoder = {
             use name <- decode.field("name", decode.string)
@@ -454,13 +442,7 @@ fn route(
               "mcp.call needs name and arguments",
             )),
           )
-          use advertised <- result.try(
-            resolve_name(handle, name)
-            |> result.replace_error(#(
-              "unknown",
-              "unknown MCP operation; mcp.tools() lists them",
-            )),
-          )
+          use advertised <- result.try(bundle.resolve_name(handle, name))
           use value <- result.try(
             bundle.call(
               handle,
@@ -478,47 +460,6 @@ fn route(
     },
     fn(failure) { failure },
   )
-}
-
-/// The advertised name `name` means: itself, or the one operation
-/// `server/tool` names.
-fn resolve_name(handle: Bundle, name: String) -> Result(String, Nil) {
-  let definitions =
-    decode_definitions(bundle.definitions(handle)) |> result.unwrap([])
-  let matches = case string.split(name, "/") {
-    [server, tool] ->
-      list.filter(definitions, fn(definition) {
-        definition.name == name
-        || { definition.server == server && definition.tool == tool }
-      })
-    _ -> list.filter(definitions, fn(definition) { definition.name == name })
-  }
-  case matches {
-    [definition] -> Ok(definition.name)
-    _ -> Error(Nil)
-  }
-}
-
-fn decode_definitions(value: String) -> Result(List(Definition), String) {
-  json.parse(value, decode.list(definition_decoder()))
-  |> result.replace_error("MCP discovery returned invalid tool definitions")
-}
-
-fn definition_decoder() -> decode.Decoder(Definition) {
-  use name <- decode.field("name", decode.string)
-  use server <- decode.field("server", decode.string)
-  use kind <- decode.field("kind", decode.string)
-  use tool <- decode.field("tool", decode.string)
-  use description <- decode.field("description", decode.string)
-  use parameters <- decode.field("parameters", decode.dynamic)
-  decode.success(Definition(
-    name,
-    server,
-    kind,
-    tool,
-    description,
-    types.encode_value(parameters),
-  ))
 }
 
 fn encode_config(config: Config) -> String {

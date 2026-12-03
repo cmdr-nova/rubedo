@@ -3,8 +3,8 @@
 
 import albedo_clock
 import albedo_ext_mcp/endpoint
-import albedo_ext_mcp/owned
 import albedo_sdk/extension
+import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -75,10 +75,12 @@ pub fn refresh_reason(state: State, turn_ended: Bool) -> Option(String) {
 // until the session takes it (which closes this handle and with it the
 // watcher).
 
+const start_ms = 5000
+
 /// A running watcher, as its bundle holds it.
 pub opaque type Watcher {
   Watcher(
-    handle: owned.Handle,
+    handle: worker.Handle,
     changes: Subject(String),
     events: Subject(Event),
   )
@@ -95,7 +97,7 @@ type Event {
 }
 
 type Next {
-  Signal(owned.Signal)
+  Signal(worker.Signal)
   Changed(String)
   Observed(Event)
 }
@@ -107,8 +109,9 @@ pub fn start(
   retry_ms: Int,
 ) -> Result(Watcher, Nil) {
   use #(handle, #(changes, events)) <- result.map(
-    owned.start(
+    worker.spawn_owned(
       owner,
+      start_ms,
       fn() {
         let inboxes = #(process.new_subject(), process.new_subject())
         Ok(#(inboxes, inboxes))
@@ -128,7 +131,7 @@ pub fn start(
   Watcher(handle, changes, events)
 }
 
-pub fn handle(watcher: Watcher) -> owned.Handle {
+pub fn handle(watcher: Watcher) -> worker.Handle {
   watcher.handle
 }
 
@@ -156,18 +159,18 @@ fn watch(
   events: Subject(Event),
   offline: List(#(String, Dynamic)),
   policy: State,
-  lifetime: owned.Lifetime,
+  lifetime: worker.Lifetime,
 ) -> Nil {
   let next =
-    owned.signals(lifetime)
+    worker.signals(lifetime)
     |> process.map_selector(Signal)
     |> process.select_map(changes, Changed)
     |> process.select_map(events, Observed)
     |> process.selector_receive_forever
   case next {
-    Signal(owned.Ended) -> Nil
-    Signal(owned.Adoption(caller, reply)) -> {
-      owned.acknowledge(lifetime, caller, reply)
+    Signal(worker.Ended) -> Nil
+    Signal(worker.Adoption(caller, reply)) -> {
+      worker.acknowledge(lifetime, caller, reply)
       watch(changes, events, offline, policy, lifetime)
     }
     Changed(name) ->

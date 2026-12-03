@@ -12,10 +12,10 @@ import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
 import albedo_ext_mcp/connection
 import albedo_ext_mcp/endpoint
-import albedo_ext_mcp/owned
 import albedo_ext_mcp/watcher
 import albedo_ports/subprocess
 import albedo_sdk/extension
+import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -291,8 +291,8 @@ fn cleanup(preparer: Preparer, runtime: Runtime) -> Nil {
 fn worker_pids(closer: bundle.Closer) -> List(Pid) {
   let #(links, watching) = bundle.workers(closer)
   [
-    owned.pid(watcher.handle(watching)),
-    ..list.map(links, fn(link) { owned.pid(connection.handle(link)) })
+    worker.pid(watcher.handle(watching)),
+    ..list.map(links, fn(link) { worker.pid(connection.handle(link)) })
   ]
 }
 
@@ -453,7 +453,7 @@ fn cold(mode: Cold) -> Nil {
           })
           // Refused, and answered only after the queued business, which
           // must still wait for the runtime.
-          owned.adopt(watcher.handle(watching)) |> should.be_error
+          worker.adopt_handle(watcher.handle(watching)) |> should.be_error
           quiet(refreshed, 0)
           case mode {
             RuntimeBefore -> mcp_owner_support.kill_wait(runtime.pid)
@@ -665,7 +665,7 @@ fn attempt(mode: Attempt) -> Nil {
   let assert #(Ok(prepared), _) = prepared(preparer)
   let closer = bundle.closer(prepared)
   let link = only_link(closer)
-  let connector = owned.pid(connection.handle(link))
+  let connector = worker.pid(connection.handle(link))
   mcp_owner_support.on_runtime(runtime, fn() { bundle.adopt(closer) })
   |> should.equal(Ok(Nil))
   case refreshing {
@@ -699,7 +699,7 @@ fn attempt(mode: Attempt) -> Nil {
       let reply = process.new_subject()
       process.send(connection.inbox(link), connection.Request(reply))
       // A refused adoption is answered after the queued request.
-      owned.adopt(connection.handle(link)) |> should.be_error
+      worker.adopt_handle(connection.handle(link)) |> should.be_error
       mcp_owner_support.kill_wait(worker)
       process.receive(reply, 5000) |> should.equal(Ok(connection.Unavailable))
       assert_down(client_resources)
@@ -740,7 +740,7 @@ fn attempt(mode: Attempt) -> Nil {
           endpoint.Owner(connector),
         )
       let late_resources = resources([endpoint.pid(late)])
-      owned.stop(connection.handle(link))
+      worker.stop(connection.handle(link))
       process.send(
         connection.inbox(link),
         connection.Dialled(
@@ -838,7 +838,7 @@ fn transfer_attempt(mode: Transfer) -> Nil {
   let client_resources = resources([client_pid])
   let reply = process.new_subject()
   process.send(connection.inbox(link), connection.Request(reply))
-  owned.adopt(connection.handle(link)) |> should.be_error
+  worker.adopt_handle(connection.handle(link)) |> should.be_error
   release(discovering)
   let transferring = held(at, "transfer")
   process.is_alive(worker) |> should.be_true

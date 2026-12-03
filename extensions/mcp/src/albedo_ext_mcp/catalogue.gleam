@@ -272,7 +272,7 @@ fn operation(
   )
 }
 
-fn kind_name(kind: Kind) -> String {
+pub fn kind_name(kind: Kind) -> String {
   case kind {
     Tool -> "tool"
     Resource -> "resource"

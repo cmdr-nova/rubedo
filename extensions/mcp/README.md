@@ -83,7 +83,12 @@ Cold clients monitor both the preparer and runtime before opening their
 transport through discovery and caching, then transfer ownership to a connector
 before preparation returns. The host closes connections when the contribution
 closes. [`bundle.gleam`](src/albedo_ext_mcp/bundle.gleam) owns preparation
-entrypoints, calls, adoption, close, and settings and editor probes.
+entrypoints, calls, adoption, close, settings and editor probes, and in-memory
+tool definition compilation and lookup (`compile_definitions`,
+`validate_definitions`, `definitions_json`, `resolve_name`). Definitions are
+validated once in `finish_preparation`, and `mcp.list` and `mcp.call` serve them
+from memory without serializing or re-parsing the catalogue JSON on every
+request.
 
 Server names, descriptions, and results are untrusted data. An interrupted or
 failed call may still have caused external effects, so inspect state before
@@ -222,11 +227,13 @@ waiters, and monitors. [`watcher.gleam`](src/albedo_ext_mcp/watcher.gleam)
 probes offline servers only on session activity (no idle timer) and refreshes
 between turns.
 
-[`owned.gleam`](src/albedo_ext_mcp/owned.gleam) starts connectors and the
-watcher monitoring both preparer and runtime. Until runtime adoption, only
-adoption and stop are handled while other messages queue. Adoption drops the
-preparer monitor and binds lifetime to the runtime, and `bundle.close` stops all
-owned processes within one shared deadline
+[`worker.gleam`](../../packages/albedo_sdk/src/albedo_sdk/worker.gleam)
+(`albedo_sdk/worker`) starts connectors and the watcher via
+`worker.spawn_owned`, monitoring both preparer and runtime. Until runtime
+adoption, only adoption and stop are handled while other messages queue.
+Adoption (`worker.adopt_handle`) drops the preparer monitor and binds lifetime
+to the runtime, and `bundle.close` stops all owned processes within one shared
+deadline (`worker.close_all`)
 ([lifecycle boundaries](../../robot-docs/contributing.md#preserve-extension-lifecycle-boundaries)).
 `endpoint.Seams` supplies the test hooks used by
 [`mcp_ownership_test.gleam`](../../apps/albedo/test/albedo/composition/mcp_ownership_test.gleam).

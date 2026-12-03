@@ -9,15 +9,16 @@ import albedo_ext_mcp/client
 import albedo_ext_mcp/connection.{type Link}
 import albedo_ext_mcp/dispatch
 import albedo_ext_mcp/endpoint.{type Seams}
-import albedo_ext_mcp/owned
 import albedo_ext_mcp/preparation.{type Joined}
 import albedo_ext_mcp/secrets
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/watcher.{type Watcher}
+import albedo_model as types
 import albedo_protect
 import albedo_sdk/capabilities
 import albedo_sdk/editor_mcp
 import albedo_sdk/extension
+import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -27,10 +28,18 @@ import gleam/option.{type Option, None}
 import gleam/result
 import gleam/string
 
+/// Precomputed in-memory tool definitions and operation lookup for one bundle.
+pub opaque type Definitions {
+  Definitions(
+    operations: List(catalogue.Operation),
+    encoded: Result(json.Json, String),
+  )
+}
+
 pub opaque type Bundle {
   Bundle(
     links: List(Link),
-    operations: List(catalogue.Operation),
+    definitions: Definitions,
     offline: List(String),
     sign_in: List(String),
     watcher: Watcher,
@@ -50,6 +59,18 @@ pub type Lookup =
 const invalid_configuration = "MCP configuration is invalid"
 
 const invalid_overlay = "editor MCP servers are invalid"
+
+const invalid_definitions = "MCP discovery returned invalid tool definitions"
+
+const invalid_catalogue_error = #("mcp", "MCP catalogue is invalid")
+
+const unknown_operation_error = #(
+  "unknown",
+  "unknown MCP operation; mcp.tools() lists them",
+)
+
+/// The extra time close gives every stopping worker together.
+const close_slack_ms = 500
 
 /// Configured servers for one session. `lookup(name, fingerprint)` answers a
 /// server's last saved catalogue and `save(name, fingerprint, catalogue)`
@@ -303,17 +324,147 @@ fn finish(
         |> result.replace_error("MCP connector did not start")
       }
       let close_links = fn(links) { close(Closer(links, watcher)) }
+      let compiled = compile_definitions(operations)
       case preparation.links(joined, link, close_links) {
         Ok(links) ->
-          Ok(Bundle(links, operations, unavailable, sign_in, watcher, context))
+          Ok(Bundle(
+            links:,
+            definitions: compiled,
+            offline: unavailable,
+            sign_in:,
+            watcher:,
+            context:,
+          ))
         Error(_) -> Error(invalid)
       }
     }
   }
 }
 
+/// Validates `operations` and builds their JSON definition list once in
+/// memory so `mcp.list` and `mcp.call` never serialize and re-parse the
+/// full catalogue.
+pub fn compile_definitions(
+  operations: List(catalogue.Operation),
+) -> Definitions {
+  let encoded =
+    albedo_protect.attempt(fn() {
+      list.try_map(operations, operation_definition)
+      |> result.map(json.preprocessed_array)
+    })
+    |> result.unwrap(Error(invalid_definitions))
+  Definitions(operations:, encoded:)
+}
+
+fn operation_definition(
+  operation: catalogue.Operation,
+) -> Result(json.Json, String) {
+  case
+    decode.run(operation.schema, decode.dict(decode.string, decode.dynamic))
+  {
+    Error(_) -> Error(invalid_definitions)
+    Ok(_) -> {
+      let parameters = types.encode_value(operation.schema)
+      Ok(
+        json.object([
+          #("name", json.string(operation.advertised)),
+          #("server", json.string(operation.server)),
+          #("kind", json.string(catalogue.kind_name(operation.kind))),
+          #("tool", json.string(operation.raw)),
+          #("description", json.string(operation.description)),
+          #("parameters", parameters),
+        ]),
+      )
+    }
+  }
+}
+
+/// Validates a bundle's precomputed definitions once before exposing routes.
+pub fn validate_definitions(bundle: Bundle) -> Result(Nil, String) {
+  validate_compiled_definitions(bundle.definitions)
+}
+
+/// Validates precomputed `Definitions`.
+pub fn validate_compiled_definitions(
+  definitions: Definitions,
+) -> Result(Nil, String) {
+  definitions.encoded |> result.replace(Nil)
+}
+
+/// Returns the precomputed JSON definition list for `mcp.list`.
+pub fn definitions_json(
+  bundle: Bundle,
+) -> Result(json.Json, #(String, String)) {
+  compiled_definitions_json(bundle.definitions)
+}
+
+/// Returns the precomputed JSON definition list from compiled `Definitions`.
+pub fn compiled_definitions_json(
+  definitions: Definitions,
+) -> Result(json.Json, #(String, String)) {
+  definitions.encoded |> result.replace_error(invalid_catalogue_error)
+}
+
+/// Resolves `name` (an exact advertised operation name or `server/tool`)
+/// directly from the bundle's in-memory operations.
+pub fn resolve_name(
+  bundle: Bundle,
+  name: String,
+) -> Result(String, #(String, String)) {
+  resolve_definition_name(bundle.definitions, name)
+}
+
+/// Resolves `name` against compiled in-memory `Definitions`, returning
+/// `"unknown"` when missing or ambiguous.
+pub fn resolve_definition_name(
+  definitions: Definitions,
+  name: String,
+) -> Result(String, #(String, String)) {
+  case definitions.encoded {
+    Error(_) -> Error(unknown_operation_error)
+    Ok(_) -> {
+      let matches = case string.split(name, "/") {
+        [server, tool] ->
+          list.filter(definitions.operations, fn(operation) {
+            operation.advertised == name
+            || { operation.server == server && operation.raw == tool }
+          })
+        _ ->
+          list.filter(definitions.operations, fn(operation) {
+            operation.advertised == name
+          })
+      }
+      case matches {
+        [operation] -> Ok(operation.advertised)
+        _ -> Error(unknown_operation_error)
+      }
+    }
+  }
+}
+
+/// Builds a bundle directly from `operations` for tests of `Bundle` definition
+/// validation and lookup without external servers.
+@internal
+pub fn test_bundle(
+  operations: List(catalogue.Operation),
+  owner: extension.PreparationOwner,
+) -> Result(Bundle, Nil) {
+  use watcher <- result.map(watcher.start(owner, [], 30_000))
+  Bundle(
+    links: [],
+    definitions: compile_definitions(operations),
+    offline: [],
+    sign_in: [],
+    watcher:,
+    context: "",
+  )
+}
+
 pub fn definitions(bundle: Bundle) -> String {
-  catalogue.definitions(bundle.operations)
+  case bundle.definitions.encoded {
+    Ok(encoded) -> json.to_string(encoded)
+    Error(_) -> catalogue.definitions(bundle.definitions.operations)
+  }
 }
 
 pub fn context(bundle: Bundle) -> String {
@@ -343,7 +494,7 @@ pub fn workers(closer: Closer) -> #(List(Link), Watcher) {
   #(closer.links, closer.watcher)
 }
 
-fn handles(closer: Closer) -> List(owned.Handle) {
+fn handles(closer: Closer) -> List(worker.Handle) {
   list.append(list.map(closer.links, connection.handle), [
     watcher.handle(closer.watcher),
   ])
@@ -352,12 +503,12 @@ fn handles(closer: Closer) -> List(owned.Handle) {
 /// Adopts every connector, then the watcher, for the calling runtime. The
 /// first refusal stops adoption and is the answer.
 pub fn adopt(closer: Closer) -> Result(Nil, String) {
-  list.try_each(handles(closer), owned.adopt)
+  list.try_each(handles(closer), worker.adopt_handle)
 }
 
 /// Stops the connectors and the watcher with one bounded wait. Idempotent.
 pub fn close(closer: Closer) -> Nil {
-  owned.close(handles(closer))
+  worker.close_all(handles(closer), endpoint.close_ms + close_slack_ms)
 }
 
 /// Calls one advertised operation with `arguments`, a JSON object's text,
@@ -368,7 +519,10 @@ pub fn call(
   arguments: String,
 ) -> Result(String, String) {
   let found = {
-    use operation <- result.try(catalogue.find(bundle.operations, advertised))
+    use operation <- result.try(catalogue.find(
+      bundle.definitions.operations,
+      advertised,
+    ))
     use link <- result.map(
       list.find(bundle.links, fn(link) {
         connection.name(link) == operation.server

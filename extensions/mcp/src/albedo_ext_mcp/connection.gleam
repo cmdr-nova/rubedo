@@ -19,13 +19,13 @@ import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
 import albedo_ext_mcp/connector
 import albedo_ext_mcp/endpoint.{type Catalogue, type Endpoint, type Seams}
-import albedo_ext_mcp/owned
 import albedo_ext_mcp/preparation
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/watcher.{type Watcher}
 import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/extension
+import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -58,9 +58,11 @@ pub type Message {
   Refreshed(attempt: Reference, found: Option(Catalogue))
 }
 
+const start_ms = 5000
+
 /// A running connector, as its bundle holds it.
 pub opaque type Link {
-  Link(name: String, handle: owned.Handle, inbox: Subject(Message), wait: Int)
+  Link(name: String, handle: worker.Handle, inbox: Subject(Message), wait: Int)
 }
 
 type Known {
@@ -95,7 +97,7 @@ type Purpose {
 }
 
 type Next {
-  Signal(owned.Signal)
+  Signal(worker.Signal)
   Business(Message)
   DialDown
   ClientDown
@@ -120,8 +122,9 @@ pub fn start(
     preparation.Check(_, fingerprint, save) -> #(fingerprint, save)
     preparation.Connected(_, fingerprint, save) -> #(fingerprint, save)
   }
-  use #(handle, inbox) <- result.map(owned.start(
+  use #(handle, inbox) <- result.map(worker.spawn_owned(
     owner,
+    start_ms,
     fn() {
       let inbox = process.new_subject()
       let state =
@@ -165,7 +168,7 @@ pub fn name(link: Link) -> String {
   link.name
 }
 
-pub fn handle(link: Link) -> owned.Handle {
+pub fn handle(link: Link) -> worker.Handle {
   link.handle
 }
 
@@ -200,10 +203,10 @@ fn held(state: State, server: Endpoint) -> State {
   )
 }
 
-fn loop(state: State, lifetime: owned.Lifetime) -> Nil {
+fn loop(state: State, lifetime: worker.Lifetime) -> Nil {
   let policy = state.policy
   let selector =
-    owned.signals(lifetime)
+    worker.signals(lifetime)
     |> process.map_selector(Signal)
     |> process.select_map(state.inbox, Business)
     |> process.select_trapped_exits(fn(_) { Exited })
@@ -223,9 +226,9 @@ fn loop(state: State, lifetime: owned.Lifetime) -> Nil {
     connector.Idle -> selector
   }
   case process.selector_receive_forever(selector) {
-    Signal(owned.Ended) -> stop(state)
-    Signal(owned.Adoption(caller, reply)) -> {
-      owned.acknowledge(lifetime, caller, reply)
+    Signal(worker.Ended) -> stop(state)
+    Signal(worker.Adoption(caller, reply)) -> {
+      worker.acknowledge(lifetime, caller, reply)
       loop(state, lifetime)
     }
     Business(message) -> loop(handle_message(state, message), lifetime)
@@ -519,10 +522,11 @@ fn stop_refresh(refresh: connector.Refresh(Reference, #(Pid, Monitor))) -> Nil {
 fn stop_attempt(attempt: #(Pid, Monitor)) -> Nil {
   let #(pid, monitor) = attempt
   process.kill(pid)
-  owned.await_down(
+  worker.await_down(
     pid,
     monitor,
     albedo_clock.monotonic_ms() + albedo_clock.delay_ms(endpoint.close_ms),
+    endpoint.close_ms,
   )
 }
 
