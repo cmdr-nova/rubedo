@@ -2,7 +2,7 @@
 
 Each save uploads only the files the daemon does not have yet (by SHA-256),
 then records the version as a manifest of path, hash and size. See
-robot-docs/artifacts.md.
+extensions/artifacts/README.md.
 """
 
 from __future__ import annotations

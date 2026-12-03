@@ -2,7 +2,7 @@
 // its daemon by pairing. `albedo web` serves artifact pages itself, from
 // /frame/. A static site has no server to do that, so the app frames this
 // document, sandboxed, and answers its requests for the artifact's files over
-// the paired connection (robot-docs/artifacts.md).
+// the paired connection (extensions/artifacts/README.md).
 //
 // The web build bundles this file with its module lexer into one classic
 // script and writes it inline into `artifact-frame/index.html`

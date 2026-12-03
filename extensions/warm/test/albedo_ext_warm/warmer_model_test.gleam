@@ -1,4 +1,4 @@
-//// The warmer as a state machine (robot-docs/cache-warming.md), driven
+//// The warmer as a state machine (extensions/warm/README.md), driven
 //// through `extension.step` with a fake clock, timers, session and pings.
 //// Generated runs mix turn calls, activity, compactions, restores, the clock,
 //// whether work is awaited, and how pings come back, and every ping the

@@ -1,4 +1,4 @@
-//// The webhook ledger against a model (robot-docs/webhooks.md, "Delivery").
+//// The webhook ledger against a model (extensions/webhooks/README.md, "Delivery").
 ////
 //// Defects: a delivery stored for a bad or stale signature, an oversized
 //// body, or a disabled or deleted hook; a repeated event id stored twice,

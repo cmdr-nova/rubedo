@@ -1,5 +1,5 @@
 // The artifact bridge, injected first in every HTML page of an artifact
-// (robot-docs/artifacts.md). The page runs with an opaque origin, so the
+// (extensions/artifacts/README.md). The page runs with an opaque origin, so the
 // browser's own storage throws; this stands in for it, keeps what the page
 // saves, reports what breaks, gives the page albedo's colours, and lets it
 // talk to the chat through the window that holds it.

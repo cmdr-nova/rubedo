@@ -1838,7 +1838,7 @@ export interface paths {
         };
         /**
          * Serve one file of one artifact version
-         * @description `albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered version are immutable.
+         * @description `albedo web` forwards `/frame/...` here; see extensions/artifacts/README.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered version are immutable.
          */
         get: operations["getArtifactFile"];
         put?: never;
@@ -1858,7 +1858,7 @@ export interface paths {
         };
         /**
          * Serve one file of one artifact version by name
-         * @description A file whose name holds `#`, `?`, or `%`, which a paired browser cannot put in a path; see robot-docs/artifacts.md. `name` is taken exactly as given, with no further decoding, and must be a valid file path. A wrong key, an invalid name, or a missing file answers 404.
+         * @description A file whose name holds `#`, `?`, or `%`, which a paired browser cannot put in a path; see extensions/artifacts/README.md. `name` is taken exactly as given, with no further decoding, and must be a valid file path. A wrong key, an invalid name, or a missing file answers 404.
          */
         get: operations["getArtifactFileByName"];
         put?: never;

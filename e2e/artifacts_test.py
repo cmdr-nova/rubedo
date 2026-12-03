@@ -1,7 +1,7 @@
 """Artifacts: the agent makes and revises a web page from a cell, both clients
 learn of it from the cell's trace, its pages are served through the frame
 routes with the bridge, the page's storage and failures reach the agent, and
-the artifact outlives its session. See robot-docs/artifacts.md."""
+the artifact outlives its session. See extensions/artifacts/README.md."""
 
 import json
 import re

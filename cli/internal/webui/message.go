@@ -19,7 +19,7 @@ import (
 
 // A page opened in a tab of its own has no window to post its messages, so
 // albedo web posts them for it, as the window beside the chat would
-// (robot-docs/artifacts.md). It has no window to hold messages either, so
+// (extensions/artifacts/README.md). It has no window to hold messages either, so
 // past the loop guard they are refused rather than held.
 
 const (

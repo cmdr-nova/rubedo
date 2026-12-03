@@ -1,4 +1,4 @@
-//// Catalogue policy (robot-docs/mcp.md, "Catalogue policy and cache"): a
+//// Catalogue policy (extensions/mcp/README.md, "Catalogue policy and cache"): a
 //// server's selected tools keep server order, at most 256 of them; an HTTP
 //// server's tool with an invalid `x-mcp-header` is left out while a stdio
 //// server keeps it without headers; descriptions are bounded; the joined

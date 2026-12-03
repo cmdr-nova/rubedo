@@ -1,5 +1,5 @@
 //// The artifacts HTTP service: the gallery for clients, and the frame routes
-//// `albedo web` forwards pages through (robot-docs/artifacts.md).
+//// `albedo web` forwards pages through (extensions/artifacts/README.md).
 
 import albedo_bytes/scalars
 import albedo_clock
@@ -183,7 +183,7 @@ fn dispatch(
       )
     }
     // A file whose name holds `#`, `?`, or `%`, which a paired browser cannot
-    // put in a path (robot-docs/artifacts.md): `.albedo/file?name=`, with the
+    // put in a path (extensions/artifacts/README.md): `.albedo/file?name=`, with the
     // name taken exactly as given.
     Get, ["frame", capability, version, ".albedo", "file"] -> {
       use #(artifact, found) <- result.try(framed(daemon, capability, version))

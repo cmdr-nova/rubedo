@@ -1,11 +1,8 @@
 //// The last turn call, rebuilt after a restart (`session_last_call`).
 ////
-//// The cache warmer keeps the session's last call in memory only. After a
-//// daemon restart the session rebuilds it from the transcript and the
-//// request rows, and the warmer repeats what it is told. The contract
-//// (robot-docs/cache-warming.md): the rebuilt request is the one the turn
 //// sent, so a ping reads the prefix the provider cached, and a session
 //// whose model changed since gets no call at all.
+//// (See extensions/warm/README.md.)
 ////
 //// Defects: a rebuild that drops or reorders a tool round, carries a row
 //// written after the call, or differs in any field the provider keys its

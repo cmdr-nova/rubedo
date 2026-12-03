@@ -1,5 +1,5 @@
 //// Messages the bot process saw become letters in the session's inbox, by
-//// the ingest rules in robot-docs/discord.md: whitelisted DMs steer a running
+//// the ingest rules in extensions/discord/README.md: whitelisted DMs steer a running
 //// turn, configured channels follow their row's delivery, and the rest is
 //// ignored or recorded as a DM request.
 

@@ -1,7 +1,7 @@
 //// Mailbox coalescing and clock-dependent recovery cannot be ordered through
 //// session E2E. These tests keep activity and turn-end boundaries deterministic.
 //// The property replays generated histories of activity, probe outcomes and
-//// catalogue changes against the documented policy (robot-docs/mcp.md):
+//// catalogue changes against the documented policy (extensions/mcp/README.md):
 //// probe only on activity with a server offline and no refresh pending,
 //// back off from each failed probe's completion, doubling to twenty times
 //// the retry, ask for a refresh only at a turn's end, and keep every reason

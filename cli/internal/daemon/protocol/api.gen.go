@@ -6416,7 +6416,7 @@ type ClientInterface interface {
 
 	// GetArtifactFile Serve one file of one artifact version
 	//
-	// `albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered version are immutable.
+	// `albedo web` forwards `/frame/...` here; see extensions/artifacts/README.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered version are immutable.
 	//
 	// Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/{path} (the `GetArtifactFile` operationId).
 	GetArtifactFile(ctx context.Context, frame string, version string, path string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8654,7 +8654,7 @@ func (c *Client) GetArtifactLatestVersion(ctx context.Context, frame string, ver
 
 // GetArtifactFile Serve one file of one artifact version
 //
-// `albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered version are immutable.
+// `albedo web` forwards `/frame/...` here; see extensions/artifacts/README.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered version are immutable.
 //
 // Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/{path} (the `GetArtifactFile` operationId).
 func (c *Client) GetArtifactFile(ctx context.Context, frame string, version string, path string, reqEditors ...RequestEditorFn) (*http.Response, error) {

@@ -254,7 +254,7 @@ func appPolicy(page []byte) string {
 
 // frameHeaders sandbox an artifact's page wherever it is opened, in a frame
 // or a tab of its own, and let its own module scripts and fetches (from an
-// opaque origin) read the files (robot-docs/artifacts.md).
+// opaque origin) read the files (extensions/artifacts/README.md).
 var frameHeaders = map[string]string{
 	"Content-Security-Policy":      "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock",
 	"Access-Control-Allow-Origin":  "*",

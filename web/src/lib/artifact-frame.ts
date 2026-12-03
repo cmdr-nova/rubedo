@@ -1,7 +1,7 @@
 // An artifact's page in a browser that reached its daemon by pairing. `albedo
 // web` serves these pages itself, from /frame/. A static site cannot, so the
 // app frames /artifact-frame/, sandboxed, and answers that document's
-// requests for the artifact's files here (robot-docs/artifacts.md).
+// requests for the artifact's files here (extensions/artifacts/README.md).
 import { apiFetch } from './transport';
 
 /**

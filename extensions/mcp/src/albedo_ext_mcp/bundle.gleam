@@ -1,7 +1,7 @@
 //// A session's prepared MCP servers: their catalogue, one connector per
 //// joined server, and the watcher. Preparation returns the bundle unadopted;
 //// the composition adopts it from the runtime and closes it when the
-//// contribution closes. See robot-docs/mcp.md.
+//// contribution closes. See extensions/mcp/README.md.
 
 import albedo_clock
 import albedo_ext_mcp/catalogue

@@ -76,7 +76,7 @@ function refuseForeignOrigin(
 }
 
 // Artifact pages are sandboxed by the same headers `albedo web` sets on its
-// /frame route (robot-docs/artifacts.md), so the client is tried as it ships.
+// /frame route (extensions/artifacts/README.md), so the client is tried as it ships.
 const SANDBOX = `sandbox ${FRAME_SANDBOX}`;
 const FRAME_HEADERS = {
   'content-security-policy': SANDBOX,
@@ -204,7 +204,7 @@ function firstPaint(): Plugin {
 }
 
 // The document a paired browser shows an artifact's page in
-// (robot-docs/artifacts.md): artifact-frame/shell.js and its module lexer,
+// (extensions/artifacts/README.md): artifact-frame/shell.js and its module lexer,
 // bundled into one classic script and written inline, at a folder's address.
 // A frame inside the page runs the same script from its own text, so the
 // page loads nothing else.

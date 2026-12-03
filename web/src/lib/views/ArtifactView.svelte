@@ -16,7 +16,7 @@
 
   // One version of an artifact's page, live: the body of an artifact window
   // on the canvas and of the artifact that opens inside a chat on a phone.
-  // The page runs sandboxed in a frame of its own (robot-docs/artifacts.md);
+  // The page runs sandboxed in a frame of its own (extensions/artifacts/README.md);
   // this answers its bridge, holds what the loop guard holds, and shows what
   // broke in it. `version` pins one version; null follows the newest, which
   // `latest` says is at least that. `windowId` is the canvas window it

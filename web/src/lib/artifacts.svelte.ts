@@ -11,7 +11,7 @@ import { selection } from './tie.svelte';
 
 // Artifacts on the client: the details every window and chat row shares, the
 // colours a page is given, and the window's side of the bridge a page talks
-// to the chat through (robot-docs/artifacts.md).
+// to the chat through (extensions/artifacts/README.md).
 
 /** What the client knows of each artifact, read once and again when a newer version is heard of. */
 class Artifacts {

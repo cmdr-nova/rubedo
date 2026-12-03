@@ -1,7 +1,7 @@
 """Programs the kernel puts first on PATH for the model's jobs, each in its
 own directory under $ALBEDO_HOME/shims, prepended only where the program it
 needs is on the job's PATH. They are written where the kernel runs (only .py
-files travel to a remote kernel). robot-docs/shims.md has the measurements.
+files travel to a remote kernel). See robot-docs/shims.md.
 
 `nix` (needs nix) runs albedo_nix.py with the kernel's Python: a flake in a jj
 workspace is read from its commit instead of copied into the store, and

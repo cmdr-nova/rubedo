@@ -1,5 +1,5 @@
 //// Whether a session awaits work, which the cache warmer asks before each
-//// ping (robot-docs/cache-warming.md, `session/awaited`, `kernel.awaits_jobs`).
+//// ping (extensions/warm/README.md, `session/awaited`, `kernel.awaits_jobs`).
 ////
 //// The contract: a session awaits work while its kernel runs a job that
 //// will wake it (any listed job that is not a service and not a cell, or a

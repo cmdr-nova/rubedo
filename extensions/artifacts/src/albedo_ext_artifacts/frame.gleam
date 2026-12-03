@@ -1,5 +1,5 @@
 //// Serving an artifact's files: their content types, and the bridge every
-//// HTML file gets first thing in its head (robot-docs/artifacts.md).
+//// HTML file gets first thing in its head (extensions/artifacts/README.md).
 
 import albedo_ext_artifacts/ledger
 import gleam/bit_array

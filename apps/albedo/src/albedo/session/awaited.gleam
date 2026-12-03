@@ -1,5 +1,5 @@
 //// Whether work that will wake a session is under way, which the cache
-//// warmer asks before each ping (robot-docs/cache-warming.md): a job of its
+//// warmer asks before each ping (extensions/warm/README.md): a job of its
 //// own, or an open child of it, or one beneath it, with work that ends in a
 //// report: a turn, or a job its idle session waits on. A child between
 //// turns waiting on its build is still working for its parent.

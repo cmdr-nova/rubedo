@@ -2388,7 +2388,7 @@ export async function deleteArtifact(id: string): Promise<void> {
 
 /**
  * Where one version's page is served: `albedo web`'s sandboxed frame route,
- * whose key is the capability (robot-docs/artifacts.md).
+ * whose key is the capability (extensions/artifacts/README.md).
  */
 export function frameUrl(
   artifact: Pick<Artifact, 'id' | 'key'>,
