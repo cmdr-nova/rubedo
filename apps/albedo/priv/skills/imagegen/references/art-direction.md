@@ -1,7 +1,7 @@
 # Art direction: specific choices, not a replacement template
 
 Read this when a brief leaves the visual language open or an output looks
-generic. The examples below illustrate how to make choices; they do not impose a
+generic. The examples below show how to make choices. They do not impose a
 default palette, medium, or level of polish.
 
 ## Convert vague taste into visible constraints
@@ -11,14 +11,14 @@ No AI slop."
 
 One possible illustration direction: "An attentive mechanic leaning over an open
 housing, with the working hands as the focal point. Cropped, observational
-composition. Graphite contours with a few opaque colour shapes; leave the bench
+composition. Graphite contours with a few opaque colour shapes. Leave the bench
 quiet enough to read the action. No floating technology symbols or gratuitous
 glow."
 
 A different photographic direction: "A close observational photograph of hands
-aligning a worn metal linkage. Side-window light reveals the actual surfaces;
-plausible tool placement and unretouched material detail. No theatrical fog or
-exaggerated HDR."
+aligning a worn metal linkage. Side-window light reveals the actual surfaces,
+with plausible tool placement and unretouched material detail. No theatrical fog
+or exaggerated HDR."
 
 Neither is intrinsically better. Choose from the user's subject, references,
 audience, and purpose. Do not add an age, appearance, costume, technology, or
@@ -56,15 +56,15 @@ relationships rather than illustrating every noun separately.
 
 Choose a plausible viewpoint, light source, materials, and degree of retouching.
 Natural, candid, glossy, studio, and surreal photography are different
-intentions, not a quality ranking. Inspect product geometry and exact labels; do
+intentions, not a quality ranking. Inspect product geometry and exact labels. Do
 not invent endorsements or imply that generated imagery documents a real event.
 
 ### Game assets
 
 Match the existing asset language and intended display size. Specify view,
-silhouette, palette, background/transparency, and needed consistency. Check
+silhouette, palette, background or transparency, and needed consistency. Check
 sprites at game scale. Verify animation continuity, atlas separation, alpha
-edges, or texture seams when relevant; generation alone does not establish them.
+edges, or texture seams when relevant. Generation alone does not establish them.
 A painted concept is not automatically a production-ready sprite or seamless
 tile.
 
@@ -90,7 +90,7 @@ Weak: "Make it less AI and more premium."
 
 Better: "Keep the subject and composition. Remove the unrelated background
 symbols and bloom. Restore the reference's angular nose and asymmetric
-expression; do not change the outfit."
+expression, and do not change the outfit."
 
 Only make another generation within the user's authorized scope. Otherwise
 report the specific defect and proposed correction. Never retry an uncertain

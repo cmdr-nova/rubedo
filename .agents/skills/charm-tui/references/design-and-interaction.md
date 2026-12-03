@@ -11,17 +11,17 @@ a mandatory Charm visual style. For observations and exact evidence, see the
 
 ## Design the smallest complete loop
 
-Start with the user outcome, not the component catalogue. For a server picker
-the loop might be: identify candidates, narrow the set, inspect health, connect.
+Start with the user outcome, not the component catalogue. For a server picker,
+the loop might identify candidates, narrow the set, inspect health, and connect.
 Every persistent screen element should support one of those steps or explain the
 current state.
 
 An inline prompt should leave the surrounding shell comprehensible. A
 full-screen browser can spend more space on context and inspection because the
-user intends to stay. Do not use a full-screen dashboard for a yes/no question
-or hide a complex monitoring workflow inside a one-line prompt.
+user intends to stay. Do not use a full-screen dashboard for a yes-or-no
+question or hide a complex monitoring workflow inside a one-line prompt.
 
-Gum's filter supports an inline/fixed-height presentation and a full-screen
+Gum's filter supports an inline, fixed-height presentation and a full-screen
 branch. Its command wrapper also separates interactive rendering from result
 production. The transferable idea is a scoped interaction that remains useful in
 a larger shell workflow. [S06](sources.md#s06) [S07](sources.md#s07)
@@ -60,7 +60,7 @@ An illustrative picker, not a prescribed theme:
 The second number describes matching or total candidates only if that
 relationship is clear. Missing latency is not `0 ms`. A highlighted row is not
 automatically an accepted selection. While probing, allow the user to move or
-cancel; show pending work without pretending it has completed.
+cancel, and show pending work without pretending it has completed.
 
 At a smaller width, simplify structure rather than scale all labels into
 fragments:
@@ -78,18 +78,18 @@ ID, or clear multi-selection.
 
 ## Make state readable without a legend
 
-| State               | Useful presentation                           | Common failure                                |
-| ------------------- | --------------------------------------------- | --------------------------------------------- |
-| Initial load        | What is loading and how to cancel             | A spinner with no object or action            |
-| Refresh             | Existing data plus refreshing/stale indicator | Blanking useful content every refresh         |
-| Truly empty dataset | What is absent and how to create/import/retry | “No results” with no context                  |
-| No filter matches   | Query context and a clear-filter action       | An empty list that still accepts Enter        |
-| Recoverable failure | Operation, concise reason, retry/back         | Full-screen fatal error for a transient issue |
-| Destructive action  | Exact target and consequence                  | A generic “Are you sure?”                     |
-| Completed action    | Stable confirmation or returned value         | Disappearing feedback before it can be read   |
+| State               | Useful presentation                                | Common failure                                |
+| ------------------- | -------------------------------------------------- | --------------------------------------------- |
+| Initial load        | What is loading and how to cancel                  | A spinner with no object or action            |
+| Refresh             | Existing data plus refreshing or stale indicator   | Blanking useful content every refresh         |
+| Truly empty dataset | What is absent and how to create, import, or retry | "No results" with no context                  |
+| No filter matches   | Query context and a clear-filter action            | An empty list that still accepts Enter        |
+| Recoverable failure | Operation, concise reason, retry or back action    | Full-screen fatal error for a transient issue |
+| Destructive action  | Exact target and consequence                       | A generic "Are you sure?"                     |
+| Completed action    | Stable confirmation or returned value              | Disappearing feedback before it can be read   |
 
-Avoid boolean combinations that can accidentally render “loading,” “failed,” and
-“success” together. Model lifecycle states clearly, while retaining separate
+Avoid boolean combinations that can accidentally render "loading," "failed," and
+"success" together. Model lifecycle states clearly, while retaining separate
 flags only for genuinely independent concerns.
 
 Progress bars need a meaningful denominator. Otherwise use an activity indicator
@@ -100,7 +100,7 @@ stops. Do not animate the entire screen to prove that it is alive.
 
 The focused control should be visually recognizable. The same visual emphasis
 should not mean focus in one place and danger in another. Multi-selection needs
-a separate mark from the cursor; keep marker widths stable so text does not jump
+a mark separate from the cursor. Keep marker widths stable so text does not jump
 between rows.
 
 Define navigation per mode. An example policy is:
@@ -128,18 +128,20 @@ make that policy observable and test repeated presses.
 
 ## Teach controls at the point of use
 
-Show the few likely actions near the active task; put the complete reference
+Show the few likely actions near the active task, and put the complete reference
 behind a help action. Derive both from actual enabled bindings where feasible.
 Hide or explicitly disable controls that cannot work in the current state.
 
-Soft Serve's help depends on the active page and whether filtering is occurring;
-it also measures its rendered footer for layout. Help is an active part of the
-interaction and geometry, not a fixed decorative string. [S10](sources.md#s10)
+Soft Serve's help depends on the active page and whether filtering is active,
+and it also measures its rendered footer for layout. Help is an active part of
+the interaction and geometry, not a fixed decorative string.
+[S10](sources.md#s10)
 
-Use action verbs: “open,” “connect,” “retry,” “clear filter,” “cancel.” “Submit”
-may be appropriate for a form, but it often says less than the actual operation.
-Show the target or scope for a destructive action. Reserve a persistent status
-area when frequent updates would otherwise make content move.
+Use concrete action verbs such as "open," "connect," "retry," "clear filter,"
+and "cancel." "Submit" may be appropriate for a form, but it often says less
+than the actual operation. Show the target or scope for a destructive action.
+Reserve a persistent status area when frequent updates would otherwise make
+content move.
 
 ## Develop a theme from semantic roles
 
@@ -147,10 +149,10 @@ A small theme may define foreground, muted foreground, accent, border, focused
 row, selected mark, success, warning, and error. Derive component styles from
 these roles. Let a product's existing identity guide the actual colors.
 
-Prefer the terminal's own background unless full-surface coloring serves a clear
-purpose. Check muted text on both light and dark backgrounds; “muted” must still
-be legible. Test a monochrome rendering: cursor marks, labels, and layout should
-preserve meaning after color disappears.
+Prefer the terminal's own background unless coloring the whole screen has a
+clear purpose. Check muted text on both light and dark backgrounds so "muted"
+remains legible. Test a monochrome rendering to verify that cursor marks,
+labels, and layout keep their meaning after color disappears.
 
 Borders consume cells and add noise. Use one around a coherent interaction, or a
 separator between independent regions, before boxing every field. Prefer padding
@@ -159,19 +161,19 @@ contrast for a few hierarchy levels, not every heading, badge, and value.
 
 A mascot or accent animation can make a tool memorable. Keep it small, optional
 when appropriate, and separate from the user's input cursor. Do not remove an
-existing distinctive feature under the guise of code simplification; reduce
+existing distinctive feature under the guise of code simplification. Reduce
 implementation duplication rather than behavior.
 
 ## Accessibility and terminal-native operation
 
 Keep the whole workflow usable with a keyboard and without special fonts. Use
 text alternatives for icons, color, and changing animation. Avoid stealing
-conventional copy/paste combinations without a strong reason. Mouse support
+conventional copy and paste combinations without a strong reason. Mouse support
 should add convenience, not become the only way to reach an action.
 
 A no-color TUI can still be difficult for assistive software because it
 repeatedly redraws and repositions text. Huh provides `WithAccessible(true)`,
-which changes interaction into ordinary prompts; that is a distinct capability
+which changes interaction into ordinary prompts. That capability is distinct
 from changing a palette. Offer a comparable plain or noninteractive path where
 the application needs one. [S11](sources.md#s11)
 

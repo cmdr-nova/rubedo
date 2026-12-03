@@ -32,6 +32,7 @@ Use an immutable source snapshot or exact commit. Branch names and jj change IDs
 can move. Check dirty, untracked, generated, and ignored inputs before launch. A
 worktree isolates edits but does not freeze running source. Keep measured
 revisions reachable without rewriting them, and leave executed files untouched.
+
 Keep commits and branch changes within authorization. For jj, snapshot before
 recording the commit and use `jj new <base-commit-id>` for the next variant.
 Choose the measured winner for a dependent follow-up, or the shared baseline for
@@ -65,22 +66,24 @@ results as they arrive, but wait for all required evidence before comparing
 variants. For authorized parallel work, use `orchestrating-agents` with explicit
 file ownership and compute limits.
 
-Inspect logs and confirm the evaluator actually ran. Classify the result:
+Inspect logs and confirm the evaluator actually ran, then classify the result:
 
-- Execution failure: diagnose and record another attempt within the repair
-  budget.
-- Valid negative: preserve it. Changing the hypothesis creates a new variant.
-- Inconclusive: state missing evidence and repeat only within budget.
-- Apparent improvement: apply the planned confirmation rule before adopting it.
+- **Execution failure.** Diagnose the failure and record another attempt within
+  the repair budget.
+- **Valid negative.** Preserve the result. Changing the hypothesis creates a new
+  variant.
+- **Inconclusive.** State the missing evidence and repeat only within budget.
+- **Apparent improvement.** Apply the planned confirmation rule before adopting
+  it.
 
 The question determines the classification. Running out of memory may be a setup
 failure or the answer to whether a workload fits. Preserve ambiguity when
 evidence cannot distinguish them. A successful exit alone is not a measurement.
 
-Continue authorized work until the goal, budget, interruption, or a real
-blocker. Do not end by announcing an executable next step. Act, leave a live job
-or explicit scheduled wake, or state why work stopped. Ending a turn schedules
-nothing.
+Continue authorized work until you reach the goal, exhaust the budget, hit an
+interruption, or meet a real blocker. Do not end by announcing an executable
+next step. Act, leave a live job or explicit scheduled wake, or state why work
+stopped. Ending a turn schedules nothing.
 
 ## Examples and report
 

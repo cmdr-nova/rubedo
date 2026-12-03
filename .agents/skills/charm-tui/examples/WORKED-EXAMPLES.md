@@ -8,7 +8,7 @@ original teaching code informed by the
 Read the closest task, then open its complete source. Adapt the smallest
 relevant part to the target application's existing behavior. Do not replace a
 custom application with the demo. Main-loop and rendering APIs target the
-versions in [go.mod](worked/go.mod); check the target project's actual versions
+versions in [go.mod](worked/go.mod). Check the target project's actual versions
 first.
 
 Use the [demo test instructions](worked/README.md#check-the-examples) to check
@@ -24,7 +24,7 @@ establish different properties.
 | [4. Implement latest-query-wins search](#4-implement-latest-query-wins-search)                         | [request lifecycle](worked/cmd/search/request.go) and [Tea adapter](worked/cmd/search/model.go)                  |
 | [5. Return a result without polluting stdout](#5-return-a-result-without-polluting-stdout)             | [command boundary](worked/cmd/picker/main.go) and [result handling](worked/cmd/picker/selection.go)              |
 | [6. Keep a streaming view from jumping](#6-keep-a-streaming-view-from-jumping)                         | [ring history](worked/cmd/tail/history.go) and [view](worked/cmd/tail/model.go)                                  |
-| [7. Stop subscriptions without leaks or busy loops](#7-stop-subscriptions-without-leaks-or-busy-loops) | [producer/receive](worked/cmd/tail/stream.go) and [Tea adapter](worked/cmd/tail/model.go)                        |
+| [7. Stop subscriptions without leaks or busy loops](#7-stop-subscriptions-without-leaks-or-busy-loops) | [producer and receiver](worked/cmd/tail/stream.go) and [Tea adapter](worked/cmd/tail/model.go)                   |
 | [8. Reduce code without redesigning the interface](#8-reduce-code-without-redesigning-the-interface)   | [row renderer](worked/internal/display/render.go) and [render contracts](worked/internal/display/render_test.go) |
 
 ## Run the examples
@@ -42,11 +42,11 @@ go run ./cmd/search
 go run ./cmd/tail
 ```
 
-Run each demo separately; exit the current one before starting the next. There
-are no API keys, servers, deployments, or network calls in the demos themselves.
-Initial Go dependency resolution does need network access. `go mod tidy` creates
-the missing `go.sum`; the first download was not possible during authoring.
-Commit it when adopting these examples.
+Run each demo separately, and exit the current one before starting the next.
+There are no API keys, servers, deployments, or network calls in the demos
+themselves. Initial Go dependency resolution does need network access.
+`go mod tidy` creates the missing `go.sum`, because the first download was not
+possible during authoring. Commit `go.sum` when adopting these examples.
 
 The picker and search are inline. The event monitor uses the alternate screen.
 The [demo README](worked/README.md) explains keys, scope, and the offline test
@@ -54,7 +54,7 @@ command.
 
 ## 1. Build a compact picker
 
-**Request:** “Let me pick a server. Keep it compact; return the server ID.”
+**Request.** "Let me pick a server. Keep it compact and return the server ID."
 
 **Make this, not a dashboard.** Start with one root model, a text input, a plain
 collection of items, a current-row index, and a final outcome. The supplied
@@ -78,11 +78,11 @@ up up · down down · / search · enter choose · esc cancel · q quit
 
 The precise spacing and help truncation depend on terminal width. The input
 placeholder is not a query. `>` indicates the current item, not a committed
-selection; there is no valid result until confirmation.
+selection. There is no valid result until confirmation.
 
 **Build the identity model first.** Store `{ID, Label, Detail}` once. Filter to
 indexes into that collection. When filtering, preserve the current ID if it
-still exists; otherwise select the first match. Never return the filtered-list
+still exists. Otherwise, select the first match. Never return the filtered-list
 index or the styled label as an ID. Here is the actual filter implementation:
 
 ```go
@@ -107,33 +107,33 @@ func (s *selection) filter(query string) {
 }
 ```
 
-**Then connect the interaction.** In [model.go](worked/cmd/picker/model.go), `/`
-focuses the input; Escape or Enter returns to browsing without accepting
-anything; Enter while browsing opens a confirmation panel; Enter again commits
-the captured item. The root owns this routing. The input's returned command is
-always preserved.
+**Then connect the interaction.** In [model.go](worked/cmd/picker/model.go),
+pressing `/` focuses the input. Pressing Escape or Enter returns to browsing
+without accepting anything. Pressing Enter while browsing opens a confirmation
+panel, and pressing Enter again commits the captured item. The root model owns
+this routing and always preserves the input's returned command.
 
 **Do it.** Run `go run ./cmd/picker`. Move to `production`, press `/`, type
 `prod`, then press Escape. The same `prod-eu` item should remain current even
-though its visible index changed. Enter twice should produce exactly `prod-eu`
-on stdout. Repeat with a query having no matches: Enter must not invent a
-selection.
+though its visible index changed. Pressing Enter twice should produce exactly
+`prod-eu` on stdout. Repeat with a query that has no matches. Pressing Enter
+must not invent a selection.
 
 **Keep the test.** `TestFilterPreservesIdentity`,
 `TestDuplicateLabelsKeepDistinctIDs`, and `TestEmptyAndNoMatchesAreSafe` in
 [selection_test.go](worked/cmd/picker/selection_test.go) exercise this exact
-core code and passed offline. Add data replacement/sorting tests before adapting
-the example to a live catalog. Demo IDs are assumed unique; validate that at the
-application boundary for untrusted catalogs.
+core code and passed offline. Add data replacement and sorting tests before
+adapting the example to a live catalog. Demo IDs are assumed unique, so validate
+uniqueness at the application boundary for untrusted catalogs.
 
 **Adaptation limit.** This is a single-select picker. Adding multi-select
 requires a separate set of selected IDs, explicit output ordering, and help for
-the toggle action—not overloading the current-row index.
+the toggle action, rather than overloading the current-row index.
 
 ## 2. Fix search keys and modal fall-through
 
-**Request:** “Typing `q` in my filter quits. Escape from a dialog also leaves
-the page.”
+**Request.** "Typing `q` in my filter quits. Escape from a dialog also leaves
+the page."
 
 A broken routing order often looks like this:
 
@@ -180,7 +180,7 @@ if m.input.Focused() {
 ```
 
 `k` comes from `m.keys()`, which changes both routing and help for the current
-mode. `m.updateInput` is not a placeholder; this is its complete implementation:
+mode. `m.updateInput` is not a placeholder. Here is its complete implementation:
 
 ```go
 func (m *model) updateInput(msg tea.Msg) tea.Cmd {
@@ -195,10 +195,10 @@ func (m *model) updateInput(msg tea.Msg) tea.Cmd {
 }
 ```
 
-Forward non-key child messages too: a paste result or cursor message does not
-necessarily arrive as a new keypress. The example uses a virtual cursor so it
-does not need real-cursor coordinate translation. With a real cursor, offset its
-coordinates by the rendered input's actual position.
+Forward non-key child messages too, because a paste result or cursor message
+does not necessarily arrive as a new keypress. The example uses a virtual cursor
+so it does not need real-cursor coordinate translation. With a real cursor,
+offset its coordinates by the rendered input's actual position.
 [API source](../references/sources.md#s17)
 
 **Prove it.** [model_test.go](worked/cmd/picker/model_test.go) supplies
@@ -209,14 +209,14 @@ executed here. Run them against your dependencies, then try bracketed paste and
 ordinary typing in your supported terminal.
 
 **Adaptation limit.** The demo only opens confirmation from browse mode, so
-focus is restored to the same blurred-input state. A dialog that can open from
-multiple controls must record and restore its previous focus owner; do not
-hardcode “focus editor” on close.
+closing it restores focus to the same blurred-input state. A dialog that can
+open from multiple controls must record and restore its previous focus owner. Do
+not hardcode "focus editor" on close.
 
 ## 3. Fit a narrow terminal without losing identity
 
-**Request:** “The last characters wrap inside my dialog, and the picker is
-unreadable when narrow.”
+**Request.** "The last characters wrap inside my dialog, and the picker is
+unreadable when narrow."
 
 **Repair the arithmetic first.** This is the full helper used by the demos:
 
@@ -239,16 +239,16 @@ func Panel(content string, outerWidth int) string {
 ```
 
 For its zero-margin style, two border cells plus two padding cells consume four
-columns. At `outerWidth = 40`, text has 36 columns; the box still receives
+columns. At `outerWidth = 40`, text has 36 columns, while the box still receives
 `Width(40)`. Calling `box.Width(36)` would subtract the frame twice. The narrow
 fallback removes the frame instead of drawing an oversized border around
 zero-width content. This is specifically the Lip Gloss v2 contract, not a rule
 to paste into a v1 project. [Width source](../references/sources.md#s03)
 
 **Then change composition before truncating identity.** The row helper keeps a
-two-column prefix in both states. At 48 columns and above it allocates a
-right-hand metadata column; below that it drops metadata. It clips by display
-cells using ANSI-aware helpers, after treating labels as plain data.
+two-column prefix in both states. At 48 columns and above, the helper allocates
+a right-hand metadata column. Below 48 columns, it drops metadata. It clips by
+display cells using ANSI-aware helpers, after treating labels as plain data.
 [ANSI source](../references/sources.md#s17)
 
 Expected narrow composition:
@@ -270,11 +270,11 @@ Do not produce this instead:
 ```
 
 when dropping secondary metadata would allow the primary label to fit. Long
-identities may still require clipping; add an inspect view when users need the
+identities may still require clipping. Add an inspect view when users need the
 entire value before accepting.
 
 **Allocate visible rows.** `model.bodyHeight()` measures the help it will
-actually render; the two explicitly single-line header rows and the one status
+actually render. The two explicitly single-line header rows and the one status
 row are tested layout contracts. The parent computes the body budget, and the
 renderer iterates only over the returned visible range. The shared `Window`
 helper is deliberately for fixed-height rows, not variable-height Markdown
@@ -285,18 +285,18 @@ every width from 0 through 100 with ASCII, `東京サーバー`, combining accen
 emoji, and long unbroken labels. It also asserts a 40-column panel actually
 measures 40 columns. Those Lip Gloss-dependent checks remain unexecuted here.
 The nonnegative bounds, visible-range invariants, and plain-text control
-neutralization tests did execute; do not confuse those with a terminal-width
-test.
+neutralization tests did execute. Do not confuse those checks with a
+terminal-width test.
 
 **Do it.** Resize the picker to 80×24, 24×8, and a deliberately tiny size. It
-should switch to one clipped “resize” line rather than panic, overflow the
+should switch to one clipped "resize" line rather than panic, overflow the
 frame, or become impossible to cancel. Mouse targets, if later added, must use
 the very same geometry.
 
 ## 4. Implement latest-query-wins search
 
-**Request:** “My typeahead sometimes shows the previous query's result while I
-am still typing.”
+**Request.** "My typeahead sometimes shows the previous query's result while I
+am still typing."
 
 **Reproduce this ordering explicitly:**
 
@@ -304,7 +304,7 @@ am still typing.”
 A starts → user types B → A completes → B's debounce expires → B starts
 ```
 
-The important event is “user types B,” not “B starts.” In the demo, the query
+The important event is "user types B," not "B starts." In the demo, the query
 change is processed synchronously through `searchState.change`:
 
 ```go
@@ -324,7 +324,7 @@ func (s *searchState) change(query string) ticket {
 ```
 
 Its immutable `ticket` contains the context, query, and generation. The timer
-and backend command receive that ticket; neither reads the live model.
+and backend command receive that ticket, and neither reads the live model.
 Superseding a query cancels its timer or I/O immediately, and the three-second
 context bounds the intent lifetime. The fake backend honors cancellation. A real
 backend must do the same or enforce its own concurrency limits.
@@ -376,15 +376,15 @@ func TestOldResultDuringNewDebounceIsRejected(t *testing.T) {
 This test operates on the exact state implementation used by the demo, and
 passed. [request_test.go](worked/cmd/search/request_test.go) also checks stale
 errors, duplicate debounce admission, completion ownership, same-query retry,
-shutdown, and prompt cancellation of the timer/backend.
-[model_test.go](worked/cmd/search/model_test.go) adds adapter-level checks;
-these require Charm and remain unexecuted here.
+shutdown, and prompt cancellation of the timer and backend.
+[model_test.go](worked/cmd/search/model_test.go) adds adapter-level checks that
+require Charm and remain unexecuted here.
 
-**Do it.** Run `go run ./cmd/search`. Type `slow`, wait until “searching…” is
+**Do it.** Run `go run ./cmd/search`. Type `slow`, wait until "searching…" is
 visible, then edit to `queue`. The old answer must not flash during the new
-debounce. Enter `error` to exercise the recoverable error state; `ctrl+r`
-retries but deliberately fails again until the query changes. No network service
-or API key is involved.
+debounce. Enter `error` to exercise the recoverable error state. Pressing
+`ctrl+r` retries, and deliberately fails again until the query changes. No
+network service or API key is involved.
 
 **Adaptation limit.** This is read-only search, not a write-cancellation
 protocol. A dismissed dialog does not prove that a server cancelled a submitted
@@ -393,8 +393,8 @@ writes.
 
 ## 5. Return a result without polluting stdout
 
-**Request:** “I need to capture the choice in a script, but the UI's escape
-sequences end up in the value.”
+**Request.** "I need to capture the choice in a script, but the UI's escape
+sequences end up in the value."
 
 The broken approach writes the interface or progress messages to stdout, then
 returns the currently highlighted item even after cancellation. Repair both
@@ -413,7 +413,7 @@ final, err := tea.NewProgram(
 
 Do not add logging to that same stderr while the renderer owns it. Print
 diagnostics after `Run` returns or use a separate log file. The example does not
-silently open `/dev/tty`; unattended use must choose `--id` or `--list` instead.
+silently open `/dev/tty`. Unattended use must pass `--id` or `--list` instead.
 The terminal check happens before launching the program.
 [Terminal API source](../references/sources.md#s17)
 
@@ -439,7 +439,7 @@ func finish(w io.Writer, result outcome) (int, error) {
 
 `finish` is called after the runtime has released the terminal. The ID comes
 from an accepted outcome, never from `cursor`. The demo uses explicit exit
-codes; retain your existing application's conventions rather than imposing these
+codes. Retain your existing application's conventions rather than imposing these
 codes during cleanup.
 
 **Do it, without any terminal interaction:**
@@ -463,7 +463,7 @@ let server = (./picker --id prod-eu | str trim)
 ```
 
 For interactive capture, omit `--id` while leaving terminal stdin and stderr
-available. Cancel and confirm in separate runs; cancellation must not return a
+available. Cancel and confirm in separate runs. Cancellation must not return a
 valid-looking server ID. Reject invalid `--id` values before starting the TUI.
 
 **Prove it.** `TestFinishNeverLeaksCancelledSelection` and
@@ -479,8 +479,8 @@ prompt or Huh's accessible path is a separate interaction decision.
 
 ## 6. Keep a streaming view from jumping
 
-**Request:** “When I scroll up to read logs, each new line yanks me back to the
-bottom.”
+**Request.** "When I scroll up to read logs, each new line yanks me back to the
+bottom."
 
 The broken handler calls `GotoBottom` unconditionally after every append. Do not
 replace it with a timeout that guesses whether the user is reading. Store the
@@ -512,9 +512,9 @@ func (h *history) append(line string, height int) {
 While following, append moves the top to the tail. While reading, append leaves
 the anchor alone and increments the new-record count. If retention evicts the
 anchored record, move to the oldest remaining record and report that the anchor
-expired; pretending it is still the same content would be incorrect.
+expired. Pretending it still shows the same content would be incorrect.
 
-**Make “follow” an explicit action.** The monitor's `end` key calls:
+**Make "follow" an explicit action.** The monitor's `end` key calls:
 
 ```go
 func (h *history) latest(height int) {
@@ -526,7 +526,7 @@ func (h *history) latest(height int) {
 ```
 
 Scrolling down to the bottom also resumes following. A resize does not silently
-enable follow mode; the previous reading intent survives. The demo retains 32
+enable follow mode, so the previous reading intent survives. The demo retains 32
 single-line records, and the status reports eviction. It stores display history,
 not a durable audit log.
 
@@ -538,21 +538,21 @@ windows. All six tests ran and passed on the same implementation used by the
 demo.
 
 **Do it.** Run `go run ./cmd/tail`. Once the viewport overflows, press Up a few
-times. Incoming records should increase “new” without moving the text. Press End
-to catch up. Keep reading old output until retention evicts it; the status
-should say so. The synthetic stream eventually ends and the UI remains available
-for reading until quit.
+times. Incoming records should increase "new" without moving the text. Press End
+to catch up. Keep reading old output until retention evicts it. The status line
+should report the eviction. The synthetic stream eventually ends, and the UI
+remains available for reading until quit.
 
 **Adaptation limit.** These are single-line records. For wrapped messages,
-preserve item ID plus within-item line offset; calculate reflow without
+preserve the item ID and within-item line offset. Calculate reflow without
 confusing record indexes and physical rows. A fixed record count also is not a
-byte bound for arbitrary-size messages—limit record size or add a byte budget
+byte bound for arbitrary-size messages. Limit record size or add a byte budget
 before accepting untrusted streams.
 
 ## 7. Stop subscriptions without leaks or busy loops
 
-**Request:** “After the stream closes, CPU spikes. Sometimes shutdown leaves a
-waiting goroutine.”
+**Request.** "After the stream closes, CPU spikes. Sometimes shutdown leaves a
+waiting goroutine."
 
 This pattern is broken:
 
@@ -597,30 +597,30 @@ case closedMsg:
 ```
 
 `Init` is called once for this subscription. Resize and navigation do not call
-it again. Quitting cancels the producer/consumer context and returns `tea.Quit`.
-The monitor does not bind that same worker context to `tea.WithContext`:
-otherwise cancelling workers as part of a normal quit can abort the program
-before its quit message is handled. Its `run` also defers cancellation for error
-paths. Search uses a different arrangement: the program's root context survives
-individual request cancellations.
+it again. Quitting cancels the producer and consumer context and returns
+`tea.Quit`. The monitor does not bind that same worker context to
+`tea.WithContext`. If it did, cancelling workers as part of a normal quit could
+abort the program before its quit message is handled. Its `run` also defers
+cancellation for error paths. Search uses a different arrangement, where the
+program's root context survives individual request cancellations.
 
 **Prove it.** [stream_test.go](worked/cmd/tail/stream_test.go) passed tests for
 delivering the last buffered event before closure, unblocking a waiting receiver
 with cancellation, and producer shutdown. These tests use a timeout only as a
 deadlock guard. [model_test.go](worked/cmd/tail/model_test.go) also asserts that
-closure and later stale events return no command; this adapter test needs the
-unavailable Charm build.
+closure and later stale events return no command. That adapter test needs the
+Charm build, which was unavailable here.
 
 **Adaptation limit.** A single listener is a lifecycle invariant, not enforced
 by the channel type. Do not start extra listeners in refresh paths. For a
 service with external resources, explicitly join its owned workers and close
-those resources; context cancellation alone is not proof that arbitrary backend
+those resources. Context cancellation alone is not proof that arbitrary backend
 code stopped.
 
 ## 8. Reduce code without redesigning the interface
 
-**Request:** “Shorten the implementation, but keep my keys, layout, and custom
-look.”
+**Request.** "Shorten the implementation, but keep my keys, layout, and custom
+look."
 
 **Start with a concrete equivalence boundary.** Suppose these are the two old
 row branches, after plain-text cleanup and for widths large enough for the
@@ -634,8 +634,8 @@ return lipgloss.NewStyle().Bold(false).Render("  " + ansi.Truncate(label, width-
 ```
 
 The correct reduction is to parameterize the repeated difference, not replace
-the picker with `bubbles/list` and inherit different spacing/help/keys. In the
-shared row helper the corresponding branch becomes:
+the picker with `bubbles/list` and inherit different spacing, help text, and
+keys. In the shared row helper the corresponding branch becomes:
 
 ```go
 prefix := "  "
@@ -654,7 +654,7 @@ breakpoints as incidental cleanup in an existing UI.
 
 **Prove the transformation at the right level.**
 [render_test.go](worked/internal/display/render_test.go) contains both the exact
-prefix/label contract and a byte-for-byte comparison with the previous
+prefix and label contract and a byte-for-byte comparison with the previous
 two-branch renderer for sanitized labels. ANSI-stripped snapshots alone cannot
 detect changed styling. These rendering tests were authored but not executed
 here.
@@ -672,17 +672,17 @@ for i := lo; i < hi; i++ {
 
 The expensive row formatter sees only visible rows.
 `TestWindowFormatsOnlyVisibleRows` exercises the range used by this loop with
-100,000 rows and a 12-row viewport; it passed. That establishes a bounded range,
-not a whole-application performance benchmark. Filtering still scans the sample
-collection when the query changes; do not claim virtualization made all work
-constant-time.
+100,000 rows and a 12-row viewport, and it passed. That test establishes a
+bounded range, not a whole-application performance benchmark. Filtering still
+scans the sample collection when the query changes, so do not claim
+virtualization made all work constant-time.
 
-**Acceptance example:** “The row helper replaced the duplicated
-selected/unselected branches. Existing keys, marker, bolding, spacing, and
-return values remain the same. The equivalence test and before/after terminal
-capture were run.” Only say the last sentence after actually doing those checks
-in the target repository. For this bundle, terminal capture and Charm rendering
-remain unverified.
+**Acceptance example.** "The row helper replaced the duplicated selected and
+unselected branches. Existing keys, marker, bolding, spacing, and return values
+remain the same. Both the equivalence test and before-and-after terminal capture
+were run." Only say the last sentence after actually doing those checks in the
+target repository. For this bundle, terminal capture and Charm rendering remain
+unverified.
 
 **Adaptation limit.** Do not chase line count by deleting help, error states,
 rendering distinctions, cancellation handling, or tests. A useful reduction

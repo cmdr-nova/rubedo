@@ -14,8 +14,9 @@ Check each test against these questions before committing it:
 
 1. Which plausible defect fails it, and does no cheaper test already fail for
    that defect?
-2. Is it in the cheapest tier that can see the defect: pure logic, an in-process
-   state machine, a cross-language contract, or the real daemon?
+2. Is it in the cheapest tier that can see the defect, choosing among pure
+   logic, an in-process state machine, a cross-language contract, or the real
+   daemon?
 3. Is it a property or model test through the language's wrapper
    (`albedo_property.run`, `property.Check`, `hypothesis_profiles`, `check`,
    `property::config`), or one of the examples the policy allows?

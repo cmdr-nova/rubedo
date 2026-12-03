@@ -26,8 +26,9 @@ complete Elm-style model. [S08](sources.md#s08)
 
 Choose the smaller approach that makes ownership legible in the existing
 project. Separate files can make a large update function readable without
-inventing an interface hierarchy. Extract genuinely independent interactions; do
-not create a component framework because a screen has several rectangles.
+inventing an interface hierarchy. Extract genuinely independent interactions,
+and do not create a component framework merely because a screen has several
+rectangles.
 
 ## Commands return facts; Update decides what they mean
 
@@ -73,8 +74,8 @@ return m, cmd
 
 When other commands also need to run, collect them rather than overwriting
 `cmd`. Inspect methods such as `Focus`, spinner updates, and list updates for
-returned commands; silently dropping one can break blinking, loading, or
-deferred work.
+returned commands. Silently dropping a returned command can break blinking,
+loading, or deferred work.
 
 Cheap synchronous transitions belong directly in Update. Setting `showHelp`,
 changing a focus enum, or moving an in-memory cursor rarely requires an
@@ -109,15 +110,15 @@ B but before B's timer fires. Waiting until B starts leaves a window in which A
 is incorrectly accepted.
 
 Guard errors and activity flags as carefully as rows. A stale failure must not
-replace fresh success; a stale completion must not stop the spinner for a newer
-request. A generation number is a UI correctness guard, not a resource limit:
-cancellation and bounded backend concurrency are still necessary.
+replace fresh success, and a stale completion must not stop the spinner for a
+newer request. A generation number is a UI correctness guard, not a resource
+limit. Cancellation and bounded backend concurrency are still necessary.
 
 Every new retry or refresh needs fresh identity even when the query text is
-unchanged. A user can leave and revisit the same screen; include the
-screen/session lifetime in the ownership scheme or ensure the generation
-survives that transition. On shutdown cancel the root context, reject further
-results, and wait for owned workers when their lifecycle requires it.
+unchanged. A user can leave and revisit the same screen. Include the screen or
+session lifetime in the ownership scheme, or ensure the generation survives that
+transition. On shutdown cancel the root context, reject further results, and
+wait for owned workers when their lifecycle requires it.
 
 The [contract exercise](../examples/contracts/README.md) demonstrates intent
 invalidation and acceptance rules with deterministic tests. It does not test a
@@ -127,8 +128,8 @@ real network backend or guarantee cancellation of code that ignores its context.
 
 `tea.Batch` runs independent commands without an ordering guarantee.
 `tea.Sequence` sequences command execution. Neither should be used to pretend
-that command B can read a model that command A has just updated: results still
-have to be processed through the event loop. [S01](sources.md#s01)
+that command B can read a model that command A has just updated. Results still
+have to pass through the event loop. [S01](sources.md#s01)
 
 If B depends on A's returned ID, start B from the handler for A's result and
 capture the ID there. If two effects are independent, batch them. If the same
@@ -143,13 +144,13 @@ from internal message routing. [S04](sources.md#s04)
 
 For an external stream, a command can wait for one event and return a typed
 message. On receipt, process that event and return the next wait command. Handle
-channel closure as a terminal condition. Include cancellation in the wait; an
-unbounded receive can outlive the view or program.
+channel closure as a terminal condition. Include cancellation in the wait,
+because an unbounded receive can outlive the view or program.
 
 Start only one consumer per intended subscription. Accidentally re-running
 `Init` on every refresh can create overlapping readers or tick loops.
-Cancellation ownership must remain at the screen/session/application level, not
-disappear when a local helper returns.
+Cancellation ownership must remain at the screen, session, or application level,
+not disappear when a local helper returns.
 
 Glow's file discovery loop illustrates a one-event command that is re-armed by
 the update path and reports a closed channel separately. Its particular
@@ -157,26 +158,26 @@ implementation is evidence for the pattern, not a production cancellation
 template to copy verbatim. [S05](sources.md#s05)
 
 For custom timers, inject or model time in tests. A one-shot timer must be
-re-armed intentionally. Component timers have their own identity conventions;
-preserve them rather than inventing a second tick loop. Disable unnecessary
-activity while idle, hidden, or in a reduced-motion mode.
+re-armed intentionally. Component timers have their own identity conventions.
+Preserve those conventions instead of inventing a second tick loop. Disable
+unnecessary activity while idle, hidden, or in a reduced-motion mode.
 
 ## Streaming and scrolling
 
 Separate the durable event stream from the presentation rate. It is reasonable
-to coalesce redraw notifications or replace intermediate progress values; it is
+to coalesce redraw notifications or replace intermediate progress values. It is
 not reasonable to silently drop completed tool results, log records promised to
 the user, or state transitions.
 
 Use explicit follow-tail state. When the user scrolls away, hold their anchor as
-new content arrives and show a new-output indication. A “jump to latest” action
+new content arrives and show a new-output indication. A "jump to latest" action
 restores following. For variable-height items, preserve an item ID plus
 within-item offset when feasible rather than a brittle global line number.
 
 Set a retention policy for long-running processes. Measure rendering cost for a
 large transcript and widths that cause substantial wrapping. Avoid repeatedly
-formatting the whole history or measuring its complete height to answer a yes/no
-overflow question.
+formatting the whole history or measuring its complete height to answer a
+yes-or-no overflow question.
 
 Crush's inspected list has bounded overflow checks, width-dependent caches, and
 incremental prewarming. Its source differs from an older description in its own
@@ -192,9 +193,9 @@ operation already accepted by a server. Track durable operation IDs and
 reconcile status rather than calling a dismissed dialog proof of cancellation.
 
 Prevent accidental duplicate submissions while a write is active. Make retry
-semantics explicit: safe repeat, idempotency key, or inspect-before-retry.
-Preserve enough context to explain which operation failed without exposing
-secrets in logs or terminal content.
+semantics explicit by choosing safe repeat, an idempotency key, or
+inspect-before-retry. Preserve enough context to explain which operation failed
+without exposing secrets in logs or terminal content.
 
 Keep recoverable operation errors near the affected control. Reserve an
 application-fatal state for an inability to continue. Debug logs should go to a

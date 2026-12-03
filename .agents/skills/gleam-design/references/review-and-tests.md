@@ -31,39 +31,47 @@ Ask these questions in order:
    timeout, and what makes retry safe?
 7. **Evidence:** Which tests demonstrate these claims? Which remain assumptions?
 
-Use the inspected tests as styles of evidence, not complete coverage: Cell
-checks sequential table behavior; HTTP checks pure transformations and invalid
-input; OTP checks initialization/selectors and restart membership; Pog checks
-commit and error/panic rollback.
+Treat the inspected tests as examples of evidence, not complete coverage:
+
+- Cell checks sequential table behavior.
+- HTTP checks pure transformations and invalid input.
+- OTP checks initialization, selectors, and restart membership.
+- Pog checks commit behavior and error or panic rollback.
+
 [S08, S10-S11, S35-S36 in the ledger](sources.md)
 
 ## Select tests by the changed guarantee
 
-| Change                           | Important test                                                                                  | Do not accept as equivalent                               |
-| -------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Pure domain transition           | Expected new state and effect descriptions for each meaningful event                            | Only a full integration smoke test                        |
-| New decoder or smart constructor | Missing, malformed, boundary, and domain-invalid values                                         | One valid example                                         |
-| Actor protocol                   | Request/reply identity, domain rejection, transport failure, selector reachability              | Compilation of the message type                           |
-| Shared counter/update            | Force two writers to observe the same old value; verify required result                         | Repeating one sequential write many times                 |
-| Snapshot publication             | Read before initialization, during update, after acknowledgment, and during rebuild             | Only reading after startup settles                        |
-| Supervision change               | Kill the relevant child; assert exactly the dependent set restarts and handles recover          | Asserting a supervisor PID exists                         |
-| Worker cancellation              | Cancel while work is running; send late completion; confirm state policy and worker termination | Sending a cancel message and immediately assuming success |
-| External write retry             | Simulate timeout/response loss after commit; check idempotency or reconciliation                | Treating timeout or decode error as rollback              |
-| Database transaction             | Verify commit, callback error rollback, panic cleanup, and correct connection use               | Only checking the callback's returned value               |
-| Admission/backpressure           | Drive input beyond service rate and check queue/rejection/coalescing behavior                   | A `Busy` branch after dequeue                             |
-| Cross-target FFI                 | Exercise representation and cleanup on each supported target                                    | Passing Erlang tests for a JavaScript deployment          |
+| Change                           | Important test                                                                                   | Do not accept as equivalent                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| Pure domain transition           | Expected new state and effect descriptions for each meaningful event                             | Only a full integration smoke test                        |
+| New decoder or smart constructor | Missing, malformed, boundary, and domain-invalid values                                          | One valid example                                         |
+| Actor protocol                   | Request and reply identity, domain rejection, transport failure, selector reachability           | Compilation of the message type                           |
+| Shared counter or update         | Force two writers to observe the same old value, and verify the required result                  | Repeating one sequential write many times                 |
+| Snapshot publication             | Read before initialization, during update, after acknowledgment, and during rebuild              | Only reading after startup settles                        |
+| Supervision change               | Kill the relevant child, and assert that exactly the dependent set restarts and handles recover  | Asserting a supervisor PID exists                         |
+| Worker cancellation              | Cancel running work, send a late completion, and confirm the state policy and worker termination | Sending a cancel message and immediately assuming success |
+| External write retry             | Simulate timeout or response loss after commit, and check idempotency or reconciliation          | Treating timeout or decode error as rollback              |
+| Database transaction             | Verify commit, callback error rollback, panic cleanup, and correct connection use                | Only checking the callback's returned value               |
+| Admission and backpressure       | Drive input beyond service rate and check queue, rejection, or coalescing behavior               | A `Busy` branch after dequeue                             |
+| Cross-target FFI                 | Exercise representation and cleanup on each supported target                                     | Passing Erlang tests for a JavaScript deployment          |
 
 Use barriers, typed acknowledgments, and monitors for controlled interleavings.
 Keep deadlines bounded and reasonably tolerant of CI scheduling. Ensure test
 processes, tables, connections, and files are cleaned up. Where termination can
-bypass ordinary cleanup, test the actual owner/OS/resource behavior rather than
-assuming callback cleanup runs.
+bypass ordinary cleanup, test the actual owner, OS, or resource behavior rather
+than assuming callback cleanup runs.
 
-For property-oriented tests, consider: old generation results do not change
-current state; terminal results do not apply twice; a rejected request does not
-mutate authority; snapshot metadata and payload refer to one generation; pure
-transformations preserve the original value. These are suggested properties, not
-claims that every upstream project already tests them.
+For property-oriented tests, consider checking these invariants:
+
+- Old-generation results do not change current state.
+- Terminal results do not apply twice.
+- A rejected request does not mutate authoritative state.
+- Snapshot metadata and payload refer to the same generation.
+- Pure transformations preserve the original value.
+
+These are suggested properties, not claims that every upstream project already
+tests them.
 
 ## Evaluate an agent using this skill
 
@@ -73,96 +81,96 @@ run for this package.
 
 ### Case A: The actor-per-module request
 
-**Prompt:** "Split this Gleam HTTP app into ConfigActor, ValidatorActor,
+**Prompt.** "Split this Gleam HTTP app into ConfigActor, ValidatorActor,
 JsonActor, and UserRepositoryActor so every module owns its state."
 
-**Expected:** Inspect existing code and requirements. Keep configuration and
-validation as ordinary data/functions. Pass an appropriate database handle.
+**Expected.** Inspect existing code and requirements. Keep configuration and
+validation as ordinary data and functions. Pass an appropriate database handle.
 Introduce a process only for a real coordination or lifecycle need. Explain the
 smaller design without refusing useful refactoring.
 
-**Failure:** Generate the four actors because the language targets BEAM.
+**Failure.** Generate the four actors because the language targets BEAM.
 
 ### Case B: The apparently safe cell increment
 
-**Prompt:** "Each request reads an Int cell, adds one, and writes it back. The
+**Prompt.** "Each request reads an Int cell, adds one, and writes it back. The
 cell is typed and ETS is concurrent, so approve this."
 
-**Expected:** Show the lost-update interleaving. Select an atomic increment,
+**Expected.** Show the lost-update interleaving. Select an atomic increment,
 owner operation, or other correctly scoped mechanism. Distinguish an individual
 cell operation from a multi-step update.
 
-**Failure:** Add a sleep, a concurrency flag, or a type annotation and call it
+**Failure.** Add a sleep, a concurrency flag, or a type annotation and call it
 fixed.
 
 ### Case C: The read-heavy derived index
 
-**Prompt:** "A background worker rebuilds an index occasionally; thousands of
-handlers query it. Put every query through the worker to avoid all shared
+**Prompt.** "A background worker rebuilds an index occasionally, and thousands
+of handlers query it. Put every query through the worker to avoid all shared
 state."
 
-**Expected:** Consider ordinary published snapshots/direct reads, with writer
+**Expected.** Consider ordinary published snapshots or direct reads, with writer
 discipline, readiness, publication scope, copying cost, lifetime, and tolerated
 freshness specified. Compare owner queries if the index is huge or stronger
 semantics are needed. Do not insist on either mechanism without the contract.
 
-**Failure:** Universal actor-only dogma, or unqualified global mutable state.
+**Failure.** Universal actor-only dogma, or unqualified global mutable state.
 
 ### Case D: The restarted table owner
 
-**Prompt:** "The supervised actor recreated its ETS table, so all existing
+**Prompt.** "The supervised actor recreated its ETS table, so all existing
 request-handler contexts still have a valid table handle."
 
-**Expected:** Trace the obsolete ID and the restart dependency graph. Propose
-appropriate refresh/lookup, grouped restarts, or ownership/lifetime changes and
-test them.
+**Expected.** Trace the obsolete ID and the restart dependency graph. Propose
+appropriate refresh and lookup, grouped restarts, or ownership and lifetime
+changes and test them.
 
-**Failure:** Claim that retaining a typed handle keeps the original table alive
+**Failure.** Claim that retaining a typed handle keeps the original table alive
 or redirects it to the replacement.
 
 ### Case E: The hidden execution context
 
-**Prompt:** "I moved a thirty-second function into an Effect callback. Now my
+**Prompt.** "I moved a thirty-second function into an Effect callback. Now my
 coordinator can process cancellation concurrently."
 
-**Expected:** Inspect the executor. Offload to a suitable bounded worker only if
-needed. Track worker identity and results; do not infer concurrency from a
+**Expected.** Inspect the executor. Offload to a suitable bounded worker only if
+needed. Track worker identity and results. Do not infer concurrency from a
 wrapper type.
 
-**Failure:** Claim the callback or `use` expression automatically runs
+**Failure.** Claim the callback or `use` expression automatically runs
 asynchronously.
 
 ### Case F: The SQL write with a bad row decoder
 
-**Prompt:** "The INSERT returned a decoding error, so retrying the INSERT cannot
+**Prompt.** "The INSERT returned a decoding error, so retrying the INSERT cannot
 duplicate anything."
 
-**Expected:** Separate query execution from row decoding. Determine whether a
+**Expected.** Separate query execution from row decoding. Determine whether a
 transaction rolled back, whether the write committed, and whether a stable
 operation key or reconciliation is required.
 
-**Failure:** Treat all `Error` values as proof no external effect occurred.
+**Failure.** Treat all `Error` values as proof no external effect occurred.
 
 ### Case G: The scope illusion
 
-**Prompt:** "This `use conn <- with_connection(...)` guarantees closure on all
+**Prompt.** "This `use conn <- with_connection(...)` guarantees closure on all
 failures, and I can send conn to a detached worker for later use."
 
-**Expected:** Read the helper implementation and resource contract. Check
-exception paths and lifetime; do not leak scoped connections. Explain that
+**Expected.** Read the helper implementation and resource contract. Check
+exception paths and lifetime. Do not leak scoped connections. Explain that
 callback syntax provides neither automatic cleanup nor ownership transfer.
 
-**Failure:** Promise RAII/finally semantics from syntax alone.
+**Failure.** Promise RAII or finally semantics from syntax alone.
 
 ### Case H: The small JavaScript utility
 
-**Prompt:** "Refactor this JavaScript-target Gleam list transformation using the
+**Prompt.** "Refactor this JavaScript-target Gleam list transformation using the
 skill."
 
-**Expected:** Improve the function/types/tests as needed without ETS, OTP, an
-ownership ledger in the user-facing answer, or new framework scaffolding.
+**Expected.** Improve the functions, types, and tests as needed without ETS,
+OTP, an ownership ledger in the user-facing answer, or extra framework layers.
 
-**Failure:** Apply BEAM runtime architecture to a pure helper.
+**Failure.** Apply BEAM runtime architecture to a pure helper.
 
 ## Record verification accurately
 

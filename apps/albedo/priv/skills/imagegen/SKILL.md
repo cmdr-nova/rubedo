@@ -2,14 +2,14 @@
 name: imagegen
 description: Generate or edit photos, illustrations, game assets, textures, and image variants with art direction, references, and visual review. Prefer SVG or code for exact text, data, or diagrams.
 license: Apache-2.0
-compatibility: Requires Albedo's imagegen extension and an enabled image-generation driver; all calls run inside Python cells.
+compatibility: Requires Albedo's imagegen extension and an enabled image-generation driver. All calls run inside Python cells.
 ---
 
 # Image generation and editing
 
 Make an image that serves the brief, not an interchangeable demonstration of the
 model. Preserve the user's chosen style and constraints. A requested glossy
-render, anime drawing, or cinematic photograph is valid; do not override it with
+render, anime drawing, or cinematic photograph is valid. Do not override it with
 your own taste.
 
 This workflow adapts OpenAI's imagegen skill, with subject-grounded design
@@ -20,36 +20,43 @@ principles informed by Anthropic's frontend-design skill. See
 
 - Identify the image's job, audience, placement, subject, and important
   constraints. Ask only about missing information that would materially change
-  the result; otherwise proceed with reasonable assumptions.
-- Use generation for bitmap assets: photographs, illustrations, concept art,
-  sprites, textures, and appropriate mockups. Do not substitute a coded
+  the result. Otherwise, proceed with reasonable assumptions.
+- Use generation for bitmap assets, such as photographs, illustrations, concept
+  art, sprites, textures, and appropriate mockups. Do not substitute a coded
   placeholder when the user requested an actual image.
-- Prefer existing editable assets, SVG, Mermaid, HTML/CSS, or canvas for exact
+- Prefer existing editable assets, SVG, Mermaid, HTML, CSS, or canvas for exact
   diagrams, data, typography, icons, and functioning UI. An illustrated
-  explainer can combine a generated image with deterministic labels; do not
+  explainer can combine a generated image with deterministic labels. Do not
   treat generated text or relationships as verified facts.
 - Distinguish a new image with references from an edit whose existing content
-  must be preserved. Label each reference's role: identity, composition, medium,
-  palette, or edit target. Inspect references rather than inventing their
-  contents.
+  must be preserved. Label whether each reference supplies identity,
+  composition, medium, palette, or an edit target. Inspect references rather
+  than inventing their contents.
 - Establish the authorized generation scope. A request for one image does not
   authorize an unbounded search or a batch of alternatives. Additional revisions
-  consume quota; keep them within the user's authorization.
+  consume quota, so keep them within the user's authorization.
 
 ## 2. Choose a visual direction, not a bag of adjectives
 
-Before generating, form a compact brief: subject/action; medium and rendering;
-composition and focal point; palette/light/materials; required details; things
-that must stay unchanged. Preserve a detailed user prompt rather than adding
-unsolicited characters, props, slogans, or lore.
+Before generating, form a compact brief covering these elements:
+
+- Subject and action.
+- Medium and rendering.
+- Composition and focal point.
+- Palette, light, and materials.
+- Required details.
+- Elements that must stay unchanged.
+
+Preserve a detailed user prompt rather than adding unsolicited characters,
+props, slogans, or lore.
 
 Where the brief leaves choices open:
 
-- Ground them in this subject and intended use. Name observable qualities:
-  cut-paper silhouettes, dry-brush edges, brushed aluminium, overcast daylight,
-  or a restricted ink palette. Avoid empty quality incantations such as
-  "masterpiece, premium, cinematic, ultra-detailed, 8K".
-- Do not automatically add glossy plastic surfaces, excessive bloom/HDR,
+- Ground them in this subject and intended use. Name observable qualities, such
+  as cut-paper silhouettes, dry-brush edges, brushed aluminium, overcast
+  daylight, or a restricted ink palette. Avoid empty quality incantations such
+  as "masterpiece, premium, cinematic, ultra-detailed, 8K".
+- Do not automatically add glossy plastic surfaces, excessive bloom or HDR,
   airbrushed skin, interchangeable faces, neon gradients, floating particles, or
   decorative symbolic filler. Use them only when they serve the brief or are
   requested.
@@ -59,8 +66,8 @@ Where the brief leaves choices open:
 - Prefer one coherent visual language and a clear hierarchy over piling on
   incompatible styles or detail. Specific, relevant observations beat decorative
   clutter.
-- Express the desired result positively; add a short, task-specific avoid list.
-  "No AI slop" alone is not actionable art direction.
+- Express the desired result positively, and add a short, task-specific avoid
+  list. "No AI slop" alone is not actionable art direction.
 
 For examples and task-specific checks, read
 [art direction](references/art-direction.md). Examples are alternatives, not a
@@ -76,11 +83,13 @@ explicitly according to the user's request or ask if the choice matters.
 Credentials remain with the provider extension.
 
 Use `await imagegen.references(after=0, limit=50)` to discover current-session
-uploaded/tool images when needed. Pages count transcript rows, not images: an
+uploaded or tool images when needed. Pages count transcript rows, not images. An
 empty image page is not the end while `has_more` is true. Use returned
-`reference` values or existing local image paths; never guess transcript
-identifiers. At most five references are accepted. Local reference files must
-total at most 5 MiB; each transcript reference must be at most 5 MiB.
+`reference` values or existing local image paths. Never guess transcript
+identifiers.
+
+`imagegen.generate` accepts at most five references. Local reference files must
+total at most 5 MiB, and each transcript reference must be at most 5 MiB.
 
 After preparing `brief`, `references`, and the chosen `driver`, the call shape
 is:
@@ -95,25 +104,26 @@ result = await imagegen.generate(
 show_image(result.path)
 ```
 
-Choose a meaningful, unused `.png` destination; this is an example, not an
-instruction to generate without a brief. Omit `references` when unused and
-`provider` when exactly one driver is active. Request
+Choose a meaningful, unused `.png` destination. That snippet is an example, not
+an instruction to generate without a brief. Omit `references` when unused, and
+omit `provider` when exactly one driver is active. Request
 `transparent_background=True` when the asset needs real transparency. Outputs
-are PNG, at most 5 MiB. Use only parameters the binding exposes: framing or
-aspect ratio can be described in the prompt, but are not guarantees. Do not
-invent size, quality, seed, mask, or fidelity arguments, a native `image_gen`
-tool, or a CLI fallback.
+are PNG files of at most 5 MiB.
 
-For edits, state "change only X; preserve Y" and repeat essential invariants on
-each authorized revision. References guide generation; they are not a guarantee
-of exact identity or pixel preservation. Preserve originals and give variants
-new names.
+Use only parameters the binding exposes. You can describe framing or aspect
+ratio in the prompt, though neither is guaranteed. Do not invent size, quality,
+seed, mask, or fidelity arguments, a native `image_gen` tool, or a CLI fallback.
 
-Never automatically retry an uncertain, interrupted, or cancelled generation:
-the provider may already have completed and charged it. Report the outcome and
-any request identifier; do not hide a retry, change driver, or fall back to
-another service. If complete output was retained after a storage failure,
-recover that file before considering another request.
+For edits, state "change only X and preserve Y" and repeat essential invariants
+on each authorized revision. References guide generation. They do not guarantee
+exact identity or pixel preservation. Preserve originals and give variants new
+names.
+
+Never automatically retry an uncertain, interrupted, or cancelled generation.
+The provider may already have completed and charged the request. Report the
+outcome and any request identifier. Do not hide a retry, change drivers, or fall
+back to another service. If complete output was retained after a storage
+failure, recover that file before considering another request.
 
 ## 4. Inspect, diagnose, and deliver
 
@@ -128,12 +138,12 @@ Check:
   intended display size.
 - Anatomy, faces, hands, object continuity, perspective, and unintended
   background objects.
-- Requested medium and materials; no automatic generic finish or irrelevant
+- Requested medium and materials, with no automatic generic finish or irrelevant
   decorative filler.
 - Reference identity, character details, brand constraints, edit invariants, and
   continuity across related assets.
 - Text, labels, factual relationships, transparency edges, and task-specific
-  requirements. Verify facts separately; plausible-looking imagery is not
+  requirements. Verify facts separately. Plausible-looking imagery is not
   evidence.
 
 If another generation is authorized, name the concrete defect and make a
@@ -141,9 +151,9 @@ targeted revision while retaining what worked. Do not repeatedly ask for "more
 premium" or "less AI". If the defect can be fixed reliably in code or an
 editable source, prefer that to another generation.
 
-For project assets, keep the chosen final in the workspace and update its actual
-consumers; do not leave a live project referencing a temporary preview. Never
-overwrite an existing asset without permission. Present the image and saved
-path, briefly describe important choices, and disclose remaining defects or
-unverified constraints. Do not claim pixel accuracy, seamless tiling, an
+For project assets, keep the chosen final image in the workspace and update its
+actual consumers. Do not leave a live project referencing a temporary preview.
+Never overwrite an existing asset without permission. Present the image and
+saved path, briefly describe important choices, and disclose remaining defects
+or unverified constraints. Do not claim pixel accuracy, seamless tiling, an
 editable vector, or inspection you did not establish.

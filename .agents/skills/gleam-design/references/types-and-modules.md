@@ -37,13 +37,13 @@ src/app/store.gleam            persistence contract and codecs
 src/app/web.gleam              request/response boundary
 ```
 
-Keep core types in their owning module. Import or re-export them where needed;
-avoid parallel definitions for the same canonical record. Introduce a shared
+Keep core types in their owning module. Import or re-export them where needed,
+and avoid parallel definitions for the same canonical record. Introduce a shared
 protocol module only when several modules genuinely share that contract. Do not
 create a catch-all `types.gleam` and import the whole application through it.
 
 Pass the narrow dependency needed by a helper. A context is useful at the
-composition boundary; it need not become a service locator passed into every
+composition boundary, and it need not become a service locator passed into every
 pure function. Keep request-specific data, such as trace IDs, as record updates
 rather than mutations of global context. Gloogle's `set_trace_id` illustrates
 this [S25].
@@ -75,7 +75,7 @@ loosely typed map plus casts.
 Use phantom states sparingly when identical representations have distinct valid
 uses. Birdie distinguishes `Snapshot(New)` and `Snapshot(Accepted)` in its
 internal comparison and serialization functions [S34]. The parameter is not
-proof of runtime resource ownership; construction and conversion boundaries
+proof of runtime resource ownership. Construction and conversion boundaries
 still matter.
 
 Expose handles through small functions when callers should not depend on message
@@ -99,7 +99,7 @@ as nonempty IDs, allowed ranges, or valid state transitions.
 Do not serialize native in-process values to JSON and back merely to cross a
 module or local process boundary. Add codecs when crossing a real wire or
 persistence boundary. Keep a wire DTO separate only where its schema genuinely
-differs; do not invent a second mirror of every internal type.
+differs. Do not invent a second mirror of every internal type.
 
 Audit FFI declarations as contracts. Check the actual return shape, whether
 failure throws or returns, process affinity, ownership, blocking behavior, and
@@ -112,14 +112,14 @@ operations are not general application patterns to imitate. [S24, S29]
 
 Use pipelines for readable data transformation. Use `case` for meaningful
 branching and `use ... <- result.try(...)` for a sequence of fallible steps.
-Keep expected failures as values; reserve assertions for programmer invariants
-or explicitly fatal startup conditions. An assertion on a known valid literal is
-different from one on an arbitrary user request. [S32]
+Keep expected failures as values, and reserve assertions for programmer
+invariants or explicitly fatal startup conditions. An assertion on a known valid
+literal is different from one on an arbitrary user request. [S32]
 
 Read `use` as callback syntax. Ask how often the callback runs, when it runs,
-and what happens if it fails. It is not intrinsically early return, async/await,
-exception protection, or resource cleanup. Compare SQLight's normal-path close
-with Pog's explicit deferred check-in and crash rollback. [S19-S20; E04]
+and what happens if it fails. It is not intrinsically early return, async and
+await, exception protection, or resource cleanup. Compare SQLight's normal-path
+close with Pog's explicit deferred check-in and crash rollback. [S19-S20] [E04]
 
 Use folds or recursion when threading state is the operation. Squirrel carries a
 connection plus ordinary dictionary caches through a stateful computation
@@ -134,7 +134,7 @@ and returns a response often needs only well-factored functions.
 
 A function-valued field or callback may perform IO. "It is just a function" does
 not establish purity. Similarly, an immutable builder can describe future
-effects without executing them; make construction, start, and execution distinct
+effects without executing them. Make construction, start, and execution distinct
 in the API when it helps callers reason about lifecycle.
 
 ## Refactor in small verified steps

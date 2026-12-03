@@ -39,4 +39,4 @@ launch experiments or add tests.
 
 Lead with the affected operation, cost, frequency, evidence, and smallest useful
 fix. Explain correctness obligations and which costs are acceptable. Avoid extra
-machinery for costs no relevant path pays.
+abstractions and caches for costs that no relevant path pays.

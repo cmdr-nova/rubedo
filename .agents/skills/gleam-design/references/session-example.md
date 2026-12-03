@@ -13,12 +13,12 @@
 
 Use this example to teach separation of domain transitions from process
 mechanics. It is original educational code inspired by the patterns studied, not
-copied from an upstream application and not a complete agent harness.
+copied from an upstream application and not a complete agent runtime.
 
 Read [session_core.gleam](../assets/examples/session_core.gleam) and
 [session_core_test.gleam](../assets/examples/session_core_test.gleam). The core
 uses only built-in types and returns `#(Model, List(Effect))`. Its tests call
-transitions directly; no actor or database is needed to reason about them.
+transitions directly. No actor or database is needed to reason about them.
 
 The domain distinguishes `UserRequested(prompt)` from `ScheduledWake(tag)`. Both
 can request work without pretending a timer is a human message. The runtime may
@@ -28,11 +28,11 @@ event keeps its actual meaning.
 ## Guarantees and deliberate policy choices
 
 The model tracks one active run, a monotonically increasing sequence within that
-owner incarnation, and three phases: `Idle`, `Running`, and `Stopping`.
+owner incarnation, and the three phases `Idle`, `Running`, and `Stopping`.
 
 A request while running or stopping is rejected as busy. This is a **domain
 admission policy**, not a bound on a BEAM mailbox. A real ingress still needs a
-queue/rate/admission policy before arbitrarily many messages accumulate.
+queue, rate, or admission policy before arbitrarily many messages accumulate.
 
 Canceling enters `Stopping` and emits `AskJobToStop`. It does not immediately
 return to `Idle`, because asking a worker to stop is not proof it stopped.
@@ -55,9 +55,10 @@ make the whole type system into an authorization boundary.
 
 ## Integrate with a runtime
 
-Keep the runtime state small: the core model, the resources it really owns, and
-a dictionary from work IDs to worker/monitor information. Keep a single
-canonical model; do not synchronize a second JSON mirror after every event.
+Keep the runtime state small by storing only the core model, the resources it
+really owns, and a dictionary mapping work IDs to worker and monitor
+information. Keep a single canonical model, and do not synchronize a second JSON
+mirror after every event.
 
 Use the following executor contract. It is deliberately architectural pseudocode
 rather than an invented Gleam library API:
@@ -92,7 +93,7 @@ ReportFinished / ReportAbandoned / RejectBusy:
 Resolve duplicate terminal signals from a normal result and a monitor
 notification. The core tolerates duplicates, but the adapter must also avoid
 leaked monitors and stale worker entries. Keep notifications correlated to
-requesters in the real protocol; `RejectBusy` is intentionally simplified here
+requesters in the real protocol. `RejectBusy` is intentionally simplified here
 and does not itself identify a recipient.
 
 Do not run a long provider call inside the coordinator merely because it has
@@ -103,8 +104,9 @@ depends on knowing whether it is still running.
 Treat model adoption and effect execution as non-transactional unless a durable
 design explicitly joins them. A crash after choosing a run but before starting
 its worker needs a recovery policy. Durable accepted jobs may require persisted
-work records, idempotency, or an outbox; a disposable interactive session may
-instead fail and restart. Do not add that machinery without the requirement.
+work records, idempotency, or an outbox. A disposable interactive session may
+instead fail and restart. Do not add those durable recovery tables without the
+requirement.
 
 ## Add snapshots only when needed
 
@@ -119,20 +121,20 @@ initialization or owner replacement. A status snapshot should not accidentally
 grant write access or expose secrets.
 
 Do not let the read-side projection become a second authority. A direct reader
-cannot reserve a new run simply by reading `Idle`; the authoritative operation
-must still decide whether to accept it.
+cannot reserve a new run simply by reading `Idle`. The authoritative operation
+must still decide whether to accept the run.
 
 ## Extend without changing the model into a framework
 
 For streaming, add chunk events with the active run ID and define bounds on
 retained data. For parallel tools, use a dictionary of pending call IDs and
 typed outcomes rather than an actor for each field. For timers, preserve timer
-identity/generation so superseded wakeups are distinguishable. Keep
-heterogeneous transport inputs mapped to explicit domain/runtime variants.
+identity and generation so superseded wakeups are distinguishable. Keep
+heterogeneous transport inputs mapped to explicit domain and runtime variants.
 
 Choose a queue, replacement, or coalescing policy instead of busy rejection only
 when product semantics require it. Cancellation of external effects, completion
-of all workers, and user-visible abandonment are separate concepts; keep that
+of all workers, and user-visible abandonment are separate concepts. Keep that
 separation when extending the state machine.
 
 Do not claim replayability makes arbitrary function callbacks pure. The provided

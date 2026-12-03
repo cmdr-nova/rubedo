@@ -1,6 +1,6 @@
 ---
 name: gleam-design
-description: Design, implement, refactor, and review idiomatic Gleam code using source-backed patterns for modules, custom and opaque types, explicit dependencies, state ownership, and concurrency. Use for .gleam projects, Gleam architecture reviews, OTP actors and supervision, ETS or Cell sharing, database handles, Lustre state, event-driven services, or deciding between message passing and ordinary state/value passing. Distinguish Erlang and JavaScript targets and avoid unnecessary actors, unsafe sharing, and generic abstraction sprawl.
+description: Design, implement, refactor, and review idiomatic Gleam code using source-backed patterns for modules, custom and opaque types, explicit dependencies, state ownership, and concurrency. Use for .gleam projects, Gleam architecture reviews, OTP actors and supervision, ETS or Cell sharing, database handles, Lustre state, event-driven services, or deciding between message passing and ordinary state and value passing. Distinguish Erlang and JavaScript targets and avoid unnecessary actors, unsafe sharing, and generic abstraction sprawl.
 ---
 
 # Gleam Design
@@ -16,21 +16,21 @@ module.
 Load only the supporting references relevant to the task, not the entire corpus.
 
 Read the project's `gleam.toml`, `manifest.toml`, entrypoint, relevant modules,
-FFI, and tests. Establish the compiler/library versions, supported targets, and
-existing public contracts. Follow coherent local conventions rather than
+FFI, and tests. Establish the compiler and library versions, supported targets,
+and existing public contracts. Follow coherent local conventions rather than
 imposing a new architecture because a reference repository uses it.
 
-Trace one representative path end to end: input decoding, domain operation,
+Trace one representative path from input decoding through domain operation,
 state access, effects, response, and recovery. Read the actual dependency API
 before using version-sensitive OTP, selector, database, or framework functions.
-Consult source/documentation when local dependency code does not answer a
+Consult source or documentation when local dependency code does not answer a
 material question. Do not guess APIs from old examples.
 
-For a small pure helper, implement and test the helper; do not produce an
+For a small pure helper, implement and test the helper. Do not produce an
 application architecture document. For stateful changes, identify:
 
 - The authoritative state and any derived snapshots or caches.
-- The owner, readers, writers, and lifetime of each state/resource.
+- The owner, readers, writers, and lifetime of each state value or resource.
 - The invariant, atomic operation, readiness condition, and failure behavior.
 
 Use a compact ownership ledger when several resources interact:
@@ -41,16 +41,16 @@ resource | authority/owner | readers/writers | consistency | restart/close
 
 ## 2. Choose the smallest mechanism
 
-| Need                                           | Default choice                               | Check before escalating                                       |
-| ---------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------- |
-| Local transformation or immutable config       | Function arguments and returned values       | Is any independent lifecycle needed?                          |
-| Evolving data used by one execution flow       | A record/Dict threaded through functions     | Is there actually a second writer?                            |
-| A safely shareable dependency                  | Explicit handle or captured context          | Does this particular handle permit concurrent use?            |
-| Ordered decisions or asynchronous lifecycle    | One actor owning the relevant state          | What invariant or resource does it own?                       |
-| Many readers of an occasionally replaced value | Published snapshot, possibly ETS-backed      | Publication atomicity, writer discipline, readiness, lifetime |
-| Concurrent independent updates                 | Documented atomic store operation            | Does the guarantee cover the whole operation?                 |
-| Durable or multi-record invariants             | Suitable database transaction/authority      | Which connection and isolation boundary apply?                |
-| Very rarely changed VM-wide data               | Consider `persistent_term` only deliberately | Are its replacement and GC costs acceptable?                  |
+| Need                                           | Default choice                                | Check before escalating                                       |
+| ---------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------- |
+| Local transformation or immutable config       | Function arguments and returned values        | Is any independent lifecycle needed?                          |
+| Evolving data used by one execution flow       | A record or `Dict` threaded through functions | Is there actually a second writer?                            |
+| A safely shareable dependency                  | Explicit handle or captured context           | Does this particular handle permit concurrent use?            |
+| Ordered decisions or asynchronous lifecycle    | One actor owning the relevant state           | What invariant or resource does it own?                       |
+| Many readers of an occasionally replaced value | Published snapshot, possibly ETS-backed       | Publication atomicity, writer discipline, readiness, lifetime |
+| Concurrent independent updates                 | Documented atomic store operation             | Does the guarantee cover the whole operation?                 |
+| Durable or multi-record invariants             | Suitable database transaction or authority    | Which connection and isolation boundary apply?                |
+| Very rarely changed VM-wide data               | Consider `persistent_term` only deliberately  | Are its replacement and GC costs acceptable?                  |
 
 Distinguish **sharing a value**, **sharing a resource handle**, and **sharing
 mutable storage**. A record containing a cell or socket does not make the
@@ -69,7 +69,7 @@ shared access, changing ownership, or relying on restart behavior.
 
 Use variants for meaningful alternatives, with the data needed by each variant.
 Prefer `Idle | Running(run_id) | Stopping(run_id)` to correlated booleans and
-optional fields. Keep independent dimensions independent; do not build a giant
+optional fields. Keep independent dimensions independent. Do not build a giant
 sum type merely to avoid every optional field.
 
 Use public records when callers should assemble data. Use opaque types when a
@@ -78,13 +78,14 @@ representation, or a handle should expose only selected operations. State the
 invariant rather than adding wrappers by habit. A type alias is not a distinct
 nominal type.
 
-Preserve relationships through type parameters: request/body, query/decoded row,
-runtime/message, or snapshot/status. Use phantom states only when they eliminate
-real invalid combinations; they do not enforce resource ownership by themselves.
+Preserve relationships through type parameters, such as connecting request to
+body, query to decoded row, runtime to message, or snapshot to status. Use
+phantom states only when they eliminate real invalid combinations. Phantom
+states do not enforce resource ownership by themselves.
 
 Decode JSON, database rows, and foreign-runtime values at explicit boundaries.
 Keep `Dynamic`, unsafe casts, and wire-specific shapes out of ordinary domain
-logic. Preserve one canonical native model; do not invent JSON mirrors just to
+logic. Preserve one canonical native model. Do not invent JSON mirrors just to
 move typed data between modules or local processes.
 
 Keep expected failures in `Result` with useful error variants. Reserve
@@ -100,13 +101,12 @@ HTTP, Pog, Squirrel, Birdie, and the standard library.
 Keep related types and operations in the module that owns their meaning. Extract
 an `internal` module, adapter, or protocol module when there is a real boundary.
 Avoid a catch-all `types.gleam`, duplicate model definitions, and
-one-module-per- function fragmentation. Do not impose arbitrary file-size
-limits.
+one-module-per-function fragmentation. Do not impose arbitrary file-size limits.
 
 Compose dependencies at startup or the request boundary. Capture an immutable
-context in a handler closure when appropriate; give lower-level functions the
-narrow values or handles they actually need. Do not add a dependency-container
-actor just to avoid passing a record.
+context in a handler closure when appropriate, and give lower-level functions
+the narrow values or handles they actually need. Do not add a
+dependency-container actor just to avoid passing a record.
 
 For a complex event-driven service, consider separating a pure transition from
 its executor. Keep business transitions, protocol decoding, worker supervision,
@@ -122,34 +122,34 @@ function-valued field can still do IO.
 
 Keep private runtime state separate from the handle or startup data returned to
 callers. Bind individual fields before constructing a callback that crosses a
-process or ETS boundary; referencing `state.field` inside it captures `state`.
-Hide message constructors behind ordinary functions unless callers legitimately
-need the protocol for integration.
+process or ETS boundary. Referencing `state.field` inside a closure captures all
+of `state`. Hide message constructors behind ordinary functions unless callers
+legitimately need the protocol for integration.
 
 Send operations that protect whole invariants. Prefer `Reserve(amount, reply)`
 to a client-side `Get` followed by `Set` when interleaving would be incorrect.
 Use plain snapshot reads where snapshot semantics are sufficient.
 
-Separate application events from transport/lifecycle events. Use explicit
+Separate application events from transport and lifecycle events. Use explicit
 variants for user input, scheduled wakeups, worker results, stream events,
 monitor notifications, and shutdown. Do not forge user messages for internal
 wakes merely because an external API has a narrower message format.
 
 Keep the owner responsive to the events it must service. Offload long jobs when
-necessary, with bounded admission and appropriate supervision/monitoring. Return
-compact work results and correlate them with run/request identity. An `Effect`
-value does not itself mean work runs in another process.
+necessary, with bounded admission and appropriate supervision and monitoring.
+Return compact work results and correlate them with run or request identity. An
+`Effect` value does not itself mean work runs in another process.
 
 Treat a reply containing `Result` separately from a fallible call transport. In
 the inspected `gleam_erlang` API, `process.call` can panic rather than return a
 timeout error. Verify the installed version and choose its supported failure
-boundary; do not invent a `try_call` function.
+boundary. Do not invent a `try_call` function.
 
-Define what an acknowledgment means: accepted, applied, published, or durable. A
-timeout does not prove work stopped. Cancellation needs a real protocol, and
-late results need identity/generation checks. Include an owner-incarnation token
-when identity could be reused after restart. Add idempotency or reconciliation
-where retrying external effects could duplicate them.
+Define whether an acknowledgment means accepted, applied, published, or durable.
+A timeout does not prove work stopped. Cancellation needs a real protocol, and
+late results need identity and generation checks. Include an owner-incarnation
+token when identity could be reused after restart. Add idempotency or
+reconciliation where retrying external effects could duplicate them.
 
 Define overload behavior at the ingress, not only inside the actor handler.
 Rejecting `Busy` after dequeue does not bound an already growing mailbox.
@@ -157,10 +157,11 @@ Specify admission limits, batching, coalescing, or demand as appropriate.
 
 ## 6. Share state without inventing guarantees
 
-For a writer-actor/direct-reader hybrid, identify the authoritative state,
-publish a complete snapshot in one appropriate operation, and let each logical
-reader capture it once. Decide whether a successful write acknowledgment follows
-publication. Define initialization, stale-read, and unavailable-owner behavior.
+For a hybrid with a writer actor and direct readers, identify the authoritative
+state, publish a complete snapshot in one appropriate operation, and let each
+logical reader capture it once. Decide whether a successful write acknowledgment
+follows publication. Define initialization, stale-read, and unavailable-owner
+behavior.
 
 Do not assume a writer actor makes several ETS writes atomic to direct readers.
 Do not implement concurrent read-modify-write as separate `cell.read` and
@@ -170,7 +171,7 @@ protocol, or owner serialization covering the full invariant.
 Distinguish protected ETS from Cell's inspected **public** ETS implementation.
 Single-writer discipline in an application is not a guarantee enforced by Cell.
 Do not claim a snapshot is consistent when it contains independently mutable
-handles, or when a logical read spans unrelated database/store operations.
+handles, or when a logical read spans unrelated database or store operations.
 
 Distinguish pool handles from checked-out transaction connections. Keep a
 transaction's work on the supplied connection. Do not leak it beyond its scope
@@ -179,13 +180,13 @@ decoder does not imply the SQL write did not happen.
 
 Create resources in their intended owner. Passing an ETS ID to an actor does not
 transfer table ownership. A parent-owned table may be correct when the parent's
-lifetime is intentional; an actor-owned table belongs in its initializer or a
+lifetime is intentional. An actor-owned table belongs in its initializer or a
 deliberate ownership-transfer protocol.
 
 Design recovery for **handles as well as processes**. A stale PID subject or ETS
-ID does not become valid when a child restarts. Choose refresh/lookup, grouped
-restarts, ownership transfer, or another explicit recovery boundary. Choose
-supervision strategy from dependencies, not habit.
+ID does not become valid when a child restarts. Choose handle refresh and
+lookup, grouped restarts, ownership transfer, or another explicit recovery
+boundary. Choose supervision strategy from dependencies, not habit.
 
 Allocate a finite set of process names at application composition time, not per
 request or inside repeatedly restarted initialization. Avoid unbounded atom
@@ -196,8 +197,9 @@ For a pool of single-use resources (spares, tickets, waiter callbacks), read the
 [state and concurrency](references/state-and-concurrency.md).
 
 Keep these BEAM-specific rules out of JavaScript-only designs. Encapsulated
-local mutation in a foreign implementation can preserve an immutable API; it
-does not justify exposing shared mutable objects to arbitrary callers.
+local mutation in a foreign implementation can preserve an immutable API. That
+encapsulation does not justify exposing shared mutable objects to arbitrary
+callers.
 
 ## 7. Verify the behavior that matters
 
@@ -209,30 +211,35 @@ gleam check
 gleam test
 ```
 
-Adjust paths to the project; do not create nonexistent test directories merely
+Adjust paths to the project. Do not create nonexistent test directories merely
 to fit this command. Run each supported target when relevant. Check the local
 CLI for version-specific options. Report missing tools or unrun checks honestly.
 
 Test pure transitions and boundary decoders without infrastructure first. Then
-exercise the applicable concurrency cases: initialization failure, owner death,
-which children restart, stale handles, duplicate/late results, cancellation that
-has not completed, timeout after an effect may have occurred, concurrent
-writers, snapshot readiness, and overload. Use acknowledgments or monitors to
-control ordering rather than treating a sleep as proof of synchronization.
+exercise the applicable concurrency cases:
+
+- Initialization failure and owner death.
+- Which children restart and stale handles.
+- Duplicate or late results and incomplete cancellation.
+- Timeout after an effect may have occurred.
+- Concurrent writers, snapshot readiness, and overload.
+
+Use acknowledgments or monitors to control ordering rather than treating a sleep
+as proof of synchronization.
 
 Review FFI contracts and cleanup explicitly. Supervision, a typed signature, a
 callback, and passing unit tests are not interchangeable guarantees.
 
 Use [review and test cases](references/review-and-tests.md). For long-lived
-session/event loops, read [the worked example](references/session-example.md)
+session or event loops, read [the worked example](references/session-example.md)
 and its original [core](assets/examples/session_core.gleam) and
 [test cases](assets/examples/session_core_test.gleam). The bundled Gleam files
 were source-reviewed but **not compiler- or runtime-verified** in this study.
 
 ## 8. Deliver a small, justified change
 
-State the chosen ownership/consistency boundary, the important alternative not
-chosen, and the tests actually run. For a review, prioritize correctness,
+State the chosen ownership and consistency boundary, the important alternative
+not chosen, and the tests actually run. For a review, prioritize correctness,
 lifetime, and observable failure semantics before cosmetic style. Do not rewrite
 an entire architecture or add a cache, actor, registry, or persistence layer
 without a requirement that justifies it.
@@ -240,5 +247,5 @@ without a requirement that justifies it.
 Consult [repository studies](references/repository-studies.md) for the 16-repo
 comparison and counterexamples. Use [sources](references/sources.md) or the
 [machine-readable ledger](references/source-ledger.json) for exact revisions and
-reading scope. Treat upstream code as evidence, not infallible authority; check
+reading scope. Treat upstream code as evidence, not infallible authority. Check
 local versions before borrowing an API or a behavior.

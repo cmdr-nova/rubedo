@@ -2,8 +2,9 @@
 
 Start with the [worked tasks](../WORKED-EXAMPLES.md), not with copying the
 entire directory into an application. These programs demonstrate the decisions
-in the skill through concrete code and regression tests. They have no runtime
-network calls or credentials; search and log events are simulated locally.
+in the skill through concrete code and regression tests. They make no runtime
+network calls and require no credentials. Search and log events are simulated
+locally.
 
 ## Try one
 
@@ -17,44 +18,46 @@ go run ./cmd/picker
 ```
 
 Run `go run ./cmd/search` or `go run ./cmd/tail` separately for the other demos.
-Resolve dependencies once; `go.sum` is intentionally not fabricated. Transitive
-dependency checksums were unavailable in the authoring environment.
+Resolve dependencies once. No `go.sum` file is fabricated here, because
+transitive dependency checksums were unavailable in the authoring environment.
 
-**Picker.** An inline selector. Up/Down moves; `/` enters search. Escape/Enter
-from search returns to the list, keeping the query. Enter opens confirmation;
-Enter confirms and emits the captured ID on stdout. Escape from confirmation
-returns to the list. `q` quits only in browse mode. Ctrl+C cancels anywhere.
-`--list` and `--id prod-eu` never open a terminal. Interactive mode permits
-stdout redirection but requires terminal stdin/stderr; it does not read
-candidate data from stdin.
+**Picker.** This demo is an inline selector. Up and Down move the cursor, and
+`/` enters search mode. Pressing Escape or Enter from search returns to the list
+while keeping the query. Pressing Enter in browse mode opens confirmation, and
+pressing Enter again confirms and prints the captured ID to stdout. Pressing
+Escape from confirmation returns to the list. `q` quits only in browse mode,
+while Ctrl+C cancels anywhere. `--list` and `--id prod-eu` never open a
+terminal. Interactive mode permits stdout redirection, requires terminal stdin
+and stderr, and does not read candidate data from stdin.
 
-**Search.** An inline text input with a 150 ms cancellable debounce and injected
-backend. `slow` takes longer, `error` returns a recoverable failure, and `queue`
-produces a match. Ctrl+R retries with fresh request identity; Escape/Ctrl+C
-exits. The whole request lifetime, including debounce, has a three-second
-timeout. Results clear on edit rather than being displayed as stale. A result
-list larger than the visible area would need navigation/paging before adopting
-this demo for such a dataset.
+**Search.** This demo is an inline text input with a 150 ms cancellable debounce
+and an injected backend. Typing `slow` takes longer, `error` returns a
+recoverable failure, and `queue` produces a match. Pressing Ctrl+R retries with
+fresh request identity, and pressing Escape or Ctrl+C exits. The whole request
+lifetime, including debounce, has a three-second timeout. Results clear on edit
+rather than displaying as stale. A result list larger than the visible area
+would need navigation and paging before adopting this demo for such a dataset.
 
-**Tail.** A full-screen log monitor with a bounded 16-record transport queue and
-a 32-record display ring. Up/Down or j/k scrolls; End follows latest; q/Ctrl+C
-quits. A finite synthetic stream allows testing closure. Retention eviction is
-disclosed. It is not a persistent logger or a multi-line transcript renderer.
+**Tail.** This demo is a full-screen log monitor with a bounded 16-record
+transport queue and a 32-record display ring. Up, Down, `j`, and `k` scroll the
+view. End follows the latest entry, and `q` or Ctrl+C quits. A finite synthetic
+stream allows testing closure, and the status reports retention eviction. It is
+not a persistent logger or a multi-line transcript renderer.
 
 ## Where the behavior lives
 
-| Concern                                    | File                                            |
-| ------------------------------------------ | ----------------------------------------------- |
-| Focus, contextual help, confirmation       | [picker/model.go](cmd/picker/model.go)          |
-| Identity and final-result semantics        | [picker/selection.go](cmd/picker/selection.go)  |
-| TTY detection and stdout/stderr separation | [picker/main.go](cmd/picker/main.go)            |
-| Request identity and cancellation          | [search/request.go](cmd/search/request.go)      |
-| Tea commands and typed messages            | [search/model.go](cmd/search/model.go)          |
-| Retention, reading anchor, following       | [tail/history.go](cmd/tail/history.go)          |
-| Cancel-aware producer and receiver         | [tail/stream.go](cmd/tail/stream.go)            |
-| One listener and no re-arm on closure      | [tail/model.go](cmd/tail/model.go)              |
-| Actual cell clipping and v2 panels         | [display/render.go](internal/display/render.go) |
-| Bounds and plain-text control policy       | [display/bounds.go](internal/display/bounds.go) |
+| Concern                                        | File                                            |
+| ---------------------------------------------- | ----------------------------------------------- |
+| Focus, contextual help, confirmation           | [picker/model.go](cmd/picker/model.go)          |
+| Identity and final-result semantics            | [picker/selection.go](cmd/picker/selection.go)  |
+| TTY detection and stdout and stderr separation | [picker/main.go](cmd/picker/main.go)            |
+| Request identity and cancellation              | [search/request.go](cmd/search/request.go)      |
+| Tea commands and typed messages                | [search/model.go](cmd/search/model.go)          |
+| Retention, reading anchor, following           | [tail/history.go](cmd/tail/history.go)          |
+| Cancel-aware producer and receiver             | [tail/stream.go](cmd/tail/stream.go)            |
+| One listener and no re-arm on closure          | [tail/model.go](cmd/tail/model.go)              |
+| Actual cell clipping and v2 panels             | [display/render.go](internal/display/render.go) |
+| Bounds and plain-text control policy           | [display/bounds.go](internal/display/bounds.go) |
 
 ## Check the examples
 

@@ -26,7 +26,7 @@ names.
 Use `AGENTS.md` for project conventions. Albedo also loads root `CLAUDE.md` and
 immediate Markdown files in project and user `.agents/` and `.albedo/`
 directories. Discovery does not recurse. Project conventions outrank personal
-preferences for project work. Files at one level are concatenated.
+preferences for project work. Albedo concatenates files found at one level.
 
 Read [customization details](references/customization.md) when writing skill
 frontmatter, adding supporting resources, or changing `SYSTEM.md` or
@@ -37,27 +37,30 @@ differs from skill-directory precedence.
 ## Personas
 
 Use a persona as a named source of reusable prompt instructions. Its human
-selector can also apply display identity and optional model/effort presets.
+selector can also apply display identity and optional model and effort presets.
 Programmatic agent creation accepts prompt values, not persona IDs, and does not
 infer these settings. Keep workflows in skills and project conventions in
-`AGENTS.md`. Main prompt overrides retain harness/tools and technical
-conventions while replacing legacy `SYSTEM.md` and `APPEND_SYSTEM.md` prompts.
-Compaction-only values keep normal main-instruction loading.
+`AGENTS.md`. Main prompt overrides retain the core agent and tool instructions
+and technical conventions while replacing legacy `SYSTEM.md` and
+`APPEND_SYSTEM.md` prompts. Compaction-only values keep normal main-instruction
+loading.
 
 Author `.albedo/personas/<slug>.md` in a project or
-`~/.albedo/personas/<slug>.md` for personal use (a custom daemon home uses its
-`personas/` directory). The filename is the identifier; do not add `id`
-frontmatter. Ordered `includes` compose plain Markdown blocks before the body.
-Optional `compaction` frontmatter customizes history summaries, separately from
-the main Markdown instructions. Read
+`~/.albedo/personas/<slug>.md` for personal use. A custom daemon home uses its
+own `personas/` directory. The filename is the identifier. Do not add `id`
+frontmatter.
+
+Ordered `includes` compose plain Markdown blocks before the body. Optional
+`compaction` frontmatter customizes history summaries separately from the main
+Markdown instructions. Read
 [persona authoring](references/customization.md#personas) for an example.
 
 Files are import sources, not a live configuration. Ask the user to run
-`/reload personas` to scan conventional directories, or explicitly import one
-file. Reload reports invalid files and conflicts without overwriting newer
-catalog edits; removing a file does not archive its catalog entry. The UI can
-create and edit catalog definitions directly, with real model/effort selectors;
-export explicitly to write a file.
+`/reload personas` to scan conventional directories, or import one file
+explicitly. Reloading reports invalid files and conflicts without overwriting
+newer catalog edits. Removing a file does not archive its catalog entry. The UI
+creates and edits catalog definitions directly with real model and effort
+selectors. Export explicitly to write a file.
 
 Catalog edits do not change existing sessions. Switching or refreshing the
 selected persona is an explicit user action between turns, recorded in history.
@@ -68,10 +71,12 @@ defaults. Do not silently switch the current session while authoring a persona.
 
 For skill or instruction-file edits, ask the user to run `/reload session`. The
 model cannot invoke that command through the commands API. Check catalog
-diagnostics: a missing entry may be invalid, disabled, shadowed, or unavailable
+diagnostics. A missing entry may be invalid, disabled, shadowed, or unavailable
 in a remote mirror. Skills and instructions require their extensions and
-capability selection. Reload can communicate changes as notes while retaining
-the prompt cache. The reference explains when the revised prompt takes over.
+capability selection.
+
+Reload can communicate changes as notes while retaining the prompt cache. The
+reference explains when the revised prompt takes over.
 
 ## Tools and extensions
 

@@ -25,10 +25,10 @@ Read the selected release's merged changes and tags before drafting.
 
 Put decisions, inputs, constraints, and completion criteria first. State
 required tools or accounts early. Keep occasional detail in linked supporting
-files: `references/` for longer guidance, `scripts/` for helpers, and `assets/`
-for templates. Add only resources the workflow needs and say when to use them.
-Loading a skill runs no scripts or imports and fetches no links. Execute helpers
-only within the authorized task.
+files. Put longer guidance in `references/`, helpers in `scripts/`, and
+templates in `assets/`. Add only resources the workflow needs and say when to
+use them. Loading a skill runs no scripts or imports and fetches no links.
+Execute helpers only within the authorized task.
 
 Invalid names, missing descriptions, or directory-name mismatches produce
 catalog diagnostics. Valid files can also be disabled, shadowed, or unavailable.
@@ -64,12 +64,12 @@ instructions can describe behavior or identity. It is not a tool-permission
 boundary, separate memory store, or replacement for project conventions. Choose
 a skill instead for a procedure that should load only for a matching task.
 
-`await personas.load("reviewer")` returns a `PromptSet` that can be passed
+`await personas.load("reviewer")` returns a `PromptSet` that you can pass
 directly to `agents.self.spawn(..., prompts=value)` or
 `agents.start(..., prompts=value)`. `prompts.compose` adds ordered instruction
-text. Agent creation does not look up a persona ID or infer model/effort
-defaults from the value. Assistant display attribution is a separate
-`assistant_name` argument; a source label is not an identity instruction. See
+text. Agent creation does not look up a persona ID or infer model and effort
+defaults from the value. Assistant display attribution uses a separate
+`assistant_name` argument. A source label is not an identity instruction. See
 [prompt values](../../../../../../robot-docs/prompts.md).
 
 For example, save `.albedo/personas/reviewer.md`:
@@ -89,25 +89,29 @@ Read the surrounding implementation before judging a change. Report actionable
 findings with evidence; distinguish a demonstrated bug from a concern.
 ```
 
-Create `.albedo/persona-blocks/coding.md` as plain Markdown when using this
-include; omit `includes` when no shared block is needed. Blocks do not contain
-nested persona frontmatter. Optional `model` is a canonical `provider/model`
-selection; optional `effort` must use advertised choices, including `inherit` or
+When using this include, create `.albedo/persona-blocks/coding.md` as plain
+Markdown. Omit `includes` when no shared block is needed. Blocks do not contain
+nested persona frontmatter. Optional `model` uses a canonical `provider/model`
+selection. Optional `effort` must use advertised choices, including `inherit` or
 `default` where applicable, rather than a guessed model capability.
 
 Optional `compaction` guidance applies only to history summaries and summary
 merges, not ordinary turns, notes rewriting, or abandoned-branch summaries.
 Prefer `augment` to keep the built-in summary instructions. Use `replace_system`
-only for a complete summarizer system prompt; the strategy task remains
+only for a complete summarizer system prompt. The strategy task remains
 separate, and summarization uses a standalone request rather than the main
-prompt cache. Instructions must be nonblank and at most 32768 UTF-8 bytes. Omit
-`compaction` or set it to null for built-in behavior. Loading captures this
-policy with the resolved main instructions, and the session pins that value.
+prompt cache.
+
+Instructions must be nonblank and at most 32768 UTF-8 bytes. Omit `compaction`
+or set it to null for built-in behavior. Loading captures this policy with the
+resolved main instructions, and the session pins that value.
 
 Import explicitly, or have the user run `/reload personas`. A project entry
 shadows the global entry with the same filename. Invalid changes keep the last
 good catalog revision. If a file changed after a UI edit, inspect the conflict
-and deliberately import or edit the version to keep; do not force an unseen
-replacement. UI edits save to the database, not back to the source file.
-Existing sessions keep their selected revision until an explicit switch or
-refresh. A switch affects future turns, not the conversation's past.
+and deliberately import or edit the version to keep. Do not force an unseen
+replacement.
+
+UI edits save to the database, not back to the source file. Existing sessions
+keep their selected revision until an explicit switch or refresh. A switch
+affects future turns, not the conversation's past.
