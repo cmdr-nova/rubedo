@@ -1,14 +1,19 @@
-//// Owned startup for the warmer and memory former raw workers.
-//// Business messages wait for runtime adoption. Runtime death ends the worker
-//// at its next receive. Synchronous form or ping work has no hard deadline.
+//// Owned startup for session workers, MCP connectors, and watchers.
+//// Business messages wait for runtime adoption. Adoption drops the preparer
+//// monitor and retains the runtime monitor so runtime death ends the worker.
 //// Returned startup errors and close confirm termination of the exact worker.
 
+import albedo_clock
+import albedo_env/log
 import albedo_process
 import albedo_process/actor_call
 import albedo_sdk/extension
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
+import gleam/int
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 /// The worker process's own view of its inbox and lifetime.
 pub opaque type Running(message) {
@@ -30,8 +35,35 @@ pub type Started(message) {
   )
 }
 
+/// Handle to an owned worker started with `spawn_owned`.
+pub opaque type Handle {
+  Handle(pid: Pid, control: Subject(OwnedControl))
+}
+
+/// The owned worker's view of its lifetime monitors and adoption channel.
+pub opaque type Lifetime {
+  Lifetime(
+    control: Subject(OwnedControl),
+    preparer: Option(Monitor),
+    runtime: Pid,
+    runtime_monitor: Monitor,
+  )
+}
+
+/// A lifetime event received from `signals` by an owned worker's custom loop.
+pub type Signal {
+  Adoption(caller: Pid, reply: Subject(Result(Nil, String)))
+  /// Stop, or the death of the preparer before adoption or of the runtime.
+  Ended
+}
+
 type Control {
   Adopt(Pid, Subject(Result(Nil, String)))
+}
+
+type OwnedControl {
+  OwnedAdopt(caller: Pid, reply: Subject(Result(Nil, String)))
+  Stop
 }
 
 type Lifecycle {
@@ -51,6 +83,10 @@ type Startup(message) {
 
 /// Adoption is a mailbox round trip to an idle worker, never I/O.
 const adopt_ms = 5000
+
+const owned_close_ms = 2500
+
+const not_owned_runtime = "adoption caller is not its runtime"
 
 /// Starts a worker that watches `owner`'s preparer and runtime before it
 /// reports ready, and calls `run` only once the runtime adopts it.
@@ -126,7 +162,7 @@ pub fn start_gated(
       process.new_selector()
       |> process.select_map(ready, fn(message) { message })
       |> process.select_specific_monitor(monitor, fn(_) { Stopped })
-      |> process.selector_receive(wait_ms)
+      |> process.selector_receive(albedo_clock.delay_ms(wait_ms))
   }
   process.demonitor_process(monitor)
   case outcome {
@@ -136,6 +172,65 @@ pub fn start_gated(
       close(pid)
       // Readiness precedes this worker's DOWN, so this drain is final.
       let _ = process.receive(ready, 0)
+      Error(Nil)
+    }
+  }
+}
+
+/// Starts a trap-exit owned worker for `owner`. `initialise` runs in the new
+/// process after both monitors exist; its `ready` value returns to the
+/// starter. `run` enters once the runtime adopts it; `stop` cleans up when an
+/// owner dies before adoption.
+pub fn spawn_owned(
+  owner: extension.PreparationOwner,
+  wait_ms: Int,
+  initialise: fn() -> Result(#(state, ready), Nil),
+  run: fn(state, Lifetime) -> Nil,
+  stop: fn(state) -> Nil,
+) -> Result(#(Handle, ready), Nil) {
+  let started = process.new_subject()
+  let pid =
+    process.spawn_unlinked(fn() {
+      process.trap_exits(True)
+      let preparer = process.monitor(extension.preparer(owner))
+      let runtime = extension.runtime_owner(owner)
+      let runtime_monitor = process.monitor(runtime)
+      let control = process.new_subject()
+      case initialise() {
+        Error(Nil) -> Nil
+        Ok(#(state, ready)) -> {
+          process.send(started, #(control, ready))
+          let lifetime =
+            Lifetime(control, Some(preparer), runtime, runtime_monitor)
+          await_owned_adoption(state, lifetime, run, stop)
+        }
+      }
+    })
+  let monitor = process.monitor(pid)
+  let outcome =
+    process.new_selector()
+    |> process.select_map(started, Ok)
+    |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
+    |> process.selector_receive(albedo_clock.delay_ms(wait_ms))
+  case outcome {
+    Ok(Ok(#(control, ready))) -> {
+      process.demonitor_process(monitor)
+      Ok(#(Handle(pid, control), ready))
+    }
+    Ok(Error(Nil)) -> {
+      process.demonitor_process(monitor)
+      Error(Nil)
+    }
+    Error(Nil) -> {
+      process.kill(pid)
+      await_down(
+        pid,
+        monitor,
+        albedo_clock.monotonic_ms() + albedo_clock.delay_ms(owned_close_ms),
+        owned_close_ms,
+      )
+      // Readiness precedes the DOWN just consumed, so this drain is final.
+      let _ = process.receive(started, 0)
       Error(Nil)
     }
   }
@@ -164,9 +259,143 @@ pub fn observer(
 
 fn adopt(control: Subject(Control)) -> Result(Nil, String) {
   let caller = process.self()
-  actor_call.try_call(control, adopt_ms, fn(reply) { Adopt(caller, reply) })
+  actor_call.try_call(control, albedo_clock.delay_ms(adopt_ms), fn(reply) {
+    Adopt(caller, reply)
+  })
   |> result.replace_error("the worker did not acknowledge adoption")
   |> result.flatten
+}
+
+/// Adopts an owned process started with `spawn_owned` for the calling
+/// runtime process.
+pub fn adopt_handle(handle: Handle) -> Result(Nil, String) {
+  let caller = process.self()
+  case
+    actor_call.try_call(
+      handle.control,
+      albedo_clock.delay_ms(adopt_ms),
+      fn(reply) { OwnedAdopt(caller, reply) },
+    )
+  {
+    Ok(answer) -> answer
+    Error(actor_call.TimedOut) -> Error("worker adoption timed out")
+    Error(actor_call.CalleeDown) -> Error("worker exited before adoption")
+  }
+}
+
+pub fn pid(handle: Handle) -> Pid {
+  handle.pid
+}
+
+/// Asks the owned process to stop, without waiting.
+pub fn stop(handle: Handle) -> Nil {
+  process.send(handle.control, Stop)
+}
+
+/// Stops every owned process and waits for all within `grace_ms`, killing any
+/// still alive at the deadline. Idempotent when processes are already gone.
+pub fn close_all(handles: List(Handle), grace_ms: Int) -> Nil {
+  let stopping =
+    list.map(handles, fn(handle) { #(handle, process.monitor(handle.pid)) })
+  list.each(stopping, fn(entry) { stop(entry.0) })
+  let deadline = albedo_clock.monotonic_ms() + albedo_clock.delay_ms(grace_ms)
+  list.each(stopping, fn(entry) {
+    await_down({ entry.0 }.pid, entry.1, deadline, grace_ms)
+  })
+}
+
+/// Waits for `monitor`'s DOWN until `deadline`, then kills `pid` and waits
+/// `grace_ms` more.
+pub fn await_down(
+  pid: Pid,
+  monitor: Monitor,
+  deadline: Int,
+  grace_ms: Int,
+) -> Nil {
+  let down =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+  case
+    process.selector_receive(
+      down,
+      int.max(0, deadline - albedo_clock.monotonic_ms()),
+    )
+  {
+    Ok(Nil) -> Nil
+    Error(Nil) -> {
+      process.kill(pid)
+      case process.selector_receive(down, albedo_clock.delay_ms(grace_ms)) {
+        Ok(Nil) -> Nil
+        Error(Nil) -> {
+          log.error("worker cleanup unconfirmed for " <> string.inspect(pid))
+          process.demonitor_process(monitor)
+        }
+      }
+    }
+  }
+}
+
+/// The lifetime events an owned process keeps receiving: control messages
+/// and the death of the owners it still watches.
+pub fn signals(lifetime: Lifetime) -> process.Selector(Signal) {
+  let selector =
+    process.new_selector()
+    |> process.select_map(lifetime.control, fn(control) {
+      case control {
+        OwnedAdopt(caller, reply) -> Adoption(caller, reply)
+        Stop -> Ended
+      }
+    })
+    |> process.select_specific_monitor(lifetime.runtime_monitor, fn(_) { Ended })
+  case lifetime.preparer {
+    Some(preparer) ->
+      process.select_specific_monitor(selector, preparer, fn(_) { Ended })
+    None -> selector
+  }
+}
+
+/// Answers a repeated adoption: the runtime again is accepted, anyone else
+/// refused.
+pub fn acknowledge(
+  lifetime: Lifetime,
+  caller: Pid,
+  reply: Subject(Result(Nil, String)),
+) -> Nil {
+  case caller == lifetime.runtime && process.is_alive(lifetime.runtime) {
+    True -> process.send(reply, Ok(Nil))
+    False -> process.send(reply, Error(not_owned_runtime))
+  }
+}
+
+fn await_owned_adoption(
+  state: state,
+  lifetime: Lifetime,
+  run: fn(state, Lifetime) -> Nil,
+  stop_state: fn(state) -> Nil,
+) -> Nil {
+  case process.selector_receive_forever(signals(lifetime)) {
+    Ended -> stop_state(state)
+    Adoption(caller, reply) if caller == lifetime.runtime -> {
+      case process.is_alive(lifetime.runtime) {
+        False -> {
+          process.send(reply, Error(not_owned_runtime))
+          stop_state(state)
+        }
+        True -> {
+          case lifetime.preparer {
+            Some(preparer) -> process.demonitor_process(preparer)
+            None -> Nil
+          }
+          process.send(reply, Ok(Nil))
+          run(state, Lifetime(..lifetime, preparer: None))
+        }
+      }
+    }
+    Adoption(_, reply) -> {
+      process.send(reply, Error(not_owned_runtime))
+      await_owned_adoption(state, lifetime, run, stop_state)
+    }
+  }
 }
 
 fn lifecycle(running: Running(message)) -> process.Selector(Lifecycle) {
@@ -175,7 +404,7 @@ fn lifecycle(running: Running(message)) -> process.Selector(Lifecycle) {
   |> process.select_specific_monitor(running.monitor, fn(_) { OwnerDown })
 }
 
-fn acknowledge(
+fn acknowledge_running(
   running: Running(message),
   caller: Pid,
   reply: Subject(Result(Nil, String)),
@@ -201,7 +430,7 @@ fn await_adoption(
   {
     OwnerDown -> Nil
     Control(Adopt(caller, reply)) ->
-      case acknowledge(running, caller, reply) {
+      case acknowledge_running(running, caller, reply) {
         False -> await_adoption(running, preparer, run)
         True -> {
           process.demonitor_process(preparer)
@@ -236,7 +465,7 @@ pub fn receive(running: Running(message)) -> Result(message, Nil) {
         Business(message) -> Ok(message)
         Lifecycle(OwnerDown) -> Error(Nil)
         Lifecycle(Control(Adopt(caller, reply))) -> {
-          case acknowledge(running, caller, reply) {
+          case acknowledge_running(running, caller, reply) {
             True -> process.send(reply, Ok(Nil))
             False -> Nil
           }

@@ -5,6 +5,7 @@
 import albedo_protect
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
+import gleam/result
 import gleam/string
 
 type Answer {
@@ -27,6 +28,18 @@ pub fn start(
   start: fn() -> Result(Pid, String),
   register: fn(fn() -> Nil) -> Result(Nil, String),
 ) -> Result(Nil, String) {
+  start_owned(store_owner, start, register) |> result.replace(Nil)
+}
+
+/// As `start`, answering the owner's PID. The owner outlives every restart
+/// the supervisor makes, and exits once the supervisor does, whether it gave
+/// up or the store closed, so monitoring it tells a process when nothing the
+/// supervisor runs will return.
+pub fn start_owned(
+  store_owner: Pid,
+  start: fn() -> Result(Pid, String),
+  register: fn(fn() -> Nil) -> Result(Nil, String),
+) -> Result(Pid, String) {
   case store_owner == process.self() {
     True -> Error("extension startup cannot run on the store writer")
     False -> {
@@ -42,7 +55,7 @@ pub fn start(
       case answer {
         Answered(Ok(Nil)) -> {
           process.demonitor_process(monitor)
-          Ok(Nil)
+          Ok(owner)
         }
         Answered(Error(reason)) -> {
           await_down(monitor)
