@@ -1,8 +1,9 @@
 # Robot documentation
 
-Implementation references for models and engineers working on Albedo. Core topic
-pages live here, and each extension documents its contracts in
-`extensions/<ext>/README.md` (with user guides in `extensions/<ext>/guide.md`).
+This directory holds implementation references for models and engineers working
+on Albedo. Core topic pages live here, while each extension documents its
+contracts in `extensions/<ext>/README.md` and its user guide in
+`extensions/<ext>/guide.md`.
 
 [Change Albedo](contributing.md) collects project rules for ownership, runtime
 helpers, lifecycle, storage, providers, and testing. For documentation changes,
@@ -28,15 +29,15 @@ follow [wiki authoring instructions](AGENTS.md) and
 - [Sessions](sessions.md): input, live output, cancellation, and history.
 - [Operations](operations.md): durable admission, receipts, and recovery.
 - [Inbox](inbox.md): every input a session reads, in order, and the queue.
-- [Agents](agent-sessions.md): coordinator, family tables, and limits (see
-  [agents extension](../extensions/agents/README.md)).
+- [Agents](agent-sessions.md): coordinator, family tables, and limits, paired
+  with the [agents extension](../extensions/agents/README.md).
 - [Prompt values](prompts.md): resolved instructions and bounded source
   metadata.
 - [Personas](../extensions/personas/README.md): imported instructions, immutable
   revisions, and selection.
 - [Workspaces](workspaces.md): locations, linked workspaces, and session moves.
-- [Worktrees](worktrees.md): checkout providers and session attachments (see
-  [worktrees extension](../extensions/worktrees/README.md)).
+- [Worktrees](worktrees.md): checkout providers and session attachments, paired
+  with the [worktrees extension](../extensions/worktrees/README.md).
 - [Settings](settings.md): configuration, preferences, and persistence.
 
 ## Kernel and tools

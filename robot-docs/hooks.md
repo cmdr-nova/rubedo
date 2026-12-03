@@ -7,15 +7,16 @@ to turns and kernel calls.
 
 ## Events
 
-- `Prompted(text, human)`: carries the newest model-facing text before a turn's
-  first model call. `human` holds original identified user chat/editor text in
-  admission order (`None` for letters, schedules, shell receipts, or wakes
-  alone).
-- `Calling`: carries a tool call before execution.
-- `Called`: carries the call, output, and start/finish times (including outer
-  model refusals, while inner pre-execution refusals raise without `Called`).
-- `Stopping`: carries the reply, open-hold count, `quieted` (`end_turn()`), and
-  `awaiting` (pending background wake), running only when no steering input
+- `Prompted(text, human)` carries the newest model-facing text before a turn's
+  first model call. `human` holds original identified user chat or editor text
+  in admission order, or `None` for letters, schedules, shell receipts, or wakes
+  alone.
+- `Calling` carries a tool call before execution.
+- `Called` carries the call, output, and start and finish times. It includes
+  outer model refusals, while inner pre-execution refusals raise without
+  `Called`.
+- `Stopping` carries the reply, open-hold count, `quieted` (`end_turn()`), and
+  `awaiting` (pending background wake). It runs only when no steering input
   continues the turn.
 
 See
@@ -38,17 +39,17 @@ preparation because compositions copy across processes
 Managed hooks can set `inner_hook_calls` to filter Python call reporting
 (`["mail.submit"]` for `agents`, unfiltered for command hooks). The daemon sends
 the union to kernels, waits for unrestricted reporting acknowledgment before
-live rebinds, clears filters on detach/reattach, and rejects stale replays.
+live rebinds, clears filters on detach or reattach, and rejects stale replays.
 
 ## Combining verdicts
 
 [`hook.ask`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam) calls hooks in
 [`composition.hooks`](../apps/albedo/src/albedo/composition/composition.gleam)
-order: harness base first, then selected extensions in registry order
-(`HookPlugin` in plugin order before managed hooks). Do not reorder hooks
-elsewhere. Argument replacements chain sequentially so later gating hooks
-inspect final arguments. First block and first halt win, context and notes
-accumulate, and crashed hooks add a note and proceed.
+order. It runs the harness base first, followed by selected extensions in
+registry order (`HookPlugin` in plugin order before managed hooks). Do not
+reorder hooks elsewhere. Argument replacements chain sequentially so later
+gating hooks inspect final arguments. First block and first halt win, context
+and notes accumulate, and crashed hooks add a note and proceed.
 
 `hook.route` handles kernel inner-call reports and returns a halt as a refusal.
 Outer notes publish to the user via the model loop, while
@@ -60,11 +61,11 @@ whereas async reporting waits without that timeout. Ordinary errors fail open.
 ## Command hooks
 
 The [hooks extension](../extensions/hooks/README.md) reads
-`$ALBEDO_HOME/hooks.json`, maps events to `UserPromptSubmit`, `PreToolUse`,
-`PostToolUse`, and `Stop`, and runs matching shell commands via
+`$ALBEDO_HOME/hooks.json` and maps events to `UserPromptSubmit`, `PreToolUse`,
+`PostToolUse`, and `Stop`. It runs matching shell commands via
 [`albedo_hook_command.py`](../python/albedo_hook_command.py) with process-group
-cleanup (600 s per-command default timeout, 660 s extension helper timeout, fail
-open on non-2 errors or invalid output).
+cleanup (600 s per-command default timeout, 660 s extension helper timeout) and
+fails open on non-2 errors or invalid output.
 
 ## Related pages
 

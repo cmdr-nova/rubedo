@@ -1,7 +1,7 @@
 # Model authentication
 
 Provider profiles select an upstream and its credentials. Account identity and
-profile selection are separate: a profile can refer to a saved account, while
+profile selection are separate. A profile can refer to a saved account, while
 environment accounts come from the process environment. See [models](models.md)
 and [quota](quota.md) for consumers of those choices.
 
@@ -10,29 +10,29 @@ and [quota](quota.md) for consumers of those choices.
 [`credential_store`](../packages/albedo_sdk/src/albedo_sdk/credential_store.gleam)
 owns `creds.json` under the Albedo home. Its `accounts` section holds provider
 accounts, `providers` holds profile API keys, and `mcp` holds MCP credentials.
-The file can contain secrets, but account records also contain metadata. Its
+The file can contain secrets, though account records also contain metadata. Its
 default write uses a temporary file with mode `0600`, syncs it, and renames it
 into place. Mutations use the settings lock.
 
 `migrate` copies legacy account, MCP, and profile-key data into `creds.json`
 before retiring the old files to backups. An unreadable credential store causes
-migration to fail rather than overwrite it. Under the same lock it then runs the
-step its caller passes:
+migration to fail rather than overwrite it. Under the same lock, `migrate` then
+runs the step its caller passes.
 [`credentials.migrate`](../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
 passes
 [`account_migration.run`](../packages/albedo_sdk/src/albedo_sdk/account_migration.gleam),
 which turns saved profiles and keys into accounts once per home. The module
-merges saved profile keys into configuration on read. A nonempty key still in
-`config.json` takes precedence.
+merges saved profile keys into configuration on read, and a nonempty key still
+in `config.json` takes precedence.
 
 ## Custom Anthropic gateways
 
 [`anthropic-api`](../extensions/anthropic_api/README.md) connects bearer-token
 key accounts to custom Anthropic Messages gateways (`<root>/messages` and
-`<root>/models`), sharing adaptive-thinking encoding while keeping
+`<root>/models`). It shares adaptive-thinking encoding while keeping
 Claude-specific auth, tool aliases, uploads, and cache policy in
 [`claude`](../extensions/claude/README.md). Native blocks replay only under
-matching provider details and unchanged text/calls, and budgeted thinking
+matching provider details and unchanged text and calls, and budgeted thinking
 rejects forced tool choices before transport. See
 [cache warming](../extensions/warm/README.md),
 [model lists](models.md#model-lists), and
@@ -44,32 +44,34 @@ rejects forced tool choices before transport. See
 builds the account projection used by the auth API. It includes saved OAuth and
 key accounts and environment key accounts, together with profiles that select or
 rotate through them. The projection exposes account metadata, not the credential
-value. Each sign-in also carries the `email` and `plan` its login's
-`oauth.Account` descriptor reports, `null` when unknown, and `needs_sign_in`:
-the shared `needsSignIn` mark, an Antigravity suspension, or a descriptor's own
-`needs_sign_in`. Keys never carry them. Descriptors report only what the
-provider said. Never guess an email or plan. Environment accounts cannot be
-renamed through `rename_account`. A hand-edited key account without an ID, or
-without a label and a key that is a string or a list of byte values, is left out
-of the projection rather than failing it. A byte-list key keeps the label of its
-bytes.
+value. Each sign-in also carries the `email` and `plan` reported by its login's
+`oauth.Account` descriptor (`null` when unknown), along with `needs_sign_in`,
+which reflects the shared `needsSignIn` mark, an Antigravity suspension, or a
+descriptor's own `needs_sign_in`. Keys never carry them. Descriptors report only
+what the provider said, so never guess an email or plan.
 
-`remove_account` signs an account out and never refuses a saved one: a profile
-pinned to it by `accountId` goes back to automatic selection, and it leaves
-every `accountIds` list, which is removed when it empties. Only environment
-accounts are refused (`account_external`).
+Environment accounts cannot be renamed through `rename_account`. A hand-edited
+key account without an ID, or without a label and a key that is a string or a
+list of byte values, is left out of the projection rather than failing it. A
+byte-list key keeps the label of its bytes.
+
+`remove_account` signs an account out and never refuses a saved one. A profile
+pinned to it by `accountId` goes back to automatic selection, and the removed
+account leaves every `accountIds` list (any empty list is removed). Only
+environment accounts are refused (`account_external`).
 
 The last account of a service with a model sign-in takes the service's profiles
-with it, the way the first sign-in made one. A service has none left when its
-store in `creds.json` is empty and no environment key account names it. Each of
-its profiles that names no other account and holds no key of its own, in the
-profile or saved for it, is removed in the same commit, and a default naming a
-removed profile is cleared, as when a client removes it. A session on a removed
-profile keeps its history and holds new input
-(`session provider is not configured`) until it is given another model. A
-provider without a sign-in, such as `openai`, keeps its profiles when a key
-account is removed: they hold an endpoint the user wrote. The ChatGPT model list
-cached for the account stays in its file and
+with it, just as the first sign-in created one. A service has no accounts left
+when its store in `creds.json` is empty and no environment key account names it.
+Each profile of the extension that names no other account and holds no key of
+its own (either in the profile or saved for it) is removed in the same commit.
+Any default naming a removed profile is cleared as if a client removed it. A
+session on a removed profile keeps its history and holds new input
+(`session provider is not configured`) until it is given another model.
+
+A provider without a sign-in, such as `openai`, keeps its profiles when a key
+account is removed because they hold an endpoint the user wrote. The ChatGPT
+model list cached for the account stays in its file and
 [is no longer offered](models.md#model-lists).
 
 `put_key` checks the provider, UUIDv7 identity, endpoint, key, and label before
@@ -96,28 +98,31 @@ Selection preserves inline profile keys, explicit account membership, and
 environment discovery. The shared `select` operation does not acquire saved
 sibling accounts for an unbound profile, while provider-owned selection may have
 a different policy. Mistral and Google AI Studio take saved keys for an unbound
-profile: each filters the saved keys and environment keys by its own endpoint
+profile. Each filters the saved keys and environment keys by its own endpoint
 policy, then `choose_unbound` picks among them. The user's saved selection wins
 over the other saved keys, and a key that is not rate limited wins over a
-limited one. Use `choose_unbound` for such a policy rather than another copy of
-that order. Session affinity is daemon-wide, as [rotation](#rotation) describes.
+limited one. Use `choose_unbound` for such a policy rather than copying that
+selection order. Session affinity is daemon-wide, as [rotation](#rotation)
+describes.
 
-Environment discovery reads the variables that the profile's account IDs name.
+### KeyEnvironment lookups
+
+Environment discovery reads the variables named by the profile's account IDs.
 OpenCode Go and Mistral also name their own variables. Other key stores ask a
 [`key_environment.KeyEnvironment`](../packages/albedo_sdk/src/albedo_sdk/key_environment.gleam)
-that the caller passes in. The
-[runtime](../apps/albedo/src/albedo/runtime.gleam) composes one from the
-`KeyEnvironmentPlugin` lookups of every declared extension, quarantined ones
-included, and `runtime.key_environment` returns it. The models extension
-contributes the variables its cached models.dev catalog names for the endpoint
-host.
+passed in by the caller. The [runtime](../apps/albedo/src/albedo/runtime.gleam)
+composes one from the `KeyEnvironmentPlugin` lookups of every declared
+extension, quarantined ones included, and `runtime.key_environment` returns it.
+
+The `models` extension contributes the variables its cached models.dev catalog
+names for the endpoint host.
 [AI Studio](../extensions/google_ai_studio/src/albedo_ext_google_ai_studio/accounts.gleam)
 names `GOOGLE_API_KEY` and `GEMINI_API_KEY` for its native endpoint. Discovery
 combines the catalog, self-named, and profile-referenced variables, then sorts
-and deduplicates them. Without the models extension, it still includes variables
-named by other extensions and profile references.
+and deduplicates them. Without the `models` extension, discovery still includes
+variables named by other extensions and profile references.
 
-The value reaches each reader explicitly:
+The `KeyEnvironment` value reaches each reader explicitly:
 
 - Providers read `ModelContext.keys` and pass it in `key_accounts.Profile`,
   `key_accounts.environment_keys`, and `credentials.candidates`.
@@ -130,10 +135,12 @@ Do not keep lookups in process-wide state. A reader without a runtime takes the
 value as an argument from its caller. `key_environment.empty()` is only for a
 caller that reads no store relying on catalog lookups, such as Claude search.
 
-The same module validates saved identity, key, and original endpoint under the
-settings lock before recording a limit. Deleted or replaced credentials are
+### Limits and provider policies
+
+`key_accounts.gleam` validates saved identity, key, and original endpoint under
+the settings lock before recording a limit. Deleted or replaced credentials are
 refused without marking the replacement. Renaming is allowed, and an in-flight
-request retains its captured label. A snapshot is not a revocation lease: it
+request retains its captured label. A snapshot is not a revocation lease, so it
 cannot prevent an already selected request from using a subsequently deleted
 key.
 
@@ -162,10 +169,11 @@ Follow the shared
 when extending these APIs.
 
 Mistral keeps its plain-profile policy in
-[`mistral/accounts.gleam`](../extensions/mistral/src/albedo_ext_mistral/accounts.gleam):
-only endpoint-compatible saved keys are candidates, selected saved keys take
+[`mistral/accounts.gleam`](../extensions/mistral/src/albedo_ext_mistral/accounts.gleam).
+Only endpoint-compatible saved keys are candidates, selected saved keys take
 precedence, and environment candidates follow. Explicit bindings use the shared
-selection path. Both paths carry the consumed snapshot for labels and limits.
+selection path, and both paths carry the consumed snapshot for labels and
+limits.
 
 Zen's
 [account policy](../extensions/opencode_zen/src/albedo_ext_opencode_zen/accounts.gleam)
@@ -207,14 +215,14 @@ editors.
 
 A concurrent successful refresh can replace both tokens. Provider callbacks
 accept a current fresh record with the same identity and refuse a changed
-refresh secret on a still-stale record. This does not distinguish a legitimate
-refresh from an external replacement that preserves the same identity and
-supplies a fresh token. A snapshot is not a revocation lease.
+refresh secret on a still-stale record. This check does not distinguish a
+legitimate refresh from an external replacement that preserves the same identity
+and supplies a fresh token. A snapshot is not a revocation lease.
 
 Keep the returned snapshot beside the transport that consumes it. `mark` and
 `expire` require the captured identity and authentication material to still
-match. They do not mark a replacement credential. Inline and environment limits
-remain transient, with their source rechecked before recording a limit.
+match, so they do not mark a replacement credential. Inline and environment
+limits remain transient, with their source rechecked before recording a limit.
 Immutable labels and process-local served-account reporting survive the stream
 helper boundary.
 [`rotation.Pool`](../packages/albedo_sdk/src/albedo_sdk/rotation.gleam) owns
@@ -255,59 +263,67 @@ A profile's `accountIds` lists the accounts it uses, in order, and its
 lock and returns the bound accounts with a `credential_store.Rotation`.
 `credentials.bound` keeps it on the snapshots and `credentials.order` passes it
 to `accounts.arrange_by`. Key pools read it through `key_accounts.select`. A
-profile with a pin, or with neither a pin nor a list, is `Automatic`: its one
-account, the provider's selected or first one, ordered as before.
+profile with a pin, or with neither a pin nor a list, is `Automatic`, meaning
+its one account (or the provider's selected or first one) ordered as before:
 
-- `failover` (the default, also for an absent, null or unknown value): a new
-  session starts on the first ready account in list order.
-- `spread`: a new session starts on the ready account that was given to a
-  session longest ago, so sessions and agents take turns.
-- `first`: only the list's first account is bound. A limit is waited out or
-  fails, as for a pin.
+- `failover` (the default, also used for an absent, null, or unknown value)
+  starts a new session on the first ready account in list order.
+- `spread` starts a new session on the ready account given to a session longest
+  ago, so sessions and agents take turns.
+- `first` binds only the list's first account. A limit is waited out or fails,
+  just as for a pin.
 
-In every mode a session keeps the account it was given for the daemon's
-lifetime, so its prompt cache stays warm. It leaves the account only when the
-account is limited or needs sign-in, then stays on the account it moved to.
-Requests never rebalance a session. `accounts.remember` records the session's
-account in a daemon-wide ETS table scoped by store and session, and stamps when
-each account was last given to a session, which `spread` orders by. Deleting a
-session or closing an agent calls `accounts.forget_session`, so the affinity
-table holds at most one entry per store for each session that is neither deleted
-nor closed (an unloaded idle session keeps its account). Signing an account out
-calls `accounts.forget_account` with its public id and its login identity, so
-the stamp table holds at most one entry per saved account and store. Limited
-accounts follow the ready ones, soonest reset first. The selected flag is not
-read for a list.
+In every mode, a session keeps the account it was given for the daemon's
+lifetime so its prompt cache stays warm. It leaves the account only when the
+account is limited or needs sign-in, and then stays on the account it moved to.
+Requests never rebalance a session.
+
+`accounts.remember` records the session's account in a daemon-wide ETS table
+scoped by store and session, and stamps when each account was last given to a
+session (which `spread` orders by). Deleting a session or closing an agent calls
+`accounts.forget_session`, so the affinity table holds at most one entry per
+store for each session that is neither deleted nor closed (an unloaded idle
+session keeps its account). Signing an account out calls
+`accounts.forget_account` with its public id and login identity, so the stamp
+table holds at most one entry per saved account and store. Limited accounts
+follow the ready ones, soonest reset first. The selected flag is not read for a
+list.
 
 Every mode, `Automatic` included, leaves out an account that needs sign-in.
-`credentials.refuse` sets `needsSignIn` on the captured saved credential, under
-the settings lock, when the provider definitively refuses it:
-`credentials.refused` is a 401 or a 400 `invalid_grant` from the token endpoint
-on renewal (Claude, ChatGPT, and Google renewals through `google_oauth`), and a
-ChatGPT 401 on a model request for a profile that names its accounts. Other
-renewal failures never mark it. A credential replaced or removed since capture
-is left alone. A fresh sign-in replaces the record, which clears the mark.
+`credentials.refuse` sets `needsSignIn` on the captured saved credential under
+the settings lock when the provider definitively refuses it.
+`credentials.refused` matches a 401 or a 400 `invalid_grant` from the token
+endpoint on renewal (for Claude, ChatGPT, and Google renewals through
+`google_oauth`), as well as a ChatGPT 401 on a model request for a profile that
+names its accounts. Other renewal failures never mark `needsSignIn`. A
+credential replaced or removed since capture is left alone, and a fresh sign-in
+replaces the record and clears the mark.
 
-A Claude sign-in's limit comes from two places. The [quota poller](quota.md)'s
-`heal` marks the account until the latest reset of a window reported at 100
-percent, so new sessions pass over it before a request is refused. A report with
-room never clears a mark. A 429 marks it from the response headers, which the
-model stream's
+A Claude sign-in's limit comes from two places. First, the
+[quota poller](quota.md)'s `heal` marks the account until the latest reset of a
+window reported at 100 percent, so new sessions pass over it before a request is
+refused. A report with room never clears a mark. Second, a 429 marks it from the
+response headers, which the model stream's
 [HTTP pump](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam)
-hands the wire as a `RefusalHeaders` event: `claude/accounts.limit_until` takes
-the latest reset (epoch seconds) of the windows a `rejected`
-`anthropic-ratelimit-unified-status` names
-(`anthropic-ratelimit-unified-5h-status` / `-7d-status` with their `-reset`),
-else `anthropic-ratelimit-unified-reset`, else `retry-after`, else one minute.
+hands the wire as a `RefusalHeaders` event. `claude/accounts.limit_until` picks
+the reset timestamp (epoch seconds) in this order:
+
+1. the latest reset of the windows named by a `rejected`
+   `anthropic-ratelimit-unified-status` (`anthropic-ratelimit-unified-5h-status`
+   and `-7d-status` with their `-reset` headers)
+2. `anthropic-ratelimit-unified-reset`
+3. `retry-after`
+4. one minute from now
+
 These header names come from Anthropic's rate-limit documentation, not from
-captured responses. The request then moves to another ready account of the
-profile, since the session would move there on its next turn and its prompt
+captured responses. After a 429, the request moves to another ready account of
+the profile because the session would move there on its next turn and its prompt
 cache is lost either way. A Claude 429 is never waited out.
 
 ## Sign-in
 
 [`oauth.gleam`](../packages/albedo_sdk/src/albedo_sdk/oauth.gleam) defines the
-sign-in declarations: `Login`, `Callback`, `DeviceFlow`, `Grant`, and `Keep`.
+sign-in declarations (`Login`, `Callback`, `DeviceFlow`, `Grant`, and `Keep`).
 Provider extensions own their token exchanges and account projection. The login
 label names the service (for example, **GitHub Copilot**). Clients use it in
 pickers and supply the **sign in** action.
@@ -325,88 +341,103 @@ see the first one's live flows. Extensions never receive it. They declare a
 `Login`, and the service runs that declaration's callbacks inside the flow
 process.
 
+### Flow admission, listener, and loopback
+
 The owner serializes admission, input, cancellation, and completion. It keeps
-durable records in `oauth-logins.json` under the settings lock. A record holds a
-keyed digest of the submitted intent and safe flow metadata, never submitted
-values. At most eight sign-ins are active at once. A flow waits five minutes for
-the browser or a pasted code, and a finished record stays readable for fifteen
-minutes. Each flow process owns the listening socket of its loopback callback
-listener,
+durable records in `oauth-logins.json` under the settings lock. Each record
+holds a keyed digest of the submitted intent and safe flow metadata, never
+submitted values. At most eight sign-ins are active at once. A flow waits five
+minutes for the browser or a pasted code, and a finished record stays readable
+for fifteen minutes.
+
+Each flow process owns the listening socket of its loopback callback listener,
 [`albedo_oauth/listener`](../packages/albedo_oauth/src/albedo_oauth/listener.gleam),
-a small HTTP/1.1 server over `gen_tcp` that shows the pages `oauth_flows` passes
-it. A process linked to the flow accepts connections, and each connection is
-answered by its own process linked to that loop. A connection writes its whole
-page and closes before its query reaches the flow, so a callback that ends the
-flow cannot cut off the browser's page. The flow closes the listening socket
-before the code exchange. That stops accepting but lets accepted connections
-finish. A killed or crashed flow takes the accept loop and its connections with
-it. Do not give the listener process names or other per-start atoms because
-sign-ins can repeat without bound. A busy preferred port moves to an ephemeral
-one unless the `Callback` is `fixed`. Other bind failures fail the sign-in. The
-listener binds 127.0.0.1. A `localhost` redirect, which Claude's registration
-requires, also gets ::1 on the same port when the machine has it. A browser may
-resolve `localhost` to ::1 first and never fall back. A redirect that names
-127.0.0.1 does not open ::1. Prefer a 127.0.0.1 redirect where the provider
-allows one. ChatGPT's Codex sign-in uses the Codex CLI's `/oauth/authorize` and
+a small HTTP/1.1 server over `gen_tcp` that serves the pages `oauth_flows`
+passes to it. A process linked to the flow accepts connections, and each
+connection is answered by its own process linked to that loop.
+
+A connection writes its whole page and closes before its query reaches the flow,
+so a callback that ends the flow cannot cut off the browser's page. The flow
+closes the listening socket before the code exchange, which stops new accepts
+while letting accepted connections finish. A killed or crashed flow takes the
+accept loop and its connections with it. Do not give the listener process names
+or other per-start atoms because sign-ins can repeat without bound.
+
+A busy preferred port moves to an ephemeral port unless the `Callback` is
+`fixed`, and other bind failures fail the sign-in. The listener binds
+`127.0.0.1`. A `localhost` redirect, which Claude's registration requires, also
+binds `::1` on the same port when the machine has IPv6 because a browser may
+resolve `localhost` to `::1` first and never fall back. A redirect that names
+`127.0.0.1` does not open `::1`. Prefer a `127.0.0.1` redirect where the
+provider allows one.
+
+ChatGPT's Codex sign-in uses the Codex CLI's `/oauth/authorize` and
 `/oauth/token` endpoints and its `http://127.0.0.1:1455/auth/callback` redirect.
 Keep them matched to the current Codex CLI. OpenAI registers that client for the
-CLI, and a request it does not recognize fails sign-in with a client and
-redirect mismatch. The flow asks the owner to commit the credential and its
-completed record in one settings group. A restart keeps the records. A live
-sign-in from before the restart reads as failed with `daemon_restarted`.
+CLI, and an unrecognized request fails sign-in with a client and redirect
+mismatch.
 
-`exchange` receives the `Grant` with `issuer` set to the `iss` that the
-authorization response carried (RFC 9207), from either the browser callback or a
-pasted callback URL. `authorize` sees `None`.
+The flow asks the owner to commit the credential and its completed record in one
+settings group. A restart keeps completed records, while any sign-in that was
+still live before the restart reads as failed with `daemon_restarted`.
+
+`exchange` receives the `Grant` with `issuer` set to the `iss` carried by the
+authorization response (RFC 9207), from either the browser callback or a pasted
+callback URL. `authorize` sees `None`.
+
+### Device flows and account identity
 
 An RFC 8628 `DeviceFlow` runs through
 [`albedo_oauth/device`](../packages/albedo_oauth/src/albedo_oauth/device.gleam).
-`oauth.device_start` encodes the request bodies and supplies the albedo parts:
-requests go through
-[`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam), so the flow's
-network route applies, and before each poll the flow reports the declared
-progress text and waits its interval, unscaled, or until submitted input wakes
-it. The provider's `credential` builds the account from the whole token
-response, and each typed failure is worded in `oauth.gleam`.
+`oauth.device_start` encodes the request bodies and supplies Albedo's transport
+wiring. Requests go through
+[`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) under the flow's
+network route. Before each poll, the flow reports the declared progress text and
+waits its interval (unscaled) or until submitted input wakes it. The provider's
+`credential` builds the account from the whole token response, and each typed
+failure is worded in `oauth.gleam`.
 
 A model sign-in that creates a new account joins its service in the same
-settings group as the credential, through `auth_accounts.joined`. Each profile
-of the extension with `accountIds` gains it at the end. Each with neither a pin,
-a list, nor a saved key rotates through every saved sign-in of the store, in
-file order. Pinned and keyed profiles are left alone. When no profile uses the
-extension, the sign-in creates one named after it (`name`, `name-2`, ...) with
-`rotation: failover`, and makes it the default when none is set. Its model is
-the first one the extension's catalog lists, which is what clients pick, and its
-protocol is the one the adapter takes. `http_auth` supplies that as
-`start_identified`'s `first_profile`, and the flow asks it outside the settings
-lock only when no profile uses the extension. With no listed model no profile is
-created.
+settings group as the credential through `auth_accounts.joined`. Each profile of
+the extension with `accountIds` gains the account at the end. Each profile with
+neither a pin, a list, nor a saved key rotates through every saved sign-in of
+the store in file order, while pinned and keyed profiles are left alone.
+
+When no profile uses the extension, the sign-in creates one named after it
+(`name`, `name-2`, and so on) with `rotation: failover`, and makes it the
+default when no default is set. Its model is the first one listed by the
+extension's catalog, matching what clients pick, and its protocol is the one the
+adapter takes. `http_auth` supplies that model as `start_identified`'s
+`first_profile`, and the flow requests it outside the settings lock only when no
+profile uses the extension. With no listed model, no profile is created.
 
 A descriptor's `id` names the account, and signing in again replaces a saved
-account only when the ids are equal: the credential is replaced and the account
-keeps its public id, label, and place in every list. An account is a user in a
-workspace or organization, never an email, since several accounts can share one:
-a person can have a personal and a business ChatGPT workspace on one email, and
-a workspace holds several people.
+account only when the IDs are equal. Replacement swaps the credential while the
+account keeps its public ID, label, and place in every list. An account
+represents a user in a workspace or organization, never an email. Several
+accounts can share one email, such as personal and business ChatGPT workspaces
+on one email, or a workspace holding several people:
 
-- ChatGPT names it `<user>@<workspace>`: the token's `chatgpt_user_id` (else its
-  `sub`, else the stored account user id) and its `chatgpt_account_id`.
-- Claude names it `<account UUID>:<organization UUID>` from the account profile,
-  read at sign-in. Older sign-ins named by a token fingerprint record
+- **ChatGPT** names the account `<user>@<workspace>` from the token's
+  `chatgpt_user_id` (else its `sub`, else the stored account user id) and its
+  `chatgpt_account_id`.
+- **Claude** names it `<account UUID>:<organization UUID>` from the account
+  profile read at sign-in. Older sign-ins named by a token fingerprint record
   `accountUuid` and `organizationUuid` on their first request
   (`claude/accounts.record_subscription`) and switch to that descriptor ID, so a
   later sign-in to the same subscription replaces it in place. A legacy sign-in
-  that has not recorded them is never matched, and signing in again adds a new
-  account.
-- Google (Antigravity, Colab) names it by its email, which a Google account owns
-  alone.
+  that has not recorded those IDs is never matched, and signing in again adds a
+  new account.
+- **Google (Antigravity, Colab)** names it by its email, which a Google account
+  owns alone.
 
 A new account is labelled with its email. When another account of the provider
-already has that email, the label adds the first of the workspace or
-organization name the descriptor reports (`workspace`, or Claude's organization
-name also shown as its detail), the plan, or `#N` that no account is labelled
-with. Existing accounts are never renamed, and a renamed account keeps its label
-when signed in again.
+already has that email, the label adds the first distinguishing detail not
+already used by another account. It checks in order for the workspace or
+organization name reported by the descriptor (`workspace`, or Claude's
+organization name also shown as its detail), the plan, or `#N`. Existing
+accounts are never renamed, and a renamed account keeps its label when signed in
+again.
 
 Mistral's
 [sign-in policy](../extensions/mistral/src/albedo_ext_mistral/sign_in.gleam)
@@ -434,14 +465,14 @@ through the installed extensions, enabled or not, and passes `keep` to
 `oauth_flows.start_identified`. The sign-in service then calls `keep` under the
 settings lock instead of storing a provider account. The sign-in's public id is
 its login's `store` key. Keep `keep` pure. MCP resource-bound OAuth and cloud
-signing/process authentication retain their separate owners. Ordinary credential
-snapshots do not replace their contracts.
+signing and process authentication retain their separate owners, and ordinary
+credential snapshots do not replace their contracts.
 
 ### Terms warnings
 
-A provider whose terms forbid its sign-in outside its own apps sets `terms` on
-its `oauth.Login`: Claude, whose subscription sign-in passes as Claude Code, and
-Antigravity. `GET /auth` lists it on the sign-in with notice ID
+A provider whose terms forbid sign-in outside its own apps sets `terms` on its
+`oauth.Login`. Claude (whose subscription sign-in passes as Claude Code) and
+Antigravity set it. `GET /auth` lists it on the sign-in with notice ID
 `terms:<provider>`, while other sign-ins carry `null`. The copy lives in the
 provider extension, not in the clients.
 
@@ -450,17 +481,17 @@ it globally, set `enabled.antigravity` to `true` in `extensions.json`. See the
 [built-in defaults](../apps/albedo/src/albedo/composition/extensions.gleam) and
 [extension selection](extensions.md#installed-and-enabled).
 
-Clients show the warning before every sign-in to such a provider, with back and
-sign in anyway. They show it again before the first message on a profile that
-uses the sign-in, meaning a profile of that extension without an API key, and
-then never again: sending records the id in the ui group's `dismissed_notices`,
-which every client reads. Editing the message instead puts it back in the
-composer and records nothing. The terminal holds the message in
+Clients show the warning before every sign-in to such a provider, with **back**
+and **sign in anyway** actions. They show it again before the first message on a
+profile that uses the sign-in (meaning a profile of that extension without an
+API key), and then never again. Sending records the ID in the `ui` group's
+`dismissed_notices`, which every client reads. Editing the message instead puts
+it back in the composer and records nothing. The terminal holds the message in
 [`terms.go`](../cli/internal/tui/terms.go) and
 [`app_terms.go`](../cli/internal/tui/app_terms.go), and the web client uses
 [`terms.svelte.ts`](../web/src/lib/terms.svelte.ts) and
-[`TermsDialog.svelte`](../web/src/lib/TermsDialog.svelte). Messages that agents,
-schedules or other non-human callers send are never held.
+[`TermsDialog.svelte`](../web/src/lib/TermsDialog.svelte). Messages sent by
+agents, schedules, or other non-human callers are never held.
 
 ## Service and catalog reads
 
@@ -479,7 +510,7 @@ policies live in each provider's `accounts.gleam`, not in a universal resolver.
 
 Exa reads its `exa.apiKey` service section through `credentials.service`.
 [`http.gleam`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) sends ordinary
-GET and JSON POST requests with explicit request and connect timeouts, through
+GET and JSON POST requests with explicit request and connect timeouts through
 [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam)
 under the caller's route. Streaming, provider status interpretation, and
 authentication policy remain with their existing owners. MCP credentials retain

@@ -25,20 +25,21 @@ decodes provider and model metadata and trims fetched catalogs to the fields
 lookup uses. The
 [catalog cache](../packages/albedo_models_dev/src/albedo_models_dev/catalog_cache.gleam)
 owns isolated parsing, the persisted index, and publication of the provider and
-model maps together. It parses one file revision once. A revision is the file's
-size and modification time from
+model maps together. It parses each file revision once, defining a revision by
+the file's size and modification time from
 [`albedo_file/revision`](../packages/albedo_file/src/albedo_file/revision.gleam).
-One caller parses a revision while the others wait on the catalog's
-[`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) path lock. The
-maps are shared through
+One caller parses a revision while others wait on the catalog's
+[`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) path lock, and
 [`albedo_process/pinned`](../packages/albedo_process/src/albedo_process/pinned.gleam)
-without copying them. The index is saved beside the catalog as
-`models.json.index` in version 4. A version 3 index from an earlier daemon is
-still read, and the next parse writes version 4. The fetch goes through
-[`sdk/cached_fetch`](../packages/albedo_sdk/src/albedo_sdk/cached_fetch.gleam).
-The
+shares the maps without copying them.
+
+The index is saved beside the catalog as `models.json.index` in version 4. A
+version 3 index from an earlier daemon is still read, and the next parse writes
+version 4. Fetches run through
+[`sdk/cached_fetch`](../packages/albedo_sdk/src/albedo_sdk/cached_fetch.gleam),
+and the
 [catalogue module](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
-bounds fetched catalogs at 32 MiB and answers lookups and listings from those
+bounds fetched catalogs at 32 MiB and serves lookups and listings from those
 maps. Legacy untrimmed files are rewritten on first parse while preserving their
 modification time. The catalog is external data, not a guarantee of a provider's
 current offerings.
@@ -46,26 +47,27 @@ current offerings.
 ## Lookup
 
 [`catalog.select`](../packages/albedo_models_dev/src/albedo_models_dev/catalog.gleam)
-uses the endpoint host to select a provider when possible. `chatgpt.com` selects
-the OpenAI catalog identity. Without an attributed match, it uses the smallest
-known context limit, reports an output limit only when known limits agree, and
-intersects reported modalities and efforts. `select_provider` instead requires
-the named provider.
+uses the endpoint host to select a provider when possible, and `chatgpt.com`
+selects the OpenAI catalog identity. Without an attributed match, it uses the
+smallest known context limit, reports an output limit only when known limits
+agree, and intersects reported modalities and efforts. `select_provider` instead
+requires the named provider.
 
 [`extension.model_info`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
 asks the catalog of the provider extension that serves the model first, then the
-other enabled catalogs in load order, so a generic catalog never answers for a
+other enabled catalogs in load order, so a generic catalog never responds for a
 model its provider describes. It applies a matching `context` entry of the
 [model facts](model-facts.md) to each catalog answer as its default window
 ([context windows](model-facts.md#context-windows)). Every lookup names that
-provider: the model picker, `/compact-at`, and `runtime.upstream`, which keeps
-its answer on the upstream as `model_info`. Compaction weighs that bound answer
-and the upstream's image limits and does not look the model up again.
+provider, including the model picker, `/compact-at`, and `runtime.upstream`,
+which keeps its answer on the upstream as `model_info`. Compaction weighs that
+bound answer and the upstream's image limits and does not look the model up
+again.
 
 When a model is missing, the
 [catalogue lookup](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
 can infer low, medium, and high reasoning efforts from certain model names. That
-fallback does not supply catalog limits. When no catalog answers, a matching
+fallback does not supply catalog limits. When no catalog matches, a matching
 model fact can still supply the default context window. Without either source,
 the window stays unknown unless the user sets a compaction window.
 
@@ -89,37 +91,39 @@ when the reported nonempty names agree. Older caches without names still work.
 [`ModelInfo`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) stores
 supported reasoning levels and the optional `default_effort` separately, both as
 `types.Effort`. Each catalog reads its provider's names into that type at its
-own edge and leaves out a name albedo has no level for (Antigravity's
-`extra-low` tier is `minimal`). An ordered list of supported levels does not
-establish a provider default. The
+own edge and leaves out any name Albedo has no level for (Antigravity's
+`extra-low` tier maps to `minimal`). An ordered list of supported levels does
+not establish a provider default. The
 [model resource](../apps/albedo/src/albedo/http/http_resources.gleam) exposes
-both facts to clients. A null default means that Albedo does not know the level.
+both facts to clients, and a null default means that Albedo does not know the
+level.
 
 The [Codex catalog](../extensions/codex/src/albedo_ext_codex/catalog.gleam)
 retains the backend's `default_reasoning_level` as `default_effort` in its
-cache. It accepts that default only when it is a supported requestable level.
-Old caches without the field remain readable. The model's `ModelInfo` does not
-use it. See the Albedo default below. Other catalogs can leave the default
+cache, accepting that default only when it is a supported requestable level. Old
+caches without the field remain readable. The model's `ModelInfo` does not use
+that field (see the Albedo default below). Other catalogs can leave the default
 unknown rather than guess from the model name or effort order.
 
 The [runtime resolver](../apps/albedo/src/albedo/runtime.gleam) converts saved
 reasoning choices before constructing the provider context:
 
-- `inherit` follows the profile's explicit effort when configured. Otherwise it
+- `inherit` follows the profile's explicit effort when configured, or otherwise
   follows the model default.
 - `default` follows the model default even when the profile specifies a level.
 - A supported level such as `high` is an explicit override.
 
-The Claude, Codex and Antigravity (Gemini) catalogs replace the provider's
-default with Albedo's: `high`, or the level the model takes nearest it, from
+The Claude, Codex, and Antigravity (Gemini) catalogs replace the provider's
+default with Albedo's default, which is `high` or the nearest level the model
+takes, from
 [`extension.albedo_default_effort`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
 They report it with `default_effort_source` set to `albedo`
-(`extension.with_albedo_default`). A model listing no levels keeps its default
-unknown. An Antigravity id that names its tier, such as `-xhigh`, keeps that
-tier as its default. Antigravity still resolves an id naming no tier to its
-medium-preferring wire variant (`extension.default_effort`), where the effort
-reaches Gemini as its thinking level and picks Claude's variant.
-Provider-advertised defaults use `provider`.
+(`extension.with_albedo_default`), while provider-advertised defaults use
+`provider`. A model listing no levels keeps its default unknown. An Antigravity
+ID that names its tier, such as `-xhigh`, keeps that tier as its default. An ID
+naming no tier resolves to its medium-preferring wire variant
+(`extension.default_effort`), where the effort reaches Gemini as its thinking
+level and picks Claude's variant.
 
 A known model default becomes the request's effort. An unknown default omits the
 effort control so the provider decides. The reserved choices do not reach
@@ -129,61 +133,60 @@ replace it with their own preferred level.
 
 ## Request effort
 
-A request carries a typed effort,
-[`types.Effort`](../packages/albedo_model/src/albedo_model.gleam): `none`,
-`minimal`, `low`, `medium`, `high`, `xhigh` or `max`, or no effort at all. Saved
-session and profile choices stay strings, `inherit`, `default` or a level name.
-Session configuration, child and peer creation, profile settings and the proxy
-parse a level name with `types.parse_effort` when it arrives and refuse one it
-does not name. `runtime.resolve_effort` turns the saved choice into the turn's
-effort. It reads the profile, the model's levels, and the catalog, and leaves
-the decision to the pure `runtime.decide_effort`, which reads those only when
-the choice needs them.
+A request carries a typed effort from
+[`types.Effort`](../packages/albedo_model/src/albedo_model.gleam) (`none`,
+`minimal`, `low`, `medium`, `high`, `xhigh`, or `max`), or no effort at all.
+Saved session and profile choices stay strings (`inherit`, `default`, or a level
+name). Session configuration, child and peer creation, profile settings, and the
+proxy parse a level name with `types.parse_effort` when it arrives and refuse
+any value it does not name. `runtime.resolve_effort` turns the saved choice into
+the turn's effort by reading the profile, the model's levels, and the catalog,
+leaving the decision to the pure `runtime.decide_effort` (which reads those only
+when the choice needs them).
 
-A provider sends the effort a request asks for when the model takes it, and
-otherwise applies its own rule with what its catalog knows about the model.
-Nothing outside the provider reads a model's effort list to choose a request's
-effort.
+A provider sends the requested effort when the model takes it, and otherwise
+applies its own rule using what its catalog knows about the model. Nothing
+outside the provider reads a model's effort list to choose a request's effort:
 
-- Claude, Codex, the OpenAI-compatible provider, GitHub Copilot, OpenCode Go and
-  Zen, Mistral, Perplexity and Bedrock Messages use
-  `extension.within_listed_efforts` with their catalog's entry for the model:
-  the highest listed level below the one asked for, else the lowest above it,
-  never stepping down to `none`, and no effort for a model listed without
-  efforts or not listed at all (`types.nearest_effort`).
+- Claude, Codex, the OpenAI-compatible provider, GitHub Copilot, OpenCode Go,
+  OpenCode Zen, Mistral, Perplexity, and Bedrock Messages use
+  `extension.within_listed_efforts` with their catalog's entry for the model.
+  That helper selects the highest listed level below the requested one, or else
+  the lowest above it, never stepping down to `none`, and sends no effort for a
+  model listed without efforts or not listed at all (`types.nearest_effort`).
 - Bedrock Converse applies the same rule to its verified levels, and sends no
   reasoning fields for a model without a verified mapping.
 - The Anthropic gateway applies it to `thinking.supported_efforts`.
 - Vertex and Google AI Studio map every level onto a budgeted Gemini model's
-  budgets, none and minimal turning thinking off where the model allows it, and
-  to the nearest named level for a model that takes levels. A model the shared
-  Gemini table does not know gets no thinking control.
+  budgets (with `none` and `minimal` turning thinking off where the model allows
+  it) and to the nearest named level for a model that takes levels. A model
+  absent from the shared Gemini table gets no thinking control.
 - Antigravity picks the nearest of the variant tiers the model lists, and takes
-  the level as asked for a model listing none.
+  the requested level directly for a model listing none.
 
-A summarizer request of its own (`loop.separate`: lcm leaves and merges,
-persistent-agent consolidation, rolling and rewind summaries) asks for `medium`.
-Replayed summaries and the persistent-agent memory request keep the turn's
-effort, because they read the turn's cached prefix. A generated title asks for
-`none`, which a provider sends as the lowest level the model takes. The request
-ledger records the effort a request asked for.
+A summarizer request of its own (`loop.separate`, including LCM leaves and
+merges, persistent-agent consolidation, and rolling and rewind summaries) asks
+for `medium`. Replayed summaries and the persistent-agent memory request keep
+the turn's effort because they read the turn's cached prefix. A generated title
+asks for `none`, which a provider sends as the lowest level the model takes. The
+request ledger records the effort a request asked for.
 
 New sessions save `inherit` when effort is omitted or null. Existing saved
 levels remain explicit overrides. Existing null choices retain their legacy
-omission behavior. Codex's legacy null choice still sends `medium`, matching its
-earlier encoder. See
+omission behavior, and Codex's legacy null choice still sends `medium` to match
+its earlier encoder. See
 [session settings](settings.md#session-configuration-and-catalog) for the
 persistence and validation owners.
 
 The clients annotate the actual default level in their reasoning menus. They
-show a provider-default entry only when its level is unknown. They display the
-effective level separately from its source: the profile, the model default, or
-an Albedo fallback. When a profile overrides effort, a separate advanced action
+show a provider-default entry only when its level is unknown, and display the
+effective level separately from its source (the profile, the model default, or
+an Albedo fallback). When a profile overrides effort, a separate advanced action
 switches between that profile and the model default. Normal model and reasoning
-selections affect only the current session. Saving profile defaults requires a
-separate explicit action. Do not expose `inherit` and `default` as competing
-effort levels. See the [terminal controls](tui.md#reasoning-controls) and
-[web controls](web.md#reasoning-controls).
+selections affect only the current session, while saving profile defaults
+requires a separate explicit action. Do not expose `inherit` and `default` as
+competing effort levels. See the [terminal controls](tui.md#reasoning-controls)
+and [web controls](web.md#reasoning-controls).
 
 ## Profile effort and replay rules
 
@@ -200,10 +203,10 @@ names, enabled or not:
 
 The
 [Bedrock extension](../extensions/bedrock/src/albedo_ext_bedrock/extension.gleam)
-is the only contributor. A saved Converse profile answers its verified effort
+is the only contributor. A saved Converse profile returns its verified effort
 controls, and `Some([])` for an unknown model. A Messages profile keeps the
-catalog's efforts. Any other or unreadable `api` value answers `Some([])`. A
-Converse profile refuses a switch when history holds native blocks that only
+catalog's efforts, while any other or unreadable `api` value returns `Some([])`.
+A Converse profile refuses a switch when history holds native blocks that only
 their origin model can replay. See the
 [contract](plugins.md#provider-account-and-profile-contributions).
 
@@ -220,26 +223,26 @@ Consumers must handle a missing or unavailable list. The
 [proxy](../extensions/proxy/README.md) uses profile and catalog information when
 it lists models.
 
-The custom `anthropic-api` provider keeps its own model-list namespace, separate
-from Claude's catalog and credentials. Model metadata still comes from the
-Anthropic catalog.
+### Custom Anthropic, Google AI Studio, and OpenAI-compatible lists
 
-The custom `anthropic-api` provider lists models from its configured API root's
-`/models` route. The list contains every sorted, unique ID the route returns,
-not model limits or thinking capabilities, because the Anthropic catalog
-supplies those facts for Claude models, prefixed aliases included. The selected
-ID remains the request's model ID. See
-[custom Anthropic gateways](auth.md#custom-anthropic-gateways) for credentials.
+The custom `anthropic-api` provider keeps its own model-list namespace, separate
+from Claude's catalog and credentials, while still reading model metadata from
+the Anthropic catalog. It lists models from its configured API root's `/models`
+route, returning every sorted, unique ID from that route without model limits or
+thinking capabilities because the Anthropic catalog supplies those facts for
+Claude models (prefixed aliases included). The selected ID remains the request's
+model ID. See [custom Anthropic gateways](auth.md#custom-anthropic-gateways) for
+credentials.
 
 The
 [`Google AI Studio catalog`](../extensions/google_ai_studio/src/albedo_ext_google_ai_studio/catalog.gleam)
 lists `<API root>/models` with an endpoint-compatible API key and does not
-follow redirects. It follows `nextPageToken` for up to five pages. A repeated
-token or a continuation beyond the page limit fails the fetch. The catalog keeps
-entries that list `generateContent` in `supportedGenerationMethods` and returns
-sorted, unique IDs without the `models/` resource prefix. Model metadata and the
-fallback list come from models.dev's `google` namespace. A metadata lookup
-without an endpoint falls back to the shared catalogs. Discovery does not
+follow redirects. It follows `nextPageToken` for up to five pages, failing the
+fetch on a repeated token or continuation beyond the page limit. The catalog
+keeps entries that list `generateContent` in `supportedGenerationMethods` and
+returns sorted, unique IDs without the `models/` resource prefix. Model metadata
+and the fallback list come from models.dev's `google` namespace, and a metadata
+lookup without an endpoint falls back to the shared catalogs. Discovery does not
 establish session affinity.
 
 The
@@ -257,22 +260,25 @@ headers, timeouts, and HTTP status policy.
 
 The generic
 [OpenAI-compatible extension](../extensions/openai/src/albedo_ext_openai/extension.gleam)
-also keeps the `architecture.input_modalities` each listed model reports (read
-by
+also keeps the `architecture.input_modalities` reported by each listed model
+(read by
 [`catalog.input_modalities`](../packages/albedo_openai/src/albedo_openai/catalog.gleam))
-in `openai-modalities-<hash>.json` per endpoint, and its catalog lookup answers
-with them, completed from models.dev. A model that reports only text input then
-gets its images projected out instead of sent to a server that would refuse
-them. A model reads audio or video clips only when its modalities list `audio`
-or `video` (see [audio and video input](media.md)). Each successful refresh
-replaces the saved input modalities for that endpoint. An omitted field falls
-back to the usual catalog lookup. The extension's picker keeps a model that
-reports `architecture.output_modalities` (read by `catalog.output_modalities`)
-when it lists `text`, and hides one that does not. Only a listed model without
-that field is judged by its ID's name. The
+in `openai-modalities-<hash>.json` per endpoint, and its catalog lookup combines
+them with models.dev. A model that reports only text input gets its images
+projected out instead of sent to a server that would refuse them. A model reads
+audio or video clips only when its modalities list `audio` or `video` (see
+[audio and video input](media.md)).
+
+Each successful refresh replaces the saved input modalities for that endpoint,
+while an omitted field falls back to the usual catalog lookup. The extension's
+picker keeps a model that reports `architecture.output_modalities` (read by
+`catalog.output_modalities`) when it lists `text`, and hides one that does not.
+Only a listed model without that field is judged by its ID's name. The
 [ordinary HTTP client](../packages/albedo_sdk/src/albedo_sdk/http.gleam)
 preserves response headers for conditional catalog requests. Mixed-credential
 catalog reads do not establish model-session affinity.
+
+### GitHub Copilot and Codex lists
 
 The
 [GitHub Copilot catalog](../extensions/github_copilot/src/albedo_ext_github_copilot/catalog.gleam)
@@ -280,21 +286,20 @@ keeps the `supported_endpoints` of each model its `/models` fetch lists in
 `github-copilot-endpoints-<hash>.json` per API endpoint. Each session's
 connection carries them, and the
 [wire](../extensions/github_copilot/src/albedo_ext_github_copilot/wire.gleam)
-sends a model to Chat Completions, Responses or Messages by what the list names.
-A model listed on several endpoints keeps the route its family usually takes
-when that is among them. Before a list has been fetched, or for a model it does
-not name, the family decides.
+sends a model to Chat Completions, Responses, or Messages according to that
+list. A model listed on several endpoints keeps the route its family usually
+takes when that route is among them. Before a list is fetched, or for a model it
+does not name, the family decides.
 
-For the same endpoint it writes `github-copilot-facts-<hash>.json`: each row's
-window, output limit and reasoning levels, which overrule models.dev's (the
-shared catalog lags the seat) and describe a model models.dev has no row for. A
-rejected model list preserves the previous facts and endpoints. Without them a
-model has no window to compact against, and a session inheriting its profile's
-level is refused (clients report the model as not accepted).
-
-Copilot ignores blank model IDs. When a hidden row and a selectable row share an
-ID after trimming whitespace and folding case, only selectable rows supply that
-model's facts and routes.
+For the same endpoint, Copilot writes `github-copilot-facts-<hash>.json` holding
+each row's window, output limit, and reasoning levels. Those facts override
+models.dev (because the shared catalog lags the seat) and describe models that
+models.dev lacks. A rejected model list preserves the previous facts and
+endpoints. Without them, a model has no window to compact against, and a session
+inheriting its profile's level is refused (clients report the model as not
+accepted). Copilot ignores blank model IDs. When a hidden row and a selectable
+row share an ID after trimming whitespace and folding case, only selectable rows
+supply that model's facts and routes.
 
 Codex reads `codex-models.json` from the correctly encoded home path. If that
 file is absent, it checks the legacy path that treated UTF-8 bytes as Unicode
@@ -303,11 +308,11 @@ path. An unreadable canonical file does not trigger the fallback. The
 [Codex catalog](../extensions/codex/src/albedo_ext_codex/catalog.gleam) owns
 this migration.
 
-The file keeps one list per ChatGPT account, by the backend's account id, and
-keeps the list of an account that signed out. Codex offers the models of the
-accounts saved in `creds.json` only, so signing the last one out empties the
-list, and [removes the setup](auth.md#accounts) that offered it. A lookup still
-reads every cached list, for a session already on one of those models.
+Codex's cache keeps one list per ChatGPT account, keyed by the backend's account
+ID, and retains the list of an account that signed out. Codex offers only models
+of accounts saved in `creds.json`, so signing the last one out empties the list
+and [removes the setup](auth.md#accounts) that offered it. A lookup still reads
+every cached list for a session already on one of those models.
 
 ## Related pages
 
@@ -316,5 +321,5 @@ reads every cached list, for a session already on one of those models.
 - [Model authentication](auth.md)
 - [Model facts](model-facts.md)
 - [Compaction](compaction.md)
-- [Image generation](../extensions/imagegen/README.md): driver selection and
-  image model settings.
+- [Image generation](../extensions/imagegen/README.md) for driver selection and
+  image model settings

@@ -8,242 +8,286 @@ with the [terminal client](tui.md).
 
 [`albedo web`](../cli/internal/cli/web.go) runs the `albedo-web` executable
 beside it. That executable starts the gateway or connects to a gateway already
-running, and it accepts the same options when you run it directly.
+running, and accepts the same options when run directly.
 [`webui.Server`](../cli/internal/webui/server.go) serves the built client. When
 sign-in is on, the server signs a browser in with a launch key and sets an
-HTTP-only, same-site cookie. `--new-link` replaces that key. A gateway without
-sign-in reads no key and creates none. Both modes check the request host and the
-origin of API requests. Hosts and origins compare in the form a browser writes
-them. See [`origin.go`](../cli/internal/webui/origin.go). The form is lower
-case, it drops the scheme's default port, and it writes an IPv6 literal in the
-compressed form from the URL Standard. A `--public-url` that names `[0:0::1]`
-therefore matches the `[::1]` a browser sends.
+HTTP-only, same-site cookie, while `--new-link` replaces that key. A gateway
+without sign-in reads no key and creates none.
 
-The browser calls `/api`. The server removes that prefix, strips browser
-credentials and origin headers, and adds the daemon bearer token before it
-forwards the request. The daemon token stays in the gateway. A page script can
-make API requests whenever its browser can reach the gateway. The server's
-content security policy and the client's handling of untrusted transcript
-content are therefore security boundaries. Static files come from disk on each
-request. `appPolicy` lives in the running `albedo-web` binary, and its
-`script-src` includes `'wasm-unsafe-eval'` for the WebAssembly Markdown
+Both modes check the request host and the origin of API requests, comparing them
+in the normalized form a browser writes (see
+[`origin.go`](../cli/internal/webui/origin.go)). That form is lowercase, drops
+the scheme's default port, and writes IPv6 literals in the compressed form from
+the URL Standard. A `--public-url` naming `[0:0::1]` therefore matches the
+`[::1]` a browser sends.
+
+The browser calls `/api`. The server strips that prefix, removes browser
+credentials and origin headers, and adds the daemon bearer token before
+forwarding the request. Because the daemon token stays in the gateway, any page
+script can make API requests whenever its browser can reach the gateway. The
+server's content security policy and the client's handling of untrusted
+transcript content are therefore security boundaries. Static files are read from
+disk on each request. `appPolicy` lives in the running `albedo-web` binary, and
+its `script-src` includes `'wasm-unsafe-eval'` for the WebAssembly Markdown
 renderer.
 
-The [gateway command](../cli/internal/cli/web.go) picks the listen address.
-`--no-auth` overrides the automatic sign-in rule. Under that rule, a
-loopback-only gateway skips sign-in unless a public URL or Tailscale HTTPS
-publishes the listener. `--public-url` adds an allowed host and origin for a
-proxy and sets the printed link. `--bind-url` sets the socket address. When a
-wildcard bind reaches more interfaces,
-[`Access`](../cli/internal/webui/access.go) allows known local IP addresses and
-configured names as request hosts. Allowed networks still filter which source
-addresses can connect. Read the operator settings in
-[Choose the listen address](../docs/web.md#choose-the-listen-address). The
-[CLI config package](../cli/internal/config/web.go) resolves flag, environment,
-and file values. A gateway without sign-in and without `--public-url` refuses a
-request that carries `Forwarded`, `X-Forwarded-*`, or `X-Real-IP`. See the check
-in [`server.go`](../cli/internal/webui/server.go).
+### Listen address and sign-in policy
+
+The [gateway command](../cli/internal/cli/web.go) chooses the listen address
+using values resolved from flags, environment variables, and configuration files
+by the [CLI config package](../cli/internal/config/web.go):
+
+- `--no-auth` overrides the automatic sign-in rule. Under the automatic rule, a
+  loopback-only gateway skips sign-in unless `--public-url` or Tailscale HTTPS
+  publishes the listener.
+- `--public-url` adds an allowed host and origin for a proxy and sets the
+  printed link.
+- `--bind-url` sets the socket address. When a wildcard bind reaches multiple
+  interfaces, [`Access`](../cli/internal/webui/access.go) allows known local IP
+  addresses and configured names as request hosts, while allowed networks still
+  filter which source addresses can connect.
+
+Read the operator settings in
+[Choose the listen address](../docs/web.md#choose-the-listen-address). A gateway
+without sign-in and without `--public-url` refuses any request carrying
+`Forwarded`, `X-Forwarded-*`, or `X-Real-IP` (checked in
+[`server.go`](../cli/internal/webui/server.go)).
+
+### Gateway reuse and ownership checks
 
 [`backgroundWeb`](../cli/internal/cli/web_background.go) reuses a live gateway
-from the same build. Each gateway records the SHA-256 of its own executable as
-`build` in `web.json`, and the web files directory it serves as `web_dist`. A
-detached gateway is also out of date when it serves another directory than
-[`selectWebDist`](../cli/internal/cli/web_upgrade.go) picks now, since an update
-can change only the web files. The staleness check, the launch, and the check
-after the start share that selection. For a gateway from another build, the CLI
-stops the detached process and starts it again with its recorded options, port,
-and key, serving the selected web files. See
-[`web_upgrade.go`](../cli/internal/cli/web_upgrade.go). A bind URL with port 0
-stays in `web.json` as the selection, and `port` records the port the gateway
-bound. A replacement of that listener receives the bound port through the hidden
-`--replace-port` flag, which only stands in for port 0, so the links keep
-working and `web.json` still matches `web.toml`. A fresh start asks for any free
-port. The CLI signals a process only after that process proves it owns
-`web.json`. It proves ownership by answering a challenge at `/.albedo/gateway`
-with the secret from `web.json`. A gateway that cannot prove ownership stays
-running. That case covers a gateway from a release before this check, a gateway
-in the foreground, a gateway under a service manager, and another process on the
-recorded port. The refusal is a `handStopError` in
+from the same build. Each gateway writes `web.json` recording the SHA-256 of its
+own executable under `build` and the directory of web files it serves under
+`web_dist`. A detached gateway is also out of date when it serves a different
+directory than [`selectWebDist`](../cli/internal/cli/web_upgrade.go) picks now,
+since an update can change only the web files. The staleness check, the launch,
+and the check after start share that selection.
+
+For a gateway from another build or stale web files, the CLI stops the detached
+process and restarts it with its recorded options, port, and key, serving the
+selected web files (see [`web_upgrade.go`](../cli/internal/cli/web_upgrade.go)).
+A bind URL with port 0 stays in `web.json` as the configured selection, while
+`port` records the actual bound port.
+
+The replacement receives that bound port through the hidden `--replace-port`
+flag, which stands in only for port 0 so existing links keep working and
+`web.json` still matches `web.toml`. A fresh start requests any free port. A
+replacement never reaches beyond loopback without sign-in unless the recorded
+gateway already did.
+
+The CLI signals a process only after that process proves it owns `web.json` by
+answering a challenge at `/.albedo/gateway` with the secret from `web.json`. A
+gateway that cannot prove ownership stays running. That includes four cases:
+
+- A gateway from a release before this check.
+- A foreground gateway.
+- A gateway under a service manager.
+- Another process listening on the recorded port.
+
+The refusal is a `handStopError` in
 [`detached.go`](../cli/internal/cli/detached.go) that names the case from the
-record, and the unit for a service gateway when the CLI finds one. Every case
-points to the one procedure in
+record (plus the unit for a service gateway when found) and points to
 [Stop a gateway by hand](../docs/web.md#stop-a-gateway-by-hand). Link to that
-section rather than repeating it. A replacement never reaches beyond loopback
-without sign-in unless the recorded gateway already did. A sign-in link goes
-only to a listener that proves it is the recorded gateway.
-[`printRunningWebLinks`](../cli/internal/cli/web_background.go) checks the proof
-before it reads `web-key` or opens a browser, for attach, a new start, and the
-service paths. A gateway in the foreground passes that check even though the CLI
-does not replace it. The key then goes only to an address that proved itself
-through that address: `printWebLinks` sends the challenge through the public
-origin, the tailnet name, and each network address at once, each within the
-identity client's two-second timeout. `planWebLinks` prints an address that
-fails without the key and adds the signed direct link. The browser opens the
-main link when it is proven and the direct link otherwise. The QR code shows the
-first proven link another device can reach, or nothing. A foreground gateway
-prints its links only once it serves, so its own addresses can answer. Do not
-put the key in a link to an address that has not answered the challenge. A
-gateway without sign-in does not hold the key, so `--new-link` revokes the key
-behind it without a restart, but only after it proves it wrote `web.json`
-([`provenKeyless`](../cli/internal/cli/web_background.go)). An unproven record
-that claims no sign-in leaves the key in place.
+section rather than repeating it.
+
+A sign-in link goes only to a listener that proves it is the recorded gateway.
+[`printRunningWebLinks`](../cli/internal/cli/web_background.go) verifies that
+proof before reading `web-key` or opening a browser during attach, new start,
+and service paths. A foreground gateway passes that check even though the CLI
+does not replace it.
+
+`printWebLinks` sends the challenge through the public origin, the tailnet name,
+and each network address concurrently within the identity client's two-second
+timeout, passing the key only to addresses that prove themselves. `planWebLinks`
+prints any address that fails without the key and appends the signed direct
+link.
+
+The browser opens the main link when proven and the direct link otherwise, while
+the QR code shows the first proven link another device can reach, or nothing. A
+foreground gateway prints its links only once it serves so its own addresses can
+answer. Do not put the key in a link to an address that has not answered the
+challenge.
+
+A gateway without sign-in does not hold the key. `--new-link` revokes any key
+behind it without a restart only after proving it wrote `web.json`
+([`provenKeyless`](../cli/internal/cli/web_background.go)), whereas an unproven
+record claiming no sign-in leaves the key in place.
+
+### Stopping and replacing a gateway
 
 [`stopGateway`](../cli/internal/cli/detached.go) is the only way the web
-commands stop a recorded gateway: `--stop`, `--new-link`, an automatic
+commands stop a recorded gateway, covering `--stop`, `--new-link`, automatic
 replacement, a declared service's stop, and the handoff from a detached gateway
-to `--save`. On Linux it opens a pidfd for the recorded PID before it checks the
-proof, and sends `SIGTERM`, and `SIGKILL` after the grace period, through that
-pidfd. A process that takes the PID later gets no signal. Where no pidfd exists,
-it sends the proven gateway a stop request at `/.albedo/gateway`, signed with
-the secret and a one-time nonce from the gateway, and does not escalate. A nonce
-carries its issue time and an HMAC under the secret, so handing one out stores
-nothing, and any client may ask for nonces without displacing the CLI's. The
-gateway remembers a nonce only once it is redeemed, until it expires a minute
-after issue. The gateway flushes its acknowledgement before it closes its
-connections. A request that gets no answer may still have stopped the gateway,
-so the CLI then waits for the process to exit as it does after an
-acknowledgement. It watches for that exit from before it sends the request:
-through kqueue's `EVFILT_PROC` and `NOTE_EXIT` on macOS and the BSDs in
-[`detached_kqueue.go`](../cli/internal/cli/detached_kqueue.go), and through a
-pidfd on Linux. The watch follows the process, so a zombie counts as exited and
-a process that takes the PID does not. Elsewhere the CLI waits for the PID to
-disappear, and a zombie or reused PID leaves the exit not established. It
-reports one of three outcomes: the gateway exited, it was killed and its exit
-was confirmed, or its exit was not established. A replacement starts after
-either confirmed exit. When the exit is not established, the old gateway may
-still serve, so the CLI keeps its `web.json` and returns the error. Do not
-signal a gateway by its bare PID, and do not replace this with a second proof
-just before a signal: the PID can still change in between. If the replacement
-fails to start, the CLI writes the old options back for the next `albedo web`.
+to `--save`.
+
+On Linux, `stopGateway` opens a pidfd for the recorded PID before checking the
+proof. It then sends `SIGTERM` and `SIGKILL` after the grace period through that
+pidfd so a process reusing the PID later receives no signal.
+
+Elsewhere, `stopGateway` sends the proven gateway a stop request at
+`/.albedo/gateway`, signed with the secret and a one-time nonce from the
+gateway, and does not escalate. Each nonce carries its issue time and an HMAC
+under the secret, so handing one out stores nothing and any client may request
+nonces without displacing the CLI's.
+
+The gateway records a nonce only once redeemed and expires it one minute after
+issue. It flushes its acknowledgement before closing connections. If a request
+gets no response, it may still have stopped the gateway, so the CLI waits for
+the process to exit just as it does after an acknowledgement.
+
+The CLI watches for exit starting before it sends the stop request, using
+`kqueue` (`EVFILT_PROC` and `NOTE_EXIT` in
+[`detached_kqueue.go`](../cli/internal/cli/detached_kqueue.go)) on macOS and the
+BSDs, or a pidfd on Linux. Because the watch follows the process, a zombie
+counts as exited and a process reusing the PID does not. On other platforms, the
+CLI waits for the PID to disappear, so a zombie or reused PID leaves the exit
+not established. `stopGateway` reports one of three outcomes:
+
+- The gateway exited.
+- The gateway was killed and its exit was confirmed.
+- The gateway's exit was not established.
+
+A replacement starts after either confirmed exit. When the exit is not
+established, the old gateway may still serve, so the CLI keeps `web.json` and
+returns the error. If the replacement fails to start, the CLI writes the old
+options back for the next `albedo web`. Do not signal a gateway by its bare PID,
+and do not replace this flow with a second proof just before a signal because
+the PID can still change in between.
+
 `albedo proxy --stop` and the proxy's `--save` handoff stop a recorded proxy the
-same way: the proxy records a secret in `proxy.json` and answers the same
-challenge. A detached start that never becomes ready ends its own child through
-the child's process handle in
-[`startExecutable`](../cli/internal/cli/detached.go), not by PID.
+same way, using a secret in `proxy.json` and the same challenge. A detached
+start that never becomes ready terminates its own child through the child's
+process handle in [`startExecutable`](../cli/internal/cli/detached.go), not by
+PID.
 
 The CLI restarts a CLI login service through its service manager when that
-service starts this installation. It leaves a declared service to its owner.
+service starts this installation, and leaves a declared service to its owner.
 Home Manager restarts its unit when the package changes. The CLI also replaces a
-gateway from another build after it restarts the daemon for a build mismatch.
-See [`entrypoint`](../cli/internal/entrypoint/lifecycle.go). Package upgrades
+gateway from another build after restarting the daemon for a build mismatch (see
+[`entrypoint`](../cli/internal/entrypoint/lifecycle.go)), and package upgrades
 restart service gateways with
-[`restart-web.sh`](../release/packages/restart-web.sh). Without one of these
-actions, a gateway started before an upgrade keeps its old binary. It serves the
-new page without the `albedo-gateway` mark, and the page shows the pairing
-screen until the user stops that gateway and runs `albedo web`. A gateway from a
-release before the ownership check cannot prove itself, so `albedo web --stop`
-refuses it and the user ends its process by hand. Read
-[Stop a gateway by hand](../docs/web.md#stop-a-gateway-by-hand).
+[`restart-web.sh`](../release/packages/restart-web.sh).
+
+Without one of these actions, a gateway started before an upgrade keeps its old
+binary and serves the new page without the `albedo-gateway` mark. The page then
+shows the pairing screen until the user stops that gateway and runs
+`albedo web`. A gateway from a release before the ownership check cannot prove
+itself, so `albedo web --stop` refuses it and the user ends its process by hand
+as described in [Stop a gateway by hand](../docs/web.md#stop-a-gateway-by-hand).
 
 ## Paired browser
 
+### Single web build and static hosting
+
 One web build serves both ways. `albedo web` serves the files for the daemon on
-its computer. A static site serves the same files for pairing. The page tells
-the two apart at startup in [`mode.ts`](../web/src/lib/mode.ts). The
-[gateway](../cli/internal/webui/server.go) adds a meta tag named
-`albedo-gateway` to the page it serves. `paired` in `mode.ts` is true when that
-tag is absent. A page with `paired` true shows the pairing screen and uses the
-iroh transport. The Vite dev server and `vite preview` add the same tag. Run
-`npm --prefix web run dev -- --mode site` to work on pairing with no daemon
-behind the page. Read `paired` from `mode.ts` when a view must differ. Do not
-branch on a build flag. Do not add a second build or a second output.
+its computer, while a static site serves the same files for pairing. At startup,
+[`mode.ts`](../web/src/lib/mode.ts) checks for the `albedo-gateway` meta tag
+that the [gateway](../cli/internal/webui/server.go) injects.
+
+When that tag is absent, `paired` is true, and the page shows the pairing screen
+and uses the iroh transport. The Vite dev server and `vite preview` add the same
+tag. Run `npm --prefix web run dev -- --mode site` to work on pairing with no
+daemon behind the page. Read `paired` from `mode.ts` when a view must differ,
+rather than branching on a build flag or adding a second build output.
 
 Run `nix build .#albedo-web` and serve the contents of `result/`. That package
-builds on its own, apart from the CLI package (`albedo-client`) and the daemon
-package (`albedo-daemon`). To build with npm, run the
-[binding build script](../native/iroh/build-web.sh) first. Then run
-`npm --prefix web run build`, which writes `web/dist`.
-[Vite](../web/vite.config.ts) reads the pairing bindings from the built
-`native/iroh/web-dist` directory or from the directory in `ALBEDO_IROH_WEB`.
-Without bindings and without that variable, the build still serves `albedo web`.
-A page from a static site then cannot pair. The bindings load only when a page
-pairs.
+builds independently of the CLI package (`albedo-client`) and the daemon package
+(`albedo-daemon`). To build with npm, run the
+[binding build script](../native/iroh/build-web.sh) first and then run
+`npm --prefix web run build` to write `web/dist`. [Vite](../web/vite.config.ts)
+reads the pairing bindings from `native/iroh/web-dist` or from
+`ALBEDO_IROH_WEB`. Without the bindings or that variable, the build still serves
+`albedo web`, though a static-site page cannot pair. The bindings load only when
+a page pairs.
 
-Serve the files at the root of an HTTPS origin. Serve the WebAssembly file as
-`application/wasm`. If the site sets a content security policy, allow `https:`
-and `wss:` in `connect-src`. Allow `'wasm-unsafe-eval'` in `script-src`. Allow
+Serve the files at the root of an HTTPS origin, and serve the WebAssembly file
+as `application/wasm`. If the site sets a content security policy, allow
+`https:` and `wss:` in `connect-src`, `'wasm-unsafe-eval'` in `script-src`, and
 `blob:` in `img-src` and `media-src` for transcript attachments.
 
-Run `albedo pair` on the daemon's computer to create an invitation link. The CLI
-in [`web_pair.go`](../cli/internal/cli/web_pair.go) writes the link as the only
-line on stdout and its notes on stderr. It draws a QR code on stderr only when
-stdout and stderr are both terminals, so `albedo pair > file` draws none.
-`terminalQR` draws the code whatever the window's size, and `albedo web` uses it
+### Creating and formatting invitations
+
+Run `albedo pair` on the daemon's computer to create an invitation link.
+[`web_pair.go`](../cli/internal/cli/web_pair.go) writes the link as the only
+line on stdout and prints its notes on stderr. It draws a QR code on stderr only
+when stdout and stderr are both terminals, so `albedo pair > file` draws none.
+`terminalQR` draws the code regardless of window size, and `albedo web` uses it
 too.
 
 The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) owns
-the pairing addresses. It saves them with the grants in `iroh-grants.json`. The
+the pairing addresses and saves them with the grants in `iroh-grants.json`. The
 addresses are the relay and the web address that invitations open. The web
-address defaults to `https://app.albedo.sh`. The relay defaults to one the
-daemon chooses. See [The automatic relay](#the-automatic-relay). These addresses
-do not belong to a [persisted settings](settings.md) group.
+address defaults to `https://app.albedo.sh`, and the relay defaults to one the
+daemon chooses (see [The automatic relay](#the-automatic-relay)). These
+addresses do not belong to a [persisted settings](settings.md) group.
 
-`PATCH /server/iroh` changes the addresses for `albedo pair config` and for the
-pairing settings form. The request needs `If-Match` with the ETag from the
+`PATCH /server/iroh` updates the addresses for `albedo pair config` and for the
+pairing settings form. The request requires `If-Match` with the ETag from the
 pairing listing. Each invitation reports the web address in `web_url`, and
 clients build the link from that field. Do not keep a second default for either
-address, and do not add a client-side setting for one. A relay change restarts
-`albedo-iroh` and drops the invitation still waiting.
+address, and do not add a client-side setting for one. Changing the relay
+restarts `albedo-iroh` and drops any open invitation.
 
-`albedo pair --url` sends a web address for one invitation in the invitation
-request's `web_url`. The daemon checks it with the same rules as a saved
-address, below, before it replaces the open invitation, and does not save it.
-The CLI refuses only a value that cannot be a link at all, such as a port out of
-range. Keep the address policy in the daemon.
+`albedo pair --url` sends a web address for a single invitation in `web_url`.
+The daemon checks it under the saved-address rules below before replacing the
+open invitation, without saving it. The CLI refuses only values that cannot be a
+link at all, such as an out-of-range port. Keep the address policy in the
+daemon.
 
-Address rules need care in two places:
+#### Address validation rules
 
-- The URL parser in `albedo-iroh` reads a host whose last label looks numeric,
-  such as `1.2.3.08`, `a.1.`, or `a.0x1`, as an IPv4 address.
-  [`plain_host`](../apps/albedo/src/albedo/lifecycle/pairing.gleam) therefore
-  accepts such a host only as four decimal octets without leading zeros.
-- Only the helper's parser knows every host it refuses, such as a malformed
-  internationalized name like `xn--0.example`. Before it saves a relay, the
-  daemon runs `albedo-iroh relay <value>` through
-  [`iroh_relay`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam). The
-  helper prints the relay as it would register with it, and the daemon saves
-  that spelling. It answers `iroh_relay_refused` when the helper refuses the
-  relay and `iroh_unavailable` when the helper is missing.
-  [test/iroh-helper.sh](../test/iroh-helper.sh) builds the helper and prints the
-  path Cargo wrote it to. `test.sh` and a direct `e2e/run.py` export that path
-  as `ALBEDO_IROH_BIN`, and a snapshot launcher keeps it as its default. The
-  check runs through `albedo_ports/subprocess`: the helper is killed at a
-  5-second deadline counted from launch, however much it writes, and its answer
-  is cut at 1 KiB. The handler compares `If-Match` with the current addresses
-  before it starts the helper, so a stale change launches nothing. Do not run
-  the helper through a port read without a deadline, or a stuck helper keeps
-  running after the request ends.
-- Browsers disagree on some host names. Firefox checks each `xn--` label as
-  IDNA, and Chromium and WebKit do not, so `https://xn--0.example/` opens in two
-  of them. A web address is accepted only when the WHATWG URL parser accepts it
-  and every `xn--` label is valid IDNA. The daemon asks
-  `albedo-iroh web <value>`, whose `url` crate applies both, after
-  `pairing.web_address` accepts the value (`iroh_relay.check_web`). This covers
-  a saved address and one sent for a single invitation. A refusal answers
-  `invalid_request`, and a missing helper answers `iroh_unavailable`. Do not
-  judge `xn--` labels with Go's parser or in Gleam, because neither applies
+- **Numeric host labels.** The URL parser in `albedo-iroh` reads a host whose
+  last label looks numeric (such as `1.2.3.08`, `a.1.`, or `a.0x1`) as an IPv4
+  address. [`plain_host`](../apps/albedo/src/albedo/lifecycle/pairing.gleam)
+  therefore accepts such a host only as four decimal octets without leading
+  zeros.
+- **Relay validation via helper.** Only the helper's parser knows every host it
+  refuses, such as a malformed internationalized name like `xn--0.example`.
+  Before saving a relay, the daemon runs `albedo-iroh relay <value>` through
+  [`iroh_relay`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam), which
+  prints the relay as the helper registers it so the daemon can save that
+  spelling. The endpoint returns `iroh_relay_refused` when the helper refuses
+  the relay and `iroh_unavailable` when the helper is missing. The check runs
+  through `albedo_ports/subprocess` with a 5-second deadline from launch,
+  regardless of write progress, and truncates output at 1 KiB. Because the
+  handler compares `If-Match` with the current addresses before starting the
+  helper, stale changes launch nothing. Do not run the helper through a port
+  read without a deadline, or a stuck helper keeps running after the request
+  ends. [`test/iroh-helper.sh`](../test/iroh-helper.sh) builds the helper and
+  prints its Cargo output path. `test.sh` and direct `e2e/run.py` runs export
+  that path as `ALBEDO_IROH_BIN`, while a snapshot launcher uses it as a
+  default.
+- **IDNA validation for web addresses.** Firefox checks each `xn--` label as
+  IDNA, whereas Chromium and WebKit do not, so `https://xn--0.example/` opens in
+  two of them. A web address is accepted only when the WHATWG URL parser accepts
+  it and every `xn--` label is valid IDNA. After `pairing.web_address` accepts a
+  saved or single-invitation value, the daemon calls `albedo-iroh web <value>`
+  (`iroh_relay.check_web`), whose `url` crate enforces both rules. A refusal
+  returns `invalid_request`, and a missing helper returns `iroh_unavailable`. Do
+  not judge `xn--` labels with Go's parser or in Gleam, because neither applies
   IDNA.
-- Clients compare relays as strings, so each relay has one spelling.
-  `pairing.addresses` reads a saved relay, including one saved by an older
-  daemon, and `ALBEDO_IROH_RELAY` in the spelling `relay_origin` writes. The
-  ready callback stores the helper's reported relay the same way. ETags and the
-  restart decision use that value. `pairing.Addresses` also carries
-  `default_relay`, the `ALBEDO_IROH_RELAY` a reset goes to, or none when a reset
-  measures again, and `source`. A reset onto an environment relay other than the
-  built-in relay goes through the same helper check before anything is saved or
-  the invitation is cancelled. The listing, the ETag, and the reset check all
-  read those fields. A browser that reviewed one reset target therefore cannot
-  reset onto another after a restart changed `ALBEDO_IROH_RELAY`. An environment
-  relay `relay_origin` refuses stays as written, and the companion's start logs
-  it.
+- **Canonical relay spellings.** Clients compare relays as strings, so each
+  relay keeps one spelling. `pairing.addresses` reads saved relays (including
+  legacy formats) and `ALBEDO_IROH_RELAY` in the spelling `relay_origin` writes,
+  and the ready callback stores the helper's reported relay the same way. ETags
+  and restart decisions use that value. `pairing.Addresses` also carries
+  `default_relay` (the `ALBEDO_IROH_RELAY` a reset targets, or none when a reset
+  measures again) and `source`. Resetting onto an environment relay other than
+  the built-in relay runs the helper check before anything is saved or the
+  invitation is canceled. Because the listing, ETag, and reset check all read
+  those fields, a browser that reviewed one reset target cannot reset onto
+  another after a restart changes `ALBEDO_IROH_RELAY`. An environment relay
+  refused by `relay_origin` stays as written, and the companion's start logs it.
+
+#### Invitation binary format and parsing
 
 Read the user steps in
 [Pair a browser on another device](../docs/web.md#pair-a-browser-on-another-device).
-[The CLI](../cli/internal/cli/web_pair.go) puts the invitation in a URL
-fragment, `#pair=<invitation>`. The pairing settings screen builds the same link
-with `encodeInvitation` in [`invitation.ts`](../web/src/lib/invitation.ts). The
-invitation is base64url without padding of packed bytes, not JSON, so the link
-and its QR code stay short. The bytes are, in order:
+[The CLI](../cli/internal/cli/web_pair.go) puts the invitation in a URL fragment
+(`#pair=<invitation>`), and `encodeInvitation` in
+[`invitation.ts`](../web/src/lib/invitation.ts) builds the same link for pairing
+settings. The invitation is base64url without padding of packed bytes rather
+than JSON so the link and QR code stay short. The bytes are, in order:
 
 - 1 byte, the format version (`2`)
 - 32 bytes, the daemon's endpoint ID
@@ -257,369 +301,401 @@ and its QR code stay short. The bytes are, in order:
 
 Nothing follows the name. `read_invitation` in
 [`pairing.rs`](../native/iroh/src/pairing.rs) reads the bytes for the
-[browser binding](../native/iroh/src/browser.rs). It refuses another version,
-missing or extra bytes, an endpoint ID that is not a valid key, a relay that is
-not an HTTPS origin, and a name that is not 1 to 32 ASCII letters, digits, and
-hyphens. Both writers refuse fields the layout cannot hold, such as a code that
-is not the canonical spelling of 32 bytes. They also refuse, as a `relay`
-problem, an invitation longer than the reader's 4,096 characters, since only a
-long relay reaches that length. The writers and the reader all test against
+[browser binding](../native/iroh/src/browser.rs). It refuses wrong versions,
+missing or extra bytes, invalid endpoint keys, non-HTTPS relay origins, and
+names outside 1 to 32 ASCII letters, digits, and hyphens. Both writers refuse
+fields the layout cannot hold, such as a code that is not the canonical spelling
+of 32 bytes.
+
+Both writers also refuse, as a `relay` problem, any invitation longer than the
+reader's 4,096 characters, since only a long relay reaches that length. The
+writers and reader all test against
 [`pairing-invitations.json`](../test/fixtures/pairing-invitations.json), so
-change all three and the fixture together. The `albedo-iroh` Nix package lists
-the fixture in its sources, because its check runs the reader's tests.
-[Startup](../web/src/main.ts) removes the fragment before it loads the pairing
+update all three and the fixture together. The `albedo-iroh` Nix package lists
+that fixture in its sources because its check runs the reader's tests.
+
+[Startup](../web/src/main.ts) removes the fragment before loading the pairing
 screen. An invitation opened in the same tab during an attempt waits for that
-attempt to finish before it shows its own review screen.
-[`invitation.ts`](../web/src/lib/invitation.ts) parses the link on the web side.
-It refuses text longer than a page address, `#pair=`, and a 4,096-byte
-invitation before it trims or parses it, and it refuses an invitation past the
-4,096-byte limit of the bindings. A refused invitation opens the invalid-link
-screen, and an oversized fragment still leaves the address. The paste control
-checks the length before it trims the text too, so oversized text can be
-submitted and opens that screen. It also holds the one invitation a stale-build
-reload puts back in the address. The pairing screen replaces it when another
-invitation supersedes it and clears it when the user cancels, when pairing
-succeeds, and when the computer refuses the invitation for good. Do not keep a
-second copy for the reload.
+attempt to finish before showing its own review screen.
+[`invitation.ts`](../web/src/lib/invitation.ts) parses the link on the web side,
+refusing oversized invitations past the bindings' 4,096-byte limit and checking
+length before trimming or parsing. A refused invitation opens the invalid-link
+screen, and an oversized fragment still leaves the address bar. The paste
+control checks length before trimming too, so oversized text can be submitted
+and opens the invalid-link screen.
 
-[`Pairing.svelte`](../web/src/lib/Pairing.svelte) keeps two values apart. The
-invitation supplies a display name. The
-[iroh binding](../native/iroh/src/browser.rs) authenticates the endpoint. The
-CLI and the browser show the first 12 hex digits of the endpoint ID in three
-groups of four. The user compares those digits by eye. The binding uses the full
-endpoint key, and the daemon decides whether an invitation has expired. If a
-long relay address or web address makes the link too long for the QR encoder,
-the user opens the printed link instead.
+The paste control also holds the one invitation that a stale-build reload
+restores to the address. The pairing screen replaces it when another invitation
+supersedes it and clears it when the user cancels, when pairing succeeds, and
+when the computer refuses the invitation permanently. Do not keep a second copy
+for the reload.
 
-The pairing settings show a QR code of the invitation link under the link, so a
-phone can scan it from the screen. `qrCode` in [`qr.ts`](../web/src/lib/qr.ts)
-draws it as an SVG path with [uqr](https://github.com/unjs/uqr), in byte mode at
-error correction level M, with the four-module quiet zone the standard requires.
-Level M survives glare and moiré on a screen. The CLI uses level L, because a
-terminal has less room. The browser draws the code because the link carries the
-invitation's secret. Do not send the link to a service, an image address, or a
-log to draw it. The settings load `qr.ts` only when they show an invitation, so
-the encoder stays out of the first load. A failed load reloads the page once for
-a stale build, as [`startup.ts`](../web/src/lib/startup.ts) describes, and
-otherwise leaves the link without a code. A link longer than level M holds,
-2,331 bytes, also gets no code. A code shows only beside the link it was drawn
-from, so it goes when the invitation is used, expires, or is replaced. It is
-dark on a white tile in both themes, because many scanners miss an inverted
-code. Its corners stay square, so the quiet zone stays whole. Its text
-alternative names it without the link. Keep the copyable link beside it, because
-a QR code is no use on the same device.
+[`Pairing.svelte`](../web/src/lib/Pairing.svelte) separates the invitation's
+display name from endpoint authentication in the
+[iroh binding](../native/iroh/src/browser.rs). The CLI and browser show the
+first 12 hex digits of the endpoint ID in three groups of four for visual
+comparison. Meanwhile, the binding authenticates the full endpoint key, and the
+daemon decides whether an invitation has expired. If a long relay or web address
+makes the link too long for the QR encoder, the user opens the printed link
+instead.
+
+### Pairing QR codes and settings
+
+The pairing settings display a QR code beneath the invitation link so a phone
+can scan it. `qrCode` in [`qr.ts`](../web/src/lib/qr.ts) renders it as an SVG
+path using [uqr](https://github.com/unjs/uqr) in byte mode at error correction
+level M with the standard four-module quiet zone. Level M resists glare and
+moiré on a screen, whereas the CLI uses level L because a terminal has less
+room. The browser draws the code locally because the link carries the
+invitation's secret. Do not send the link to a remote service, an image URL, or
+a log to render it.
+
+Settings load `qr.ts` dynamically only when showing an invitation so the encoder
+stays out of the initial bundle. A failed load reloads the page once for a stale
+build (as [`startup.ts`](../web/src/lib/startup.ts) describes) and otherwise
+leaves the link without a QR code. Links longer than level M's 2,331-byte
+capacity also omit the code.
+
+The QR code appears only beside the link it was drawn from and disappears once
+the invitation is used, expires, or is replaced. It renders dark on a white tile
+in both themes because many scanners miss inverted codes, and keeps square
+corners to preserve the quiet zone. Its text alternative names the code without
+leaking the link. Keep the copyable link beside it, because a QR code cannot be
+scanned on the same device.
 
 [`pairing.svelte.ts`](../web/src/lib/settings/pairing.svelte.ts) owns the
-requests and screen states of the pairing settings. In a paired browser, turning
-pairing off ends the connection the page talks through. The store sends nothing
-on that connection after it, and shows the off state without reading the
-listing.
+requests and screen states for pairing settings. In a paired browser, turning
+pairing off ends the connection the page uses. The store sends nothing further
+on that connection and shows the off state without reading the listing.
 
-A relay move from a paired browser follows the staged move described under the
-helper's retirement above. The store saves an edited web address on its own
-first, then prepares the move. It keeps the move beside the saved relay with
-`stageSignerRelay` in [`pairing-key.ts`](../web/src/lib/pairing-key.ts), so a
-reconnect can still find the computer if an answer is lost. `proveRelay` in
-[`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) opens a second
-connection through the new relay with the saved key, beside the one in use.
-`settleMove` confirms over it and saves the new relay with `settleSignerRelay`
-only once the computer says it is in effect, and the transport then adopts that
-connection and closes the old one. Only a confirmation answered with status 200
-commits, and its body is never read, so a body that stalls cannot hide the move.
-A refusal code decides the outcome without another request. Any other answer, or
-none, reads the listing once over the same connection. When no answer settles
-the move, the transport keeps it: it rechecks over the connection in use, and a
-reconnect that fails through the saved relay tries the staged one and confirms
-there. The binding opens a new endpoint for each connection, so the second
-connection needs no binding change, and the one-tab lock still holds: both
-connections belong to the tab that holds it.
+Moving a relay from a paired browser follows the staged move described under
+[Paired operations, retirement, and relay moves](#paired-operations-retirement-and-relay-moves):
 
-The screen shows the move's step, then whether the relay moved. A move that did
-not happen names why: the computer or the browser could not reach the relay, the
-move was not confirmed in time, or the connection dropped before it started. In
-each of those the old relay stays in use. The connection-lost state appears only
-when the outcome is truly unknown. The fields are disabled while a change runs,
-and a failed change leaves what was typed. The wait ends when the screen closes,
-and a closed screen asks the daemon for nothing more, but a move already
-confirmed is still saved. A new invitation clears the previous link as soon as
-the daemon issues it, even if the new link cannot be shown. Each listing read
-takes a number, and starting a change makes every read in flight stale, so an
-older read cannot erase a new invitation.
+1. The store saves any edited web address on its own first, then starts the
+   move. It records the move beside the saved relay using `stageSignerRelay` in
+   [`pairing-key.ts`](../web/src/lib/pairing-key.ts) so a reconnect can still
+   find the computer if an answer is lost.
+2. `proveRelay` in [`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) opens
+   a second connection through the new relay using the saved key while keeping
+   the active connection open. Because the binding opens a new endpoint per
+   connection, no binding change is needed, and both connections stay under the
+   same tab's lock.
+3. `settleMove` confirms the move over the new connection and saves the new
+   relay with `settleSignerRelay` only once the computer confirms it is in
+   effect. The transport then adopts the new connection and closes the old one.
+   Only a `200` confirmation commits, and its body is never read so a stalled
+   body cannot block completion. A refusal code settles the outcome immediately,
+   while any other response or missing answer reads the listing once over the
+   same connection. If no answer settles the move, the transport keeps the
+   staged relay, rechecks over the active connection, and falls back to trying
+   the staged relay on a failed reconnect.
+
+The screen shows the move's progress step and whether the relay changed. Failed
+moves keep the old relay in use and name why (the computer or browser could not
+reach the relay, confirmation timed out, or the connection dropped before
+starting). The connection-lost state appears only when the outcome is genuinely
+unknown. Inputs stay disabled while a change runs, and a failed change keeps
+what the user typed.
+
+Waiting stops if the screen closes, so a closed screen sends no more requests,
+though an already confirmed move is still saved. A new invitation clears the
+previous link as soon as the daemon issues it, even if the new link cannot be
+displayed. Each listing read carries a sequence number, and starting any change
+marks in-flight reads stale so an older read cannot erase a new invitation.
 [`pairing-settings.test.mjs`](../web/scripts/pairing-settings.test.mjs) checks
-the requests and the screen state of each case.
+the requests and screen state for each case.
 
-A paired app's name may hold at most 80 UTF-8 bytes once trimmed. `trimName` in
-[`pairing-addresses.ts`](../web/src/lib/settings/pairing-addresses.ts) trims as
-the daemon's Erlang `string:trim` does, which differs from `String.trim`: it
-keeps a no-break space and removes the bidirectional marks. The form measures
-and sends that trimmed name, so it never blocks a name the daemon takes or
-passes one it refuses.
-[`pairing-browser-names.json`](../test/fixtures/pairing-browser-names.json)
-holds the boundary cases, and the web test and the daemon's name test both read
-it. Change the two rules together.
+A paired app's name holds at most 80 UTF-8 bytes after trimming. `trimName` in
+[`pairing-addresses.ts`](../web/src/lib/settings/pairing-addresses.ts) matches
+the daemon's Erlang `string:trim` rather than `String.trim`, keeping a no-break
+space and stripping bidirectional marks. Because the form measures and sends the
+trimmed name, it never blocks a valid name or submits an invalid one. Both the
+web tests and daemon name tests read the boundary cases from
+[`pairing-browser-names.json`](../test/fixtures/pairing-browser-names.json), so
+change both rules together.
 
-Pairing screens use one set of words. Keep it that way in
-[`Pairing.svelte`](../web/src/lib/Pairing.svelte), in
+Pairing screens share one vocabulary across
+[`Pairing.svelte`](../web/src/lib/Pairing.svelte),
 [`PairingSettings.svelte`](../web/src/lib/settings/PairingSettings.svelte), and
-in [`web_pair.go`](../cli/internal/cli/web_pair.go). The daemon's computer is
-"your computer" or the name from the invitation. Its endpoint prefix is the
-"computer ID". A grant reads as a "paired app". Revoking one reads as "remove".
-Turning pairing off reads as "disable", and the off state reads as "pairing is
-off". Say what each action does to the browser and to the list on the computer.
-Keep the words daemon, endpoint, and grant out of these screens. Quote button
-labels as the files write them. The labels include **create invitation**, **pair
-this browser**, **open albedo**, and **forget this pairing**.
+[`web_pair.go`](../cli/internal/cli/web_pair.go). Use "your computer" or the
+invitation name for the daemon's computer, "computer ID" for its endpoint
+prefix, "paired app" for a grant, "remove" for revoking one, "disable" for
+turning pairing off, and "pairing is off" for the disabled state. Explain what
+each action does to the browser and to the list on the computer. Keep `daemon`,
+`endpoint`, and `grant` out of these screens, and quote button labels as the
+files write them, including **create invitation**, **pair this browser**, **open
+albedo**, and **forget this pairing**.
+
+### Storage, startup, and one-tab lock
 
 The browser stores a non-extractable Web Crypto Ed25519 key in IndexedDB on the
-website's origin. Web Storage holds the public key ID and the pending pairing
+website's origin, while Web Storage holds the public key ID and pending pairing
 data. A new pairing shows the authenticated computer ID and an **open albedo**
-button before it starts the client. The same browser profile can reopen the
+button before starting the client. The same browser profile can reopen the
 website without a new invitation. One tab per paired browser holds the
-connection at a time. A second tab waits for the first tab to close and then
-connects on its own.
+connection at a time, and a second tab waits for the first tab to close before
+connecting on its own.
 
 The workspace must not load before the tab holds the connection. Its boards read
-browser storage when their module loads and save changes after 250 ms, so a tab
-that loaded them while it waited would later save an old board over the first
+browser storage when their module loads and save changes after 250 ms, so a
+waiting tab that loaded them early would later save an old board over the first
 tab's work. [`main.ts`](../web/src/main.ts) therefore resolves the route from
-the page first and then imports only that route's component: the pairing gate on
-a paired page, `Popout` and `popouts.svelte` for a `?pop=` address, or `App`.
+the page first and imports only that route's component (the pairing gate on a
+paired page, `Popout` and `popouts.svelte` for `?pop=`, or `App`).
 [`PairedApp.svelte`](../web/src/PairedApp.svelte) imports `App` only when the
 gate shows the workspace. Do not import a module that reaches the boards from
 startup or from the pairing gate.
 
-Startup must end in a screen when one of those imports fails.
-[`startup.ts`](../web/src/lib/startup.ts) owns the rule. Built files have hashed
-names, and a newer build removes the old ones, so the first failure reloads the
-tab once. The reload puts the open invitation back in the address. A guard in
-session storage names the stage that reloaded, and only a stage that loads
-clears its own guard. The gate never clears the workspace's guard, so a
-workspace file that stays missing reloads once and then shows the startup error
-instead of reloading every time the gate comes back. A failure in code the
-started page loads later counts as the workspace's. After the one reload a
-failed import shows the startup error, whose **try again** button reloads. The
-error screen and the workspace's loading line use only the styles in
-[`index.html`](../web/index.html), because the app's own stylesheet may be what
-failed. The optional input trace never stops startup.
+Startup must end in a screen when one of those imports fails, a rule owned by
+[`startup.ts`](../web/src/lib/startup.ts). Because built files have hashed names
+and a newer build removes the old ones, the first import failure reloads the tab
+once and restores any open invitation to the address.
 
-A page restored from the back-forward cache gave up the connection when it was
-hidden, so a page that showed the workspace reloads instead of reconnecting. If
-the gate cannot read site storage, it shows its own screen before any other, an
-invitation's review included. It keeps the invitation in memory and opens it
-when the user tries again. A link opened while that screen shows leaves the
-address at once and replaces the invitation held in memory. Nothing opens it
-until a retry can read storage.
+A guard in session storage names the stage that reloaded, and only a stage that
+finishes loading clears its own guard. The gate never clears the workspace's
+guard, so a missing workspace file reloads once and then shows the startup error
+instead of reloading repeatedly when the gate returns. A failure in code loaded
+later by the started page counts as the workspace's.
+
+After that one reload, a failed import shows the startup error, whose **try
+again** button reloads. Both the error screen and the workspace's loading line
+use only the styles in [`index.html`](../web/index.html) because the app's own
+stylesheet may be what failed. The optional input trace never stops startup.
+
+A page restored from the back-forward cache gave up its connection when hidden,
+so a page that was showing the workspace reloads instead of reconnecting. If the
+gate cannot read site storage, it shows its own screen before any other
+(including an invitation review), holds the invitation in memory, and opens it
+when the user retries. Any link opened while that screen shows leaves the
+address bar immediately and replaces the invitation held in memory, opening
+nothing until a retry can read storage.
 
 Browser popout windows stay off in a paired browser. Clearing site data removes
-the pairing. Pairing again with a new invitation replaces the saved key. The
-website's origin must be one you trust. It serves the code that can use the key,
-and it displays daemon data.
+the pairing, and pairing again with a new invitation replaces the saved key. The
+website's origin must be one you trust because it serves the code that can use
+the key and displays daemon data.
+
+### Paired transport and compression
 
 [`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) uses the WebAssembly
-bindings for daemon requests and for event and terminal sockets. Each exchange
-uses its own bidirectional QUIC stream. `albedo-iroh` serves at most 32 short
-requests of one connection at a time, and up to eight more wait unaccepted. A
-further request waits in the browser until a stream finishes. Do not reset a
-stream for being over that budget: the page caches a failed artifact file as
-missing. Sockets and event streams hold their stream until it closes, so they
-have a separate budget of 16 per connection: the event socket and fifteen
-terminals. A long-lived stream past it gets a 503 problem with code
-`iroh_streams_busy` at once, because waiting would hold a short request's
-handler. Do not let long-lived streams share the short budget: one event socket
-and 31 terminals would leave every short request waiting. The
-[transport test](../native/iroh/src/transport_test.rs) runs the serving loop
-over a local iroh connection against a stand-in daemon. The binding reports a
-closed connection to the transport, and the transport reconnects. It does not
-resend a failed API operation. A session follow resumes from its last handled
-cursor, and the session list refreshes when its follow returns. A clear grant
-denial stops retries, and so does a missing signing key. The user pairs again
-with a new invitation. See [`transport.ts`](../web/src/lib/transport.ts) for the
-shared request layer.
+bindings for daemon requests and for event and terminal sockets, using a
+separate bidirectional QUIC stream for each exchange. `albedo-iroh` serves at
+most 32 short requests per connection concurrently, queues up to eight more
+unaccepted, and lets further requests wait in the browser until a stream
+finishes. Do not reset a stream for exceeding that budget because the page
+caches a failed artifact file as missing.
+
+Sockets and event streams hold their stream until closing, so they use a
+separate budget of 16 per connection (one event socket and fifteen terminals). A
+long-lived stream past that limit receives an immediate 503 problem with code
+`iroh_streams_busy`, because waiting would block short request handlers. Do not
+let long-lived streams share the short budget, or one event socket and 31
+terminals would stall every short request.
+
+The [transport test](../native/iroh/src/transport_test.rs) exercises the serving
+loop over a local iroh connection against a stand-in daemon. When the binding
+reports a closed connection, the transport reconnects without resending a failed
+API operation. A session follow resumes from its last handled cursor, and the
+session list refreshes when its follow returns. A clear grant denial or a
+missing signing key stops retries, requiring the user to pair again with a new
+invitation. See [`transport.ts`](../web/src/lib/transport.ts) for the shared
+request layer.
 
 Before a peer proves a grant, `albedo-iroh` admits at most eight connections at
-once, each within five seconds of getting its slot. Up to eight more arrivals
-wait in arrival order for up to six seconds, and each gets its own five seconds
-once admitted. A refused peer gets one more second to read its refusal, but its
-slot is free again before that second starts, so the line's arithmetic holds. A
-further arrival is refused at once. Slow strangers therefore cannot refuse a
-paired browser's reconnect, though sustained contention can still delay it by a
-few retries of the browser's backoff.
+once, giving each five seconds after admission. Up to eight additional arrivals
+wait in arrival order for up to six seconds and receive their own five seconds
+once admitted, while any further arrival is refused immediately. A refused peer
+gets one more second to read its refusal, but its slot frees before that second
+starts so the queue accounting holds. Slow strangers therefore cannot block a
+paired browser from reconnecting, though sustained contention can delay it by a
+few backoff retries.
 
-The [wire module](../native/iroh/src/lib.rs) owns the message format. It defines
-length-prefixed JSON headers and length-prefixed text or binary socket messages.
-HTTP body bytes stream right after the headers.
+The [wire module](../native/iroh/src/lib.rs) defines the message format with
+length-prefixed JSON headers and length-prefixed text or binary socket messages,
+streaming HTTP body bytes right after the headers.
 [`upstream.rs`](../native/iroh/src/upstream.rs) allows ten seconds between
-chunks from a request body. After the upload it gives the daemon sixty seconds
-to send response headers. It reports the two timeouts as two different HTTP
-problems.
+request body chunks and sixty seconds after upload for the daemon to send
+response headers, reporting those two timeouts as distinct HTTP problems.
+
+#### Response compression with zstd
 
 Paired responses cross the relay compressed. `IrohClient::request` in the
 [bindings](../native/iroh/src/browser.rs) adds `accept-encoding: zstd` unless
-the request names its own `accept-encoding` or the daemon could answer it with
+the request specifies its own `accept-encoding` or the daemon could answer with
 an event stream. The daemon streams only when `Accept` gives `text/event-stream`
-a quality above zero, by name, through `text/*`, or through `*/*`. The bindings
-read `Accept` with the daemon's rules in
-[`accept.gleam`](../packages/albedo_web/src/albedo_web/accept.gleam). They do
-not ask when any `Accept` field could select an event stream or when the daemon
-would refuse the field. A request with no `Accept` asks for zstd, because the
-page names `text/event-stream` on every event stream it opens. `albedo-iroh`
-forwards `accept-encoding` to the daemon and `content-encoding` back. Neither
-header is changed on the way. The daemon then compresses JSON and text replies
-as described in
-[encoding rules](../docs/http-api-design.md#encoding-limits-and-pagination). The
-bindings read every `content-encoding` field of a reply, in order, as one list.
-When that list is zstd alone, they decode the body in
-[`coding.rs`](../native/iroh/src/browser/coding.rs) and report the reply without
-`content-encoding` and without `content-length`. Any other list leaves the body
-and its headers as they arrived, as `fetch` does with a coding it cannot decode.
-Page code therefore sees the decoded body, as it would from `fetch`. No browser
-decodes zstd through `DecompressionStream`, so the decoder ships in the
-bindings. It is the pure-Rust `ruzstd` crate, and only the WebAssembly build and
-the helper's tests compile it. `IrohRequest` reads every body through `Body` in
-`coding.rs`. The helper's
-[transport tests](../native/iroh/src/transport_test.rs) read a real companion's
-replies through that same reader. After a cancel, a read returns nothing more,
-even when the decoder already holds whole blocks. The reader drops its decoder
-as soon as the body ends, fails, or is canceled. It pauses on a zero-delay timer
-every 256 decoding steps or 1 MiB of output, counted across reads, so the
-browser can handle input and paint during a long run of blocks.
+a quality above zero by name, through `text/*`, or through `*/*`.
 
-The decoder takes one block at a time. The format caps a block's output at 128
-KiB, but `ruzstd` checks that cap only while it runs a block's sequences. A
-malformed block can still decode to about 1.1 MiB: up to 1 MiB of literals from
-its 20-bit size field, plus 128 KiB of sequence output. The decoder also holds
-back the frame's window until the frame ends. One read therefore holds at most
-the window, one block of input, and one block's output, about 9.3 MiB under the
-8 MiB window cap. It discards a skippable frame as its bytes arrive, so a large
-one costs no memory. It refuses a frame whose window is larger than 8 MiB, the
-same cap the [CLI](../cli/internal/daemon/coding.go) uses. The daemon's frames
-declare at most 64 KiB. The decoder checks a frame's checksum and declared
-content size when the frame has them. A coded body must hold at least one frame,
-though that frame may decode to nothing. A corrupt, truncated, or refused body
-fails only that request, with an `IrohTransportError`. `ruzstd` holds back the
-newest window of a frame until the frame ends. A flushed event would therefore
-wait for later output, so a request that could get an event stream is asked for
-as identity. Paired pages follow sessions over the event socket and never fall
-back to an event stream today. Do not ask for zstd on a stream that must deliver
-each chunk as it arrives. Request bodies and socket messages are not compressed.
+Using the daemon's rules in
+[`accept.gleam`](../packages/albedo_web/src/albedo_web/accept.gleam), the
+bindings omit `zstd` when any `Accept` field could select an event stream or
+when the daemon would refuse the field. A request with no `Accept` header asks
+for `zstd`, because the page names `text/event-stream` on every event stream it
+opens. `albedo-iroh` forwards `accept-encoding` and `content-encoding`
+unchanged, and the daemon compresses JSON and text replies per
+[encoding rules](../docs/http-api-design.md#encoding-limits-and-pagination).
 
-A paired browser and the page from `albedo web` show the same views. The daemon
-checks the browser's grant in
-[`http_iroh.gleam`](../apps/albedo/src/albedo/http/http_iroh.gleam) and then
-handles the request as it handles one from the gateway. A paired browser can
-therefore call every route the gateway page can call. It can change settings,
-connect provider accounts, change extension settings, and manage pairing. Under
-`/server/iroh`, `paired_route` admits the pairing management operations and
-refuses the callbacks that belong to `albedo-iroh`. Unknown shapes under
-`/server/iroh` also get a refusal. The HTTP layer passes the paired caller, its
-signing key and the helper's credential, on to the iroh actor with each
-management operation. The actor checks both again against its current state
-before it applies the operation. A revoke or a disable can reach the actor
-between the two checks, so do not pass a bare flag that says the caller was
+The bindings parse every `content-encoding` header field in order as one list.
+When that list is `zstd` alone,
+[`coding.rs`](../native/iroh/src/browser/coding.rs) decodes the body and strips
+`content-encoding` and `content-length`, while any other list leaves the body
+and headers unchanged as `fetch` does. Because no browser supports zstd in
+`DecompressionStream`, the pure-Rust `ruzstd` crate ships in the bindings
+(compiled only for the WebAssembly build and the helper's tests).
+
+`IrohRequest` reads every body through `Body` in `coding.rs`, matching the
+helper's [transport tests](../native/iroh/src/transport_test.rs). After
+cancellation, a read returns nothing further even when the decoder holds
+buffered blocks, and the reader drops its decoder as soon as the body ends,
+fails, or is canceled. It yields on a zero-delay timer every 256 decoding steps
+or 1 MiB of output across reads so the browser can process input and paint
+during long block sequences.
+
+The decoder processes one block at a time with bounded memory:
+
+- **Block output bound.** Although the zstd format caps block output at 128 KiB,
+  `ruzstd` checks that limit only while running sequences, so a malformed block
+  can decode up to about 1.1 MiB (up to 1 MiB of literals from its 20-bit size
+  field plus 128 KiB of sequence output).
+- **Window and per-read bound.** The decoder retains the frame window until the
+  frame ends and rejects any frame declaring a window larger than 8 MiB, the
+  same cap used by the [CLI](../cli/internal/daemon/coding.go) (while daemon
+  frames declare at most 64 KiB). One read therefore holds at most the window,
+  one input block, and one output block, roughly 9.3 MiB under the 8 MiB window
+  cap.
+- **Frame validation and errors.** Skippable frames are discarded as their bytes
+  arrive at no memory cost. The decoder checks each frame's checksum and
+  declared content size when present, and requires a coded body to contain at
+  least one frame (even if it decodes to empty bytes). Any corrupt, truncated,
+  or refused body fails only that request with an `IrohTransportError`.
+
+Because `ruzstd` holds back a frame's newest window until the frame finishes, a
+flushed server-sent event would wait for later output. Requests that could
+receive an event stream therefore request identity encoding (though paired pages
+follow sessions over the event socket today and never fall back to an event
+stream). Do not request `zstd` on any stream that must deliver chunks as they
+arrive. Request bodies and socket messages are not compressed.
+
+### Paired operations, retirement, and relay moves
+
+A paired browser and the page from `albedo web` display the same views. The
+daemon checks the browser's grant in
+[`http_iroh.gleam`](../apps/albedo/src/albedo/http/http_iroh.gleam) and
+processes the request like a gateway request. Paired browsers can call every
+route the gateway page calls, including settings, provider accounts, extension
+settings, and pairing.
+
+Under `/server/iroh`, `paired_route` admits pairing management operations and
+rejects callbacks belonging to `albedo-iroh` as well as unknown paths. The HTTP
+layer forwards the paired caller's signing key and the helper's credential to
+the iroh actor with each management operation so the actor checks both again
+against its current state. Because a revoke or disable can reach the actor
+between the two checks, never pass a bare boolean flag saying the caller was
 admitted.
 
-The actor saves the grants file synchronously, so a call to it can wait. HTTP
-ingress therefore refuses a missing or wrong helper credential before any actor
-call. The actor publishes digests of the running helper's credential and of a
-retiring helper's credential through
+Because the actor writes the grants file synchronously and a call to it can
+wait, HTTP ingress rejects a missing or wrong helper credential before calling
+the actor. The actor publishes digests of the running and retiring helpers'
+credentials through
 [`albedo_process/pinned`](../packages/albedo_process/src/albedo_process/pinned.gleam),
-keyed by the daemon home. It replaces them when a helper starts or retires and
-clears them when the helper stops and when the actor restarts. `http_iroh`
-checks the callbacks and forwarded requests against them. The actor still checks
-every call itself, so keep its check.
+keyed by the daemon home. It replaces those digests on helper start or
+retirement and clears them when the helper stops or the actor restarts.
+`http_iroh` checks callbacks and forwarded requests against those digests, while
+the actor keeps its own check on every call.
 
-Turning pairing off from a paired browser stops the helper that carries that
-browser's own connection. The helper forwards each request with
-`x-albedo-iroh-stream`, which names its stream. The actor retires the helper
-instead of closing it. Its credential stops authenticating at once, and before
-the actor answers it writes `retire <stream>` to the helper's standard input.
-The signal does not ride on the answer, so it holds whether the operation
-answers success or a problem. In
-[`companion.rs`](../native/iroh/src/companion.rs) the helper then refuses new
-connections and streams, closes every other connection, and cancels every other
-stream on the requesting connection, open terminals and event sockets included.
-It stops the membership checks too, because the retired credential would fail
-them and close the connection early. It gives the named answer two seconds from
-the signal, headers and body together, for the browser's transport to
-acknowledge every byte. It then calls `POST /server/iroh/delivered/{stream}`.
-The signal and the answer reach the helper on separate channels, in either
-order, so the signal can land after the stream finished or as its exchange ends.
-Exactly one side confirms: the stream, when it ends and finds itself retired, or
-the command, when the stream is already gone. Both decide under the lock on the
-helper's stream table, so keep that check after the exchange ends rather than
-only inside the serving loop. The actor accepts only the retiring credential and
-that stream. It closes the helper on that call, when the helper exits, after
-five seconds, when the app that asked is removed, or on a local disable. Do not
-move the reply ahead of the close instead: the close discards bytes still in
-flight. Local callers keep the immediate close.
+Turning pairing off from a paired browser stops the helper carrying that
+browser's connection through an orderly retirement:
 
-A paired browser moves the relay in stages, and the "Relay moves" section of the
-[iroh actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) states the
-invariants. `POST /server/iroh/moves` prepares: the actor writes
-`move <tag> <relay>` to the helper, which brings up a second endpoint with the
-same key beside the one in use and writes `online <tag>` or `offline <tag>` on
-its standard output. The actor then answers 202 with a one-time `move` token.
+1. Each forwarded request includes `x-albedo-iroh-stream`. Rather than closing
+   the helper immediately, the actor revokes authentication for its credential
+   and writes `retire <stream>` to the helper's standard input before sending
+   its response (whether success or error).
+2. In [`companion.rs`](../native/iroh/src/companion.rs), the helper refuses new
+   connections and streams, closes every other connection, cancels every other
+   stream on the requesting connection (including open terminals and event
+   sockets), and stops membership checks so the retired credential does not
+   close the connection early.
+3. The helper gives the named stream two seconds from the `retire` signal for
+   the browser's transport to acknowledge all header and body bytes, then calls
+   `POST /server/iroh/delivered/{stream}`. Because the signal and response
+   arrive on separate channels in either order, exactly one side confirms under
+   the helper's stream-table lock. Either the stream confirms when it finishes
+   and sees itself retired, or the command handler confirms when the stream has
+   already finished. Keep that retirement check after the exchange ends rather
+   than only inside the serving loop.
+4. The actor accepts that delivery call only with the retiring credential and
+   matching stream ID. It closes the helper upon that callback, when the helper
+   exits, after five seconds, when the requesting app is removed, or on a local
+   disable. Do not reply before closing on an immediate close, because closing
+   discards bytes still in flight. Local callers still close the helper
+   immediately.
+
+Staged relay moves follow the invariants documented under "Relay moves" in the
+[iroh actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam).
+`POST /server/iroh/moves` prepares the move by writing `move <tag> <relay>` to
+the helper, which opens a second endpoint with the same key beside the active
+one and writes `online <tag>` or `offline <tag>` on stdout. The actor then
+returns `202` with a one-time `move` token.
+
 The browser connects through the new relay with its key and confirms with
-`POST /server/iroh/moves/{move}` over that connection. The helper names each
-forwarded connection's relay in `x-albedo-iroh-relay`, and the actor accepts the
-confirmation only from the browser that asked, through the new relay. It then
-saves the relay and writes `commit <tag>`, and the helper closes the old
-endpoint. Any other end writes `abort <tag>` and keeps the old relay. A paired
-browser's plain `PATCH /server/iroh` that would move the relay gets 409
-`iroh_move_required`. Do not save anything before the confirmation: a lost
-answer or an unreachable relay must leave the browser a way back. After a lost
-answer, the settings form drops an address edit only when the listing read on
-reconnect shows the value that change sent, which for a reset is the relay the
-computer measured
-([`settledEdits`](../web/src/lib/settings/pairing-addresses.ts)). An edit the
-change never sent stays as typed, even when the ETag changed. Do not add a route
-allowlist for a paired browser. Do not hide a view in a paired browser to limit
-what it can do. A paired app can already run commands as the daemon's user, so
-such a limit protects nothing.
+`POST /server/iroh/moves/{move}`. Because the helper tags each forwarded
+connection's relay in `x-albedo-iroh-relay`, the actor accepts confirmation only
+from the requesting browser over the new relay. It saves the relay and writes
+`commit <tag>` so the helper closes the old endpoint, whereas any other outcome
+writes `abort <tag>` and retains the old relay.
+
+A plain `PATCH /server/iroh` from a paired browser that would change the relay
+returns `409 iroh_move_required`. Never save a new relay before confirmation,
+because a lost reply or unreachable relay must leave the browser a path back.
+
+After a lost reply,
+[`settledEdits`](../web/src/lib/settings/pairing-addresses.ts) drops an address
+edit only if the listing read on reconnect shows the value that change sent
+(which for a reset is the measured relay). Unsent edits stay intact even if the
+ETag changed. Do not add a route allowlist or hide views in a paired browser to
+restrict capabilities, because a paired app can already run commands as the
+daemon's user and UI restrictions protect nothing.
 
 Event and terminal attachments use WebSockets on both transports.
 [`routes.rs`](../native/iroh/src/routes.rs) checks each path before
-`albedo-iroh` forwards it. Route separators and dot segments then mean the same
-thing at both hops.
+`albedo-iroh` forwards it so route separators and dot segments mean the same
+thing at both hops. Transcript attachments in a paired browser load through iroh
+as object URLs, and failed on-screen attachments can retry after a reconnect.
 
-Transcript attachments in a paired browser load through iroh and stay in the
-page as object URLs. An attachment on screen that failed to load can retry after
-a reconnect.
+Artifact previews in a paired browser follow the design in
+[Artifacts](../extensions/artifacts/README.md#serving-and-isolation). The app
+frames the static document `/artifact-frame/` with a `sandbox` attribute, and
+the site serves a sandbox `Content-Security-Policy` for that path so the framed
+document receives a distinct origin. The app then answers file requests over the
+paired connection through a message port, and the **open in a browser tab**
+action stays hidden in a paired browser.
 
-Artifact previews work in a paired browser. The design lives in
-[Artifacts](../extensions/artifacts/README.md#serving-and-isolation). In short,
-the app frames the static document `/artifact-frame/` with a `sandbox`
-attribute, and the site sends a sandbox `Content-Security-Policy` for that path.
-The framed document gets an origin of its own. The app then answers that
-document's requests for the artifact's files over the paired connection through
-a message port. The **open in a browser tab** action does not appear in a paired
-browser.
-
-Provider sign-in works in a paired browser. A device-code sign-in needs no
-change. A sign-in that redirects to the daemon's loopback address cannot finish
-on another device, because that browser cannot reach the daemon's computer by
+Provider sign-in also works in a paired browser. Device-code flows need no
+change, whereas flows redirecting to the daemon's loopback address cannot
+complete on a remote device because its browser cannot reach the daemon over
 loopback. [`SignIn.svelte`](../web/src/lib/settings/SignIn.svelte) and
-[`SignInRow.svelte`](../web/src/lib/settings/SignInRow.svelte) therefore show
-the paste box by default when `paired` is true. The user pastes the code, or the
-address the provider's page ended on. Read [authentication](auth.md) for the
+[`SignInRow.svelte`](../web/src/lib/settings/SignInRow.svelte) therefore display
+the paste box by default when `paired` is true so the user can paste the code or
+the provider's final redirect URL. Read [authentication](auth.md) for the
 sign-in flows.
 
 ### The automatic relay
 
 [`pairing`](../apps/albedo/src/albedo/lifecycle/pairing.gleam) owns the relay
-order (`relay_source`: `saved`, `environment`, `automatic`, or `unchosen`),
-`pairing.default_relay` (US East), and `pairing.candidate_relays` (n0's four
-rate-limited public relays). See
+selection order (`relay_source` as `saved`, `environment`, `automatic`, or
+`unchosen`), `pairing.default_relay` (US East), and `pairing.candidate_relays`
+(n0's four rate-limited public relays). See
 [Pairing process](../docs/daemon-lifecycle.md#pairing-process) for relay
 selection, fallback, and `iroh-grants.json` versioning.
 
 `pairing.measures` holds only when pairing is off, nothing is saved or set, no
 choice is saved, and no app is paired. The listing reports it as
-`measures_relay`. Clients read `measures_relay` to say whether the next
-invitation measures, rather than inferring it from `relay_source` or `enabled`:
-a paused home with an app paired is `unchosen` and does not measure. Both the
-first invitation and a reset without `ALBEDO_IROH_RELAY` (`pairing.Remeasured`)
-run
+`measures_relay`. Clients read `measures_relay` directly to decide whether the
+next invitation measures instead of inferring it from `relay_source` or
+`enabled`, because a paused home with a paired app is `unchosen` and does not
+measure.
+
+Both the first invitation and a reset without `ALBEDO_IROH_RELAY`
+(`pairing.Remeasured`) call
 [`iroh_relay.nearest`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam),
 which runs `albedo-iroh nearest <candidates>` with an 8-second deadline
 (`iroh_relay.nearest_ms`). [`nearest`](../native/iroh/src/nearest.rs) opens one
@@ -630,31 +706,33 @@ actor never blocks on the network and applies `pairing.enable` or
 
 The pairing actor owns the first invitation's measurement in a separate process,
 as "The first invitation" in
-[`iroh.gleam`](../apps/albedo/src/albedo/lifecycle/iroh.gleam) describes, so
-disabling pairing cancels the waiting invitation and a second first invitation
-shares the in-flight measurement. Do not measure for an invitation in the HTTP
-handler: the actor would not know an invitation is pending, and a disable during
-measurement would be undone. A reset still measures in the request handler
-because the actor validates its ETag when applying the change.
+[`iroh.gleam`](../apps/albedo/src/albedo/lifecycle/iroh.gleam) describes. That
+way, disabling pairing cancels the waiting invitation and a second first
+invitation shares the in-flight measurement. Do not measure for an invitation in
+the HTTP handler, because the actor would not know an invitation is pending and
+a disable during measurement would be undone. A reset still measures in the
+request handler because the actor validates its ETag when applying the change.
 
-One deadline covers an invitation from arrival: `iroh.invitation_ms` sums the
-web address check (5 s), measurement (8 s), save (1 s), and helper start (18 s).
-Each stage keeps its own limit in `iroh.Timing`. The daemon answers within 33 s,
-and the CLI waits 35 s (`invitationTimeout` in
-[`iroh.go`](../cli/internal/daemon/iroh.go)), so raising a stage limit raises
-both. Only a candidate relay or fallback `default_relay` is saved, never on a
-timer or network change. Version 2 grants always write `automatic_relay`.
+One overall deadline covers an invitation from arrival. `iroh.invitation_ms`
+sums the web address check (5 s), measurement (8 s), save (1 s), and helper
+start (18 s). Each stage keeps its own limit in `iroh.Timing`. The daemon
+returns within 33 s and the CLI waits 35 s (`invitationTimeout` in
+[`iroh.go`](../cli/internal/daemon/iroh.go)), so raising a stage limit requires
+raising both. Only a candidate relay or the fallback `default_relay` is saved,
+and never on a timer or network change. Version 2 grants always write
+`automatic_relay`.
 
-A reset from a paired browser uses the staged move with the measured relay, and
-a plain `PATCH` that would move is refused with `iroh_move_required`.
+A reset from a paired browser uses the staged move with the measured relay,
+while a plain `PATCH` that would move returns `409 iroh_move_required`.
 `default_relay` appears in listings only when `ALBEDO_IROH_RELAY` is set.
-Without it, the settings form shows `closest public relay` as the cleared field
-placeholder and warns that the relay will be measured again rather than moved.
+Without it, the settings form displays `closest public relay` as the cleared
+field placeholder and warns that the relay will be measured again rather than
+moved.
 
 ### Deploy the static site
 
 The repository builds a container image of the site from
-[`web/Containerfile`](../web/Containerfile). Build it from the repository root.
+[`web/Containerfile`](../web/Containerfile). Build it from the repository root:
 
 ```sh
 podman build -f web/Containerfile -t albedo-web .
@@ -662,257 +740,263 @@ podman run --rm -p 8080:8080 albedo-web
 ```
 
 The image builds the pairing bindings and then builds the client with them.
-Caddy serves the files on port 8080 as an unprivileged user. Put TLS in front of
-the container. [`caddyfile.mjs`](../web/scripts/caddyfile.mjs) writes the Caddy
-configuration from the build's `_headers` file. The image therefore sends the
-policy that matches its page. Change headers in
-[`site-policy.mjs`](../web/scripts/site-policy.mjs). Do not edit the generated
-Caddy configuration. The image holds no state and runs no daemon.
+Caddy serves the files on port 8080 as an unprivileged user, so put TLS in front
+of the container. [`caddyfile.mjs`](../web/scripts/caddyfile.mjs) generates the
+Caddy configuration from the build's `_headers` file so the image sends the
+policy matching its page. Change headers in
+[`site-policy.mjs`](../web/scripts/site-policy.mjs), and never edit the
+generated Caddy configuration. The image holds no state and runs no daemon.
 
 You can also publish the `albedo-web` package output, or the npm build in
 `web/dist`, on a dedicated HTTPS origin. The [build](../web/package.json) writes
-`_headers` in the form Cloudflare Pages and Netlify read. On another static
-host, turn those lines into response headers before you publish. Send the policy
-on the document and on any fallback that serves the document. The built HTML
-carries a second copy of the content directives for a host that ignores
-`_headers`. That copy must also allow what `albedo web` needs, so it permits
-blob workers that the header policy forbids. Both copies allow same-origin
-frames with `frame-src 'self'`. That directive limits what the document may
-frame. `frame-ancestors` limits who may frame the document, and only a response
-header can carry it. `albedo web` sends its own stricter header as well. Only a
-response header can stop another site from framing the document. Without one,
-another site can frame the pairing screen and trick a user into clicking through
-it. Each host must send `frame-ancestors 'none'` and `X-Frame-Options: DENY` on
-the document.
+`_headers` in the format Cloudflare Pages and Netlify expect. On another static
+host, translate those lines into response headers before publishing, and send
+the policy on both the document and any fallback that serves the document.
+
+The built HTML carries a second copy of the content directives for hosts that
+ignore `_headers`. Because that inline copy must also allow what `albedo web`
+needs, it permits blob workers that the header policy forbids. Both copies allow
+same-origin frames with `frame-src 'self'`, which restricts what the document
+may frame. `frame-ancestors` limits who may frame the document, and only a
+response header can enforce it (`albedo web` sends its own stricter header as
+well). Without a response header, another site can frame the pairing screen and
+trick a user into clicking through it, so every host must send
+`frame-ancestors 'none'` and `X-Frame-Options: DENY` on the document.
 
 One document needs its own rule. The artifact document lives at the folder
-address `/artifact-frame/`, from `artifact-frame/index.html`. It must drop the
-site-wide policy and send the sandbox policy instead, with
-`frame-ancestors 'self'`. In the built `web/dist/_headers`, the `! Header` lines
-drop the site-wide rule for `/artifact-frame/` and `/artifact-frame/index.html`.
-Cloudflare Pages reads that form, and the Caddy image above honors it through
-`caddyfile.mjs`.
+address `/artifact-frame/`, served from `artifact-frame/index.html`. It must
+drop the site-wide policy and send the sandbox policy with
+`frame-ancestors 'self'` instead. In the built `web/dist/_headers`, the
+`! Header` lines drop the site-wide rule for `/artifact-frame/` and
+`/artifact-frame/index.html`. Cloudflare Pages reads that syntax, and the Caddy
+image honors it through `caddyfile.mjs`.
 
-A host matches a header rule against the address it finally serves. Cloudflare
-Pages moves `/name.html` to `/name` and `/name/index.html` to `/name/` before it
-applies `_headers`. Caddy serves `/artifact-frame/index.html` as named. Both
-move `/artifact-frame` to `/artifact-frame/`. The folder address is therefore
-final on both, and the rule names it. Do not move the document back to a file
-address such as `/artifact-frame.html`. On Cloudflare Pages that address ends on
-`/artifact-frame`, which gets only the site-wide rule, and every preview stays
-blank.
+A host matches a header rule against the final served address. Cloudflare Pages
+rewrites `/name.html` to `/name` and `/name/index.html` to `/name/` before
+applying `_headers`, and Caddy serves `/artifact-frame/index.html` as named.
+Because both redirect `/artifact-frame` to `/artifact-frame/`, that folder
+address is final on both and the rule names it. Do not move the document back to
+a file address such as `/artifact-frame.html`, because on Cloudflare Pages that
+address resolves to `/artifact-frame`, receives only the site-wide rule, and
+leaves every preview blank.
 
-Hosts that do not honor this rule fail in two ways:
+Hosts that do not honor this exception fail in one of two ways:
 
 - A host that sends the site-wide rule but ignores the document's exception
   sends `frame-ancestors 'none'` and `X-Frame-Options: DENY` on the document.
-  The browser refuses to frame it, so artifact previews stay blocked. Pairing
-  and the workspace still work.
-- A host that ignores all of `_headers` sends neither rule. Artifact previews
-  work, because the app's `sandbox` attribute gives the document an origin of
-  its own. The app loses its response-level protection against framing by
-  another site, as described above.
+  The browser refuses to frame it, so artifact previews stay blocked while
+  pairing and the workspace still work.
+- A host that ignores `_headers` entirely sends neither rule. Artifact previews
+  work because the app's `sandbox` attribute gives the document its own origin,
+  but the app loses response-level protection against clickjacking from other
+  sites.
 
 Serve JavaScript, WebAssembly, and CSS with their declared MIME types.
-Revalidate the document. Cache the content-hashed assets as immutable. Keep the
-matching assets available when you switch the document to a new release.
+Revalidate the document, cache content-hashed assets as immutable, and keep
+matching assets available when switching the document to a new release.
 
 Deploy only the build's files to that origin. Keep uploads, user HTML, preview
-apps, and reverse proxies on other origins. Keep analytics and tag-manager
-scripts off the origin as well. The script policy trusts files on the app's
-origin and the exact inline bootstrap in the built document. It allows
-WebAssembly compilation and blocks general JavaScript evaluation. `connect-src`
-allows any HTTPS or WSS host. Each daemon chooses its relay, and the invitation
-names that relay, so one site serves every relay. A script running on this
-origin could therefore send page data to any host. The script policy is the only
-control that stops it. Do not loosen `script-src`. Test pairing against the
-headers you deploy.
+apps, reverse proxies, analytics, and tag-manager scripts off the origin. The
+script policy trusts files on the app's origin and the exact inline bootstrap in
+the built document, allowing WebAssembly compilation and blocking general
+JavaScript evaluation. Because each daemon chooses its relay and invitations
+name that relay, one site serves every relay, so `connect-src` allows any HTTPS
+or WSS host. A rogue script running on this origin could therefore exfiltrate
+page data to any host, making the script policy the only control that stops it.
+Do not loosen `script-src`, and test pairing against the deployed headers.
 
-[`markdown.ts`](../web/src/lib/markdown.ts) renders raw tags as text. It filters
-links and turns remote images into links. A paired browser fetches daemon
-attachments through iroh and shows them as image or media object URLs. Keep API
-routes off the static site. Keep frame routes off it too, apart from the static
-`/artifact-frame/` document. The site operator controls the JavaScript that can
-use the origin's signing key and read daemon data. Response headers do not
-protect against a compromised build or a compromised origin.
+[`markdown.ts`](../web/src/lib/markdown.ts) renders raw tags as text, filters
+links, and turns remote images into links, while a paired browser fetches daemon
+attachments through iroh and renders them as image or media object URLs. Keep
+API routes and frame routes off the static site, except for the static
+`/artifact-frame/` document. Because the site operator controls the JavaScript
+that can use the origin's signing key and read daemon data, response headers do
+not protect against a compromised build or origin.
 
 ### Browser authentication
 
 [`pairing-key.ts`](../web/src/lib/pairing-key.ts) stores the private signing key
-as a non-extractable `CryptoKey`. IndexedDB structured cloning carries the key.
-Pairing writes the key and a pending marker before it contacts the daemon. If
-the daemon saves the grant and the browser loses the reply, the browser can
-prove it holds the pending key and finish saving the pairing.
+as a non-extractable `CryptoKey` carried by IndexedDB structured cloning.
+Pairing writes the key and a pending marker before contacting the daemon. If the
+daemon saves the grant and the browser loses the reply, the browser can prove it
+holds the pending key and finish saving the pairing.
 
 The [browser binding](../native/iroh/src/browser.rs) uses a fresh iroh transport
 key for each connection, so no TLS session is ever resumed and no proof can ride
-in early data. Once the QUIC handshake finishes, the browser sends one message
-on the first stream: the typed request and its signature. `albedo-iroh` answers
-with the grant, so signing in takes one round trip after the handshake. Both
-ends build the proof text from the v2 domain label, the authenticated daemon
-endpoint ID, 32 bytes of TLS exporter keying material, and the typed request.
-The exporter value depends on both ends' random values and key shares, so a
-proof recorded on one connection fails on any other, also after `albedo-iroh`
-restarts. The request carries the public signing key. It also tells pairing
-apart from reconnect, and pairing carries the invitation code and name.
-`albedo-iroh` checks the proof before it redeems an invitation or admits an
-application stream. It looks up grants by public signing key, and revocation
-uses that key too. The contract and its tests live in
-[`lib.rs`](../native/iroh/src/lib.rs). Do not drop the TLS binding from the
-proof text: with no challenge from `albedo-iroh`, it is the only thing that
-makes a proof fresh.
+in early data. Once the QUIC handshake finishes, the browser sends the typed
+request and its signature as one message on the first stream, and `albedo-iroh`
+returns the grant, completing sign-in in one round trip after the handshake.
 
-The protocol version is the QUIC ALPN, `albedo/web/2`. `albedo-iroh` accepts
-only its own version, so a page and a helper from different builds fail the TLS
-handshake. They never exchange admission messages, so a misread can never end in
-a refusal that makes the page forget its key. The binding reports that failure
-as `IrohProtocolMismatch`. [`reloadForProtocol`](../web/src/lib/startup.ts) then
-reloads the page once to load the build the site serves now, keeping an open
-invitation. Its session guard holds until a connection is admitted, so a page
-whose computer runs another build retries on the usual backoff instead of
-reloading again. The helper refuses any ALPN but its own, so the page sees the
-refusal whichever side is newer. Give any change to the admission stream or the
-streams after it a new ALPN. A page built before the version existed cannot
-recognize the failure and retries until it is reloaded.
+Both ends construct the proof text from the v2 domain label, the authenticated
+daemon endpoint ID, 32 bytes of TLS exporter keying material, and the typed
+request. Because the exporter value depends on both ends' random values and key
+shares, a proof recorded on one connection fails on any other, including after
+`albedo-iroh` restarts.
+
+The request carries the public signing key and distinguishes pairing (with the
+invitation code and name) from reconnect. `albedo-iroh` checks the proof before
+redeeming an invitation or admitting an application stream, and looks up and
+revokes grants by public signing key. The contract and its tests live in
+[`lib.rs`](../native/iroh/src/lib.rs). Keep the TLS binding in the proof text,
+because with no challenge from `albedo-iroh`, that binding is the only thing
+that keeps a proof fresh.
+
+The protocol version is the QUIC ALPN `albedo/web/2`. `albedo-iroh` accepts only
+its own version, so a page and a helper from different builds fail the TLS
+handshake before exchanging admission messages. That early failure stops a
+mismatch from ending in a refusal that makes the page forget its key, and the
+binding reports the failure as `IrohProtocolMismatch`.
+
+[`reloadForProtocol`](../web/src/lib/startup.ts) then reloads the page once to
+load the build the site currently serves, keeping any open invitation. The
+session guard holds until a connection is admitted, so a page whose computer
+runs another build retries on the usual backoff instead of reloading again.
+Because the helper refuses every ALPN except its own, the page sees the refusal
+whichever side is newer. Give any change to the admission stream or subsequent
+streams a new ALPN. A page built before this version check existed cannot
+recognize the failure and keeps retrying until reloaded.
 
 #### Versions of the page and the daemon
 
 The static site and the daemon update separately, so a paired page warns about a
-difference and never blocks on one. Two checks run.
+difference and never blocks on one. Two checks run:
 
-- Sign-in protocol. After a declined reload, the transport reports the link
-  state `other-version` in place of `offline` and keeps retrying. It holds that
-  state through each retry, without a `connecting` step between, until a
-  connection succeeds or another kind of failure replaces it. The gate shows the
-  explanation for it in place of the offline screen, and `pair()` shows it as
-  the problem when an invitation meets another protocol.
-- API contract. The page carries the contract digest in
+- **Sign-in protocol.** After a declined reload, the transport reports the link
+  state `other-version` instead of `offline` and keeps retrying. It holds that
+  state across retries without an intermediate `connecting` step until a
+  connection succeeds or another failure kind replaces it. The gate shows the
+  version explanation in place of the offline screen, and `pair()` reports it
+  when an invitation hits a different protocol.
+- **API contract.** The page carries the contract digest in
   [`api-digest.gen.ts`](../web/src/lib/api-digest.gen.ts), which
   [apigen](../cli/tools/apigen/main.go) writes with the Go and Gleam digests
   from `docs/openapi.yaml`. Two seconds after each connection, `Pairing.svelte`
-  reads `api_digest` from `GET /server` once, so the read never competes with
-  the workspace's first requests. A reconnect reads it again, since the computer
-  may have been updated while the tab stayed open. A daemon that predates the
-  field counts as different. A failed read shows nothing.
+  reads `api_digest` from `GET /server` once so the read never competes with the
+  workspace's initial requests. A reconnect reads it again because the computer
+  may have updated while the tab stayed open. A daemon predating the field
+  counts as different, and a failed read shows nothing.
 
 [`versions.ts`](../web/src/lib/versions.ts) decides what to show from the link
-state, both digests, and the pair the browser last dismissed. A dismissal is
-kept in local storage for that pair of digests only, so another page build or
-another daemon shows the notice again. A digest has no order, and nothing else
-`GET /server` reports orders two builds: `protocol` is a constant and `build` is
-a path label. The copy therefore names both actions, reload the page and update
-Albedo on the computer, instead of guessing which side is older. Do not compare
+state, both digests, and the pair the browser last dismissed. Dismissals live in
+local storage for that exact pair of digests, so another page build or daemon
+shows the notice again. Because a digest has no ordering and nothing else in
+`GET /server` orders two builds (`protocol` is a constant and `build` is a path
+label), the notice advises both actions (reloading the page and updating Albedo
+on the computer) rather than guessing which side is older. Do not compare
 `build` or capability numbers to guess.
 
-The check runs only on a paired page. Under `albedo web`, the gateway's own
-`CheckAPI` refuses a daemon with another digest, so a difference there can only
-come from a tab older than the gateway. The gateway page has no reconnect signal
-to recheck on, and this check does not add one.
+This version check runs only on a paired page. Under `albedo web`, the gateway's
+`CheckAPI` refuses a daemon with a different digest, so a mismatch there can
+only come from a tab older than the gateway, and the gateway page has no
+reconnect signal to recheck on.
 
-Tests: [`versions.test.mjs`](../web/scripts/versions.test.mjs) models the
-decision over connections, refusals, dismissals, and page builds.
-[`iroh-transport.test.mjs`](../web/scripts/iroh-transport.test.mjs) covers the
-`other-version` state, and the
-[paired startup probe](../test/manual/paired-startup/probe.mjs) drives both
-states in a browser through its fake bindings.
+Related tests live in [`versions.test.mjs`](../web/scripts/versions.test.mjs)
+(decision model across connections, refusals, dismissals, and page builds),
+[`iroh-transport.test.mjs`](../web/scripts/iroh-transport.test.mjs) (covering
+`other-version`), and the
+[paired startup probe](../test/manual/paired-startup/probe.mjs) (driving both
+states in a browser with fake bindings).
+
+#### Grant decisions and tests
 
 The daemon makes its pairing decisions in pure functions in
-[`pairing.gleam`](../apps/albedo/src/albedo/lifecycle/pairing.gleam). The
-decisions cover redeeming, revoking, renaming, turning pairing off, recording a
-connection, changing the addresses, and admitting a forwarded request. Each
-function takes the grants, the invitation still waiting, and the clock readings
-as values. The iroh actor reads the clocks, calls the functions, saves what they
-return, and restarts `albedo-iroh` when a result asks for it. One invitation
-admits one signer. The same signer can redeem it again with no change. A
-different signer with the live code gets 403 `iroh_invitation_used`. Every other
-refusal gets 403 `iroh_invitation_forbidden`, and the daemon checks the code
-first.
+[`pairing.gleam`](../apps/albedo/src/albedo/lifecycle/pairing.gleam), covering
+redeeming, revoking, renaming, turning pairing off, recording a connection,
+changing addresses, and admitting a forwarded request. Each function takes the
+grants, any waiting invitation, and clock readings as values. The iroh actor
+reads the clocks, calls the functions, saves the returned state, and restarts
+`albedo-iroh` when requested. One invitation admits one signer, though the same
+signer can redeem it again unchanged. A different signer with the live code
+receives `403 iroh_invitation_used`, while every other refusal returns
+`403 iroh_invitation_forbidden` (the daemon checks the code first).
 [`iroh_grants.gleam`](../apps/albedo/src/albedo/storage/iroh_grants.gleam) owns
-the file format for the saved grants.
+the file format for saved grants.
 
-Test these decisions with property and model tests in `gleam test`. Do not add
-end-to-end scenarios for them.
+Test these decisions with property and model tests in `gleam test`, and do not
+add end-to-end scenarios for them:
 
 - [`pairing_model_test`](../apps/albedo/test/albedo/lifecycle/pairing_model_test.gleam)
-  replays generated pairing histories against a model. It includes wall-clock
-  jumps and checks each grant's pairing and last-connected times.
+  replays generated pairing histories against a model, including wall-clock
+  jumps, and checks each grant's pairing and last-connected times.
 - [`pairing_configure_test`](../apps/albedo/test/albedo/lifecycle/pairing_configure_test.gleam)
   covers address changes, ETags, and restarts of `albedo-iroh`.
 - [`iroh_routes_test`](../apps/albedo/test/albedo/http/iroh_routes_test.gleam)
-  checks that a paired app reaches pairing management and never reaches the
-  callbacks for `albedo-iroh`. Change this test together with `paired_route`.
+  checks that a paired app reaches pairing management and never reaches
+  `albedo-iroh` callbacks. Change this test together with `paired_route`.
 - [`iroh_addresses_test`](../apps/albedo/test/albedo/http/iroh_addresses_test.gleam)
-  fuzzes relay, web address, host, and name checks. It also checks that an
-  invitation's web address is refused before the pairing actor is asked, and
-  that the handler measures the relays exactly when a choice is due.
+  fuzzes relay, web address, host, and name checks, and checks that an
+  invitation's web address is refused before asking the pairing actor and that
+  the handler measures relays exactly when a choice is due.
 - The `pairing_addresses` contract
-  ([pairing_addresses_test.py](../test/contract/pairing_addresses_test.py))
-  checks that the CLI builds a link from every web address the daemon accepts,
-  and that the helper reads every accepted relay and every candidate relay in
-  the daemon's spelling.
+  ([`pairing_addresses_test.py`](../test/contract/pairing_addresses_test.py))
+  checks that the CLI builds a link from every accepted web address and that the
+  helper reads every accepted relay and candidate relay in the daemon's
+  spelling.
 - [`iroh_grants_test`](../apps/albedo/test/albedo/storage/iroh_grants_test.gleam)
   checks the `iroh-grants.json` codec.
 - [`iroh_actor_test`](../apps/albedo/test/albedo/lifecycle/iroh_actor_test.gleam)
-  drives the actor with a stand-in for `albedo-iroh`. It covers what the pure
-  decisions cannot see, such as a paired operation that arrives after a revoke.
+  drives the actor with a stand-in `albedo-iroh` to cover effects pure decisions
+  cannot observe, such as a paired operation arriving after a revoke.
 
-Copying Web Storage or JSON data cannot copy the private key. Code that runs on
-the origin can still ask Web Crypto to sign. Access to the browser profile and
-to the OS account counts as part of the trust boundary. A privileged browser
-extension does too, and so does the integrity of the website that serves the
-client. Pairing needs Web Locks, IndexedDB, and Web Crypto Ed25519 on a secure
-origin.
+#### Trust boundary and browser probes
+
+Copying Web Storage or JSON data cannot copy the private key, though code
+running on the origin can ask Web Crypto to sign. Access to the browser profile,
+the OS account, privileged browser extensions, and the integrity of the website
+serving the client all belong to the trust boundary. Pairing requires Web Locks,
+IndexedDB, and Web Crypto Ed25519 on a secure origin.
 
 The [paired startup probe](../test/manual/paired-startup/probe.mjs) builds the
 client with a fake pairing binding and drives headless Chrome with real site
-storage and Web Locks. It checks that a waiting tab writes no board keys and
-keeps the first tab's saved boards when it takes over. It checks the blocked
-storage screen, a link opened while storage is blocked, and which invitation a
-stale-build reload carries. It serves the same build as `albedo web` does too,
-and checks that a workspace file that stays missing reloads once and then shows
-the startup error on either kind of page, that **try again** recovers once the
-file is back, and that a missing popout file leaves the ordinary page alone. Run
-it from the repository root in the Nix development shell with
-`CHROME=$(command -v chrome-headless-shell)`. It needs no daemon and no network.
+storage and Web Locks. It verifies waiting-tab board isolation, the blocked
+storage screen (including a link opened while blocked), stale-build reload
+invitation preservation, missing workspace file reload and **try again**
+recovery (on both page types), and isolation of ordinary pages when a popout
+file is missing. Run it from the repository root in the Nix development shell
+with `CHROME=$(command -v chrome-headless-shell)`. It needs no daemon or
+network.
 
 [`qr.test.mjs`](../web/scripts/qr.test.mjs) checks what `qrCode` draws for
-generated pairing links against the standard: the smallest symbol size for the
-link at level M, the quiet zone, the finder and timing patterns, and valid
-format information. No QR decoder is among the web dependencies, so the
-[QR probe](../test/manual/iroh-pairing/qr.mjs) decodes the code with `zbarimg`.
-It creates invitations in the gateway's pairing settings at desktop and phone
-width, in the light and dark themes. It checks that each code reads back as the
-link beside it, is dark on a light tile with its quiet zone, and fits the
-settings without sideways scrolling. It checks that disabling pairing removes
-the code. It also decodes codes the built encoder draws for 40 generated links.
-Run it through the pairing probe's script, which owns the private daemon, with
-the same variables as below. It takes `zbarimg` from `PATH` or `ZBARIMG`, or
-else builds zbar from the flake's nixpkgs. It keeps its screenshots in
-`ALBEDO_PAIRING_EVIDENCE`.
+generated pairing links against the standard (smallest symbol size at level M,
+quiet zone, finder and timing patterns, and valid format information).
+
+Because no QR decoder is in the web dependencies, the
+[QR probe](../test/manual/iroh-pairing/qr.mjs) decodes the rendered code with
+`zbarimg` across desktop and phone widths and light and dark themes. It verifies
+that each code decodes to its link, renders dark on a light tile with a quiet
+zone, fits without horizontal scrolling, disappears when pairing is disabled,
+and decodes cleanly across 40 generated links. Run the probe through the pairing
+script (which owns the private daemon) using the same environment variables as
+`probe.mjs`. It reads `zbarimg` from `PATH` or `ZBARIMG`, builds `zbar` from the
+flake's nixpkgs when needed, and keeps screenshots in `ALBEDO_PAIRING_EVIDENCE`.
 
 ```sh
 test/manual/iroh-pairing/run.sh test/manual/iroh-pairing/qr.mjs
 ```
 
 The [pairing probe](../test/manual/iroh-pairing/run.sh) is the only test that
-pairs a real browser. It starts a private snapshot daemon and a signed-in
-`albedo web` gateway. It serves `web/dist` as a static site with the headers
-from `web/dist/_headers`. [`probe.mjs`](../test/manual/iroh-pairing/probe.mjs)
-then drives the gateway's pairing settings and the static site in headless
-Chrome over the real relay. The probe checks the paste box and recovery after an
-interrupted promotion. It checks that a second browser gets a refusal for a used
-invitation. It checks that copied Web Storage fails and that a bad proof fails.
-It checks the non-extractable key. It also checks rename, disable and re-enable,
-reconnect after a browser restart and after a daemon restart, pairing again
-while paired, and removal. After removal the browser must forget its key, and
-its old invitation must fail. From the paired page's own settings, the probe
-moves the relay and back, and it turns pairing off. The page must get each
-answer, follow the relay, and reconnect once the computer turns pairing back on.
-The first invitation measures n0's four public relays for real, and the moves
-use the other three, so the probe works whichever relay this machine reaches
-first. Each relay reset measures through a stand-in for `albedo-iroh nearest`
-that answers a relay other than the one a restored choice would give. Run the
-probe from the repository root in the Nix development shell.
+pairs a real browser. It starts a private snapshot daemon, a signed-in
+`albedo web` gateway, and a static site serving `web/dist` with headers from
+`web/dist/_headers`. [`probe.mjs`](../test/manual/iroh-pairing/probe.mjs) drives
+the gateway's pairing settings and the static site in headless Chrome over the
+real relay.
+
+The probe verifies the paste box, recovery after an interrupted promotion,
+refusal of a used invitation on a second browser, failure of copied Web Storage
+and bad proofs, and non-extractability of the key.
+
+It also exercises rename, disable and re-enable, reconnects after browser and
+daemon restarts, pairing again while paired, and removal (checking that the
+browser forgets its key and its old invitation fails). From the paired page, it
+moves the relay and turns pairing off, checking that the page receives the
+reply, follows the relay, and reconnects once re-enabled.
+
+Its first invitation measures n0's four public relays for real and moves across
+the other three so it passes regardless of which relay responds fastest, while
+relay resets use a stand-in for `albedo-iroh nearest` returning a different
+relay than a restored choice would give.
+
+Run the probe from the repository root in the Nix development shell:
 
 ```sh
 ALBEDO_CLI=/path/to/albedo ALBEDO_DAEMON=/path/to/albedo-daemon \
@@ -921,106 +1005,117 @@ ALBEDO_CLI=/path/to/albedo ALBEDO_DAEMON=/path/to/albedo-daemon \
 ```
 
 `ALBEDO_DAEMON` names a launcher from `test/snapshot-daemon.sh`. Build
-`web/dist` first. The development shell supplies `playwright-core` through
-`PLAYWRIGHT_MODULE` and supplies the `chrome-headless-shell` the probe drives.
-Set `ALBEDO_BUILD` to the same label for the CLI and the daemon to avoid
-build-mismatch notices. The script stops the daemon, the gateway, and
-`albedo-iroh` on exit. It keeps screenshots in `ALBEDO_PAIRING_EVIDENCE`.
+`web/dist` first. The development shell supplies `playwright-core` via
+`PLAYWRIGHT_MODULE` and `chrome-headless-shell`. Set `ALBEDO_BUILD` to the same
+label for the CLI and daemon to avoid build-mismatch notices. On exit, the
+script stops the daemon, gateway, and `albedo-iroh`, keeping screenshots in
+`ALBEDO_PAIRING_EVIDENCE`.
 
 ## Gateway lifecycle
 
-`albedo web install` installs a login service on Linux or on macOS. It then
-waits for the gateway to listen. The default service uses loopback on port 4317.
-The install command accepts `--bind-url`, `--port`, repeatable `--allow`, and
-the `--no-auth` override. See
-[`web_options.go`](../cli/internal/cli/web_options.go) and
-[`web_background.go`](../cli/internal/cli/web_background.go).
+`albedo web install` installs a login service on Linux or macOS and waits for
+the gateway to listen. The default service uses loopback on port 4317. The
+install command accepts `--bind-url`, `--port`, repeatable `--allow`, and the
+`--no-auth` override. See [`web_options.go`](../cli/internal/cli/web_options.go)
+and [`web_background.go`](../cli/internal/cli/web_background.go).
 
-Refreshing an active service restarts it in five cases. The restart happens when
-the bind URL changes, when the port changes, when the network selection or auth
-override changes, when the running gateway comes from another build, and when it
-serves another web files directory than the refreshed definition selects.
+Refreshing an active service restarts it in five cases:
+
+- The bind URL changes.
+- The port changes.
+- The network selection or auth override changes.
+- The running gateway comes from another build.
+- The running gateway serves another web files directory than the refreshed
+  definition selects.
+
 `serviceWebDist` in [`web_lifecycle.go`](../cli/internal/cli/web_lifecycle.go)
-selects that directory the way the gateway does, and the check after the restart
-compares the replacement's `web_dist` with it. Refreshing a stopped service
+selects that directory the same way the gateway does, and the post-restart check
+compares the replacement's `web_dist` against it. Refreshing a stopped service
 writes the definition for its next launch. A refresh from another shell keeps
-the saved `ALBEDO_WEB_DIST`, `ALBEDO_DAEMON`, and `ALBEDO_ROOT` values when that
+saved `ALBEDO_WEB_DIST`, `ALBEDO_DAEMON`, and `ALBEDO_ROOT` values when that
 shell gives no replacement. On macOS, stopping and starting the CLI service
-reloads the plist. Stop a detached gateway before you install.
+reloads the plist. Stop a detached gateway before installing a service.
 
-On Linux, retrying an install that left the unit disabled enables the unit and
-starts it. An enabled unit that sits stopped stays stopped on a refresh. The CLI
-checks for systemd drop-ins before it controls an existing CLI registration. It
-refuses an override it does not support. It also checks that the definition the
-manager loaded under the registration's name is this home's file: on Linux the
-loaded `FragmentPath` is the unit file and its `Environment` sets this
-`ALBEDO_HOME`, and on macOS a loaded job's plist path and `ALBEDO_HOME` match.
-Another home's or another tool's definition under the same name is refused
-before the CLI asks the manager to stop, start, or refresh anything.
-[Web service discovery](../cli/internal/loginservice/web.go) owns these checks.
+On Linux, retrying an install that left the unit disabled enables and starts it,
+while an enabled unit that sits stopped stays stopped on a refresh. Before
+controlling an existing CLI registration,
+[Web service discovery](../cli/internal/loginservice/web.go) checks for systemd
+drop-ins and refuses any unsupported override.
+
+It also verifies that the definition the manager loaded under the registration's
+name belongs to this Albedo home. On Linux, the loaded `FragmentPath` must match
+the unit file and its `Environment` must set this `ALBEDO_HOME`. On macOS, a
+loaded job's plist path and `ALBEDO_HOME` must match. The CLI refuses another
+home's or tool's definition under the same name before asking the manager to
+stop, start, or refresh anything.
 
 `albedo web status` and `albedo web status --json` inspect the service
-registration, the manager state, and the live listener. They start no daemon.
-`albedo web --stop` stops the gateway. `albedo web uninstall` removes the CLI
-registration. The older `--allow … --save` form still saves network choices, and
-`--save` on its own forgets them. Home Manager owns its service definition. Read
-the
-[Home Manager web service](../docs/home-manager.md#run-the-web-gateway-at-login).
+registration, manager state, and live listener without starting a daemon.
+`albedo web --stop` stops the gateway, and `albedo web uninstall` removes the
+CLI registration. The older `--allow … --save` form still saves network choices,
+while `--save` alone forgets them. Home Manager owns its own service definition
+(read the
+[Home Manager web service](../docs/home-manager.md#run-the-web-gateway-at-login)).
 
 ## Session navigation
 
 On phones, [the session picker](../web/src/lib/SessionPicker.svelte) opens the
 chosen chat and dismisses the drawer even when that chat is already visible.
 [Phone history](../web/src/lib/layout.svelte.ts) adds an entry when the
-selection changes. On desktop, [the app palette](../web/src/App.svelte) shows a
-chosen session in full screen when a full-screen chat is already open.
+selection changes. On desktop, [the app palette](../web/src/App.svelte) displays
+a chosen session in full screen when a full-screen chat is already open.
 
-[The session store](../web/src/lib/sessions.svelte.ts) looks up records that are
+[The session store](../web/src/lib/sessions.svelte.ts) looks up records that lie
 outside the session list when a chat opens. If the client learns about the
 session while that lookup is pending, the open uses the record the client
 already holds.
 
 ## Session filters
 
-A session query in the sidebar, the app palette, or the phone picker may carry
-filter tokens: `is:worktree`, `is:pinned`, `is:archived`, `is:children`, each
-negated with a leading `-`, and `wt` for `worktree`.
-[`parseQuery`](../web/src/lib/session-filter.ts) takes them out and leaves the
-text, which the daemon matches, so a result is not limited to the sessions the
-list already holds. `is:children` lists sessions with a parent, which needs the
-daemon's `scope=all`, and [`sessionListQuery`](../web/src/lib/session-filter.ts)
-adds it. Text matches a display name, an ID prefix, or the last segment of the
-working directory. [`FilterMenu`](../web/src/lib/FilterMenu.svelte) opens a
-dropdown from the funnel at the end of each search field. It opens upward from
-the phone picker. [`FilterChips`](../web/src/lib/FilterChips.svelte) shows
-active tokens separately from the search text. Click a chip to flip a default or
-clear an override. [`FilterSuggest`](../web/src/lib/FilterSuggest.svelte) offers
-token completions. The tokens become the daemon's `worktree`, `pinned`,
-`archived`, and `children` list parameters. See
-[HTTP sessions](../docs/http-sessions.md).
+A session query in the sidebar, app palette, or phone picker can include filter
+tokens (`is:worktree`, `is:pinned`, `is:archived`, or `is:children`, each
+negated with a leading `-`, plus `wt` as shorthand for `worktree`).
+[`parseQuery`](../web/src/lib/session-filter.ts) extracts those tokens and
+passes the remaining text to the daemon, so results are not limited to sessions
+already in the list. Because `is:children` lists sessions with a parent,
+[`sessionListQuery`](../web/src/lib/session-filter.ts) adds the daemon's
+`scope=all` parameter for it. Search text matches a display name, an ID prefix,
+or the last segment of the working directory.
 
-The `sessionFilter` browser preference holds default tokens, `-is:worktree`
-unless changed. [The session store](../web/src/lib/sessions.svelte.ts) lists
-under them while the search box is empty, and while the default only leaves
-worktrees out, adds the pinned sessions it would drop so a pin never disappears.
-Typing search text, or `is:children`, drops the saved defaults and lists under
-only the tokens in the box, so a browse default never hides a search result. A
-typed token still replaces the default's field when the box is empty. The chips
-show only what applies. When that makes the filter differ from the default, or
-the query has text, [`SessionSearch`](../web/src/lib/session-search.svelte.ts)
-asks the daemon for it, with the text as `search`, fifty at a time, and the
-sidebar asks for the next page as its end scrolls into view. Otherwise the
-shared list serves the query. Do not filter a list in the client by a field the
-summary does not carry, since the list holds only the newest sessions.
+[`FilterMenu`](../web/src/lib/FilterMenu.svelte) opens a dropdown from the
+funnel at the end of each search field, opening upward in the phone picker.
+[`FilterChips`](../web/src/lib/FilterChips.svelte) displays active tokens
+separately from search text, and clicking a chip flips a default or clears an
+override. [`FilterSuggest`](../web/src/lib/FilterSuggest.svelte) offers token
+completions. The tokens map to the daemon's `worktree`, `pinned`, `archived`,
+and `children` list parameters (see [HTTP sessions](../docs/http-sessions.md)).
+
+The `sessionFilter` browser preference holds default tokens (`-is:worktree`
+unless changed). [The session store](../web/src/lib/sessions.svelte.ts) lists
+under them while the search box is empty, and when the default only excludes
+worktrees, it also adds pinned sessions inside worktrees so a pin never
+disappears. Typing search text or `is:children` drops the saved defaults and
+filters only by the tokens in the box so a browse default never hides a search
+result. A typed token still replaces the default for its field when the box is
+empty, and chips show only what currently applies.
+
+When that filter differs from the default or the query contains text,
+[`SessionSearch`](../web/src/lib/session-search.svelte.ts) requests results from
+the daemon with `search` set. It fetches fifty at a time, and the sidebar
+requests the next page as its end scrolls into view. Otherwise the shared list
+serves the query. Do not filter a list in the client by any field omitted from
+the summary, because the list holds only the newest sessions.
 
 [New session](../web/src/lib/NewSession.svelte) uses only the saved worktree
-filter when asking for [recent workspaces](workspaces.md#browsing). It does not
+filter when requesting [recent workspaces](workspaces.md#browsing), and does not
 filter directories you browse or paths you enter.
 
 ## Streams and artifacts
 
-The desktop palette lists artifacts by title. Choosing a result in its delete
-menu opens a [confirmation dialog](../web/src/lib/DeleteArtifact.svelte).
+### Palette deletion and stream batches
+
+The desktop palette lists artifacts by title, and choosing a result in its
+delete menu opens a [confirmation dialog](../web/src/lib/DeleteArtifact.svelte).
 Deletion removes every version. If the request fails, the dialog can refresh the
 list so the user can check whether the artifact still exists.
 
@@ -1028,45 +1123,52 @@ list so the user can check whether the artifact still exists.
 collection follows on both transports. A session reset applies its snapshot
 before any events that follow it in the batch. The client ignores event types it
 does not consume and still advances the session cursor after handling the batch.
+
 Each WebSocket attachment has its own key. On resume, the browser keeps the last
 consumed cursor and ignores frames for the stopped attachment, including its end
 acknowledgement. Terminal failure batches leave that cursor intact. With SSE
 fallback, hiding the tab cancels foreground follows waiting for a connection
 slot as well as open connections.
 
-The client also renders artifacts. The page from `albedo web` loads them from a
-separate `/frame/` path in
-[`Server.ServeHTTP`](../cli/internal/webui/server.go). That handler sends
-sandbox headers and forwards artifact requests apart from authenticated `/api`
-requests. A paired browser frames `/artifact-frame/` instead and answers its
-requests over the paired connection. Read
+### Artifact frames and inline displays
+
+The client renders artifacts using a different path for each transport. The page
+from `albedo web` loads artifacts from a separate `/frame/` path in
+[`Server.ServeHTTP`](../cli/internal/webui/server.go), which sends sandbox
+headers and forwards artifact requests apart from authenticated `/api` requests.
+A paired browser frames `/artifact-frame/` instead and answers its requests over
+the paired connection. Read
 [Artifacts](../extensions/artifacts/README.md#serving-and-isolation) for both
-paths and for the limits of the paired path.
+paths and the limits of the paired path.
 
 [`DisplayView.svelte`](../web/src/lib/views/DisplayView.svelte),
 [`DisplayNode.svelte`](../web/src/lib/nodes/DisplayNode.svelte), and
 [`display.ts`](../web/src/lib/display.ts) render `display` trace activities from
 `display(content, title=, description=)` as unified diffs, highlighted code, or
-Markdown, opening a window on the canvas or in the zen desk / phone dock when a
-live turn produces one (`Transcript.displayed`, `Board.displayShown`).
+Markdown. When a live turn produces one, the client opens a window on the canvas
+or in the zen desk or phone dock (`Transcript.displayed`, `Board.displayShown`).
+
+### Markdown rendering
 
 [`markdown.ts`](../web/src/lib/markdown.ts) renders Markdown with Words
-(`@pierre/words`), a WebAssembly parser, which is why the page's policy allows
-`'wasm-unsafe-eval'` (`appPolicy` in
-[`server.go`](../cli/internal/webui/server.go)). `markdownView` patches the DOM
-as a streamed reply grows: completed blocks stay and only the open end is parsed
-again. Words drops raw HTML, so `prepareMarkdown` first writes tag-shaped text
-outside code and maths as `&lt;`, and the reply shows `Vec<String>` or `<think>`
-as written. It also turns `\(…\)` and `\[…\]` maths into the dollar delimiters
-Words reads. Words draws maths as SVG itself, Mermaid diagrams go to Pele, and
-code blocks that name their language to Pierre's highlighter
-(`@pierre/highlights`), each loaded with the first block that needs it.
-`vite.config.ts` stubs that highlighter only for `@pierre/diffs`. Links keep
-only web and mail addresses and open in a new tab, and images become links
-rather than loading. HTML hooks turn off Words' fastest streaming path, so a
-reply carries only the hooks its text needs, and a streamed one leaves out the
-scroll box for display maths until it ends. Do not add raw-HTML options or hooks
-that pass text through unescaped.
+(`@pierre/words`), a WebAssembly parser requiring `'wasm-unsafe-eval'` in
+`appPolicy` ([`server.go`](../cli/internal/webui/server.go)). `markdownView`
+patches the DOM as a streamed reply grows, keeping completed blocks intact and
+reparsing only the open end. Because Words drops raw HTML, `prepareMarkdown`
+first escapes tag-shaped text outside code and maths as `&lt;` so replies show
+`Vec<String>` or `<think>` as written. It also converts `\(…\)` and `\[…\]`
+maths into the dollar delimiters Words reads.
+
+Words draws maths as SVG itself, Mermaid diagrams go to Pele, and code blocks
+naming a language go to Pierre's highlighter (`@pierre/highlights`), each loaded
+with the first block that needs it. `vite.config.ts` stubs that highlighter only
+for `@pierre/diffs`.
+
+Links keep only web and mail addresses and open in a new tab, while images
+become links instead of loading automatically. Because HTML hooks turn off
+Words' fastest streaming path, a reply carries only the hooks its text needs,
+and a streamed reply omits the scroll box for display maths until it ends. Do
+not add raw-HTML options or hooks that pass text through unescaped.
 
 ## Unread chats
 
@@ -1091,76 +1193,85 @@ permission and reset on page reload.
 
 ## Chat attachments
 
+### Composer layout and file limits
+
 The chat composer attaches images and other files from its picker, from paste,
 and from a drop anywhere on the chat. [`main.ts`](../web/src/main.ts) stops a
 file drop outside a chat from navigating the page. Images appear as tiles in the
-editor. Other files appear as removable cards with a name and size.
+editor, while other files appear as removable cards showing their name and size.
 [`Composer.svelte`](../web/src/lib/chat/Composer.svelte) and
 [`Chat.svelte`](../web/src/lib/chat/Chat.svelte) own this presentation.
 
 On phones, an empty unfocused composer shows one row with the message field, the
 attachment button, and Send or Stop controls. Focusing the field expands it to
-show model and reasoning controls. Drafts, attachments, pending reads, notices,
-and edits keep it expanded. Moving focus into its toolbar or picker does not
-collapse it. Desktop composers keep their existing layout, unless the browser
-preferences turn on both compact title bars and the compact composer: then a
-window's composer rests the same way at any width, with the context meter still
-in sight. The composer uses the user-message bubble color instead of a
-persistent outline. Controls in a composer use text and icons without pill
-backgrounds, including the view openers compact title bars move there. In a
-title bar, the same controls sit on chips. Every composer keeps the same places:
-context, model and view openers at the start of its row, and the attachment,
-pop-out and Send at the end, resting or not.
+show model and reasoning controls, and drafts, attachments, pending reads,
+notices, and edits keep it expanded. Moving focus into its toolbar or picker
+does not collapse it. Desktop composers keep their existing layout unless the
+browser preferences turn on both compact title bars and the compact composer. In
+that mode, a window's composer rests the same way at any width while keeping the
+context meter visible.
+
+The composer uses the user-message bubble color instead of a persistent outline.
+Controls inside a composer use text and icons without pill backgrounds,
+including the view openers that compact title bars move there (which sit on
+chips inside a title bar). Every composer keeps controls in the same positions,
+with context, model, and view openers at the start of its row, and attachment,
+pop-out, and Send at the end, whether resting or expanded.
 
 [`attachments.ts`](../web/src/lib/chat/attachments.ts) reads files and checks
-the browser limits in `attachmentProblem`: ten images, ten other files, and 20
-MiB of decoded bytes for both kinds together. These limits keep a send inside
-what the daemon accepts. They are not authorization. The daemon checks its own
-bounds and can still reject a send. See
-[input admission](../docs/http-sessions.md#input-admission-and-outcomes).
+the browser limits in `attachmentProblem` (ten images, ten other files, and 20
+MiB of decoded bytes for both kinds together). These limits keep a send inside
+what the daemon accepts rather than acting as authorization. The daemon checks
+its own bounds and can still reject a send (see
+[input admission](../docs/http-sessions.md#input-admission-and-outcomes)).
 
 [`Draft`](../web/src/lib/chat/drafts.ts) owns the attachments of an unsent
-message, by session, so they survive a board switch. It reads files one at a
-time and reports the result even if the composer unmounted meanwhile.
+message by session so they survive board switches, reading files one at a time
+and reporting the result even if the composer unmounts meanwhile.
 `Draft.reading` and `Draft.problem` block Send while a read is pending or the
-selection is over a limit. The send handler checks again before it clears the
+selection exceeds a limit, and the send handler checks again before clearing the
 draft. Do not clear a draft before that check, and do not drop files to fit a
-limit. Let the user remove or split them. Moving a draft into a canvas note
-moves its prose. Image tiles and file cards stay in the chat.
+limit. Let the user remove or split them instead.
 
-Attachment bytes live only in memory. The draft text is saved to `localStorage`
-without its `[Image #n]` markers, and a page reload loses its images and files.
-Other text is kept as typed. Literal text that looks like a file label, such as
-`[File #1: notes.txt]`, stays in the draft and the message.
+### Pending uploads and draft recovery
 
-Generic files require a local workspace, because the daemon saves them on its
-own host and gives the model their path. For a remote-workspace session, the
-composer accepts images and refuses other files. The daemon rejects them too.
+Moving a draft into a canvas note moves only its prose while leaving image tiles
+and file cards in the chat. Attachment bytes live only in memory, and draft text
+is saved to `localStorage` without `[Image #n]` markers, so a page reload loses
+images and files while keeping other text as typed. Literal text resembling a
+file label, such as `[File #1: notes.txt]`, stays in both the draft and the
+message.
+
+Generic files require a local workspace because the daemon saves them on its own
+host and gives the model their path. For a remote-workspace session, the
+composer accepts images and refuses other files, and the daemon rejects them
+too.
 
 [`Transcript`](../web/src/lib/transcript.svelte.ts) keeps a pending send's
-payloads in memory. A reload drops that copy, including a failed send that was
+payloads in memory, so a reload drops that copy, including any failed send
 waiting for retry. Retry resends the same input ID with the same text and
 attachments. `Transcript` uploads each image or clip as its own bytes through
 `uploadMedia` before the message that names it, keeping one upload ID per
 attachment so a retry repeats the same intent. A failed upload fails the send
-like a refused message. See [media uploads](media.md#raw-uploads). When a stop
-cancels queued sends, `Transcript.take` returns them and `Draft.restore` appends
-their text and attachments to the draft. A restored selection can exceed the
-limits, so Send stays blocked until the user removes some. A committed message
-shows file cards only from the history entry's `files` metadata, never from its
-text. Images use the entry's image references. Saved bytes can expire while the
-history remains. See
+just like a refused message (see [media uploads](media.md#raw-uploads)).
+
+When a stop cancels queued sends, `Transcript.take` returns them and
+`Draft.restore` appends their text and attachments to the draft. Because a
+restored selection can exceed the limits, Send stays blocked until the user
+removes enough items. A committed message displays file cards only from the
+history entry's `files` metadata, never from its text, and images use the
+entry's image references. Saved bytes can expire while the history remains (see
 [saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
-[uploaded-file rules](contributing.md#handle-uploaded-files).
+[uploaded-file rules](contributing.md#handle-uploaded-files)).
 
-While a reply streams, `Transcript` keeps the live text or thinking visible
-until a successful history read takes over. History can arrive ahead of the
-stream notification. The first remaining live segment's history boundary
-determines which durable replies the chat can already show.
+### Transcript streaming, scrolling, and queues
 
-If the first history read fails, a later successful poll can open the
-transcript. `Transcript` uses that newest page's older cursor and clears the
-load error.
+While a reply streams, `Transcript` keeps live text or thinking visible until a
+successful history read takes over. Because history can arrive ahead of the
+stream notification, the first remaining live segment's history boundary
+determines which durable replies the chat can already show. If the first history
+read fails, a later successful poll can still open the transcript, using that
+newest page's older cursor and clearing the load error.
 
 In [the chat list](../web/src/lib/chat/Chat.svelte), the reader's current row
 stays mounted while an older page changes the virtual range. When the reader
@@ -1168,91 +1279,98 @@ scrolls up, the chat uses that row's measured position to hold their place. When
 a chat remounts, it loads pages until it finds the saved row, mounts that row,
 and returns to the saved fraction of its height.
 
-[`VirtualList`](../web/src/lib/chat/virtual.svelte.ts) owns the room the undrawn
-rows take: padding above and below the drawn rows, and a margin above a row that
-follows a gap. It sets that room from the rows in the DOM before it measures
-them or the chat reads the reader's place. The markup must not compute it.
-Svelte can add and drop rows a flush before it updates the rows it keeps, and
-room computed there was a whole chat off when the place was read, which sent the
-reader to the end.
+[`VirtualList`](../web/src/lib/chat/virtual.svelte.ts) owns the space taken by
+undrawn rows, including padding above and below drawn rows and a margin above
+any row following a gap. It computes that space from the rows in the DOM before
+measuring them or reading the reader's position. The markup must not compute it,
+because Svelte can add and drop rows a flush before updating kept rows, causing
+scroll measurements to jump to the end.
 
-[`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) sits above the
-composer while anything waits in the session's [inbox](inbox.md). It lists what
-waits, in the order the session will read it, and drops, reorders, or clears it
-through the queue routes. `Transcript.queue` holds that list and reads it again
-when the stream says the queue changed. A send the inbox holds leaves the
-transcript's pending rows and shows only in the queue until it is committed. The
-queue also shows why a turn can't start.
+[`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) appears above the
+composer while items wait in the session's [inbox](inbox.md). It lists pending
+items in the order the session will read them and drops, reorders, or clears
+them through the queue routes. `Transcript.queue` holds that list and reloads it
+when the stream reports a queue change. A send held by the inbox leaves the
+transcript's pending rows and appears only in the queue until committed. The
+queue also shows why a turn cannot start.
 
-[`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) also renders images
-from tool results, including `show_image`, using their history image references.
-Audio and video clips, in messages and tool results, play in
-[`Clips.svelte`](../web/src/lib/chat/Clips.svelte) instead (see
-[audio and video input](media.md)). These previews remain visible when tool
-details collapse. Both message attachments and tool strips build thumbnail `src`
-and `srcset` attributes through `thumbnailSource` in
-[`transcript.svelte.ts`](../web/src/lib/transcript.svelte.ts), requesting
-`?edge=256` at 1x and `?edge=512` at 2x (served as lossy WebP) when an image is
-larger, and decode asynchronously so Chrome caches thumbnail bitmaps rather than
+### Image thumbnails, clips, and lightbox
+
+[`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) renders images from
+tool results, including `show_image`, using their history image references,
+while audio and video clips in messages and tool results play in
+[`Clips.svelte`](../web/src/lib/chat/Clips.svelte) (see
+[audio and video input](media.md)). Both previews stay visible when tool details
+collapse.
+
+Message attachments and tool strips build thumbnail `src` and `srcset`
+attributes through `thumbnailSource` in
+[`transcript.svelte.ts`](../web/src/lib/transcript.svelte.ts). They request
+`?edge=256` at 1x and `?edge=512` at 2x (served as lossy WebP) for larger
+images, decoding asynchronously so Chrome caches thumbnail bitmaps instead of
 full-resolution screenshots. Modified clicks and
 [`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte) keep the
 original full-resolution image URL, and the gallery mounts only the active slide
-and its immediate neighbors. Selecting an uploaded image or tool preview opens
-the shared [`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte)
-full-screen viewer, modelled on the Bluesky web client's lightbox. It browses
-the existing image strip: one message for uploads, or one tool-work stretch for
-tool images. The side buttons, Left/Right arrow keys, and a sideways drag page
-through it without wrapping. Double-click or double-tap, a pinch, or Ctrl-wheel
-zooms, and a zoomed image pans. A vertical swipe, a click beside the image,
-Escape, or Close dismisses it and returns focus to the selected preview. A tap
-toggles the controls. The options menu opens the original in a new tab,
-downloads it, or shares or copies its link. Modified clicks keep the original
-image URL available in a new tab.
-[`lightbox.ts`](../web/src/lib/chat/lightbox.ts) holds the gesture and spring
-state, a port of the `@oomfware/lightbox` engine with no DOM. Markdown image
-syntax remains a link, not an automatically loaded remote image.
+and its immediate neighbors.
+
+Selecting an uploaded image or tool preview opens the shared
+[`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte) full-screen
+viewer, modelled on the Bluesky web client's lightbox, browsing either one
+message's uploads or one tool-work stretch's images. Side buttons, Left and
+Right arrow keys, and sideways drags page through the strip without wrapping.
+Double-click, double-tap, pinch, or Ctrl-wheel zooms, and a zoomed image pans. A
+vertical swipe, a click beside the image, Escape, or Close dismisses the viewer
+and returns focus to the selected preview, while a tap toggles the controls.
+
+The options menu opens the original image in a new tab, downloads it, or shares
+or copies its link, and modified clicks keep the original image URL available in
+a new tab. [`lightbox.ts`](../web/src/lib/chat/lightbox.ts) holds the gesture
+and spring state as a DOM-free port of `@oomfware/lightbox`. Markdown image
+syntax remains a link rather than an automatically loaded remote image.
 
 ## Context controls
 
 [`ContextChip.svelte`](../web/src/lib/chat/ContextChip.svelte) owns the chat's
 context popup and undocked context meter. Its strategy menu selects a
 [compaction strategy](compaction.md) and independently toggles the notes layer
-for that session. These choices do not change global defaults. Changes made
-during a turn queue until the session is idle, then save and reload its
-extensions before any queued compaction. Its breakdown splits media into images,
-audio and video by the context summary's `media_tokens`
+for that session without changing global defaults. Changes made during a turn
+queue until the session is idle, then save and reload its extensions before any
+queued compaction. Its breakdown splits media into images, audio, and video
+using the context summary's `media_tokens`
 ([context inspector](context.md#request-composition)).
 
 ## Reasoning controls
 
 [`ModelPicker.svelte`](../web/src/lib/chat/ModelPicker.svelte) places the model
-and reasoning words beside the composer in canvas windows, focused chats, and
-phone chats. The title bar keeps view openers. The compact composer preference
-moves a window's model and context controls up to its title bar, unless title
-bars are compact too. A bar too narrow for its chips folds them into its window
-menu. Undocked controls use the same selection and save lane. Bare monochrome
-provider marks reuse
+and reasoning controls beside the composer in canvas windows, focused chats, and
+phone chats, while the title bar keeps view openers. The compact composer
+preference moves a window's model and context controls up to its title bar
+unless title bars are compact too, and a bar too narrow for its chips folds them
+into its window menu. Undocked controls use the same selection and save path.
+Bare monochrome provider marks reuse
 [`ProviderIcon.svelte`](../web/src/lib/settings/ProviderIcon.svelte) and its
 extension and endpoint mapping beside the selected model and picker group
-headings. On phones the model picker opens a native modal sheet that follows the
-visual viewport above the keyboard. Opening the sheet focuses its close button,
-and search opens the keyboard only when tapped. Dialog and menu touches do not
-start the phone composer's session-drawer gesture.
+headings.
+
+On phones, the model picker opens a native modal sheet that follows the visual
+viewport above the keyboard. Opening the sheet focuses its close button, and
+search opens the keyboard only when tapped. Dialog and menu touches do not start
+the phone composer's session-drawer gesture.
 
 [`EffortBar.svelte`](../web/src/lib/EffortBar.svelte) opens a level menu
-directly above its button. The menu floats out of a canvas window's clipping and
-accounts for chat zoom. On phones it is a bottom sheet. The actual default level
-carries its source annotation. Choosing that row returns to following the
-default. Unknown defaults stay unknown. Arrow keys move focus, Enter selects,
-and Escape closes without saving. Model details contain the profile-bypass
-action. Changes affect this session. Profile defaults are under **settings**,
-**providers**, **advanced**.
+directly above its button. The menu floats outside a canvas window's clipping
+and accounts for chat zoom, while on phones it renders as a bottom sheet. The
+actual default level carries its source annotation, choosing that row returns to
+following the default, and unknown defaults stay unknown. Arrow keys move focus,
+Enter selects, and Escape closes without saving. Model details contain the
+profile-bypass action. Changes affect this session, while profile defaults live
+under **settings**, **providers**, **advanced**.
 
-During session creation, selecting a model advances to the task. Its reasoning
-word opens the same menu. The model lists and composer prefer catalog display
-names, with the API ID as a fallback. The model names browser preference picks
-IDs, lowercase names, or names as the catalog writes them, everywhere, through
-`modelName`, `effortName` and `nameCase` in
+During session creation, selecting a model advances to the task, and its
+reasoning word opens the same menu. Model lists and the composer prefer catalog
+display names, falling back to the API ID. The model names browser preference
+selects IDs, lowercase names, or catalog names everywhere through `modelName`,
+`effortName`, and `nameCase` in
 [`modelEffort.ts`](../web/src/lib/modelEffort.ts). Only IDs join the model and
 its level with a colon. IDs and catalog names both remain searchable, and IDs
 appear in model row tooltips. [Models](models.md#reasoning-defaults) owns
@@ -1260,268 +1378,299 @@ persisted choices and provider resolution.
 
 ## Menus
 
-[`Menu.svelte`](../web/src/lib/Menu.svelte) is the one dropdown: the window
-menu, the view openers' lists (through
+[`Menu.svelte`](../web/src/lib/Menu.svelte) is the shared dropdown used for the
+window menu, view openers' lists (through
 [`MenuButton.svelte`](../web/src/lib/MenuButton.svelte)), the reasoning menu,
-the compaction strategy menu and the image viewer's options. It owns the pane,
-the row style (`.item` buttons and links, or buttons straight in a list item), a
-row's trailing `.note`, closing on an outside press or Escape, the arrow keys,
-and giving the focus back to its button. Opening one focuses the pane, not a
-row, so a click shows no focus ring, unless something inside already took the
-focus. `wide` gives a pane that holds its own content instead of rows, like the
-model picker's search on desktop, the same look without the row-sized width and
-height. Use it for a new dropdown instead of styling another pane. The fold pane
-of a row of controls and the phone's model sheet are not menus.
+the compaction strategy menu, and the image viewer's options. It owns the pane,
+row styling (`.item` buttons and links, or buttons directly inside a list item),
+a row's trailing `.note`, closing on outside press or Escape, arrow-key
+navigation, and returning focus to its button. Opening a menu focuses the pane
+rather than a row so a click shows no focus ring unless an inner control already
+took focus.
+
+The `wide` mode gives a pane holding custom content instead of rows, such as the
+desktop model picker's search, the same look without fixed row sizing. Use
+`Menu.svelte` for any new dropdown instead of styling another pane. The fold
+pane of a control row and the phone's model sheet are not menus.
 
 ## Scrolling tiles
 
+### Columns, focus, and board switching
+
 On a tiled board, [the dock](../web/src/lib/tiles/dock.svelte.ts) uses the
 outermost left and right edges of a column for insertion. The insertion line
-moves a whole column with its width or gives a window taken from a stack or tabs
-its own column at the width it had before the drag. A half-tile preview still
-splits the target.
+moves a whole column with its width, or gives a window taken from a stack or
+tabs its own column at its previous width. A half-tile preview still splits the
+target.
 
-[The layout tree](../web/src/lib/tiles/tree.ts) keeps the widened row's span in
-board-width units. [BoardView](../web/src/lib/tiles/BoardView.svelte) positions
-that row inside a clipped viewport. The board has no scrollbar or pan gesture.
-Each open board keeps its strip offset across board switches. Shift with wheel
-down or up [focuses the next or previous column](../web/src/lib/tiles/focus.ts),
-starting from the selection rather than the pointer. Selecting a fully visible
-window leaves the view still. Selecting a window outside the viewport reveals it
-by its hidden edge. Scrolling inside a chat or code view belongs to that window,
-not the board. Ctrl+Shift with wheel down or up
-[steps through open boards](../web/src/lib/boards.svelte.ts), wrapping at the
+[The layout tree](../web/src/lib/tiles/tree.ts) stores the widened row's span in
+board-width units, and [BoardView](../web/src/lib/tiles/BoardView.svelte)
+positions that row inside a clipped viewport without scrollbars or pan gestures.
+Each open board preserves its strip offset across board switches.
+
+Shift with wheel down or up
+[focuses the next or previous column](../web/src/lib/tiles/focus.ts) starting
+from the selection rather than the pointer. Selecting a fully visible window
+leaves the view still, whereas selecting a window outside the viewport reveals
+it by its hidden edge. Scrolling inside a chat or code view belongs to that
+window rather than the board. Ctrl+Shift with wheel down or up
+[steps through open boards](../web/src/lib/boards.svelte.ts), wrapping at both
 ends.
 
 The optional **Focus on hover** browser preference selects a tiled window when
-the mouse moves into it, without revealing its column. Clicking the same tile
-still reveals it. An editor keeps its typing focus. Moving the view under a
+the mouse moves into it without revealing its column. Clicking the same tile
+still reveals it, editors keep typing focus, and moving the view under a
 stationary pointer does not take selection back from the wheel.
+
+### Resizing tiles and splits
 
 [A Ctrl + right-button grab](../web/src/lib/tiles/resize-grab.ts) fixes the
 edges from the initial press. [The web client](../web/src/main.ts) reserves
-Ctrl + right-click throughout the app and popout documents, even outside a
-board. An unmodified right-click keeps its menu.
+Ctrl + right-click throughout the app and popout documents even outside a board,
+while an unmodified right-click keeps its menu.
+
 [`planResize`](../web/src/lib/tiles/resize.ts) measures the outer column's width
-and the nearest vertical split's height once. Horizontal grabs snap the column
-to half the viewport minus half a gutter, or align the moving edge with either
-visible board edge. A reachable board edge wins over a half-width stop within
-its release distance. Offscreen half-width stops are not offered. The targets
-are measured at press time, before a left-edge drag moves the camera. A
-left-edge drag offsets the view by the width change to keep the opposite edge
-still. The root row can be narrower than the viewport, even with only one
-window. Stacked siblings share the remaining height subject to their minimum
-sizes. When a grab moves a horizontal divider, it can snap to the height of a
-visible divider in the branch immediately to its left or right. Only the grabbed
-stack changes. BoardView draws a labeled guide from the snap held by the resize
-planner. Both axes use the visible board width at the start of the grab. Snaps
-engage within 1.2% of that width (up to 12 CSS pixels) and release past 2% (up
-to 20). The guides are part of the drag preview, never the saved layout. Release
-records one undo step in `Board.finishResize`. Escape or lost capture discards
-the preview.
+and the nearest vertical split's height once at press time, before a left-edge
+drag moves the camera:
+
+- Horizontal grabs snap the column to half the viewport minus half a gutter, or
+  align the moving edge with either visible board edge. A reachable board edge
+  wins over a half-width stop within its release distance, and offscreen
+  half-width stops are not offered. A left-edge drag offsets the view by the
+  width change to keep the opposite edge still. The root row can be narrower
+  than the viewport even with only one window.
+- Vertical grabs resize stacked siblings to share the remaining height subject
+  to their minimum sizes. Moving a horizontal divider can snap to the height of
+  a visible divider in the branch immediately to its left or right, changing
+  only the grabbed stack.
+
+BoardView draws a labeled guide from the snap held by the resize planner. Both
+axes measure against the visible board width at the start of the grab, engaging
+within 1.2% of that width (up to 12 CSS pixels) and releasing past 2% (up to
+20). The guides belong only to the drag preview and are never saved. Releasing
+records one undo step in `Board.finishResize`, while Escape or lost pointer
+capture discards the preview.
 
 Plain drags on [a tiled split handle](../web/src/lib/tiles/SplitView.svelte) use
 the same guides and snap distances. `planGutter` changes only the two shares
-beside the handle. Their total, the strip width, and other shares stay fixed.
-Either side can reach half-width. A stop that would squeeze its neighbor under
-its minimum is not offered. Arrow keys on a focused separator still nudge it
-without snapping, and a double-click still evens the whole split.
+beside the handle while keeping their total, the strip width, and other shares
+fixed. Either side can reach half-width, and stops that would squeeze a neighbor
+below its minimum are omitted. Arrow keys on a focused separator nudge it
+without snapping, and double-clicking evens the whole split.
 
-For a menu that appears on a physical mouse but not in a browser test, add
+For a menu that appears on a physical mouse click but not in a browser test, add
 `?input-trace` to the app URL. The [local readout](../web/src/lib/menu-trace.ts)
-shows the loaded entry bundle, delivered button and modifier events, and whether
-the page canceled the menu. It does not send or store the trace.
+displays the loaded entry bundle, delivered button and modifier events, and
+whether the page canceled the menu without sending or storing the trace.
 
 ## Window zoom
 
-A window's own zoom (Alt with the wheel or a pinch on a canvas, ⌥+, ⌥−, ⌥0, or
-the window menu) is `zoom` in its board data: 50% to 200% in 5% steps, left out
-at 100%. `clampWindowZoom` in
+A window's own zoom (triggered by Alt with the wheel or a pinch on a canvas, ⌥+,
+⌥−, ⌥0, or the window menu) is stored as `zoom` in its board data from 50% to
+200% in 5% steps, omitted at 100%. `clampWindowZoom` in
 [`board.svelte.ts`](../web/src/lib/board.svelte.ts) rounds it on every change
-and on load. A pinch keeps its unrounded zoom while it lasts, so its small steps
-add up instead of rounding away.
+and on load, while an active pinch preserves its unrounded zoom so small steps
+accumulate instead of rounding away.
 
 [`WindowFrame.svelte`](../web/src/lib/nodes/WindowFrame.svelte) lays a zoomed
 body's view out at the body's size divided by the zoom and scales it up with a
-transform, so lines break as they would at that size. Do not zoom a window with
-CSS `zoom`: in Chrome on macOS, every level keeps a new set of font instances,
-about 10 MB for each level a chat visits, and never frees them. The body's
-`--window-zoom` and `board.zoomOf` say what a view is drawn at, for a view that
-undoes the scale, like a canvas that would blur under it.
+CSS transform so lines wrap as they would at that size. Do not zoom a window
+with CSS `zoom`, because in Chrome on macOS every zoom level retains a new set
+of font instances (about 10 MB for each level a chat visits) and never frees
+them. The body's `--window-zoom` and `board.zoomOf` expose the current draw
+scale for views that undo the scale, such as a canvas that would otherwise blur.
 
-The transform has consequences for what a window holds:
+The transform has three layout consequences for what a window holds:
 
-- A `position: fixed` element inside it is placed in the view, not the page. A
-  pane that must leave the window goes in the top layer (a popover or a modal
-  dialog), like `Menu.svelte`'s `float`. The top layer is drawn at the page's
-  scale, not the window's.
+- A `position: fixed` element inside it is positioned relative to the view
+  rather than the page. Any pane that must extend outside the window goes in the
+  top layer (a popover or modal dialog), such as `Menu.svelte`'s `float`, which
+  draws at the page's scale instead of the window's.
 - The wheel scrolls a zoomed window by the same CSS pixels as at 100%, which on
-  screen is the zoom times as far, as on a zoomed canvas.
-- Measure with `getBoundingClientRect` over `offsetWidth`, as
-  [`popover.ts`](../web/src/lib/popover.ts) does, to find the scale an element
-  is drawn at.
+  screen moves `zoom` times as far, matching a zoomed canvas.
+- Measure `getBoundingClientRect` divided by `offsetWidth`, as
+  [`popover.ts`](../web/src/lib/popover.ts) does, to determine the scale an
+  element is drawn at.
 
 ## Personas
 
-Settings → personas uses
-[`PersonasSettings.svelte`](../web/src/lib/settings/PersonasSettings.svelte) to
-create, edit, duplicate, export, and archive catalog entries. Edits send body,
-include paths, metadata, and optional model/effort defaults to the catalog, and
-never write source files. Duplicates start as standalone copies of the saved
-composed instructions, so relative includes from an external import do not break
-in the new scope. Model defaults use the shared model and reasoning selector.
-Reasoning defaults can remain unset or explicitly follow the profile, use the
-model default, or select a supported level through the capability-aware
-EffortBar. Unknown stored explicit levels are kept rather than guessed. Save and
-archive use the ETag of the inspected revision. Conflicts refresh the catalog
-while retaining the error. The composed-instructions preview is read-only, and
-source includes are resolved by the service.
+### Managing the persona catalog
 
-"Reload files..." explicitly scans the selected workspace and personal persona
-folders. The UI reports unchanged items, conflicts, and invalid files rather
-than silently overwriting a catalog revision. Reload does not watch files or
-change existing sessions. The same Settings section can switch a selected idle
-session to a discovered persona or clear it. Model and effort remain unchanged
-unless "Apply available persona defaults" is checked. This is an explicit
-configuration change, so catalog edits and reloads do not live-select a persona.
-The selector loads the full definition before submitting a generic prompt value
-and separate assistant label. Defaults are ordinary explicit model/effort
-fields, not a special core persona option. Successful saves, imports, archives,
-and file reloads refresh the session switcher's choices without discarding an
-in-progress selection.
+Under **personas** in **settings**,
+[`PersonasSettings.svelte`](../web/src/lib/settings/PersonasSettings.svelte)
+creates, edits, duplicates, exports, and archives catalog entries. Edits send
+body, include paths, metadata, and optional model and effort defaults to the
+catalog without writing source files. Duplicates start as standalone copies of
+the saved composed instructions so relative includes from an external import do
+not break in the new scope.
+
+Model defaults use the shared model and reasoning selector. Reasoning defaults
+can stay unset, follow the profile, use the model default, or pick a supported
+level through the capability-aware EffortBar, while unknown stored explicit
+levels stay intact rather than being guessed. Save and archive send the ETag of
+the inspected revision, and conflicts refresh the catalog while preserving the
+error. The composed-instructions preview is read-only, with source includes
+resolved by the service.
+
+"Reload files..." scans the selected workspace and personal persona folders on
+demand, reporting unchanged items, conflicts, and invalid files instead of
+silently overwriting catalog revisions. Reload does not watch files or modify
+existing sessions. The same Settings section can switch a selected idle session
+to a discovered persona or clear it, leaving model and effort unchanged unless
+"Apply available persona defaults" is checked.
+
+Because that switch is an explicit configuration change, catalog edits and
+reloads do not live-select a persona. The selector loads the full definition
+before submitting a generic prompt value and separate assistant label, and
+defaults map to ordinary explicit model and effort fields rather than a special
+core persona option. Successful saves, imports, archives, and file reloads
+refresh the session switcher's choices without discarding an in-progress
+selection.
+
+### Selecting personas in sessions
 
 [`NewSession.svelte`](../web/src/lib/NewSession.svelte) offers persona selection
-before model choice. A workspace change clears the selection and ignores stale
-discovery replies. Model and effort controls stay disabled while discovery is
-pending. A missing optional catalog preserves ordinary creation. A persona's
-model can be selected even when its known profile omits that model from the
-catalog. Explicit model and effort choices still override persona defaults, and
-confirming a model retains a manual effort choice.
+before model choice. Changing the workspace clears the selection and ignores
+stale discovery replies, and model and effort controls stay disabled while
+discovery is pending. A missing optional catalog preserves ordinary creation. A
+persona's model can be selected even when its known profile omits that model
+from the catalog, while explicit model and effort choices still override persona
+defaults and confirming a model retains a manual effort choice.
 
-Historical assistant entries keep a non-default speaker name captured when they
-were written. The history wire omits the ordinary `albedo` name. Clients treat a
-missing name as `albedo`, which uses the global assistant-name setting for
+Historical assistant entries preserve a non-default speaker name captured when
+they were written. The history wire omits the ordinary `albedo` name, so clients
+treat a missing name as `albedo` and apply the global assistant-name setting for
 display rather than the session's current assistant label. Live output uses
 `assistant_name` from the current session configuration. The pinned name also
-labels the ordinary composer placeholder. Notes, moved or locked states keep
-their own placeholders. Application branding, session titles, roles, and model
-display names remain separate. See
-[persona contracts](../extensions/personas/README.md).
+labels the ordinary composer placeholder, while notes, moved, and locked states
+keep their own placeholders. Application branding, session titles, roles, and
+model display names remain separate (see
+[persona contracts](../extensions/personas/README.md)).
 
 ## Settings
 
+### Directory, appearance, and search
+
 In **appearance**, **assistant name** sets the sender label above replies across
 all web and terminal clients connected to the daemon. Press Enter or leave the
-field to save. Clear it to restore `albedo`.
+field to save, or clear it to restore `albedo`.
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.
 The **extensions** directory lists enabled services and extensions with declared
 fields. Choose an entry to configure it, **manage extensions** to change which
 ones are enabled, or **all settings** to search every declaration. The client
 builds [settings panes](extensions.md#settings-panes) from the global inventory
-and field declarations. The
-[page heading](../web/src/lib/settings/SettingsHeading.svelte) displays them
-with the scope. Use the
+and field declarations. Use the
+[page heading](../web/src/lib/settings/SettingsHeading.svelte) to display them
+with their scope, the
 [settings pane](../web/src/lib/settings/SettingsPane.svelte) for vertical
 spacing, [panels](../web/src/lib/settings/SettingsPanel.svelte) for related
 controls, and the [empty state](../web/src/lib/settings/SettingsEmpty.svelte)
 when a connection needs setup.
 
-In **appearance**, theme and colour presets come first. Expand **custom
-colours** for individual colours and theme import or export. **text** groups
-sizes and font families. **layout** groups controls by canvas and boards,
-sidebar, and chat windows.
+In **appearance**, theme and colour presets come first, followed by an
+expandable **custom colours** section for individual colours and theme import or
+export. **text** groups sizes and font families, while **layout** groups
+controls by canvas and boards, sidebar, and chat windows.
 
-[`prefs.svelte.ts`](../web/src/lib/prefs.svelte.ts) keeps the appearance in step
+[`prefs.svelte.ts`](../web/src/lib/prefs.svelte.ts) keeps appearance in sync
 once the workspace loads. Before that,
-[`first-paint.ts`](../web/src/first-paint.ts) applies the saved theme, colours,
-text sizes, and font stacks, so the pairing screens and the startup error use
-them. The Vite build bundles it into the inline script in
-[`index.html`](../web/index.html), which runs before the first paint, and the
-content policies allow that script by its hash. It reads the text sizes and font
-stacks with the workspace's own rules in [`type.ts`](../web/src/lib/type.ts) and
-[`fonts.ts`](../web/src/lib/fonts.ts). It only reads storage, and it must import
-nothing but such pure rules: never boards, the API client, or Svelte state.
-[`fonts.test.mjs`](../web/scripts/fonts.test.mjs) checks that it writes the
-stacks the workspace writes.
+[`first-paint.ts`](../web/src/first-paint.ts) applies saved theme, colours, text
+sizes, and font stacks so the pairing screens and startup error use them. The
+Vite build bundles `first-paint.ts` into the inline script in
+[`index.html`](../web/index.html) to run before first paint, and the content
+security policies allow that script by hash.
+
+`first-paint.ts` reads text sizes and font stacks using the workspace's pure
+rules in [`type.ts`](../web/src/lib/type.ts) and
+[`fonts.ts`](../web/src/lib/fonts.ts). Keep it limited to storage reads and pure
+formatting modules, never importing boards, the API client, or Svelte state.
+[`fonts.test.mjs`](../web/scripts/fonts.test.mjs) verifies that it writes the
+same stacks as the workspace.
 
 In [all settings](../web/src/lib/settings/ConfigurationSettings.svelte), expand
-a category to edit its fields, or filter to see matching fields across
-categories. Collapsing a category or filtering the form keeps pending edits.
-Save and revert apply to all edits.
+a category to edit its fields, or filter to view matching fields across
+categories. Collapsing a category or filtering the form keeps pending edits, and
+save and revert apply to all edits.
 
-The [sidebar icons](../web/src/lib/settings/SettingsIcon.svelte) use Lucide. The
-extensions directory lists tools by name.
-
-Use the grouped sidebar in a wide window or the section picker in a narrow
-window. Model accounts live under **providers**. For a service account, open
-**extensions** and choose the tool. See the
+The [sidebar icons](../web/src/lib/settings/SettingsIcon.svelte) use Lucide, and
+the extensions directory lists tools by name. Use the grouped sidebar in a wide
+window or the section picker in a narrow window. Model accounts live under
+**providers**, whereas service accounts live inside each tool under
+**extensions**. Follow the
 [client conventions](contributing.md#preserve-client-conventions) for settings
 labels. Other settings pages include
 [web search](../extensions/web_search/README.md),
 [webhooks](../extensions/webhooks/README.md), and
 [Discord](../extensions/discord/README.md). Their services enforce the
-corresponding daemon-side rules. A client view is not an authorization boundary.
+corresponding daemon-side rules, because a client view is not an authorization
+boundary.
+
+### Accounts, rotation, and sign-in
 
 [`AccountsSettings.svelte`](../web/src/lib/settings/AccountsSettings.svelte)
-shows provider accounts grouped by service: Claude, ChatGPT and Gemini first,
-other sign-in services, then one API keys group. On first run, the same provider
-list offers every model sign-in the browser supports and a separate option for
-an API key or endpoint. The service names and model blurbs live in one table,
-`services` in [`providers.ts`](../web/src/lib/settings/providers.ts). Profiles,
-setups, endpoints and protocols stay reachable only under Advanced, which reuses
-the per-provider
+displays provider accounts grouped by service (Claude, ChatGPT, and Gemini
+first, then other sign-in services, then one API keys group). On first run, the
+list offers every model sign-in the browser supports plus a separate option for
+an API key or endpoint. Service names and model blurbs live in `services` in
+[`providers.ts`](../web/src/lib/settings/providers.ts). Profiles, setups,
+endpoints, and protocols stay under **Advanced**, which reuses
 [`ProviderCard.svelte`](../web/src/lib/settings/ProviderCard.svelte) and
 [`ConnectProvider.svelte`](../web/src/lib/settings/ConnectProvider.svelte). Do
-not show profile or provider wording outside Advanced.
+not show profile or provider wording outside **Advanced**.
 
-Rotation is set per service, while the daemon stores it per profile.
-[`accounts.ts`](../web/src/lib/settings/accounts.ts) owns the mapping. It reads
-the order and mode from the service's lead profile (the default profile when it
-is that service's, else the first that rotates, else the first). A write is one
-settings patch that gives every following profile of the service the same
-`account_ids`, `rotation` and a cleared `account_id`. Profiles pinned with
-`account_id`, and profiles answering with a key saved on themselves, do not
-follow. [`accounts.test.mjs`](../web/scripts/accounts.test.mjs) checks these
-choices. Keep the mapping there rather than in the page.
+Rotation is configured per service in the UI, while the daemon stores it per
+profile. [`accounts.ts`](../web/src/lib/settings/accounts.ts) owns the mapping,
+reading the order and mode from the service's lead profile (the default profile
+when it belongs to that service, otherwise the first rotating profile, otherwise
+the first profile).
 
-Sign-ins run inline as a row of their service's group through
-[`SignInRow.svelte`](../web/src/lib/settings/SignInRow.svelte), which shares
+Writing updates every following profile of the service in one settings patch
+with the same `account_ids`, `rotation`, and a cleared `account_id`. Profiles
+pinned with `account_id` and profiles using a key saved on themselves do not
+follow. [`accounts.test.mjs`](../web/scripts/accounts.test.mjs) verifies those
+rules, so keep the mapping logic in `accounts.ts` rather than in the page.
+
+Sign-ins run inline as a row inside their service's group through
+[`SignInRow.svelte`](../web/src/lib/settings/SignInRow.svelte), sharing
 [`SignInFlow`](../web/src/lib/settings/sign-in-flow.svelte.ts) with
-`SignIn.svelte`. The page asks nothing else on a sign-in: when it completes, the
-page reloads `/auth` and the providers group, because the daemon creates or
-joins the service's profiles (see [authentication](auth.md)). Sign out never
-asks the page to repair profiles first. Its confirmation states what happens
-next. [`ToolSignIns.svelte`](../web/src/lib/settings/ToolSignIns.svelte) shows
-the selected tool's service accounts (`kind: service`) alongside its settings. A
-saved account remains accessible when its extension stops offering sign-in.
+`SignIn.svelte`. When a sign-in completes, the page reloads `/auth` and the
+providers group because the daemon creates or joins the service's profiles (see
+[authentication](auth.md)). Sign out never asks the page to repair profiles
+first, and its confirmation states what happens next.
+[`ToolSignIns.svelte`](../web/src/lib/settings/ToolSignIns.svelte) renders the
+selected tool's service accounts (`kind: service`) alongside its settings, and a
+saved account stays accessible even if its extension stops offering sign-in.
 
 The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
-client's ordering and recovery obligations. [OpenAPI](../docs/openapi.yaml) owns
-its wire shapes.
+client's ordering and recovery obligations, while
+[OpenAPI](../docs/openapi.yaml) owns its wire shapes.
 
 ## Board parking and catalog cache
 
-[`hosts.ts`](../web/src/lib/tiles/hosts.ts) keeps windows of up to
-`prefs.keptBoards` (1-6, default 3: active plus two parked, configured under
-Settings → Layout) recently visited open boards parked in its off-screen
-`#parking` container (`visibility: hidden`, `contain: strict`) across board
-switches instead of unmounting them. Chats, scroll offsets, iframes, and WebGL
-terminals survive board switches and reattach with `moveBefore`. Closing a
+[`hosts.ts`](../web/src/lib/tiles/hosts.ts) keeps up to `prefs.keptBoards`
+recently visited open boards (1-6, defaulting to 3 for the active board plus two
+parked boards, configured under **layout** in **settings**) parked in an
+off-screen `#parking` container (`visibility: hidden`, `contain: strict`) across
+board switches instead of unmounting them. Chats, scroll offsets, iframes, and
+WebGL terminals survive board switches and reattach with `moveBefore`. Closing a
 window, closing a board tab, or deleting a board drops them so `#collect`
-unmounts them on the next frame. The board being left is parked before it goes:
-the setter of `boards.active` calls `hosts.shelter(id, false)`, because Svelte
-takes the board view, and every slot in it, out of the page in the same flush,
-and Chrome clamps a scroller carried out of the page that way to its top before
-`release` can park it. `shelter`'s `back` false keeps those windows parked
-instead of putting them back into slots that are about to go. A parked host also
-carries its own `visibility: hidden`, cleared after it moves back into a slot.
-Without that, Chrome can keep the parking's inherited `visibility: hidden` on a
-host that `moveBefore` returns to its slot, and the window stays invisible. A
-window in a slot reads its owning board via `windowBoard()` in
-[`boards.svelte.ts`](../web/src/lib/boards.svelte.ts) (`BOARD_CONTEXT` set in
+unmounts them on the next frame.
+
+The board being left must be parked before Svelte unmounts it. The setter of
+`boards.active` calls `hosts.shelter(id, false)` first because Svelte removes
+the board view and all its slots from the page in a single flush, and Chrome
+resets a detached scroller to the top before `release` could park it. Passing
+`back` as `false` keeps those windows parked instead of returning them to slots
+about to unmount.
+
+Each parked host also sets its own `visibility: hidden` and clears it after
+moving back into a slot so Chrome does not preserve `#parking`'s inherited
+`visibility: hidden`. A slotted window reads its owning board via
+`windowBoard()` in [`boards.svelte.ts`](../web/src/lib/boards.svelte.ts)
+(`BOARD_CONTEXT` from
 [`WindowSlot.svelte`](../web/src/lib/tiles/WindowSlot.svelte)) rather than
-`boards.board`, so parked windows stay isolated from the active board.
+`boards.board`, keeping parked windows isolated from the active board.
 
 `profiles()` and `models()` in [`api.ts`](../web/src/lib/api.ts) coalesce
 concurrent calls and keep a 10 s cache cleared on `providers` ETag updates and
@@ -1536,120 +1685,129 @@ A busy session's face, [`LiveFace.svelte`](../web/src/lib/LiveFace.svelte),
 steps on one shared clock in [`live.svelte.ts`](../web/src/lib/live.svelte.ts).
 Every frame of its animation sits laid out in one grid cell, and a tick only
 moves the colour to the next one. Changing the face's text instead lays out the
-whole page and makes Chrome hit-test it again for hover. Toggling visibility
-skips the layout but rebuilds the compositor layers. Both cost the page a frame
-of main-thread work twice a second for every streaming session in the rail.
-Giving the face its own compositing layer does not help. The `animateFaces`
-browser preference ("animate session faces") and
+whole page and makes Chrome hit-test it again for hover, while toggling
+visibility skips layout but rebuilds compositor layers. Either alternative costs
+a frame of main-thread work twice a second for every streaming session in the
+rail, even with a dedicated compositing layer.
+
+The `animateFaces` browser preference ("animate session faces") and
 `prefers-reduced-motion: reduce` hold every face on its first frame and stop the
-clock. Offscreen faces and hidden tabs pause it too.
+clock. Offscreen faces and hidden tabs pause the clock too.
 
-The `blinkCursor` preference ("blink terminal cursor") is xterm's `cursorBlink`
-in [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte), read when a terminal
-opens.
+The `blinkCursor` preference ("blink terminal cursor") controls xterm's
+`cursorBlink` option in [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte),
+read when a terminal opens.
 
-A chat that follows the end of a running turn hides an overlay scrollbar, which
-otherwise fades in and out on every streamed update.
-[`scrollbars.ts`](../web/src/lib/scrollbars.ts) tells overlay scrollbars from
-ones with a gutter, as Chrome draws on Linux and Windows. A gutter scrollbar
-stays, since hiding it would reflow the chat at the start and end of each turn.
+A chat following the end of a running turn hides an overlay scrollbar that would
+otherwise fade in and out on every streamed update.
+[`scrollbars.ts`](../web/src/lib/scrollbars.ts) distinguishes overlay scrollbars
+from gutter scrollbars (such as Chrome draws on Linux and Windows), keeping
+gutter scrollbars visible so hiding them does not reflow the chat at the start
+and end of each turn.
 
 ## Terminals
 
 The browser's terminal views attach over the WebSocket route in
 [`http_terminals.gleam`](../apps/albedo/src/albedo/http/http_terminals.gleam).
-The socket attaches from its first message, not from Mist's `on_init`. Mist
-closes a socket whose `on_init` takes over 500 ms, and starting a terminal waits
-for its PTY helper, which a loaded host can take longer than that to launch. The
-[terminal manager](../apps/albedo/src/albedo/commands/terminals.gleam) is one
-registered process that maps terminal ids to workers and allows at most 32
-terminals. Each worker owns a `python/albedo_pty.py` port. It keeps the last 256
-KiB of output for reattachment. It serves attach, resize, input, signal and stop
-before PTY output. When the shell exits on its own, the
-[PTY helper](../python/albedo_pty.py) waits for output credit and drains pending
-bytes before sending the exit frame. A watcher that falls behind gets its output
-held, at most 64 KiB, with a marker for skipped bytes. An unwatched terminal is
-stopped after 30 minutes, or 5 minutes once its shell exits. Keep terminal
-policy in the Gleam module and open the port through
+The socket attaches from its first message rather than Mist's `on_init`, because
+Mist closes any socket whose `on_init` takes over 500 ms and a loaded host can
+take longer than that to launch a PTY helper.
+
+The [terminal manager](../apps/albedo/src/albedo/commands/terminals.gleam) is a
+single registered process mapping terminal IDs to workers and allowing at most
+32 terminals. Each worker owns a `python/albedo_pty.py` port, keeps the last 256
+KiB of output for reattachment, and serves attach, resize, input, signal, and
+stop before PTY output.
+
+When the shell exits on its own, the [PTY helper](../python/albedo_pty.py) waits
+for output credit and drains pending bytes before sending the exit frame. A
+watcher that falls behind has at most 64 KiB of output buffered alongside a
+marker for skipped bytes. An unwatched terminal stops after 30 minutes, or 5
+minutes once its shell exits. Keep terminal policy in the Gleam module and open
+the port through
 [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
 An attach with `restart=true` stops the terminal's worker and starts a new
 shell. [`PtyClient`](../web/src/lib/terminals.svelte.ts) sends it for one attach
 only, after an explicit restart while disconnected. Its `reconnect` attaches to
-the same shell, and the error banner's retry uses it. Automatic reconnects after
-a dropped socket never replace the shell. Do not keep restart in options that
-later attaches reuse.
+the same shell (used by the error banner's retry), and automatic reconnects
+after a dropped socket never replace the shell. Do not keep `restart` in options
+that later attaches reuse.
 
 [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte) draws with xterm's WebGL
-renderer. Its cursor blinks from a 600 ms timer, whereas the DOM renderer's CSS
-blink animation keeps a focused page drawing 60 frames a second. Chrome keeps 16
-WebGL contexts per page and takes the oldest back when another is made. On
-`onContextLoss`, `PtyView.svelte` disposes the addon and the terminal stays on
-the DOM renderer, keeping its buffer. A browser without WebGL2 starts on the DOM
+renderer using a 600 ms blink timer, whereas the DOM renderer's CSS blink
+animation keeps a focused page drawing at 60 frames per second. Because Chrome
+keeps 16 WebGL contexts per page and evicts the oldest when creating another,
+`onContextLoss` disposes the addon so the terminal falls back to the DOM
+renderer while keeping its buffer. A browser without WebGL2 starts on the DOM
 renderer. Each WebGL terminal holds its own glyph atlas and canvas, so many open
-terminals cost more memory than they do on the DOM renderer.
+terminals use more memory than on the DOM renderer.
 
-A canvas scaled with its window is a stretched bitmap, so a terminal on the
-board undoes the zoom it is drawn at, `zoomOf` its window: its box is that many
-times larger and scaled back down, and its font that many times bigger. Its text
-is then drawn at screen resolution, and pointer events land on the right cells:
-xterm divides a pointer's offset on screen by its unscaled cell size. The font
-follows 150 ms after the zoom stops changing, so a pinch stretches the old
-bitmap and rebuilds the glyph atlas once. This relies on the window's body being
-scaled with a transform: a CSS-zoomed ancestor changes the device-pixel size
-xterm reads for its canvas, and the text blurs.
+Because a canvas scaled with its window turns into a stretched bitmap, a
+board-mounted terminal undoes its window's `zoomOf`. Its box is `zoom` times
+larger and scaled back down, and its font is `zoom` times bigger, so text
+renders at screen resolution and pointer events land on the right cells when
+xterm divides pointer offsets by its unscaled cell size.
 
-A bitmap at a fraction of a pixel is sampled between pixels and blurs too, and a
-canvas's pan and zoom leave windows at any position. 150 ms after a pointer,
-key, wheel or resize event, or a change of the canvas's view, the terminal
-nudges its box by under a device pixel so its canvas starts on the pixel grid.
-The window's zoom and the terminal's undoing of it multiply to a hair off 1 at
-most zooms, which Chrome smooths as a scaled bitmap, so while the zoom holds
-still the canvas is sampled nearest-neighbour (`image-rendering: pixelated`). A
-pinch in progress stays smooth.
+The font size updates 150 ms after zoom stops changing so a pinch stretches the
+old bitmap during the gesture and rebuilds the glyph atlas once. This relies on
+scaling the window's body with a CSS transform, because a CSS-zoomed ancestor
+alters the device-pixel size xterm reads and blurs the text.
+
+A bitmap positioned on a fractional pixel is also sampled between pixels and
+blurs, and canvas pan and zoom place windows at arbitrary positions. To fix
+alignment, 150 ms after a pointer, key, wheel, or resize event, or a canvas view
+change, the terminal nudges its box by under a device pixel to start its canvas
+on the pixel grid. Because the window's zoom and the terminal's inverse scale
+multiply to nearly 1 at most zoom steps, Chrome would smooth it as a scaled
+bitmap, so when zoom is idle the canvas sets `image-rendering: pixelated`, while
+an active pinch stays smooth.
 
 ## Moving a session
 
 `/cd` to another host's folder opens the
 [question dialog](../web/src/lib/chat/CdDialog.svelte). Its state lives in
-[`cd.svelte.ts`](../web/src/lib/chat/cd.svelte.ts), which mirrors the
-[terminal's question box](tui.md#moving-a-session). It asks the daemon's
+[`cd.svelte.ts`](../web/src/lib/chat/cd.svelte.ts), mirroring the
+[terminal's question box](tui.md#moving-a-session). It calls the daemon's
 preflight, then starts and follows the move.
 
-A target that can't take this daemon's data refuses in the preflight or when a
-move reaches staging. `refusal` reads `transfer_target_older`,
-`transfer_extension_unavailable` and `transfer_unsupported` in the terminal's
-words. Only an older target is asked to update albedo. The target's own words,
-which name what it lacks, follow in smaller monospace text for debugging. Other
-refusals show their reason as it came. The rules behind the codes are in
-[moves between versions](workspaces.md#moves-between-versions).
+A target that cannot take this daemon's data refuses during preflight or
+staging. `refusal` translates `transfer_target_older`,
+`transfer_extension_unavailable`, and `transfer_unsupported` into the terminal's
+wording, asking only an older target to update Albedo. The target's own message
+naming what it lacks appears below in smaller monospace text for debugging,
+while other refusals display their reason directly. See
+[moves between versions](workspaces.md#moves-between-versions) for the rules
+behind those codes.
 
 ## Text sizes and weights
 
-[`app.css`](../web/src/app.css) owns the type scale: eight sizes (`--type-2xs`
-10px through `--type-3xl` 24px) and three weights (`--weight-regular`,
-`--weight-medium`, `--weight-strong`). Write every font size as one step times
-the scale of the surface it sits on, `calc(var(--type-sm) * var(--ui-scale))`
-for the chrome or `* var(--canvas-scale)` inside canvas windows.
-[`type.ts`](../web/src/lib/type.ts) sets both scales from the text size
-settings.
+[`app.css`](../web/src/app.css) defines the type scale across eight sizes
+(`--type-2xs` at 10px through `--type-3xl` at 24px) and three weights
+(`--weight-regular`, `--weight-medium`, and `--weight-strong`). Write every font
+size as one step multiplied by the region's scale,
+`calc(var(--type-sm) * var(--ui-scale))` for chrome or `* var(--canvas-scale)`
+inside canvas windows. [`type.ts`](../web/src/lib/type.ts) sets both scales from
+the text size settings.
 
-Each size and weight of a system font is a font instance the browser keeps for
-the life of the page, about a megabyte each on macOS. Do not add sizes between
-the steps, `em` or percentage sizes that multiply a parent's, or fluid sizes
-such as `clamp()` with `cqw` or `vw`: each mints instances of its own. Bold
-elements (`b`, `strong`, `th`, headings) take `--weight-strong` instead of the
-browser's 700. Phone inputs keep a 16px minimum so iOS does not zoom into them.
+Because the browser retains a font instance for each system font size and weight
+for the life of the page (about 1 MB each on macOS), do not add sizes between
+the steps, `em` or percentage sizes that multiply a parent's size, or fluid
+sizes such as `clamp()` with `cqw` or `vw`. Bold elements (`b`, `strong`, `th`,
+and headings) take `--weight-strong` instead of the browser's default 700, and
+phone inputs keep a 16px minimum so iOS does not zoom into them.
 
 iOS 26 and later blur the top of an installed web app under the status bar.
-WebKit skips the blur when the topmost box at the middle of the top edge is
-fixed or sticky, nearly full width, more than 10px tall, and has a background
-colour. `.top-edge` in [index.html](../web/index.html) and
-[app.css](../web/src/app.css) is that box, and it paints nothing. The status bar
-takes the colour the strip declares, so the strip names the colour of the bar
-under it in each layout. Do not add `apple-mobile-web-app-status-bar-style` with
-`black-translucent`, which keeps the blur. Do not put a narrow fixed element
-over the top centre of the page above `--z-top-edge`.
+WebKit skips that blur when the topmost box at the center of the top edge is
+fixed or sticky, nearly full width, taller than 10px, and has a background
+colour.
+
+`.top-edge` in [index.html](../web/index.html) and [app.css](../web/src/app.css)
+provides that box without painting anything, so the status bar takes the
+declared strip colour matching the bar beneath it in each layout. Do not add
+`apple-mobile-web-app-status-bar-style` with `black-translucent` (which keeps
+the blur), and do not place a narrow fixed element over the top center of the
+page above `--z-top-edge`.
 
 ## Manual web review
 

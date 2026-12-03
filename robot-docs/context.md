@@ -26,31 +26,32 @@ captures the prepared request, and
 the snapshot.
 
 The compaction information carries the request's `size`, a
-[`size.Total`](../packages/albedo_model/src/albedo_model/size.gleam) the
-strategy reported, as an object: `tokens`, the `measured` part with its source
+[`size.Total`](../packages/albedo_model/src/albedo_model/size.gleam) reported by
+the strategy, or `null` while the strategy has none. When present, `size` is an
+object containing `tokens`, the `measured` part with its source
 (`count_endpoint` or `reported_usage`), and the `estimated` part with its
-correction. It is null while the strategy has none. Clients show each part for
-what it is and label the estimate, and they do not recover how a number was
-taken from text.
+correction. Clients show each part for what it is and label the estimate,
+without reconstructing how a count was derived from text.
 
-A ready summary's `media_tokens` gives the tokens the request's pictures, audio
-and video take, by kind, priced on the request's route with
-[`size.image_tokens`](../packages/albedo_model/src/albedo_model/size.gleam), the
-pricer sizing uses: pictures by tiles, clips by how long they play where the
-wire publishes a rate (see [media](media.md#formats-and-limits)). The numbers
-are before any correction. Only what the request carries counts: clips a
-compaction summarized or a model does not read are left out. A client cannot
-price a clip itself, since it does not know how long the clip plays. The web
-context meter weighs its images, audio and video slices by these numbers, and
-falls back to its own estimate from the history only for a daemon that does not
-send them.
+A ready summary's `media_tokens` gives the tokens used by the request's
+pictures, audio, and video by kind, priced on the request's route with
+[`size.image_tokens`](../packages/albedo_model/src/albedo_model/size.gleam). The
+pricer prices pictures by tiles and clips by how long they play where the wire
+publishes a rate (see [media](media.md#formats-and-limits)), before applying any
+correction. Only media carried by the request counts, so clips a compaction
+summarized or a model does not read are left out.
+
+A client cannot price a clip itself because it does not know how long the clip
+plays. The web context meter therefore weighs its images, audio, and video
+slices using these numbers, falling back to its own estimate from the history
+only for a daemon that omits them.
 
 ## Selected prompts
 
 A session uses the resolved [prompt value](prompts.md) captured at creation or
 its latest explicit prompt change. It does not resolve a catalog ID or read
 source paths again. The main instructions compose with the core harness, enabled
-extension/tool instructions, and workspace conventions. Assistant display
+extension and tool instructions, and workspace conventions. Assistant display
 identity is separate configuration. Neither a prompt source label nor a filename
 becomes an identity instruction automatically.
 
@@ -61,7 +62,7 @@ loading and source invalidation. Clearing the main override restores that path.
 
 Snapshots survive restarts, forks, rewind archives, and transfer without a
 catalog or source files at the destination. Compaction changes conversation
-history, not the pinned main instructions. An idle prompt change rebuilds
+history, not the pinned main instructions. An idle prompt change rebuilds the
 composition and releases the old prompt pin for the next request. Stored legacy
 persona snapshots retain their former effective identity instructions and
 historical assistant labels.

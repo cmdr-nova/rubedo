@@ -71,24 +71,29 @@ take, asked of its count endpoint, or `None` for a route that has none. Nothing
 estimates a count in its place.
 [`sdk/token_count`](../packages/albedo_sdk/src/albedo_sdk/token_count.gleam)
 posts the body the provider extension encoded and reads the number at the path
-its `Endpoint` names. A refusal comes back as the provider's own error. An
-endpoint says what a refusal means: `NotFound` marks the route absent for a day
-on a 404 or 405, and `AnyRefusal` does on any refusal, for a credential the
-endpoint is not documented to take. The two are remembered apart.
+its `Endpoint` names. A refusal comes back as the provider's own error. Each
+endpoint defines what a refusal means, and those two states are remembered
+apart. `NotFound` marks the route absent for a day on a 404 or 405, and
+`AnyRefusal` marks it absent on any refusal for a credential the endpoint is not
+documented to take.
 
-OpenAI profiles that speak Responses ask `/responses/input_tokens`, and Mistral
-asks the same path with its history bridged to Responses items. Anthropic API
-keys ask `/messages/count_tokens`. A Claude subscription asks the same on
-`api.anthropic.com` in Claude's identity encoding, with its billing block's
-placeholder digits and `AnyRefusal`. Vertex asks the model's `:countTokens` with
-the Gemini contents, system instruction and tools.
-[Google AI Studio](#google-ai-studio-wire) uses the native Developer API's count
-wrapper. Bedrock asks `CountTokens` on bedrock-runtime with a Converse input or
-Claude's InvokeModel body, signed over the exact body with the
-[`aws_sigv4`](workspace-packages.md) package.
+Providers use these count endpoints:
 
-Antigravity, Codex, GitHub Copilot, OpenCode Go and Zen, and Perplexity count
-nothing, and each says why where its upstream is built.
+- OpenAI profiles that speak Responses ask `/responses/input_tokens`, and
+  Mistral asks the same path with its history bridged to Responses items.
+- Anthropic API keys ask `/messages/count_tokens`. A Claude subscription asks
+  the same path on `api.anthropic.com` in Claude's identity encoding, with its
+  billing block's placeholder digits and `AnyRefusal`.
+- Vertex asks the model's `:countTokens` with the Gemini contents, system
+  instruction, and tools.
+- [Google AI Studio](#google-ai-studio-wire) uses the native Developer API's
+  count wrapper.
+- Bedrock asks `CountTokens` on `bedrock-runtime` with a Converse input or
+  Claude's InvokeModel body, signed over the exact body with the
+  [`aws_sigv4`](workspace-packages.md) package.
+
+Antigravity, Codex, GitHub Copilot, OpenCode Go, OpenCode Zen, and Perplexity
+count nothing, and each states why where its upstream is built.
 
 ## Google AI Studio wire
 
@@ -112,17 +117,19 @@ shared
 and [Claude's](../extensions/claude/src/albedo_ext_claude/wire.gleam), build
 their content from
 [`albedo_anthropic/content`](../packages/albedo_anthropic/src/albedo_anthropic/content.gleam),
-whose opaque blocks cannot hold one: `content.text` gives no block for empty
-text, and `content.recorded` drops the empty text blocks a stream may record
-when native replay sends the rest of a turn's blocks back as they were read.
+whose opaque blocks cannot hold an empty block. `content.text` produces no block
+for empty text, and `content.recorded` drops empty text blocks recorded by a
+stream when native replay sends the rest of a turn's blocks back as they were
+read.
+
 Native replay is validated against the transcript first, so signed and redacted
 thinking and matched tool calls stay native. An input with no block adds no
-message, and a tool result with no content is the empty string. Stored history
-is not rewritten.
+message, and a tool result with no content becomes the empty string. Stored
+history is not rewritten.
 
 An input's cache mark goes on the last block it encodes. `content.marks_tail`
-decides whether a request's last input carries one, for the encoders and for
-their `cache_marks` alike, so the marks the ledger records are the ones the body
+decides whether a request's last input carries one, for both the encoders and
+their `cache_marks`, so the marks recorded by the ledger match what the body
 sends.
 
 ## Responses system prompt
@@ -143,7 +150,7 @@ not move the prompt back into `instructions` for caching. Use `instructions`
 only for guidance that applies to one request.
 
 Two paths still send `instructions`. The
-[count body](../packages/albedo_openai/src/albedo_openai/count.gleam) does,
+[count body](../packages/albedo_openai/src/albedo_openai/count.gleam) does
 because counting caches nothing, and Mistral's count endpoint shares that body.
 Perplexity's
 [Agent API wire](../extensions/perplexity/src/albedo_ext_perplexity/wire.gleam)
@@ -161,7 +168,7 @@ rewritten.
 - The OpenAI-compatible
   [request encoder](../packages/albedo_openai/src/albedo_openai/request.gleam)
   sends `"{}"` through
-  [`replay.repair`](../packages/albedo_openai/src/albedo_openai/replay.gleam),
+  [`replay.repair`](../packages/albedo_openai/src/albedo_openai/replay.gleam)
   for Chat Completions, Responses, and the chat-to-Responses bridge.
   Perplexity's
   [wire](../extensions/perplexity/src/albedo_ext_perplexity/wire.gleam) uses the
@@ -189,48 +196,49 @@ next model step. See
 client header values before transport. The pump in the
 [`albedo_model_stream`](workspace-packages.md#current-packages) package,
 [`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam),
-handles streaming exchanges over the `Transport` its caller passes: the
-connection options and a cap every budget is held to.
+handles streaming exchanges over the `Transport` its caller passes, which holds
+the connection options and a cap enforced on every budget.
 [`network_context.transport`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
-builds it in the sending process, with the cap `ALBEDO_PROVIDER_TIMEOUT_MS` sets
-when that is set. Every provider wire passes `network_context.transport()` where
-it calls `albedo_openai.exchange`, `http.exchange`, or `http.with_body`. The
+builds it in the sending process, applying the cap set by
+`ALBEDO_PROVIDER_TIMEOUT_MS` when configured. Every provider wire passes
+`network_context.transport()` where it calls `albedo_openai.exchange`,
+`http.exchange`, or `http.with_body`. The
 [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam) workspace package
-is the streaming client, and exposes both ordinary receive and deadline-based
+is the streaming client and exposes both ordinary receive and deadline-based
 receive functions. Do not assume every stream wait has a timeout. See
 [workspace packages](workspace-packages.md) for its interface.
 
 The
 [openai extension](../extensions/openai/src/albedo_ext_openai/extension.gleam)
-tells an OpenAI-compatible endpoint who sent a turn or title request:
-`user-agent: albedo`, as its `/models` request already says, and the session in
+identifies a turn or title request to an OpenAI-compatible endpoint with
+`user-agent: albedo` (matching its `/models` request) and the session ID in
 `session-id`. A gateway in front of several upstream accounts keeps a
-conversation on one account and prompt cache by that header. A session id that
-is not plain header text (letters, digits, `-`, `.`, `_`) sends no `session-id`.
-The request body gains no field: a strict compatible server refuses fields it
-does not know.
+conversation on one account and prompt cache using that header. If a session ID
+is not plain header text (letters, digits, `-`, `.`, `_`), no `session-id`
+header is sent. The request body gains no extra field because a strict
+compatible server refuses unknown fields.
 
-A caller opens a connection with `albedo_http.Options`: the route, the trusted
-roots, and an optional admission check. The client reads no settings,
-environment, or process state of its own. Provider requests and other albedo
+A caller opens a connection with `albedo_http.Options`, providing the route, the
+trusted roots, and an optional admission check. The client reads no settings,
+environment, or process state of its own. Provider requests and other Albedo
 traffic take
 [`network_context.connection_options`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam),
-directly or inside its `transport`, the calling process's
-[outbound route](network.md) with the roots albedo's
-[trust policy](../apps/albedo/src/albedo/network/trust.gleam) keeps, which the
-host lends through [host resources](runtime.md#host-resources). Do not open
-albedo's outbound connections with `albedo_http.options()`, which connects
-directly and trusts OTP's store unfiltered.
+directly or inside its `transport`, combining the calling process's
+[outbound route](network.md) with the roots kept by Albedo's
+[trust policy](../apps/albedo/src/albedo/network/trust.gleam) (lent by the host
+through [host resources](runtime.md#host-resources)). Do not open Albedo's
+outbound connections with `albedo_http.options()`, which connects directly and
+trusts OTP's store unfiltered.
 
 The
 [connection coordinator](../packages/albedo_http/src/albedo_http/connect.gleam)
 dials a hostname over IPv4 first and over IPv6 beside it once IPv4 has failed or
-has taken 250 ms, the connection attempt delay of RFC 8305. Both dialed at once,
-a server that answers on both families saw a second connection beside most
-requests, closed before a byte was sent. HTTPS selects the first connection that
-completes certificate verification, so a failed or stalled TLS handshake on one
-family does not discard a usable connection on the other. IP literals use only
-their own address family.
+has taken 250 ms, the connection attempt delay of RFC 8305. When both were
+dialed at once, a server answering on both families saw a second connection
+beside most requests that closed before a byte was sent. HTTPS selects the first
+connection that completes certificate verification, so a failed or stalled TLS
+handshake on one family does not discard a usable connection on the other. IP
+literals use only their own address family.
 
 The client owns the request flow, pooled reuse, the replay rules, and each
 connection's state.
@@ -238,23 +246,24 @@ connection's state.
 response bodies, and the
 [connection pool](../packages/albedo_http/src/albedo_http/pool.gleam) keeps
 finished connections for the next request to the same host, route, and roots.
+
 [`albedo_http/body`](../packages/albedo_http/src/albedo_http/body.gleam) owns a
 body's plan, its length, whether it may be compressed, and its streaming write.
 A body is iodata that may carry a deferred part, read only while it is written,
-and one digest part, computed over the whole body. Its writer reports a refused
-send as `SendError`, so the error keeps the socket reason, and a broken body
-rule as a typed `Invalid`. The
+and one digest part, computed over the whole body. The writer reports a refused
+send as `SendError` with the socket reason, and it reports a broken body rule as
+a typed `Invalid`. The
 [native adapter](../packages/albedo_http/src/albedo_http_ffi.erl) keeps only the
 receive that waits on one socket and the walk over untyped body iodata.
 
 Albedo builds its two kinds of part on that interface. A stored image's payload
 is a deferred part of its known base64 size, which
 [`types.base64_string` and `types.data_url`](../packages/albedo_model/src/albedo_model.gleam)
-place inside the encoded JSON, so a request holds at most one image payload at a
+place inside the encoded JSON so a request holds at most one image payload at a
 time. Claude's billing block carries a digest part through
 [`attestation.spliced`](../packages/albedo_openai/src/albedo_openai/attestation.gleam),
 whose `cch` digits are an XXH64 of the whole body. Encoded JSON passes a part
-through untouched: the coalescer in
+through untouched, and the coalescer in
 [`albedo_openai_ffi`](../packages/albedo_openai/src/albedo_openai_ffi.erl) keeps
 any tuple as it is.
 
@@ -262,18 +271,19 @@ The client builds TLS options and reads the trusted roots only for HTTPS
 connections. Plain HTTP connections do not need that initialization.
 
 One monotonic deadline covers fresh connection establishment, including DNS,
-TCP, TLS, and socket handoff. Cleanup confirms that losing attempts have stopped
-before returning. Cleanup can finish after that deadline while workers are being
-stopped. This budget does not replace the separate send, first-event, or
-response-body budgets.
+TCP, TLS, and socket handoff. Cleanup confirms that unselected attempts have
+stopped before returning, and can finish after that deadline while workers are
+being stopped. This deadline budget does not replace the separate send,
+first-event, or response-body budgets.
 
-Every provider connection is marked DSCP CS1 (bulk) after it connects, `tos` on
-IPv4 and `tclass` on IPv6, so routers that queue by DSCP and Wi-Fi's background
-access category send games and calls ahead of large request uploads. A platform
-that refuses the option leaves the connection unmarked. See `mark_bulk` in
+Every provider connection is marked DSCP CS1 (bulk) after it connects, using
+`tos` on IPv4 and `tclass` on IPv6. That marking helps routers that queue by
+DSCP and Wi-Fi's background access category send games and calls ahead of large
+request uploads. A platform that refuses the option leaves the connection
+unmarked. See `mark_bulk` in
 [`connect.gleam`](../packages/albedo_http/src/albedo_http/connect.gleam).
 
-A wire asks for a compressed request body with
+A wire requests a compressed request body with
 [`body.zstd` or `body.gzip`](../packages/albedo_http/src/albedo_http/body.gleam).
 The client compresses it once before taking a connection and adds the matching
 `content-encoding`, so a pooled retry resends the same bytes. Only endpoints
@@ -282,15 +292,16 @@ zstd, and Claude Messages uses gzip). A body carrying a deferred part such as a
 stored image stays uncompressed so payloads do not buffer together in memory.
 
 The coordinator owns the attempt processes, their cleanup, socket handoff, and
-connection selection policy. Each attempt dials, upgrades to TLS and checks an
-IP literal's certificate through direct gen_tcp, ssl and public_key bindings in
+connection selection policy. Each attempt dials, upgrades to TLS, and checks an
+IP literal's certificate through direct `gen_tcp`, `ssl`, and `public_key`
+bindings in
 [`connect.gleam`](../packages/albedo_http/src/albedo_http/connect.gleam).
 Attempts must not send HTTP requests. Only the selected connection reaches the
 request guard and HTTP writer. Preserve certificate and hostname verification,
 pool ownership, and the rule that guarded requests never replay implicitly when
 changing this path.
 
-A provider's [outbound route](network.md) is its extension id's. Tunnel
+A provider's [outbound route](network.md) belongs to its extension ID. Tunnel
 negotiation precedes destination TLS verification, and pool keys distinguish
 routes and trusted roots.
 

@@ -24,19 +24,19 @@ checkout virtual environment when its recorded Python version is below the
 project minimum. Run the sync command to rebuild that environment. The daemon
 does not update it on startup.
 
-The project owns every package a cell may rely on: `dill` and Pydantic v2
-(`pydantic>=2,<3`, with its `pydantic-core`, `annotated-types`,
-`typing-extensions`, and `typing-inspection` dependencies) are declared in that
-project and pinned in its lockfile, so agent cells can `import pydantic` and use
-`BaseModel`, validation, and serialisation without installing anything or
-relying on host site-packages. Do not add a cell dependency anywhere else, and
-do not vendor it: change the project, re-lock with `uv lock --project python`,
-and let both launch paths pick it up. The [Nix package](../python/package.nix)
-builds the same locked set as a virtual environment (with Python 3.14) and
-exposes its wheels as `testWheels` for the offline loopback SSH tests. The
-Python floor stays at 3.14, and the lock also resolves on newer interpreters the
-project already supports, including 3.15 where the pinned `dill` source build
-applies.
+The project owns every package a cell may rely on, including `dill` and Pydantic
+v2 (`pydantic>=2,<3`, along with `pydantic-core`, `annotated-types`,
+`typing-extensions`, and `typing-inspection`), so agent cells can
+`import pydantic` and use `BaseModel`, validation, and serialization without
+installing anything or relying on host site-packages. Do not add a cell
+dependency anywhere else or vendor it. Instead, change `python/pyproject.toml`,
+re-lock with `uv lock --project python`, and let both launch paths pick it up.
+
+The [Nix package](../python/package.nix) builds the same locked set as a virtual
+environment (with Python 3.14) and exposes its wheels as `testWheels` for
+offline loopback SSH tests. The Python floor stays at 3.14, and the lock also
+resolves on newer supported interpreters, including 3.15 where the pinned `dill`
+source build applies.
 
 [SSH staging](../python/albedo_ssh.py) selects the remote host's Python when it
 meets the project's minimum. When no explicit interpreter is requested, it
@@ -49,16 +49,17 @@ platform and copies it over SSH. If no usable host interpreter is found, NixOS
 hosts try realizing `nixpkgs#python3` with `nix` or `nix-build` first (avoiding
 `stub-ld` failures on generic Linux builds), and otherwise the remote `uv`
 installs Python at the project's minimum major and minor version.
+
 [Environment preparation](../python/albedo_remote_env.py) runs
 `uv sync --locked` for either interpreter, and its startup check requires both
-`dill` and `pydantic` to load from the prepared environment, so a stale or
-partly installed environment is rebuilt rather than reused. A prepared
-environment can be reused without checking for a newer `uv`. See
+`dill` and `pydantic` to load from the prepared environment so a stale or partly
+installed environment is rebuilt rather than reused. A prepared environment can
+be reused without checking for a newer `uv`. See
 [Remote kernels](../docs/remote-kernels.md) for host requirements. Real-cell
 coverage for the bundled Pydantic lives in
 [`python_test.py`](../e2e/python_test.py) locally and in
 [`remote_kernels_test.py`](../e2e/remote_kernels_test.py) over SSH, and both
-assert the import resolves inside the kernel interpreter's prefix.
+assert that the import resolves inside the kernel interpreter's prefix.
 
 ## Read retained output
 
@@ -81,11 +82,11 @@ output bytes when the completed output is fully retained.
 The kernel and its model-facing feature are core harness code under
 [`apps/albedo/src/albedo/kernel`](../apps/albedo/src/albedo/kernel). Python is
 not an extension. Every session runs a kernel and composes the
-[harness base](extensions.md#the-harness-base): the `python` tool, the `cells`,
-`user_shell_output`, and `session` host routes, the `/kernel` command and its
-client bindings, and the remote-place context. No extension selection removes
-them, so every extension may rely on the kernel and its bindings. The kernel
-tables' transfer declaration is core's too.
+[harness base](extensions.md#the-harness-base), which provides the `python`
+tool, the `cells`, `user_shell_output`, and `session` host routes, the `/kernel`
+command and its client bindings, and the remote-place context. No extension
+selection removes them, so every extension may rely on the kernel and its
+bindings. The kernel tables' transfer declaration is core's too.
 
 The runtime owns the kernel's storage. Before it installs extensions,
 [`runtime.start_with_config`](../apps/albedo/src/albedo/runtime.gleam) creates
@@ -97,52 +98,52 @@ the link cleanup before the extensions' cleanups when a session is deleted. The
 `cell_images` data upgrade is described in
 [storage migrations](migrations.md#startup-order).
 
-The modules in that directory divide the work as follows:
+### Core modules
+
+The modules in `apps/albedo/src/albedo/kernel` divide the work as follows:
 
 - [`kernel`](../apps/albedo/src/albedo/kernel.gleam) opens, executes, upgrades,
   and snapshots kernels, and reports their jobs and liveness.
 - [`kernel/link`](../apps/albedo/src/albedo/kernel/link.gleam) keeps kernel
   records, the outbox, the host-call ledger, and staged kernels.
-- [`kernel/journal`](../apps/albedo/src/albedo/kernel/journal.gleam) is the cell
-  journal: saved sources, outcomes, and traces.
+- [`kernel/journal`](../apps/albedo/src/albedo/kernel/journal.gleam) owns the
+  cell journal, storing saved sources, outcomes, and traces.
 - [`kernel/cell_storage`](../apps/albedo/src/albedo/kernel/cell_storage.gleam)
   owns the journal reads for storage accounting, deletion, and transfer image
   references. Transfer checks for the cell table once per export.
 - [`kernel/result_view`](../apps/albedo/src/albedo/kernel/result_view.gleam)
   renders a stored cell result for a model request. `request_entries` returns
-  the views it rendered, keyed by call id, timestamp and stored size, and reuses
-  the ones a caller passes back, so a turn parses each result once.
+  the views it rendered, keyed by call ID, timestamp, and stored size, and
+  reuses the ones a caller passes back so a turn parses each result once.
 - [`kernel/tool`](../apps/albedo/src/albedo/kernel/tool.gleam) names the cell
   tool. Core matches calls against `tool.name` for binding rewrites, progress,
   repetition, and the composed instructions. Do not spell the name as a literal
   in core.
 - [`kernel/base`](../apps/albedo/src/albedo/kernel/base.gleam) assembles the
   harness base that `composition.compose` puts ahead of every selection. Its
-  owner name stays `python` for client command ids and saved selections.
-- [`kernel/python_tool`](../apps/albedo/src/albedo/kernel/python_tool.gleam) is
-  the `python` tool: its schema, its instructions, a call's journaled execution,
-  and the recovery of an interrupted call. When it offers a repair for a cell
-  that started, it suggests compiling the replacement with `check=True` first.
-  This does not save or execute a cell. Check relevant external state as well as
-  the trace before replaying, since traces can omit effects. Cell source that
-  shows token-stream corruption is elided from replay before a model sees it
-  again:
+  owner name stays `python` for client command IDs and saved selections.
+- [`kernel/python_tool`](../apps/albedo/src/albedo/kernel/python_tool.gleam)
+  owns the `python` tool schema, instructions, journaled call execution, and
+  interrupted-call recovery. When it offers a repair for a cell that started, it
+  suggests compiling the replacement with `check=True` first, which neither
+  saves nor executes a cell. Check relevant external state as well as the trace
+  before replaying, because traces can omit effects. Cell source showing
+  token-stream corruption is elided from replay before a model sees it again.
   [`sdk/python_repair`](../packages/albedo_sdk/src/albedo_sdk/python_repair.gleam)
-  owns the verdict and the note, the loop applies it (`loop.replay_repair`) to
-  the history it projects and the calls it sends back, and
+  owns the verdict and note, the loop applies it (`loop.replay_repair`) to the
+  projected history and returned calls, and
   [`replay.rewrite_tool_input`](../packages/albedo_model/src/albedo_model/replay.gleam)
-  rewrites the calls of every protocol, Bedrock Converse blocks included,
-  leaving every other item the same term.
+  rewrites calls across every protocol, including Bedrock Converse blocks, while
+  leaving every other item unchanged.
 - [`kernel/cells`](../apps/albedo/src/albedo/kernel/cells.gleam) serves the
   `cells` and `session` host routes.
 - [`kernel/kernel_command`](../apps/albedo/src/albedo/kernel/kernel_command.gleam)
   declares `/kernel` and its client bindings.
 - [`kernel/place`](../apps/albedo/src/albedo/kernel/place.gleam) tells the model
   where a remote session's kernel runs. Remote kernels reach their host through
-  core's [`ssh`](../apps/albedo/src/albedo/workspace/ssh.gleam), which answers
-  with the SDK's
-  [`sdk/hosts`](../packages/albedo_sdk/src/albedo_sdk/hosts.gleam) values.
-  Extensions reach hosts only through the `hosts`
+  core's [`ssh`](../apps/albedo/src/albedo/workspace/ssh.gleam), which returns
+  the SDK's [`sdk/hosts`](../packages/albedo_sdk/src/albedo_sdk/hosts.gleam)
+  values. Extensions reach hosts only through the `hosts`
   [capability](extensions.md#extension-capabilities).
 - [`kernel/transfer`](../apps/albedo/src/albedo/kernel/transfer.gleam) declares
   the kernel tables for session transfer. `transfer/transfer.adapters` lists it
@@ -153,7 +154,7 @@ The modules in that directory divide the work as follows:
   job observation and recorded process ownership to the run and agents
   extensions, through the `kernel_jobs` and `kernel_resources`
   [capabilities](extensions.md#extension-capabilities) they build. The types
-  those carry are in
+  those capabilities carry are in
   [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam).
 - [`kernel/cell_codec`](../apps/albedo/src/albedo/kernel/cell_codec.gleam)
   encodes the stored form of a cell's outcome and trace. It reads every shape
@@ -161,15 +162,15 @@ The modules in that directory divide the work as follows:
 - [`kernel/job_window`](../apps/albedo/src/albedo/kernel/job_window.gleam) pages
   a released kernel's saved job output for the run routes.
 - [`kernel/driver`](../apps/albedo/src/albedo/kernel/driver.gleam) is the
-  process that owns one kernel: its connection, sequencing, job ownership,
-  probes, and cleanup.
+  process that owns one kernel, managing its connection, sequencing, job
+  ownership, probes, and cleanup.
 - [`kernel/frame`](../apps/albedo/src/albedo/kernel/frame.gleam) reads each
-  frame the kernel sends into a typed kind once, in the driver's `read_wire`,
+  frame the kernel sends into a typed `Kind` once, in the driver's `read_wire`,
   and names the asks the driver sends. Match on `Kind`, not on the frame's
   `type` text.
-  [`kernel/cell_status`](../apps/albedo/src/albedo/kernel/cell_status.gleam) is
-  how a cell ended, with its wire spelling. The journal stores its constructor
-  atoms, so do not rename them.
+  [`kernel/cell_status`](../apps/albedo/src/albedo/kernel/cell_status.gleam)
+  defines how a cell ended and its wire spelling. Because the journal stores its
+  constructor atoms, do not rename them.
 - [`kernel/supervision`](../apps/albedo/src/albedo/kernel/supervision.gleam)
   runs checked process stops, recorded stops, and run-directory discovery.
 - [`kernel/spare`](../apps/albedo/src/albedo/kernel/spare.gleam) owns spare
@@ -198,6 +199,8 @@ The modules in that directory divide the work as follows:
 Do not move kernel runtime code back into an extension, and do not add kernel
 housekeeping as extension plugins.
 
+### Plugin imports and WebSocket limits
+
 [`albedo_cells.main`](../python/albedo_cells.py) imports the plugin modules with
 the kernel's own directory first on `sys.path`, then replaces that entry with
 the workspace. A submodule loaded on first use, as
@@ -206,9 +209,10 @@ own, can import a top-level `albedo_*` module only if startup already loaded it.
 Put a helper that only such code needs under `albedo_plugins`, which resolves
 through the package rather than `sys.path`, as
 [`proxy`](../python/albedo_plugins/proxy.py) and
-[`ws`](../python/albedo_plugins/ws.py) are. Do not put the kernel's directory
-back on `sys.path` to fix a missing module: a workspace file would then shadow
-it. [kernel_lazy_imports_test.py](../test/harness/kernel_lazy_imports_test.py)
+[`ws`](../python/albedo_plugins/ws.py) do. Do not put the kernel's directory
+back on `sys.path` to fix a missing module, because a workspace file would then
+shadow it.
+[kernel_lazy_imports_test.py](../test/harness/kernel_lazy_imports_test.py)
 imports every plugin module, then each plugin package's submodules after that
 switch.
 
@@ -259,22 +263,24 @@ values to disk and replace them with `Paged` handles when memory remains high.
 allocation size plus the cap and a platform margin, when supported. It uses
 `RLIMIT_DATA` on Linux and `RLIMIT_AS` on Darwin. This backstop and the sampled
 measurement cover different memory, and neither is a sandbox. The kernel
-installs that limit after its plugins have loaded, so the starting size is the
-loaded kernel's: imports a plugin or the first frame brings in grow the address
-space, and a limit measured before them leaves a cell no room for its own
-allocations on top.
+installs that limit after its plugins have loaded, so the baseline matches the
+loaded kernel. Because imports brought in by a plugin or the first frame grow
+the address space, measuring the limit before loading them would leave a cell no
+room for its own allocations on top.
 
 Thread interruption is best-effort. A thread blocked in a C call receives the
 exception only when that call returns, and a thread can catch `BaseException`.
 Under allocation pressure, thread startup can fail before reporting that it
-started, leaving `Thread.start()` waiting. Start workers before beginning a
-deliberately allocation-heavy workload. The kernel itself starts no thread per
-cell: each cell's deadline and background timers are alarms on the two threads
+started, leaving `Thread.start()` waiting. Start worker threads before beginning
+a deliberately allocation-heavy workload.
+
+The kernel itself starts no thread per cell. Each cell's deadline and background
+timers run as alarms on the two threads that
 [`albedo_alarms`](../python/albedo_alarms.py) starts with the kernel, so a cell
 that leaves the process at its limit cannot stop the next cell from starting.
-Deadlines have their own thread: a background alarm writes to the daemon and can
-block while an attached daemon is not reading, and no deadline may wait behind
-that write.
+Deadlines have their own thread because a background alarm writes to the daemon
+and can block while an attached daemon is not reading, and no deadline may wait
+behind that write.
 
 [`stop_threads`](../python/albedo_cells.py) can leave a worker to the guard
 after one second if the process is back under its cap. If workers remain after
@@ -312,11 +318,13 @@ holds for `rem.run` too. A method called on a pending remote reference in the
 same step travels in that call's `invoke` frame as its `then` list. The remote
 kernel makes the chained calls right after the call they follow, with no await
 between them, so the pipe is attached before the job's output is read. A pipe
-sent in its own frame could arrive after the job had already written 1 MiB. A
-later pipe can replay only the output still in memory, at most 1 MiB. This limit
-is separate from disk retention. If the complete output is retained, use
-`saved_path = await job.save(path)` after the job finishes. Pass the filename to
-a program on the same host. To stream it into another job, start with
+sent in its own frame could arrive after the job had already written 1 MiB, and
+a later pipe can replay only the output still in memory (at most 1 MiB, separate
+from disk retention).
+
+If the complete output is retained, use `saved_path = await job.save(path)`
+after the job finishes and pass the filename to a program on the same host. To
+stream that saved file into another job, start with
 `run("cat", "--", saved_path).pipe(...)` locally or `rem.run` on the remote
 host.
 
@@ -326,10 +334,12 @@ Piping jobs with `run(...).pipe(...)` or `stdin=job` leaves `await job`,
 a list from the first producer to the last reader. Each entry contains `id`,
 `command`, `exit_code` (`None` if unavailable), and `timed_out`. The summary
 reports nonzero exits and timeouts without raising for them, and cancelling the
-wait does not stop the pipeline. It also works for `rem.run` with a live remote
-kernel. Kernel release does not preserve stage history, so restored job handles
-cannot report it. A pipeline passed as one shell command to degraded `rem.shell`
-is opaque and has no per-stage report.
+wait does not stop the pipeline.
+
+`stage_outcomes()` also works for `rem.run` with a live remote kernel. Kernel
+release does not preserve stage history, so restored job handles cannot report
+it. A pipeline passed as one shell command to degraded `rem.shell` is opaque and
+has no per-stage report.
 
 The [live output reader](../python/albedo_output.py) can page across a retained
 prefix and the recent tail when they touch or overlap. A request that crosses a
@@ -345,10 +355,10 @@ recorded kernel-process attribution to the agents extension as the
 `kernel_resources` capability.
 
 Cells that outlast the foreground timeout (`status=backgrounded`) also appear in
-the job observation (`running_jobs`, `/jobs`, and `/jobs/recent`) with
-`kind: "cell"` and their title comment or first line, expose their live output
-and bounded source (`source`, up to 16,384 characters) through the job-output
-route without withdrawing their completion notice, and can be stopped through
+job observations (`running_jobs`, `/jobs`, and `/jobs/recent`) with
+`kind: "cell"` and their title comment or first line. Through the job-output
+route, they expose their live output and up to 16,384 characters of `source`
+without withdrawing their completion notice, and callers can stop them through
 the job-stop route. Live `run` jobs started inside a still-running backgrounded
 cell carry `parent_id` naming that cell and promote to top-level if they outlive
 it. `live_job_count` counts top-level items.
@@ -359,25 +369,25 @@ While a kernel has work, the
 [driver](../apps/albedo/src/albedo/kernel/driver.gleam) sends it a `{"ping": n}`
 every 5 seconds. Work means a cell someone waits for, cells the kernel reported
 live, backgrounded cells, or a hello still owed after a daemon restart. The
-link's reader thread answers with `{"pong": n}` whenever it can take the GIL.
+link's reader thread responds with `{"pong": n}` whenever it can take the GIL.
 After three unanswered pings,
 [`wedge.classify`](../apps/albedo/src/albedo/kernel/wedge.gleam) judges the
 process from two samples that
 [`process_probe`](../apps/albedo/src/albedo/kernel/process_probe.gleam) reads:
 
-- `asleep`: under a twentieth of the window on the CPU.
-- `spinning`: more CPU than that.
-- `stopped`: stopped by a signal, or a zombie.
-- `gone`: the process no longer exists.
-- `unresponsive`: a remote kernel, or a process that could not be read.
+- `asleep` means under a twentieth of the window on the CPU.
+- `spinning` means more CPU than that.
+- `stopped` means stopped by a signal, or a zombie.
+- `gone` means the process no longer exists.
+- `unresponsive` means a remote kernel, or a process that could not be read.
 
 A verdict goes to the log once. It ends nothing by itself, because native code
 holding the GIL can still return. A cell's deadline ends the kernel. A kernel
 with no waited-for or backgrounded cell that is `asleep` or `stopped` is ended
 after the idle limit, `ALBEDO_IDLE_SECONDS` clamped to between 1 second and a
-week, 600 seconds by default. A waited-for cell past the background threshold,
-`ALBEDO_CELL_BACKGROUND_SECONDS` with a default of 60, is answered as
-backgrounded with the verdict in its output.
+week, 600 seconds by default. When a waited-for cell passes
+`ALBEDO_CELL_BACKGROUND_SECONDS` (60 seconds by default), the driver returns a
+backgrounded result with the verdict in its output.
 
 A backgrounded cell's deadline is kept by the driver too, because the kernel's
 own timer thread cannot run while native code holds the GIL. Ten seconds past
@@ -390,6 +400,8 @@ first use. See [lazy namespace restore](kernel-state.md#restore-and-trust).
 
 ## Session layer
 
+### Sequence numbering and outbox
+
 [`link.gleam`](../apps/albedo/src/albedo/kernel/link.gleam) stores a session's
 kernel record, unacknowledged frames, and host-call ledger. Reattachment resends
 pending frames. The ledger distinguishes a fresh call, an answered call, and a
@@ -400,23 +412,27 @@ The kernel drops a daemon frame whose sequence number it has already seen, so a
 restarted daemon must number on from the last frame the kernel could have
 received. The record keeps that number for every frame sent, including the reply
 to `cells.started`, which is not saved because the kernel resends that call and
-the host answers it again. Do not send a sequenced frame without recording its
-number. A restarted daemon that numbered its next cell's `execute` below it
+the host replies to it again. Do not send a sequenced frame without recording
+its number. A restarted daemon that numbered its next cell's `execute` below it
 would have that cell dropped as a repeat and left running.
 
-A record an older daemon wrote can still lag: it did not count those replies.
-The kernel's hello says what it has seen, so the driver writes no sequenced
-frame until the kernel greets. A frame numbered meanwhile, such as a cell sent
-while an attach could not reach a remote kernel, waits in the outbox, and the
-reply to `cells.started` is saved there too. At the hello, if a lagging record
-numbered any of those frames at or below what the kernel has seen, the driver
-renumbers them all, in order, past it with `Link.renumber`, then sends every
-frame the kernel has not seen. The renumber commits the frames, reply claims,
-and last sent sequence together. A failed renumber rolls back those changes and
-leaves the frames available for the next attach. Writing such a frame before the
-hello could have the kernel drop it, or take it once under its first number and
-again under its new one. The shutdown request is the exception: nothing follows
-it, so it goes out at once.
+A record an older daemon wrote can still lag because it did not count those
+replies. Because the kernel's hello message says what it has seen, the driver
+writes no sequenced frame until the kernel greets. A frame numbered meanwhile,
+such as a cell sent while an attach could not reach a remote kernel, waits in
+the outbox, and the reply to `cells.started` is saved there too.
+
+At the hello, if a lagging record numbered any waiting frames at or below what
+the kernel has seen, the driver renumbers them all in order past that count with
+`Link.renumber`, then sends every frame the kernel has not seen. Renumbering
+commits the frames, reply claims, and last sent sequence together, and a failed
+renumber rolls back those changes so the frames stay available for the next
+attach.
+
+Writing such a frame before the hello could cause the kernel to drop it, or to
+process it once under its first number and again under its new one. The shutdown
+request is the only exception, because nothing follows it and it goes out
+immediately.
 
 The [driver](../apps/albedo/src/albedo/kernel/driver.gleam) marks a connection
 linked after it reads the outbox and sends the pending frames in order. If
@@ -426,18 +442,28 @@ is readable, the next hello replays frames above the kernel's acknowledgment. A
 hello from an incompatible protocol takes the stale-kernel path and discards the
 old frames.
 
-The daemon reads frames with OTP's `json`, which refuses NaN, the infinities,
+The outbox retains at most 2,048 frames and 67,108,864 bytes per kernel, and
+drops the oldest frames past either limit. A dropped frame can be the reply to a
+host call. When the kernel sends that call again, the ledger reads it as
+answered with its reply dropped, and the driver fails the call with an `unknown`
+outcome instead of running the call twice or leaving the cell waiting forever.
+
+### Message encoding and depth limits
+
+The daemon reads frames with OTP's `json`, which refuses `NaN`, the infinities,
 and the escape of a lone surrogate, and it abandons a kernel whose frame it
-cannot read. [`albedo_link`](../python/albedo_link.py) therefore refuses NaN and
-the infinities in any frame. It refuses a lone surrogate in a host `call`, whose
-arguments name what the call acts on, so the call fails in the cell. Text
+cannot read. [`albedo_link`](../python/albedo_link.py) therefore refuses `NaN`
+and the infinities in any frame. It refuses a lone surrogate in a host `call`,
+whose arguments name what the call acts on, so the call fails in the cell. Text
 another frame only shows, such as a file-change trace naming a path decoded with
-surrogateescape, crosses with each lone surrogate as U+FFFD. A remote call's
-result is a value, so [`albedo_values`](../python/albedo_values.py) carries a
-non-finite float and a string holding lone surrogates as markers. The caller
-reads them back exactly. A plain dict whose keys a JSON object cannot hold, or
-whose key set reads as a marker, crosses as its key and value pairs. That holds
-for results and for the arguments a remote call sends.
+`surrogateescape`, crosses with each lone surrogate replaced by U+FFFD.
+
+A remote call's result is a value, so
+[`albedo_values`](../python/albedo_values.py) carries non-finite floats and
+strings holding lone surrogates as markers, allowing the caller to read them
+back exactly. A plain dict whose keys a JSON object cannot hold, or whose key
+set reads as a marker, crosses as its key and value pairs. That encoding holds
+for both results and arguments sent by a remote call.
 
 A remote call's reply is one frame of at most 8 MiB. Its value may take up to 7
 MiB as encoded JSON, and the rest holds the envelope and a job's mirrored state.
@@ -445,52 +471,52 @@ A larger value is refused with `RemoteValueError`. JSON escapes a control byte
 to six bytes, so a job's whole read, at most 1 MiB, stays under the ceiling and
 reads the same remotely as locally.
 
-The outbox retains at most 2,048 frames and 67,108,864 bytes per kernel. Past
-either limit it drops the oldest frames. A dropped frame can be the reply to a
-host call. When the kernel sends that call again, the ledger reads it as
-answered with its reply dropped, and the driver fails the call with an `unknown`
-outcome. It neither runs the call twice nor leaves the cell waiting for a reply
-that will not come.
-
 A host call's reply nests at most 512 levels of arrays and objects, counting the
 reply's own `{"ok", ...}` object. `wire.reply` in
 [`wire.gleam`](../apps/albedo/src/albedo/kernel/wire.gleam) owns that limit as
-`max_reply_depth`. The daemon splices the host's reply text into the `reply`
-frame unparsed, but the kernel's `json.loads` recurses once per level and fails
-near 1,000. `albedo_link.read_frame` refuses such a frame as invalid and the
-session detaches. The daemon would then resend the unacknowledged reply on every
-reattach, so the call would never end. Before it sends a reply, the daemon
-therefore scans the reply's bracket depth outside strings. A deeper reply goes
-out as a failed reply with code `too_deep`, so the kernel's call raises and the
-link stays up. The limit leaves room for the frame's own levels and the reader's
+`max_reply_depth`. Although the daemon splices the host's reply text into the
+`reply` frame unparsed, the kernel's `json.loads` recurses once per level and
+fails near 1,000. `albedo_link.read_frame` would refuse such a frame as invalid
+and detach the session, causing the daemon to resend the unacknowledged reply on
+every reattach so the call would never end.
+
+Before sending a reply, the daemon therefore scans the reply's bracket depth
+outside strings. A deeper reply goes out as a failed reply with code `too_deep`,
+so the kernel's call raises and the link stays up.
+
+The 512-level limit leaves room for the frame's own levels and the reader's
 stack. It is far above the 32 levels that
 [`albedo_values`](../python/albedo_values.py) encodes for a value crossing a
-kernel connection. That separate limit governs values a kernel encodes, not the
-plain JSON a host replies with. The reply is the only daemon frame that carries
-host data unparsed. Other frames are built from typed fields, so their depth is
-fixed.
+kernel connection, which is a separate limit governing values encoded by a
+kernel rather than plain JSON returned by a host. The reply is the only daemon
+frame that carries host data unparsed, because other frames are built from typed
+fields with fixed depth.
 
-A frame is at most 8 MiB, which a cell's base64 pictures fit. A clip that
-`show_media` attaches crosses in raw `blob` frames instead, each part at most 4
-MiB, sent just before the frame that names it: a result, the `cells.finish` call
-that journals one, or a claim's `done`. Such a frame is a binary packet, a zero
-byte and the envelope's length ahead of the envelope and the bytes. The result
-lists the clip among its images as `{"clip": digest}`, with the `fps` a video
-asks for ([frame rates](media.md#frame-rates)).
+### Clip and binary frames
+
+A frame is at most 8 MiB, which fits a cell's base64 pictures. A clip attached
+by `show_media` crosses in raw `blob` frames instead, with each part at most 4
+MiB, sent right before the frame that names it (a result, the `cells.finish`
+call that journals one, or a claim's `done`). Such a frame is a binary packet
+with a zero byte and the envelope's length ahead of the envelope and the bytes.
+The result lists the clip among its images as `{"clip": digest}`, with the `fps`
+a video asks for ([frame rates](media.md#frame-rates)).
+
 [`kernel/blobs`](../apps/albedo/src/albedo/kernel/blobs.gleam) holds the parts
-in the driver, at most 64 MiB of them, and puts the clip's base64 in its place
-when the result arrives. The kernel keeps the clips it sent last, at most 64
-MiB, under `clips` in its run directory, and sends a kept clip's parts again
-ahead of a claim's `done`, a result it replays for a resent `execute`, and a
-`cells.finish` it sends again. A daemon restart that lost parts the kernel had
-seen acknowledged therefore costs a finished cell nothing. A clip whose parts
-did not all arrive becomes an image error the model reads. That happens when
-newer clips pushed it out of what the kernel keeps, or when the outbox dropped
-its parts while detached and the result arrives replayed rather than claimed.
-The bridge copies the packets unread, and the hello, snapshot and shutdown
-messages are unchanged. The database record also identifies the daemon home that
-owns the kernel, so a daemon using a copied database does not claim another
-daemon's processes.
+in the driver, up to 64 MiB of them, and inserts the clip's base64 when the
+result arrives. The kernel keeps the clips it sent last, at most 64 MiB, under
+`clips` in its run directory, and sends a kept clip's parts again ahead of a
+claim's `done`, a result it replays for a resent `execute`, and a `cells.finish`
+it sends again. A daemon restart that lost parts the kernel had seen
+acknowledged therefore costs a finished cell nothing.
+
+A clip whose parts did not all arrive becomes an image error that the model
+reads. That happens when newer clips pushed it out of what the kernel keeps, or
+when the outbox dropped its parts while detached and the result arrives replayed
+rather than claimed. The bridge copies the packets unread, and the hello,
+snapshot, and shutdown messages are unchanged. The database record also
+identifies the daemon home that owns the kernel, so a daemon using a copied
+database does not claim another daemon's processes.
 
 ### Daemon-held cell media
 
@@ -517,29 +543,36 @@ of every frame at the kernel and remote boundaries. Its `TypedDict` classes are
 the contract producers and consumers use, and `parse_incoming` (kernel requests)
 and `parse_remote` (remote replies and events) validate an untrusted frame
 against that contract with strict standard-library checks on `type` before it
-reaches an event loop: numbers are not booleans, booleans are not integers, and
+reaches an event loop. Numbers are not booleans, booleans are not integers, and
 strings are never coerced. Unknown fields are kept, because frames such as
-`done` and job views carry payloads their types only partly describe. Three
-relationships need a check beside the shape. An `invoke` target names exactly
-one handle or pending call. Each call in an `invoke` frame's `then` list follows
-the frame's own call or an earlier chained call. An `invoked` result carries its
-error when it failed and a value or handle when it succeeded. Validation imports
-no third-party package, so importing the module and validating a kernel's first
-frame in the kernel, spare, and zygote bootstraps do not pay for Pydantic's
-import or schema build. Pydantic stays bundled in the kernel environment for
-cells that import it, not for this wire. Do not route wire validation through
-Pydantic again without measuring the kernel anonymous-memory budgets in
-[performance budgets](../perf/budgets.toml). Validation errors name fields only,
-so an error string never echoes cell source or a token from the frame it
-refused. The host-only helpers that reattach to a kernel (the bridge, signal,
-gather, and relay helpers) import only the standard library, so they still run
-on a host's bare `python3` when no prepared environment or recorded launch
-survives, whereas a current kernel itself always runs from the managed
-environment. Strict validation now also checks `execute.snapshots` as a boolean.
-Previously it was declared but unchecked, so any truthy value used to enable
-trace snapshots. Behaviour is covered by
-[`protocol_test.py`](../test/harness/protocol_test.py), which E2E cannot reach
-because it only ever sends valid frames.
+`done` and job views carry payloads their types only partly describe.
+
+Three relationships need a check beside the shape:
+
+- An `invoke` target names exactly one handle or pending call.
+- Each call in an `invoke` frame's `then` list follows the frame's own call or
+  an earlier chained call.
+- An `invoked` result carries its error when it failed and a value or handle
+  when it succeeded.
+
+Validation imports no third-party package, so importing the module and
+validating a kernel's first frame in the kernel, spare, and zygote bootstraps do
+not pay for Pydantic's import or schema build. Pydantic stays bundled in the
+kernel environment for cells that import it, not for this wire. Do not route
+wire validation through Pydantic again without measuring the kernel
+anonymous-memory budgets in [performance budgets](../perf/budgets.toml).
+
+Validation errors name fields only, so an error string never echoes cell source
+or a token from the frame it refused. The host-only helpers that reattach to a
+kernel (the bridge, signal, gather, and relay helpers) import only the standard
+library, so they still run on a host's bare `python3` when no prepared
+environment or recorded launch survives, whereas a current kernel itself always
+runs from the managed environment.
+
+Strict validation checks `execute.snapshots` as a boolean rather than accepting
+any truthy value to enable trace snapshots. Invalid-frame cases are covered by
+[`protocol_test.py`](../test/harness/protocol_test.py), because E2E tests send
+only valid frames.
 
 ## Opening and replacing kernels
 
@@ -547,13 +580,15 @@ because it only ever sends valid frames.
 staged record and tries to reattach before starting a fresh kernel. The
 [kernel link](../apps/albedo/src/albedo/kernel/link.gleam) creates fresh
 identities and looks up staged records by session. Boot can open a store before
-its staging table exists. Daemon startup recovery reads all staged records. For
-a recorded remote kernel, [the SSH helper](../python/albedo_ssh.py) reads the
-bundle and interpreter that [the starting bridge](../python/albedo_bridge.py)
-saved in the run directory. For older records without those paths, it looks for
-an already uploaded helper and an existing prepared interpreter or the host's
-Python 3.14 or newer. Remote turn admission lets the recorded kernel reconnect
-even if a probe cannot prepare a new environment.
+its staging table exists, and daemon startup recovery reads all staged records.
+
+For a recorded remote kernel, [the SSH helper](../python/albedo_ssh.py) reads
+the bundle and interpreter that
+[the starting bridge](../python/albedo_bridge.py) saved in the run directory.
+For older records without those paths, it looks for an already uploaded helper
+and an existing prepared interpreter or the host's Python 3.14 or newer. Remote
+turn admission lets the recorded kernel reconnect even if a probe cannot prepare
+a new environment.
 
 The driver compares the reattached kernel's build with the daemon's Python tree.
 Replacing an older build prepares the new remote environment before starting the
@@ -569,15 +604,18 @@ local fallback. Opening with a spare also requires spare cleanup to succeed.
 saved trees under `kernel-bundles` in the home. Each fresh local kernel that
 starts cleanly from the daemon's tree saves a copy, and saving prunes all but
 the newest four besides the one just saved. A kernel booting from a saved copy
-first claims it with a file under `kernel-bundles/claims`. The claim lasts until
-the daemon has confirmed the kernel and its jobs gone and removes the run
-directory
+first claims it with a file under `kernel-bundles/claims`.
+
+The claim lasts until the daemon confirms the kernel and its jobs are gone and
+removes the run directory
 ([`supervision.remove_run_dir`](../apps/albedo/src/albedo/kernel/supervision.gleam)).
-The kernel's own exit does not release it, because `run` jobs use the copy's
-shims and can outlive the kernel. A kernel whose cleanup is never confirmed
-keeps its copy. Pruning spares every claimed copy. Claims and pruning hold the
-same lock, so a boot either claims a copy before pruning reads the claims or
-finds it gone and fails. Do not delete or hand out saved trees anywhere else: a
+The kernel's own exit does not release the claim, because `run` jobs use the
+copy's shims and can outlive the kernel, and a kernel whose cleanup is never
+confirmed keeps its copy.
+
+Pruning spares every claimed copy. Claims and pruning hold the same lock, so a
+boot either claims a copy before pruning reads the claims or finds the copy gone
+and fails. Do not delete or hand out saved trees anywhere else, because a
 fallen-back kernel still imports plugin modules and runs job shims from its copy
 after startup.
 
@@ -606,9 +644,9 @@ kernel: restart session=<id> instance=<old>-><new> cause=<cause> uptime=<s> rss_
 owns the cause names and the line. `instance` names the kernel that ended and
 the one replacing it, `?` for either when it is unknown, and `uptime` is the
 seconds the driver served the kernel, `?` when no one kept them. `rss_peak` is
-always `?`: the maintenance sweep samples live kernel resident sizes, but the
-daemon keeps no peak of one, so nothing invents one here. `at` is the wall time,
-which the daemon's other log lines mostly lack.
+always `?`. Although the maintenance sweep samples live kernel resident sizes,
+the daemon keeps no peak of them, so nothing invents a value here. `at` is the
+wall time, which the daemon's other log lines mostly lack.
 
 `cause` is one of:
 
@@ -625,12 +663,15 @@ which the daemon's other log lines mostly lack.
 | `user`                        | a person's `/kernel restart`, close, delete, workspace move, or foreign-workspace replacement |
 | `unknown`                     | nothing the daemon saw says why                                                               |
 
-`unknown` is for the paths that genuinely cannot tell: a connection that carried
-garbage, an owner that ended without a stop, a remote kernel whose grace expired
-on its own host, or a port exit with no status. A path that has an exit status
-or a death note records that instead, so `unknown` stays rare.
+`unknown` is reserved for paths that genuinely cannot report a cause, such as a
+connection that carried garbage, an owner that ended without a stop, a remote
+kernel whose grace expired on its own host, or a port exit with no status. Any
+path that has an exit status or a death note records that cause instead, so
+`unknown` stays rare.
 
 ## Lifecycle owners
+
+### Launchers and the kernel driver
 
 [`launch.gleam`](../apps/albedo/src/albedo/kernel/launch.gleam) selects
 reserved-spare adoption, current-tree zygote use, and cold fallback. It also
@@ -643,16 +684,17 @@ acknowledgments, job ownership, and checked cleanup. These owners do not
 introduce a second pool.
 
 The driver is one Gleam process per kernel, addressed by its pid. Callers send
-it a typed `Request` on the subject `driver.requests` names. Its own timers,
+it a typed `Request` on the subject `driver.requests` names, and its own timers,
 host-call workers, and the launcher send it a `Tick` on the subject
 `driver.ticks` names. Cell, stop, backstop, and reattach timers carry the
 identity of the request or connection they belong to, and the driver ignores a
-tick whose identity is no longer current. Probe and acknowledgement ticks are
-coalesced with a flag, so at most one is pending at a time. The relay speaks as
-a bridge port would, so the driver selects one connection's messages the same
-way for either. The driver keeps its last observation in a protected ETS table,
-which `observation`, `job_count`, `live_work`, `os_pid`, and `bloated` read
-without waiting on it.
+tick whose identity is no longer current.
+
+Probe and acknowledgement ticks are coalesced with a flag, so at most one is
+pending at a time. Because the relay speaks like a bridge port, the driver
+selects one connection's messages the same way for either. The driver keeps its
+last observation in a protected ETS table, which `observation`, `job_count`,
+`live_work`, `os_pid`, and `bloated` read without waiting on it.
 
 The driver calls Gleam policy for each decision and encoding:
 [`wire.gleam`](../apps/albedo/src/albedo/kernel/wire.gleam) for link messages,
@@ -664,47 +706,53 @@ bindings for ports, local `gen_tcp` sockets in active mode, logging, and process
 labels. Put new policy in a Gleam policy module, and keep the bindings in
 `native.gleam` thin.
 
-The test supports under `apps/albedo/test/albedo/kernel` build a driver state
-with `driver.detached`, run it with `driver.serve`, and call `handle_frame`,
+Test support under `apps/albedo/test/albedo/kernel` builds a driver state with
+`driver.detached`, runs it with `driver.serve`, and calls `handle_frame`,
 `host_reply`, and `record_lost` directly. The driver reads time, arms its
 timers, and samples its kernel's process through the state's `Clock`
 (`driver.real_clock` in the daemon). `driver.step` handles one `Message` the way
 the loop does and returns `Continue(state)` or `Halt`, so a test can deliver
-each request, frame, and tick itself. The loop also calls `arm_probe` before it
-waits. A test that stands in as the kernel's relay, with
-`conn: Some(Relay(self))`, receives the frames the driver writes as
-`launch.Command` messages.
+each request, frame, and tick itself, and the loop also calls `arm_probe` before
+it waits.
+
+A test that stands in as the kernel's relay, with `conn: Some(Relay(self))`,
+receives the frames the driver writes as `launch.Command` messages.
 [driver_model_test](../apps/albedo/test/albedo/kernel/driver_model_test.gleam)
-replays generated cell lifecycles this way against a model. The e2e probes under
-`e2e` read the driver's mailbox for its `Stop` and `Rebind` requests. Update
-them with the request shapes.
+replays generated cell lifecycles this way against a model. The `e2e` probes
+under `e2e` read the driver's mailbox for its `Stop` and `Rebind` requests, so
+update them when those request shapes change.
 
 [kernel_owner_support.py](../test/harness/kernel_owner_support.py) starts a real
 kernel process over stdio with no daemon and speaks the owner frames to it.
-`Kernel.execute` runs a cell, answers its host calls, and returns the `done`
+`Kernel.execute` runs a cell, replies to its host calls, and returns the `done`
 frame. Test kernel-side behavior there, such as memory caps, spills, paged
 values, jobs, and the cell API, as
 [kernel_memory_test.py](../test/harness/kernel_memory_test.py) does. Keep an
-end-to-end scenario only for what crosses the daemon: replacement, release,
-reattach, and where a detached kernel writes under `ALBEDO_HOME`.
+end-to-end scenario only for behavior that crosses the daemon, such as
+replacement, release, reattach, and where a detached kernel writes under
+`ALBEDO_HOME`.
 
-A launcher reaching EOF permits a socket connection attempt. Protocol readiness
-and runtime publication happen afterward. Request cancellation withdraws its
-waiter while runtime reconciliation retains responsibility for the launch. A
-late ready kernel is retired. The cold launcher still waits for EOF before its
-relay handles owner-death messages, so monitor installation does not guarantee
-cleanup of a launcher permanently blocked before EOF.
+A launcher reaching EOF permits a socket connection attempt, with protocol
+readiness and runtime publication happening afterward. Request cancellation
+withdraws its waiter while runtime reconciliation retains responsibility for the
+launch, and a late ready kernel is retired. The cold launcher still waits for
+EOF before its relay handles owner-death messages, so monitor installation does
+not guarantee cleanup of a launcher permanently blocked before EOF.
+
+### Recovery and termination
 
 [`recovery.gleam`](../apps/albedo/src/albedo/kernel/recovery.gleam) owns
-attachment decisions, retry backoff, remote grace, and retry-token checks. The
-driver retains timers and connection identities. A broken transport alone does
-not prove kernel death. Local process evidence distinguishes a busy kernel from
-a stopped or absent process. Repeated connection failures do not extend an
-already established remote grace deadline. Replay and host-call uncertainty stay
-with the driver and session link. It also bounds the cell claims a turn's
-opening waits on after a crash. Every claim shares the deadline that
-`open_claims` set. A claim answered after that deadline journals the ended cell
-it carries, unless the cell was backgrounded.
+attachment decisions, retry backoff, remote grace, and retry-token checks, while
+the driver retains timers and connection identities. A broken transport alone
+does not prove kernel death, and local process evidence distinguishes a busy
+kernel from a stopped or absent process. Repeated connection failures do not
+extend an already established remote grace deadline.
+
+Replay and host-call uncertainty stay with the driver and session link.
+`recovery.gleam` also bounds the cell claims a turn's opening waits on after a
+crash. Every claim shares the deadline that `open_claims` set, and a claim
+answered after that deadline journals the ended cell it carries unless the cell
+was backgrounded.
 
 [`termination.gleam`](../apps/albedo/src/albedo/kernel/termination.gleam)
 interprets checked process-group results. Each requested label needs exactly one
@@ -715,18 +763,21 @@ dies, its store can no longer record frames, and the kernel still needs the
 request to run its plugin cleanup callbacks before the driver signals what
 remains. Cleanup that started after the owner died still reports
 `kernel ownership cleanup was not confirmed`, because only the owner can forget
-the kernel's record. [`albedo_signal.py`](../python/albedo_signal.py) checks
-process identities and groups and performs the termination ladder. A local stop
-sends its request to the helper that
-[`signal_helper.gleam`](../apps/albedo/src/albedo/kernel/signal_helper.gleam)
-keeps running. That helper exits after a minute without requests, and is killed
-when a request outlives its wait with nothing else in flight. When no helper can
-start, [`supervision.gleam`](../apps/albedo/src/albedo/kernel/supervision.gleam)
-runs a one-shot helper. A remote kernel's helper runs on its host over ssh. A
-malformed verdict or diagnostic from the helper counts as an unconfirmed target.
-Incomplete confirmation or failed record forgetting retains cleanup ownership
-for another stop. Runtime failed-stop fencing and cleanup credits remain with
-[the runtime owner](runtime.md#admission-and-worker-lifetime).
+the kernel's record.
+
+[`albedo_signal.py`](../python/albedo_signal.py) checks process identities and
+groups and performs the termination ladder. A local stop sends its request to
+the helper kept running by
+[`signal_helper.gleam`](../apps/albedo/src/albedo/kernel/signal_helper.gleam).
+That helper exits after a minute without requests, and is killed when a request
+outlives its wait with nothing else in flight. When no helper can start,
+[`supervision.gleam`](../apps/albedo/src/albedo/kernel/supervision.gleam) runs a
+one-shot helper. A remote kernel's helper runs on its host over SSH.
+
+A malformed verdict or diagnostic from the helper counts as an unconfirmed
+target. Incomplete confirmation or failed record forgetting retains cleanup
+ownership for another stop. Runtime failed-stop fencing and cleanup credits
+remain with [the runtime owner](runtime.md#admission-and-worker-lifetime).
 
 A spare handle retains its checked process identity and cleanup callback after
 custodian death. A handle-local completion marker distinguishes acknowledged
@@ -774,12 +825,14 @@ so every spare and the one zygote import the same list for the daemon's life.
 
 The list does not cover every shipped module. A zygote exits after a minute
 without forks, and from then on each kernel it forked keeps the modules it
-imported as private memory. Every plugin module together cost about 3.1 MB of
-USS over the bare spare, against 1.1 MB for the default list. Most of the
-difference is `colab`, which pulls in `http.client` and `urllib.request` through
-`proxy`. Importing a module can also have effects: `cua` registers itself as
-`cua` in `sys.modules`, which would shadow a workspace module of that name in
-sessions that never enabled it.
+imported as private memory. Every plugin module together costs about 3.1 MB of
+USS over the bare spare, against 1.1 MB for the default list, with most of the
+difference coming from `colab` pulling in `http.client` and `urllib.request`
+through `proxy`.
+
+Importing a module can also have side effects. For example, `cua` registers
+itself as `cua` in `sys.modules`, which would shadow a workspace module of that
+name in sessions that never enabled it.
 [python_modules_test.gleam](../apps/albedo/test/albedo/kernel/python_modules_test.gleam)
 checks that every declared and preloaded name is a shipped module.
 

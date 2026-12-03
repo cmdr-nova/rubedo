@@ -14,17 +14,17 @@ values are null. Jobs inherit the resulting environment. See
 
 The subprocess has a 600-second timeout. An export timeout or execution error
 prints a message and leaves the current environment unchanged. When a previously
-loaded file becomes blocked, the code attempts an unload before applying
-changes. If that unload fails or returns invalid JSON, old values can remain.
-The blocked message leaves the decision to allow the file to the person.
+loaded file becomes blocked, `albedo_direnv.refresh` attempts an unload before
+applying changes. If that unload fails or returns invalid JSON, old values can
+remain. The blocked message leaves the decision to allow the file to the person.
 
 ## In the TUI
 
 [chat_direnv.go](../cli/internal/tui/chat_direnv.go) checks
 `direnv status --json` when the chat opens or moves, only for a local daemon and
-workspace. A blocked file prompts the user. With an empty composer, `y` runs
-`direnv allow`, while `n` or Escape dismisses the question. Denied files do not
-prompt.
+workspace. When a file is blocked, the TUI prompts the user. With an empty
+composer, `y` runs `direnv allow`, while `n` or Escape dismisses the question.
+Denied files do not prompt.
 
 ## Related pages
 

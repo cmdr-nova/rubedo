@@ -9,9 +9,9 @@ provides typed operations (`Control`) on `host.Context.control` and
 `extension.Daemon.control`. Pass that handle directly instead of constructing
 `Op` values or storing it globally. The session registry installs the handler in
 [`session/session_control`](../apps/albedo/src/albedo/session/session_control.gleam)
-at startup, running calls in the caller's process outside actors (answering
+at startup, running calls in the caller's process outside actors. It returns
 `"agents are unavailable"` before startup or
-`"agents are unavailable; outcome unknown"` on handler crash).
+`"agents are unavailable; outcome unknown"` on a handler crash.
 `/kernel restart <session>` uses the same coordinator. Every agent is a session
 ([sessions](sessions.md)).
 
@@ -25,10 +25,10 @@ shared unless a worktree isolates the child.
 
 ## Prompt values
 
-Pass literal instructions or a `PromptSet` via `prompts=` (`PromptSet` values
-must be resolved before creation, never persona IDs, and children do not inherit
-parent overrides). Model, effort, and `assistant_name` remain independent
-creation arguments. See [prompt values](prompts.md),
+Pass literal instructions or a `PromptSet` via `prompts=`. `PromptSet` values
+must be resolved before creation, never passed as persona IDs, and children do
+not inherit parent overrides. Model, effort, and `assistant_name` remain
+independent creation arguments. See [prompt values](prompts.md),
 [personas](../extensions/personas/README.md), and
 [the agents extension](../extensions/agents/README.md).
 
@@ -43,7 +43,8 @@ background wake is pending (`kernel.awaits_wake`).
 ## Messages and resources
 
 Handle `messages` and `search_messages` read session transcripts, and
-`agents.sessions` filters open/closed and top-level sessions before pagination.
+`agents.sessions` filters open or closed and top-level sessions before
+pagination.
 [The text index](../apps/albedo/src/albedo/storage/transcript_text.gleam) keeps
 lowercased trigrams in FTS5 without storing text or positions, indexed
 incrementally via `transcript_text_pending` and SQLite triggers so trigram
@@ -67,15 +68,16 @@ for messaging.
 ## The order of agents
 
 Clients sort working agents before idle, then closed, ordered by most recent
-descendant activity so active children surface parent branches (ties break by
-creation time and ID). Keep [TUI ordering](../cli/internal/tui/agents/order.go)
-and [web ordering](../web/src/lib/agentTree.ts) aligned.
+descendant activity so active children bring parent branches to the top of the
+list. Ties break by creation time and ID. Keep
+[TUI ordering](../cli/internal/tui/agents/order.go) and
+[web ordering](../web/src/lib/agentTree.ts) aligned.
 
 ## Deletion boundary
 
 `agents.delete` refuses requests because deleting discards worktrees and files
-beyond closing. `Agent.close()` marks the member closed first (rejecting new
-mail and sending dropped-mail notices), saves the namespace, keeps files and
+in addition to closing. `Agent.close()` marks the member closed first (rejecting
+new mail and sending dropped-mail notices), saves the namespace, keeps files and
 transcripts, and shuts down kernels and jobs. Repeat `close` after a timeout to
 finish pending cleanup via
 [`registry.run_agent_plan`](../apps/albedo/src/albedo/session/registry.gleam)

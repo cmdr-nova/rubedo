@@ -9,20 +9,20 @@ independently.
 Build list screens from
 [`terminalui.Page`](../cli/internal/terminalui/layout.go),
 [`listView`](../cli/internal/tui/list_view.go),
-[`chrome.Confirm`](../cli/internal/tui/chrome/confirm.go), and the
-[`pickersearch.Match` and `Words`](../cli/internal/pickersearch/search.go).
-Embed [`pageStatus`](../cli/internal/tui/page.go) for loading, saving, errors,
-and request generations.
+[`chrome.Confirm`](../cli/internal/tui/chrome/confirm.go), and `Match` and
+`Words` from [`pickersearch`](../cli/internal/pickersearch/search.go). Embed
+[`pageStatus`](../cli/internal/tui/page.go) for loading, saving, errors, and
+request generations.
 
 Return the page from the screen's `Page` method and register it with
 `terminalclient.BindPage` in `Workspace.mount`. The client renders the active
 page at the current terminal size.
 
-Let the frame own clipping, pane placement, and height arithmetic. Supply the
+Let the frame own clipping, pane placement, and height calculations. Supply the
 list, pane, summary, and footer. Do not add screen-specific terminal clipping or
 `Height-N` layout constants. Put essential facts first in the pane because short
-terminals cut its bottom. Put errors and notices in the footer, not in data
-rows.
+terminals clip the bottom of the pane. Put errors and notices in the footer, not
+in data rows.
 
 Keep list filtering live. Route movement and typing through `listView.update`,
 and compute its command before returning the updated model. Use `setRows` to
@@ -40,7 +40,7 @@ both clients when changing matching rules.
 Carry the starting generation on every asynchronous request and reply. Use
 `pageStatus.settle` or an equivalent generation check before accepting a reply.
 Commands can outlive a closed screen, so reopening the screen must use a new
-generation. Invalidate requests when their target changes too.
+generation. Also invalidate in-flight requests when their target changes.
 
 Keep the last valid rows after a failed refresh. A reply without a listing does
 not establish that the listing is empty. Re-read state after a mutation,
@@ -50,19 +50,25 @@ and refresh flow.
 
 ## Preserve key meanings
 
-Use these conventions for new list actions. Show screen-specific actions in the
-footer. Put the primary action first, movement next, secondary actions after
-that, and Escape last. Use lowercase for navigation labels and menu headings.
-Preserve the spelling of proper names, key names, and user content. Prefer a
-short verb for an action or a noun for a destination. Use back for navigation,
-cancel for an edit or confirmation, close for a panel, quit for leaving the
-client, and hide when work continues. The compact footer keeps labels and drops
-secondary actions as it narrows. F1 shows the active screen's shortcut list
-using the same hint definitions. Set `Hint.AliasFor` to the primary binding when
-two shortcuts run the same action. Keep the input in `Hint.Key`. Use
-`Hint.Label` for a different caption, and use the paired binding constants in
-`chrome` for labels such as ↑↓. The footer records clickable cell spans for the
-hints it displays. F1 uses the full list.
+Follow these conventions for new list actions:
+
+- Show screen-specific actions in the footer with the primary action first,
+  movement next, secondary actions after that, and Escape last.
+- Use lowercase for navigation labels and menu headings, while keeping proper
+  names, key names, and user content in their original casing.
+- Prefer a short verb for an action or a noun for a destination. Use `back` for
+  navigation, `cancel` for an edit or confirmation, `close` for a panel, `quit`
+  for leaving the client, and `hide` when work continues.
+
+The compact footer keeps labels and drops secondary actions as the terminal
+narrows. F1 reads the same hint definitions to display the active screen's
+shortcut list, and the footer records clickable cell spans for the hints it
+displays. When defining hints in `chrome`, follow these rules:
+
+- Set `Hint.AliasFor` to the primary binding when two shortcuts run the same
+  action.
+- Keep the input binding in `Hint.Key` and any custom caption in `Hint.Label`.
+- Use the paired binding constants in `chrome` for labels such as ↑↓.
 
 Use the row targets recorded when the page was drawn to handle list clicks. In
 chat, use `ChatModel.chatLayout` for transcript, editor, and suggestion row
@@ -93,24 +99,25 @@ applying the table blindly.
 ## Confirm consequential actions
 
 Use `confirm` for destructive or far-reaching actions, including replacing a
-secret or enabling something that reloads a session. Let Enter accept and Escape
-or Ctrl+C cancel. Ignore other keys. Do not introduce a bare `y` confirmation or
-cancel on any other key. Cheap, reversible toggles can act directly.
+secret or enabling an option that reloads a session. Let Enter accept and let
+Escape or Ctrl+C cancel, while ignoring all other keys. Do not introduce a bare
+`y` confirmation or cancel on any other key. Cheap, reversible toggles can act
+directly.
 
-Name the affected scope in the prompt. Some terminals send plain Enter for
-Shift+Enter, so the prompt must make a global versus session-only choice visible
-before acceptance. If an action cannot succeed, explain the reason instead of
-asking a question that can only fail.
+Name the affected scope in the confirmation prompt. Because some terminals send
+plain Enter for Shift+Enter, the prompt must show whether a choice is global or
+session-only before acceptance. If an action cannot succeed, explain the reason
+instead of asking a question that can only fail.
 
 ## Check the screen
 
 Register relevant states in the
 [shot gallery](../cli/internal/testutil/tuishots/gallery.go) and inspect the
 rendered result at wide and narrow sizes. Cover filtering, loading, empty
-results, errors, forms, and confirmations where applicable. Set
-`ALBEDO_SHOT_DIR` and run
+results, errors, forms, and confirmations where applicable. Because ordinary
+test runs skip rendering the gallery, set `ALBEDO_SHOT_DIR` and run
 `go -C cli test ./internal/tui/... -run TestShotGallery -count=1` for all screen
-packages (ordinary test runs skip rendering it). Follow the
+packages. Follow the
 [repository UI review instructions](../AGENTS.md#inspect-ui-changes) for
 commands and cleanup.
 

@@ -18,16 +18,22 @@ work. See [Generate typed queries](migrations.md#generate-typed-queries).
 
 ## Choose the owning layer
 
-Core modules under `apps/albedo/src/albedo` are grouped by subsystem. The
-[repository map](../AGENTS.md#find-the-implementation) names their owners. Keep
-session coordination in `session`, transcript operations in `history`, and table
-operations and migrations in `storage`. `runtime` schedules preparation and
-kernel work, `composition` builds extension selections, and `model_loop` runs
-model/tool steps. `http` adapts those services to requests, and `lifecycle` owns
-daemon boot, standby, and build identity. Workspace host services live in
-`workspace`. Tests under `apps/albedo/test/albedo` follow these owners.
-Integration tests that compose extracted extensions stay in the application's
-`composition` tests.
+Core modules under `apps/albedo/src/albedo` are grouped by subsystem, and the
+[repository map](../AGENTS.md#find-the-implementation) names their owners. Put
+each kind of logic in its owning subsystem:
+
+- `session` owns session coordination.
+- `history` owns transcript operations.
+- `storage` owns table operations and migrations.
+- `runtime` schedules preparation and kernel work.
+- `composition` builds extension selections.
+- `model_loop` runs model and tool steps.
+- `http` adapts those services to HTTP requests.
+- `lifecycle` owns daemon boot, standby, and build identity.
+- `workspace` owns workspace host services.
+
+Tests under `apps/albedo/test/albedo` follow these owners. Integration tests
+that compose extracted extensions stay in the application's `composition` tests.
 
 Add capabilities through typed [plugins](plugins.md). Keep HTTP admission and
 wire encoding in daemon adapters, composition and kernel lifecycle in the
@@ -53,34 +59,38 @@ plugin declaration alone does not require a process.
 Write new code in Gleam, including process state, monitoring, actors,
 validation, and binary operations. Use `gleam_erlang`, `gleam_otp`, and the SDK
 helpers. Keep Erlang only for what Gleam cannot express, such as catching
-exceptions, opening ports, or an OTP call with no Gleam library, and keep that
-Erlang a thin binding with its reason in a comment. Keep policy and
-orchestration in Gleam. When a change touches an Erlang module, move what Gleam
-can express in the same change. Keep typed values through internal operations
-and encode JSON at the wire boundary. Do not encode an observation to JSON and
-parse it again to add fields. See
-[`command.StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam).
+exceptions, opening ports, or calling OTP functions without a Gleam library.
+Keep that Erlang code as a thin binding with a comment explaining why it stays
+in Erlang, and keep policy and orchestration in Gleam. When a change touches an
+Erlang module, move whatever Gleam can express in the same change.
+
+Keep typed values through internal operations and encode JSON at the wire
+boundary. Do not encode an observation to JSON and parse it again to add fields.
+See [`command.StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam).
 
 Tests follow the same rule. Write a test, or a test support module, in Gleam,
 with `@external` bindings for the OTP calls it needs. Do not `-include` a
 generated Gleam record header in Erlang, and do not build or match a Gleam value
-as a positional tuple there. `gleam build` does not recompile an Erlang file
-when only the header it includes changes, so after a record change the test runs
-a stale module and fails with `badrecord`. A Gleam module that reads another
-process's mailbox coerces each message to its Gleam type and matches the
-constructor, so the compiler keeps it in step with the type.
+as a positional tuple there.
+
+Because `gleam build` does not recompile an Erlang file when only the header it
+includes changes, a test in Erlang runs a stale module after a record change and
+fails with `badrecord`. By contrast, a Gleam module that reads another process's
+mailbox coerces each message to its Gleam type and matches the constructor, so
+the compiler keeps it in step with the type.
 
 Carry a refusal as a typed value from the place that decides it. Daemon
 operations return a [`Refusal`](../apps/albedo/src/albedo/refusal.gleam)
 variant, and `refusal.failure` is the only place that chooses its HTTP status,
-problem code and sentence. A storage or dependency failure that no caller treats
-specially travels as `Unavailable`. Do not branch on the text of an error, and
-do not build a `Failure` from a code string. Add a variant when a caller needs
-to tell the failure apart. The `albedo_text_decisions`
-[lint](gleam-lint.md#text-and-token-rules) refuses a search, a literal `case`
-arm, or a literal comparison on a value named like an error or a message. A
-module that decodes outside text once, such as a provider wire, is listed in the
-rule's `edges` with the reason.
+problem code, and sentence. A storage or dependency failure that no caller
+treats specially travels as `Unavailable`. Do not branch on the text of an
+error, and do not build a `Failure` from a code string. Add a variant when a
+caller needs to tell the failure apart.
+
+The `albedo_text_decisions` [lint](gleam-lint.md#text-and-token-rules) refuses a
+search, a literal `case` arm, or a literal comparison on a value named like an
+error or a message. A module that decodes outside text once, such as a provider
+wire decoder, is listed in the rule's `edges` with the reason.
 
 Keep unfinished-output projection policy in
 [`active_output.gleam`](../apps/albedo/src/albedo/observation/active_output.gleam).
@@ -93,11 +103,12 @@ projection is available.
 Code with no dependency on albedo that other projects could use, such as a wire
 protocol, can live in a [workspace package](workspace-packages.md) under
 `packages/`. A package never imports albedo. Keep albedo policy in the albedo
-module that calls it. Packages are [layered](workspace-packages.md#layers): a
-package depends only on layers below its own, and nothing but albedo depends on
-an extension package. Run `test/packages.sh check` after changing a package or
-its `gleam.toml`, and re-lock a refused manifest with `test/packages.sh sync`,
-never by hand. Rebuild before attaching a CLI to test package changes. The
+module that calls it. Packages are organized in
+[layers](workspace-packages.md#layers). A package depends only on layers below
+its own, and only albedo depends on an extension package. Run
+`test/packages.sh check` after changing a package or its `gleam.toml`, and
+re-lock a refused manifest with `test/packages.sh sync`, never by hand. Rebuild
+before attaching a CLI to test package changes. The
 [build identity](../docs/daemon-lifecycle.md#build-identity) covers every
 runtime application.
 
@@ -166,20 +177,21 @@ measures what a turn costs per megabyte of request.
 Use
 [`albedo_process/actor_call.try_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam)
 for finite monitored waits. A timeout does not cancel accepted work. Keep inner
-waits within their callers' deadlines so the inner failure can be returned. Use
-a lifetime protocol when the caller must wait for a definite outcome or owner
-death.
+waits within their callers' deadlines so the inner operation can return its
+failure. Use a lifetime protocol when the caller must wait for a definite
+outcome or owner death.
 
 Use
 [`albedo_process/within.run`](../packages/albedo_process/src/albedo_process/within.gleam)
-for work that is not an actor call and whose time a slow disk, a hung mount, or
-a held lock can stretch. It runs the work on a helper and kills the helper at
-the deadline, which frees any lock it held, while the system call it was blocked
-in still returns on its own. A daemon route that clients use to find a live
-daemon must not wait unboundedly on such work. `GET /server` leaves out the
-quota readings and the dismissed-notice filter when they take longer than a
-second and a half, and still fails at once on a real error. The workspace routes
-refuse a local folder read after thirty seconds.
+for work that is not an actor call and whose duration a slow disk, a hung mount,
+or a held lock can stretch. It runs the work in a helper process and kills that
+helper at the deadline. Killing the helper frees any lock it held, while the
+blocked system call still returns on its own.
+
+A daemon route that clients use to find a live daemon must not wait unboundedly
+on such work. `GET /server` omits quota readings and the dismissed-notice filter
+when they take longer than 1.5 seconds, while still failing immediately on a
+real error. The workspace routes refuse a local folder read after 30 seconds.
 
 ## Preserve extension lifecycle boundaries
 
@@ -199,9 +211,9 @@ discovery, and
 owns preparation work.
 
 Distinguish installed extensions, saved selection, and loaded composition. Use
-installation for schema and deletion ownership, and the loaded composition for
-session capabilities. Do not leave callable contributions from a failed bundle.
-See [extensions](extensions.md).
+installation for schema and deletion ownership, and use the loaded composition
+for session capabilities. Do not leave callable contributions from a failed
+bundle. See [extensions](extensions.md).
 
 Give each allocated resource a cleanup owner. Use the owned preparation contract
 when a resource must survive handoff. A resource must establish its lifecycle
@@ -215,8 +227,8 @@ automatically.
 Keep kernel replacement in the runtime. When a caller owns a live session, use
 `runtime.apply_change` or `apply_desired` and reconcile the surviving session
 from either result. Do not add a separate snapshot-and-replace sequence in an
-HTTP handler. Preserve saved intent on apply failure. A database rollback cannot
-restore a process that has already stopped.
+HTTP handler. When applying a change fails, preserve the saved intent. A
+database rollback cannot restore a process that has already stopped.
 
 Before changing reload behavior, identify the selection each handler uses, the
 owner that closes each resource, and the state retained after failure.
@@ -245,8 +257,9 @@ connection exists to avoid that ordering problem.
 Reserve runtime producer storage before sending payloads or creating completion
 relays. Use the public runtime entrypoints instead of sending request messages
 directly. Keep a request's reservation through deferred work and shared waiters,
-and tag completion with the applicable generation. Requester withdrawal must
-remove its waiter without cancelling another requester's shared work.
+and tag completion with the applicable generation. Withdrawing a requester must
+remove only that requester's waiter without cancelling another requester's
+shared work.
 
 Count runtime workers from monitored tickets, not session ownership maps. Keep
 cleanup capacity separate from public preparation and observation. Reserve
@@ -262,24 +275,26 @@ resource shutdown within the store's lifecycle. See
 [`store.gleam`](../packages/albedo_sdk/src/albedo_sdk/store.gleam).
 
 `store.close` returns once every connection of the store is closed, so the next
-open or the [startup check](migrations.md#refusal) finds the database's files
-final. Close a SQLite connection you open yourself with
-[`albedo_sqlite.close`](workspace-packages.md), from the process that ran its
-queries. A process that runs queries on a connection another process owns, such
-as a session actor running a capture on a lent reader, calls
-`albedo_sqlite.release` before it hands the connection back, since the owner's
-close collects only the owner's garbage. Do not use `sqlight.close`. It leaves a
-connection open while a statement waits for the garbage collector. If that is
-the database's last connection, its close removes the `-shm` and `-wal` files
-later, while other code may be reading them. Collecting garbage just before
-`sqlight.close` does not fix this: the VM runs the finalizers a collection
-queues on a scheduler, after the close may have started.
+open or the [startup check](migrations.md#refusal) finds the database files in
+their final state. Close a SQLite connection you open yourself with
+[`albedo_sqlite.close`](workspace-packages.md) from the process that ran its
+queries. If a process runs queries on a connection owned by another process,
+such as a session actor running a capture on a lent reader, call
+`albedo_sqlite.release` before handing the connection back, because the owner's
+close collects garbage only in the owner process.
+
+Do not use `sqlight.close`. It leaves a connection open while a statement waits
+for the garbage collector. If that connection is the database's last connection,
+closing it removes the `-shm` and `-wal` files later, while other code may be
+reading them. Collecting garbage right before `sqlight.close` does not avoid
+that race, because the VM runs the queued finalizers on a scheduler after the
+close may have already started.
 
 For schema changes, preserve the
 [foreign-key indexing rule](migrations.md#foreign-key-indexes). Unindexed child
 lookups can make deletion block the writer.
 
-Keep the constructor names, field order and arity of every type stored as an
+Keep the constructor names, field order, and arity of every type stored as an
 external term, and load the modules that name its constructors before a safe
 decode. See [persisted terms](migrations.md#persisted-terms).
 
@@ -308,7 +323,7 @@ visually using the repository's
 Keep `ModelProviderPlugin`, `ModelContext`, and `Upstream` as the provider
 boundary. Shared request and replay types belong in the
 [`albedo_model`](../packages/albedo_model/src/albedo_model.gleam) package, and
-the shared OpenAI-compatible wire in
+the shared OpenAI-compatible wire module belongs in
 [`albedo_openai`](../packages/albedo_openai/src/albedo_openai.gleam). Provider
 identity, signing, file handling, and body repair remain provider-owned. Reuse
 shared codecs and transport where they fit.
@@ -344,7 +359,7 @@ Put each check in the cheapest tier that can observe the defect, as the
 [test policy](writing-tests.md) describes. Plant the defect a test claims to
 catch and confirm it fails. Fix a product bug a test finds rather than weakening
 the test. Use the shared real-daemon harness for wiring that exists only in the
-assembled system. Do not copy daemon startup plumbing into a test. Keep upgrade
+assembled system. Do not copy daemon startup setup into a test. Keep upgrade
 scenarios while their old formats remain supported. See [testing](testing.md)
 and [migrations](migrations.md).
 
@@ -352,7 +367,7 @@ Write tests of logic as property or model tests through the project's property
 wrappers, as the
 [property frameworks](writing-tests.md#use-the-property-frameworks) rule
 describes. Keep hand-picked examples for named regressions. Do not add tests
-that only restate constants, copy, or record plumbing. Keep live-provider
+that only restate constants, static text, or record wiring. Keep live-provider
 experiments under `test/manual`.
 
 Run the relevant checks before submitting a change. Keep generated audit and

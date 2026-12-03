@@ -4,11 +4,12 @@ The daemon polls supported accounts for provider-reported quota readings. These
 readings are separate from the token usage recorded for
 [provider requests](provider-requests.md).
 [`quota.gleam`](../apps/albedo/src/albedo/accounts/quota.gleam) owns discovery,
-storage, and queries, and runs the schedule that
-[`quota_schedule.gleam`](../apps/albedo/src/albedo/accounts/quota_schedule.gleam)
-decides. The schedule is pure: the poller passes it each tick, discovery and
-finished poll with the time, and starts the discovery and polls it answers. Keep
-scheduling rules there, not in the actor.
+storage, and queries, and runs the schedule decided by
+[`quota_schedule.gleam`](../apps/albedo/src/albedo/accounts/quota_schedule.gleam).
+The schedule is pure. The poller passes each tick, discovery event, and finished
+poll with the current time to the schedule, then starts the discovery and polls
+that the schedule returns. Keep scheduling rules in `quota_schedule.gleam`, not
+in the actor.
 
 ## Accounts
 
@@ -54,14 +55,15 @@ and
 ## Readings
 
 `record` stores one row per reported limit, or an error row with an empty limit
-ID when a report has no limits. All rows from one poll commit together. If a
+ID when a report has no limits. All rows from one poll commit together, and if a
 limit cannot be stored, the writer rolls back the poll. Every returned report
 then runs its source's `heal`. Antigravity's
 [`quota_source`](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam)
 heal updates account limit marks, including for reports with an error or no
 limits. Claude's heal marks a sign-in until the latest reset of a window at 100
-percent and never clears a mark. See [rotation](auth.md#rotation). Empty reports
-prune expired marks and remove integer legacy global marks. The
+percent and never clears a mark (see [rotation](auth.md#rotation)).
+
+Empty reports prune expired marks and remove integer legacy global marks. The
 [account policy](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam)
 owns reconciliation, while the native adapter retains matching, locking, storage
 layout, and unknown fields. An omitted meter keeps its live mark. The recorded

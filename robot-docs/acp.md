@@ -13,21 +13,24 @@ and slow editors have bounded buffered output.
 
 ## Requests
 
-`requestRoutes` in [`server.go`](../cli/internal/acp/server.go) is the whole
-surface: `initialize`, `authenticate`, `session/list`, `session/new`,
-`session/resume`, `session/load`, `session/close`, `session/delete`,
-`session/set_config_option`, `session/prompt`, and the `session/cancel`
-notification. A route says whether the request runs on a worker and whether
-requests naming one session keep arrival order, while other sessions stay free.
-An ordered request reserves its session's place on the reader before its worker
-starts, so two of them cannot overtake each other, and `session/close` and
-`session/delete` join that order so an in-flight resume cannot outlive them. The
-v1 adapter pins schema v1.32.0 in
-[`testdata`](../cli/internal/acp/testdata/acp-schema-v1.32.0.json) and
-advertises `loadSession` plus the `resume`, `list`, `close`, and `delete`
-session capabilities, MCP HTTP support, and the `image` and `embeddedContext`
-prompt capabilities. Audio prompt blocks are unsupported because the shared
-provider model has no audio input type.
+`requestRoutes` in [`server.go`](../cli/internal/acp/server.go) defines every
+supported ACP method (`initialize`, `authenticate`, `session/list`,
+`session/new`, `session/resume`, `session/load`, `session/close`,
+`session/delete`, `session/set_config_option`, `session/prompt`, and the
+`session/cancel` notification).
+
+Each route declares whether it runs on a worker and whether requests targeting
+one session keep arrival order while other sessions stay independent. An ordered
+request reserves its session's place on the reader before its worker starts, so
+two ordered requests cannot overtake each other. `session/close` and
+`session/delete` join that ordering so an in-flight resume cannot outlive them.
+
+The v1 adapter pins schema v1.32.0 in
+[`testdata`](../cli/internal/acp/testdata/acp-schema-v1.32.0.json). It
+advertises `loadSession`, the `resume`, `list`, `close`, and `delete` session
+capabilities, MCP HTTP support, and the `image` and `embeddedContext` prompt
+capabilities. Audio prompt blocks are unsupported because the shared provider
+model has no audio input type.
 
 ## ACP v2 draft
 
@@ -36,17 +39,17 @@ with `protocolVersion: 2` in `initialize`. The adapter advertises stdio and HTTP
 MCP servers, image and embedded context inputs, and session deletion. Editors
 use `session/resume` to attach to an existing session. Pass
 `replayFrom: {"type":"start"}` to receive history through the captured cutoff
-and a `replay_complete` notification. Omit the cursor to receive the current
-session snapshot without retransmitting history. See
+followed by a `replay_complete` notification. Omit the cursor to receive the
+current session snapshot without retransmitting history. See
 [v2 wire handling](../cli/internal/acp/v2.go) and
 [session attachment](../cli/internal/acp/load.go).
 
 A successful `session/prompt` response carries the admitted user message ID.
 Watch `state_update` for the transition back to idle and the turn's stop reason.
-Requests received during a turn wait for admission. Cancellation discards
+Requests received during a turn wait for admission, and cancellation discards
 waiting requests. Retrying with the same session and `idempotencyKey` returns
-the original message ID, including after reattachment. The adapter uses the
-daemon's durable input IDs to recognize those retries. See
+the original message ID, including after reattachment, because the adapter uses
+the daemon's durable input IDs to recognize retries. See
 [prompt admission](../cli/internal/acp/session.go).
 
 ## Session lifecycle
@@ -58,71 +61,80 @@ the requested `data.sessionId`. Closing or deleting an unknown session succeeds.
 In v1, an explicit `session/close` cancels the outstanding editor prompt and
 waits for its response before releasing the attachment.
 
-[`state.go`](../cli/internal/acp/state.go) holds one session's lifecycle as a
-value: an observation phase, one activity slot, one queued activity, and the
-daemon turn that work belongs to. Its transitions are pure and return effects,
-which [`session.go`](../cli/internal/acp/session.go) performs. Add a state to
-that value rather than a flag to `session`.
+[`state.go`](../cli/internal/acp/state.go) stores one session's lifecycle as a
+value containing an observation phase, one activity slot, one queued activity,
+and the daemon turn that work belongs to. Its transitions are pure and return
+effects that [`session.go`](../cli/internal/acp/session.go) performs. Add a new
+state to that value rather than adding a flag to `session`.
 
 When an idle session loses its stream or lease, its next prompt or configuration
-request reattaches with the saved workspace and editor MCP servers. The
+request reattaches using the saved workspace and editor MCP servers. The
 [adapter](../cli/internal/acp/load.go) compares the new attachment's durable
 history cutoff with the last observed transcript position. Recovery requires an
-idle capture with no pending ACP input or unfinished output. The replacement
+idle capture with no pending ACP input or unfinished output, and the replacement
 stream must deliver its initial batch before the adapter admits the request. The
-adapter releases a failed replacement lease. Cancellation while a prompt waits
-for reattachment discards the waiting prompt. The adapter notes on diagnostics
-when an idle session's stream or lease is lost. A prompt that arrives before the
-adapter has read the loss is admitted to the old observation, and the loss then
-fails it as `observation_uncertain`. The adapter cannot tell a dead stream from
-a quiet one until a read fails, so both outcomes are expected after a daemon
-restart.
+adapter releases a failed replacement lease, and cancellation discards any
+prompt waiting for reattachment.
+
+The adapter logs idle stream or lease losses in diagnostics. A prompt arriving
+before the adapter reads that loss is admitted to the old observation and then
+fails as `observation_uncertain` once the read fails. Because the adapter cannot
+tell a dead stream from a quiet one until a read fails, both outcomes are
+expected after a daemon restart.
 
 A disconnect during a turn or an uncertain write requires an explicit session
-load or resume. `lost` is terminal: the adapter cannot prove which output the
-editor already saw, so it refuses further prompts and configuration until the
-editor resumes. A configuration write marks `preparing` for its duration.
+load or resume. `lost` is terminal. Because the adapter cannot prove which
+output the editor already saw, it refuses further prompts and configuration
+changes until the editor resumes. A configuration write marks `preparing` for
+its duration.
 
-`session/load` replays history only after the event stream is accepted. A stream
-that fails before subscribing, or that never starts within 30 seconds, answers
-the request instead of leaving it open, and a session that ended up `lost` fails
-the load rather than replaying into an observation nobody can reconcile.
+`session/load` replays history only after the daemon accepts the event stream. A
+stream that fails before subscribing, or fails to start within 30 seconds,
+returns a response for the request instead of leaving it open. A session that
+ended up `lost` fails the load rather than replaying into an observation nobody
+can reconcile.
+
 [Stored history](../cli/internal/daemon/history.go) supplies positioned rows to
-[the loader](../cli/internal/acp/load.go). The loader flushes each bounded piece
+[the loader](../cli/internal/acp/load.go), which flushes each bounded piece
 before moving on and sends buffered live output after the load response.
-`session/delete` detaches only once the daemon deleted the session, so a refusal
-leaves the editor's session usable.
+`session/delete` detaches only after the daemon deletes the session, so a
+refused delete leaves the editor's session usable.
 
 ## Configuration
 
-[`option.go`](../cli/internal/acp/option.go) models each selector once: its ACP
-id, name, category, choices, the value it writes, and what that value means
-locally, so the offered choices are also the validation rule. The selectors are
-`model`, `effort`, `contextWindow`, and `compactionStrategy`. `effort` offers
-`default` and the model's own levels, and a session with no saved level reads as
-`default`, so picking it changes nothing. `contextWindow` offers `0`
-("Automatic") and a fixed ladder of 50k, 100k, 250k, 500k, 750k and 1M, clipped
-to the model's usable window. The catalogue's default and maximum are not
-separate choices, and a window saved outside ACP stays selectable.
-`compactionStrategy` offers `auto`, which clears the session's choice. Model
-levels come from the provider catalogue, a session's own values from its
-account, and an unreadable catalogue is reported on diagnostics instead of
-silently shortening a selector.
+[`option.go`](../cli/internal/acp/option.go) models each selector in one place
+with its ACP id, name, category, choices, written value, and local meaning, so
+the offered choices also serve as the validation rule. Model levels come from
+the provider catalogue, and a session's own values come from its account. An
+unreadable catalogue logs to diagnostics instead of silently shortening a
+selector.
+
+The adapter exposes four selectors:
+
+- `model` offers the catalogue's models and keeps the session's current model
+  selectable.
+- `effort` offers `default` and the model's own levels. A session with no saved
+  level reads as `default`, so picking `default` changes nothing.
+- `contextWindow` offers `0` ("Automatic") and a fixed ladder of 50k, 100k,
+  250k, 500k, 750k, and 1M, clipped to the model's usable window. The
+  catalogue's default and maximum are not separate choices, and a window saved
+  outside ACP stays selectable.
+- `compactionStrategy` offers `auto`, which clears the session's choice.
 
 [`app/acp.go`](../cli/internal/app/acp.go) owns the backend side. `ACPSettings`
-is one session's whole configuration, catalogue and selection together.
-`Catalog` lists what the connection offers before a session exists, `Refresh`
-adds one session's selection to a catalogue, and `Settings` is both. Each write
-replaces the value wholesale, so no caller merges partial results.
+holds one session's catalogue and selection together. `Catalog` lists what the
+connection offers before a session exists, `Refresh` adds one session's
+selection to a catalogue, and `Settings` returns both. Each write replaces the
+value wholesale, so no caller merges partial results.
 
 ## Output and reconciliation
 
 [`update.go`](../cli/internal/acp/update.go) defines every session update the
-adapter sends, keyed by one `updateKind`. The writer coalesces consecutive agent
-and thought chunks of one message up to 32 KiB and bounds its queue at 4 MiB.
+adapter sends, keyed by `updateKind`. The writer coalesces consecutive agent and
+thought chunks of one message up to 32 KiB and bounds its queue at 4 MiB.
 [`reconcile.go`](../cli/internal/acp/reconcile.go) keeps the bounded identity
-metadata that orders live output against durable replay, and reaching its limit
-marks the session lost instead of dropping the excess.
+metadata that orders live output against durable replay, marking the session
+`lost` instead of dropping the excess when it reaches its limit.
 
 `usage_update` is sent only once the window is known, because ACP requires a
 non-null size. That window is the session's override or the model's configured
@@ -130,18 +142,19 @@ window, falling back to its catalogue window. `used` is the latest call's prompt
 tokens, its total tokens, or the daemon's estimated request size, clamped to the
 window. Cost is `USD`, or `credits` for a counted statement.
 
-A compaction becomes one `compaction_update`, `completed` with the summary or
-`failed` with the error, and only when the client advertised
+A compaction becomes one `compaction_update` (`completed` with the summary or
+`failed` with the error), sent only when the client advertised
 `clientCapabilities.session.compaction`. Its id combines the daemon generation
-and stream sequence, so a restarted actor does not reuse a boundary, while a
-replayed row uses its durable entry. A leading skill slash command activates the
-skill with the remaining prompt as its arguments. Ordinary ACP text supports the
-same `$name` skill mentions as native chat. Resource link metadata does not
-trigger mentions. See [skills](../extensions/skills/README.md). For compaction,
-a `/compact` prompt invokes compaction only when it is the entire prompt in one
-exact text block. A command that arrives during a turn waits for it like a
-queued prompt. Its 195 s deadline outlasts the daemon's action so the verdict
-reaches the editor.
+and stream sequence so a restarted actor does not reuse a boundary, while a
+replayed row uses its durable entry.
+
+A leading skill slash command activates the skill with the remaining prompt as
+its arguments, and ordinary ACP text supports the same `$name` skill mentions as
+native chat. Resource link metadata does not trigger mentions. See
+[skills](../extensions/skills/README.md). A `/compact` prompt invokes compaction
+only when it is the entire prompt in one exact text block. A command arriving
+during a turn waits for admission like a queued prompt, using a 195 s deadline
+that outlasts the daemon's action so the verdict reaches the editor.
 
 ## Prompt context
 
@@ -167,26 +180,27 @@ cannot reuse an accepted input ID.
 
 In v1, after a successful new, resume, or load response, the adapter sends the
 session's current title, available commands, and plan. A load replays transcript
-output first and reads the current snapshots after replay. For live changes, the
-adapter rereads the resource named by a matching session-stream invalidation.
-One worker per attachment serializes the reads, coalesces pending invalidations,
-and sends a replacement only when its visible value changes. If a read fails,
-the adapter logs the failure and keeps the last value. The local `compact`
-command is still offered if the first command read fails. See
-[`resources.go`](../cli/internal/acp/resources.go).
+output first and reads the current snapshots after replay.
 
-- `available_commands_update` contains eligible skill commands. V1 also offers
-  `compact`. A first preparation or catalog reload can add, remove, or change a
-  command. See [skills](../extensions/skills/README.md).
+For live changes, the adapter rereads the resource named by a matching
+session-stream invalidation. One worker per attachment serializes the reads,
+coalesces pending invalidations, and sends a replacement only when its visible
+value changes. If a read fails, the adapter logs the failure and keeps the last
+value. The local `compact` command is still offered if the first command read
+fails. See [`resources.go`](../cli/internal/acp/resources.go).
+
+- `available_commands_update` contains eligible skill commands, and v1 also
+  offers `compact`. A first preparation or catalog reload can add, remove, or
+  change a command. See [skills](../extensions/skills/README.md).
 - `session_info_update` carries the daemon's effective display title, with
   `null` for no title. Changes can arrive while the session is idle. See
   [generated titles](sessions.md#generated-titles).
 - V2 clients and v1 clients advertising `clientCapabilities.plan` receive
-  `plan_update` with an items plan named `checklist`. Other clients receive
-  `plan`. Each contains the retained checklist in creation order. Open items are
-  `pending`, checked items are `completed`, and all entries have `medium`
-  priority. An empty checklist sends an empty entries array. Each update
-  replaces the whole plan. The daemon serves the snapshot through
+  `plan_update` with an items plan named `checklist`, while other clients
+  receive `plan`. Each contains the retained checklist in creation order, where
+  open items are `pending`, checked items are `completed`, and all entries have
+  `medium` priority. An empty checklist sends an empty entries array, and each
+  update replaces the whole plan. The daemon serves the snapshot through
   [`GET /sessions/{session_id}/acp-plan`](../docs/openapi.yaml). The
   [checklist extension](../extensions/checklist/README.md) announces the change
   after a successful checklist write.
@@ -194,34 +208,34 @@ command is still offered if the first command read fails. See
 ## Ownership and recovery
 
 [`acp_attachments.gleam`](../apps/albedo/src/albedo/acp/acp_attachments.gleam)
-owns writer attachments and overlays in a daemon-lifetime actor. The normal
-lease is 20 seconds and heartbeat interval is 5 seconds, before test time
-scaling. Attachments and overlays are not durable across a daemon or attachment
+owns writer attachments and overlays in a daemon-lifetime actor. Before test
+time scaling, the normal lease is 20 seconds and the heartbeat interval is 5
+seconds. Attachments and overlays are not durable across a daemon or attachment
 actor restart. The actor reads lease deadlines through the clock passed to
-`start_with_clock`: `start` passes the monotonic clock, and a test passes a fake
-one to cross a deadline without waiting for it.
+`start_with_clock`. `start` passes the monotonic clock, while a test passes a
+fake clock to cross a deadline without waiting.
 
 The session actor checks the attachment token when authorizing ACP cancellation.
-A missing or lost attachment returns `attachment_lost`. An enabled overlay that
-must be restored returns `overlay_reattach_required`. A failed reload can return
-`overlay_installed_reload_failed`. The attachment holder may also compact its
-own session through the compaction route, set its fast mode, which changes what
-its turns cost, and move it to another daemon, which takes it from the editor. A
-client without a token still gets `acp_owned`, while a wrong token gets
-`attachment_lost`. See
+A missing or lost attachment returns `attachment_lost`, an enabled overlay
+needing restoration returns `overlay_reattach_required`, and a failed reload can
+return `overlay_installed_reload_failed`. The attachment holder can also compact
+its own session through the compaction route or set fast mode to change turn
+cost, and it can move the session to another daemon and detach it from the
+editor. A client without a token still gets `acp_owned`, whereas a wrong token
+gets `attachment_lost`. See
 [`acp_session.gleam`](../apps/albedo/src/albedo/acp/acp_session.gleam).
 
 Each change under `/sessions/{session_id}` in
 [`docs/openapi.yaml`](../docs/openapi.yaml) declares
-`x-albedo-acp-other-clients`. `refused` means a client that does not hold the
-attachment gets `acp_owned` or `attachment_lost`, whereas `allowed` comes with
-an `x-albedo-acp-reason` saying why any client may make the change. The API
+`x-albedo-acp-other-clients`. `refused` means a client without the attachment
+receives `acp_owned` or `attachment_lost`, whereas `allowed` requires an
+`x-albedo-acp-reason` explaining why any client may make the change. The API
 generator ([`cli/tools/apigen`](../cli/tools/apigen/metadata.go)) rejects a
-change without a declaration, and the ownership sweep in
+change without a declaration. The ownership sweep in
 [`e2e/acp_daemon_test.py`](../e2e/acp_daemon_test.py) sends every `refused`
-operation to an ACP session without a token and with another connection's token.
-Declare a new route before adding its guard, and give an `allowed` route the
-reason a reviewer needs.
+operation to an ACP session both without a token and with another connection's
+token. Declare a new route before adding its guard, and give an `allowed` route
+the reason a reviewer needs.
 
 The daemon's
 [`session_history`](../apps/albedo/src/albedo/session/session_history.gleam)
@@ -232,24 +246,26 @@ must not make hidden provider records claim a streamed reply.
 
 The Go adapter forwards stdio and Streamable HTTP MCP servers on `session/new`,
 `session/load`, and `session/resume`. V1 skips legacy SSE servers with a
-diagnostic. V2 rejects them with an invalid-params error. Streamable HTTP can
-carry SSE responses.
+diagnostic, while v2 rejects them with an invalid-params error. Streamable HTTP
+can carry SSE responses.
 
-On create and reattach, the daemon rejects duplicate editor names, then drops
+On create and reattach, the daemon rejects duplicate editor names and drops
 editor servers whose names appear in the installed `McpServersPlugin` settings.
-The remaining stdio servers need absolute command paths and unique environment
-variable names. The remaining HTTP servers need case-insensitively unique header
-names and an endpoint accepted by the MCP extension. The daemon compares,
-probes, fingerprints, and stores this effective overlay. If all names are
-configured, the editor overlay is empty.
+Remaining stdio servers require absolute command paths and unique environment
+variable names, while remaining HTTP servers require case-insensitively unique
+header names and an endpoint accepted by the MCP extension. The daemon compares,
+probes, fingerprints, and stores this effective overlay, leaving an empty
+overlay if all names are configured.
+
 [`http_acp`](../apps/albedo/src/albedo/http/http_acp.gleam) starts candidates
-with the installed `EditorMcpPlugin`. Both answer while their extensions are
-disabled. Without an `McpServersPlugin`, no names are reserved. Without an
-`EditorMcpPlugin`, a non-empty overlay fails with `409 mcp_overlay_failed`. See
+with the installed `EditorMcpPlugin`. Both plugins respond while their
+extensions are disabled. Without an `McpServersPlugin`, no names are reserved.
+Without an `EditorMcpPlugin`, a non-empty overlay fails with
+`409 mcp_overlay_failed`. See
 [plugins](plugins.md#mcp-settings-and-editor-probes). The daemon stores keyed
-fingerprints of server configuration, while the attachment actor holds the live
+fingerprints of server configuration while the attachment actor holds the live
 overlay. For HTTP, the endpoint and literal header values affect the
-fingerprint. Header order and name casing are immaterial.
+fingerprint, whereas header order and name casing do not.
 
 [`acp_session.publish`](../apps/albedo/src/albedo/acp/acp_session.gleam)
 publishes at an idle session boundary and restores the previous durable
@@ -259,7 +275,8 @@ configuration and must be handled accordingly.
 
 When an editor restores an overlay after restart, reload compares the tools in
 the previous prepared composition even if the session has not acquired a Python
-kernel. This lets the next model request see the restored MCP catalogue.
+kernel. Comparing against that composition lets the next model request see the
+restored MCP catalogue.
 
 Session preparation reaches the overlay through
 [`acp_overlay.resolve`](../apps/albedo/src/albedo/acp/acp_overlay.gleam), which

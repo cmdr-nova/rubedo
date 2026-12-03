@@ -3,9 +3,9 @@
 The TTL table supplies initial cache-warmth estimates. Provider request
 measurements can replace those estimates. The table also supplies a clock and
 price inputs to [cache warming](../extensions/warm/README.md). Its values are
-priors, not guarantees about a provider's current behavior. It is the `cache`
-section of [model facts](model-facts.md), which own the layers, merge, matching,
-and refresh.
+priors, not guarantees about a provider's current behavior. The table forms the
+`cache` section of [model facts](model-facts.md), which owns the layers, merge,
+matching, and refresh.
 [`cache_ttl`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam) owns the
 types and lookup.
 
@@ -29,10 +29,10 @@ wins.
 
 `GET /models?view=cache-policy` returns paginated entries with a `cache`
 section, every model-facts layer's report, a matching entry, and a continuation
-when needed. Each entry is flat, its cache fields beside its provenance, as
-before the model facts. The lookup uses `extension`, `host`, and `model`
-parameters, defaulting absent values to empty strings. Provider parameters are
-rejected for this view. See the route in
+when needed. Each entry is flat, placing its cache fields beside its provenance
+as before model facts were introduced. The lookup uses `extension`, `host`, and
+`model` parameters, defaulting absent values to empty strings. Provider
+parameters are rejected for this view. See the route in
 [`http_resources.gleam`](../apps/albedo/src/albedo/http/http_resources.gleam)
 and its contract in [`openapi.yaml`](../docs/openapi.yaml).
 

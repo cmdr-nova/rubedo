@@ -8,15 +8,16 @@ for extension data migrations.
 ## Generate typed queries
 
 Put one query per file in `src/<package_namespace>/<owner>/sql/<function>.sql`
-under its owning Gleam project. A directory becomes a Gleam module under
-`src/<package_namespace>/generated/sql/`. Its module path mirrors the owner path
-and ends in `_sql`. Use named SQLite parameters and check the generated
-parameter and row types against the query, especially nullable joins and
-expressions. Check in the generated modules. An extension keeps its SQL,
-generated modules, schema, and migrations inside its own package and namespace.
+under its owning Gleam project. Each directory becomes a Gleam module under
+`src/<package_namespace>/generated/sql/`, with a module path that mirrors the
+owner path and ends in `_sql`. Use named SQLite parameters and check the
+generated parameter and row types against the query, especially for nullable
+joins and expressions. Check in the generated modules. An extension keeps its
+SQL, generated modules, schema, and migrations inside its own package and
+namespace.
 
 Run the [generator](../test/marmot.py) from the repository root. It selects the
-[pinned Marmot package](../tools/marmot/gleam.toml) for the current checkout.
+[pinned Marmot package](../tools/marmot/gleam.toml) for the current checkout:
 
 | Change                       | Command                                                  |
 | ---------------------------- | -------------------------------------------------------- |
@@ -27,25 +28,28 @@ Run the [generator](../test/marmot.py) from the repository root. It selects the
 
 Normal generation uses the [schema snapshot](../tools/marmot/schema.sql), so it
 can rebuild missing bindings before the daemon compiles. For a historical
-fixture, `--schema PATH` reads an existing migrated database. Refresh and check
-use
+fixture, pass `--schema PATH` to read an existing migrated database.
+
+Refresh and check runs use
 [production storage setup](../apps/albedo/test/albedo/manual/marmot_schema.gleam)
 to apply core, kernel, and extension migrations. The private bootstrap VM
 supplies current owner-local SQL for fixed script and column-addition bindings,
 with includes expanded. Marmot's `bootstrap-manifest` command reads those
-sources and writes the JSON manifest of scripts and column batches. At startup
-the existing guard applies each batch on its migration's connection. Refresh
-infers query types against that database and validates the whole workspace
-before publishing bindings and the snapshot. Use refresh or `--schema PATH` when
-the snapshot is missing. The [commit gate](../test/quick.sh) checks schema and
-binding drift first. When those checks pass, the same bootstrap VM seeds
-sessions and exercises each registered transfer filter through the production
-exporter. Schema refresh ends the VM after schema capture and skips that probe.
+sources and writes the JSON manifest of scripts and column batches, and at
+startup the existing guard applies each batch on its migration's connection.
+Refresh infers query types against that database and validates the whole
+workspace before publishing bindings and the snapshot. Use refresh or
+`--schema PATH` when the snapshot is missing.
+
+The [commit gate](../test/quick.sh) checks schema and binding drift first. When
+those checks pass, the same bootstrap VM seeds sessions and exercises each
+registered transfer filter through the production exporter. Schema refresh ends
+the VM after schema capture and skips that probe.
 
 If a schema change needs a new migration function, generate its binding and wire
-it into startup before refreshing. The refresh compiles the daemon before it
-runs startup. A source-only edit to an existing fixed script or column batch can
-refresh that schema and its dependent query bindings together.
+it into startup before refreshing, because refresh compiles the daemon before
+running startup. A source-only edit to an existing fixed script or column batch
+can refresh that schema and its dependent query bindings together.
 
 ### Result types and execution
 
@@ -61,7 +65,7 @@ Pass the store's connection to generated functions, or pass the generated
 function as a callback to the existing store API. Keep the transaction,
 snapshot, and migration order that the operation requires.
 
-Albedo supplies the query runtime. Omit `tools.marmot.query_function` from
+Albedo supplies the query runtime, so omit `tools.marmot.query_function` from
 package configuration.
 
 When SQLite prepares a statement but Marmot cannot infer its types, add explicit
@@ -69,44 +73,50 @@ types in leading SQL comments. Use
 `-- albedo: columns busy:INTEGER, log:INTEGER, checkpointed:INTEGER` to name and
 type every result column in SQLite's order. Use
 `-- albedo: binds payload:BLOB?, sender:TEXT?` to override only the named binds
-that need it. A trailing `?` accepts NULL. Marmot checks projection width and
-retains its inferred bind order.
+that need it, with a trailing `?` to accept `NULL`. Marmot checks projection
+width and retains its inferred bind order.
 
 ### Schema scripts and historical layouts
 
 For a fixed schema or connection script, start the SQL file with
 `-- albedo: script`. The generated function takes the caller's connection,
 executes the script as written, and returns `Result(Nil, String)`. Scripts
-accept no bind parameters and must contain at least one statement. Generation
-rejects unrecognized Albedo directives. During generation and drift checks, the
-workspace driver uses SQLite to split and prepare each statement with `EXPLAIN`
-on a disposable in-memory copy of the current schema or the owner's overlay.
-This catches SQLite prepare-time syntax errors in historical and lifecycle
-scripts. The driver reports unknown functions and columns that SQLite detects
-during preparation. Use a historical schema overlay when the script needs a
-retired layout. When a preceding migration step supplies a table, put
+accept no bind parameters and must contain at least one statement, and
+generation rejects unrecognized Albedo directives.
+
+During generation and drift checks, the workspace driver uses SQLite to split
+and prepare each statement with `EXPLAIN` on a disposable in-memory copy of the
+current schema or the owner's overlay. Preparing with `EXPLAIN` catches SQLite
+prepare-time syntax errors as well as unknown functions and columns in
+historical and lifecycle scripts. Use a historical schema overlay when the
+script needs a retired layout.
+
+When a preceding migration step supplies a table, put
 `-- albedo: requires table temp.example` immediately before the statement that
-needs it. This permits only SQLite's missing-table error for that name.
-Validation permits already-present objects such as indexes. An existing index
-can make SQLite skip the body of `CREATE INDEX IF NOT EXISTS`. The fresh storage
-bootstrap exercises initializers before those indexes exist. Each script starts
-from a fresh copy of its schema. The driver applies ordinary table DDL to the
-disposable copy so later statements can resolve staging tables. It prepares data
-changes and `CREATE TABLE AS SELECT` without running them. Verify historical
-dependencies and effects in migration tests. Follow the
+needs it. That directive permits only SQLite's missing-table error for that
+name. Validation permits already-present objects such as indexes, because an
+existing index can make SQLite skip the body of `CREATE INDEX IF NOT EXISTS`
+while fresh storage bootstrap exercises initializers before those indexes exist.
+
+Each script starts from a fresh copy of its schema. The driver applies ordinary
+table DDL to the disposable copy so later statements can resolve staging tables,
+and prepares data changes and `CREATE TABLE AS SELECT` without running them.
+Verify historical dependencies and effects in migration tests. Follow the
 [database access rule](contributing.md#use-marmot-for-database-access) when
 migrating runtime-selected tables or operations that depend on SQLite error
 codes.
 
 For a batch of conditional column additions, put `-- albedo: add-columns` on the
-first line. Write one semicolon-terminated `ALTER TABLE … ADD COLUMN …` per line
-for the same table. This also covers a single conditional addition. Generation
-checks the statements in order on a disposable SQLite table with one row, the
-batch's columns absent, and the other columns available. It skips evaluation of
-data-dependent CHECK constraints on the synthetic row. The check leaves the
-schema snapshot alone. The generated function takes the caller's connection and
-returns `Result(List(String), String)`, with the newly added column names in
-statement order. At runtime the shared
+first line and write one semicolon-terminated `ALTER TABLE ... ADD COLUMN ...`
+per line for the same table. That directive also covers a single conditional
+addition. Generation checks the statements in order on a disposable SQLite table
+with one row, the batch's columns absent, and the other columns available,
+skipping evaluation of data-dependent `CHECK` constraints on the synthetic row.
+That check leaves the schema snapshot alone.
+
+The generated function takes the caller's connection and returns
+`Result(List(String), String)` with the newly added column names in statement
+order. At runtime, the shared
 [schema guard](../packages/albedo_sqlite/src/albedo_sqlite/schema.gleam) reads
 the table once with `PRAGMA table_xinfo` and skips existing columns, including
 generated columns, under SQLite's ASCII case rules. Keep the batch and dependent
@@ -122,29 +132,30 @@ of the schema snapshot and runtime migrations.
 
 To reuse literal SQL within an owner, put it in a `name.sql.inc` file in the
 same `sql/` directory as its callers. Put `-- albedo: include name.sql.inc` on
-its own line where the text belongs. Generation expands it before SQLite
+its own line where the text belongs. Generation expands includes before SQLite
 prepares the query, so bind order comes from the expanded SQL. Include files
 contain SQL text without generator directives or further includes.
 
 Put SQL fragments in owner-local files starting with `-- albedo: fragment`. A
 filtered row query can use one `/* albedo: predicates */` slot before its fixed
-binds. Use named or anonymous fixed binds after the slot. Explicit `?NNN` binds
-can collide with inserted predicates. Supply only the required generated
-fragments, in binding order, to retain indexable predicates. For a runtime table
-name, put a representative table between `/* albedo: identifier */` and
-`/* albedo: end identifier */`. Marmot prepares the representative query. The
-generated function accepts a
+binds. Use named or anonymous fixed binds after the slot, because explicit
+`?NNN` binds can collide with inserted predicates. Supply only the required
+generated fragments, in binding order, to retain indexable predicates.
+
+For a runtime table name, put a representative table between
+`/* albedo: identifier */` and `/* albedo: end identifier */`. Marmot prepares
+the representative query, and the generated function accepts a
 [validated SQLite identifier](../packages/albedo_sqlite/src/albedo_sqlite/identifier.gleam).
-For schema metadata, use direct `PRAGMA` reads. Tables can shadow the
-table-valued forms even in the temporary schema. In a direct PRAGMA identifier
+For schema metadata, use direct `PRAGMA` reads because tables can shadow the
+table-valued forms even in the temporary schema. In a direct `PRAGMA` identifier
 slot, the generated function quotes the supplied name as a SQLite identifier,
 including any embedded double quotes. Use a representative object to check the
-result shape during generation. A package can provide that object in its scratch
-schema overlay.
+result shape during generation, supplying that object in the package's scratch
+schema overlay if needed.
 
 For transfer SQL that needs several pieces of SQL text, put
-`-- albedo: slots name, condition` immediately after `-- albedo: fragment`. Use
-`{{name}}` and `{{condition}}` in the body. Marmot checks that the declared
+`-- albedo: slots name, condition` immediately after `-- albedo: fragment` and
+use `{{name}}` and `{{condition}}` in the body. Marmot checks that the declared
 names match the placeholders and generates a labelled builder. Pass names and
 values through the transfer codec's identifier and binding paths before
 composing the statement. Transfer row streaming still steps a prepared statement
@@ -159,16 +170,16 @@ slot text only from generated fragments and allowlisted schema identifiers. Keep
 values in the fixed bind arguments, outside the slots.
 
 Use `-- albedo: native errors` as the first line when the caller branches on a
-SQLite code. This emits a `sqlight.Error` result. Put the script marker on the
-next line for a native-error script. Other generated operations return the
-SQLite error message. The emitter uses `albedo_sqlite.run_native` for a
-parameterized statement with no returned rows when the native error contract is
-requested. The string-error effect path uses the same implementation.
+SQLite code. That directive emits a `sqlight.Error` result. Put the script
+marker on the next line for a native-error script. Other generated operations
+return the SQLite error message. The emitter uses `albedo_sqlite.run_native` for
+a parameterized statement with no returned rows when the native error contract
+is requested, and the string-error effect path uses the same implementation.
 
 Albedo runs generated schema scripts through its own migration phases. Marmot's
 standalone migration runner opens a separate connection and records successful
 files in `schema_migrations`. Albedo checks known breaking names and takes
-backups before it opens the store. Keep migration declarations and execution
+backups before it opens the store, so keep migration declarations and execution
 with the owning core, kernel, or extension migration.
 
 ## Startup order
@@ -177,29 +188,41 @@ with the owning core, kernel, or extension migration.
 home's [breaking-migration record](#downgrades) before anything opens storage.
 Then `server.start` calls `registry.prepare_storage` before serving sessions.
 [Core migrations.run](../apps/albedo/src/albedo/storage/migrations.gleam) runs
-image storage, transcript classification, transcript row kinds, session
-profiles, prompts, prompt context blocks, titles, usage-hour, waiting-input,
-effort-name, and transcript text upgrades in that order, each declared with its
-compatibility (see [Downgrades](#downgrades)). Each result is checked, so an
-error stops the sequence. The waiting-input upgrade moves inputs from the
-retired `pending_inputs` table into the [inbox](inbox.md).
-[`effort_names`](../apps/albedo/src/albedo/storage/migrations/effort_names.gleam)
-renames sessions' saved `extra-low` effort to `minimal`, the name
-[`types.Effort`](../packages/albedo_model/src/albedo_model.gleam) gives
-Antigravity's lowest tier.
+these core upgrades in order, each declared with its compatibility (see
+[Downgrades](#downgrades)):
+
+1. image storage
+2. transcript classification
+3. transcript row kinds
+4. session profiles
+5. prompts
+6. prompt context blocks
+7. titles
+8. usage-hour
+9. waiting-input, which moves inputs from the retired `pending_inputs` table
+   into the [inbox](inbox.md)
+10. effort-name, where
+    [`effort_names`](../apps/albedo/src/albedo/storage/migrations/effort_names.gleam)
+    renames sessions' saved `extra-low` effort to `minimal` (the name
+    [`types.Effort`](../packages/albedo_model/src/albedo_model.gleam) gives
+    Antigravity's lowest tier)
+11. transcript text, which creates the
+    [text index](agent-sessions.md#messages-and-resources) with every row
+    waiting for it
+
+Each migration result is checked, so an error stops the sequence.
 [Account migration](../packages/albedo_sdk/src/albedo_sdk/account_migration.gleam)
-renames a profile's effort at each startup. The transcript text upgrade creates
-the [text index](agent-sessions.md#messages-and-resources) with every row
-waiting for it. Startup prints `migration <name>: <rows> rows` for each core,
-kernel, and extension migration that rewrote rows.
+renames a profile's effort at each startup. Startup prints
+`migration <name>: <rows> rows` for each core, kernel, and extension migration
+that rewrote rows.
 
 After the core upgrades, `prepare_storage` runs the kernel's
 [`cell_images`](../apps/albedo/src/albedo/kernel/migrations/cell_images.gleam)
 upgrade and then the installed extensions' data migrations. `session_titles`,
-`effort_names` and `cell_images` record their completion in the `migrations`
+`effort_names`, and `cell_images` record their completion in the `migrations`
 table so homes that already ran them skip them on later startups. Keep that name
-if the migration moves again. The kernel's schema is created by the
-[runtime](kernel.md#ownership), not by an extension.
+if a migration moves again. The [runtime](kernel.md#ownership), not an
+extension, creates the kernel's schema.
 
 [Paperclips extension](../extensions/paperclips/src/albedo_ext_paperclips/extension.gleam)
 contributes schema migrations alongside its table initializer. Extension-owned
@@ -208,24 +231,28 @@ schema changes belong with their owner. See [extensions](extensions.md) and
 
 ## Compatibility and interruption
 
-[session_prompts.run](../apps/albedo/src/albedo/storage/migrations/session_prompts.gleam)
-moves older session prompt columns into the prompt table. Each 16-session page
-copies eligible prompts and clears the populated legacy columns in one
-transaction. A single guarded update clears each affected session row, including
-homes with only some of the legacy columns. The migration drops those columns
-after all pages commit.
-[session_context_blocks.run](../apps/albedo/src/albedo/storage/migrations/session_context_blocks.gleam)
-rewrites saved prompt contexts from rendered inputs to JSON name and body
-blocks.
-[transcript_classes.run](../apps/albedo/src/albedo/storage/migrations/transcript_classes.gleam)
-handles older transcript rows.
-[transcript_kinds.run](../apps/albedo/src/albedo/storage/migrations/transcript_kinds.gleam)
-records what each older user row is, in `transcript.row_kind`. It is the only
-place that reads the frames earlier daemons wrote for notes, notices, letters
-and skill activations. Readers ask the row's kind and never match the text. A
-writer of a user row names its kind. Inspect each migration's transaction and
-marker logic before changing its restart behavior. These upgrades do not all
-share one transaction.
+These core upgrades preserve compatibility across interrupted runs and format
+transitions:
+
+- [`session_prompts.run`](../apps/albedo/src/albedo/storage/migrations/session_prompts.gleam)
+  moves older session prompt columns into the prompt table. Each 16-session page
+  copies eligible prompts and clears the populated legacy columns in one
+  transaction. A single guarded update clears each affected session row,
+  including homes with only some of the legacy columns, and the migration drops
+  those columns after all pages commit.
+- [`session_context_blocks.run`](../apps/albedo/src/albedo/storage/migrations/session_context_blocks.gleam)
+  rewrites saved prompt contexts from rendered inputs to JSON name and body
+  blocks.
+- [`transcript_classes.run`](../apps/albedo/src/albedo/storage/migrations/transcript_classes.gleam)
+  handles older transcript rows.
+- [`transcript_kinds.run`](../apps/albedo/src/albedo/storage/migrations/transcript_kinds.gleam)
+  records what each older user row is in `transcript.row_kind`. It is the only
+  place that reads the frames earlier daemons wrote for notes, notices, letters,
+  and skill activations. Readers check the row's kind and never match the text,
+  while writers of user rows name their kind.
+
+Inspect each migration's transaction and marker logic before changing its
+restart behavior, because these upgrades do not all share one transaction.
 
 ## Downgrades
 
@@ -235,10 +262,10 @@ migration this build does not know. Additive changes never block a rollback.
 Every migration declares a
 [`migration.Compatibility`](../packages/albedo_sdk/src/albedo_sdk/migration.gleam):
 
-- `Additive`: a build without the migration still reads the home correctly. A
-  new table or index, a nullable or defaulted column, or a backfill of one of
+- **`Additive`.** A build without the migration still reads the home correctly.
+  A new table or index, a nullable or defaulted column, or a backfill of one of
   those is additive. Nothing is recorded.
-- `Breaking`: a build without the migration would misread or lose data. Rows
+- **`Breaking`.** A build without the migration would misread or lose data. Rows
   moved to another table, a column renamed, dropped, or given a new meaning, and
   values rewritten into a new format are breaking.
 
@@ -247,7 +274,7 @@ Every migration declares a
 `migration.apply` and `migration.record` write a breaking migration's name to
 the `breaking_migrations` table before the migration writes anything. The table
 is created on first use. A data migration's record commits in its own
-transaction first, so a run interrupted half way is still recorded. An extension
+transaction first, so a run interrupted halfway is still recorded. An extension
 schema migration's record commits in the same transaction as its schema change.
 Breaking migrations run at every startup and record themselves each time, so the
 insert is idempotent.
@@ -258,43 +285,47 @@ upgrades.
 ### Refusal
 
 `server.main` calls `registry.check_storage` after it takes the home lock and
-before `server.start` opens storage. It compares the record with
-`registry.known_migrations`: every core and kernel migration name, every
-migration that the build's declared extensions contain, including quarantined
-ones, and the `retired` names. A missing `albedo.sqlite` is a new home.
+before `server.start` opens storage. It compares the record against
+`registry.known_migrations`, which holds every core and kernel migration name,
+every migration that the build's declared extensions contain (including
+quarantined ones), and the `retired` names. A missing `albedo.sqlite` is a new
+home.
 
 The check writes none of the database's files. A read-write connection would
 checkpoint a crashed daemon's write-ahead log into the database and delete it on
 close, and plain `mode=ro` creates missing sidecars or rebuilds the `-shm`
 index. `migration.unknown` picks its options from the files present:
 
-- No `-wal`, or an empty one: `mode=ro&immutable=1`. Everything committed is in
-  the main file. `immutable=1` ignores a log, so it is used only when none holds
-  commits. The home lock keeps another daemon from writing one.
-- A `-wal` with commits and its `-shm`, as a stopped or crashed daemon leaves
-  them: `mode=ro&readonly_shm=1`. This reads the log's commits and changes
-  neither file.
-- A `-wal` with commits but no `-shm`: SQLite cannot read the log without
-  writing an index. If it stays that way, the check fails and startup stops,
-  rather than miss a record that only the log holds.
-- A `-wal` that exists but cannot be read: the check fails the same way. Only a
-  `-wal` that is not there at all (`enoent`) counts as absent.
+- **No `-wal`, or an empty one.** Uses `mode=ro&immutable=1`. Everything
+  committed is in the main file. Because `immutable=1` ignores a log, it is used
+  only when none holds commits. The home lock keeps another daemon from writing
+  one.
+- **A `-wal` with commits and its `-shm`.** Uses `mode=ro&readonly_shm=1`, as
+  left by a stopped or crashed daemon. That mode reads the log's commits and
+  changes neither file.
+- **A `-wal` with commits but no `-shm`.** Fails the check and stops startup if
+  the state persists, because SQLite cannot read the log without writing an
+  index and the daemon must not miss a record that only the log holds.
+- **A `-wal` that exists but cannot be read.** Fails the same way. Only a `-wal`
+  that is absent (`enoent`) counts as missing.
 
 The home lock keeps other daemons out, but not every program. Another program's
 last connection can checkpoint and delete the log after the check picks
-`readonly_shm=1` and before it opens, and the open then fails. When the files
+`readonly_shm=1` and before it opens, causing the open to fail. When the files
 then call for other options, the check reads again with those, up to three
-times. SQLite closes by checkpointing, deleting the `-shm` and then the log, so
-for a moment a closing connection leaves a log of commits with no index. The
-check waits 20 ms and looks again within the same three attempts. Only a log
-still unindexed after them is treated as a crash's.
+times.
+
+SQLite closes by checkpointing, deleting the `-shm` and then the log, so for a
+moment a closing connection leaves a log of commits with no index. The check
+waits 20 ms and looks again within the same three attempts. Only a log still
+unindexed after those attempts is treated as a crash's.
 
 The read is bounded at 30 seconds. A read that takes longer is killed, and the
 check fails.
 
 The read closes its connection with
-[`albedo_sqlite.close`](workspace-packages.md), which is complete when it
-returns. A read-only connection left open makes SQLite refuse the daemon's own
+[`albedo_sqlite.close`](workspace-packages.md), which completes before
+returning. A read-only connection left open makes SQLite refuse the daemon's own
 writes to the same file. The read runs in a process of its own so the bound can
 kill it, and the check returns once that process has exited.
 
@@ -303,11 +334,11 @@ The check reads files that a store closed just before it, as
 does. `store.close` returns once each of its connections is closed. The last of
 them moves the log into the database and removes the `-shm` file and then the
 `-wal` file. A check that ran between the two removals would find a log with
-commits but no index, and refuse the home.
+commits but no index and refuse the home.
 
 [`migration_test`](../apps/albedo/test/albedo/storage/migration_test.gleam)
-checks that the three files are byte-identical after the check, for a stopped
-home and for one whose record is only in the log.
+verifies that the three files are byte-identical after the check, both for a
+stopped home and for one whose record is only in the log.
 
 When a name is unknown, the daemon prints this line to `daemon.log` and halts
 with status 78 through `lifecycle.refuse_storage`:
@@ -318,8 +349,10 @@ This home was upgraded by a newer albedo (<names>); update albedo or restore a b
 
 The CLI reports a daemon that exits during startup with the log written since
 launch, so `albedo` shows the line. A failure to read the record stops startup
-too. Current CLI-installed systemd units suppress restarts after this refusal.
-Older units that exempt only exit 75 need an update. The macOS LaunchAgent
+too.
+
+Current CLI-installed systemd units suppress restarts after this refusal, while
+older units that exempt only exit 75 need an update. The macOS LaunchAgent
 retries nonzero exits, including 78. Update Albedo or remove a CLI-owned agent
 with `albedo daemon uninstall` to stop those retries. For a declaratively owned
 service, disable it through its declaration owner. See
@@ -327,25 +360,28 @@ service, disable it through its declaration owner. See
 
 ### Backups
 
-The backup the refusal names is taken by the build that runs a breaking
-migration. When the check passes, `registry.check_storage` lists the breaking
+The build that runs a breaking migration takes the backup named in the refusal
+message. When the check passes, `registry.check_storage` lists the breaking
 migrations this build declares that the home has not recorded. If there are any
-and the home already has a record, `migration.back_up` copies the database whole
-with `VACUUM INTO` to `backups/albedo-before-breaking-<ms>.sqlite` in the home.
-It then records those names in the same connection. This happens before the
-runtime opens storage, so the copy predates every write those migrations make.
-Recording the names with the copy means the next startup does not copy the home
-again, even when a migration's owner fails to install.
+and the home already has a record, `migration.back_up` copies the whole database
+with `VACUUM INTO` to `backups/albedo-before-breaking-<ms>.sqlite` in the home,
+then records those names in the same connection.
+
+That backup runs before the runtime opens storage, so the copy predates every
+write those migrations make. Recording the names with the copy ensures the next
+startup does not copy the home again, even if a migration's owner fails to
+install.
 
 The copy is written as `<name>.partial` and renamed into place only once it is
 complete. A failed copy removes its partial file, records nothing, and stops
-startup. The copy holds secrets such as webhook signing keys, so `backups/` is
-made 0700 and the copy 0600.
+startup. Because the copy holds secrets such as webhook signing keys, `backups/`
+is created with mode 0700 and the copy with mode 0600.
 
 After a successful copy, `check_storage` keeps the newest three finished copies
 and deletes older ones, along with any `.partial` file a crash left. Partial
-files never count toward the three. A home with no record yet is a new home, or
-one from before the record whose first startup backfills it. Neither is copied.
+files never count toward the three. A home with no record yet is either a new
+home or one from before the record whose first startup backfills it. Neither
+kind of home is copied.
 
 The storage report counts these copies as migration backups, along with the
 `albedo-before-image-store-<ms>.sqlite` copies from the image-store upgrade.
@@ -354,7 +390,7 @@ Both the daemon's report
 and the CLI's offline report and cleanup
 ([storage.go](../cli/internal/storage/storage.go)) list a finished copy older
 than 30 days as an old backup that `albedo storage prune --backups` may remove,
-and count newer ones as recent backups. They never list `.partial` files, which
+and count newer ones as recent backups. Neither lists `.partial` files, which
 startup removes. Keep the two name rules in step when adding a new kind of
 backup.
 
@@ -380,15 +416,15 @@ Anything the newer build wrote after the copy is lost.
    extension migration as `extension.SchemaMigration` or
    `extension.DataMigration`, each with a name and compatibility. See
    [extension migrations](extensions.md#migrations).
-4. Put a breaking change in a declared migration. A table initialiser's rewrite
-   is not recorded.
+4. Put a breaking change in a declared migration, because a table initialiser's
+   rewrite is not recorded.
 
 Never rename a migration or reuse a name. Once a home records a name, every
 later build must know it. When you remove a breaking migration's declaration,
 move its name to `retired` in
 [migrations.gleam](../apps/albedo/src/albedo/storage/migrations.gleam). This
-covers a core step, an extension migration, and every breaking migration of an
-extension that is removed whole. `retired` is the one list for every owner.
+rule covers a core step, an extension migration, and every breaking migration of
+an extension that is removed whole. `retired` is the one list for every owner.
 
 ### Homes from before the record
 
@@ -427,7 +463,7 @@ refusal protects only rollbacks to builds that include it.
 Two older rewrites run inside table initialisers and are not recorded. Every
 build with the check includes both.
 [`mail_kinds`](../apps/albedo/src/albedo/storage/migrations/mail_kinds.gleam)
-copies the mail table and rewrites event kinds. Startup also repairs remote mail
+copies the mail table and rewrites event kinds, and startup repairs remote mail
 references left pointing to the retired table by older upgrades. The webhooks
 `filed` upgrade in
 [the webhook ledger](../extensions/webhooks/src/albedo_ext_webhooks/ledger.gleam)
@@ -454,30 +490,32 @@ extension tables as well as core tables.
 
 Some stored values are Erlang external terms rather than JSON or columns. Gleam
 encodes a record as a tuple tagged with its constructor's name, never its
-module's, so moving or renaming a module keeps the stored bytes readable when
-three things hold: the constructor names, their field order, and their arity
-stay the same. Do not change any of them for a type listed below. Add a new
+module's, so moving or renaming a module keeps the stored bytes readable as long
+as the constructor names, their field order, and their arity stay the same. Do
+not change any of those three properties for a type listed below. Add a new
 layout instead and keep decoding the old one, as each decoder here does.
 
 Every decoder reads with `binary_to_term`'s `safe` option, which refuses an atom
 the VM has not created yet. A constructor's atom exists once a module whose code
 names it is loaded. A daemon preloads most modules first, but a storage
 migration, a helper VM, or a module rename can leave a decoder ahead of the
-module that names an atom, and the row then reads as invalid. A decoder whose
-terms hold another module's constructors calls that module's `preload()` before
-it decodes. `preload()` is a no-op whose call loads the module, so a rename is a
-compile error at the call rather than a decode failure at run time. Bind its
-result with `let _ =`, since Gleam treats the call as pure.
+module that names an atom, and the row then reads as invalid.
+
+A decoder whose terms hold another module's constructors calls that module's
+`preload()` before it decodes. `preload()` is a no-op whose call loads the
+module, turning a rename into a compile error at the call rather than a decode
+failure at run time. Bind its result with `let _ =`, because Gleam treats the
+call as pure.
 
 | Term and where it is stored                 | Decoder                                                                                                                  | Persisted layouts                                                                                                                                                                                                                               | Constructors from other modules, loaded first                                                                                                           | Fixture families                                  |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `turn.Submission`, an inbox row's `payload` | [`turn.decode`](../apps/albedo/src/albedo/session/turn.gleam)                                                            | The record with 7, 8, 9 or 10 fields: before title text, attached files, and a skill load                                                                                                                                                       | `albedo_model` (images), `letter` (mail kinds, stop reasons, input forms), `operations` (attached files), `sdk/skills/catalog` (skill loads and scopes) | `submission`                                      |
-| An operation's saved display                | [`operations.decode_display`](../apps/albedo/src/albedo/storage/operations.gleam)                                        | `{display, ...}` with 5 fields and one image as an option, or 5, 6 or 7 fields with an image list                                                                                                                                               | None: `operations` names every tag it holds                                                                                                             | `display`                                         |
+| `turn.Submission`, an inbox row's `payload` | [`turn.decode`](../apps/albedo/src/albedo/session/turn.gleam)                                                            | The record with 7, 8, 9, or 10 fields, before title text, attached files, and a skill load                                                                                                                                                      | `albedo_model` (images), `letter` (mail kinds, stop reasons, input forms), `operations` (attached files), `sdk/skills/catalog` (skill loads and scopes) | `submission`                                      |
+| An operation's saved display                | [`operations.decode_display`](../apps/albedo/src/albedo/storage/operations.gleam)                                        | `{display, ...}` with 5 fields and one image as an option, or 5, 6, or 7 fields with an image list                                                                                                                                              | None. `operations` names every tag it holds.                                                                                                            | `display`                                         |
 | Transcript rows and image fit rows          | [`transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam) `unpack`, `unpack_fit`, `unpack_list` | Version 1, `{1, Row}`. A user image row holds a list of images, or one before messages held several. A tool output holds 2 fields before tool images. An image is `{image, ...}` with 6 fields, or `{clip, ...}` with 7 for a clip with options | `image_codec` (packed images, `{stored_data, Hash, Size}`, `{clip_options, Fps}`)                                                                       | `transcript`, `transcript-fit`, `transcript-list` |
-| Kernel cell results and traces              | [`cell_codec`](../apps/albedo/src/albedo/kernel/cell_codec.gleam) `unpack`, `unpack_trace`                               | Version 1. An outcome holds 9 fields, 8 before timing, or 6 before images. An error is `busy`, `lost`, `{invalid, _}` or `{unavailable, _}`. Images match transcript rows                                                                       | `image_codec` (packed images). `cell_codec` names the outcome, status and error tags itself                                                             | `cell`, `cell-trace`                              |
-| The MCP catalogue, `mcp_catalogues`         | [`catalogue.saved`](../extensions/mcp/src/albedo_ext_mcp/catalogue.gleam)                                                | Version 2: atom-keyed maps, whose atoms the decoder creates first                                                                                                                                                                               | None                                                                                                                                                    | `mcp`                                             |
-| Memory import receipts                      | [`files.decode_receipt`](../extensions/memory/src/albedo_ext_memory/files.gleam)                                         | Version 1: `{done, Sources}` or `{pending, Sources, Before, After}`                                                                                                                                                                             | None                                                                                                                                                    | `memory`                                          |
-| The models.dev index beside the catalog     | [`catalog_cache.catalog`](../packages/albedo_models_dev/src/albedo_models_dev/catalog_cache.gleam)                       | Version 4, `{4, Revision, Index, Providers}`, and version 3, which kept the index and providers in a map                                                                                                                                        | None: tuples, binaries and the atoms `null`, `index` and `providers`                                                                                    | `models-index`                                    |
+| Kernel cell results and traces              | [`cell_codec`](../apps/albedo/src/albedo/kernel/cell_codec.gleam) `unpack`, `unpack_trace`                               | Version 1. An outcome holds 9 fields, 8 before timing, or 6 before images. An error is `busy`, `lost`, `{invalid, _}`, or `{unavailable, _}`. Images match transcript rows                                                                      | `image_codec` (packed images). `cell_codec` names the outcome, status, and error tags itself                                                            | `cell`, `cell-trace`                              |
+| The MCP catalogue, `mcp_catalogues`         | [`catalogue.saved`](../extensions/mcp/src/albedo_ext_mcp/catalogue.gleam)                                                | Version 2 uses atom-keyed maps, whose atoms the decoder creates first                                                                                                                                                                           | None                                                                                                                                                    | `mcp`                                             |
+| Memory import receipts                      | [`files.decode_receipt`](../extensions/memory/src/albedo_ext_memory/files.gleam)                                         | Version 1 uses `{done, Sources}` or `{pending, Sources, Before, After}`                                                                                                                                                                         | None                                                                                                                                                    | `memory`                                          |
+| The models.dev index beside the catalog     | [`catalog_cache.catalog`](../packages/albedo_models_dev/src/albedo_models_dev/catalog_cache.gleam)                       | Version 4, `{4, Revision, Index, Providers}`, and version 3, which kept the index and providers in a map                                                                                                                                        | None. Uses tuples, binaries, and the atoms `null`, `index`, and `providers`.                                                                            | `models-index`                                    |
 
 Three other decoders read terms with no constructor that a move could rename, so
 they have no fixtures:
@@ -497,29 +535,30 @@ they have no fixtures:
   seal writes to `.extensions-key`, so any other build, or a build whose
   packages changed, discards it.
 
-Other external-term values are hashed, never decoded: the compaction,
-capability, skill, instruction, catalog and MCP server fingerprints, the
-selection digest, and memory import keys. The same three rules keep a saved hash
-stable. Port messages that `kernel/native` and `signal_helper` read, and the
-certificates `trust` reads, are not stored.
+Other external-term values are hashed rather than decoded, including the
+compaction, capability, skill, instruction, catalog, and MCP server
+fingerprints, the selection digest, and memory import keys. The same three rules
+keep a saved hash stable. Port messages that `kernel/native` and `signal_helper`
+read, and the certificates `trust` reads, are not stored.
 
 [persisted_terms_test.py](../test/harness/persisted_terms_test.py) decodes each
 fixture under
 [apps/albedo/test/fixtures/persisted-terms](../apps/albedo/test/fixtures/persisted-terms)
 as the first thing a fresh VM does, with no boot list and no daemon, and
 compares the result with what the same build decoded once every module was
-loaded. Funs, such as a stored image's reader, compare as equal. The fixtures
-were recorded on `main` before any module moved, by
+loaded. Funs, such as a stored image's reader, compare as equal.
+
+The fixtures were recorded on `main` before any module moved, by
 [record_persisted_terms.gleam](../apps/albedo/test/albedo/manual/record_persisted_terms.gleam)
-and the test's `--record`. Do not re-record them after a move or rename: a
-failure there is the incompatibility the test exists to catch. When a move
+and the test's `--record`. Do not re-record them after a move or rename, because
+a failure there is the incompatibility the test exists to catch. When a move
 renames a decoder's module, update the decoder's name in the test. When a new
 persisted layout or term appears, record its fixture on a build from before any
 rename that affects it, and add a row above.
 
 ## Migration test inventory
 
-Keep an upgrade scenario while its old format remains supported. A fresh
+Keep an upgrade scenario while its old format remains supported, because a fresh
 database does not exercise that path. The normal test gate is described in
 [test execution](testing.md).
 
@@ -531,15 +570,16 @@ context blocks, come from that build, never from current code.
 [record_reference_store.py](../test/manual/record_reference_store.py) records
 it. Re-record only when the pin moves, and extend the recorder rather than
 seeding old rows with current code.
+
 [migration_fixture_test](../apps/albedo/test/albedo/storage/migration_fixture_test.gleam)
 and
 [reference_store_test](../apps/albedo/test/albedo/storage/reference_store_test.gleam)
-take a copy back to the layout a release before each upgrade left, run it, and
-run it again to check that the second run changes nothing.
+copy that store back to the layout a release before each upgrade left, run the
+upgrade, and run it again to verify that the second run changes nothing.
 
 [e2e/migrations_test.py](../e2e/migrations_test.py) keeps the scenarios that
-need the assembled daemon: startup's order before routes serve, image payloads
-older than the reference build, and the preferences files import.
+need the assembled daemon, covering startup's order before routes serve, image
+payloads older than the reference build, and the preferences files import.
 
 ## Related pages
 

@@ -9,16 +9,17 @@ compositions, and Python kernels used by the daemon. The daemon's
 [`runtime.start_with_config`](../apps/albedo/src/albedo/runtime.gleam) opens the
 store, creates the [kernel's tables](kernel.md#ownership), installs extensions,
 and starts the runtime actor. The initializer has a 60-second deadline. If
-installation fails, it closes the store. Extensions that fail installation can
-be quarantined. The runtime records and reports them.
+installation fails, it closes the store. The runtime can quarantine extensions
+that fail installation, and it records and reports them.
 
 A managed contribution may supply `published` to record small local changes when
 its composition enters service. The
 [runtime publication callback](../apps/albedo/src/albedo/composition/composition.gleam)
 receives the extension's storage handle bound to this session. The runtime calls
 it after choosing the surviving composition and before it releases waiting
-commands and kernel work. Rejected candidates receive no publication callback. A
-callback failure is reported and leaves the accepted composition in place.
+commands and kernel work. Rejected candidates receive no publication callback.
+If a callback fails, the runtime reports the failure and leaves the accepted
+composition in place.
 
 A runtime session belongs to the store that created it. `execute` and `invoke`
 reject a session owned by another runtime. The runtime exposes installed and
@@ -28,59 +29,70 @@ quarantined extensions and the underlying ledger through its public functions.
 
 [`runtime.prepare_session_async`](../apps/albedo/src/albedo/runtime.gleam)
 prepares a session composition without starting a kernel. `open_session_async`
-requests a kernel and calls its answer function when startup succeeds or fails.
-The synchronous `open_session` waits up to 180 seconds and returns
+requests a kernel and calls its response callback when startup succeeds or
+fails. The synchronous `open_session` waits up to 180 seconds and returns
 `python.Unavailable` on timeout. Both paths validate the session ID.
 
-A boot worker opens the kernel through the state's `open_kernel`,
-`kernels.open_with_spare` in the daemon.
-[`runtime.start_with_options`](../apps/albedo/src/albedo/runtime.gleam) takes
-another, a spare count, a spare starter, and a monotonic clock in place of
-`runtime.default_options()`. A test can hold a boot, fail it, or hand back a
-kernel of its own, as
+A boot worker opens the kernel through the runtime state's `open_kernel`
+function, which is `kernels.open_with_spare` in the daemon.
+[`runtime.start_with_options`](../apps/albedo/src/albedo/runtime.gleam) takes a
+custom `open_kernel` function, a spare count, a spare starter, and a monotonic
+clock instead of `runtime.default_options()`. A test can hold a boot, fail it,
+or hand back a kernel of its own, as
 [kernel_open_test](../apps/albedo/test/albedo/runtime/kernel_open_test.gleam)
-does. A kernel that finishes booting after every waiter gave up is ended and
-never held.
+does. If a kernel finishes booting after every waiter gave up, the runtime stops
+it immediately instead of keeping it.
 
 `reattach_session` asks the runtime to recover a recorded kernel without
 starting a replacement. A dead bridge handle does not prove the detached Python
 process has stopped. The runtime drops that stale handle before attempting
 reattachment, so callers can save the surviving namespace before cleanup.
 
+### Session composition
+
 Composing a session prepares each selected extension's managed contributions
 with an `extension.Preparation` that
 [`composition.prepare`](../apps/albedo/src/albedo/composition/composition.gleam)
-builds and gates per extension. Besides the session and its storage handle, it
-carries the host services the runtime injects: the session's capability
-preferences, project files, and instructions, the `hosts` and `worktrees`
-[capabilities](extensions.md#extension-capabilities), and the worktree origins
-linked groups read. `preparation.build_cached` builds the `worktrees` capability
-over the selection's providers and every declared extension's followers, and the
-kernel's routes get one over the composed extensions' providers.
+builds and gates per extension. Along with the session and its storage handle,
+`extension.Preparation` carries the host services injected by the runtime:
+
+- the session's capability preferences, project files, and instructions
+- the `hosts` and `worktrees`
+  [capabilities](extensions.md#extension-capabilities)
+- the worktree origins read by linked groups
+
+`preparation.build_cached` builds the `worktrees` capability over the
+selection's providers and every declared extension's followers, while the
+kernel's routes receive a `worktrees` capability built over the composed
+extensions' providers.
 
 [`preparation.build_cached`](../apps/albedo/src/albedo/runtime/preparation.gleam)
 refreshes the project mirror once and shares that result with extensions and
 prompt readers. For a recorded remote kernel, the refresh uses the helpers from
 its run directory and can report failure without requesting a new environment.
-It keys the session's inputs before it composes and again after, with
-[`catalog.inputs`](../apps/albedo/src/albedo/runtime/catalog.gleam): the saved
-choices and settings, the skill and instruction files, and the link group of the
-session's workspace, which extensions such as memory read while they prepare.
-When the two keys differ, the preparation closes the composition in its worker
-and fails with "composition inputs changed during preparation", so waiters for
-it get that error, and the session's next preparation reads the inputs as they
-are then. The runtime does not prepare it again by itself, so a run of changes
-cannot keep an open waiting: each preparation is one attempt. So tests that
-share a home never save settings in it. See
+
+Before and after composing, `preparation.build_cached` keys the session's inputs
+with [`catalog.inputs`](../apps/albedo/src/albedo/runtime/catalog.gleam). Those
+inputs include the saved choices and settings, the skill and instruction files,
+and the link group of the session's workspace that extensions such as memory
+read while they prepare. If the two keys differ, the preparation closes the
+composition in its worker and fails with
+`"composition inputs changed during preparation"`. Waiters receive that error,
+and the session's next preparation reads the current inputs.
+
+The runtime does not retry preparation automatically, so repeated changes cannot
+keep an open call waiting indefinitely because each preparation is one attempt.
+Because of that, tests that share a home never save settings in it. See
 [the shared home in `gleam test`](testing.md#the-shared-home-in-gleam-test).
 
-The recheck compares the inputs at two instants, so it catches most changes
-during a preparation, not all. A change after the second read but before the
-runtime publishes the composition, or one undone between the two reads, such as
-a link and an unlink, leaves the composition published with what it read. A
-composition already published is not refreshed when an input changes either.
-Either way the session reads the inputs as they are at its next open or reload.
-See [linked workspaces](workspaces.md#linked-workspaces) for how a link change
+Because the recheck compares inputs at two instants, it catches most changes
+during a preparation rather than all of them. A change made after the second
+read and before the runtime publishes the composition, or a change undone
+between the two reads such as a link followed by an unlink, leaves the runtime
+publishing the composition with the inputs it read. An already published
+composition does not refresh when an input changes either. In either case, the
+session reads the current inputs at its next open or reload. See
+[linked workspaces](workspaces.md#linked-workspaces) for how a link change
 reaches a loaded session.
 
 `prepared` extracts the kernel-free composition, instructions, and context from
@@ -95,98 +107,106 @@ inspect commands from a prepared composition without opening a kernel. The
 [`runtime/admission`](../apps/albedo/src/albedo/runtime/admission.gleam)
 reserves producer storage before forwarding requests to the runtime mailbox. It
 owns the row transitions, the owner process, and the reply relays. Producers
-change ETS rows only by comparing and swapping the whole row, so admission takes
+update ETS rows only by comparing and swapping the whole row, so admission takes
 no lock and adds no process hop. Its
 [thin bindings](../apps/albedo/src/albedo/runtime/albedo_runtime_admission.erl)
 catch the `badarg` of a table that died with its owner and measure a capture's
-heap and backing binaries. Keep new policy in the Gleam module. Each runtime has
-separate lanes for preparation, observation, lifecycle waiters, and control
-calls. Each lane admits at most 64 requesters. A producer's captured arguments
-and failure callback must fit a conservative 256 KiB retained-byte budget,
-including backing binaries. Oversized requests and full lanes return
-`PayloadTooLarge` or `Overloaded`. Async compatibility entrypoints deliver these
-as their existing unavailable/error outcome. Invalid session IDs remain invalid.
+heap and backing binaries. Keep new policy in the Gleam module.
 
-The four lanes allow at most 64 MiB of budgeted producer captures. This is not a
-process RSS limit: forwarding copies, computed results, published compositions,
-kernels, and extension resources have their own lifetimes. A ticket identifies
-the runtime incarnation, request reference, and class. Its reservation records
-the generation it joins. Deferred requests, command waiters, observations and
-retries retain that reservation rather than entering an unbounded second queue.
-Per-producer request order survives forwarding.
+Each runtime has separate lanes for preparation, observation, lifecycle waiters,
+and control calls. Each lane admits at most 64 requesters. A producer's captured
+arguments and failure callback must fit within a conservative 256 KiB
+retained-byte budget, including backing binaries. Oversized requests and full
+lanes return `PayloadTooLarge` or `Overloaded`. Async compatibility entrypoints
+deliver those rejections as their existing unavailable or error outcome, and
+invalid session IDs are rejected as invalid.
+
+The four lanes allow at most 64 MiB of budgeted producer captures. That budget
+is not a process RSS limit. Forwarding copies, computed results, published
+compositions, kernels, and extension resources each have their own lifetimes. A
+ticket identifies the runtime incarnation, request reference, and class, and its
+reservation records the generation it joins. Deferred requests, command waiters,
+observations, and retries retain that reservation rather than entering an
+unbounded second queue. Per-producer request order survives forwarding.
 
 `prepare_session_request` and `open_session_request` return cancellation
-handles. `cancel_request_ticket` and requester death withdraw queued waiters. A
-sole preparation worker is stopped when no requester or required lifecycle
-action needs it. Other waiters keep shared preparation alive. An already-running
-kernel launch finishes reporting its process identity before a withdrawn
-generation is retired, because killing the launcher early can lose cleanup
-authority. Active cancellation holds its reservation until monitored settlement.
-Cancellation can race adoption, and work already committed to publishing or
-reconciling ownership finishes that transition. A reload already applying its
-saved selection, upgrade, and accepted stop actions settles ownership even when
-their requester stops waiting. At boot completion the runtime queues deferred
-lifecycle work before it answers waiters, so a caller reopening the session
-after its reply cannot overtake a queued restart. A deferred reload can still be
-withdrawn before it saves or applies the selection. Cancellation does not undo
-saved intent or stop external jobs independently of those existing lifecycle
-operations.
+handles. `cancel_request_ticket` and requester death withdraw queued waiters. If
+no other requester or required lifecycle action needs it, the runtime stops a
+sole preparation worker, whereas remaining waiters keep shared preparation
+alive. An already-running kernel launch finishes reporting its process identity
+before a withdrawn generation is retired, because killing the launcher early can
+lose cleanup authority.
 
-A reservation has one terminal delivery gate shared by completion, cancellation
+Active cancellation holds its reservation until monitored settlement. Because
+cancellation can race adoption, work already committed to publishing or
+reconciling ownership finishes that transition. A reload already applying its
+saved selection, upgrade, and accepted stop actions also settles ownership when
+its requester stops waiting. At boot completion, the runtime queues deferred
+lifecycle work before it sends replies to waiters, so a caller reopening the
+session after its reply cannot overtake a queued restart. A deferred reload can
+still be withdrawn before it saves or applies the selection. Cancellation does
+not undo saved intent or stop external jobs independently of those existing
+lifecycle operations.
+
+A reservation has one terminal delivery gate shared by completion, cancellation,
 and runtime death. Finite calls retire their reply aliases and withdraw on
-timeout. Required reset/forget cleanup survives that withdrawal. Session actors
-retain their preparation/kernel ticket and tag replies with a local generation,
-so a late reply cannot settle a newer turn's request. See
+timeout, while required reset and forget cleanup survives that withdrawal.
+Session actors retain their preparation or kernel ticket and tag replies with a
+local generation, so a late reply cannot settle a newer turn's request. See
 [session cancellation](sessions.md#submissions-and-cancellation).
 
-[`runtime/boot`](../apps/albedo/src/albedo/runtime/boot.gleam) still schedules
-preparation and observation across four workers. Each class leaves one slot for
-the other. Kernel stops have two separate worker slots, and spare stops use
+[`runtime/boot`](../apps/albedo/src/albedo/runtime/boot.gleam) schedules
+preparation and observation across four workers, leaving one slot in each class
+for the other. Kernel stops have two separate worker slots, and spare stops use
 preparation slots. The scheduler preserves the oldest eligible request within
 each class. Monitored `Work` tickets count active workers, including obsolete
 generations. Results require acknowledgment, and worker exits run the existing
 abandonment handlers.
 
 A composition observation never waits for its own session's preparation. A
-remote session's preparation refreshes the project mirror over ssh, which can
+remote session's preparation refreshes the project mirror over SSH, which can
 wait on a slow host's first-visit bundle copy for longer than a session read's
-deadline. The observation reads the existing mirror and the loaded composition.
-If preparation publishes while the observation runs, the result is superseded
-and retried, so the read reports the newly loaded composition. Do not gate
-observations on `preparing` again, because `GET /sessions/{id}` and the reload
-sweep depend on them answering.
+deadline. Instead, the observation reads the existing mirror and the loaded
+composition. If preparation publishes while the observation runs, the result is
+superseded and retried so the read reports the newly loaded composition. Do not
+gate observations on `preparing` again, because `GET /sessions/{id}` and the
+reload sweep depend on non-blocking observation responses.
 
 ## Cleanup reservations
 
 Before resource work starts, admission reserves one of 64 generation cleanup
 credits. Publication releases the credit after responsibility for all new
-resources transfers to retained owners. Publishing a reload candidate does not
-release the credit while its previous kernel still needs uncertain-outcome
-reconciliation. A late result or abandoned kernel operation transfers its credit
-to retirement. Successful cleanup releases it, and failed cleanup retains both
-its callback and credit for an explicit later stop. Exhausted cleanup credits
-refuse new resource work while reads and stop workers can still run. This
-prevents repeated cancellation from growing unpublished retirement work without
-bound. If a preparation worker dies before returning resource handles, its
-credit stays explicitly unconfirmed until runtime exit. Requester and
-computation tickets still settle, while that uncertain cleanup budget remains
-fenced. `admission_snapshot` reports these credits. This does not impose a new
-limit on published sessions or kernel memory.
+resources transfers to retained owners. Publishing a reload candidate keeps its
+credit until reconciliation finishes for the previous kernel's uncertain
+outcome. A late result or abandoned kernel operation transfers its credit to
+retirement, where successful cleanup releases it and failed cleanup retains both
+its callback and its credit for an explicit later stop.
+
+When cleanup credits are exhausted, admission refuses new resource work while
+reads and stop workers can still run. That credit limit prevents repeated
+cancellation from growing unpublished retirement work without bound. If a
+preparation worker dies before returning resource handles, its credit stays
+explicitly unconfirmed until runtime exit. Requester and computation tickets
+still settle while that uncertain cleanup budget remains fenced.
+`admission_snapshot` reports these credits, and the cleanup budget imposes no
+new limit on published sessions or kernel memory.
 
 Recorded-kernel recovery reserves one background producer before spawning, and
 its reattach calls use ordinary admission. Command and reload-observation relays
 also reserve before spawning.
 
-Required async reset/forget intents have separate, resource-backed reservations.
-An intent linked to an admitted preparation holds that preparation's public slot
-until cleanup settles, even if its requester has withdrawn. Equivalent intents
-coalesce within that preparation epoch. Cleanup with no live preparation
-coalesces per retained resource and operation. This bounds pending epoch records
-by preparation slots while preserving required cleanup for retained resources,
-so repeated preparation/reset/cancellation cannot recycle admission into an
-unbounded cleanup queue. Spare demand notifications coalesce, and quiet timers
-replace their predecessor. A spare reserved by a boot worker is retired if that
-worker dies.
+Required async reset and forget intents have separate, resource-backed
+reservations. An intent linked to an admitted preparation holds that
+preparation's public slot until cleanup settles, even if its requester has
+withdrawn. Equivalent intents coalesce within that preparation epoch, while
+cleanup with no live preparation coalesces per retained resource and operation.
+Epoch coalescing bounds pending epoch records by preparation slots while
+preserving required cleanup for retained resources, so repeated preparation,
+reset, and cancellation cannot recycle admission into an unbounded cleanup
+queue.
+
+Spare demand notifications coalesce, and quiet timers replace their predecessor.
+A spare reserved by a boot worker is retired if that worker dies.
 
 [`runtime/kernels`](../apps/albedo/src/albedo/runtime/kernels.gleam) retains
 every pending stop generation for a session. A successful stop clears only
@@ -202,8 +222,8 @@ and [admission measurements](perf.md#runtime-admission-measurements).
 
 [`runtime.execute`](../apps/albedo/src/albedo/runtime.gleam) begins a journal
 cell, executes saved Python code with the supplied timeout, and settles the cell
-with its outcome. A journal failure is returned separately from the Python
-outcome.
+with its outcome. `runtime.execute` returns a journal failure separately from
+the Python outcome.
 
 `runtime.invoke` finds a tool in the session composition. An unknown tool or an
 extension refusal becomes a failed tool output. An extension `Fatal` error ends
@@ -216,8 +236,8 @@ the invocation with an error. Image limits are passed to the tool context.
 runtime owner to delete a session and returns an error if the owner stops or
 does not confirm within 30 seconds. The module also exposes asynchronous reset
 and forget operations, kernel detach and resume operations, and extension reload
-operations. These are distinct from deleting the daemon's durable session
-record. See [sessions](sessions.md).
+operations. Those runtime operations are distinct from deleting the daemon's
+durable session record. See [sessions](sessions.md).
 
 ## Extension reload ownership
 
@@ -227,11 +247,11 @@ retains the candidate, previous session, and reply recipient in a
 `ReloadApplication` through its queued or monitored work. The worker borrows
 these handles and closes neither composition.
 
-The worker reports a typed `ReloadOutcome`: rebound routes, a replacement
-kernel, no live kernel, or a reported rejection. A worker that exits without a
-result produces an uncertain outcome through the existing admission monitor.
-Both paths reach `reload.settle`, which checks the session generation before
-deciding publication, retention, or reconciliation.
+The worker reports a typed `ReloadOutcome` representing rebound routes, a
+replacement kernel, no live kernel, or a reported rejection. A worker that exits
+without a result produces an uncertain outcome through the existing admission
+monitor. Both paths reach `reload.settle`, which checks the session generation
+before deciding publication, retention, or reconciliation.
 
 Successful application installs the candidate and retires the old composition. A
 reported rejection closes the candidate and retains the previous session only if
@@ -266,58 +286,65 @@ deadline rules.
 
 A test daemon can run its timers faster. `albedo_clock.delay_ms` divides a
 timer's delay by the VM's scale, and `send_after` and `sleep` go through it. The
-package reads no environment: [`albedo.main`](../apps/albedo/src/albedo.gleam)
-reads `ALBEDO_TEST_TIME_SCALE` and calls `albedo_clock.set_scale`, after a
-standby's handover has applied the CLI's environment and before the daemon or a
-storage command starts. A unit test or an inspection calls `set_scale` itself,
-and restores the previous scale when it is done. Clock readings are never
-scaled.
+package reads no environment variables directly. Instead,
+[`albedo.main`](../apps/albedo/src/albedo.gleam) reads `ALBEDO_TEST_TIME_SCALE`
+and calls `albedo_clock.set_scale` after a standby's handover applies the CLI's
+environment and before the daemon or a storage command starts. A unit test or an
+inspection calls `set_scale` itself, and restores the previous scale when it is
+done. Clock readings are never scaled.
 
 ## Host resources
 
 [`sdk/host_resources`](../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam)
-holds what the host lends the SDK outside any session: `assets`, albedo's priv
-directory, two launch policies for Python scripts, and `trusted_roots`, the CA
-roots albedo's TLS clients verify against. `open_python` starts
-`assets/python/<script>` under the kernel interpreter, in the script's
-directory, with the daemon's trusted environment. `open_kernel_script` starts a
-script of the kernel's own Python tree under the daemon's interpreter with the
-cleaned environment that one-shot helpers get. Each launch takes a
-`PythonScript`: the script, the process label (`albedo-<label>`), variables
-added to the policy's environment, and port settings. The calling process owns
-the port. A launch that fails answers `LaunchFailed` with its reason, such as
-`python3 not found on PATH`.
+holds what the host lends the SDK outside any session. That record provides
+`assets` (albedo's `priv` directory), two launch policies for Python scripts,
+and `trusted_roots` (the CA roots that albedo's TLS clients verify against):
+
+- `open_python` starts `assets/python/<script>` under the kernel interpreter, in
+  the script's directory, with the daemon's trusted environment.
+- `open_kernel_script` starts a script of the kernel's own Python tree under the
+  daemon's interpreter with the cleaned environment that one-shot helpers get.
+
+Each launch takes a `PythonScript` containing the script, the process label
+(`albedo-<label>`), variables added to the policy's environment, and port
+settings. The calling process owns the port. A failing launch returns
+`LaunchFailed` with its reason, such as `python3 not found on PATH`.
+
 [`host_install`](../apps/albedo/src/albedo/lifecycle/host_install.gleam) builds
-the record, resolving a checkout's priv link to its target once, and installs it
-with `albedo_process/pinned`. The record captures only that directory, and each
-launch reads the environment when it runs. `trusted_roots` is core's
-[`trust.cacerts`](../apps/albedo/src/albedo/network/trust.gleam): OTP's store
-without the roots albedo blocks. The trust policy stays in core, with the
-blocked roots, the bundle albedo's environment names, and the filtered PEM it
-writes under its home for the programs it starts.
+the host resources record, resolving a checkout's `priv` link to its target
+once, and installs it with `albedo_process/pinned`. The record captures only
+that directory, and each launch reads the environment when it runs.
+`trusted_roots` comes from core's
+[`trust.cacerts`](../apps/albedo/src/albedo/network/trust.gleam), which filters
+the CA roots albedo blocks out of OTP's store. The trust policy stays in core,
+along with the blocked roots, the bundle named by albedo's environment, and the
+filtered PEM written under albedo's home for the programs it starts.
 
 [`sdk/priv`](../packages/albedo_sdk/src/albedo_sdk/priv.gleam), whose `shipped`
-names a shipped file only once there is a priv directory, and
-[`sdk/helper`](../packages/albedo_sdk/src/albedo_sdk/helper.gleam) read through
-it, and through them the renderer, the usage feed, MCP's stdio launcher, the
-artifacts bridge, the shipped tables, skills and instructions, and the kernel's
-tree. Discord's bots start through `open_python`, and
+function names a shipped file only once a `priv` directory exists, and
+[`sdk/helper`](../packages/albedo_sdk/src/albedo_sdk/helper.gleam) both read
+through `host_resources`. Through them, the renderer, the usage feed, MCP's
+stdio launcher, the artifacts bridge, the shipped tables, skills and
+instructions, and the kernel's tree read shipped assets. Discord's bots start
+through `open_python`, and
 [`network_context.connection_options`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
-reads `trusted_roots` each time a connection opens. Before an install `assets`
-is `None`, `priv.directory` answers an error, a launch answers `NotInstalled`,
-and there are no trusted roots, so an HTTPS connection fails its certificate
-check instead of trusting roots albedo would leave out. No reader crashes, but
-each behaves as in a build without a priv directory, so every entry point that
-runs albedo code reading them installs first:
+reads `trusted_roots` each time a connection opens.
 
-| Entry point                                                                        | Installs                                       | Order                                                                                                                                    |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| [`albedo.main`](../apps/albedo/src/albedo.gleam): the daemon, a standby, `storage` | `host_install.install()`, first                | Before a standby's `standby.load_code` reads the module manifests, and before `boot_code.prepare` points the code path at its snapshot.  |
-| A standby's handover                                                               | Nothing more                                   | The VM installed before it waited, and the daemon after the handover reuses the record, whose launches read the handed-over environment. |
-| [Root test runner](../apps/albedo/test/albedo_test.gleam)                          | `host_install.install()`, first in `main`      | Before the renderer check and any test.                                                                                                  |
-| Sealing VMs: `build_identity.seal_build`                                           | Nothing                                        | Building extension declarations reads no host resource, which [`host_resources_test.py`](../test/harness/host_resources_test.py) checks. |
-| Helper VMs a test starts on built beams                                            | Nothing, unless the code under test reads them | The storage maintenance helper and the job window and offline-transport probes read none. A new helper that does installs first.         |
-| The Python zygote and kernels                                                      | Not a VM                                       | The daemon's launcher, which has the resources, starts them.                                                                             |
+Before installation, `assets` is `None`, `priv.directory` returns an error, a
+launch returns `NotInstalled`, and `trusted_roots` is empty, so an HTTPS
+connection fails its certificate check instead of trusting roots albedo omits.
+No reader crashes, because each behaves as it would in a build without a `priv`
+directory. Every entry point that runs albedo code reading host resources must
+therefore install them first:
+
+| Entry point                                                                         | Installs                                       | Order                                                                                                                                    |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| [`albedo.main`](../apps/albedo/src/albedo.gleam) (the daemon, a standby, `storage`) | `host_install.install()`, first                | Before a standby's `standby.load_code` reads the module manifests, and before `boot_code.prepare` points the code path at its snapshot.  |
+| A standby's handover                                                                | Nothing more                                   | The VM installed before it waited, and the daemon after the handover reuses the record, whose launches read the handed-over environment. |
+| [Root test runner](../apps/albedo/test/albedo_test.gleam)                           | `host_install.install()`, first in `main`      | Before the renderer check and any test.                                                                                                  |
+| Sealing VMs (`build_identity.seal_build`)                                           | Nothing                                        | Building extension declarations reads no host resource, which [`host_resources_test.py`](../test/harness/host_resources_test.py) checks. |
+| Helper VMs a test starts on built beams                                             | Nothing, unless the code under test reads them | The storage maintenance helper, job window probe, and offline-transport probe read none. Any new helper that reads them installs first.  |
+| The Python zygote and kernels                                                       | Not a VM                                       | The daemon's launcher, which has the resources, starts them.                                                                             |
 
 The record holds host behavior, so it is the one process-wide registration of
 callbacks the SDK reads. It is installed once and never changes, and a session
@@ -333,11 +360,6 @@ The
 [`albedo_text_scalars` rule](../tools/lint/src/albedo_lint/rules/text_scalars.gleam)
 checks uses of the prohibited alternatives.
 
-The [API architecture](../docs/http-api-architecture.md) explains how runtime
-application relates to persisted intent.
-[Daemon lifecycle](../docs/daemon-lifecycle.md) covers process attachment and
-native service ownership.
-
 ## Related pages
 
 - [All topics](README.md)
@@ -345,3 +367,7 @@ native service ownership.
 - [Session attachment](sessions.md)
 - [Extensions](extensions.md)
 - [The detached kernel](kernel.md)
+- [API architecture](../docs/http-api-architecture.md) (how runtime application
+  relates to persisted intent)
+- [Daemon lifecycle](../docs/daemon-lifecycle.md) (process attachment and native
+  service ownership)

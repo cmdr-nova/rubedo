@@ -5,7 +5,7 @@ limit reports.
 [`usage_feed.gleam`](../packages/albedo_sdk/src/albedo_sdk/usage_feed.gleam)
 owns the round loop, report types, executable resolution, and request answers.
 [`subprocess.gleam`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam)
-owns the command policy, the port I/O and the stdout cap it is given, over the
+owns the command policy, the port I/O, and the stdout cap it is given, over the
 shared port binding in
 [`albedo_ports.gleam`](../packages/albedo_ports/src/albedo_ports.gleam), which
 owns the timeout kill. The daemon quota component consumes the report in
@@ -30,16 +30,16 @@ and a reason body.
 `usage_feed.http_request` sends HTTP requests through
 [`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) with a 30-second
 timeout. It moves the `content-type` header into the request body and defaults
-it to `application/json`. A method that `sdk/http` does not send answers status
-0 with the body `invalid_method`. Command requests receive an environment
-limited to PATH, HOME, locale, timezone, and proxy variables. Their timeout
-defaults to 15 seconds and is capped at 60 seconds. Stdout is capped at 64 KiB.
-An unavailable command or timeout returns status 126. See `execute` and
-`command_environment` in
+it to `application/json`. A method that `sdk/http` does not send returns status
+0 with the body `invalid_method`.
+
+Command requests receive an environment limited to `PATH`, `HOME`, locale,
+timezone, and proxy variables. Their timeout defaults to 15 seconds and is
+capped at 60 seconds, and stdout is capped at 64 KiB. An unavailable command or
+timeout returns status 126. See `execute` and `command_environment` in
 [`subprocess.gleam`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam).
-The timeout cleanup in `albedo_ports.kill` uses a `kill` executable on PATH.
-Local commands and change listings use the same `command_environment` and
-`kill`.
+Timeout cleanup in `albedo_ports.kill` uses a `kill` executable on `PATH`. Local
+commands and change listings use the same `command_environment` and `kill`.
 
 The executable resolves through `ALBEDO_USAGE_CORE` when set, otherwise
 `bin/usage` in the application's `priv` directory (or

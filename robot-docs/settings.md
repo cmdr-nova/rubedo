@@ -27,22 +27,23 @@ where the candidate uses it, in a fixed order, so a patch with several faults
 reports the same one each time. Keep that order when changing a check. Failures
 fall into these classes:
 
-- `400 invalid_request` with `invalid settings candidate`: a malformed value, an
-  unknown field, a profile its owner rejects, or a crash in an MCP plugin
-  callback. Provider checks also answer `400` with `credential_conflict`,
+- `400 invalid_request` with `invalid settings candidate` indicates a malformed
+  value, an unknown field, a profile rejected by its owner, or a crash in an MCP
+  plugin callback. Provider checks also return `400` with `credential_conflict`,
   `account_unknown`, `provider_unknown`, or `two profiles cannot take one name`.
   An empty `account_ids` list returns `400 invalid_request`. Send `null` to
   clear the list.
-- `409`: `invalid_default_profile`, `unknown_profile`, `profile_exists`,
-  `catalog_changed`, and `settings_capacity`.
-- `503 settings_unavailable` with the reason: a busy lock or a failed recovery.
-- `503 settings_unavailable` with "Albedo could not complete the settings
-  request." covers several failures. The daemon may be unable to read a saved
-  document, publish changes, or probe an MCP connection. It also returns this
-  error when a saved section or a patch section such as `profiles` or
-  `definitions` is present but is not an object.
-- `503 mcp_unavailable`: an `mcp` patch that saves a server when no extension
-  checks MCP servers.
+- `409` indicates `invalid_default_profile`, `unknown_profile`,
+  `profile_exists`, `catalog_changed`, or `settings_capacity`.
+- `503 settings_unavailable` with the underlying reason indicates a busy lock or
+  a failed recovery.
+- `503 settings_unavailable` with
+  `"Albedo could not complete the settings request."` covers several failures.
+  The daemon may be unable to read a saved document, publish changes, or probe
+  an MCP connection. It also returns this error when a saved section or a patch
+  section such as `profiles` or `definitions` is present but is not an object.
+- `503 mcp_unavailable` occurs when an `mcp` patch saves a server while no
+  extension checks MCP servers.
 
 ## Provider and extension settings
 
@@ -50,16 +51,19 @@ fall into these classes:
 builds read projections, including secret-presence information.
 [`settings.declared`](../packages/albedo_sdk/src/albedo_sdk/settings/declared.gleam)
 handles declared extension settings across the six `settings.Kind` variants in
-[`settings.gleam`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam): `Info`
-(read-only value when the pane opens), `Whole` (integer in bounds, optionally
-unset), `Text` (non-blank string up to `text_limit` bytes, optionally unset),
-`Capped` (bounded integer or `no_limit`), `Pairs` (`settings.map`, string map up
-to `map_entries`), and `Choices` (`settings.choices`, rows mapped to `fixed`
-options or keys from a `Pairs` field). Field rules validate shape only, while
-semantic validation belongs to the section's `check`.
+[`settings.gleam`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam):
 
-A `Choices` field's `rows` callback runs on every read of the group, so keep it
-cheap.
+- `Info` computes a read-only value when the pane opens.
+- `Whole` accepts an integer in bounds, optionally unset.
+- `Text` accepts a non-blank string up to `text_limit` bytes, optionally unset.
+- `Capped` accepts a bounded integer or `no_limit`.
+- `Pairs` (`settings.map`) accepts a string map up to `map_entries`.
+- `Choices` (`settings.choices`) maps rows to `fixed` options or to keys from a
+  `Pairs` field.
+
+Field rules validate shape only, while semantic validation belongs to the
+section's `check`. Because a `Choices` field's `rows` callback runs on every
+read of the group, keep that callback cheap.
 
 Provider validation belongs to
 [SDK profile decoding](../packages/albedo_sdk/src/albedo_sdk/profiles.gleam). A
@@ -79,14 +83,15 @@ new name. A rename may not take a name a saved profile holds. Once the patch is
 published, [`http_auth`](../apps/albedo/src/albedo/http/http_auth.gleam) moves
 the sessions on the profile through
 [`conversation.rename_provider`](../apps/albedo/src/albedo/history/conversation.gleam)
-and tells loaded sessions.
+and notifies loaded sessions.
 
 Transcript rows belong to the profile that wrote them, not to its name. Sealed
 reasoning replays only to that profile. A row keeps the name it was written
 under, and each session with rows from a profile records a note in
-`session_profile_renames`: rows up to a sequence number tagged `from` belong to
-the profile now named `to`. A row's owner is the earliest note that covers it
-(`conversation.renamed`), and a fork copies rows tagged with their owner.
+`session_profile_renames`. Each note states that rows up to a sequence number
+tagged `from` belong to the profile now named `to`. A row's owner is the
+earliest note that covers it (`conversation.renamed`), and a fork copies rows
+tagged with their owner.
 
 A profile that is gone leaves its rows to no profile. Their notes name
 `conversation.retired`, the empty name, which no profile has:
@@ -120,10 +125,10 @@ error causes no update write. Success returns the final decoded and checked
 value after publication.
 
 Keep the callback, encoder, and section check pure and bounded. Do not call
-settings I/O from them or perform external effects. Keep secrets out of errors.
-This is a caller contract because the function types do not enforce purity. Use
-this API for single-section extension settings. Credentials and changes spanning
-documents keep their specialized owners and validation. See
+settings I/O from them or perform external effects, and keep secrets out of
+errors. Purity is a caller contract because the function types do not enforce
+it. Use `settings.update` for single-section extension settings. Credentials and
+changes spanning documents keep their specialized owners and validation. See
 [persistence and recovery](#persistence-and-recovery) for the publication
 boundary and recovery limits.
 
@@ -151,7 +156,7 @@ The command and HTTP paths use these owners. Settings groups that change
 composition are `extensions`, `mcp`, and `capabilities`, as defined by
 [`settings.composes`](../apps/albedo/src/albedo/settings/settings.gleam).
 
-The saved session effort records intent: `inherit`, `default`, or an explicit
+The saved session effort records intent as `inherit`, `default`, or an explicit
 level. A model change preserves that choice. An unsupported explicit level is
 rejected before the new configuration is saved. Do not infer whether a saved
 level was selected by the user or an older client. See
@@ -164,18 +169,18 @@ resolved prompt content. A child without an override does not inherit its
 parent's prompts or display identity.
 
 An idle session accepts a `prompts` object or `prompts: null` in its conditional
-configuration PATCH. Omission preserves the current value. Null clears the
-custom prompt value. `assistant_name` has the same independent omitted/null/set
-semantics. Clearing prompts does not reset the assistant label, model, or
+configuration PATCH. Omission preserves the current value, and `null` clears the
+custom prompt value. `assistant_name` has the same independent omitted, null, or
+set semantics. Clearing prompts does not reset the assistant label, model, or
 effort. A value without main `system` text keeps legacy `SYSTEM.md` and
 `APPEND_SYSTEM.md` behavior, including source-change invalidation.
 
 Human persona selectors load a definition first and submit its prompt value and
-assistant label. Applying preset model/effort defaults is a client choice that
-sends ordinary explicit configuration fields. There is no persona-ID lookup or
-`apply_persona_defaults` switch in core creation/configuration. Existing
-selection-catalog revision checks and supported-effort validation still apply.
-Invalid, busy, or stale edits save nothing.
+assistant label. Applying preset model and effort defaults is a client choice
+that sends ordinary explicit configuration fields. Core creation and
+configuration have no persona-ID lookup or `apply_persona_defaults` switch.
+Existing selection-catalog revision checks and supported-effort validation still
+apply. Invalid, busy, or stale edits save nothing.
 
 The configuration transaction saves the current prompt snapshot and metadata,
 appends a visible change note, and records a history boundary. Physical columns
@@ -214,10 +219,10 @@ messages. The lock coordinates participating readers. It does not make the
 sequence atomic to external filesystem readers. Recovery errors report the
 failed step without exposing journal bytes, which can contain credentials.
 
-The store answers failures as values. `lock` passes a `LockFailure` to its
-`unavailable` callback: `Busy` when the lock stayed held for 20 seconds, or
-`Unrecovered(reason)` when recovery failed. Use `settings_store.reason` to keep
-a caller's own busy message and still report a recovery failure. `load`,
+The store returns failures as values. `lock` passes a `LockFailure` to its
+`unavailable` callback, either `Busy` when the lock stays held for 20 seconds or
+`Unrecovered(reason)` when recovery fails. Use `settings_store.reason` to keep a
+caller's own busy message and still report a recovery failure. `load`,
 `section`, and `commit` return `Result` values. `commit` refuses a group with
 `Refused` when a document is not publishable, and with `Unavailable(reason)`
 when it could not be recorded or published. `read_capabilities` reads
@@ -225,10 +230,10 @@ when it could not be recorded or published. `read_capabilities` reads
 
 The raising `read`, `object`, `commit_group`, and `check` remain for existing
 callers. They throw the term `{settings, Message}`, so call them only inside
-`guarded`, which answers that message and any other crash as
+`guarded`, which returns that message and any other crash as
 `"invalid settings"`. Use the result functions in new code. `read_json` and
 `read_object` read any JSON file, holding the lock of its directory when it is
-one of the settings documents, and answer the native reason as an atom. The
+one of the settings documents, and return the native reason as an atom. The
 lock's held mark is a process dictionary entry that `settings_store` clears
 through
 [`albedo_protect.finally`](../packages/albedo_protect/src/albedo_protect.gleam)
@@ -248,4 +253,4 @@ merges native files under a different procedure.
 - [Plugins](plugins.md)
 - [Extensions](extensions.md)
 - [Commands](commands.md)
-- [Models](models.md): catalog metadata and reasoning defaults.
+- [Models](models.md) for catalog metadata and reasoning defaults.

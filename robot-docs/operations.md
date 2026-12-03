@@ -15,15 +15,15 @@ different fingerprint, kind, or target returns `id_conflict`.
 `admit_pending_then` submits a transaction to the store writer.
 `admit_pending_in` records the receipt and stores the input in the session's
 [inbox](inbox.md) in that transaction. The inbox row carries the whole
-submission and shares the receipt's id. A pending input is a waiting inbox row
+submission and shares the receipt's ID. A pending input is a waiting inbox row
 with a pending receipt.
 
 [`conversation.gleam`](../apps/albedo/src/albedo/history/conversation.gleam)
 commits identified session creation and its receipt together.
 `create_child_identified` also commits family membership and the initial task in
-the same transaction. The task is one inbox row: a letter from the parent that
-carries the child's first input under its receipt's id. The transaction fails if
-any part fails.
+the same transaction. The task is a single inbox row, which is a letter from the
+parent carrying the child's first input under its receipt's ID. The transaction
+fails if any part fails.
 
 ## Recovery
 
@@ -42,7 +42,7 @@ Human shell commands have their own durable identity.
 [`shell_commands.gleam`](../apps/albedo/src/albedo/commands/shell_commands.gleam)
 admits commands, records output and completion, and tracks transcript attachment
 and delivery. A finished command's receipt waits in the [inbox](inbox.md) under
-the command's id. Its `interrupt_orphans_in` marks orphaned running commands
+the command's ID. Its `interrupt_orphans_in` marks orphaned running commands
 interrupted during recovery. Attachment to history alone does not establish
 provider delivery. `mark_delivered_in` records that state separately.
 
@@ -50,6 +50,23 @@ The shell-command response includes `model_text_bytes`, the UTF-8 byte count of
 its model-facing receipt before timestamping. The shell owner computes it from
 the same text it delivers. Clients use that count instead of rebuilding the
 receipt or guessing the session ID's size. See also [sessions](sessions.md).
+
+## Compaction receipts
+
+The session actor admits compaction through
+[`compaction_action.gleam`](../apps/albedo/src/albedo/session/compaction_action.gleam)
+and the existing operations store. Admission records immutable intent before
+starting its worker, and completion records the result before replying.
+Preparation failures preserve a successfully applied strategy. Session
+initialization and daemon startup interrupt orphaned receipts without resuming
+compaction as input. Deleting a session also settles its unfinished compaction
+receipts.
+
+The
+[HTTP recovery contract](../docs/http-api-design.md#reload-kernel-upgrade-and-compaction)
+owns retention, admission limits, and uncertain-result handling. Reload and
+kernel actions remain synchronous until the compaction receipt pattern has
+proved useful.
 
 ## Related pages
 
@@ -59,19 +76,3 @@ receipt or guessing the session ID's size. See also [sessions](sessions.md).
 - [Inbox](inbox.md)
 - [Client commands](commands.md#client-commands)
 - [Provider requests](provider-requests.md)
-
-## Compaction receipts
-
-The session actor admits compaction through
-[`compaction_action.gleam`](../apps/albedo/src/albedo/session/compaction_action.gleam)
-and the existing operations store. Admission records immutable intent before
-starting its worker. Completion records the result before replying. Preparation
-failures preserve a successfully applied strategy. Session initialization and
-daemon startup interrupt orphaned receipts without resuming compaction as input.
-Deleting a session also settles its unfinished compaction receipts.
-
-The
-[HTTP recovery contract](../docs/http-api-design.md#reload-kernel-upgrade-and-compaction)
-owns retention, admission limits, and uncertain-result handling. Reload and
-kernel actions remain synchronous until the compaction receipt pattern has
-proved useful.

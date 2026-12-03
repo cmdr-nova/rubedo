@@ -19,10 +19,11 @@ on `PATH`. See [albedo_shims.py](../python/albedo_shims.py).
 ## Cargo
 
 When `mbx` is available, the `cargo` wrapper invokes it with cargo shim mode
-enabled. Any nonempty `ALBEDO_NO_MBX` value selects the next `cargo` on `PATH`,
-including `0`. The wrapper removes `SDKROOT` for the `mbx` process. In an Albedo
-Nix environment it also adjusts compiler variables and host flags as described
-in the wrapper. See `CARGO` in [albedo_shims.py](../python/albedo_shims.py).
+enabled. Any nonempty `ALBEDO_NO_MBX` value, including `0`, selects the next
+`cargo` on `PATH`. The wrapper removes `SDKROOT` for the `mbx` process. In an
+Albedo Nix environment, the wrapper also adjusts compiler variables and host
+flags as described in the wrapper. See `CARGO` in
+[albedo_shims.py](../python/albedo_shims.py).
 
 ## Related pages
 

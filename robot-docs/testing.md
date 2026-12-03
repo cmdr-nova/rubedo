@@ -1,6 +1,6 @@
 # Test execution
 
-[test.sh](../test.sh) is the pre-commit gate. With no arguments it selects
+[test.sh](../test.sh) is the pre-commit gate. With no arguments, it selects
 Python end-to-end scenarios affected by the change and runs Go end-to-end tests
 for CLI changes. `./test.sh --full` runs all end-to-end scenarios and the web
 check. Manual tests under `test/manual` are opt-in.
@@ -13,13 +13,13 @@ The [kernel state upgrade scenario](../e2e/kernel_state_test.py) can run the
 replacement daemon's kernel on a second CPython minor. Set
 `ALBEDO_TEST_UPGRADE_PYTHON` to its absolute interpreter path, with the locked
 kernel dependencies installed, when running the scenario or the full gate.
-Without that setting the test exercises different and missing writer tags on the
-development shell's interpreter.
+Without that setting, the test exercises different and missing writer tags on
+the development shell's interpreter.
 
 ## Test tiers
 
 The [test policy](writing-tests.md) puts each check in the cheapest tier that
-can observe its defect. This table maps a tier to where it runs.
+can observe its defect. This table maps each tier to where it runs:
 
 | Tier                           | What it checks                                   | Where it lives                                                                            | Gate suite                                                                        |
 | ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -30,184 +30,203 @@ can observe its defect. This table maps a tier to where it runs.
 
 ## Fake daemons in Go
 
-A Go test that stands in for the daemon starts its fake with
-[`testwire.NewDaemon`](../cli/internal/testwire/exchange.go). Every exchange is
-checked against [`docs/openapi.yaml`](../docs/openapi.yaml): the route, its
-query and required header parameters, the request body, the status, and the
-JSON, problem, or SSE response. A drift fails the test at cleanup. So a client
-request the daemon would refuse fails in the unit test, and a fixture cannot
-drift from what the daemon sends. Answer refusals with `testwire.WriteProblem`.
-The Go end-to-end suite checks its requests to the real daemon with the same
-checker through `Checker.Transport`.
+[`testwire.NewDaemon`](../cli/internal/testwire/exchange.go) starts the fake
+daemon for a Go unit test and checks every exchange against
+[`docs/openapi.yaml`](../docs/openapi.yaml). That validation checks the route,
+query and required header parameters, request body, status, and JSON, problem,
+or SSE response. Any drift fails the test at cleanup, so a client request the
+daemon would refuse fails in the unit test and fixtures cannot drift from what
+the daemon sends.
 
-Use a plain `httptest` server only for a fake that answers what no daemon sends
-on purpose, such as a malformed batch, an older protocol, or an extension route
-that the contract leaves to its declaration. Say so in a comment.
+Return refusals with `testwire.WriteProblem`. The Go end-to-end suite checks its
+requests to the real daemon with the same validator through `Checker.Transport`.
+
+Use a plain `httptest` server only for a fake that deliberately returns
+responses no daemon would send, such as a malformed batch, an older protocol, or
+an extension route left to its declaration. Explain that reason in a comment.
 
 ## Seeds and budgets
 
-Every property library runs under one convention, through its own mechanism:
+Every property library runs under one seed and budget convention, implemented
+through its language wrapper:
 
-- `ALBEDO_PROPERTY_SEED` unset runs the gate's fixed seed, so the gate tries the
-  same cases on every run. `random` draws a fresh seed. An integer runs that
-  seed.
-- `ALBEDO_PROPERTY_CASES` sets the cases per property. Unset, each property runs
-  its own small gate budget.
-- A failure prints the seed with the shrunk counterexample, so the log alone
-  reproduces it.
-- A check that a model's generator reached the interactions it is about is tuned
-  to the gate's seed and budget. Enforce it only there, because another seed
-  that misses an event has found no defect. In Go,
+- `ALBEDO_PROPERTY_SEED` controls the RNG seed. When unset, the wrapper runs the
+  gate's fixed seed so the gate tries the same cases on every run. Set it to
+  `random` to draw a fresh seed, or to an integer to run that seed.
+- `ALBEDO_PROPERTY_CASES` sets the cases per property. When unset, each property
+  runs its own small gate budget.
+- Every wrapper prints the seed with the shrunk counterexample on failure so the
+  log alone reproduces it.
+- Checks that confirm a model's generator reached the target interactions are
+  tuned to the gate's seed and budget. Enforce those counts only there, because
+  another seed that misses an event has found no defect. In Go,
   [`property.AtGate`](../cli/internal/property/property.go) reports that run.
 
-The libraries are the ones the project allows. Do not add another, and do not
-call one except through its wrapper.
-[test/property_wrappers.py](../test/property_wrappers.py), run by
-[test/quick.sh](../test/quick.sh), refuses both. The
-[test policy](writing-tests.md#use-the-property-frameworks) says when a test
-must be a property.
+Use only the project-approved property libraries, and call them only through
+their wrappers. [test/property_wrappers.py](../test/property_wrappers.py), run
+by [test/quick.sh](../test/quick.sh), rejects direct library calls and
+unapproved libraries. The
+[test policy](writing-tests.md#use-the-property-frameworks) states when a test
+must be a property:
 
-- Gleam:
+- **Gleam.**
   [`albedo_property.run`](../packages/albedo_property/src/albedo_property.gleam)
   wraps `qcheck.run` and takes the property's gate budget. Add `albedo_property`
   and `qcheck` under a package's `[dev_dependencies]`, then run
-  `test/packages.sh sync <name>` to lock them. Its failure message starts with
-  `property failed with ALBEDO_PROPERTY_SEED=<n> ALBEDO_PROPERTY_CASES=<n>`. A
-  property or model that outlasts eunit's default limit returns
-  `albedo_property.within(seconds, body)` from a function named `..._test_`,
-  rather than building eunit's timeout tuple itself. Draw operation histories
+  `test/packages.sh sync <name>` to lock them. A failure message starts with
+  `property failed with ALBEDO_PROPERTY_SEED=<n> ALBEDO_PROPERTY_CASES=<n>`. For
+  a property or model that outlasts eunit's default limit, return
+  `albedo_property.within(seconds, body)` from a function named `..._test_`
+  instead of building eunit's timeout tuple yourself. Draw operation histories
   for a model with `albedo_property.sequence(choices, min, max)`, not
-  `qcheck.generic_list` over `qcheck.from_weighted_generators`: qcheck chains
-  each case's seed into the next, so a gate budget sees fewer histories and
-  fewer operation values.
-- Python: import [test/hypothesis_profiles.py](../test/hypothesis_profiles.py)
-  before using Hypothesis. It loads the `gate` profile, derandomized with no
-  example database, or the `discovery` profile, with its example database under
-  `$ALBEDO_TEST_TMP/hypothesis` and never in the tree. Set a smaller gate budget
-  with `@settings(max_examples=hypothesis_profiles.cases(n))`. Hypothesis is a
-  test-only dependency group of the [kernel project](../python/pyproject.toml).
-  The development shell's `python3` has it, and the shipped kernel environment
-  does not ([python/package.nix](../python/package.nix)).
-- Go: call [`property.Check`](../cli/internal/property/property.go) in place of
-  `rapid.Check`, and import it only from `_test.go` files. It maps the variables
-  to rapid's `-rapid.seed` and `-rapid.checks`, which win when given, and turns
-  off rapid's fail files. rapid prints the seed and the shrunk value.
-- Web: call `check` from [web/scripts/property.mjs](../web/scripts/property.mjs)
-  with a fast-check property and its gate budget, in place of `fc.assert`. It
-  maps the variables to fast-check's `seed` and `numRuns`. fast-check is a
-  development dependency of [web/package.json](../web/package.json) and never
-  reaches the build.
-- Rust: build a property's config with `crate::property::config(gate_cases)`
+  `qcheck.generic_list` over `qcheck.from_weighted_generators`, because qcheck
+  chains each case's seed into the next and a gate budget then sees fewer
+  histories and fewer operation values.
+- **Python.** Import
+  [test/hypothesis_profiles.py](../test/hypothesis_profiles.py) before using
+  Hypothesis. That module loads either the `gate` profile, which is derandomized
+  with no example database, or the `discovery` profile, which keeps its example
+  database under `$ALBEDO_TEST_TMP/hypothesis` and never in the tree. Set a
+  smaller gate budget with
+  `@settings(max_examples=hypothesis_profiles.cases(n))`. Hypothesis is a
+  test-only dependency group of the [kernel project](../python/pyproject.toml),
+  so the development shell's `python3` has it while the shipped kernel
+  environment does not ([python/package.nix](../python/package.nix)).
+- **Go.** Call [`property.Check`](../cli/internal/property/property.go) in place
+  of `rapid.Check`, and import it only from `_test.go` files. It maps the
+  environment variables to rapid's `-rapid.seed` and `-rapid.checks`, letting
+  explicit CLI flags win when given, and turns off rapid's fail files. rapid
+  prints the seed and the shrunk value.
+- **Web.** Call `check` from
+  [web/scripts/property.mjs](../web/scripts/property.mjs) with a fast-check
+  property and its gate budget in place of `fc.assert`. It maps the environment
+  variables to fast-check's `seed` and `numRuns`. fast-check is a development
+  dependency of [web/package.json](../web/package.json) and never reaches the
+  build.
+- **Rust.** Build a property's config with `crate::property::config(gate_cases)`
   from [native/render/src/property.rs](../native/render/src/property.rs) or
-  [native/iroh/src/property.rs](../native/iroh/src/property.rs). Each sets
-  proptest's `rng_seed` and `cases` and turns off `proptest-regressions` files.
-  It prints the seed, which `cargo test` shows only for a failing test.
+  [native/iroh/src/property.rs](../native/iroh/src/property.rs). Each wrapper
+  sets proptest's `rng_seed` and `cases` and turns off `proptest-regressions`
+  files. It also prints the seed, which `cargo test` shows only for a failing
+  test.
 
 ### Counterexamples
 
 Commit each shrunk counterexample as a named example test beside the property,
 in the cheapest tier that fails on it. Do not commit a library's own failure
-store: Hypothesis's database, rapid's `testdata/rapid` fail files, or proptest's
-`proptest-regressions`. A later generator change may stop producing the case,
-and the named test still checks it.
+store, such as Hypothesis's database, rapid's `testdata/rapid` fail files, or
+proptest's `proptest-regressions`. A later generator change may stop producing
+the case, and the named test still checks it.
 
 ## Cross-language contracts
 
 [test/contract/run.py](../test/contract/run.py) checks each wire format that two
-languages share. The gate runs it as the `contracts` suite. Run
+languages share, running in the gate as the `contracts` suite. Run
 `python3 test/contract/run.py [contract ...]` from the repository root inside
 `nix develop`.
 
 Each side runs one peer process for the whole run, and generated cases cross in
-batches, one round trip per batch:
+batches with one round trip per batch:
 
 - The Gleam-driven properties run in one `erl` from
-  [`albedo/contract/runner`](../apps/albedo/test/albedo/contract/runner.gleam).
-  They start one Python peer, [test/contract/peer.py](../test/contract/peer.py).
-- The Python-driven properties are the `test/contract/*_test.py` files. Each
+  [`albedo/contract/runner`](../apps/albedo/test/albedo/contract/runner.gleam)
+  and start one Python peer, [test/contract/peer.py](../test/contract/peer.py).
+- The Python-driven properties live in `test/contract/*_test.py` files, and each
   module starts one Gleam peer, `runner.serve`, through
   [test/contract/support.py](../test/contract/support.py).
 
 The two peers frame each JSON message with a 4-byte length.
-[support.py](../test/contract/support.py) describes the requests. Shrinking also
-runs against the live peer. The runner loads beams from
-[test/beams.py](../test/beams.py). That module returns the gate's daemon
-snapshot when `ALBEDO_TEST_DAEMON` names one. Otherwise it builds the checkout
-through `albedo-build` first. Use it in any test that runs its own `erl`, so a
-test never loads beams older than the source.
+[support.py](../test/contract/support.py) describes the requests, and shrinking
+also runs against the live peer. The runner loads beams from
+[test/beams.py](../test/beams.py), which returns the gate's daemon snapshot when
+`ALBEDO_TEST_DAEMON` names one or builds the checkout through `albedo-build`
+first. Use `beams.py` in any test that runs its own `erl` so a test never loads
+beams older than the source.
+
+### `kernel_frames`
 
 The `kernel_frames` contract checks the kernel link. The daemon's frames come
 from `wire.encode` inside `wire.envelope`
-([wire.gleam](../apps/albedo/src/albedo/kernel/wire.gleam)). The kernel reads
-them as its link session does, with `albedo_link.read_frame` and
+([wire.gleam](../apps/albedo/src/albedo/kernel/wire.gleam)), and the kernel
+reads them as its link session does with `albedo_link.read_frame` and
 `albedo_protocol.parse_incoming`. The kernel's packets come from `albedo_link`
-and are read by `wire.decode` and `frame.read`. The contract checks four things:
+and are read by `wire.decode` and `frame.read`. The contract checks four rules:
 
-- The kernel accepts every daemon frame and packet. Its re-encoding reads back
+- The kernel accepts every daemon frame and packet, and re-encoding reads back
   as the same value.
 - The daemon reads every kernel frame type with its sequence, ack, kind, and
-  binary payload. The frame's value survives the daemon's decode and encode.
-- A daemon frame with a required field missing or mistyped, an unknown type, a
-  cut, or an oversized length is rejected by the kernel. The kernel does not
-  crash on it.
-- No packet a kernel never writes crashes the daemon's reader. Such packets
-  include truncation, wrong binary sizes, NaN, lone surrogates, deep nesting,
-  and trailing bytes.
+  binary payload, and the frame's value survives the daemon's decode and encode.
+- The kernel rejects any daemon frame that has a missing or mistyped required
+  field, an unknown type, a cut, or an oversized length, without crashing.
+- No malformed packet crashes the daemon's reader, including truncation, wrong
+  binary sizes, NaN, lone surrogates, deep nesting, and trailing bytes.
+
+### `similarity`
 
 The `similarity` contract checks that
 [`similarity.at_least`](../apps/albedo/src/albedo/model_loop/similarity.gleam)
-answers as `difflib.SequenceMatcher(None, a, b).ratio() >= threshold` does,
-autojunk included, at and on either side of each pair's ratio. Repetition
-detection depends on that ratio.
+matches `difflib.SequenceMatcher(None, a, b).ratio() >= threshold`, autojunk
+included, at and on either side of each pair's ratio. Repetition detection
+depends on that ratio.
+
+### `openapi_encodings`
 
 The `openapi_encodings` contract checks the daemon's wire encoders against
 [`docs/openapi.yaml`](../docs/openapi.yaml). Its Gleam side,
 [`openapi_encodings.gleam`](../apps/albedo/test/albedo/contract/openapi_encodings.gleam),
 generates session events across their variants and sends each batch with the
-component schema it claims. The Python side hands the batch to one Go process,
+component schema it claims. The Python side hands each batch to one Go process,
 [`wirecheck`](../cli/internal/testwire/wirecheck/main.go), which validates with
 the same [`testwire.Contract`](../cli/internal/testwire/openapi.go) the Go
 end-to-end suite uses for live responses. Extend its generators when an encoder
 gains a variant or a field.
 
+### `skill_mentions`
+
 The `skill_mentions` contract checks that the TUI and web composers offer skill
-completion exactly where the daemon reads a mention
+completion at the exact positions where the daemon reads a mention
 ([mentions.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/mentions.gleam)).
 Its Python side,
 [skill_mentions_test.py](../test/contract/skill_mentions_test.py), generates
-drafts of fences, indented code, inline code, escapes, and astral text that end
-in a typed mention. The Gleam peer answers which completed names the daemon
-reads, and one Go process
-([mentioncheck](../cli/internal/tui/mentioncheck/main.go)) and one node process
-([skill-mentions-check.mjs](../web/scripts/skill-mentions-check.mjs)) answer
-where each composer offers completion, in runes and in UTF-16 units.
+drafts containing fences, indented code, inline code, escapes, and astral text
+that end in a typed mention.
+
+The Gleam peer returns the completed names that the daemon reads. One Go process
+([mentioncheck](../cli/internal/tui/mentioncheck/main.go)) and one Node process
+([skill-mentions-check.mjs](../web/scripts/skill-mentions-check.mjs)) report
+where each composer offers completion, measured in runes and in UTF-16 units.
+
+### `pairing_addresses`
 
 The `pairing_addresses` contract checks the pairing addresses the daemon accepts
-([pairing.gleam](../apps/albedo/src/albedo/lifecycle/pairing.gleam)) where they
-are used. Its Python side,
+([pairing.gleam](../apps/albedo/src/albedo/lifecycle/pairing.gleam)) across
+every component that parses them. Its Python side,
 [pairing_addresses_test.py](../test/contract/pairing_addresses_test.py),
-generates web addresses and relays. The daemon's side answers with its policy
-alone and with the pairing helper's check added. The helper may refuse what the
-policy accepts only for a host with an `xn--` label. One Go process
-([pairlinkcheck](../cli/internal/cli/pairlinkcheck/main.go)) builds the
-invitation link from each accepted web address. One Node process
+generates web addresses and relays. The daemon peer returns both its policy
+result alone and the result with the pairing helper's check added. The helper
+may refuse what the policy accepts only for a host with an `xn--` label.
+
+One Go process ([pairlinkcheck](../cli/internal/cli/pairlinkcheck/main.go))
+builds the invitation link from each accepted web address. One Node process
 ([pairing_browsers.mjs](../test/contract/pairing_browsers.mjs)) opens each link
-in every browser engine that starts, and each must read it as the same page with
-the same invitation. The pairing helper, `albedo-iroh relay`, reads each
-accepted relay and must write it as the daemon does. The test uses
-`ALBEDO_IROH_BIN` when it is set, and otherwise builds the helper with
+in every browser engine that starts, checking that each reads the same page and
+invitation. The pairing helper, `albedo-iroh relay`, reads each accepted relay
+and must write it as the daemon does. The test uses `ALBEDO_IROH_BIN` when set,
+and otherwise builds the helper with
 [test/iroh-helper.sh](../test/iroh-helper.sh).
 
 The browser run needs `PLAYWRIGHT_MODULE` from the development shell. Chromium
-is `CHROME` or `chrome-headless-shell` on `PATH`. Firefox and WebKit start only
-when `PLAYWRIGHT_BROWSERS_PATH` names the Playwright browsers, for example the
-path that
-`nix build --inputs-from . --print-out-paths --no-link nixpkgs#playwright-driver.browsers`
-prints, which matches the shell's `playwright-core`. The test prints the engines
-that opened the links and why any others did not. Firefox is the engine that
-checks `xn--` labels, so run with it after changing an address rule.
+uses `CHROME` or `chrome-headless-shell` on `PATH`. Firefox and WebKit start
+only when `PLAYWRIGHT_BROWSERS_PATH` names the Playwright browsers, such as the
+path printed by
+`nix build --inputs-from . --print-out-paths --no-link nixpkgs#playwright-driver.browsers`,
+which matches the shell's `playwright-core`. The test prints the engines that
+opened the links and why any others did not. Firefox is the engine that checks
+`xn--` labels, so run with Firefox after changing an address rule.
 
-To add a contract, follow these steps:
+### Add a contract
+
+To add a cross-language contract, follow these steps:
 
 1. Give it a Gleam module under `apps/albedo/test/albedo/contract/`, with its
    properties and its `ops`, and list both in `runner.gleam`.
@@ -215,22 +234,24 @@ To add a contract, follow these steps:
    strategies.
 3. Add a `test/contract/<name>_test.py` file for the Python-driven direction.
 
-Do not name a Gleam contract module `_test`. `gleam test` would then start the
-peers inside its build lock.
+Do not name a Gleam contract module `_test`, because `gleam test` would then
+start the peers inside its build lock.
 
 ## Discovery runs
 
 [test/discovery.sh](../test/discovery.sh) runs the property suites with fresh
-seeds and a large budget until a time budget runs out:
+seeds and a large budget until a time budget expires. Pass optional arguments as
 `test/discovery.sh [seconds] [cases]`. The defaults are one hour and 2000 cases
-per property. The suites are `gleam test`, the workspace packages, the
-contracts, the renderer, the iroh helper (`--skip=transport_test`), the web and
-Photon bridge properties, the Linux HEIC converter, the harness, end-to-end, and
-perf suites that import `hypothesis_profiles`, and the Go packages that import
-`property`. Each round sets one integer `ALBEDO_PROPERTY_SEED` for every suite.
-A failing suite's log stays under `/tmp/albedo-discovery/<start>/` with a
-`summary.txt` that names its seed. The gate does not run it. Turn each confirmed
-failure into a named regression test and a fix.
+per property.
+
+The script runs `gleam test`, the workspace packages, the contracts, the
+renderer, the iroh helper (`--skip=transport_test`), the web and Photon bridge
+properties, the Linux HEIC converter, the harness, end-to-end, and perf suites
+that import `hypothesis_profiles`, and the Go packages that import `property`.
+Each round sets one integer `ALBEDO_PROPERTY_SEED` for every suite. Failing
+suite logs stay under `/tmp/albedo-discovery/<start>/` with a `summary.txt` that
+names the seed. The gate does not run discovery. Turn each confirmed failure
+into a named regression test and a fix.
 
 ## Gate and resource limits
 
@@ -243,24 +264,27 @@ the changed paths or `--full`. See [test.sh](../test.sh) for that selection and
 [Gleam lint](gleam-lint.md) for lint profiles.
 
 The snapcompact tests in `gleam test` render frames through `albedo-render`. The
-daemon looks for it in `apps/albedo/priv/bin`, then on `PATH`. The gate installs
-it with [native/render/install.sh](../native/render/install.sh) before its
-suites. When `gleam test` runs alone and finds no renderer, its entry point,
+daemon looks for `albedo-render` in `apps/albedo/priv/bin`, then on `PATH`. The
+gate installs it with [native/render/install.sh](../native/render/install.sh)
+before its suites. When `gleam test` runs alone and finds no renderer, its entry
+point,
 [apps/albedo/test/albedo_test.gleam](../apps/albedo/test/albedo_test.gleam),
-runs that script first. The script needs `cargo` from `nix develop`. Run it
-again after changing `native/render`, because `gleam test` does not rebuild a
-renderer that is already installed.
+runs that script first. The script needs `cargo` from `nix develop`. Run the
+install script again after changing `native/render`, because `gleam test` does
+not rebuild a renderer that is already installed.
 
 [test/resources.py](../test/resources.py) calculates concurrency limits from CPU
 and available memory. It reserves one quarter of memory and gives half of the
 rest to end-to-end lanes. A lane is one test on the shared daemon, two exclusive
 daemons, and one Go scenario. `E2E_LANE_MEMORY` is what one lane adds to the
-gate's peak, and the plan rejects a host where one lane does not fit. End-to-end
-lanes follow the host's processor count because they mostly wait on daemons.
-Gleam modules and builds follow the cgroup's CPU quota, since many Gleam tests
-wait a fixed time for an event and miss it when far more modules run than the
-quota can schedule. `ALBEDO_TEST_*_JOBS` variables can override the calculated
-limits. These limits control concurrency, not process memory allocations.
+gate's peak, and the plan rejects a host where one lane does not fit.
+
+End-to-end lanes follow the host's processor count because they mostly wait on
+daemons. Gleam modules and builds follow the cgroup's CPU quota, because many
+Gleam tests wait a fixed time for an event and miss it when far more modules run
+than the quota can schedule. `ALBEDO_TEST_*_JOBS` variables can override the
+calculated limits. These limits control concurrency, not process memory
+allocations.
 
 Measure the gate before changing a cost in the plan:
 
@@ -280,15 +304,17 @@ The full gate runs unit suites together, then the web check, Go end-to-end
 suite, and Python end-to-end suite one at a time. The selected local gate runs
 its suites together. CI's [workflow](../.tangled/workflows/test.yml) puts
 `TMPDIR` and `ALBEDO_TEST_TMP` under `/dev/shm`, so scratch files use the same
-memory. Do not let a test start background work that it does not check. For
-example, [dev-proxy.test.mjs](../web/scripts/dev-proxy.test.mjs) loads only the
-server options from `vite.config.ts`. With the config's plugins, Vite
-pre-bundles the client's dependencies when its server starts, and CI's fresh
+memory.
+
+Do not let a test start background work that it does not check. For example,
+[dev-proxy.test.mjs](../web/scripts/dev-proxy.test.mjs) loads only the server
+options from `vite.config.ts`. Loading the config's plugins makes Vite
+pre-bundle the client's dependencies when its server starts, and CI's fresh
 `node_modules` has no cache for that work.
 
-A test signals only processes it can show are its own: a pid it started, or a
-command line that names its own scratch directory. Suites run side by side, and
-other gates may share the machine, so a pattern such as
+A test may signal only processes it can identify as its own, such as a PID it
+started or a command line that names its own scratch directory. Suites run side
+by side, and other gates may share the machine, so a pattern such as
 `pkill -f albedo_transfer_relay` ends other tests' work mid-call. The move
 scenarios drop their relays with `drop_relays` in
 [\_transfer_support.py](../e2e/_transfer_support.py), which matches the loopback
@@ -308,9 +334,9 @@ Every daemon starts the stall monitor in
 - A busy port or busy distribution port names the port.
 - `the monitor woke N ms late` means nothing in the VM ran for that long,
   because the host did not schedule it (an oversubscribed runner, a suspended
-  process, swapping) or the VM's schedulers were all busy.
+  process, or swapping) or the VM's schedulers were all busy.
 
-A slow store line next to a late wake waited on the host. One without any
+A slow store line next to a late wake waited on the host, while one without any
 `stall:` line is the query or the disk. Each window logs at most ten lines and
 then counts what it left out. Read the failing test's daemon log before changing
 a deadline.
@@ -324,12 +350,12 @@ one `ALBEDO_HOME`, with a `HOME` inside it. Every module reads that home's saved
 settings. A composition preparation that keys a session's saved settings refuses
 when they change under it, by design (see
 [preparation and kernels](runtime.md#preparation-and-kernels)), and its waiters
-get "composition inputs changed" with no kernel booted. A module that saved
-settings there would fail other modules' preparations at random.
+get `"composition inputs changed"` with no kernel booted. A module that saved
+settings in the shared home would fail other modules' preparations at random.
 
-So no module may write settings in the shared home. A module that saves settings
-gives itself a private home: pass a temporary directory as the `home` argument,
-as
+No module may write settings in the shared home. Instead, a module that saves
+settings must give itself a private home. Pass a temporary directory as the
+`home` argument, as
 [configuration_test](../apps/albedo/test/albedo/session/configuration_test.gleam)
 and [turn_harness](../apps/albedo/test/albedo/support/turn_harness.gleam) do, or
 run in a disposable VM with its own `ALBEDO_HOME`, as
@@ -341,9 +367,9 @@ When the run ends, `albedo_test_home` looks for the settings documents
 (`config.json`, `extensions.json`, `capabilities.json`, `creds.json`,
 `settings-revisions.json`, `hooks.json`, and the `.settings-recovery` record) in
 the shared home, and for `.albedo`, `.agents`, `AGENTS.md`, and `CLAUDE.md` in
-its `HOME`. The run fails and names any it finds, even when every test passed,
-so a writer is caught on the first run rather than by a rare timing. Do not
-retry a refused preparation to hide the race.
+its `HOME`. The run fails and names any file it finds, even when every test
+passed, so a writer is caught on the first run rather than by a rare timing. Do
+not retry a refused preparation to hide the race.
 
 ## Expected reports in `gleam test`
 
@@ -362,7 +388,7 @@ those failures. A passing run prints these lines, each from the named test:
   [runtime_test](../apps/albedo/test/albedo/runtime/runtime_test.gleam). Its
   cell holds the kernel's event loop, so plugin cleanup cannot start.
 - `owner_lost` with `kernel ownership cleanup was not confirmed` comes from
-  tests that end a kernel's owner: `owner_loss_*` in
+  tests that end a kernel's owner, including `owner_loss_*` in
   [owner_supervision_test](../apps/albedo/test/albedo/kernel/owner_supervision_test.gleam)
   and `runtime_killed_with_a_queued_reload_result_retires_the_kernel_test` in
   [runtime_ownership_test](../apps/albedo/test/albedo/runtime/runtime_ownership_test.gleam).
@@ -372,76 +398,77 @@ those failures. A passing run prints these lines, each from the named test:
   the driver handles the stop or the owner's death first.
 - `spare warmup outcome is unknown` comes from
   `an_unknown_spare_allocation_retains_budget_without_blocking_stop_test`, and
-  `kernel cleanup late-cleanup: unconfirmed` from
+  `kernel cleanup late-cleanup: unconfirmed` comes from
   `late_cleanup_success_keeps_another_generations_failure_and_retry_test`, both
   in `runtime_ownership_test`.
 - `kernel_unresponsive` and `kernel_wedged` for the kernel `model` come from the
   unresponsive-kernel scenarios in
   [driver_model_test](../apps/albedo/test/albedo/kernel/driver_model_test.gleam),
   which end a stand-in `sleep` process on purpose.
-
 - `notes: scripted failure` comes from
   `notes_follow_what_each_compaction_evicted_test` in
   [notes_test](../apps/albedo/test/albedo/composition/notes_test.gleam), whose
   summarizer fails some rewrites on purpose.
 
-This list covers the listener, kernel lifecycle and notes reports. When one of
-them comes from a different test, or a new one appears, find the test that
-printed it before treating it as expected.
+The list above covers the expected listener, kernel lifecycle, and notes
+reports. When one of them comes from a different test, or a new report appears,
+find the test that printed it before treating it as expected.
 
 ## Fixture teardown
 
 [e2e/harness.py](../e2e/harness.py) owns test daemons and fixtures.
-`peer_daemon(name, prepare=None)` starts a separate daemon for a test.
+`peer_daemon(name, prepare=None)` starts a separate daemon for a test, and
 `finish_test` cleans up peers and registered resources. Use the shared harness
 for daemon scenarios. See [storage migrations](migrations.md) for upgrade
 coverage.
 
 A test daemon stops when the suite that started it exits, through
 `ALBEDO_PARENT_PID`. A daemon that a scenario installs as a service drops that
-variable, so the scenario's own cleanup must stop it. When the gate ends,
-[test/reap-daemons.sh](../test/reap-daemons.sh) waits for detached kernels to
-finish their grace period, then stops any process still running from the gate's
-snapshot and fails the gate, naming each process's `ALBEDO_HOME`. Fix the
-scenario that owns that home. Run the script on the scratch root to clear
-processes left by an interrupted run. That also stops the daemons of a gate
-still running in another checkout.
+variable, so the scenario's own cleanup must stop it.
+
+When the gate ends, [test/reap-daemons.sh](../test/reap-daemons.sh) waits for
+detached kernels to finish their grace period, then stops any process still
+running from the gate's snapshot and fails the gate, naming each process's
+`ALBEDO_HOME`. Fix the scenario that owns that home. Run the script on the
+scratch root to clear processes left by an interrupted run, noting that it also
+stops the daemons of a gate still running in another checkout.
 
 ## Mixed-version moves
 
 [`move_versions_test.py`](../e2e/move_versions_test.py) runs this checkout's
-daemon beside an older reference daemon. Both run as peer daemons. Moves are
-real ones, over the loopback ssh that `move_test.py` uses. Each source session
-has a transcript, kernel cells, a memory note, a work item, a vent, a delivered
+daemon beside an older reference daemon. Both run as peer daemons, using real
+moves over the loopback SSH that `move_test.py` uses. Each source session has a
+transcript, kernel cells, a memory note, a work item, a vent, a delivered
 webhook letter, a schedule, and a workspace link.
 
 - A move from the reference to this daemon is the supported path. The scenario
-  finishes the checklist, then checks the carried data and runs a cell and a
+  finishes the checklist, then verifies the carried data and runs a cell and a
   turn on the target.
 - A move from this daemon to the reference must be refused cleanly. The scenario
-  adds a column to `sessions` first, so the refusal does not depend on how far
-  the pin lags. The reference predates `POST /transfers/check`, so the preflight
-  must still offer the move. The move must then fail at staging with
-  `transfer_target_older` and the reference's detail, leaving no receipt or
+  adds a column to `sessions` first so the refusal does not depend on how far
+  the pin lags. Because the reference predates `POST /transfers/check`, the
+  preflight must still offer the move, and the move must then fail at staging
+  with `transfer_target_older` and the reference's detail, leaving no receipt or
   staging directory there. The scenario then checks for no session on the
-  reference, and a source session that keeps its schedule and takes input.
-  `move_test.py` covers the check against a target of this build.
+  reference, and verifies that the source session keeps its schedule and accepts
+  input. `move_test.py` covers the check against a target of this build.
 
 The rules these scenarios check are in
 [moves between versions](workspaces.md#moves-between-versions).
 
 [test/reference-daemon.sh](../test/reference-daemon.sh) pins the reference
 commit in `REFERENCE`. Albedo has no release tags, so the pin is a commit on
-`main`. The script extracts it with `git archive`, builds it with that commit's
-own `test/snapshot-daemon.sh` and its CLI, and prints the directory. It fetches
-the commit first when a shallow clone lacks it. Builds are cached under
-`ALBEDO_REFERENCE_CACHE`, which defaults to `~/.cache/albedo-reference`, one
-directory per commit. A cached run returns immediately. CI keeps the directory
-in its `albedo-reference` cache, keyed by the script, so `./test.sh --full`
-builds it once per pin.
+`main`. The script extracts that commit with `git archive`, builds it with that
+commit's own `test/snapshot-daemon.sh` and its CLI, and prints the directory,
+fetching the commit first when a shallow clone lacks it.
+
+Builds are cached under `ALBEDO_REFERENCE_CACHE`, which defaults to
+`~/.cache/albedo-reference`, one directory per commit, so a cached run returns
+immediately. CI keeps the directory in its `albedo-reference` cache, keyed by
+the script, so `./test.sh --full` builds it once per pin.
 
 Bump the pin when a commit that users run lands, such as one deployed to another
-host, or when the reference falls back past a transfer protocol change.
+host, or when the reference falls back past a transfer protocol change:
 
 1. Set `REFERENCE` to the full commit hash.
 2. Run
@@ -460,8 +487,8 @@ See [downgrades](migrations.md#downgrades).
 [`areas.toml`](../e2e/areas.toml) selects the file for changes to transfer code,
 adapters, migrations, and the core tables in `conversation.gleam` and
 `mail.gleam`. A schema change in another owner reaches it only through
-`./test.sh --full`. Run it directly after adding a column or table that a
-transfer carries.
+`./test.sh --full`. Run `move_versions_test.py` directly after adding a column
+or table that a transfer carries.
 
 ## Antigravity upstream
 

@@ -4,7 +4,7 @@ A kernel snapshot carries serializable namespace values and selected kernel
 state into a replacement. It is separate from the conversation projection
 described in [compaction](compaction.md).
 [`kernel.snapshot` and `kernel.restore`](../apps/albedo/src/albedo/kernel.gleam)
-take a path and timeout and return a `Saved` report. A busy kernel answers
+take a path and timeout and return a `Saved` report. A busy kernel returns
 `Busy`. A missing state file returns an `Invalid` error.
 
 ## Saved namespace
@@ -17,20 +17,23 @@ reference from one value to a class or function bound to another top-level name
 is saved as that name. Restore loads values in the order those references need
 and binds each to the restored object. An instance therefore stays an instance
 of its class's name, and a replayed class definition does not replace the loaded
-class. The [kernel project](../python/pyproject.toml) includes `dill` so its
-locked environment can restore values saved by older kernels that had `dill`
-installed. On Python 3.15 and newer, the project pins an upstream dill revision
-because 0.4.1 cannot save closures on 3.15. Before returning to a released
-version, verify that a fresh kernel on the same Python minor can restore and
-call a closure that captures a local value. New snapshots include the writer's
-CPython cache tag (for example, `cpython-311`) in `writer_python`. Older
-snapshots omit this field. The snapshot also records the working directory and
-added `sys.path` entries. It writes a temporary file and replaces the
-destination. Definition source is saved whatever its name, so a private helper
-that a saved function calls comes back with it. Several dotted imports can share
-one top-level name. The kernel indexes their replay entries by that name so
-rebinding it removes all of them in time proportional to its own entries.
-Restore rebuilds this index from the saved definition keys.
+class.
+
+The [kernel project](../python/pyproject.toml) includes `dill` so its locked
+environment can restore values saved by older kernels that had `dill` installed.
+On Python 3.15 and newer, the project pins an upstream `dill` revision because
+0.4.1 cannot save closures on 3.15. Before returning to a released version,
+verify that a fresh kernel on the same Python minor can restore and call a
+closure that captures a local value. New snapshots include the writer's CPython
+cache tag (for example, `cpython-311`) in `writer_python`, while older snapshots
+omit this field. The snapshot also records the working directory and added
+`sys.path` entries, writes a temporary file, and replaces the destination.
+
+Definition source is saved regardless of name, so a private helper that a saved
+function calls comes back with it. Several dotted imports can share one
+top-level name. The kernel indexes their replay entries by that name so
+rebinding it removes all of them in time proportional to its own entries, and
+restore rebuilds this index from the saved definition keys.
 
 The serialized values have a 64 MiB total limit and an 8 MiB per-value limit.
 Definition source has a 256 KiB total limit and a 32 KiB per-definition limit.
@@ -42,13 +45,15 @@ components, not a promise about the total file size.
 
 [`load_state`](../python/albedo_state.py) restores path entries, kernel state,
 and definition source eagerly. For a matching writer, namespace values stay in
-the snapshot until their names are used. Saved modules import on first use. The
-outer pickle is scanned into file offsets without retaining value bytes. The
+the snapshot until their names are used, and saved modules import on first use.
+The outer pickle is scanned into file offsets without retaining value bytes. The
 open snapshot descriptor keeps those offsets valid after a checkpoint replaces
-the path. The `restored` report lists available names, and `lazy` lists names
-not loaded yet. If the indexed reader fails, restore retries the ordinary pickle
-reader and keeps its value bytes pending in memory. The kernel log records that
-fallback. If the saved working directory still exists, restore changes to it.
+the path.
+
+The `restored` report lists available names, and `lazy` lists names not loaded
+yet. If the indexed reader fails, restore retries the ordinary pickle reader and
+keeps its value bytes pending in memory while logging the fallback to the kernel
+log. If the saved working directory still exists, restore changes to it.
 
 Before a cell runs, the kernel scans its compiled code and nested code objects
 for names read or deleted. It loads those pending names first. A cell that
@@ -77,16 +82,18 @@ pending module. Decorators and default arguments can load names they use during
 replay.
 
 A first-use failure raises `RestoreError` with the name and reason. That pending
-entry is removed, so later reads do not retry it. The next snapshot lists the
-failure in `skipped`. Restore still reports definition failures and prior skips.
+entry is removed, so later reads do not retry it, and the next snapshot lists
+the failure in `skipped`. Restore still reports definition failures and prior
+skips.
+
 An untouched value is copied into the next snapshot in bounded chunks, without
 unpickling or re-pickling it. Serializer reads of a pending function global use
 the same named-reference encoding as other shared values, rather than loading
 the global while saving. If the streaming writer fails, save reads pending
-slices into bytes and retries the ordinary pickle writer. Neither fallback
-unpickles pending namespace values. The kernel log records the save fallback.
-These paths preserve state if CPython's private pickle internals change, but use
-more memory than the indexed and streaming paths.
+slices into bytes and retries the ordinary pickle writer, still without
+unpickling pending namespace values, and logs the fallback. These fallback paths
+preserve state if CPython's private pickle internals change, at the cost of
+higher memory use than the indexed and streaming paths.
 
 After a checkpoint replaces the path, still-pending slices retain the old
 snapshot's inode through their descriptor. That disk allocation remains until
@@ -145,10 +152,10 @@ Idle resting sessions also checkpoint their kernel namespace in the background
 [`session.gleam`](../apps/albedo/src/albedo/session.gleam)), reusing the
 unchanged snapshot check above. While a checkpoint is in flight
 (`checkpointing`), new turns, `AcquireKernel`, and releases park behind it so
-the driver never rejects a cell with `Busy`. Note that this writes the state
-file on every settled rest whose namespace changed, and if a later turn crashes
-mid-cell before settling, a restarted kernel restores from that previous rest's
-checkpoint rather than the unsettled cells.
+the driver never rejects a cell with `Busy`. The background checkpoint writes
+the state file on every settled rest whose namespace changed. If a later turn
+crashes mid-cell before settling, a restarted kernel restores from that previous
+rest's checkpoint rather than the unsettled cells.
 
 Because nearly every kernel saves, its first checkpoint is part of its
 steady-state memory. [`albedo_state.py`](../python/albedo_state.py) imports

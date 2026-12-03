@@ -19,19 +19,20 @@ endpoint.
 
 Extensions contribute static declarations via `CommandPlugin` or dynamic ones on
 managed contributions. A `Command(Invocation)` handler receives the session ID,
-scoped extension storage, and typed `StateOp` interface. The host binds each
-command into `Command(Context)` (`command.bind`). Commands hold no inbox: turns
+scoped extension storage, and a typed `StateOp` interface. The host binds each
+command into `Command(Context)` (`command.bind`). Commands hold no inbox. Turns
 and state changes use `StateOp` and user turns, while inbox posting belongs to
 host routes and startup workers
 ([add a slash command](../docs/extensions.md#add-a-slash-command)).
 
 [`command_state`](../apps/albedo/src/albedo/session/command_state.gleam) stores
 each session actor's state closure (`command_state.context`), running calls in
-the caller process rather than deadlocking the actor. `StateError` variants:
-`SessionUnavailable`, `JobNotFound`, `OutputLost(detail)`, and `Other(detail)`
-(including timeouts: `"session state call failed; outcome unknown"`). Match on
-variants when deciding behavior, and use `command.state_error_text` for display.
-Model calls cannot invoke user-only commands or submit user turns
+the caller process rather than deadlocking the actor. The four `StateError`
+variants are `SessionUnavailable`, `JobNotFound`, `OutputLost(detail)`, and
+`Other(detail)`. Timeout errors use `Other` with the message
+`"session state call failed; outcome unknown"`. Match on variants when deciding
+behavior, and use `command.state_error_text` for display. Model calls cannot
+invoke user-only commands or submit user turns
 ([`command.call`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)).
 
 ## Python bindings

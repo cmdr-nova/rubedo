@@ -3,12 +3,12 @@
 The [worktrees extension](../extensions/worktrees/README.md) exposes isolated
 version-control checkouts through the host's worktree service:
 
-- [`sdk/worktree`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam):
-  defines `Provider` (`WorktreePlugin`), `Worktree`, the `Worktrees` capability
-  record, `Origins`, and path/command helpers (preserving whitespace in names).
-- Core [`worktree`](../apps/albedo/src/albedo/workspace/worktree.gleam): owns
-  the `worktrees` table, placement and naming, provider detection, occupancy
-  checks, `remove` with followers, `observation/bus` running-session lookup, and
+- [`sdk/worktree`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam) defines
+  `Provider` (`WorktreePlugin`), `Worktree`, the `Worktrees` capability record,
+  `Origins`, and path and command helpers (preserving whitespace in names).
+- Core [`worktree`](../apps/albedo/src/albedo/workspace/worktree.gleam) owns the
+  `worktrees` table, placement and naming, provider detection, occupancy checks,
+  `remove` with followers, `observation/bus` running-session lookup, and
   `worktree_sql.forget_session` cleanup.
 
 | Function                                                                                 | Owner                                                      |
@@ -21,7 +21,7 @@ version-control checkouts through the host's worktree service:
 | `valid_name`, `repo_slug`, `sanitize_slug`, `base_dir`, `worktree_path`, `worktree_id`   | Core checkout placement and naming under `$ALBEDO_HOME/wt` |
 | `detect`                                                                                 | Core provider selection (first matching enabled provider)  |
 | `create`, `create_for_agent`, `attach_session`                                           | Core creation and attachment through the capability        |
-| `get`, `for_session`, `for_workspace`, `list`, `remove`, `running_occupant`              | Core reads/removal gated under `Sessions`                  |
+| `get`, `for_session`, `for_workspace`, `list`, `remove`, `running_occupant`              | Core reads and removal gated under `Sessions`              |
 | `capability`, `origins`                                                                  | Core capability builder and origin lookup                  |
 
 ## Layout
@@ -45,15 +45,16 @@ case-insensitively.
 
 Extensions use `worktrees` on `host.Context` and `extension.Preparation` instead
 of importing core. Requiring both `Worktrees` and `Sessions` gates every
-operation (denied capabilities refuse mutations and return `None` for
-`for_session` and `running_occupant`). Only `worktrees` and `agents` declare it.
+operation. Denied capabilities refuse mutations and return `None` for
+`for_session` and `running_occupant`. Only `worktrees` and `agents` declare the
+capability.
 
 `remove` refuses main checkouts, paths outside `$ALBEDO_HOME/wt`, and occupied
 running sessions unless `force` is set. Removal deletes the checkout and runs
 all declared `WorktreeRemoved` [followers](plugins.md#daemon-contributions) in
 the deletion transaction. Creation runs `WorktreeCreated` in the insertion
-transaction (`links` reconciles membership, and `work` moves work-ledger items
-to origin on removal). Closing an agent does not remove its worktree.
+transaction, where `links` reconciles membership and `work` moves work-ledger
+items to origin on removal. Closing an agent does not remove its worktree.
 
 ## Agents
 

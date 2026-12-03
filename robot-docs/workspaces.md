@@ -12,7 +12,7 @@ every check that reads a disk or a host is core's
 ([`locations`](../apps/albedo/src/albedo/workspace/locations.gleam)).
 `location.parse` accepts local strings beginning with `/` or `~`, and remote
 locations of the form `[user@]host:/absolute/path`. Bracketed IPv6 addresses are
-supported. Remote paths are normalized lexically. This does not resolve
+supported. Remote paths are normalized lexically, which does not resolve
 filesystem links. User and host names must begin with a letter or digit.
 
 `locations.workspace` validates an existing local directory when a session is
@@ -25,42 +25,42 @@ unreachable host returns an error, not a missing-folder result. The remote probe
 and gather retain their separate time bounds.
 
 [`ssh`](../apps/albedo/src/albedo/workspace/ssh.gleam) caches each host's probe
-answer: a ready host for a minute and a failure for five seconds, so repeated
-reads of an unreachable host do not each wait on ssh. `ssh.ready` answers that
-cached failure. A relay to another daemon, which a move, its finish, and letter
-forwarding open, connects through `ssh.reach` instead: a cached failure starts a
-new probe, so an action taken after the host came back is not refused on an
-answer from before. The daemon's cache probes through `albedo_ssh.py`, while
-`ssh.start_cache` takes another prober, so a test drives the cache's rules
-without ssh.
+result for 1 minute when ready and 5 seconds on failure, so repeated reads of an
+unreachable host do not each wait on SSH. `ssh.ready` returns that cached
+failure. By contrast, a relay opened for a move, its completion, or letter
+forwarding connects through `ssh.reach`. A cached failure in `ssh.reach` starts
+a fresh probe, so an action taken after the host comes back is not refused on an
+earlier answer. The daemon's cache probes through `albedo_ssh.py`, while
+`ssh.start_cache` accepts a custom prober so tests can exercise the cache's
+rules without SSH.
 
-A [`relays.Relay`](../apps/albedo/src/albedo/transfer/relays.gleam) is the
-target daemon's home and two functions: send one HTTP call, and close.
-`relays.connect` builds one over ssh, and the move steps that reach a target
-take that connector as a parameter (`moves.preflight_with`,
-`moves.finish_with`), so a test can hand them a relay that calls a daemon in the
-same VM or fails as ssh does.
+A [`relays.Relay`](../apps/albedo/src/albedo/transfer/relays.gleam) holds the
+target daemon's home and two functions, one to send an HTTP call and one to
+close the relay. `relays.connect` builds a relay over SSH, and the move steps
+that reach a target take that connector as a parameter (`moves.preflight_with`,
+`moves.finish_with`), so a test can pass a relay that calls a daemon in the same
+VM or simulates SSH failure.
 
 The relay starts in the host's login shell, so its first answer waits on the
-user's profile as well as on ssh. A relay that has not answered by its deadline
-reads as "can't reach the albedo daemon", so do not give the preflight's relay
-less time to start than its ssh probe (`moves.preflight_relay_open_ms`). With
-less, a reachable target that a move would reach is reported out of reach, and
-the user gets the wrong remedy. The move's own steps allow 30 seconds.
+user's profile as well as on SSH. A relay that has not answered by its deadline
+reports `"can't reach the albedo daemon"`, so do not give the preflight's relay
+less time to start than its SSH probe (`moves.preflight_relay_open_ms`). With
+less time, a reachable target that a move would reach is reported out of reach,
+and the user gets the wrong remedy. The move's own steps allow 30 seconds.
 
-`location.label` and `location.to_json` show a remote host's alias, with `user@`
-only when it differs from the user ssh config picks for it. The SDK formats
-without reading anything: the caller passes that lookup. `locations.label` and
-`locations.to_json` pass core's `ssh -G` reading, which the daemon caches for
-its life.
+`location.label` and `location.to_json` show a remote host's alias, including
+`user@` only when it differs from the user SSH config picks for that host. The
+SDK formats labels without reading SSH configuration itself, because the caller
+passes that lookup. `locations.label` and `locations.to_json` pass core's
+`ssh -G` reading, which the daemon caches for its life.
 
 Extensions reach these checks through the `hosts`
 [capability](extensions.md#extension-capabilities)
 ([`sdk/hosts`](../packages/albedo_sdk/src/albedo_sdk/hosts.gleam)) on
-`extension.Daemon` and `extension.Preparation`: `observe` a host's cached probe,
-check whether a folder `exists`, and resolve a `workspace`. The links extension
-declares it to show members' presence. It is separate from `Remote`, which
-reaches sessions on other daemons.
+`extension.Daemon` and `extension.Preparation`. It lets extensions `observe` a
+host's cached probe, check whether a folder `exists`, and resolve a `workspace`.
+The links extension declares `hosts` to show members' presence. It is separate
+from `Remote`, which reaches sessions on other daemons.
 
 ## Linked workspaces
 
@@ -71,54 +71,63 @@ a [worktree](worktrees.md).
 
 The links extension owns membership changes and session notifications. See its
 [service](../extensions/links/src/albedo_ext_links/service.gleam) and
-[ledger](../extensions/links/src/albedo_ext_links/ledger.gleam). Group reads
-also include managed worktrees of each origin, as `links.members` shows. Which
-worktree a workspace is and what was made from an origin are core's records, so
-every group read takes the `worktree.Origins` its caller's context carries
-(`origins` on `host.Context`, `Preparation`, `Daemon`, and a sidebar's
-`extension.Sidebar`), which core's `worktree.origins` answers on the caller's
-connection. A failed read, as before the table exists, answers as if no worktree
-contained the workspace. The ledger declares `workspace_links` with its revision
-tables. The extension's initialiser calls the SDK's generated
+[ledger](../extensions/links/src/albedo_ext_links/ledger.gleam). The ledger
+declares `workspace_links` with its revision tables, its initializer calls the
+SDK's generated
 [`create_workspace_links`](../packages/albedo_sdk/src/albedo_sdk/links/sql/create_workspace_links.sql),
 and its ledger writes the table.
 
+Group reads also include managed worktrees of each origin, as `links.members`
+shows. Which worktree a workspace is and what was made from an origin are core's
+records, so every group read takes the `worktree.Origins` carried on its
+caller's context (`origins` on `host.Context`, `Preparation`, `Daemon`, and a
+sidebar's `extension.Sidebar`). Core's `worktree.origins` resolves that value on
+the caller's connection. A failed read, such as before the table exists, acts as
+if no worktree contained the workspace.
+
 The links API uses the recorded origin for a managed checkout, its workspace,
 and paths inside the checkout. An unrecorded checkout is its own workspace. The
-configuration response identifies the origin and lists explicit members. It
-shares its ETag and pagination tokens with requests made directly to the origin.
-For a merge, the query workspace and the peer path each resolve to their origin.
-For an unlink, both the query workspace and the member resolve to their origin.
-Unlinking a managed path detaches its origin from the group. The ledger resolves
+configuration response identifies the origin and lists explicit members, sharing
+its ETag and pagination tokens with requests made directly to the origin. For a
+merge, the query workspace and the peer path each resolve to their origin. For
+an unlink, both the query workspace and the member resolve to their origin, so
+unlinking a managed path detaches its origin from the group. The ledger resolves
 paths again in the write transaction before checking the observed validators.
 
 At startup and when the daemon records or removes a managed worktree, the ledger
 checks legacy explicit memberships. It replaces a managed path with its origin
-when the replacement preserves the group's peer relationships. Multiple rows
-that resolve to the same workspace count once. When two groups would claim the
-same origin with different peer sets, the ledger keeps the stored rows and
-returns `409 link_migration_conflict` for the affected groups. The error names a
-managed path and its origin. Runtime readers still follow the origin and ignore
-explicit managed paths in another group. Resolve a conflict by removing the
-managed worktree record through the worktrees extension, or by reconciling the
-conflicting membership rows offline with a backup before restarting the daemon.
-A session transfer carries no links, link revisions, or migration conflicts.
+when the replacement preserves the group's peer relationships, counting multiple
+rows that resolve to the same workspace once.
+
+When two groups would claim the same origin with different peer sets, the ledger
+keeps the stored rows and returns `409 link_migration_conflict` for the affected
+groups, naming a managed path and its origin. Runtime readers still follow the
+origin and ignore explicit managed paths in another group. Resolve a conflict by
+removing the managed worktree record through the worktrees extension, or by
+reconciling the conflicting membership rows offline with a backup before
+restarting the daemon. A session transfer carries no links, link revisions, or
+migration conflicts.
 
 A change to a group posts a note to every session on this daemon in a member
-workspace or in a managed worktree of a member. The note for a join names the
-workspaces that joined, and the host adds what each recipient's own active
-extensions say about them through `Daemon.linked_summaries`
-([plugins](plugins.md#daemon-contributions)). A session with memory active hears
-the memory its next snapshot will hold for them, while a session without memory,
-or whose memory is quarantined, hears only the change. A session preparing when
-the link commits usually has that preparation refused, with "composition inputs
-changed during preparation", and its next preparation holds the new group in its
-snapshot. In a narrow window it can still publish the group it read, and it then
-reads the new group at its next open or reload. The host collects every
-recipient's summaries under one deadline of a few seconds, so a slow or failing
-summary drops only itself. When the host cannot read a session's composition,
-its note goes without summaries, and a session already loaded then sees the
-joined memory only after it reloads. Links itself reads no memory.
+workspace or in a managed worktree of a member. A join note names the workspaces
+that joined, and the host adds what each recipient's own active extensions
+report about them through `Daemon.linked_summaries`
+([plugins](plugins.md#daemon-contributions)). A session with memory active
+receives the memory that its next snapshot will hold for those workspaces,
+whereas a session without memory, or whose memory is quarantined, receives only
+the join change note.
+
+If a session is preparing when the link commits, its preparation is usually
+refused with `"composition inputs changed during preparation"`, and its next
+preparation holds the new group in its snapshot. In a narrow window, it can
+still publish the older group it read, and it then reads the new group at its
+next open or reload.
+
+The host collects all recipients' summaries under one deadline of a few seconds,
+so a slow or failing summary drops only itself. When the host cannot read a
+session's composition, its note goes out without summaries, and an
+already-loaded session sees the joined memory only after it reloads. Links
+itself reads no memory.
 
 ## Moving a session
 
@@ -137,15 +146,16 @@ and import, and
 the HTTP routes.
 [`transfer/codec`](../apps/albedo/src/albedo/transfer/codec.gleam) owns the
 segment format and streams rows through SQLite statements prepared on the
-caller's connection. Its module comment defines the cell encoding. A zero-byte
-chunk at a valid offset leaves the staged segment unchanged.
+caller's connection, and its module comment defines the cell encoding. A
+zero-byte chunk at a valid offset leaves the staged segment unchanged.
 [`transfer_files`](../apps/albedo/src/albedo/transfer/transfer_files.gleam)
-compares any overlapping bytes before appending the remainder. A mismatch leaves
-the staged segment unchanged. Keep segments byte-identical across changes. The
-golden case in
+compares any overlapping bytes before appending the remainder, and a mismatch
+leaves the staged segment unchanged. Keep segments byte-identical across
+changes. The golden case in
 [`transfer_codec_test`](../apps/albedo/test/albedo/transfer/transfer_codec_test.gleam)
-pins the bytes and digest of a known export. Transfer adapters declare which
-extension data travels. See
+pins the bytes and digest of a known export.
+
+Transfer adapters declare which extension data travels. See
 [carry rows when a session moves](../docs/extensions.md#carry-rows-when-a-session-moves)
 for an adapter's tables, shifts, and activation. A transfer is not ongoing
 synchronization between the daemons. After a move, extensions reach the
@@ -154,8 +164,8 @@ it through `extension.Daemon.tell_refused` and `hook_gone`. These callbacks keep
 relay and refusal behavior with
 [`moves`](../apps/albedo/src/albedo/transfer/moves.gleam). While listing
 bindings or accounting for late occurrences, the source skips an adapter when
-all of its declared tables are absent. An adapter with a present table reports
-any storage error to the move.
+all of its declared tables are absent, whereas an adapter with a present table
+reports any storage error to the move.
 
 Each owner keeps its stored states as a type with one codec for the stored and
 HTTP spelling. `transfers` owns `TransferState` and `TransferRole`, and `moves`
@@ -195,17 +205,19 @@ source keeps the session, its bindings stay armed, and it still takes input.
 The preflight asks the target before a move starts, through
 `POST /transfers/check`
 ([`transfers.check`](../apps/albedo/src/albedo/transfer/transfers.gleam)). The
-source sends `transfers.shape`: every table the export would list, with its
-version and this daemon's columns, without rows. It also sends one file entry
-for each owner that carries files and no tables, such as memory, when that owner
-has files to send. The target runs the same `known` checks and nothing else. It
-reads table columns, and writes no receipt or directory, runs no expiry, and
-checks no space. The check knows which extensions are quarantined, so the source
-reads a missing extension or table from it as `transfer_target_older`
-(`relays.checked`), and `transfer_extension_unavailable` stays as it is. Either
-makes the preflight unavailable with that `code` and the target's detail. A
-target from before the route answers 404 or 405. The preflight then offers the
-move, and staging refuses what that target lacks.
+source sends `transfers.shape`, containing every table the export would list
+with its version and this daemon's columns without rows, plus one file entry for
+each owner that carries files and no tables (such as memory) when that owner has
+files to send. The target runs the same `known` checks and nothing else, reading
+table columns without writing any receipt or directory, running expiry, or
+checking free space.
+
+Because the check knows which extensions are quarantined, the source reads a
+missing extension or table from it as `transfer_target_older`
+(`relays.checked`), while `transfer_extension_unavailable` stays as it is.
+Either code makes the preflight unavailable with that `code` and the target's
+detail. A target from before the route returns 404 or 405, so the preflight
+offers the move and staging refuses whatever that target lacks.
 
 Clients read these codes for a person and keep the target's detail as secondary
 text. `transfer_target_older` asks to update albedo on the target.
@@ -215,8 +227,8 @@ no update advice. `transfer_unsupported` names both causes. See the
 [web client](web.md#moving-a-session).
 
 The daemon has no ordered version to compare. `/server` reports a build label
-and digest, which tell two builds apart but not which is older. The schema
-checks are what decide.
+and digest, which distinguish two builds without showing which is older. The
+schema checks are what decide.
 
 Keep older-to-newer moves working:
 
