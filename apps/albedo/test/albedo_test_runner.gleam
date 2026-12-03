@@ -27,6 +27,10 @@ const timed = [
   "albedo@composition@opencode_go_sign_in_test",
   // Installs a VM-wide sqlight:query/4 trace also used by retrieval benchmarks.
   "albedo@composition@webhooks_test",
+  // Both count transcript_codec:unpack calls through a VM-wide trace pattern;
+  // either one's cleanup clears the other's pattern mid-count.
+  "albedo@composition@lcm_preparation_test",
+  "albedo@composition@retrieval_performance_test",
   // Counts the VM's atoms, which other suites may create meanwhile.
   "albedo@accounts@oauth_test",
   // Puts a fake ffmpeg first on PATH.

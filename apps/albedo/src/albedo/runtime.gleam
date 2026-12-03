@@ -39,6 +39,7 @@ import albedo_sdk/compaction
 import albedo_sdk/context_block
 import albedo_sdk/extension
 import albedo_sdk/follow
+import albedo_sdk/history as sdk_history
 import albedo_sdk/hook
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/media_facts
@@ -49,6 +50,7 @@ import albedo_sdk/settings
 import albedo_sdk/startup
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
@@ -2267,45 +2269,15 @@ fn with_output_ceiling(
   case upstream.output {
     extension.NoCeiling -> {
       let window = option.then(info, selection.raised_window)
-      let #(tokens, output) = case info {
-        Some(extension.ModelInfo(max_output_tokens: Some(tokens), ..) as info) -> #(
-          tokens,
-          extension.ModelCeiling(tokens, window, catalogued(info)),
-        )
-        _ -> #(extension.output_fallback, extension.FallbackCeiling(window))
+      let output = case info {
+        Some(extension.ModelInfo(max_output_tokens: Some(tokens), ..) as info) ->
+          extension.ModelCeiling(tokens, window, catalogued(info))
+        _ -> extension.FallbackCeiling(window)
       }
-      extension.Upstream(
-        ..upstream,
-        output:,
-        stream: fn(request: types.Request, on_event) {
-          let options =
-            types.Options(
-              ..request.options,
-              output_room: extension.output_room(
-                window,
-                request,
-                upstream.endpoint,
-              ),
-            )
-          let request = case request.max_output_tokens {
-            None ->
-              types.Request(
-                ..request,
-                max_output_tokens: Some(
-                  extension.output_limit(
-                    tokens,
-                    window,
-                    request,
-                    upstream.endpoint,
-                  ).tokens,
-                ),
-                options:,
-              )
-            Some(_) -> types.Request(..request, options:)
-          }
-          upstream.stream(request, on_event)
-        },
-      )
+      let ceiled = extension.Upstream(..upstream, output:)
+      extension.Upstream(..ceiled, stream: fn(request, on_event) {
+        upstream.stream(extension.as_sent(ceiled, request), on_event)
+      })
     }
     _ -> upstream
   }
@@ -3132,6 +3104,7 @@ pub fn prepare_view_scoped(
     project,
     replayable,
     sizing,
+    None,
     compaction.prepare,
   )
 }
@@ -3139,7 +3112,8 @@ pub fn prepare_view_scoped(
 /// The request the active strategy's saved state makes of `history`, the
 /// way `prepare_view_scoped` would send it, except that it never compacts:
 /// it writes nothing and calls no model. `sizing` is None for a caller with
-/// no provider numbers, whose sizes are then all estimated.
+/// no provider numbers, whose sizes are then all estimated. For a historical
+/// request, `history_upper` also bounds reads of its canonical transcript.
 pub fn project_view_scoped(
   runtime: Runtime,
   prepared: Prepared,
@@ -3149,6 +3123,7 @@ pub fn project_view_scoped(
   instructions: String,
   history: List(types.Input),
   sizing: Option(compaction.Sizing),
+  history_upper: Option(Int),
 ) -> Result(compaction.Prepared, String) {
   view_scoped(
     runtime,
@@ -3164,8 +3139,36 @@ pub fn project_view_scoped(
     compaction.unprojected,
     fn() { False },
     sizing,
+    history_upper,
     compaction.project,
   )
+}
+
+fn canonical_prefix(
+  ledger: store.Store,
+  session: String,
+  upper: Option(Int),
+  users: Int,
+) -> Result(List(types.Input), String) {
+  let storage = extension.unscoped(ledger)
+  use snapshot <- result.try(sdk_history.snapshot(storage, session))
+  sdk_history.fold_sources(
+    storage,
+    snapshot,
+    0,
+    option.unwrap(upper, snapshot.upper),
+    #(users, []),
+    fn(acc, row) {
+      let #(remaining, inputs) = acc
+      let input = row.entry.input
+      case compaction.is_user(input), remaining {
+        True, 0 -> transcript.Stop(acc)
+        True, _ -> transcript.Continue(#(remaining - 1, [input, ..inputs]))
+        False, _ -> transcript.Continue(#(remaining, [input, ..inputs]))
+      }
+    },
+  )
+  |> result.map(fn(acc) { list.reverse(acc.1) })
 }
 
 fn view_scoped(
@@ -3183,6 +3186,7 @@ fn view_scoped(
   project: compaction.Project,
   replayable: fn() -> Bool,
   sizing: Option(compaction.Sizing),
+  history_upper: Option(Int),
   view: fn(
     compaction.Strategy,
     List(compaction.Notes),
@@ -3240,6 +3244,7 @@ fn view_scoped(
               tools(prepared),
             )
           }),
+          Some(canonical_prefix(runtime.ledger, prepared.id, history_upper, _)),
         )
       let layers = case strategy.notes {
         True -> extension.notes(enabled)

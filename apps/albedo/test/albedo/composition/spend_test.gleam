@@ -57,6 +57,8 @@ fn call(
     "",
     stream_trace.Streamed(None, 0, 0, 0),
     stream_trace.Reported(None, None, None, None, None, None, figures),
+    None,
+    None,
   )
 }
 

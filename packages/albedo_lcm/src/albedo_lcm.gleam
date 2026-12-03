@@ -9,7 +9,6 @@ import albedo_model/size
 import albedo_process/parallel
 import albedo_sdk/compaction
 import albedo_sdk/history as conversation
-import albedo_sdk/message_content
 import albedo_sdk/network_context
 import albedo_sdk/request_history
 import albedo_sdk/settings
@@ -60,29 +59,18 @@ pub fn stored_prior(
   project: compaction.Project,
   history: List(types.Input),
 ) -> Result(compaction.Prior, String) {
-  use available <- result.try(graph.storage_available(caller))
-  use frontier <- result.try(case available {
-    False -> Ok([])
-    True -> graph.frontier(caller, session)
-  })
-  case frontier {
-    [] -> compaction.no_prior(history)
-    _ -> {
-      use covered <- result.try(graph.last_seq(caller, session))
-      use snapshot <- result.try(conversation.snapshot(caller, session))
-      use stats <- result.try(conversation.source_stats(
-        caller,
-        snapshot,
-        covered,
-      ))
+  use #(available, state) <- result.try(saved_snapshot(caller, session))
+  case available, state.frontier {
+    False, _ | _, [] -> compaction.no_prior(history)
+    True, _ -> {
       use uncovered <- result.try(uncovered_of(
         caller,
         project,
-        snapshot,
-        covered,
-        stats,
+        state.snapshot,
+        state.covered,
+        state.stats,
       ))
-      Ok(split(frontier, history, uncovered))
+      Ok(split(state.frontier, history, uncovered))
     }
   }
 }
@@ -264,8 +252,9 @@ pub fn project(
         folds,
       ))
     Some(compaction.Capacity(tokens: capacity, source: capacity_source)) -> {
-      use _ <- result.try(compaction.fits_prompt(context, capacity))
       let trigger = trigger_percent(config, capacity)
+      // Whether the prompt itself fits is the compaction's question: a
+      // projection reads saved state and never refuses a request for it.
       let over = compaction.triggered(False, measured, Some(capacity), trigger)
       // A fold that would evict less than it keeps verbatim cannot make room:
       // the pinned prompt and the tail already fill the window below the
@@ -273,8 +262,12 @@ pub fn project(
       // so the request goes out as it is until there is that much to fold or
       // the window itself is reached.
       let budget = capacity * config.tail_percent / 100
-      let helps =
-        foldable_tokens(context, rows, budget) >= budget || measured >= capacity
+      let helps = case over {
+        True ->
+          foldable_tokens(context, rows, budget) >= budget
+          || measured >= capacity
+        False -> False
+      }
       Ok(view(
         current,
         frontier,
@@ -701,18 +694,23 @@ pub type Uncovered {
 }
 
 pub fn saved(context: compaction.Context) -> Result(Saved, String) {
-  use snapshot <- result.try(conversation.snapshot(
-    context.storage,
-    context.session,
-  ))
-  use covered <- result.try(graph.last_seq(context.storage, context.session))
-  use frontier <- result.try(graph.frontier(context.storage, context.session))
-  use stats <- result.try(conversation.source_stats(
-    context.storage,
-    snapshot,
-    covered,
-  ))
-  Ok(Saved(snapshot, covered, frontier, stats))
+  saved_snapshot(context.storage, context.session)
+  |> result.map(fn(state) { state.1 })
+}
+
+fn saved_snapshot(
+  caller: storage.Storage,
+  session: String,
+) -> Result(#(Bool, Saved), String) {
+  conversation.in_snapshot(caller, session, fn(db, snapshot, source_stats) {
+    use #(available, covered, frontier) <- result.try(graph.saved_in(
+      caller,
+      db,
+      session,
+    ))
+    use stats <- result.try(source_stats(covered))
+    Ok(#(available, Saved(snapshot, covered, frontier, stats)))
+  })
 }
 
 /// What a request built on `saved` shows of the rows its frontier does not
@@ -1242,21 +1240,12 @@ fn kept_verbatim(
 /// A transcript row as the conversation shows it.
 pub fn source_text(input: types.Input) -> Result(String, Nil) {
   case input {
-    types.User(text) -> Ok("[user] " <> text)
-    types.UserImage(text, images) ->
-      Ok("[user] " <> text <> compaction.media_notes(images))
-    types.ToolOutput(id, output, images) ->
-      Ok(
-        "[tool output "
-        <> id
-        <> "] "
-        <> output
-        <> compaction.media_notes(images),
-      )
-    other ->
-      message_content.visible_assistant_text(other)
-      |> option.map(fn(text) { "[assistant] " <> text })
-      |> option.to_result(Nil)
+    types.Assistant("") -> Error(Nil)
+    _ ->
+      case transcript.format_input(input, transcript.source_format()) {
+        "" -> Error(Nil)
+        text -> Ok(text)
+      }
   }
 }
 

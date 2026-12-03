@@ -118,6 +118,22 @@ pub fn snapshot(
   storage.reading(ledger, transcript_of(ledger).snapshot(_, session))
 }
 
+/// Run related transcript and extension reads in one snapshot checkout for
+/// `session`, checked once against `History`.
+pub fn in_snapshot(
+  ledger: storage.Storage,
+  session: String,
+  run: fn(sqlight.Connection, Snapshot, fn(Int) -> Result(SourceStats, String)) ->
+    Result(a, String),
+) -> Result(a, String) {
+  use _ <- result.try(permitted(ledger, "in_snapshot", session))
+  let transcript = transcript_of(ledger)
+  storage.snapshot(ledger, fn(db) {
+    use snap <- result.try(transcript.snapshot(db, session))
+    run(db, snap, transcript.source_stats(db, snap, _))
+  })
+}
+
 /// Measure user and image-fit rows through the captured boundary.
 /// `covered` is the last covered sequence. Return the newest covered user
 /// sequence, whether any row remains uncovered, and the count of uncovered

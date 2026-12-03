@@ -44,6 +44,7 @@ fn context(
   asked: Subject(List(types.Input)),
 ) -> compaction.Context {
   compaction.Context(
+    canonical_prefix: None,
     session: "notes-eviction",
     model: "model",
     source: "model",

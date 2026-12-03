@@ -22,6 +22,14 @@ smaller window), `tailTokens = 100_000`, `memoryTokens = 60_000`,
 passes `chunkTokens`. Folds start only once request sizes rely on trusted
 measured usage or settled estimates (never provisional estimates).
 
+The former asks for a memory at the end of the turn's own request, so the
+provider reads the prefix from cache. It reads the session's compaction policy
+([persona compaction instructions](../../robot-docs/compaction.md#persona-compaction-instructions))
+when it forms a memory. `augment` appends the policy's instructions to the
+request, and `replace_system` skips the in-band memory, leaving it to the fold.
+The memory's output limit is the lower of 16,000 tokens and the turn's own
+limit.
+
 When total memory exceeds `memoryTokens`,
 [`consolidation.gleam`](src/albedo_ext_persistent_agent/consolidation.gleam)
 plans batches oldest-first with up to four concurrent merges per compaction

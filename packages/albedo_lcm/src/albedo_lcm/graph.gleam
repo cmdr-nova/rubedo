@@ -139,15 +139,23 @@ pub fn initialise(caller: storage.Storage) -> Result(Nil, String) {
   })
 }
 
-/// Deletes a session's summary graph, edges first: they reference its nodes.
+/// Deletes a session's summary graph, edges first: they reference its nodes,
+/// or skips when the LCM storage tables have not been installed yet.
 pub fn forget_session(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  use _ <- result.try(graph_sql.delete_session_edges(db, session:))
-  use _ <- result.try(graph_sql.delete_session_state(db, session:))
-  use _ <- result.try(graph_sql.delete_session_nodes(db, session:))
-  graph_sql.delete_session_pending(db, session:)
+  use installed <- result.try(graph_sql.installed_count(db))
+  case installed {
+    [0] -> Ok(Nil)
+    [1] -> {
+      use _ <- result.try(graph_sql.delete_session_edges(db, session:))
+      use _ <- result.try(graph_sql.delete_session_state(db, session:))
+      use _ <- result.try(graph_sql.delete_session_nodes(db, session:))
+      graph_sql.delete_session_pending(db, session:)
+    }
+    _ -> Error("could not inspect installed LCM storage")
+  }
 }
 
 fn only_row(rows: List(a)) -> Option(a) {
@@ -176,12 +184,7 @@ pub fn last_seq(
 ) -> Result(Int, String) {
   use ledger <- result.try(owned(caller, Some(session)))
   storage.reading(ledger, graph_sql.read_last_seq(_, session:))
-  |> result.map(fn(rows) {
-    case rows {
-      [last_seq] -> last_seq
-      _ -> 0
-    }
-  })
+  |> result.map(read_last_seq_rows)
 }
 
 pub fn frontier(
@@ -199,22 +202,51 @@ pub fn frontier_with_voices(
 ) -> Result(List(#(Node, String)), String) {
   use ledger <- result.try(owned(caller, Some(session)))
   storage.reading(ledger, graph_sql.frontier(_, session:))
-  |> result.map(
-    list.map(_, fn(row) {
-      #(
-        Node(
-          row.id,
-          row.depth,
-          row.first_seq,
-          row.last_seq,
-          row.summary,
-          row.cut_off != 0,
-          row.written_by,
-        ),
-        row.voice,
-      )
-    }),
+  |> result.map(list.map(_, voiced_node))
+}
+
+/// Inspect `session`'s LCM state on an open read connection (such as a shared
+/// `history.in_snapshot` checkout), returning `#(storage_available, last_seq,
+/// frontier)` without acquiring additional store checkouts.
+pub fn saved_in(
+  caller: storage.Storage,
+  db: sqlight.Connection,
+  session: String,
+) -> Result(#(Bool, Int, List(Node)), String) {
+  use _ <- result.try(owned(caller, Some(session)))
+  use installed <- result.try(graph_sql.installed_count(db))
+  case installed {
+    [0] -> Ok(#(False, 0, []))
+    [1] -> {
+      use seq_rows <- result.try(graph_sql.read_last_seq(db, session:))
+      use frontier_rows <- result.try(graph_sql.frontier(db, session:))
+      let nodes = list.map(frontier_rows, fn(row) { voiced_node(row).0 })
+      Ok(#(True, read_last_seq_rows(seq_rows), nodes))
+    }
+    _ -> Error("could not inspect installed LCM storage")
+  }
+}
+
+fn voiced_node(row: graph_sql.VoicedNodeRow) -> #(Node, String) {
+  #(
+    Node(
+      row.id,
+      row.depth,
+      row.first_seq,
+      row.last_seq,
+      row.summary,
+      row.cut_off != 0,
+      row.written_by,
+    ),
+    row.voice,
   )
+}
+
+fn read_last_seq_rows(rows: List(Int)) -> Int {
+  case rows {
+    [last_seq] -> last_seq
+    _ -> 0
+  }
 }
 
 pub fn node(

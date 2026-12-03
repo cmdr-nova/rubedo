@@ -2,17 +2,15 @@
 
 import albedo_bytes/scalars
 import albedo_model as types
-import albedo_model/reasoning
 import albedo_model/size
 import albedo_sdk/compaction_prompt
 import albedo_sdk/image_codec
+import albedo_sdk/message_content
 import albedo_sdk/note
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript
-import gleam/dynamic/decode
 import gleam/int
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -85,6 +83,12 @@ pub type SummaryPrompt {
 }
 
 /// Resolve the prompt without changing the strategy's source history or budgets.
+/// `instructions` with a policy's `Augment` text after them, as every
+/// request that writes a summary or memory carries it.
+pub fn augmented(instructions: String, custom: String) -> String {
+  instructions <> "\n\nAdditional compaction instructions:\n" <> custom
+}
+
 pub fn summary_prompt(
   request: SummaryRequest,
   policy: Option(compaction_prompt.Policy),
@@ -96,12 +100,7 @@ pub fn summary_prompt(
   case policy {
     None -> SummaryPrompt(request.instructions, None)
     Some(compaction_prompt.Policy(compaction_prompt.Augment, custom)) ->
-      SummaryPrompt(
-        request.instructions
-          <> "\n\nAdditional compaction instructions:\n"
-          <> custom,
-        None,
-      )
+      SummaryPrompt(augmented(request.instructions, custom), None)
     Some(compaction_prompt.Policy(compaction_prompt.ReplaceSystem, custom)) ->
       SummaryPrompt(custom, Some(request.instructions))
   }
@@ -223,6 +222,8 @@ pub type Context {
     storage: storage.Storage,
     /// How big the requests and rows this strategy weighs are.
     sizing: Sizing,
+    /// Stored inputs through the requested number of user messages.
+    canonical_prefix: Option(fn(Int) -> Result(List(types.Input), String)),
   )
 }
 
@@ -505,96 +506,14 @@ pub fn compose_prior(
 pub fn assistant_parts(
   item: types.ReplayItem,
 ) -> Result(#(String, List(types.ToolCall)), Nil) {
-  let decoder = case types.replay_protocol(item) {
-    types.ChatCompletions -> chat_parts_decoder()
-    types.Responses -> responses_parts_decoder()
-  }
-  types.inspect_item(item, decoder) |> result.replace_error(Nil)
-}
-
-fn chat_parts_decoder() -> decode.Decoder(#(String, List(types.ToolCall))) {
-  use text <- decode.optional_field(
-    "content",
-    "",
-    decode.optional(decode.string) |> decode.map(option.unwrap(_, "")),
-  )
-  use calls <- decode.optional_field(
-    "tool_calls",
-    [],
-    decode.list(call_decoder()),
-  )
-  decode.success(#(text, calls))
-}
-
-/// A Responses output item as text and calls: a message's text parts, or one
-/// function call. Any other item decodes to nothing.
-fn responses_parts_decoder() -> decode.Decoder(#(String, List(types.ToolCall))) {
-  use kind <- decode.field("type", decode.string)
-  case kind {
-    "message" -> {
-      use parts <- decode.optional_field(
-        "content",
-        [],
-        decode.list(decode.optional_field(
-          "text",
-          "",
-          decode.string,
-          decode.success,
-        )),
-      )
-      decode.success(#(string.concat(parts), []))
-    }
-    "function_call" -> {
-      use id <- decode.field("call_id", decode.string)
-      use name <- decode.field("name", decode.string)
-      use args <- decode.field("arguments", decode.string)
-      decode.success(#("", [types.ToolCall(id, name, args)]))
-    }
-    _ -> decode.success(#("", []))
-  }
+  message_content.assistant_parts(item)
 }
 
 /// Reasoning text for the summary-size estimate: Chat Completions text fields,
 /// or a Responses reasoning item's summary and text. Encrypted reasoning and
 /// signatures contribute nothing; native summarizer requests retain them.
 pub fn assistant_thinking(item: types.ReplayItem) -> String {
-  let decoder = case types.replay_protocol(item) {
-    types.ChatCompletions -> reasoning.summary_text_decoder()
-    types.Responses -> responses_thinking_decoder()
-  }
-  types.inspect_item(item, decoder) |> result.unwrap("")
-}
-
-fn responses_thinking_decoder() -> decode.Decoder(String) {
-  use kind <- decode.field("type", decode.string)
-  case kind {
-    "reasoning" -> {
-      let texts =
-        decode.optional(
-          decode.list(decode.optional_field(
-            "text",
-            "",
-            decode.string,
-            decode.success,
-          )),
-        )
-        |> decode.map(option.unwrap(_, []))
-      use summary <- decode.optional_field("summary", [], texts)
-      use content <- decode.optional_field("content", [], texts)
-      list.append(summary, content)
-      |> list.filter(fn(text) { text != "" })
-      |> string.join("\n")
-      |> decode.success
-    }
-    _ -> decode.success("")
-  }
-}
-
-fn call_decoder() -> decode.Decoder(types.ToolCall) {
-  use id <- decode.field("id", decode.string)
-  use name <- decode.subfield(["function", "name"], decode.string)
-  use args <- decode.subfield(["function", "arguments"], decode.string)
-  decode.success(types.ToolCall(id, name, args))
+  message_content.summary_thinking_text(item)
 }
 
 /// Where a stretch of the conversation begins or ends, as a reader finds it
@@ -746,6 +665,15 @@ pub type View {
     /// How many leading inputs are stored folds; see `Prepared`.
     folds: Int,
   )
+  /// A due projection may supply a local fold that reuses its read state and
+  /// returns the view after committing. The fold does not use model replay.
+  Planned(
+    inputs: List(types.Input),
+    observation: Option(Observation),
+    due: Bool,
+    folds: Int,
+    advance: fn() -> Result(View, String),
+  )
 }
 
 /// Receives chronological history before each model request. Implementations
@@ -821,7 +749,17 @@ pub fn prepare(
       ))
       case view.due {
         False -> Ok(shown)
-        True -> compact(strategy, layers, offered(context, shown), history)
+        True -> {
+          let context = offered(context, shown)
+          case view {
+            View(..) -> compact(strategy, layers, context, history)
+            Planned(advance:, ..) -> {
+              context.compacting(CompactionStarted(strategy.name))
+              use next <- result.try(advance())
+              compacted_view(layers, context, history, next, True)
+            }
+          }
+        }
       }
     }
   }
@@ -847,12 +785,28 @@ fn compact(
   // The provider has not seen the compacted request yet.
   let viewing = Context(..context, force: False, current: None)
   use view <- result.try(strategy.project(viewing, history))
+  compacted_view(layers, context, history, view, changed)
+}
+
+fn compacted_view(
+  layers: List(Notes),
+  context: Context,
+  history: List(types.Input),
+  view: View,
+  changed: Bool,
+) -> Result(Prepared, String) {
   case changed {
     True ->
       list.try_fold(layers, prepared(view, True), fn(prepared, layer) {
         layer.compact(context, history, prepared)
       })
-    False -> layered(layers, viewing, history, prepared(view, False))
+    False ->
+      layered(
+        layers,
+        Context(..context, force: False, current: None),
+        history,
+        prepared(view, False),
+      )
   }
 }
 
@@ -1181,105 +1135,68 @@ pub fn fingerprint(value: a) -> String {
   image_codec.term_hash(image_codec.canonical(value))
 }
 
+/// A digest of what `inputs` said, not of how one provider reads it, for a
+/// layer that keeps state written from a history prefix. The rows a session
+/// keeps are projected for each request's provider and protocol, so the same
+/// rows arrive as Chat Completions or Responses items, split or whole; and a
+/// committed compaction elides the images of evicted tool outputs, which
+/// rewrites those rows. Both leave this digest as it was. What each input
+/// said is reduced to a run of parts: user text with its images (by content
+/// hash, which user uploads keep), assistant text with the provider's
+/// reasoning text ahead of it, each tool call, and each tool result's text
+/// without the elision marker or its images. Empty text counts as none, so
+/// an item with no reasoning reads as one without the field. A rewritten
+/// reply, call, or tool result still changes it.
+pub fn coverage(inputs: List(types.Input)) -> String {
+  list.flat_map(inputs, said)
+  |> list.filter(fn(part) {
+    case part {
+      Said(_, "") -> False
+      _ -> True
+    }
+  })
+  |> fingerprint
+}
+
+type Said {
+  Said(who: String, text: String)
+  Shown(images: List(types.Image))
+  Called(id: String, name: String, arguments: String)
+  Answered(id: String, text: String)
+}
+
+fn said(input: types.Input) -> List(Said) {
+  case input {
+    types.User(text) -> [Said("user", text)]
+    types.UserImage(text, images) -> [Said("user", text), Shown(images)]
+    types.Assistant(text) -> [Said("assistant", text)]
+    types.ToolOutput(id, output, _) -> [
+      Answered(id, string.replace(output, image_codec.elision_marker(""), "")),
+    ]
+    types.Replay(item) -> [
+      Said("assistant", message_content.thinking_text(item)),
+      Said("assistant", message_content.output_text(item)),
+      ..list.map(message_content.calls(input), fn(call) {
+        Called(call.id, call.name, call.arguments)
+      })
+    ]
+  }
+}
+
 /// One evicted item as the summarizer reads it: image payloads never reach
 /// it. Conversation text is cut at `summary_text_graphemes`, room for the
 /// longest summary a summarizer writes, so a summary read back for a merge
 /// arrives whole; tool output and call arguments at `summary_output_graphemes`.
 pub fn render_summary_input(input: types.Input) -> String {
-  case input {
-    types.User(text) -> "[user]\n" <> summary_text(text)
-    types.UserImage(text, images) ->
-      "[user with "
-      <> string.join(list.map(images, describe_image), ", ")
-      <> "; binary omitted]\n"
-      <> summary_text(text)
-    types.Assistant(text) -> "[assistant]\n" <> summary_text(text)
-    types.ToolOutput(id, output, images) ->
-      "[tool output "
-      <> id
-      <> "]\n"
-      <> summary_output(output)
-      <> media_notes(images)
-    types.Replay(item) -> render_replay(item)
-  }
-}
-
-/// A provider item as the reasoning it showed, the text it said and the calls
-/// it made: decisions an agent makes while thinking are often written nowhere
-/// else. An item with none of these, such as encrypted reasoning, contributes
-/// nothing; a shape this does not read is shown as its JSON, so no call is
-/// lost.
-fn render_replay(item: types.ReplayItem) -> String {
-  case assistant_parts(item) {
-    Ok(#(text, calls)) ->
-      [
-        case assistant_thinking(item) {
-          "" -> []
-          thinking -> ["[assistant thinking]\n" <> summary_text(thinking)]
-        },
-        case text {
-          "" -> []
-          _ -> ["[assistant]\n" <> summary_text(text)]
-        },
-        list.map(calls, fn(call) {
-          "[assistant call "
-          <> call.name
-          <> "]\n"
-          <> summary_output(call.arguments)
-        }),
-      ]
-      |> list.flatten
-      |> string.join("\n")
-    Error(_) ->
-      "[assistant provider item]\n"
-      <> summary_output(json.to_string(types.replay_json(item)))
-  }
+  transcript.format_input(input, transcript.summary_format())
 }
 
 /// A line for each picture or clip naming what it was, for text that stands
 /// in for the media.
 pub fn media_notes(images: List(types.Image)) -> String {
-  string.concat(
-    list.map(images, fn(image) {
-      "\n[" <> describe_image(image) <> "; binary omitted]"
-    }),
-  )
-}
-
-fn describe_image(image: types.Image) -> String {
-  let #(mime, width, height, bytes) = types.image_meta(image)
-  case types.media_kind(image) {
-    types.Picture ->
-      "image "
-      <> mime
-      <> " "
-      <> int.to_string(width)
-      <> "x"
-      <> int.to_string(height)
-    _ -> "clip " <> mime
-  }
-  <> ", "
-  <> int.to_string(bytes)
-  <> " bytes"
+  transcript.media_notes(images)
 }
 
 pub const summary_text_graphemes = 64_000
 
 pub const summary_output_graphemes = 16_000
-
-fn summary_text(text: String) -> String {
-  summary_bounded(text, summary_text_graphemes)
-}
-
-fn summary_output(text: String) -> String {
-  summary_bounded(text, summary_output_graphemes)
-}
-
-fn summary_bounded(text: String, limit: Int) -> String {
-  case scalars.length(text) > limit {
-    True ->
-      scalars.take(text, limit)
-      <> "\n[remainder omitted from compaction summary input]"
-    False -> text
-  }
-}

@@ -175,6 +175,7 @@ fn context(
   log: Subject(Call),
 ) -> Context {
   compaction.Context(
+    canonical_prefix: None,
     session: "prepare",
     model: "model",
     source: "model",

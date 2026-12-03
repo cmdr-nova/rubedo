@@ -9,6 +9,7 @@ import albedo/history/conversation
 import albedo/runtime
 import albedo/storage/transcript_text
 import albedo/support/store_fixture
+import albedo/support/trace_lock
 import albedo_ext_agents/sessions
 import albedo_lcm/graph
 import albedo_model as types
@@ -42,14 +43,7 @@ fn measure(owner: process.Pid, run: fn() -> a) -> #(a, Counts) {
   // EUnit's inherited inparallel mode can overlap tests from this module.
   // Trace patterns are VM-wide, so measurements must not disable one
   // another's patterns while a different test is still running.
-  global_trans(
-    #(
-      atom.create("albedo@composition@retrieval_performance_test"),
-      process.self(),
-    ),
-    fn() { measure_locked(owner, run) },
-    [node()],
-  )
+  trace_lock.exclusive(fn() { measure_locked(owner, run) })
 }
 
 fn measure_locked(owner: process.Pid, run: fn() -> a) -> #(a, Counts) {
@@ -318,16 +312,6 @@ fn tuple_dynamic(tuple: #(atom.Atom, atom.Atom, Int)) -> Dynamic
 
 @external(erlang, "code", "ensure_loaded")
 fn ensure_loaded(module: atom.Atom) -> #(atom.Atom, atom.Atom)
-
-@external(erlang, "erlang", "node")
-fn node() -> atom.Atom
-
-@external(erlang, "global", "trans")
-fn global_trans(
-  id: #(atom.Atom, process.Pid),
-  run: fn() -> a,
-  nodes: List(atom.Atom),
-) -> a
 
 fn fixture() -> #(runtime.Runtime, store.Store) {
   // No extensions: this module measures store, search, graph and tool reads

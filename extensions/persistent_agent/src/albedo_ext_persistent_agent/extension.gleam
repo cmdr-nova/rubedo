@@ -19,6 +19,7 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_ext_persistent_agent/consolidation
 import albedo_ext_persistent_agent/failures
+import albedo_ext_persistent_agent/forming
 import albedo_ext_persistent_agent/generated/sql/failures_sql
 import albedo_ext_persistent_agent/transfer
 import albedo_lcm as lcm
@@ -27,11 +28,13 @@ import albedo_model as types
 import albedo_model/size
 import albedo_process/parallel
 import albedo_sdk/compaction
+import albedo_sdk/compaction_prompt
 import albedo_sdk/extension
 import albedo_sdk/history as conversation
 import albedo_sdk/network_context
 import albedo_sdk/note
 import albedo_sdk/request_history as requests
+import albedo_sdk/session_prompts
 import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/transcript
@@ -1057,14 +1060,20 @@ fn form(
           list.map(rows, fn(row) { row.entry.input }),
         )
         |> size.tokens
-      case rows, tokens >= config.chunk_tokens {
+      use request <- result.try(case rows, tokens >= config.chunk_tokens {
         [first, ..], True -> {
-          let request =
-            forming(
-              call.request,
-              lcm.landmark(first),
-              recent_memories(list.map(pending, fn(memory) { memory.summary })),
-            )
+          use policy <- result.map(compaction_policy(former))
+          forming(
+            call.request,
+            lcm.landmark(first),
+            recent_memories(list.map(pending, fn(memory) { memory.summary })),
+            policy,
+          )
+        }
+        _, _ -> Ok(None)
+      })
+      case request {
+        Some(request) -> {
           use answer <- result.try(handle.call(request, call.prefix))
           use memory <- result.try(answer.text)
           let through =
@@ -1081,7 +1090,7 @@ fn form(
             memory.written_by,
           )
         }
-        _, _ -> Ok(Nil)
+        None -> Ok(Nil)
       }
     }
   }
@@ -1116,24 +1125,46 @@ fn carries_archive(call: extension.SentCall) -> Bool {
   }
 }
 
-/// The turn's request with the note that asks for a memory at its end.
+/// The session's compaction instruction policy, read when a memory forms so
+/// an edit applies to the next one.
+fn compaction_policy(
+  former: Former,
+) -> Result(Option(compaction_prompt.Policy), String) {
+  use snapshot <- result.map(session_prompts.read_for(
+    former.storage,
+    former.session,
+  ))
+  snapshot
+  |> option.then(fn(snapshot) { snapshot.prompts })
+  |> option.then(fn(prompts) { prompts.compaction })
+}
+
+/// The turn's request with the note that asks for a memory at its end, or
+/// `None` when the session's policy leaves the memory to the fold.
 /// Everything else stays as sent, tools and tool choice too, so the
 /// provider reads the prefix from the cache the turn just wrote.
 fn forming(
   request: types.Request,
   opening: String,
   recent: Option(String),
-) -> types.Request {
+  policy: Option(compaction_prompt.Policy),
+) -> Option(types.Request) {
+  use text <- option.map(forming.instructions(
+    forming_text(opening <> " until this note", recent),
+    policy,
+  ))
   types.Request(
     ..request,
     input: list.append(request.input, [
-      types.User(note.wrap(
-        memory_origin,
-        forming_text(opening <> " until this note", recent),
-      )),
+      types.User(note.wrap(memory_origin, text)),
     ]),
-    max_output_tokens: Some(max_memory_tokens),
-    options: types.Options(..request.options, patient: False),
+    max_output_tokens: Some(forming.output_cap(
+      request.max_output_tokens,
+      max_memory_tokens,
+    )),
+    // A longer prompt than the call it derives from leaves less room, which
+    // the route resolves for this request.
+    options: types.Options(..request.options, patient: False, output_room: None),
   )
 }
 

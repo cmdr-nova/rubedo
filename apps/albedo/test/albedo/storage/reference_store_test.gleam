@@ -118,6 +118,8 @@ pub fn a_store_from_before_the_totals_is_backfilled_and_counts_on_test() -> Nil 
         "",
         stream_trace.Streamed(None, 0, 0, 0),
         stream_trace.unreported,
+        None,
+        None,
       ),
     )
   let after = turn_total(ledger)

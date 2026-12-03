@@ -42,6 +42,18 @@ pub fn frames(
   )
 }
 
+/// Generated from src/albedo_ext_snapcompact/extension/sql/has_archive_table.sql
+pub fn has_archive_table(
+  db db: sqlight.Connection,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapcompact_archive') AS INTEGER) AS present",
+    on: db,
+    with: [],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
 /// Generated from src/albedo_ext_snapcompact/extension/sql/initialise_schema.sql
 pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(

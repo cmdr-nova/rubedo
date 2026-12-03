@@ -19,7 +19,23 @@ state without writing it or calling a model.
 [`prepare`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam) projects the
 history, applies notes layers, and compacts when the strategy says the
 projection is due or the request forces compaction. It compacts at most once per
-request, then projects again. Errors propagate to the caller.
+request, then projects again. Errors propagate to the caller. Because a due
+request projects twice, keep work that only the compaction needs, such as
+rendering or a full measurement, out of `project`.
+
+A strategy's capacity comes from
+[`effective_window`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam).
+The session's own window comes first, then the strategy's configured
+`contextWindowTokens`, then the model catalog's window. With none of these, only
+a forced compaction runs, against an estimate of the request. Do not reorder
+these sources in a strategy, and read strategy settings when the strategy runs
+rather than when the extension is declared.
+
+A `View` reports `folds`, the number of leading request inputs that stand for
+stored folds. Those inputs change only when the strategy compacts, so a layer
+inserts what it adds after them and the provider's prompt cache stays valid up
+to that point. Report the real count. A `0` puts notes ahead of the folds and
+breaks the cached prefix on every notes change.
 
 [`triggered`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam) triggers a
 forced compaction regardless of capacity. Otherwise it compares the request's
@@ -126,7 +142,8 @@ the durable transcript intact ([commands](../extensions/commands/README.md)).
   `runtime.upstream` for text-only models) and delegates text-only fallbacks to
   `rolling`'s strategy and storage handle. Its companion `snapcompact-memory`
   owns the archive tables, `transcript.grep` and `transcript.read`, cleanup, and
-  rewind following.
+  rewind following. Its cleanup and rewind following skip a store that has no
+  archive table yet.
 - [`rolling`](../extensions/rolling/README.md)
   ([`albedo_rolling`](../packages/albedo_rolling/README.md)) maintains an
   incremental summary keyed by user-message fingerprints and clears stale state
@@ -155,10 +172,21 @@ resolved policy. Source-file or catalog edits do not change it. An explicit
 prompt change affects later compactions, not saved summaries. A compaction-only
 value leaves main instruction loading unchanged.
 
-The policy applies to history summaries and summary merges. Notes rewriting and
-abandoned-branch summaries keep their own instructions. Snapcompact's frame
-archive does not call a summarizer, so the policy affects only its text
-fallback.
+The policy applies to history summaries and summary merges. `persistent-agent`
+also applies it to a memory formed in band, at the end of a turn's own request:
+`augment` appends the policy's instructions to the memory note, and
+`replace_system` skips the in-band memory because that request carries the
+session's system prompt, so the fold writes the memory from rows instead. An
+in-band memory's output limit never exceeds the limit the turn was sent with,
+and it clears the turn's `output_room` so the room is resolved for its longer
+prompt. The model loop resolves each attempt's output limit and room once
+(`extension.as_sent`) before it streams: the room depends on the route's
+calibration, which any call can move, this one's report included. The request
+streamed is the one reported as sent and the one whose limit and room its
+request row records, and a restored call reads both from that row rather than
+resolving them again. Notes rewriting and abandoned-branch summaries keep their
+own instructions. Snapcompact's frame archive does not call a summarizer, so the
+policy affects only its text fallback.
 
 A system replacement uses a standalone request. It does not replay the main
 conversation's cached prompt, so it can cost more than a cached compaction. The
@@ -200,10 +228,25 @@ Compaction exposes progress stages and updates through `ProgressUpdate`.
 Consumers must handle failure as well as progress. A compacted request is a
 projection, not a replacement for the durable transcript.
 
+A due visual snapcompact request reuses its survey of saved frames and the
+verbatim tail. After saving the archive, it builds the outgoing view from the
+new archive and remaining rows. See
+[`visual_project`](../extensions/snapcompact/src/albedo_ext_snapcompact/extension.gleam).
+
 The [notes layer](../extensions/notes/README.md) rewrites notes when newly
-evicted history extends beyond its saved cut. Summarizer failures keep the prior
-notes and add a failure observation. Configuration, storage reads, or saving
-updated notes can still fail preparation after the strategy commits.
+evicted history extends beyond what its saved notes cover. It keeps saved notes
+only while the history still starts with the rows they were written from,
+checked by the stored row count and a digest of the canonical transcript prefix.
+A provider switch or tool-output image elision preserves the digest. Additional
+output in the last covered turn preserves the notes and is eligible for
+summarization at the next compaction. The digest also binds the notes text and
+cut, so notes an older build rewrote are stale after an upgrade. It deletes them
+when a rewind truncates the transcript or the session is deleted, skipping a
+table that was never created. Notes saved before the digest existed are stale,
+so a rewind no follower saw cannot leave notes about replies that are gone.
+Summarizer failures keep the prior notes and add a failure observation.
+Configuration, storage reads, or saving updated notes can still fail preparation
+after the strategy commits.
 
 ## Image retention
 

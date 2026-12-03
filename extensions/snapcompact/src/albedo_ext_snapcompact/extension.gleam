@@ -24,6 +24,7 @@ import albedo_sdk/follow
 import albedo_sdk/renderer
 import albedo_sdk/settings
 import albedo_sdk/storage
+import albedo_sdk/transcript as sdk_transcript
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -34,6 +35,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import sqlight
 
 const default_trigger_percent = 80
 
@@ -63,9 +65,6 @@ const result_chars = 1600
 const message_chars = 8000
 
 const call_args_chars = 1500
-
-/// Bound on the arguments JSON before it is decoded for formatting.
-const args_bytes = 8192
 
 /// Cached frames unreferenced this long are pruned at startup, through the
 /// created_at index.
@@ -218,31 +217,6 @@ fn sha256(data: String) -> String {
   digest.sha256(<<data:utf8>>) |> digest.hex
 }
 
-fn format_args(arguments: String) -> String {
-  case json.parse(arguments, decode.dict(decode.string, decode.dynamic)) {
-    Ok(fields) ->
-      case dict.is_empty(fields) {
-        True -> arguments
-        False -> format_fields(fields)
-      }
-    Error(_) -> arguments
-  }
-}
-
-fn format_fields(fields: Dict(String, decode.Dynamic)) -> String {
-  fields
-  |> dict.to_list
-  |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
-  |> list.map(fn(pair) {
-    let value = case decode.run(pair.1, decode.string) {
-      Ok(text) -> text
-      Error(_) -> pair.1 |> types.encode_value |> json.to_string
-    }
-    pair.0 <> " = " <> value
-  })
-  |> string.join(", ")
-}
-
 pub type Config {
   Config(
     context_window_tokens: Option(Int),
@@ -375,8 +349,9 @@ fn validate_config(config: Config) -> Result(Config, String) {
   }
 }
 
-/// Registration only gates plugin presence on configuration; the strategy
-/// reloads settings per compaction so edits apply without a daemon restart.
+/// The strategy reads its settings at each projection and compaction, never
+/// at declaration, so edits apply without a daemon restart and a setting
+/// that fails validation fails the request that reads it.
 pub fn extension() -> extension.Extension {
   extension.Extension(
     "snapcompact",
@@ -385,7 +360,7 @@ pub fn extension() -> extension.Extension {
     [
       extension.SettingsPlugin(settings.declaration(config_section())),
       extension.FeaturePlugin(rolling.owner()),
-      ..compaction_plugins()
+      extension.CompactionPlugin(strategy_with(load_config)),
     ],
     extension.no_initialise,
     tables: tables,
@@ -403,12 +378,11 @@ pub fn memory() -> extension.Extension {
     [
       extension.FeaturePlugin(rolling.owner()),
       extension.TransferPlugin(transfer.adapter()),
-      extension.CleanPlugin(extension_sql.delete_session),
+      extension.CleanPlugin(forget_session),
       extension.FollowPlugin(fn(context, change) {
         case change {
           // The user-only cut can match again after replay with new replies.
-          follow.Truncated(session, _) ->
-            extension_sql.delete_session(db: context.db, session: session)
+          follow.Truncated(session, _) -> forget_session(context.db, session)
           follow.Forked(..)
           | follow.WorktreeRemoved(..)
           | follow.WorktreeCreated -> Ok(Nil)
@@ -433,6 +407,29 @@ pub fn memory() -> extension.Extension {
     tables: tables,
     uses: [],
   )
+}
+
+/// Deletes a session's archive, or nothing when the archive table was never
+/// created: `snapcompact` creates it, and `snapcompact-memory` can be
+/// installed without it, so its cleanup and followers must not fail a
+/// session deletion or a truncation.
+fn forget_session(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use installed <- result.try(archive_installed(db))
+  case installed {
+    True -> extension_sql.delete_session(db: db, session: session)
+    False -> Ok(Nil)
+  }
+}
+
+fn archive_installed(db: sqlight.Connection) -> Result(Bool, String) {
+  case extension_sql.has_archive_table(db: db) {
+    Ok([present]) -> Ok(present == 1)
+    Ok(_) -> Error("could not inspect installed snapcompact storage")
+    Error(error) -> Error(error)
+  }
 }
 
 /// The archive as folds for another strategy: readable text pages, oldest
@@ -470,13 +467,10 @@ fn stored_prior(
   }
 }
 
-fn compaction_plugins() -> List(extension.Plugin) {
-  case load_config() {
-    Ok(_) -> [
-      extension.CompactionPlugin(strategy_with(load_config)),
-    ]
-    Error(_) -> []
-  }
+/// The strategy under fixed settings, as the daemon runs it once its
+/// settings are read.
+pub fn configured_strategy(config: Config) -> compaction.Strategy {
+  strategy_with(fn() { Ok(config) })
 }
 
 /// The strategy under the settings `resolve` answers per compaction.
@@ -530,24 +524,24 @@ fn text_project(
   history: List(types.Input),
 ) -> Result(compaction.View, String) {
   use view <- result.try(rolling.with_settings().project(context, history))
-  Ok(
-    compaction.View(
-      ..view,
-      observation: option.map(view.observation, fn(observed) {
-        compaction.Observation(
-          ..observed,
-          strategy: "snapcompact",
-          source: "model reads no image input; rolling text compaction: "
-            <> observed.source,
-        )
-      }),
-    ),
-  )
+  Ok(compaction.View(
+    inputs: view.inputs,
+    due: view.due,
+    folds: view.folds,
+    observation: option.map(view.observation, fn(observed) {
+      compaction.Observation(
+        ..observed,
+        strategy: "snapcompact",
+        source: "model reads no image input; rolling text compaction: "
+          <> observed.source,
+      )
+    }),
+  ))
 }
 
 /// One request's archive against its history: the saved archive this history
-/// still matches, the request it renders, and the budgets that decide whether
-/// more history ages into it.
+/// still matches, the history after it, and the budgets that decide how much
+/// of that history ages into it. Reading it renders nothing.
 type Survey {
   Survey(
     folds: List(types.Input),
@@ -555,14 +549,22 @@ type Survey {
     previous: Option(Archive),
     evicted: List(types.Input),
     rest: List(compaction.Row),
-    current: List(types.Input),
-    status: String,
+    tail: List(types.Input),
     shape: Shape,
     limit: Int,
     capacity: Option(Int),
+  )
+}
+
+/// The request a survey shows: the archive's frames ahead of its tail, the
+/// view's status, its measured size, and how many leading inputs are folds
+/// that change only when the archive does.
+type Shown {
+  Shown(
+    current: List(types.Input),
+    status: String,
     total: size.Total,
-    triggered: Bool,
-    tail_budget: Int,
+    folds: Int,
   )
 }
 
@@ -586,53 +588,64 @@ fn survey(
       |> option.from_result
     })
   let shape = fit(shape(context.images.vision.geometry), context.images)
-  let capacity = case context.session_window, context.capacity {
-    Some(tokens), _ -> Some(tokens)
-    None, Some(compaction.Capacity(tokens, _)) -> Some(tokens)
-    None, None -> config.context_window_tokens
-  }
+  // The session's window, then this strategy's setting, then the catalog's,
+  // as every strategy reads them.
+  let capacity =
+    compaction.effective_window(config.context_window_tokens, context, folded)
+    |> option.map(fn(capacity) { capacity.tokens })
   let limit =
     frame_budget(config, shape, context.images, capacity, context.sizing)
-  let #(previous, evicted, rest, current, status) = case resumed {
-    None -> #(None, [], folded, folded, "not_needed")
-    Some(#(archive, evicted, tail)) -> {
-      let #(viewed, status) = view(context.storage, shape, limit, archive, tail)
-      #(Some(archive), evicted, tail, viewed, status)
-    }
-  }
-  let total = context.sizing.request(list.append(folds, current))
-  let measured = size.total_tokens(total)
-  // Without a window the tail budget is a share of what the request holds.
-  let tail_budget = case capacity {
-    Some(tokens) ->
-      compaction.tail_budget(
-        tokens,
-        measured,
-        context.force,
-        config.tail_percent,
-      )
-    None -> int.max(measured / 4, 1000)
+  let #(previous, evicted, tail) = case resumed {
+    None -> #(None, [], folded)
+    Some(#(archive, evicted, tail)) -> #(Some(archive), evicted, tail)
   }
   Ok(Survey(
     folds:,
     folded:,
     previous:,
     evicted:,
-    rest: list.drop(rows, list.length(folded) - list.length(rest)),
-    current:,
-    status:,
+    rest: list.drop(rows, list.length(folded) - list.length(tail)),
+    tail:,
     shape:,
     limit:,
     capacity:,
-    total:,
-    triggered: compaction.triggered(
-      context.force,
-      measured,
-      capacity,
-      config.trigger_percent,
-    ),
-    tail_budget:,
   ))
+}
+
+/// The request `survey` shows, rendering any archive frames not cached yet.
+fn shown(context: compaction.Context, survey: Survey) -> Shown {
+  let #(current, status) = case survey.previous {
+    None -> #(survey.folded, "not_needed")
+    Some(archive) ->
+      view(context.storage, survey.shape, survey.limit, archive, survey.tail)
+  }
+  Shown(
+    current:,
+    status:,
+    total: context.sizing.request(list.append(survey.folds, current)),
+    folds: list.length(survey.folds)
+      + list.length(current)
+      - list.length(survey.tail),
+  )
+}
+
+/// How many tokens of the newest history stay verbatim: a share of the
+/// window, or of what the request holds when forced or when no window is
+/// known. Only those two measure the request, so a due compaction does not
+/// render the archive a second time.
+fn tail_budget(
+  config: Config,
+  context: compaction.Context,
+  survey: Survey,
+  measured: fn() -> Int,
+) -> Int {
+  case survey.capacity, context.force {
+    Some(tokens), False ->
+      compaction.tail_budget(tokens, tokens, False, config.tail_percent)
+    Some(tokens), True ->
+      compaction.tail_budget(tokens, measured(), True, config.tail_percent)
+    None, _ -> int.max(measured() / 4, 1000)
+  }
 }
 
 /// The saved archive's frames ahead of the verbatim tail. A compaction is
@@ -643,22 +656,87 @@ fn visual_project(
   history: List(types.Input),
 ) -> Result(compaction.View, String) {
   use survey <- result.try(survey(config, context, history))
-  let #(newly_evicted, _) =
-    compaction.split_sized_rows(survey.rest, survey.tail_budget, context.sizing)
-  Ok(compaction.View(
-    list.append(survey.folds, survey.current),
-    observation(
-      survey.status,
-      config,
-      survey.capacity,
-      survey.folds,
-      survey.folded,
-      survey.current,
-      survey.total,
+  let current = shown(context, survey)
+  let #(view, evicted, rest) = surveyed_view(config, context, survey, current)
+  case view.due {
+    False -> Ok(view)
+    True ->
+      Ok(
+        compaction.Planned(
+          view.inputs,
+          view.observation,
+          True,
+          view.folds,
+          fn() {
+            use next <- result.map(commit_survey(context, survey, evicted, rest))
+            let #(view, _, _) =
+              surveyed_view(config, context, next, shown(context, next))
+            view
+          },
+        ),
+      )
+  }
+}
+
+fn surveyed_view(
+  config: Config,
+  context: compaction.Context,
+  survey: Survey,
+  shown: Shown,
+) -> #(compaction.View, List(compaction.Row), List(compaction.Row)) {
+  let measured = size.total_tokens(shown.total)
+  let budget = tail_budget(config, context, survey, fn() { measured })
+  let #(evicted, rest) =
+    compaction.split_sized_rows(survey.rest, budget, context.sizing)
+  #(
+    compaction.View(
+      list.append(survey.folds, shown.current),
+      observation(
+        shown.status,
+        config,
+        survey.capacity,
+        survey.folds,
+        survey.folded,
+        shown.current,
+        shown.total,
+      ),
+      compaction.triggered(
+        context.force,
+        measured,
+        survey.capacity,
+        config.trigger_percent,
+      )
+        && evicted != [],
+      shown.folds,
     ),
-    survey.triggered && newly_evicted != [],
-    0,
-  ))
+    evicted,
+    rest,
+  )
+}
+
+fn commit_survey(
+  context: compaction.Context,
+  survey: Survey,
+  evicted: List(compaction.Row),
+  rest: List(compaction.Row),
+) -> Result(Survey, String) {
+  let newly_evicted = compaction.row_inputs(evicted)
+  let archive =
+    extend(
+      survey.shape,
+      survey.limit,
+      survey.previous,
+      survey.evicted,
+      newly_evicted,
+    )
+  use _ <- result.map(save_archive(context.storage, context.session, archive))
+  Survey(
+    ..survey,
+    previous: Some(archive),
+    evicted: list.append(survey.evicted, newly_evicted),
+    rest:,
+    tail: compaction.row_inputs(rest),
+  )
 }
 
 /// Ages the history before the verbatim tail into the archive; answers
@@ -669,26 +747,15 @@ fn visual_compact(
   history: List(types.Input),
 ) -> Result(Bool, String) {
   use survey <- result.try(survey(config, context, history))
-  case
-    compaction.split_sized_rows(survey.rest, survey.tail_budget, context.sizing)
-  {
+  let budget =
+    tail_budget(config, context, survey, fn() {
+      size.total_tokens(shown(context, survey).total)
+    })
+  case compaction.split_sized_rows(survey.rest, budget, context.sizing) {
     #([], _) -> Ok(False)
-    #(newly_evicted, _) -> {
-      let archive =
-        extend(
-          survey.shape,
-          survey.limit,
-          survey.previous,
-          survey.evicted,
-          compaction.row_inputs(newly_evicted),
-        )
-      use _ <- result.try(save_archive(
-        context.storage,
-        context.session,
-        archive,
-      ))
-      Ok(True)
-    }
+    #(evicted, rest) ->
+      commit_survey(context, survey, evicted, rest)
+      |> result.map(fn(_) { True })
   }
 }
 
@@ -825,97 +892,16 @@ pub fn shape(geometry: types.VisionGeometry) -> Shape {
   }
 }
 
+/// The archive's single character stream, in the SDK's shared archive
+/// format.
 fn serialize(inputs: List(types.Input)) -> String {
+  let format =
+    sdk_transcript.archive_format(message_chars, result_chars, call_args_chars)
   inputs
   |> compaction.without_superseded
-  |> list.map(serialize_input)
+  |> list.map(sdk_transcript.format_input(_, format))
   |> list.filter(fn(line) { line != "" })
   |> string.join("\n")
-}
-
-fn serialize_input(input: types.Input) -> String {
-  case input {
-    types.User(text) -> "¶user: " <> cap(text, message_chars)
-    types.Assistant(text) -> "¶ai: " <> cap(text, message_chars)
-    types.UserImage(text, images) ->
-      "¶user: " <> cap(text, message_chars) <> image_notes(images)
-    types.ToolOutput(id, output, images) ->
-      "¶out "
-      <> cap(id, 80)
-      <> ": "
-      <> cap(output, result_chars)
-      <> image_notes(images)
-    types.Replay(item) -> serialize_replay(item)
-  }
-}
-
-/// A replayed assistant turn: its text, then each tool call as
-/// `→ name(key = value, ...)` with the arguments decoded, so code reads as
-/// code instead of escaped JSON. A Responses item that is neither text nor a
-/// call, such as encrypted reasoning, renders as nothing. A shape that does
-/// not decode falls back to the raw JSON so no tool call is lost.
-fn serialize_replay(item: types.ReplayItem) -> String {
-  let protocol = types.replay_protocol(item)
-  case compaction.assistant_parts(item) {
-    Ok(#("", [])) if protocol == types.Responses -> ""
-    Ok(#(text, calls)) -> {
-      let head = case text {
-        "" -> "¶ai:"
-        _ -> "¶ai: " <> cap(text, message_chars)
-      }
-      let calls =
-        list.map(calls, fn(call) {
-          "  → "
-          <> call.name
-          <> "("
-          <> cap(format_args(cap(call.arguments, args_bytes)), call_args_chars)
-          <> ")"
-        })
-      string.join([head, ..calls], "\n")
-    }
-    Error(_) -> replay_fallback(item)
-  }
-}
-
-fn replay_fallback(item: types.ReplayItem) -> String {
-  "¶turn: " <> cap(json.to_string(types.replay_json(item)), message_chars)
-}
-
-fn image_notes(images: List(types.Image)) -> String {
-  case images {
-    [] -> ""
-    _ -> " " <> string.join(list.map(images, image_note), " ")
-  }
-}
-
-fn image_note(image: types.Image) -> String {
-  let #(mime, width, height, _) = types.image_meta(image)
-  let hash = scalars.take(image_hash(image), 8)
-  case types.media_kind(image) {
-    types.Picture ->
-      "[image "
-      <> hash
-      <> " "
-      <> int.to_string(width)
-      <> "x"
-      <> int.to_string(height)
-      <> "]"
-    _ -> "[clip " <> hash <> " " <> mime <> "]"
-  }
-}
-
-fn image_hash(image: types.Image) -> String {
-  case types.image_data(image) {
-    types.StoredData(stored, _, _) -> stored
-    types.InlineData(data) -> sha256(data)
-  }
-}
-
-fn cap(text: String, limit: Int) -> String {
-  case scalars.length(text) > limit {
-    True -> scalars.take(text, limit) <> " [+truncated]"
-    False -> text
-  }
 }
 
 /// Terminal escapes out, tabs expanded, and newline runs folded into
@@ -1209,11 +1195,20 @@ fn archive_prompt(dropped: Int) -> String {
   <> " The conversation continues as plain text after the last image."
 }
 
+/// The session's saved archive. Another strategy's folds read it through
+/// `snapcompact-memory`, which may run where the archive table was never
+/// created: there is no archive then.
 fn load_archive(
   scope: storage.Storage,
   session: String,
 ) -> Result(Option(Archive), String) {
-  storage.reading(scope, extension_sql.load_archive(db: _, session: session))
+  storage.reading(scope, fn(db) {
+    use installed <- result.try(archive_installed(db))
+    case installed {
+      False -> Ok([])
+      True -> extension_sql.load_archive(db: db, session: session)
+    }
+  })
   |> result.map(
     list.map(_, fn(row) {
       Archive(compaction.Cut(row.users, row.fingerprint), row.text, row.dropped)

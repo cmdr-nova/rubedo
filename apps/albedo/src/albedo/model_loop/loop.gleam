@@ -370,6 +370,7 @@ fn restored_usage(
         state.upstream,
         list.reverse(inputs),
         None,
+        None,
       )
       |> result.replace_error(Nil),
     )
@@ -412,6 +413,7 @@ fn restored_usage(
         Some(state.upstream),
         prompt_text(request_prompt(state)),
         original,
+        None,
         None,
       )
       |> result.replace_error(Nil),
@@ -1637,6 +1639,10 @@ fn call(
         option.map(restart, turn.restart_pending) |> option.unwrap(False),
         Error(types.Cancelled),
       )
+      // Resolved once per attempt: calibration, this call's own included,
+      // can move the limit before the call is reported or restored, so the
+      // request streamed is the one reported and recorded.
+      let request = extension.as_sent(state.upstream, request)
       let started = requests.now()
       let trace = stream_trace.new(started)
       let streamed =
@@ -1698,6 +1704,8 @@ fn call(
             input_chain,
             stream_trace.streamed(trace),
             reported,
+            request.max_output_tokens,
+            request.options.output_room,
           ),
         )
       let row = case row {
@@ -2270,7 +2278,17 @@ pub fn rebuild(
   upstream: extension.Upstream,
   original: List(transcript.Entry),
 ) -> Result(#(types.Request, requests.Prefix), String) {
-  rebuild_observed(host, kernel, model, effort, pin, upstream, original, None)
+  rebuild_observed(
+    host,
+    kernel,
+    model,
+    effort,
+    pin,
+    upstream,
+    original,
+    None,
+    None,
+  )
   |> result.map(fn(rebuilt) { #(rebuilt.0, rebuilt.1) })
 }
 
@@ -2287,6 +2305,7 @@ pub fn rebuild_observed(
   upstream: extension.Upstream,
   original_entries: List(transcript.Entry),
   reported: Option(Int),
+  history_upper: Option(Int),
 ) -> Result(
   #(types.Request, requests.Prefix, Option(compaction.Observation)),
   String,
@@ -2302,6 +2321,7 @@ pub fn rebuild_observed(
       prompt_text(prompt_for(pin, kernel)),
       original,
       sizing,
+      history_upper,
     )
   }
   use prepared <- result.try(project(None))

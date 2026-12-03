@@ -95,6 +95,7 @@ fn context(
   written: String,
 ) -> compaction.Context {
   compaction.Context(
+    canonical_prefix: None,
     session: "notes",
     model: "model",
     source: "model",

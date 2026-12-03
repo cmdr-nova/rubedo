@@ -12,3 +12,5 @@ ALTER TABLE provider_requests ADD COLUMN model_version TEXT;
 ALTER TABLE provider_requests ADD COLUMN trace_id TEXT;
 ALTER TABLE provider_requests ADD COLUMN effort TEXT;
 ALTER TABLE provider_requests ADD COLUMN cost TEXT;
+ALTER TABLE provider_requests ADD COLUMN max_output_tokens INTEGER;
+ALTER TABLE provider_requests ADD COLUMN output_room INTEGER;

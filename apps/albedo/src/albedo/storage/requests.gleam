@@ -280,6 +280,10 @@ pub type Call {
     streamed: stream_trace.Streamed,
     /// What the response reported about itself before it ended.
     reported: stream_trace.Reported,
+    /// The output limit the request was sent with, as resolved for it.
+    max_output_tokens: Option(Int),
+    /// The room the window left the request's output, as resolved for it.
+    output_room: Option(Int),
   )
 }
 
@@ -351,6 +355,8 @@ fn insert_request(db: sqlight.Connection, call: Call) -> Result(Int, String) {
     input_chain,
     streamed,
     reported,
+    max_output_tokens,
+    output_room,
   ) = call
   let Prefix(head_hash, inputs, replaced, projection_hash, strategy) = prefix
   let #(status, error) = case outcome {
@@ -421,6 +427,8 @@ fn insert_request(db: sqlight.Connection, call: Call) -> Result(Int, String) {
     trace_id: reported.trace_id,
     effort:,
     cost: option.map(reported.cost, cost_text),
+    max_output_tokens:,
+    output_room:,
   )
   |> albedo_sqlite.first(missing: "provider request row id")
 }
@@ -485,6 +493,11 @@ pub type Row {
     /// The cost that the provider reported for the call. None when the provider
     /// names no cost, or for a row written before the ledger kept it.
     cost: Option(types.Cost),
+    /// The output limit and window room the request was sent with, so a
+    /// restored call sends the same request. None when the route set none,
+    /// or for a row written before they were recorded.
+    max_output_tokens: Option(Int),
+    output_room: Option(Int),
   )
 }
 
@@ -786,6 +799,8 @@ fn request_row(row: requests_sql.RequestRow) -> Result(Row, String) {
     model_version: row.model_version,
     trace_id: row.trace_id,
     cost: option.then(row.cost, cost.from_json),
+    max_output_tokens: row.max_output_tokens,
+    output_room: row.output_room,
   ))
 }
 

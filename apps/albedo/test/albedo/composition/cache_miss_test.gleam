@@ -49,6 +49,8 @@ fn row(id: Int, input: Int, cached: Int) -> Row {
     model_version: None,
     trace_id: None,
     cost: None,
+    max_output_tokens: None,
+    output_room: None,
   )
 }
 

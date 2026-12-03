@@ -24,6 +24,7 @@ import albedo_rolling as rolling
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -1107,6 +1108,60 @@ pub fn a_fold_that_can_make_room_still_runs_test() -> Nil {
     prepare_reported(host, session, history, 800 + python_pinned())
   prepared.compacted |> should.be_true
   runtime.stop(host)
+}
+
+/// Sizing the pinned prompt alone is a provider count on a reported route, so
+/// a request over its trigger asks it once: when the fold checks the prompt
+/// can fit at all, not again while projecting the request around it.
+pub fn only_the_fold_sizes_the_prompt_alone_test() -> Nil {
+  let #(host, session) = tight(1000, 20)
+  let history = [
+    types.User("the task"),
+    ..list.flat_map([1, 2, 3, 4], fn(i) {
+      let n = int.to_string(i)
+      [
+        types.Assistant("look " <> n),
+        types.ToolOutput("call-" <> n, string.repeat("r", 1200), []),
+      ]
+    })
+  ]
+  save(host, history)
+  let asked = process.new_subject()
+  let sizing = reported_sizing(800 + python_pinned())
+  let counted =
+    compaction.Sizing(..sizing, request: fn(inputs) {
+      case inputs {
+        [] -> process.send(asked, Nil)
+        _ -> Nil
+      }
+      sizing.request(inputs)
+    })
+  let assert Ok(prepared) =
+    runtime.prepare_view_scoped(
+      host,
+      runtime.prepared(session),
+      "model",
+      "model",
+      None,
+      "",
+      fn(_) { Ok(compaction.Summary("folded", False, None)) },
+      history,
+      False,
+      fn(_) { Nil },
+      compaction.unprojected,
+      fn() { False },
+      Some(counted),
+    )
+  prepared.compacted |> should.be_true
+  drain(asked, 0) |> should.equal(1)
+  runtime.stop(host)
+}
+
+fn drain(subject: process.Subject(Nil), count: Int) -> Int {
+  case process.receive(subject, 0) {
+    Ok(Nil) -> drain(subject, count + 1)
+    Error(Nil) -> count
+  }
 }
 
 /// LCM's own handle on `ledger`, as its owner lcm-memory receives it.

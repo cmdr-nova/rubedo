@@ -50,6 +50,14 @@ pub fn upgrade_provider_requests(
         #("trace_id", "ALTER TABLE provider_requests ADD COLUMN trace_id TEXT;"),
         #("effort", "ALTER TABLE provider_requests ADD COLUMN effort TEXT;"),
         #("cost", "ALTER TABLE provider_requests ADD COLUMN cost TEXT;"),
+        #(
+          "max_output_tokens",
+          "ALTER TABLE provider_requests ADD COLUMN max_output_tokens INTEGER;",
+        ),
+        #(
+          "output_room",
+          "ALTER TABLE provider_requests ADD COLUMN output_room INTEGER;",
+        ),
       ]),
     )
   schema.add_columns(on: db, table:, additions:)

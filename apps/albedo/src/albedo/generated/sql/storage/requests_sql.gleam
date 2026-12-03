@@ -50,6 +50,8 @@ pub type RequestRow {
     trace_id: Option(String),
     effort: Option(String),
     cost: Option(String),
+    max_output_tokens: Option(Int),
+    output_room: Option(Int),
   )
 }
 
@@ -93,6 +95,8 @@ fn request_row_decoder() -> decode.Decoder(RequestRow) {
   use trace_id <- decode.field(36, decode.optional(decode.string))
   use effort <- decode.field(37, decode.optional(decode.string))
   use cost <- decode.field(38, decode.optional(decode.string))
+  use max_output_tokens <- decode.field(39, decode.optional(decode.int))
+  use output_room <- decode.field(40, decode.optional(decode.int))
   decode.success(RequestRow(
     id:,
     session:,
@@ -133,6 +137,8 @@ fn request_row_decoder() -> decode.Decoder(RequestRow) {
     trace_id:,
     effort:,
     cost:,
+    max_output_tokens:,
+    output_room:,
   ))
 }
 
@@ -161,7 +167,7 @@ pub fn cache_loss(
   id id: Int,
 ) -> Result(List(RequestRow), String) {
   albedo_sqlite.rows(
-    "SELECT id, session, seq, kind, profile, provider, account, model, started_ms, finished_ms AS finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost FROM provider_requests WHERE session = @session AND id <= @id AND outcome = 'ok' AND kind IN ('turn', 'background') ORDER BY id DESC LIMIT 2",
+    "SELECT id, session, seq, kind, profile, provider, account, model, started_ms, finished_ms AS finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost, max_output_tokens, output_room FROM provider_requests WHERE session = @session AND id <= @id AND outcome = 'ok' AND kind IN ('turn', 'background') ORDER BY id DESC LIMIT 2",
     on: db,
     with: [sqlight.text(session), sqlight.int(id)],
     expecting: request_row_decoder(),
@@ -246,9 +252,11 @@ pub fn insert_request(
   trace_id trace_id: Option(String),
   effort effort: Option(String),
   cost cost: Option(String),
+  max_output_tokens max_output_tokens: Option(Int),
+  output_room output_room: Option(Int),
 ) -> Result(List(Int), String) {
   albedo_sqlite.rows(
-    "INSERT INTO provider_requests ( session, seq, kind, profile, provider, account, model, started_ms, finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost ) VALUES ( @session, NULL, @kind, @profile, @provider, @account, @model, @started_ms, @finished_ms, @outcome, @status, @error, @input_tokens, @cached_input_tokens, @cache_creation_tokens, @cache_write_5m_tokens, @cache_write_1h_tokens, @output_tokens, @reasoning_tokens, @head_hash, @inputs, @replaced, @projection_hash, @strategy, @cache_marks, @run_id, @input_chain, @first_event_ms, @streamed_events, @streamed_thinking_bytes, @streamed_output_bytes, @first_byte_ms, @total_tokens, @response_id, @model_version, @trace_id, @effort, @cost ) RETURNING id",
+    "INSERT INTO provider_requests ( session, seq, kind, profile, provider, account, model, started_ms, finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost, max_output_tokens, output_room ) VALUES ( @session, NULL, @kind, @profile, @provider, @account, @model, @started_ms, @finished_ms, @outcome, @status, @error, @input_tokens, @cached_input_tokens, @cache_creation_tokens, @cache_write_5m_tokens, @cache_write_1h_tokens, @output_tokens, @reasoning_tokens, @head_hash, @inputs, @replaced, @projection_hash, @strategy, @cache_marks, @run_id, @input_chain, @first_event_ms, @streamed_events, @streamed_thinking_bytes, @streamed_output_bytes, @first_byte_ms, @total_tokens, @response_id, @model_version, @trace_id, @effort, @cost, @max_output_tokens, @output_room ) RETURNING id",
     on: db,
     with: [
       sqlight.text(session),
@@ -288,6 +296,8 @@ pub fn insert_request(
       sqlight.nullable(sqlight.text, trace_id),
       sqlight.nullable(sqlight.text, effort),
       sqlight.nullable(sqlight.text, cost),
+      sqlight.nullable(sqlight.int, max_output_tokens),
+      sqlight.nullable(sqlight.int, output_room),
     ],
     expecting: decode.field(0, decode.int, decode.success),
   )
@@ -299,7 +309,7 @@ pub fn last_turn(
   session session: String,
 ) -> Result(List(RequestRow), String) {
   albedo_sqlite.rows(
-    "SELECT id, session, seq, kind, profile, provider, account, model, started_ms, finished_ms AS finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost FROM provider_requests WHERE session = @session AND kind = 'turn' AND outcome = 'ok' AND seq IS NOT NULL ORDER BY id DESC LIMIT 1",
+    "SELECT id, session, seq, kind, profile, provider, account, model, started_ms, finished_ms AS finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost, max_output_tokens, output_room FROM provider_requests WHERE session = @session AND kind = 'turn' AND outcome = 'ok' AND seq IS NOT NULL ORDER BY id DESC LIMIT 1",
     on: db,
     with: [sqlight.text(session)],
     expecting: request_row_decoder(),
@@ -432,7 +442,7 @@ pub fn page(
   limit limit: Int,
 ) -> Result(List(RequestRow), String) {
   albedo_sqlite.rows(
-    "SELECT id, session, seq, kind, profile, provider, account, model, started_ms, finished_ms AS finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost FROM provider_requests WHERE session = @session AND id > @after AND finished_ms >= @since_ms ORDER BY id LIMIT @limit",
+    "SELECT id, session, seq, kind, profile, provider, account, model, started_ms, finished_ms AS finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost, max_output_tokens, output_room FROM provider_requests WHERE session = @session AND id > @after AND finished_ms >= @since_ms ORDER BY id LIMIT @limit",
     on: db,
     with: [
       sqlight.text(session),
@@ -453,7 +463,7 @@ pub fn pings(
   inputs inputs: Int,
 ) -> Result(List(RequestRow), String) {
   albedo_sqlite.rows(
-    "SELECT id, session, seq, kind, profile, provider, account, model, started_ms, finished_ms AS finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost FROM provider_requests WHERE session = @session AND kind = 'background' AND outcome = 'ok' AND id > @after AND head_hash = @head_hash AND inputs = @inputs ORDER BY id",
+    "SELECT id, session, seq, kind, profile, provider, account, model, started_ms, finished_ms AS finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost, max_output_tokens, output_room FROM provider_requests WHERE session = @session AND kind = 'background' AND outcome = 'ok' AND id > @after AND head_hash = @head_hash AND inputs = @inputs ORDER BY id",
     on: db,
     with: [
       sqlight.text(session),

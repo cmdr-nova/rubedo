@@ -601,6 +601,40 @@ pub type OutputCeiling {
   ProviderCeiling
 }
 
+/// `request` as `upstream` sends it. Under a model or fallback ceiling, a
+/// request that names no output limit gets the ceiling clamped to the room
+/// the window leaves, and every request carries that room in its options.
+/// `NoCeiling` and `ProviderCeiling` send the request unchanged.
+///
+/// The room depends on the route's calibration, which any call can move, so
+/// a request is resolved once: one that already carries its room is returned
+/// as it is. The model loop resolves each attempt before it streams, and
+/// streams, reports, and records that one request; a restored call reads both
+/// values from its row. A call that derives from a sent one with another
+/// prompt, such as an in-band memory, clears `output_room` to be resolved for
+/// its own prompt.
+pub fn as_sent(upstream: Upstream, request: types.Request) -> types.Request {
+  use <- bool.guard(option.is_some(request.options.output_room), request)
+  let fill = fn(tokens, window) {
+    let options =
+      types.Options(
+        ..request.options,
+        output_room: output_room(window, request, upstream.endpoint),
+      )
+    let limit = case request.max_output_tokens {
+      None ->
+        Some(output_limit(tokens, window, request, upstream.endpoint).tokens)
+      limit -> limit
+    }
+    types.Request(..request, max_output_tokens: limit, options:)
+  }
+  case upstream.output {
+    ModelCeiling(tokens, window, _) -> fill(tokens, window)
+    FallbackCeiling(window) -> fill(output_fallback, window)
+    NoCeiling | ProviderCeiling -> request
+  }
+}
+
 /// The output limit a request is sent with, and whether the window clamped it.
 pub type OutputLimit {
   OutputLimit(tokens: Int, clamped: Bool)

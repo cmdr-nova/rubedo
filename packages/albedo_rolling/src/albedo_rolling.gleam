@@ -195,6 +195,10 @@ fn project(
         "durable transcript through stored folds and verbatim tail; rolling observation attached"
       _, False -> "durable transcript; rolling compaction observation attached"
     }
+    let folded = case resumed {
+      None -> list.length(folds)
+      Some(_) -> list.length(current.summary) + list.length(current.recap)
+    }
     compaction.View(
       current.inputs,
       Some(compaction.sized_observation(
@@ -209,8 +213,7 @@ fn project(
         list.length(current.inputs),
       )),
       due,
-      // Its summary is rewritten at every compaction, so notes stay first.
-      0,
+      folded,
     )
   }
   case
@@ -388,8 +391,19 @@ pub fn initialise(caller: storage.Storage) -> Result(Nil, String) {
   storage.query(own, state_sql.initialise_schema(db: _))
 }
 
-/// Deletes saved rolling state on the session deletion transaction.
-pub const forget_session = state_sql.delete_session
+/// Deletes saved rolling state on the session deletion transaction, or skips
+/// when the rolling storage table has not been installed yet.
+pub fn forget_session(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use installed <- result.try(state_sql.has_rolling_table(db:))
+  case installed {
+    [1] -> state_sql.delete_session(db:, session:)
+    [0] -> Ok(Nil)
+    _ -> Error("could not inspect installed rolling storage")
+  }
+}
 
 /// Discard a saved summary on the transcript's rewind connection. A replay
 /// can match the old user fingerprint with different answers.
@@ -397,12 +411,7 @@ pub fn truncate(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  use installed <- result.try(state_sql.has_rolling_table(db:))
-  case installed {
-    [1] -> forget_session(db, session)
-    [0] -> Ok(Nil)
-    _ -> Error("could not inspect installed rolling storage")
-  }
+  forget_session(db, session)
 }
 
 fn load_state(

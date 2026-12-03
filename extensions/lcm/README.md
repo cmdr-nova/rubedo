@@ -32,4 +32,9 @@ covering each matching source row.
 user message verbatim before the tail until the next fold so new turns append
 cleanly and preserve provider prompt caches.
 
+Only `compact` checks that the pinned system prompt, extension context, and tool
+schemas fit the context window. `project` reads saved state and never refuses a
+request on that ground, so a request over its trigger sizes the prompt alone
+once, during the fold.
+
 See [compaction](../../robot-docs/compaction.md).

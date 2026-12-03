@@ -54,6 +54,7 @@ pub fn visual_trigger_prefers_provider_count_test() -> Nil {
         "",
         [],
       ),
+      None,
     )
   let large =
     list.map([1, 2, 3], fn(_) { types.User(string.repeat("x", 40_000)) })

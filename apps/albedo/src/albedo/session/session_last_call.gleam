@@ -133,6 +133,7 @@ fn rebuild(
               upstream,
               list.reverse(inputs),
               turn.input_tokens,
+              Some(seq - 1),
             ),
           )
           #(
@@ -158,7 +159,7 @@ fn matching(
   let latest = list.last(pings) |> result.unwrap(turn)
   Some(#(
     extension.SentCall(
-      request,
+      as_recorded(upstream, request, turn),
       prefix,
       requests.row_usage(turn),
       upstream.cache_marks(request),
@@ -170,6 +171,29 @@ fn matching(
     ),
     list.length(pings),
   ))
+}
+
+/// `request` with the output limit and room its row recorded, which the
+/// call resolved once as it was sent: the route's calibration has moved since,
+/// this call's own report included, and would resolve another. A row written
+/// before they were recorded leaves them for `extension.as_sent`.
+fn as_recorded(
+  upstream: extension.Upstream,
+  request: types.Request,
+  turn: requests.Row,
+) -> types.Request {
+  case turn.max_output_tokens, turn.output_room {
+    None, None -> extension.as_sent(upstream, request)
+    _, room ->
+      types.Request(
+        ..request,
+        max_output_tokens: option.or(
+          turn.max_output_tokens,
+          request.max_output_tokens,
+        ),
+        options: types.Options(..request.options, output_room: room),
+      )
+  }
 }
 
 /// The loaded transcript, newest first, as it stood before row `seq`.

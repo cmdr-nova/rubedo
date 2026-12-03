@@ -5,5 +5,6 @@ SELECT id, session, seq, kind, profile, provider, account, model, started_ms,
   cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced,
   projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms,
   streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms,
-  total_tokens, response_id, model_version, trace_id, effort, cost
+  total_tokens, response_id, model_version, trace_id, effort, cost,
+  max_output_tokens, output_room
 -- albedo: include latest_turn.sql.inc

@@ -7,6 +7,7 @@ import albedo_sdk/session_info
 import albedo/composition/extensions
 import albedo/history/conversation
 import albedo/runtime
+import albedo/support/trace_lock
 import albedo_ext_lcm/extension as lcm_extension
 import albedo_ext_lcm/memory
 import albedo_lcm as lcm
@@ -29,6 +30,7 @@ import gleeunit/should
 /// `owner` ran meanwhile, counted by call tracing rather than production
 /// metrics.
 fn count_decodes(owner: process.Pid, run: fn() -> a) -> #(a, Int) {
+  use <- trace_lock.exclusive
   let processes = list.unique([process.self(), owner])
   let patterns = [
     #(codec(), atom.create("unpack"), 2),
