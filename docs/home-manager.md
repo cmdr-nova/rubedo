@@ -28,11 +28,13 @@ metadata is required. Ambient `ALBEDO_DAEMON` overrides can still affect
 packaged startup.
 
 The service uses `${home.homeDirectory}/.albedo`. Set `home.homeDirectory` to
-exactly the value of `$HOME`, without a trailing slash. Equivalent symlinked
-paths still fail the daemon-home identity check. On Linux, the CLI's
-`XDG_CONFIG_HOME` must match home-manager's `xdg.configHome`. If unset, the CLI
-uses `$HOME/.config`. Setting `ALBEDO_HOME` for the CLI selects a different
-daemon home and service name. It does not change this module's
+the exact value of `$HOME` without a trailing slash, because equivalent
+symlinked paths still fail the daemon-home identity check. On Linux, the CLI's
+`XDG_CONFIG_HOME` must match home-manager's `xdg.configHome`. If
+`XDG_CONFIG_HOME` is unset, the CLI uses `$HOME/.config`.
+
+Setting `ALBEDO_HOME` for the CLI selects a different daemon home and service
+name. That override does not change this module's
 `${home.homeDirectory}/.albedo` declaration. The module creates a missing daemon
 directory with mode 0700, preserves an existing directory, and keeps data when
 you disable the service.
@@ -57,7 +59,7 @@ in {
 }
 ```
 
-Use the same override outside Home Manager. For a minimal build set
+Use the same override outside Home Manager. For a minimal build, set
 `extensions = [];`. The Python harness is always installed. See the
 [extension package contract](../robot-docs/extensions.md#external-extensions-in-nix-builds).
 
@@ -103,29 +105,31 @@ no network list, any device that can reach the listener can connect. An empty
 `allowedNetworks` list requires a loopback listener.
 
 `services.albedo.web.noAuth` defaults to `null`. A loopback gateway then opens
-without sign-in. A non-loopback listener requires sign-in, and so do a public
-URL and Tailscale Serve. Set `noAuth = false;` to require sign-in on loopback
-too. Set `noAuth = true;` to turn sign-in off. With sign-in off, every device
-that can reach the gateway and pass its network checks can control the daemon.
-Home Manager sets `bindURL` and `noAuth` for this service on its own. The CLI
-configuration and the environment do not change them.
+without sign-in, while a non-loopback listener, a public URL, and Tailscale
+Serve require sign-in. Set `noAuth = false;` to require sign-in on loopback too,
+or set `noAuth = true;` to turn sign-in off. With sign-in off, every device that
+can reach the gateway and pass its network checks can control the daemon. Home
+Manager sets `bindURL` and `noAuth` for this service on its own, so CLI
+configuration and environment variables do not change them.
 
 The package defaults to `services.albedo.package`. The gateway uses the same
 home and writes to `web.log`. Run `albedo web status --json` to inspect the
-gateway. Run `albedo web` to open its link. Read
-[Use it from your other devices](web.md#use-it-from-your-other-devices) for the
-gateway options outside Home Manager. Set `services.albedo.irohRelay` to choose
-the relay that paired browsers connect through. Leave it unset to let the daemon
-pick the closest of n0's public relays when an invitation first turns pairing on
-with no app paired.
+gateway, and run `albedo web` to open its link. Read
+[Use it from your other devices](web.md#use-it-from-your-other-devices) for
+gateway options outside Home Manager.
 
-Before enabling the declaration, stop a detached gateway with
+Set `services.albedo.irohRelay` to choose the relay that paired browsers connect
+through. Leave it unset to let the daemon pick the closest of n0's public relays
+when an invitation first turns pairing on with no app paired.
+
+Before enabling the declaration, stop any detached gateway with
 `albedo web --stop` or remove a CLI-installed web service with
 `albedo web uninstall`. If `albedo web --stop` refuses, follow
-[Stop a gateway by hand](web.md#stop-a-gateway-by-hand). An existing listener
-prevents the declared gateway from starting. If you already activated with a
-detached gateway running, disable the web declaration and activate, stop the old
-gateway, then enable the declaration and activate again.
+[Stop a gateway by hand](web.md#stop-a-gateway-by-hand).
+
+An existing listener prevents the declared gateway from starting. If you already
+activated with a detached gateway running, disable the web declaration and
+activate, stop the old gateway, then enable the declaration and activate again.
 
 ## Install skills
 
@@ -216,10 +220,11 @@ When the service is enabled and activation manages at least one nonempty
 settings document, its preflight refuses an existing
 `${home.homeDirectory}/.albedo/.settings-recovery` before the write boundary. It
 also refuses a dangling symlink at that path. Start Albedo so it finishes
-recovery, stop it, then activate again. Activation merges one file at a time in
-alphabetical order. If a later file fails, for example because it holds
-malformed JSON, the earlier files stay merged and activation stops. Fix the file
-and activate again.
+recovery, stop it, then activate again.
+
+Activation merges one file at a time in alphabetical order. If a later file
+fails, for example because it holds malformed JSON, the earlier files stay
+merged and activation stops. Fix the file and activate again.
 
 When declarations change, home-manager normally restarts a running service.
 Reapplying unchanged declarations over interactive edits does not request a
@@ -272,8 +277,8 @@ A server with `url` becomes an `http` server. A server with `command` becomes a
 `bearerTokenEnvVar`, so a token is named once for every client. Other fields,
 including Albedo's own such as `cwd`, `bearerTokenEnvVar`, `enabledTools`, and
 `callTimeoutMs`, are copied as written. If at least one server is imported,
-`enabled.mcp` is set to `true`, so the `mcp` extension is on by default. To keep
-it off, declare `services.albedo.settings.extensions.enabled.mcp = false`.
+`enabled.mcp` is set to `true`, so the `mcp` extension starts enabled. To keep
+it disabled, declare `services.albedo.settings.extensions.enabled.mcp = false`.
 
 ### Server names and values Albedo accepts
 
@@ -290,14 +295,16 @@ work in Albedo:
   header is dropped and the other headers arrive as written. Albedo fills no
   placeholder inside text anywhere else, so `"Bearer {env:TOKEN} extra"` is
   refused.
-- A server cannot name two variables for one token: an `Authorization` bearer
+- A server cannot name two variables for one token. An `Authorization` bearer
   header and a different `bearerTokenEnvVar` fail evaluation.
 
 Albedo sends a literal `env` or header value as written. A whole `"{env:NAME}"`
 value becomes Albedo's `{ "env": "NAME" }` reference, which reads `NAME` from
-the daemon's environment when the server connects. The daemon runs under systemd
-or launchd, not your shell, so variables from your shell profile are not set
-there. Give the service the variable, for example with
+the daemon's environment when the server connects.
+
+Because the daemon runs under systemd or launchd rather than your shell,
+variables from your shell profile are not set there. Give the service the
+variable, for example with
 `systemd.user.services.albedo.Service.EnvironmentFile` on Linux or
 `launchd.agents.albedo-daemon.config.EnvironmentVariables` on macOS, or save the
 secret through `/mcp` instead. If the variable is missing, that server does not
@@ -307,13 +314,15 @@ A stdio server gets only `HOME`, `PATH`, `TMPDIR`, `TEMP`, `TMP`, and the
 variables its `env` names, not the rest of the daemon's environment.
 
 An `env` entry with `file` runs the server through a script that home-manager
-generates. The script reads the file each time the server starts, so the secret
-never enters the Nix store, and `/mcp` shows the script as the server's command.
-The script runs `cat` from the service PATH. If your home-manager profile does
-not provide coreutils, add `pkgs.coreutils` to `home.packages`. Ensure `cat` is
-available before relying on a file-backed variable. A bare `command` such as
-`forgejo-mcp` is looked up on the same service PATH (see
-[Tools available to the daemon](#tools-available-to-the-daemon)).
+generates. Because the script reads the file each time the server starts, the
+secret never enters the Nix store, and `/mcp` shows the script as the server's
+command.
+
+That script runs `cat` from the service `PATH`. If your home-manager profile
+does not provide coreutils, add `pkgs.coreutils` to `home.packages` and ensure
+that `cat` is available before relying on a file-backed variable. A bare
+`command` such as `forgejo-mcp` is looked up on the same service `PATH`. See
+[Tools available to the daemon](#tools-available-to-the-daemon).
 
 ### Override an imported server
 
@@ -355,14 +364,18 @@ Imported servers merge into `extensions.json` like other declared settings:
 
 ## Tools available to the daemon
 
-The daemon and web service PATH defaults to the Home Manager profile, the
-configured Nix package when present, `/run/current-system/sw/bin` for
-system-installed commands, and the standard system directories `/usr/local/bin`,
-`/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin`. Nix directories come first, so a
-packaged tool still wins over a system one. Install the tools the agent needs
-through `home.packages`. The daemon package provides its own runtime. The
-service does not inherit your interactive shell's PATH, so migrating from
-`albedo daemon install` can change which tools it finds.
+The daemon and web service `PATH` puts Nix directories before system directories
+so packaged tools win over system ones:
+
+1. the Home Manager profile
+2. the configured Nix package, when present
+3. `/run/current-system/sw/bin`, for system-installed commands
+4. `/usr/local/bin`, `/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin`
+
+Install the tools the agent needs through `home.packages`. The daemon package
+provides its own runtime. Because the service does not inherit your interactive
+shell's `PATH`, migrating from `albedo daemon install` can change which tools
+the daemon finds.
 
 For additional tools, extend the native service environment. On Linux, set
 `systemd.user.sessionVariables.PATH` and include the profile and system paths
@@ -407,17 +420,23 @@ services.albedo.darwinProgramPath = "/Applications/Nix Apps/Albedo.app/Contents/
 ## Migrate an installed service
 
 Before enabling the declaration, run `albedo daemon uninstall` with the client
-that owns your existing service. Then activate your home-manager configuration.
-CLI-installed and home-manager services have different names. Leaving both
-registered makes service control ambiguous, so Albedo refuses service mutations.
-If both are already registered, disable the home-manager service and activate,
-uninstall the CLI service, then enable and activate the home-manager service.
+that owns your existing service, then activate your home-manager configuration.
+Because CLI-installed and home-manager services have different names, leaving
+both registered makes service control ambiguous and causes Albedo to refuse
+service mutations.
+
+If both are already registered, reconcile them in three steps:
+
+1. Disable the home-manager service and activate.
+2. Uninstall the CLI service with `albedo daemon uninstall`.
+3. Enable and activate the home-manager service again.
 
 Once home-manager owns the declaration, use home-manager to update or remove it.
 Albedo refuses `daemon install` and `daemon uninstall` for external
 declarations. It can start a supported, already loaded idle service and stop its
-authenticated daemon. It never reloads or bootstraps an external declaration. It
-reads the loaded registration, not the service file, which must still exist.
+authenticated daemon, but it never reloads or bootstraps an external
+declaration. It reads the loaded registration rather than the service file,
+though the file must still exist.
 
 ## Apply service changes
 
@@ -425,10 +444,11 @@ home-manager owns registration and activation. Follow the
 `systemd.user.startServices` setting of the home-manager version in your
 configuration. The pinned version defaults to `true`, which uses `sd-switch`.
 Changed active services normally restart, wanted inactive services can start,
-and removed active services stop. With `suggest`, run the suggested commands
-yourself. home-manager can skip reload if the user manager is unavailable. Until
-the reload, systemd reports `NeedDaemonReload=yes` for a changed unit and Albedo
-refuses to start it.
+and removed active services stop.
+
+With `suggest`, run the suggested commands yourself. home-manager can skip
+reload if the user manager is unavailable. Until the reload, systemd reports
+`NeedDaemonReload=yes` for a changed unit and Albedo refuses to start it.
 
 On macOS, home-manager uses the GUI domain and waits for the Nix store before
 exec. Its activation handles agent replacement. A disabled launchd override

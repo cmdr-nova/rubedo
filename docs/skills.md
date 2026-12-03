@@ -55,30 +55,30 @@ description: Summarize merged changes since the last tag.
 Inspect commits since the latest tag and group user-visible changes by area.
 ```
 
-- **`name`**: 1-64 lowercase ASCII letters, digits, and single separating
-  hyphens, matching the directory name (or omitted to inherit the directory
-  name).
-- **`description`**: 1-1,024 characters shown in the skill list and command
-  menu.
+- **`name`.** Use 1-64 lowercase ASCII letters, digits, and single separating
+  hyphens matching the directory name, or omit the field to inherit the
+  directory name.
+- **`description`.** Provide 1-1,024 characters shown in the skill list and
+  command menu.
 
 Scripts, templates, and reference files placed beside `SKILL.md` belong to the
-skill. Mention them in `SKILL.md`, and the agent reads them when they need them.
+skill. Mention them in `SKILL.md` so the agent reads them when needed.
 
 ## Activate and reload skills
 
-A skill is used in three ways:
+You or the agent can activate a skill in three ways:
 
-- **Slash command**: run `/skill-name` (with optional arguments) in the
+- **Slash command.** Run `/skill-name` (with optional arguments) in the
   composer.
-- **Inline mention**: mention `$skill-name` in a message to activate that skill
+- **Inline mention.** Mention `$skill-name` in a message to activate that skill
   for the turn.
-- **By itself**: every agent sees each skill's name and description, and reads a
-  skill when its description matches the task. A precise description is what
-  makes that work.
+- **Automatic selection.** Every agent sees each skill's name and description
+  and reads a skill when its description matches the task. A precise description
+  helps the agent pick the right skill.
 
 Activating a skill loads its instructions. It does not run bundled scripts or
 grant new tools by itself.
 
 Use `/skills` to enable or disable individual skills for a session. After adding
-or editing skill files on disk, run `/reload session` in an existing session (no
-daemon restart is needed).
+or editing skill files on disk, run `/reload session` in an existing session
+without restarting the daemon.

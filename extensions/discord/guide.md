@@ -20,14 +20,16 @@ before adding a bot.
 
 ## Add and invite a bot
 
-Open `/discord` in the terminal or web client and create a bot:
+Open `/discord` in the terminal or web client and create a bot with these
+fields:
 
-- **Name**: label shown in `/discord`.
-- **Session**: the persistent session that owns the bot. Each session can have
-  at most one bot.
-- **Token**: bot token from the Discord Developer Portal. Tokens are write-only
-  and never read back to clients.
-- **Your Discord user ID**: 17-20 digit owner ID, always allowed to DM the bot.
+- **Name.** Set the label shown in `/discord`.
+- **Session.** Choose the persistent session that owns the bot. Each session can
+  have at most one bot.
+- **Token.** Paste the bot token from the Discord Developer Portal. Tokens are
+  write-only and never read back to clients.
+- **Your Discord user ID.** Enter your 17-20 digit owner ID, which is always
+  allowed to DM the bot.
 
 Once created, the bot card shows its status (`off`, `connecting`, `online`,
 `reconnecting`, or `failed`) and a **Copy invite** link using the bot's
@@ -69,13 +71,13 @@ earlier channel history, DM allowed users, attach files, or stay silent.
 
 Tell the agent how you want it to participate in the bot's session:
 
-> general is where dawn and i are both reachable in the same server. if you need
+> General is where Dawn and I are both reachable in the same server. If you need
 > to discuss things with us, discuss here.
 
-> hey, can you dm me on discord every morning at 9 with a summary of recent
+> Hey, can you DM me on Discord every morning at 9 with a summary of recent
 > commits and what you think of them?
 
-> people ask about albedo in #help sometimes. jump in whenever you know the
+> People ask about Albedo in #help sometimes. Jump in whenever you know the
 > answer, and tell me if the docs let someone down.
 
 Replies over 2,000 characters split on line boundaries when possible. Each

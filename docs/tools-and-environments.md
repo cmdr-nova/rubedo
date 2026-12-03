@@ -10,11 +10,13 @@ Enabled by default. Albedo signs in to a host once and keeps that connection for
 everything it does there, so a hardware key is touched once rather than once per
 command.
 
-> nginx on deploy@box keeps restarting and i can't work out why. can you hop on
+> Nginx on deploy@box keeps restarting and I can't work out why. Can you hop on
 > and have a look with me?
 
-> i think the nginx config on box has drifted from the one in this repo. could
+> I think the nginx config on box has drifted from the one in this repo. Could
 > you compare them and tell me what you'd keep?
+
+Use these options to configure SSH targets and the remote Python environment:
 
 - A host can be an `~/.ssh/config` alias, `user@host:/abs/cwd`, or
   `ssh://user@host:port/abs/cwd`.
@@ -25,36 +27,36 @@ command.
 - With no `python` setting, Albedo tries the host's `python3` and uses `uv` to
   install Python 3.14 if needed. An explicit interpreter must be Python 3.14 or
   newer. Relative paths such as `./.venv/bin/python` resolve in the remote
-  working directory. The kernel can import that environment's packages, with
-  Albedo's locked packages taking precedence. If the kernel cannot start, Albedo
-  reports why and the agent can still run shell commands.
+  working directory. The kernel can import that environment's packages, while
+  Albedo's locked packages take precedence. If the kernel cannot start, Albedo
+  reports why, and the agent can still run shell commands.
 - When the project itself lives on another machine, run the whole session's
   kernel there instead. See [Remote kernels](remote-kernels.md).
 
 ## Google Colab runtimes
 
 Enable `colab` in `/extensions` to let an agent provision Colab GPU or TPU
-runtimes (`T4`, `L4`, `A100`) and work on them like any other remote machine. It
-needs an SSH public key in `~/.ssh`.
+runtimes (`T4`, `L4`, `A100`) and work on them like any other remote machine.
+Colab requires an SSH public key in `~/.ssh`.
 
-> let's try the fine-tune in `train.py`. can you grab a T4 on colab, run it, and
-> bring the adapter home? stop the runtime when you're done so we don't burn
+> Let's try the fine-tune in `train.py`. Can you grab a T4 on Colab, run it, and
+> bring the adapter home? Stop the runtime when you're done so we don't burn
 > units.
 
 A runtime consumes compute units until it is stopped, so ask Albedo to stop it
-when the work is done. Have it copy results back first, because stopping
+when the work is done. Have the agent copy results back first, because stopping
 discards the machine.
 
 ## Browser
 
 Enabled by default. Albedo drives Chrome or Chromium to load pages, click, type,
-and take screenshots. The Nix package bundles Chrome Headless Shell, so this
-works without setup.
+and take screenshots. The Nix package bundles Chrome Headless Shell, so browser
+tools work without setup.
 
-> the dev server is up at localhost:5173. can you look at the settings page at
+> The dev server is up at localhost:5173. Can you look at the settings page at
 > phone width, light and dark, and tell me honestly how it feels?
 
-> could you try signing up on staging like a new person would and tell me where
+> Could you try signing up on staging like a new person would and tell me where
 > you got stuck?
 
 ## Desktop apps
@@ -62,17 +64,19 @@ works without setup.
 Enable `cua` in `/extensions` to let an agent see and operate native desktop
 windows through `cua-driver`, in the background.
 
-> can you walk through onboarding in the simulator and screenshot each screen? i
+> Can you walk through onboarding in the simulator and screenshot each screen? I
 > want to see it the way you saw it.
 
-Put `cua-driver` on `PATH`, or set `executable` and `socket` in the `"cua"`
-section of `extensions.json`, or use `$ALBEDO_CUA_DRIVER` / `$CUA_DRIVER_PATH` /
+Put `cua-driver` on `PATH`, set `executable` and `socket` in the `"cua"` section
+of `extensions.json`, or set `$ALBEDO_CUA_DRIVER`, `$CUA_DRIVER_PATH`, or
 `$ALBEDO_CUA_SOCKET`.
 
 ## Code review images and web search
 
-- **Code review images (`view`)**: enable `view` in `/extensions` so an agent
-  reviews their own diffs as syntax-highlighted images before reporting work as
-  done. Outside Nix, build the renderer first with `native/render/install.sh`.
-- **Web search (`web-search`)**: enabled by default. Run `/web-search` to choose
-  which search providers are used and in what order.
+Two built-in extensions cover diff review and web search:
+
+- **Code review images.** Enable `view` in `/extensions` so an agent reviews
+  their own diffs as syntax-highlighted images before reporting work as done.
+  Outside Nix, build the renderer first with `native/render/install.sh`.
+- **Web search.** `web-search` is enabled by default. Run `/web-search` to
+  choose which search providers are used and in what order.

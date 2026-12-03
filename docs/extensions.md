@@ -29,19 +29,19 @@ The [checklist extension](../extensions/checklist/src/albedo_ext_checklist)
 keeps a per-session checklist. It is installed but not enabled by default. It
 makes one of each common contribution:
 
-- its own table, created when the extension is installed
-- a Python binding, `checklist.add`, `checklist.items`, and `checklist.check`,
+- Its own table, created when the extension is installed
+- A Python binding (`checklist.add`, `checklist.items`, and `checklist.check`)
   backed by a host route
-- a `/checklist` slash command
-- a hook that holds a turn once while items are open
-- a transfer adapter that carries its rows when a session moves to another
-  daemon, and posts the moved session a note through the inbox
-- a cleaner that deletes its rows with their session.
+- A `/checklist` slash command
+- A hook that holds a turn once while items are open
+- A transfer adapter that carries its rows when a session moves to another
+  daemon and posts the moved session a note through the inbox
+- A cleaner that deletes its rows with their session
 
-It is the workspace package `albedo_ext_checklist`. Besides the Gleam standard
-library, `gleam_json` and `sqlight`, it imports only the SDK, its own modules,
-and the `albedo_bytes` package, and its `gleam.toml` declares each of them. It
-passes every lint rule without an exception. Its files are:
+`albedo_ext_checklist` is a workspace package. Besides the Gleam standard
+library, `gleam_json`, and `sqlight`, it imports only the SDK, its own modules,
+and the `albedo_bytes` package, and its `gleam.toml` declares each of them. The
+package passes every lint rule without an exception and consists of these files:
 
 | File                                                                                   | Owns                                                     |
 | -------------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -113,11 +113,12 @@ through a typed SDK operation that takes your storage handle. See
 The initializer is a `fn(extension.Setup) -> Result(Nil, String)`. It runs
 inside the installation transaction, before any startup callback, every time the
 daemon starts. Make it idempotent, with `CREATE TABLE IF NOT EXISTS` and
-`CREATE INDEX IF NOT EXISTS`. Pass a generated schema function to
-`extension.schema_initialise` when setup only installs the schema. Use
-`extension.no_initialise` when there are no tables. An extension whose tables
-refer to the inbox calls `setup.inbox.initialise(setup.storage)` first and
-declares `Inbox`.
+`CREATE INDEX IF NOT EXISTS`.
+
+Pass a generated schema function to `extension.schema_initialise` when setup
+only installs the schema, and use `extension.no_initialise` when there are no
+tables. An extension whose tables refer to the inbox calls
+`setup.inbox.initialise(setup.storage)` first and declares `Inbox`.
 
 The checklist's
 [schema SQL](../extensions/checklist/src/albedo_ext_checklist/ledger/sql/initialise_schema.sql)
@@ -134,8 +135,8 @@ work on the writer, and `storage.transaction` inside a `query` for several
 statements that commit together. `transaction` takes a body whose error is a
 `String`. `storage.transaction_with(db, failed, body)` takes a body that fails
 with your own error type, and `failed` turns a failure to begin or commit into
-it. Any error of the body rolls the transaction back. `ledger.add` uses it to
-answer `Full` for a full checklist. In outline:
+that error type. Any error of the body rolls the transaction back. `ledger.add`
+uses it to return `Full` for a full checklist. In outline:
 
 ```gleam
 storage.query(store, fn(db) {
@@ -153,12 +154,13 @@ storage.query(store, fn(db) {
 })
 ```
 
-Bound what each session can store, open and finished rows alike: a transfer
+Bound what each session can store, open and finished rows alike. A transfer
 carries every row, and the rows stay until the session is deleted. The checklist
-refuses a 51st open item and a text over 500 Unicode scalars. When an item is
+refuses a 51st open item and any text over 500 Unicode scalars. When an item is
 checked off, `ledger.check` deletes the session's oldest checked items past 50
-in the same transaction, through the `(session, done, id)` index. Scalars are
-measured with
+in the same transaction, through the `(session, done, id)` index.
+
+Scalars are measured with
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam).
 The `albedo_text_scalars` lint refuses the grapheme functions of `gleam/string`,
 such as `length`, under `src/`.
@@ -167,15 +169,16 @@ To add a column later, use an owner-local generated `ALTER` in a
 `MigrationPlugin`, as the checklist does for `completion_order`. A transfer
 carries every column, and a daemon refuses a segment with a column its own table
 lacks, so a new column on a carried table also stops moves to older daemons.
+
 Bump the table's transfer version when the rows change meaning. A
 `MigrationPlugin` names itself and declares `migration.Additive` or
-`migration.Breaking`. An older daemon that lacks a breaking one refuses the
-home. See [migrations](../robot-docs/migrations.md#downgrades).
+`migration.Breaking`. An older daemon that lacks a breaking migration refuses
+the home. See [migrations](../robot-docs/migrations.md#downgrades).
 
 ## Add a Python binding
 
 A Python binding is a module the kernel loads into every session that enables
-the extension. It has two halves.
+the extension. It has two halves:
 
 1. Write the module as `python/albedo_plugins/<module>.py`. The kernel imports
    `albedo_plugins.<module>` for each name in a `ToolPlugin`'s `python_modules`,
@@ -188,8 +191,8 @@ the extension. It has two halves.
    module already bound.
 2. Serve the calls with a host route, a `#(namespace, handler)` pair in the same
    `ToolPlugin`. A call whose method starts with `namespace.` reaches the
-   handler, with a `host.Context`, the method, and the arguments as a `Dynamic`.
-   Answer `Ok(json)`, which the Python call returns, or
+   handler with a `host.Context`, the method, and the arguments as a `Dynamic`.
+   Return `Ok(json)`, which the Python call returns, or
    `Error(#(code, message))`, which it raises as `api.HostError` with that
    message and a `code` attribute. Use
    [`rpc.serve`](../packages/albedo_sdk/src/albedo_sdk/rpc.gleam) to map a
@@ -221,11 +224,11 @@ extension.
 who may call it and what a call does:
 
 - `model_callable: True` adds a method to the Python `commands` object, such as
-  `await commands.greet("Ada")`. Its `run` answers `command.Data(json)`, which
+  `await commands.greet("Ada")`. Its `run` returns `command.Data(json)`, which
   the call returns. That object comes from the `commands` extension, so list it
   in `requires`.
 - `user_turn: True` lets a person send the command as a session input. Its `run`
-  answers `command.Turn(display, text)`: the transcript shows `display`, and the
+  returns `command.Turn(display, text)`. The transcript shows `display`, and the
   model reads `text` as the person's message.
 - `page: True`, built with `command.resource`, names an HTTP resource operation
   that a `ClientPlugin` declares. See
@@ -233,34 +236,36 @@ who may call it and what a call does:
 
 A person reaches a command only through a `user_turn` input or a client
 operation. The daemon refuses an input that names a command without `user_turn`.
-It runs a `user_turn` command's `run` while it prepares the input, before it
-admits it, with a context that refuses every state change. So that `run` must
-not write anything, even to the extension's own tables.
+It calls a `user_turn` command's `run` while preparing the input, before
+admitting it, with a context that refuses every state change. As a result, that
+`run` must not write anything, even to the extension's own tables.
 
 The checklist's `/checklist <item>` is a `user_turn` command. It does not add
-the row itself. It submits a turn that asks the model to call `checklist.add`,
-and without an item it asks the model to review the list. Its `model_callable`
-is `False`, because the model has the Python binding.
+the row itself. Instead, it submits a turn that asks the model to call
+`checklist.add`, and without an item it asks the model to review the list. Its
+`model_callable` is `False`, because the model has the Python binding.
 
 An extension declares a `command.Command(command.Invocation)`. Its `run` and
-`skill_activation` receive a
-[`command.Invocation`](../packages/albedo_sdk/src/albedo_sdk/command.gleam): the
-session ID, a `state` callback that reaches session state through the session's
-actor, and the extension's handle in `storage`, bound to that session. The host
-builds it for each call, so read the handle there rather than capturing one.
+`skill_activation` callbacks receive a
+[`command.Invocation`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)
+carrying the session ID, a `state` callback that reaches session state through
+the session's actor, and the extension's handle in `storage`, bound to that
+session. The host builds it for each call, so read the handle there rather than
+capturing one.
 
 A command receives no inbox, because commands rarely need one. A command acts on
-its own session through `state`, or by answering `command.Turn`. A `user_turn`
-command's `run` must not write at all. A call from the model that posts to a
-session belongs in a host route, whose `host.Context.inbox` the host gates on
-`Inbox`, as the run extension's `jobs` route posts a notice of a job result
-nobody read. A command that must post anyway builds its closure in a
-`StartupPlugin`, from the `extension.Startup` inbox, and returns it as
-`extension.StartedCommand`.
+its own session through `state`, or by returning `command.Turn`, and a
+`user_turn` command's `run` must not write at all.
+
+A call from the model that posts to a session belongs in a host route, whose
+`host.Context.inbox` the host gates on `Inbox`, as the run extension's `jobs`
+route posts a notice of a job result nobody read. A command that must post
+anyway builds its closure in a `StartupPlugin`, from the `extension.Startup`
+inbox, and returns it as `extension.StartedCommand`.
 
 ## Add a hook
 
-A hook answers turn events. Declare it with `HookPlugin`:
+A hook responds to turn events. Declare it with `HookPlugin`:
 
 ```gleam
 extension.HookPlugin(remind)
@@ -273,14 +278,16 @@ hook, because the composition is copied between processes. Set `hook` on a
 managed contribution instead only when the hook needs something preparation
 supplies, as the agents extension's hook needs `Preparation.letters`.
 
-The checklist's `remind` answers `hook.Stopping(held: 0, ..)`, the model ending
-a turn that no hook has held yet. With items open it answers a `block` that
-lists them. The loop commits the reason as input the model reads and runs
-another step. Every other event, and a turn hooks already held, gets
-`hook.proceed`, so the reminder cannot loop. `held` is the loop's count of holds
-in this turn by every hook, kept in memory only. If another hook holds the turn
-first, the checklist does not remind in that turn. A read failure becomes a note
-the person sees, and the turn proceeds.
+The checklist's `remind` matches `hook.Stopping(held: 0, ..)`, when the model is
+ending a turn that no hook has held yet. With items open, `remind` returns a
+`block` verdict that lists them, and the loop commits the reason as input the
+model reads and runs another step.
+
+Every other event, and any turn that hooks already held, gets `hook.proceed` so
+the reminder cannot loop. `held` is the loop's count of holds in this turn by
+every hook, kept in memory only. If another hook holds the turn first, the
+checklist does not remind in that turn. A read failure becomes a note the person
+sees, and the turn proceeds.
 
 A hook runs in the turn, so keep it to a bounded indexed read. See the
 [hook reference](../robot-docs/hooks.md) for every event, the merge rules, and
@@ -326,10 +333,10 @@ transfer.Adapter(
 - A `Table`'s filter is a SQL condition over the table's rows. It may read the
   `transfer_scope(id)` view of the moving sessions, `transfer_workspace(path)`,
   and `transfer_images(hash)`. Use `transfer.session_scope` for rows selected by
-  their `session` column. Keep other filters in the owning extension's SQL. The
-  version is checked on import. A target refuses a segment whose version it does
-  not know. The target imports owners and each owner's tables in the order they
-  are declared, so list a table after the tables its rows refer to.
+  their `session` column, and keep other filters in the owning extension's SQL.
+  The target checks the version on import and refuses a segment whose version it
+  does not know. Because the target imports owners and each owner's tables in
+  declaration order, list a table after the tables its rows refer to.
 - An `INTEGER PRIMARY KEY` collides with the target's own rows. Declare a
   `Shift` with `RowId(table)` for it, and for every column that holds one of
   those numbers, so the target renumbers them after its own. Without it, the
@@ -337,20 +344,20 @@ transfer.Adapter(
 - `workspaces` lists `#(table, column)` cells that hold a workspace path. The
   import rewrites them for the destination.
 - `activate` runs on the target as the import goes live, inside the activation's
-  transaction. It receives a `transfer.Activation`, with the imported
-  `sessions`, the extension's `storage` handle, and the daemon's `inbox`, and
-  the transaction's connection. Post with `inbox.post_in` on that connection, so
-  the input commits with the import. The checklist posts each imported session
-  with open items a note, keyed `input.Latest`, so a retried activation replaces
-  a note still waiting instead of adding another. It ignores a full inbox,
-  because a courtesy note must not fail a move.
+  transaction. It receives a `transfer.Activation` with the imported `sessions`,
+  the extension's `storage` handle, the daemon's `inbox`, and the transaction's
+  connection. Post with `inbox.post_in` on that connection so the input commits
+  with the import. The checklist posts each imported session with open items a
+  note, keyed `input.Latest`, so a retried activation replaces a note still
+  waiting instead of adding another. It ignores a full inbox, because a courtesy
+  note must not fail a move.
 
 List a table that should not move in `exclusions`, with the reason. The transfer
-code does not read them, but
-[`transfer_coverage_test.py`](../test/harness/transfer_coverage_test.py) does:
-every table the daemon creates must be some owner's `Table` or some owner's
-`Excluded`, exactly once, so a new table cannot silently stay behind when its
-session moves. See
+code does not read exclusions, but
+[`transfer_coverage_test.py`](../test/harness/transfer_coverage_test.py) checks
+them. Every table the daemon creates must be some owner's `Table` or some
+owner's `Excluded`, exactly once, so a new table cannot silently stay behind
+when its session moves. See
 [moving a session](../robot-docs/workspaces.md#moving-a-session).
 
 ## Delete rows with the session
@@ -360,8 +367,8 @@ delete's transaction. Every installed extension's cleaner runs, enabled for the
 session or not.
 
 The checklist registers `extension.CleanPlugin(ledger_sql.delete_session)` with
-its generated delete function. An error rolls back the session deletion.
-[Checklist cleanup SQL](../extensions/checklist/src/albedo_ext_checklist/ledger/sql/delete_session.sql)
+its generated delete function. An error rolls back the session deletion. See the
+[checklist cleanup SQL](../extensions/checklist/src/albedo_ext_checklist/ledger/sql/delete_session.sql).
 
 ## Register the extension
 
@@ -370,10 +377,11 @@ Export the constructor from the package's top module,
 `gleam.toml`, import the top module in
 [`apps/albedo/src/albedo/composition/extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam),
 and add its constructor to the first list in `declared()`. Add its name to the
-second list, `default_enabled`, only if every session should have it. The
-checklist is installed but not enabled by default: its hook changes how every
-turn ends. A person enables it per session through `/extensions`, or for every
-session in the global defaults.
+second list, `default_enabled`, only if every session should have it.
+
+The checklist is installed but not enabled by default, because its hook changes
+how every turn ends. A person enables it per session through `/extensions`, or
+for every session in the global defaults.
 
 Clients show each built-in extension on a shelf with a one-line summary from
 [`shelves.gleam`](../apps/albedo/src/albedo/composition/shelves.gleam). An
@@ -391,11 +399,11 @@ nix develop -c test/packages.sh check albedo_ext_<name>
 ## Test it through the daemon
 
 [`checklist_test.py`](../e2e/checklist_test.py) drives each contribution through
-the real daemon with a scripted provider: a cell that calls the binding, the
-command as a session input, the hook's single hold, a move to a peer daemon
+the real daemon with a scripted provider covering a cell that calls the binding,
+the command as a session input, the hook's single hold, a move to a peer daemon
 whose own items already use the moved ids, and deletion. The scripted model
-answers each user message with a Python cell chosen by a marker in the message.
-Enable the extension for a test's session with
+replies to each user message with a Python cell chosen by a marker in the
+message. Enable the extension for a test's session with
 `app.patch_session(session, {"selection": {"extensions": {"checklist": True}}})`.
 
 The [shared harness](../e2e/harness.py) supplies the daemons. Run a file from
@@ -413,10 +421,10 @@ exit
 ```
 
 Rebuild the snapshot after every Gleam or Python change. Run the cleanup command
-even if the scenario fails. Name the file after the extension: `./test.sh`
-selects an end-to-end file whose name shares a word with a changed path. Check
-that each scenario fails when its contribution is removed. Follow the
-[test policy](../robot-docs/writing-tests.md).
+even if the scenario fails. Name the file after the extension, because
+`./test.sh` selects an end-to-end file whose name shares a word with a changed
+path. Check that each scenario fails when its contribution is removed. Follow
+the [test policy](../robot-docs/writing-tests.md).
 
 ## Read settings
 
@@ -449,19 +457,19 @@ extension.SettingsPlugin(settings.declaration(configuration()))
 use prefix <- result.try(settings.load_section(configuration()))
 ```
 
-The web and terminal clients use the declared label, descriptions, types and
+The web and terminal clients use the declared label, descriptions, types, and
 bounds to build a [settings pane](../robot-docs/extensions.md#settings-panes)
-when this extension is enabled globally. Open **settings → extensions →
-greeting** in either client to edit the prefix.
+when this extension is enabled globally. Open **greeting** under **extensions**
+in **settings** in either client to edit the prefix.
 
 To add a service account alongside those fields, give the `oauth.Service` login
-the same provider ID as the section name. Use the service name for its label.
-For example, [Honcho](../extensions/honcho/src/albedo_ext_honcho.gleam)
+the same provider ID as the section name, and use the service name for its
+label. For example, [Honcho](../extensions/honcho/src/albedo_ext_honcho.gleam)
 registers both `SettingsPlugin` and `LoginPlugin` under `honcho`. Both clients
 put the account controls beside its workspace and peer fields.
 
-`settings.load_section` validates the saved section and answers the default when
-the section or key is missing. Invalid saved settings answer an error instead of
+`settings.load_section` validates the saved section and returns the default when
+the section or key is missing. Invalid saved settings return an error instead of
 being replaced. Load settings in callbacks, not in the constructor, so a sealed
 build does not freeze one home's settings. A test that writes settings before
 the daemon boots uses `prepare=lambda app: app.write_extensions(...)` and is
@@ -471,13 +479,18 @@ the daemon boots uses `prepare=lambda app: app.write_extensions(...)` and is
 
 Choose plugin types from the current `Plugin` definition in
 [`extension.gleam`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
-instead of copying an old inventory. Use `ToolPlugin` for static instructions,
-tools, Python modules, and host routes, `CommandPlugin` for static commands, and
-`HookPlugin` for a static hook. Use `ManagedPlugin` when a contribution must be
-prepared before use. Use `OwnedManagedPlugin` when allocated resources must
-survive preparation handoff safely. If a route needs only the values on
-`host.Context`, keep the route in `ToolPlugin` and do not add a managed
-contribution that only returns routes.
+instead of copying an old inventory:
+
+- Use `ToolPlugin` for static instructions, tools, Python modules, and host
+  routes.
+- Use `CommandPlugin` for static commands.
+- Use `HookPlugin` for a static hook.
+- Use `ManagedPlugin` when a contribution must be prepared before use.
+- Use `OwnedManagedPlugin` when allocated resources must survive preparation
+  handoff safely.
+
+If a route needs only the values on `host.Context`, keep the route in
+`ToolPlugin` and do not add a managed contribution that only returns routes.
 
 Keep schema, data migrations, deletion cleanup, and transfer behavior with the
 extension that owns the data. See [migrations](../robot-docs/migrations.md) and
@@ -487,13 +500,14 @@ extension that owns the data. See [migrations](../robot-docs/migrations.md) and
 
 Use [`host.Route`](../packages/albedo_sdk/src/albedo_sdk/host.gleam) for
 Python-to-host calls. A route receives `host.Context`, a method string, and
-dynamically typed arguments. It returns JSON or an error pair. The context
-supplies the extension's storage handle, the session ID, the loaded workspace,
-and the providers from the active composition. Use its supplied callbacks for
-progress and captured user-command output. The providers, the captured output,
-and the other authority-bearing fields are
-[capabilities](../robot-docs/extensions.md#extension-capabilities) the route's
-extension must declare in `uses`. Other session operations and durable
+dynamically typed arguments. It returns JSON or an error pair.
+
+The context supplies the extension's storage handle, the session ID, the loaded
+workspace, and the providers from the active composition. Use its supplied
+callbacks for progress and captured user-command output. The providers, captured
+output, and other authority-bearing fields are
+[capabilities](../robot-docs/extensions.md#extension-capabilities) that the
+route's extension must declare in `uses`. Other session operations and durable
 observations use the
 [typed SDK APIs](../robot-docs/extensions.md#session-data-and-effects).
 

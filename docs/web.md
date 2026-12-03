@@ -38,14 +38,16 @@ npm --prefix web run build
 
 ## Updating
 
-The gateway reads the built web client from disk on each request. A new build
-therefore shows up when you reload the page. The running gateway still needs a
-restart after you upgrade Albedo. The gateway program itself adds the mark that
-tells the page it came from `albedo web`. It also sends headers such as
-`Content-Security-Policy`. An old gateway serves a new page without that mark,
-and the page then shows the pairing screen instead of your sessions.
+The gateway reads the built web client from disk on each request, so a new build
+shows up when you reload the page. However, you still need to restart the
+running gateway after you upgrade Albedo.
 
-These actions restart the gateway for you and keep its options and sign-in key.
+The gateway program adds the mark that tells the page it came from `albedo web`,
+and it sends headers such as `Content-Security-Policy`. If an old gateway serves
+a new page without that mark, the page shows the pairing screen instead of your
+sessions.
+
+These actions restart the gateway for you and keep its options and sign-in key:
 
 - Upgrading the deb, rpm, or Arch package restarts a gateway that runs as a user
   service from that package, such as the service from `albedo web install`.
@@ -54,10 +56,15 @@ These actions restart the gateway for you and keep its options and sign-in key.
   runs an older build or serves older web files. The same happens on
   `albedo web install` and when `albedo` restarts the daemon for a new build.
 
-Some gateways stay running: one in a terminal, one that another service manager
-runs, and one started before you upgraded from a release without the ownership
-check. The CLI cannot stop them, and `albedo web --stop` says which case
-applies. Follow [Stop a gateway by hand](#stop-a-gateway-by-hand).
+The CLI cannot stop three kinds of running gateways:
+
+- a gateway running in a terminal
+- a gateway managed by another service manager
+- a gateway started before you upgraded from a release without the ownership
+  check
+
+In those cases, `albedo web --stop` reports which condition applies. Follow
+[Stop a gateway by hand](#stop-a-gateway-by-hand).
 
 Stopping a gateway that requires sign-in keeps its key. Browsers that signed in
 stay signed in.
@@ -183,15 +190,15 @@ gateway prints links that use addresses other devices can reach.
 ### Put it behind your own proxy
 
 Pass `--public-url` with the address your proxy serves. The printed link and the
-QR code then use that address, and browser sign-in turns on. Set it for any
-proxy.
+QR code then use that address, and browser sign-in turns on. Set `--public-url`
+for any proxy.
 
 The gateway puts its sign-in key in a link only after it checks that the link's
 address reaches this gateway. It checks the public address, the tailnet name,
-and each network address. A link whose check fails is printed without the key,
-with the direct link to sign in from. A proxy that points at another server
-never receives the key. The QR code shows a checked link, and the browser opens
-one.
+and each network address. If a check fails, the gateway prints that address
+without the key alongside the direct sign-in link, so a proxy pointing at
+another server never receives the key. The QR code shows a checked link, and the
+browser opens one.
 
 ```sh
 albedo web --public-url https://albedo.example
@@ -200,9 +207,9 @@ albedo web --public-url https://albedo.example
 A gateway without sign-in and without `--public-url` refuses requests that carry
 a proxy's forwarding headers. It looks for `Forwarded`, `X-Forwarded-*`, and
 `X-Real-IP`. Without this check, a proxy that rewrites `Host` to the loopback
-address would let its remote clients in as local ones. The gateway cannot spot a
-proxy that removes those headers. Set `--public-url` so you do not depend on
-that check.
+address would let its remote clients in as local ones. Because the gateway
+cannot spot a proxy that removes those headers, set `--public-url` so you do not
+depend on that check.
 
 ### Set the browser sign-in requirement
 
@@ -252,10 +259,11 @@ default web address is `https://app.albedo.sh`.
 Follow these steps.
 
 1. On your computer, run `albedo pair --name 'work laptop'`. You can also open
-   **settings → pairing** in the page that `albedo web` serves, type a name, and
-   choose **create invitation**. Both give you an invitation link and a QR code
-   of it. Make the terminal window larger if the code does not fit. When you
-   send the output to a file or another program, the CLI prints only the link.
+   **pairing** under **settings** in the page that `albedo web` serves, type a
+   name, and choose **create invitation**. Both give you an invitation link and
+   a QR code of it. Make the terminal window larger if the code does not fit.
+   When you send the output to a file or another program, the CLI prints only
+   the link.
 2. Open the link in the browser you want to pair. On a phone, you can scan the
    QR code with the camera instead. If you cannot open the link there, open the
    website in that browser instead. Paste the link into the **paste an
@@ -266,21 +274,23 @@ Follow these steps.
 5. Choose **open albedo** after the browser confirms the computer ID.
 
 Keep the invitation link private. Anyone with the link or its QR code can pair.
-The link lasts five minutes and pairs one browser. A new invitation replaces the
-one still waiting.
+The link lasts five minutes and pairs one browser. A new invitation replaces an
+invitation that is still waiting.
 
 The name labels the browser in the list of paired apps. Pick a name you will
 recognize later. If you leave the name blank, the web client uses a browser and
-platform label when it recognizes them. Otherwise it uses `Browser` followed by
+platform label when it recognizes them. Otherwise, it uses `Browser` followed by
 the first eight characters of the pairing ID.
 
 The same browser profile can reopen the website later without a new invitation.
 The browser keeps a key it cannot export and proves it holds that key each time
 it connects. Clearing the website's data deletes the key, and the browser then
-needs a new invitation. Only one tab for a paired browser works at a time. A
-second tab waits until the first tab closes, and then it connects on its own. It
-opens your boards as the first tab last saved them. Pairing needs site storage.
-If the browser blocks it, allow site storage for the website and try again.
+needs a new invitation.
+
+Pairing requires site storage. If the browser blocks it, allow site storage for
+the website and try again. Only one tab for a paired browser works at a time. A
+second tab waits until the first tab closes, then connects on its own and opens
+your boards as the first tab last saved them.
 
 ### Know what a paired app can do
 
@@ -289,11 +299,14 @@ sessions and your files. They can also start work that runs commands on your
 computer as the daemon's user. Pair only with browser profiles you trust with
 that user's access.
 
-A paired app can do everything the page from `albedo web` can do. It can change
-settings, connect provider accounts, create invitations, and manage other paired
-apps. Three kinds of caller can manage pairing. A paired app can. Anyone who can
-open the page from `albedo web` can, and sign-in applies when that gateway
-requires it. The `albedo` CLI on your computer can, when it runs as your user.
+A paired app can do everything the page from `albedo web` can do, including
+changing settings, connecting provider accounts, creating invitations, and
+managing other paired apps. Three kinds of callers can manage pairing:
+
+- a paired app
+- anyone who can open the page from `albedo web`, subject to sign-in when that
+  gateway requires it
+- the `albedo` CLI on your computer, when run as your user
 
 ### Work in a paired browser
 
@@ -304,20 +317,22 @@ of its own.
 Provider sign-in works in a paired browser. A sign-in with a device code works
 as it does on your computer. Some providers send the browser back to an address
 on the daemon's computer, and a browser on another device cannot reach that
-address. For those providers the page shows a paste box by default. After you
+address. For those providers, the page shows a paste box by default. After you
 sign in, paste the code, or the address the page ended on, into that box.
 
 Artifact previews work in a paired browser. A preview runs in a frame with an
 origin of its own, away from the app's key and data. The app fetches the
 artifact's files over the paired connection and hands them to that frame.
 
-A few things an artifact page can do in the page that `albedo web` serves do not
-work in a paired browser. A page cannot move itself to another of its pages from
-a script, for example with `location = './two.html'`. A relative address set
-through a style property at run time, such as
-`element.style.backgroundImage = 'url(./x.png)'`, does not load. The **open in a
-browser tab** action for an artifact does not appear, and browser popout windows
-do not appear either.
+Some artifact features supported by `albedo web` do not work in a paired
+browser:
+
+- A page cannot navigate to another of its pages from a script, for example with
+  `location = './two.html'`.
+- A relative address set through a style property at run time, such as
+  `element.style.backgroundImage = 'url(./x.png)'`, does not load.
+- The **open in a browser tab** action for an artifact and browser popout
+  windows do not appear.
 
 Board layout and drafts stay in each browser. They do not follow you from one
 browser to another.
@@ -328,13 +343,14 @@ The website and Albedo on your computer update separately. The website serves
 its newest page, and your computer runs the Albedo you installed there. A paired
 browser tells you when the two differ.
 
-When the page connects but Albedo on your computer was built for a different
-version of the page, a notice says that the page and Albedo on your computer are
-different versions, and that some things may not work. Everything stays usable.
-Choose **reload** to load the page again. If the notice comes back, update
-Albedo on your computer. See [Install](install.md). Choose **dismiss** to hide
-the notice. It stays hidden in this browser until the page or your computer
-changes version again.
+When the page connects to an Albedo daemon built for a different version of the
+page, a notice says that the page and Albedo on your computer are different
+versions and that some things may not work. Everything stays usable. Choose
+**reload** to load the page again. If the notice comes back, update Albedo on
+your computer. See [Install](install.md).
+
+Choose **dismiss** to hide the notice. It stays hidden in this browser until the
+page or your computer changes version again.
 
 When the two differ so much that the page cannot sign in at all, the page
 reloads once on its own. If that does not help, it shows **different albedo
@@ -354,8 +370,9 @@ albedo pair rename <id> 'old laptop'
 albedo pair revoke <id>
 ```
 
-`albedo pair list` and the **paired apps** list in **settings → pairing** show
-each app's name, pairing date, last connection, and pairing ID.
+`albedo pair list` and the **paired apps** list in **pairing** under
+**settings** show each app's name, pairing date, last connection, and pairing
+ID.
 
 Choose **rename** or run `albedo pair rename` to change a name. The app keeps
 its key and its access.
@@ -365,11 +382,11 @@ the list and its connections close. It needs a new invitation to connect again.
 Removal does not undo work the app already started. Schedules and running work
 continue until you stop them.
 
-To make a browser forget your computer, open that browser and go to **settings →
-connection**. Choose **forget this pairing**, then choose **forget pairing**.
-The browser deletes its key. Your computer still lists the app until you remove
-it. A browser that later pairs with another computer also stays on this
-computer's list until you remove it.
+To make a browser forget your computer, open that browser and go to
+**connection** under **settings**. Choose **forget this pairing**, then choose
+**forget pairing**. The browser deletes its key. Your computer still lists the
+app until you remove it. A browser that later pairs with another computer also
+stays on this computer's list until you remove it.
 
 ### Change the web address or the relay
 
@@ -380,76 +397,94 @@ albedo pair config --relay https://relay.example
 albedo pair config --url default --relay default
 ```
 
+#### Web address
+
 Invitation links open `https://app.albedo.sh` unless you save another web
-address. Use a website you trust. The website serves the code that holds the
-browser's key and shows your data. Set **web address** in **settings → pairing**
-or run `albedo pair config --url <address>` to save an address. Later
-invitations from settings and from the CLI use that address. Run
-`albedo pair --url <address>` to change the address for one invitation only.
+address. Use a website you trust, because the website serves the code that holds
+the browser's key and shows your data.
+
+Set **web address** in **pairing** under **settings** or run
+`albedo pair config --url <address>` to save an address for later invitations
+from settings and the CLI. Run `albedo pair --url <address>` to change the
+address for one invitation only.
+
+#### Automatic and saved relays
 
 The **relay** field and `albedo pair config --relay <origin>` choose the relay
-that paired apps connect through. Unless you choose one or set
-`ALBEDO_IROH_RELAY`, your computer picks the closest of four public relays when
-an invitation first turns pairing on and no app is paired yet. That adds a few
-seconds to that invitation. Until then, settings shows **(chosen when you
-pair)** and `albedo pair config` says the same. With an app already paired, your
-computer keeps the built-in US East relay that app uses. The relays are in US
-East, US West, the EU, and Asia Pacific. n0, the company that makes iroh, runs
-and rate-limits these public relays. If you need more, run your own relay and
-save it here. Settings shows **(automatic)** next to a relay your computer
-picked, and `albedo pair config` prints the same.
+that paired apps connect through.
 
-Your computer keeps that relay. It does not pick again on its own, even after
-you move to another place, because every paired app finds your computer only
-through the relay it paired with. A relay that changed by itself would cut off
-every paired app. To pick again, clear the relay field or run
-`albedo pair config --relay default`. If your computer cannot reach any of the
-public relays when it picks, it uses the US East relay and keeps that one. That
-relay also shows as automatic.
+Unless you choose a relay or set `ALBEDO_IROH_RELAY`, your computer picks the
+closest of four public relays when an invitation first turns pairing on and no
+app is paired yet. That measurement adds a few seconds to that invitation. Until
+then, both settings and `albedo pair config` show **(chosen when you pair)**. If
+an app is already paired, your computer keeps the built-in US East relay that
+app uses.
 
-Change the relay and every paired app disconnects. Each app needs a new
+The four public relays are in US East, US West, the EU, and Asia Pacific. n0,
+the company that makes iroh, runs and rate-limits these public relays. If you
+need higher limits, run your own relay and save its address here. Settings and
+`albedo pair config` mark a relay your computer picked with **(automatic)**.
+
+Your computer keeps that relay and does not pick again on its own, even after
+you move to another place. Every paired app finds your computer only through the
+relay it paired with, so an automatic relay change would cut off every paired
+app. If your computer cannot reach any of the public relays when it picks, it
+uses the US East relay and keeps that one, still marked as automatic. To pick
+again, clear the relay field or run `albedo pair config --relay default`.
+
+#### Moving the relay from a paired browser
+
+Changing the relay disconnects every paired app, and each app needs a new
 invitation after the change. A paired browser that changes the relay in its own
-settings is the exception: it keeps its pairing and moves to the new relay on
+settings is the exception. It keeps its pairing and moves to the new relay on
 its own.
 
-That move happens in steps, and the settings screen shows each one. Your
-computer first connects to the new relay as well, while the old relay keeps
-working. The browser then connects through the new relay and asks your computer
-to finish the move. Only then does your computer drop the old relay, and only
-then does the browser save the new one. If your computer or the browser cannot
-reach the new relay, the screen says so and the old relay stays in use. Nothing
-changes, and the fields keep what you typed. If the connection drops before your
-computer confirms, the screen says the outcome is unknown. The browser keeps
-both relays until it reconnects, and then uses the one your computer kept.
+The move happens in steps, and the settings screen shows each one:
+
+1. Your computer connects to the new relay while the old relay keeps working.
+2. The browser connects through the new relay and asks your computer to finish
+   the move.
+3. Only after that confirmation does your computer drop the old relay, and only
+   then does the browser save the new one.
+
+If your computer or the browser cannot reach the new relay, the settings screen
+reports that failure and the old relay stays in use. Nothing changes, and the
+fields keep what you typed. If the connection drops before your computer
+confirms, the screen says the outcome is unknown. The browser keeps both relays
+until it reconnects, then uses the relay your computer kept.
+
+#### Clearing saved addresses
 
 Clear a field in settings or pass `default` to `albedo pair config` to stop
-using a saved address. The web address returns to `https://app.albedo.sh`. The
-relay returns to the daemon's `ALBEDO_IROH_RELAY` value when that value is set.
-Otherwise your computer measures the public relays again and uses the closest.
-When that relay differs from the one in use, it is a relay change like any
-other: every paired app needs a new invitation, and a paired browser moves in
-steps as described above. The daemon refuses to clear the relay when
-`albedo-iroh` cannot use the `ALBEDO_IROH_RELAY` value, and keeps the relay in
-use. Run `albedo pair config` with no flags to print both addresses and where
-the relay came from.
+using a saved address. The web address returns to `https://app.albedo.sh`.
+
+Clearing the relay returns it to the daemon's `ALBEDO_IROH_RELAY` value when
+that variable is set. Otherwise, your computer measures the public relays again
+and uses the closest one. When that relay differs from the one in use, it
+triggers a relay change like any other. Every paired app needs a new invitation,
+and a paired browser moves in steps as described above.
+
+The daemon refuses to clear the relay when `albedo-iroh` cannot use the
+`ALBEDO_IROH_RELAY` value, and keeps the relay in use. Run `albedo pair config`
+with no flags to print both addresses and where the relay came from.
 
 ### Turn pairing off
 
 Run `albedo pair disable` to turn pairing off. You can also choose **disable**
-and then **disable pairing** in **settings → pairing**. The daemon cancels the
-invitation still waiting and disconnects every paired app. The apps stay on the
-list. Settings then shows **pairing is off**, and `albedo pair list` reports the
-same state.
+and then **disable pairing** in **pairing** under **settings**. The daemon
+cancels any waiting invitation and disconnects every paired app. The apps stay
+on the list. Settings then shows **pairing is off**, and `albedo pair list`
+reports the same state.
 
 The daemon saves this state, and the state survives a restart. Start the daemon
 first if it is down. Create an invitation to turn pairing back on for every
 paired app on the list.
 
 You can also turn pairing off from a paired browser's settings. That browser
-disconnects with the rest. Its settings then show **pairing is off** and say how
-to turn pairing back on from your computer. The browser keeps its key and
+disconnects with the rest. Its settings then show **pairing is off** and explain
+how to turn pairing back on from your computer. The browser keeps its key and
 reconnects once pairing is back on. If the connection closes before your
-computer answers, settings show **connection lost** instead, and the change may
+computer responds, settings show **connection lost** instead, and the change may
 or may not have been saved.
 
 `albedo pair disable` does not stop the gateway. Run `albedo web --stop` for
@@ -462,32 +497,47 @@ the process the daemon runs for pairing, see
 
 ## Find your way around
 
-- **New session**: pick a folder, a provider, a model, and an effort level. A
+Use these features and shortcuts across the web client:
+
+- **New session.** Pick a folder, a provider, a model, and an effort level. A
   folder can be on [another machine](remote-kernels.md).
-- **Chats**: live, with images, `/` commands, and a model picker in the
-  composer.
-- **Tiles**: drag a window to the far left or right edge of a column. Drop when
-  you see a line to add a column and scroll sideways to it. Move a little
-  farther inside for a regular split, or into the middle for a tab. Moving a
-  whole column keeps its width. Hold Shift and roll the wheel down to focus the
-  next column or up for the previous one. Alt+Left and Alt+Right also focus
-  neighbouring windows. The view moves only far enough to show the selection.
-  Hold Ctrl+Shift and roll the wheel down or up to switch boards. Turn on
-  **Focus on hover** in browser settings to select a tile under the pointer
-  without moving the view.
-- **Resize a tile**: hold Ctrl and right-drag from the left or right third of
-  the window. The opposite edge stays put, and neighbouring columns keep their
-  widths. Drag near the board edge to align with it, or near half-width to fit
-  two equal columns and their gutter. Keep dragging to move past a snap. In a
-  stack, grab the top or bottom third to change height, or a corner for both.
-  Drag the horizontal divider near one in the column beside it to line them up.
-  A labeled guide marks the edge or divider while it is snapped. Escape cancels.
-  Drag the ordinary handle between two tiles to snap while trading space only
-  between those two. Double-click the handle to even out the split.
-- **Reviews**: read a turn's changes as highlighted diffs, tie notes to lines, a
-  message, or a window, and send them back as one message.
-- **Artifacts**: [pages Albedo makes for you](../extensions/artifacts/guide.md)
+- **Chats.** Conversations update live and support images, `/` commands, and a
+  model picker in the composer.
+- **Reviews.** Read a turn's changes as highlighted diffs, attach notes to
+  lines, a message, or a window, and send them back as one message.
+- **Artifacts.** [Pages Albedo makes for you](../extensions/artifacts/guide.md)
   open beside the chat that made them.
-- **Everything else**: press `⌘K` for the command palette, or `?` for the keys.
+- **Command palette and shortcuts.** Press `⌘K` for the command palette, or `?`
+  for keyboard shortcuts.
+
+### Move and focus tiles
+
+- **Add a column or split.** Drag a window to the far left or right edge of a
+  column and drop when you see a line to add a column and scroll sideways to it.
+  Move a little farther inside for a regular split, or into the middle for a
+  tab. Moving a whole column keeps its width.
+- **Switch focus.** Hold Shift and roll the wheel down to focus the next column
+  or up for the previous one. Alt+Left and Alt+Right also focus neighbouring
+  windows. The view moves only far enough to show the selection.
+- **Switch boards.** Hold Ctrl+Shift and roll the wheel down or up to switch
+  boards.
+- **Hover focus.** Turn on **Focus on hover** in browser settings to select a
+  tile under the pointer without moving the view.
+
+### Resize a tile
+
+- **Resize one side.** Hold Ctrl and right-drag from the left or right third of
+  the window. The opposite edge stays put, and neighbouring columns keep their
+  widths.
+- **Resize vertically or diagonally.** In a stack, grab the top or bottom third
+  to change height, or grab a corner for both width and height.
+- **Snap and align.** Drag near the board edge to align with it, or near
+  half-width to fit two equal columns and their gutter. Drag a horizontal
+  divider near one in the column beside it to line them up. A labeled guide
+  marks the edge or divider while it is snapped. Keep dragging to move past a
+  snap, or press Escape to cancel.
+- **Trade space between two tiles.** Drag the ordinary handle between two tiles
+  to snap while trading space only between those two. Double-click the handle to
+  even out the split.
 
 ![The web client tiled: three windows side by side.](web-tiling.png)

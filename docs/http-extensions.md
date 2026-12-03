@@ -12,26 +12,30 @@ discoverable through the server and session catalog.
 
 HTTP bearer clients are human operators. Internal model callers use the same
 domain operations with trusted caller context supplied by the runtime. A JSON
-`role`, `caller`, or session ID cannot grant human permission. Core shutdown and
-global credential management cannot be delegated through a page descriptor.
-Disabling a service returns `404` for its HTTP routes.
+`role`, `caller`, or session ID cannot grant human permission. Page descriptors
+cannot delegate core shutdown or global credential management. Disabling a
+service returns `404` for its HTTP routes.
 
 Extension lists use common pagination and may include optional `page` and
-`glance` render hints. Each editable row includes `resource`, containing URL,
-value, and its observed `etag`. Work, paperclip, and schedule item reads are
-canonical item representations. Hook and linked-group reads include runtime
-observations and expose a separate `view=configuration` resource for edits,
-using the session configuration convention. Its validator covers only the
-complete configuration representation, not changing runtime observations.
+`glance` render hints. Each editable row includes `resource`, containing its
+URL, value, and observed `etag`.
 
-Mutation responses contain `resource` and `notification`. Notification has
-`state: "not_requested"|"queued"|"failed"`, with nullable safe `code` and
-`detail`. Multiple targets use `notifications`, one result per target. Creates
-return `201` with `Location`. Edits return `200`. Deletes return `200` when
-reporting a deleted resource or notification outcome, otherwise `204`. A
-committed ledger edit remains successful if notifying an agent fails.
-Secret-generating POSTs have no automatic retry after response loss. The caller
-reads the resource and explicitly rotates if the secret was lost.
+Work, paperclip, and schedule item reads return canonical item representations.
+Hook and linked-group reads include runtime observations alongside a separate
+`view=configuration` resource for edits, matching the session configuration
+convention. The `view=configuration` validator covers only the complete
+configuration representation, not changing runtime observations.
+
+Mutation responses contain `resource` and `notification`. The `notification`
+object has `state: "not_requested"|"queued"|"failed"`, with nullable safe `code`
+and `detail`. Multiple targets use `notifications`, with one result per target.
+Creates return `201` with `Location`, edits return `200`, and deletes return
+`200` when reporting a deleted resource or notification outcome (or `204`
+otherwise). A committed ledger edit remains successful if notifying an agent
+fails.
+
+Secret-generating `POST` operations have no automatic retry after response loss.
+The caller reads the resource and explicitly rotates if the secret was lost.
 
 ## Personas
 
@@ -43,27 +47,27 @@ source files or change existing sessions. See
 [personas](../extensions/personas/README.md) for authoring and limits.
 
 Import requires `If-None-Match: *` for a new or archived head, or the observed
-detail `If-Match` to replace an active head. Invalid input writes nothing. An
-unchanged import retains its revision. Import returns `200` and an ETag, so do
-not automatically replay it after losing the response. Archive uses the exact
+detail `If-Match` to replace an active head. Invalid input writes nothing, and
+an unchanged import retains its revision. Import returns `200` and an ETag, so
+do not automatically replay it after losing the response. Archive uses the exact
 scope and its observed validator, returns `204`, and preserves pinned revisions.
 Export returns standalone Markdown with included blocks flattened into its body.
 
 Creation accepts resolved `prompts` and an independent `assistant_name`, not a
 persona ID. Human selectors load catalog definitions first and submit prompt
-values. Applying preset model/effort defaults sends explicit ordinary fields,
-and core does not infer settings from prompt sources. Sessions pin the content
-before admission. Forks retain checkpoint snapshots, whereas ordinary children
-do not inherit prompt overrides. Resumes and transfers do not consult catalog
-heads. Responses expose bounded prompt metadata, not instruction bodies.
+values. Applying preset model and effort defaults sends explicit ordinary
+fields, and core does not infer settings from prompt sources. Sessions pin the
+content before admission. Forks retain checkpoint snapshots, whereas ordinary
+children do not inherit prompt overrides. Resumes and transfers do not consult
+catalog heads. Responses expose bounded prompt metadata, not instruction bodies.
 
-An idle conditional session configuration PATCH can replace or clear prompts and
-assistant attribution independently. Main prompt text replaces the legacy
-prompt-file path. Compaction-only or identity-only settings keep legacy main
-loading. Model bindings expose read-only `personas.list` and `personas.load`,
-plus explicit prompt-file loading, without catalog mutation. This is not a
-sandbox against a caller with unrestricted host database access. See
-[prompt values](../robot-docs/prompts.md) and
+An idle conditional session configuration `PATCH` can replace or clear prompts
+and assistant attribution independently. Main prompt text replaces the legacy
+prompt-file path, while compaction-only or identity-only settings keep legacy
+main loading. Model bindings expose read-only `personas.list` and
+`personas.load`, plus explicit prompt-file loading, without catalog mutation.
+Those read-only bindings are not a sandbox against a caller with unrestricted
+host database access. See [prompt values](../robot-docs/prompts.md) and
 [session settings](../robot-docs/settings.md).
 
 ## Work
@@ -97,16 +101,17 @@ dismiss, or delete an item under its observed validator.
 [service implementation](../extensions/paperclips/src/albedo_ext_paperclips/service.gleam)
 describe the owners. OpenAPI defines the request and resource fields.
 
-Humans PATCH status to `acknowledged`, `resolved`, or `dismissed`, or supply
+Humans `PATCH` status to `acknowledged`, `resolved`, or `dismissed`, or supply
 `reply`. A reply acknowledges the item and attempts a note to its filing
-session. The reply stays saved when notification fails. DELETE removes the item.
-PATCH with reply cannot also set resolved or dismissed. Human resolution can
-include a resolution note. It never changes the original message. A model's
-resolving session comes from trusted runtime context. DELETE requires
-`If-Match`. Models can file, list, and resolve still-open or acknowledged items
-with a nonempty resolution. Human terminal decisions cannot be overwritten by a
-model. All edits use `If-Match`. Listings use newest-first cursor order and
-global glances.
+session, and the reply stays saved even if notification fails. `PATCH` with
+`reply` cannot also set `resolved` or `dismissed`. Human resolution can include
+a resolution note without changing the original message. `DELETE` removes the
+item and requires `If-Match`.
+
+Models can file, list, and resolve still-open or acknowledged items with a
+nonempty resolution. A model's resolving session comes from trusted runtime
+context, and a model cannot overwrite human terminal decisions. All edits use
+`If-Match`. Listings use newest-first cursor order and global glances.
 
 The CLI accepts `/paperclips acknowledge <id>`, `/paperclips reply <id> <text>`,
 `/paperclips resolve <id> [note]`, `/paperclips dismiss <id>`, and
@@ -118,102 +123,112 @@ the mutation.
 
 The global provider order controls which web-search providers the model tries.
 It lives in `extensions.json`. Items carry name, label, 1-based position, and
-whether the provider is tried. POST takes
+whether the provider is tried. `POST` takes
 `{"change": "up" | "down" | "toggle"}`. A move past either end leaves the order
-unchanged. An unknown name is 404.
+unchanged. An unknown name returns `404`.
 
 ## Schedule
 
-Scheduling is session-scoped. Once jobs cannot repeat. Recurring jobs and
+Scheduling is session-scoped. Once jobs cannot repeat, while recurring jobs and
 heartbeats require a repetition interval. Item patches and deletion use the
 observed `If-Match`.
 
-A prompt-only edit preserves the next delivery time. Changing the delay resolves
-the next time from commit time. OpenAPI defines the fields and interval bounds.
-The
+A prompt-only edit preserves the next delivery time, while changing the delay
+resolves the next time from commit time. OpenAPI defines the fields and interval
+bounds. The
 [schedule service](../extensions/schedule/src/albedo_ext_schedule/service.gleam)
 owns validation and updates.
 
 Once jobs disappear after durable delivery. Once and recurring prompts enter the
 durable inbox and steer a running ordinary turn at its next step. Exclusive
 turns do not admit steering inputs. See
-[inbox delivery](../robot-docs/inbox.md). Heartbeats skip busy sessions. Restart
-resumes the schedule without replaying every missed interval. Session deletion
-removes its jobs.
+[inbox delivery](../robot-docs/inbox.md). Heartbeats skip busy sessions. A
+daemon restart resumes the schedule without replaying every missed interval.
+Session deletion removes its jobs.
 
 ## Linked workspaces
 
-GET requires `workspace` and returns its complete group with bounded remote
-presence facts, paged where necessary. Configuration view contains membership
-and revision without remote presence facts. POST uses that observed
-configuration URL and its `If-Match`, with `other_workspace` and `other_etag`
-from the other group's configuration read. It checks both groups and merges them
-in one owner commit. Stale membership on either side returns `412`. DELETE uses
-the configuration URL plus `member` and checks that member belongs to the
-observed group at commit. The member becomes its own group. Neither operation
-deletes work or memory. Writes are human-only. Notifications to affected open
-sessions are reported separately from the committed group change.
-`notification_count` covers all targets. The response includes up to 200
-outcomes and `truncated` when the list reaches its count or byte bound.
+`GET` requires `workspace` and returns its complete group with bounded remote
+presence facts, paged where necessary. The configuration view returns membership
+and revision without remote presence facts.
+
+Writes are human-only and never delete work or memory:
+
+- `POST` uses the observed configuration URL, its `If-Match`, and
+  `other_workspace` plus `other_etag` from the other group's configuration read.
+  The owner checks both groups, merges them in one commit, and returns `412` if
+  membership on either side is stale.
+- `DELETE` uses the configuration URL plus `member`, checks at commit time that
+  the member belongs to the observed group, and splits that member into its own
+  group.
+
+Responses report notifications to affected open sessions separately from the
+committed group change. `notification_count` covers all targets. The response
+includes up to 200 outcomes and sets `truncated` when the list reaches its count
+or byte bound.
 
 ## Webhooks
 
-A hook targets one session. Its target is immutable. Editable configuration has
-a separate validator from changing delivery observations. Creation and rotation
-return a secret only in that operation response. Stored secrets do not appear in
-ordinary reads, logs, or SSE. Rotation and configuration changes use the
-observed `If-Match`.
+A hook targets one session, and its target is immutable. Editable configuration
+has a separate validator from changing delivery observations. Creation and
+rotation return a secret only in that operation response. Stored secrets do not
+appear in ordinary reads, logs, or SSE. Rotation and configuration changes use
+the observed `If-Match`.
 
 OpenAPI defines configuration fields, input bounds, and secret-generation
 requests. [Webhooks](../extensions/webhooks/README.md) links the signature and
 delivery owners.
 
-Permission reads return false when no setting exists. PATCH accepts explicit
-`agent_manage`, with omission retaining its value. Only humans grant it. Agent
-management remains restricted to that agent's target session. Turning management
-off does not disable hooks or prevent reading that session's own accepted
-delivery payloads. Hook edits use the caller's observed revision, not a revision
-fetched just before overwriting a stale screen.
+Permission reads return `false` when no setting exists. `PATCH` accepts explicit
+`agent_manage`, with omission retaining its value. Only humans can grant
+`agent_manage`, and agent management remains restricted to that agent's target
+session. Turning management off does not disable hooks or prevent reading that
+session's own accepted delivery payloads. Hook edits use the caller's observed
+revision rather than fetching a fresh revision right before the write, which
+could overwrite a stale screen.
 
-Incoming delivery POST has a 65,536-byte raw-body limit. It requires the
-configured HMAC-SHA256 signature and never accepts a bearer token instead.
-Default header is `X-Albedo-Signature` and prefix is `sha256=`. Missing or
-invalid signatures return `403`, without a daemon bearer challenge. Optional
-`X-Albedo-Event-Id`, at most 128 bytes without newlines, deduplicates by hook,
-ID, and body hash. A changed body under that ID returns `409`. Acceptance stores
-the delivery and its durable inbox entry together, then returns `202` with
-`delivery_id`. A full target inbox returns `429`. Unknown or disabled hooks
-return `404`. The pending bound is 1,000 per session.
+Incoming delivery `POST` has a 65,536-byte raw-body limit. It requires the
+configured HMAC-SHA256 signature and never accepts a bearer token instead. The
+default header is `X-Albedo-Signature` and the default prefix is `sha256=`.
+Missing or invalid signatures return `403` without a daemon bearer challenge.
+Optional `X-Albedo-Event-Id`, at most 128 bytes without newlines, deduplicates
+by hook, ID, and body hash, and a changed body under that ID returns `409`.
 
-Delivery lists accept `state=pending|delivered|all`, default all, and common
-pagination. Metadata contains ID, hook ID, target session, receipt and delivery
-timestamps, attempts, and latest deferral reason. Direct delivery reads add
-`payload: { "encoding": "utf8"|"base64", "data": ... }`. Both direct and by-hook
-historical reads remain available after hook deletion. Payloads are external
-data and carry no instruction authority. Deleting a hook retains accepted
-deliveries. Deleting the target session removes its hooks and inbox. An operator
-exposing intake through a reverse proxy allows only the signed POST method, not
-management GET on the same path.
+Acceptance stores the delivery and its durable inbox entry together, then
+returns `202` with `delivery_id`. A full target inbox returns `429`, and unknown
+or disabled hooks return `404`. The pending bound is 1,000 per session.
+
+Delivery lists accept `state=pending|delivered|all`, defaulting to `all`, and
+use common pagination. Metadata contains ID, hook ID, target session, receipt
+and delivery timestamps, attempts, and latest deferral reason. Direct delivery
+reads add `payload: { "encoding": "utf8"|"base64", "data": ... }`. Both direct
+and by-hook historical reads remain available after hook deletion. Payloads are
+external data and carry no instruction authority.
+
+Deleting a hook retains accepted deliveries, while deleting the target session
+removes its hooks and inbox. When exposing webhook intake through a reverse
+proxy, allow only the signed `POST` method and block management `GET` on the
+same path.
 
 ## OpenAI proxy
 
 The optional proxy uses an OpenAI-compatible envelope, including JSON and
-streaming responses. It is stateless with respect to agent sessions: the caller
-supplies history. Its format and body bounds override platform conventions for
-those routes.
+streaming responses. It is stateless with respect to agent sessions because the
+caller supplies the history. Its format and body bounds override platform
+conventions for those routes.
 
 The supported request subset and provider translation belong to
 [the proxy contract](../extensions/proxy/README.md#translation) and the
 [proxy implementation](../extensions/proxy/src/albedo_ext_proxy/extension.gleam).
-User images must be base64 data URLs. Remote image URLs are not fetched. Unknown
-top-level fields are ignored and logged at debug level. Invalid values of
-supported fields return a proxy-format error.
+User images must be base64 data URLs, because remote image URLs are not fetched.
+Unknown top-level fields are ignored and logged at debug level. Invalid values
+of supported fields return a proxy-format error.
 
 Text and reasoning stream as `delta.content` and `delta.reasoning_content`.
 Complete tool calls publish when the turn ends. Provider failure sends an error
 chunk before termination, or a JSON error for a nonstreaming request. The proxy
 uses daemon bearer authentication. An operator may explicitly enable anonymous
-loopback access. That policy never grants access to core or other extension
+loopback access, and that policy never grants access to core or other extension
 routes.
 
 ## Related guides

@@ -8,13 +8,14 @@ before creating a hook.
 
 ## Create a webhook
 
-Open `/webhooks` in the terminal or web client and create a hook for a session:
+Open `/webhooks` in the terminal or web client and create a hook for a session
+with these settings:
 
-- **Name**: unique within the session.
-- **Secret**: generated automatically if left blank, and displayed once on
-  creation or rotation.
-- **Signature header and prefix**: default to `x-albedo-signature` and
-  `sha256=`.
+- **Name.** Choose a name that is unique within the session.
+- **Secret.** Leave this blank to generate a secret automatically. Albedo
+  displays the secret once on creation or rotation.
+- **Signature header and prefix.** By default, these use `x-albedo-signature`
+  and `sha256=`.
 
 Each hook shows its delivery URL after creation. Because the webhook listener
 binds a loopback port on daemon startup, read the current URL from `/webhooks`
@@ -34,24 +35,25 @@ curl -X POST "$WEBHOOK_URL" \
 ```
 
 Accepted requests return `202` with `{"delivery_id": "..."}` and enqueue the
-delivery in the session's inbox.
+delivery in the session's inbox. Deliveries follow these rules:
 
-- `x-albedo-event-id` is optional (1-128 bytes, no newlines). Repeating an event
-  ID with the same body deduplicates the delivery. Reusing an ID with a
-  different body returns `409` (`event_conflict`).
-- Deliveries arrive after the current turn ends and include a preview of up to
-  4,000 characters. The agent can read the full stored payload with
-  `webhooks.delivery(id)`.
-- Received payloads are marked as external data, not instructions from you.
+- **Event deduplication.** `x-albedo-event-id` is optional (1-128 bytes, no
+  newlines). Repeating an event ID with the same body deduplicates the delivery,
+  while reusing an ID with a different body returns `409` (`event_conflict`).
+- **Turn delivery.** Deliveries arrive after the current turn ends and include a
+  preview of up to 4,000 characters. The agent can read the full stored payload
+  with `webhooks.delivery(id)`.
+- **Untrusted source.** Albedo marks received payloads as external data, not
+  instructions from you.
 
 ## Tell the agent what hooks are for
 
 Explain what incoming hooks mean in the session that owns them:
 
-> i hooked ci up to you. when a run on main fails, look at what broke and tell
-> me what happened. ignore green runs.
+> I hooked CI up to you. When a run on main fails, look at what broke and tell
+> me what happened. Ignore green runs.
 
-> keep a short log of version and timestamp in `deploys.md` whenever the deploy
+> Keep a short log of version and timestamp in `deploys.md` whenever the deploy
 > hook fires.
 
 ## Rotate secrets and agent management

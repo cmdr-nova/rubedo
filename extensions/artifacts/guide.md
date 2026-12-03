@@ -1,8 +1,8 @@
 # Artifacts
 
-An artifact is a versioned web page Albedo builds for you: a chart, diagram,
-prototype, comparison, small tool, or built app. It opens beside the chat in the
-web client, and as a browser link in the terminal client.
+An artifact is a versioned web page Albedo builds for you, such as a chart,
+diagram, prototype, comparison, small tool, or built app. It opens beside the
+chat in the web client, and as a browser link in the terminal client.
 
 The `artifacts` extension is enabled by default. Every version is kept, and
 artifacts outlive their originating session.
@@ -12,13 +12,13 @@ artifacts outlive their originating session.
 Albedo makes an artifact unprompted when interactive output beats prose, or you
 can ask for one directly:
 
-> put these three layouts side by side in an artifact.
+> Put these three layouts side by side in an artifact.
 
-> chart this benchmark output so i can toggle machines and compare runs.
+> Chart this benchmark output so I can toggle machines and compare runs.
 
-> build a small tool where i paste an access log and see the slowest requests.
+> Build a small tool where I paste an access log and see the slowest requests.
 
-> make an artifact tracking open issues on this repo and keep it open on the
+> Make an artifact tracking open issues on this repo and keep it open on the
 > side.
 
 ![An artifact titled Build times: three tiles for the median, the slowest run and the number of runs, over a line chart of three machines across fourteen days.](artifact-chart.png)
@@ -47,22 +47,24 @@ Artifacts can communicate with the chat:
 Artifact pages run in a sandbox with network access and no access to Albedo or
 local files:
 
-- **Self-fetching**: a page can poll public APIs or endpoints reachable from
+- **Self-fetching.** A page can poll public APIs or endpoints reachable from
   your browser.
-- **Daemon updates**: for repository, database, or remote data, ask Albedo to
+- **Daemon updates.** For repository, database, or remote data, ask Albedo to
   update the artifact or put it on a
-  [schedule](../../docs/agents-and-worktrees.md):
+  [schedule](../../docs/agents-and-worktrees.md) such as
   `/schedule add every:3600 refresh the build-times artifact`.
 
 ## Open, find, and delete
 
-- **Web client**: new artifacts open beside the chat (or inside it on a phone).
+Open and manage artifacts in either client:
+
+- **Web client.** New artifacts open beside the chat, or inside it on a phone.
   Press `a` or run **artifact: open...** in the command palette to switch
-  artifacts. **artifact: delete...** permanently deletes an artifact and all of
-  its versions.
-- **Terminal client**: the transcript shows
-  `↗ open artifact albedo made for you: <title>`. Open it to view in your
-  browser, and the tab reloads as new versions publish.
+  artifacts. Run **artifact: delete...** to permanently delete an artifact and
+  all of its versions.
+- **Terminal client.** The transcript shows
+  `↗ open artifact albedo made for you: <title>`. Open that link to view the
+  artifact in your browser, and the tab reloads as new versions publish.
 
 ## Limits
 

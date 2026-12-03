@@ -19,9 +19,12 @@ nix profile install git+https://tangled.org/okami.mom/albedo
 albedo
 ```
 
-The package installs `albedo` and four more commands. `albedo-tui` opens the
-terminal client. `albedo-web` serves the web client. `albedo-acp` speaks ACP
-over stdio. `albedo-server` runs the daemon in the foreground.
+The package installs `albedo` and four supporting commands:
+
+- `albedo-tui` opens the terminal client.
+- `albedo-web` serves the web client.
+- `albedo-acp` speaks ACP over stdio.
+- `albedo-server` runs the daemon in the foreground.
 
 To declare Albedo in your configuration and run its daemon as a login service,
 see [Manage Albedo with home-manager](home-manager.md).
@@ -53,18 +56,23 @@ albedo
 ```
 
 `go install` puts all five commands in `~/go/bin` by default. Keep them together
-and put that directory on your `PATH`. If your update script builds only
-`./cmd/albedo`, change it to `./cmd/albedo...` before upgrading. The `-ldflags`
-part tells the client where the checkout is, because the daemon runs from it:
-keep the checkout, and keep `gleam` on your `PATH`. If you move the checkout,
-set `ALBEDO_ROOT` to its new path. Run `uv sync --locked --project python` again
-when an update changes `python/pyproject.toml` or `python/uv.lock`. If you use
-the web client, also rebuild it and restart the gateway after an update. See
-[Updating the web client](web.md#updating).
+and put that directory on your `PATH`. The `-ldflags` argument tells the client
+where the checkout is, because the daemon runs from that checkout. Keep the
+checkout in place and keep `gleam` on your `PATH`. If you move the checkout, set
+`ALBEDO_ROOT` to its new path.
 
-Run the Cargo build again each time you update Albedo. After you install, run
-[`albedo pair`](web.md#pair-a-browser-on-another-device) to pair a browser on
-another device with this computer.
+When you update from a checkout:
+
+- If your update script builds only `./cmd/albedo`, change it to
+  `./cmd/albedo...` before upgrading.
+- Run the Cargo build again each time you update Albedo.
+- When an update changes `python/pyproject.toml` or `python/uv.lock`, run
+  `uv sync --locked --project python` again.
+- If you use the web client, rebuild it and restart the gateway after an update.
+  See [Updating the web client](web.md#updating).
+
+After you install, run [`albedo pair`](web.md#pair-a-browser-on-another-device)
+to pair a browser on another device with this computer.
 
 ## First run
 
@@ -84,7 +92,7 @@ the commands.
 ## Optional: code review images
 
 The `view` extension lets an agent review their own changes as highlighted
-images. It is part of the Nix package. From a checkout it needs `cargo`:
+images. It is part of the Nix package. From a checkout, it needs `cargo`:
 
 ```sh
 native/render/install.sh   # then enable view in /extensions

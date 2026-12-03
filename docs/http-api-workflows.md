@@ -30,12 +30,12 @@ identified input recovery, stream reconnection, and history reconciliation.
 1. Read `GET /sessions/{session_id}/configuration`, retaining its ETag alongside
    the values shown to the user.
 2. Send `PATCH` to that URL with `Content-Type: application/merge-patch+json`
-   and `If-Match` set to the observed ETag. Omit unchanged fields. Send null
-   only for nullable fields that the edit clears.
-3. Consume the returned `resource.value` and `resource.etag`. Read `application`
-   to determine whether the desired composition differs from the loaded one.
-   Editing does not reload the session.
-4. On 412, show that the observation changed and refresh it. Do not silently
+   and `If-Match` set to the observed ETag. Omit unchanged fields, and send
+   `null` only for nullable fields that the edit clears.
+3. Update local state with the returned `resource.value` and `resource.etag`.
+   Read `application` to determine whether the desired composition differs from
+   the loaded one. Editing configuration does not reload the session.
+4. On `412`, show that the observation changed and refresh it. Do not silently
    reapply the edit with a newer validator.
 
 Move a workspace separately with `POST /sessions/{session_id}/workspace`, the
@@ -45,19 +45,19 @@ observed configuration validator, and the observed family revision.
 
 Retain the original ID and immutable intent when a connection fails. Read the
 identified resource before creating another operation. If no receipt is found
-and the identity remains admissible, repeat the identical PUT with the same ID.
-A conflict means that ID belongs to a different intent. An expired identity must
-not be silently replaced to replay uncertain work.
+and the identity remains admissible, repeat the identical `PUT` with the same
+ID. A conflict means that ID belongs to a different intent. Do not silently
+replace an expired identity to replay uncertain work.
 
 Inputs use `GET /sessions/{session_id}/inputs/{input_id}`. Compactions use
 `GET /sessions/{session_id}/compactions/{action_id}`. A running compaction needs
-another receipt read. A completed receipt carries the domain result, which may
-be failed even though HTTP admission succeeded. An interrupted compaction has
-uncertain effects and is never automatically replayed. Inspect configuration and
-context before explicitly requesting new work.
+another receipt read. A completed receipt carries the domain result, which can
+report failure even though HTTP admission succeeded. An interrupted compaction
+has uncertain effects, so never replay it automatically. Inspect configuration
+and context before explicitly requesting new work.
 
 The [compaction receipt scenarios](../e2e/compaction_receipts_test.py) cover
 identity conflicts, retained selection on failure, and restart interruption.
 [HTTP API behavior](http-api-design.md#reload-kernel-upgrade-and-compaction)
 defines retention and the limits of recovery. Reload and kernel operations have
-no durable action receipt and must not be automatically replayed.
+no durable action receipt, so clients must not replay them automatically.
