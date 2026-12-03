@@ -7,18 +7,18 @@ proxy that ignores Range; these tests exercise those responses locally.
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
-import subprocess
-import urllib.parse
 import unittest
+import urllib.parse
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,10 +26,10 @@ sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(ROOT / "test"))
 
 import albedo_ssh  # noqa: E402
+import scratch  # noqa: E402
 from albedo_api import PythonApi  # noqa: E402
 from albedo_capture import Capture  # noqa: E402
 from albedo_plugins import colab  # noqa: E402
-import scratch  # noqa: E402
 
 scratch.claim("harness")
 
@@ -274,7 +274,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         argv = albedo_ssh.base("colab-gpu-t4-1")
         options = [argv[i + 1] for i, arg in enumerate(argv) if arg == "-o"]
         self.assertTrue(options[0].startswith("ProxyCommand="))
-        self.assertIn("-m albedo_plugins.ws", options[0])
+        self.assertIn("-m albedo_ws", options[0])
         self.assertLess(
             options.index("StrictHostKeyChecking=no"),
             options.index("StrictHostKeyChecking=accept-new"),

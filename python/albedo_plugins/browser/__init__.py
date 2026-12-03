@@ -19,6 +19,8 @@ from types import ModuleType
 from typing import TYPE_CHECKING
 
 import albedo_trace
+from albedo_ws import ConnectionClosed as _ConnectionClosed  # noqa: F401
+from albedo_ws import SimpleWebSocketClient as _SimpleWebSocketClient  # noqa: F401
 
 from . import hooks
 from .errors import (

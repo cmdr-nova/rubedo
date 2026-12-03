@@ -1,6 +1,6 @@
 """A small asyncio WebSocket client, and a stdio bridge for ssh's ProxyCommand.
 
-    python -m albedo_plugins.ws    # ALBEDO_WS_URL, and ALBEDO_WS_HEADERS as a JSON object
+    python -m albedo_ws    # ALBEDO_WS_URL, and ALBEDO_WS_HEADERS as a JSON object
 
 The bridge copies stdin to binary messages and messages to stdout until either
 side ends. The url and headers travel in the environment because they carry
@@ -11,15 +11,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from dataclasses import dataclass
 import hashlib
 import json
 import os
 import struct
 import sys
 import urllib.parse
+from dataclasses import dataclass
 
-from albedo_plugins import proxy as albedo_proxy
+import albedo_proxy
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 HTTP_READ_LIMIT = 64 * 1024

@@ -120,8 +120,7 @@ polls and sign-in exchanges the same way. The HTTP client's
 [connection coordinator](../packages/albedo_http/src/albedo_http/connect.gleam)
 negotiates the tunnel before destination TLS, and connection pool keys include
 the route. The Discord helper and Colab's SSH bridge receive the route in
-`ALBEDO_OUTBOUND_PROXY`, read by
-[`albedo_plugins.proxy`](../python/albedo_plugins/proxy.py).
+`ALBEDO_OUTBOUND_PROXY`, read by [`albedo_proxy`](../python/albedo_proxy.py).
 
 ## Related pages
 

@@ -11,8 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Never, SupportsIndex
 
-from albedo_plugins.ws import ConnectionClosed, SimpleWebSocketClient
-
+from . import _ConnectionClosed as ConnectionClosed
+from . import _SimpleWebSocketClient as SimpleWebSocketClient
 from .errors import (
     BrowserError,
     CommandTimeout,

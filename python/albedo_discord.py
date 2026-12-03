@@ -23,8 +23,8 @@ import urllib.parse
 import urllib.request
 from typing import Any, TypedDict
 
-from albedo_plugins import proxy as albedo_proxy
-from albedo_plugins.ws import ConnectionClosed, SimpleWebSocketClient
+import albedo_proxy
+from albedo_ws import ConnectionClosed, SimpleWebSocketClient
 
 DEFAULT_API = "https://discord.com/api/v10"
 DISCORD_CDN = "https://cdn.discordapp.com"

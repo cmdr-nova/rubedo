@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
 from albedo_plugins.browser.errors import ConnectionLost, EventOverflow  # noqa: E402
 from albedo_plugins.browser.transport import Connection  # noqa: E402
-from albedo_plugins.ws import SimpleWebSocketClient  # noqa: E402
+from albedo_ws import SimpleWebSocketClient  # noqa: E402
 
 
 class BrowserEventTest(unittest.IsolatedAsyncioTestCase):

@@ -7,16 +7,16 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import struct
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PRIV = ROOT / "python"
 sys.path.insert(0, str(PRIV))
 
-from albedo_plugins.ws import SimpleWebSocketClient  # noqa: E402
+from albedo_ws import SimpleWebSocketClient  # noqa: E402
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -126,7 +126,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
                 "-m",
-                "albedo_plugins.ws",
+                "albedo_ws",
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -153,7 +153,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
-            "albedo_plugins.ws",
+            "albedo_ws",
             stdin=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
             env={**environment, "PYTHONPATH": str(PRIV)},

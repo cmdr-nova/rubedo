@@ -3,7 +3,7 @@
 The account is the one `/login colab` saved. The daemon owns its tokens: the
 kernel asks the `colab.account` host route for a fresh access token and never
 reads creds.json. A runtime is reached through the ssh-over-websocket proxy
-Colab exposes, run as ssh's ProxyCommand by `albedo_plugins.ws` (see `connect`).
+Colab exposes, run as ssh's ProxyCommand by `albedo_ws` (see `connect`).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import albedo_proc
-from albedo_plugins import proxy as albedo_proxy
+import albedo_proxy
 import albedo_ssh
 from albedo_api import Host, PythonApi, Record
 from albedo_plugins.remote import RemoteError, remote
@@ -558,7 +558,7 @@ async def connect(
 ) -> Any:
     """Connect `remote` to a Colab runtime and return the RemoteConnection.
 
-    ssh runs `python -m albedo_plugins.ws` as its ProxyCommand, bridging stdio to the
+    ssh runs `python -m albedo_ws` as its ProxyCommand, bridging stdio to the
     runtime's websocket proxy. The proxy url and token come from a fresh listing
     (they expire) and reach the bridge through its environment, never a command
     line. Nothing is written to ~/.ssh/config.
@@ -577,7 +577,7 @@ async def connect(
             "",
         )
     )
-    proxy = f"{shlex.quote(albedo_proc.named_python('colab'))} -m albedo_plugins.ws".replace(
+    proxy = f"{shlex.quote(albedo_proc.named_python('colab'))} -m albedo_ws".replace(
         "%", "%%"
     )
     host = _host(live.id)
