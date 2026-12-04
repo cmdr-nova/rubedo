@@ -106,6 +106,17 @@ pub fn settings_route(
   sections: List(String),
   keys: List(String),
 ) -> host.Route {
+  settings_tables_route(namespace, sections, keys, [])
+}
+
+/// `settings_route` that also reads the named tables of strings
+/// (`settings.map` fields), each answered as a JSON object.
+pub fn settings_tables_route(
+  namespace: String,
+  sections: List(String),
+  keys: List(String),
+  tables: List(String),
+) -> host.Route {
   #(namespace, fn(_, method, arguments) {
     use _ <- result.try(case method == namespace <> ".settings" {
       True -> Ok(Nil)
@@ -136,17 +147,32 @@ pub fn settings_route(
       })
       |> result.map_error(invalid),
     )
-    list.try_fold(keys, [], fn(fields, key) {
+    let read = fn(fields, key, decoder, kind) {
       case dict.get(values, key) {
         Error(Nil) -> Ok(fields)
         Ok(raw) ->
-          decode.run(raw, decode.string)
-          |> result.map(fn(value) { [#(key, json.string(value)), ..fields] })
+          decode.run(raw, decoder)
+          |> result.map(fn(value) { [#(key, value), ..fields] })
           |> result.replace_error(#(
             "invalid",
-            namespace <> "." <> key <> " must be a string",
+            namespace <> "." <> key <> " must be " <> kind,
           ))
       }
+    }
+    let table =
+      decode.dict(decode.string, decode.string)
+      |> decode.map(fn(table) {
+        dict.to_list(table)
+        |> list.map(fn(entry) { #(entry.0, json.string(entry.1)) })
+        |> json.object
+      })
+    use strings <- result.try(
+      list.try_fold(keys, [], fn(fields, key) {
+        read(fields, key, decode.map(decode.string, json.string), "a string")
+      }),
+    )
+    list.try_fold(tables, strings, fn(fields, key) {
+      read(fields, key, table, "a table of strings")
     })
     |> result.map(json.object)
   })

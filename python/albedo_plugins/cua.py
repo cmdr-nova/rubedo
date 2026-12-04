@@ -3,7 +3,8 @@
 The plugin speaks MCP JSON-RPC 2.0 over a persistent `cua-driver mcp` stdio
 subprocess per kernel session, so snapshot element tokens and session state stay
 alive across cells and are reaped automatically when the kernel exits or calls
-`await cua.close()`.
+`await cua.close()`. Cua Spaces, over cua-spacesd rather than the driver, live in
+`cua_spaces` and appear as `cua.spaces`.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import albedo_hook as hook
 import albedo_trace
 from albedo_api import HostError, HostNow, PythonApi, Record, check_timeout
 from albedo_api import nested_record as _record
+from albedo_plugins import cua_spaces
 
 STARTUP_TIMEOUT = 15.0
 CALL_TIMEOUT = 60.0
@@ -412,14 +414,20 @@ def _as_observation(raw: dict[str, Any]) -> Observation:
 _settings_call: HostNow | None = None
 
 
-def _settings() -> dict[str, str]:
+def _section() -> dict[str, Any]:
+    """The `cua` settings the host reads from extensions.json (`cua.settings`)."""
     if _settings_call is None:
         return {}
     try:
-        section = _settings_call("cua.settings", {})
+        return cast(dict[str, Any], _settings_call("cua.settings", {}))
     except HostError as error:
         raise CuaError(str(error), code="invalid_settings") from error
-    settings = cast(dict[str, str], section)
+
+
+def _settings() -> dict[str, str]:
+    """The driver's executable and socket; a blank one raises CuaError."""
+    section = _section()
+    settings = {key: section[key] for key in ("executable", "socket") if key in section}
     for key, value in settings.items():
         if not value.strip():
             raise CuaError(
@@ -1135,7 +1143,9 @@ def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
 
 
 class Cua:
-    """Native desktop GUI control backed by `cua-driver`."""
+    """Native desktop GUI control backed by `cua-driver`, and Cua Spaces as `cua.spaces`."""
+
+    spaces = cua_spaces.Spaces()
 
     def configure(
         self,
@@ -2049,7 +2059,7 @@ class Cua:
             "start_recording(), stop_recording(), recording_state(), "
             "render(), find(), one(), click(), double_click(), right_click(), "
             "move(), drag(), scroll(), type_text(), set_value(), press_key(), "
-            "hotkey(), menu(), frame(), verify(), tools(), call(), configure(), close()>"
+            "hotkey(), menu(), frame(), verify(), tools(), call(), configure(), close(), spaces>"
         )
 
 
@@ -2059,6 +2069,7 @@ sys.modules["cua"] = sys.modules[__name__]
 
 async def _cleanup() -> None:
     await _CLIENT.close()
+    await cua_spaces.close_all()
 
 
 def setup(api: PythonApi) -> dict[str, object]:
