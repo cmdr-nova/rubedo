@@ -1,0 +1,73 @@
+package tui
+
+import (
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+func TestMCPOAuthDisabledDisablesSignIn(t *testing.T) {
+	off := false
+	on := true
+	disabled := capabilityItem{
+		ID:     "plain",
+		Title:  "plain",
+		Detail: "http · https://plain.example/mcp",
+		Server: config.MCPServer{
+			Type:  "http",
+			URL:   "https://plain.example/mcp",
+			OAuth: &off,
+		},
+		Secrets: daemon.MCPSecretNames{
+			Auth: daemon.MCPAuth{State: "signed_in", Account: "stale@example.com"},
+		},
+	}
+	enabled := capabilityItem{
+		ID:     "oauth",
+		Title:  "oauth",
+		Detail: "http · https://oauth.example/mcp",
+		Server: config.MCPServer{
+			Type:  "http",
+			URL:   "https://oauth.example/mcp",
+			OAuth: &on,
+		},
+	}
+	defaulted := capabilityItem{
+		ID:     "default",
+		Title:  "default",
+		Detail: "http · https://default.example/mcp",
+		Server: config.MCPServer{
+			Type: "http",
+			URL:  "https://default.example/mcp",
+		},
+	}
+
+	if canSignIn(disabled) {
+		t.Fatal("oauth: false server must not be sign-in capable")
+	}
+	if !canSignIn(enabled) || !canSignIn(defaulted) {
+		t.Fatal("oauth: true or omitted HTTP server must stay sign-in capable")
+	}
+
+	m := capsModel("mcp", 100, 30, []capabilityItem{disabled}, true, nil)
+	if hints := m.signInHints(disabled); len(hints) != 0 {
+		t.Fatalf("oauth: false server advertised sign-in hints: %+v", hints)
+	}
+	rows := strings.Join(m.signInRows(disabled, 60), "\n")
+	if !strings.Contains(rows, "none") || strings.Contains(rows, "stale@example.com") {
+		t.Fatalf("unexpected sign-in rows for oauth: false server: %q", rows)
+	}
+
+	// ctrl+l must not start a sign-in, and ctrl+u must not ask to sign out.
+	m, cmd := m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
+	if m.SignIn != nil || cmd != nil {
+		t.Fatalf("ctrl+l started sign-in for oauth: false server: %+v", m.SignIn)
+	}
+	m, cmd = m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	if m.Confirming() || cmd != nil {
+		t.Fatal("ctrl+u prompted sign-out for oauth: false server")
+	}
+}

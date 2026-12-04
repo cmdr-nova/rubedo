@@ -2,6 +2,7 @@ package config
 
 type MCPServer struct {
 	Enabled           *bool                        `json:"enabled,omitempty"`
+	OAuth             *bool                        `json:"oauth,omitempty"`
 	Headers           map[string]map[string]string `json:"headers,omitempty"`
 	Env               map[string]map[string]string `json:"env,omitempty"`
 	Type              string                       `json:"type"`

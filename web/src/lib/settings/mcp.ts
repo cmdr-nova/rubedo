@@ -61,7 +61,7 @@ export const needsSignIn = (s: McpServer) =>
 export function tone(s: McpServer): ServerTone {
   if (!s.enabled) return 'off';
   if (needsSignIn(s)) return 'attention';
-  if (s.auth.state === 'signed_in') return 'ok';
+  if (oauthCapable(s) && s.auth.state === 'signed_in') return 'ok';
   return 'idle';
 }
 
@@ -648,12 +648,14 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
     ),
   };
   if (Object.keys(secrets).length) patch.secrets = secrets;
-  // the saved sign-in belongs to the old address; sign out so the card is honest
+  // the saved sign-in belongs to the old address, or OAuth was turned off;
+  // sign out so stale tokens do not stay behind
   if (
     editing &&
     http &&
     editing.auth.state === 'signed_in' &&
-    (editing.url ?? '') !== d.url.trim()
+    ((editing.url ?? '') !== d.url.trim() ||
+      (editing.oauth && d.signIn === 'none'))
   )
     patch.secrets = { ...patch.secrets, oauth: null };
   return patch;

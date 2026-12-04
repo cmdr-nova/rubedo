@@ -494,19 +494,22 @@ fn server_url(home: String, name: String) -> Result(String, Failure) {
         True -> Error(Failed("no MCP server is named " <> name))
         False ->
           case decode.run(server, http_server_decoder()) {
-            Ok(url) -> Ok(url)
+            Ok(#(url, True)) -> Ok(url)
+            Ok(#(_, False)) ->
+              Error(Failed("OAuth sign-in is disabled for this server"))
             Error(_) -> Error(Failed("only HTTP MCP servers sign in"))
           }
       }
   }
 }
 
-fn http_server_decoder() -> decode.Decoder(String) {
+fn http_server_decoder() -> decode.Decoder(#(String, Bool)) {
   use kind <- decode.field("type", decode.string)
   use url <- decode.field("url", decode.string)
+  use oauth <- decode.optional_field("oauth", True, decode.bool)
   case kind {
-    "http" -> decode.success(url)
-    _ -> decode.failure(url, "HTTP server")
+    "http" -> decode.success(#(url, oauth))
+    _ -> decode.failure(#(url, oauth), "HTTP server")
   }
 }
 

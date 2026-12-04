@@ -160,6 +160,15 @@ test('tone covers off, attention, ok, idle', () => {
   assert.equal(tone(server({ auth: { state: 'needs_sign_in' } })), 'attention');
   assert.equal(tone(server({ auth: { state: 'signed_in' } })), 'ok');
   assert.equal(tone(server()), 'idle');
+  // a non-OAuth server stays idle even with a leftover signed_in record
+  assert.equal(
+    tone(server({ oauth: false, auth: { state: 'signed_in' } })),
+    'idle',
+  );
+  assert.equal(
+    tone(server({ bearer_token_env_var: 'T', auth: { state: 'signed_in' } })),
+    'idle',
+  );
 });
 
 test('chip precedence', () => {
@@ -657,6 +666,24 @@ test('patchFor: none turns oauth off, drops a stored token, and round-trips', ()
   const off = server({ oauth: false });
   assert.equal(draftFor(off).signIn, 'none');
   assert.equal(patchFor(draftFor(off), off).oauth, false);
+  // switching a signed-in OAuth server to none signs it out; keeping none does not
+  const signedIn = server({
+    auth: {
+      state: 'signed_in',
+      account: 'a',
+      expires_at: null,
+      scope: null,
+      step_up: null,
+      reason: null,
+      client: null,
+    },
+  });
+  assert.equal(
+    patchFor({ ...draftFor(signedIn), signIn: 'none' }, signedIn).secrets.oauth,
+    null,
+  );
+  const alreadyOff = server({ oauth: false, auth: signedIn.auth });
+  assert.equal(patchFor(draftFor(alreadyOff), alreadyOff).secrets, undefined);
   // every other choice, and every stdio server, keeps oauth on
   for (const signIn of ['oauth', 'bearer', 'bearer-env'])
     assert.equal(patchFor({ ...draftFor(off), signIn }, off).oauth, true);

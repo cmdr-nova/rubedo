@@ -24,7 +24,7 @@ The `mcp` settings section in
 - `stdio` servers require `command` and accept `args`, `cwd`, and `env`.
 - `http` servers require `url` and accept `headers`, `bearerTokenEnvVar`, and
   `oauth`. `oauth` defaults to true; false keeps the transport from ever signing
-  in, and stdio servers refuse it.
+  in, and stdio servers refuse `false`.
 - Environment and header values can be literal strings or `{"env": "VAR"}`
   references.
 - Servers default to enabled, and `enabledTools` and `disabledTools` filter

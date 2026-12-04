@@ -119,6 +119,7 @@ func init() {
 			return m.View()
 		}},
 		tuishots.State{Name: "mcp-signed-in", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", Scope: "read offline_access", Client: "registered", ExpiresAt: capsExpiry}), true, nil)},
+		tuishots.State{Name: "mcp-oauth-off", View: capsShot("mcp", capsOAuthOffServers(), true, nil)},
 		tuishots.State{Name: "mcp-step-up", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", StepUp: "read offline_access admin", ExpiresAt: capsExpiry}), true, nil)},
 		tuishots.State{Name: "mcp-confirm-sign-out", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", ExpiresAt: capsExpiry}), true, nil, chord('u'))},
 	)
@@ -170,6 +171,15 @@ var capsExpiry = time.Date(2026, 10, 14, 15, 42, 0, 0, time.Local)
 func capsOAuthServers(auth daemon.MCPAuth) []capabilityItem {
 	items := capsServers()
 	items[0].Secrets = daemon.MCPSecretNames{Auth: auth}
+	return items
+}
+
+// capsOAuthOffServers has docs configured with oauth: false and no bearer token.
+func capsOAuthOffServers() []capabilityItem {
+	items := capsServers()
+	off := false
+	items[0].Server.OAuth = &off
+	items[0].Secrets = daemon.MCPSecretNames{}
 	return items
 }
 

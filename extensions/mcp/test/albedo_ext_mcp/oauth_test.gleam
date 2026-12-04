@@ -74,6 +74,53 @@ fn write_creds(home: String, document: Dynamic) -> Nil {
   Nil
 }
 
+fn write_extensions(home: String, document: Dynamic) -> Nil {
+  let text = types.encode_value(document) |> json.to_string
+  let assert Ok(Nil) =
+    albedo_file.write_private(
+      albedo_file.join(home, "extensions.json"),
+      bit_array.from_string(text),
+    )
+  Nil
+}
+
+pub fn discover_refuses_servers_with_oauth_disabled_test() -> Nil {
+  use home <- with_temp_home("oauth_disabled")
+  write_extensions(
+    home,
+    obj([
+      #(
+        "mcp",
+        obj([
+          #(
+            "servers",
+            obj([
+              #(
+                "web",
+                obj([
+                  #("type", dynamic.string("http")),
+                  #("url", dynamic.string("https://mcp.example/mcp")),
+                  #("oauth", dynamic.bool(False)),
+                ]),
+              ),
+              #(
+                "local",
+                obj([
+                  #("type", dynamic.string("stdio")),
+                  #("command", dynamic.string("mcp-server")),
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    ]),
+  )
+  assert oauth.discover(home, "web")
+    == Error("OAuth sign-in is disabled for this server")
+  assert oauth.discover(home, "local") == Error("only HTTP MCP servers sign in")
+}
+
 pub fn only_bearer_tokens_are_sent_test() -> Nil {
   assert oauth.sendable(tokens([]))
   list.each(["bearer", "Bearer", "BEARER"], fn(kind) {

@@ -372,7 +372,7 @@ func (m CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel, 
 			return m.startSignIn(item)
 		}
 	case "ctrl+u":
-		if mcp && ok && item.Secrets.Auth.State == "signed_in" {
+		if mcp && ok && canSignIn(item) && item.Secrets.Auth.State == "signed_in" {
 			m.confirm.Ask(actionSignOut, item.ID, "sign out", fmt.Sprintf("Its tools stop working until you sign in again. Sign out of %s?", item.Title))
 		}
 	case "ctrl+t":

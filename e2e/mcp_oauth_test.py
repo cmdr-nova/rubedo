@@ -168,7 +168,23 @@ class McpOAuthTests(unittest.TestCase):
 
     def test_oauth_off_never_signs_in(self):
         # With sign-in set to none, a 401 is a failed connection, not a
-        # request to sign in: no discovery, no registration, no prompt.
+        # request to sign in: the save probe fails, and even saved without
+        # probing there is no discovery, no registration, no prompt, and a
+        # direct login request is refused.
+        with self.assertRaises(urllib.error.HTTPError) as refused_save:
+            self.patch(
+                {
+                    "web": {
+                        "transport": "http",
+                        "url": self.server.url,
+                        "oauth": False,
+                    }
+                }
+            )
+        self.assertEqual(refused_save.exception.code, 503)
+        self.assertNotIn("web", self.settings()[0]["definitions"])
+        self.assertEqual(self.auth.requests("/register"), [])
+
         _, etag = self.settings()
         with self.app.api(
             "/settings/mcp",
@@ -194,6 +210,19 @@ class McpOAuthTests(unittest.TestCase):
         self.assertEqual(mcp_operations(requests[0]), [])
         self.assertNotIn("needs the user to sign in", json.dumps(requests[0]))
         self.assertTrue(self.server.seen)
+        self.assertEqual(self.auth.requests("/register"), [])
+        self.assertEqual(self.auth_state()["state"], "none")
+
+        with self.assertRaises(urllib.error.HTTPError) as refused_login:
+            self.app.api(
+                f"/auth/logins/{operation_id()}",
+                {"provider": "mcp:web", "flow": "browser", "values": {}},
+                method="PUT",
+            )
+        self.assertEqual(refused_login.exception.code, 409)
+        body = json.loads(refused_login.exception.read())
+        self.assertEqual(body["code"], "sign_in_unavailable")
+        self.assertIn("OAuth sign-in is disabled", body["detail"])
         self.assertEqual(self.auth.requests("/register"), [])
         self.assertEqual(self.auth_state()["state"], "none")
 

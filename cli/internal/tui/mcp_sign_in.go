@@ -40,7 +40,10 @@ const signInPollEvery = time.Second
 
 // canSignIn is whether the row is an HTTP server the user may sign in to.
 func canSignIn(item capabilityItem) bool {
-	return item.Server.Type == "http" && item.Server.BearerTokenEnvVar == "" && !item.Secrets.BearerToken
+	return item.Server.Type == "http" &&
+		(item.Server.OAuth == nil || *item.Server.OAuth) &&
+		item.Server.BearerTokenEnvVar == "" &&
+		!item.Secrets.BearerToken
 }
 
 func (m CapabilityPageModel) startSignIn(item capabilityItem) (CapabilityPageModel, tea.Cmd) {
@@ -144,6 +147,12 @@ func (m CapabilityPageModel) signInRows(item capabilityItem, width int) []string
 			lines = append(lines, factRows("open", s.URL, width)...)
 		}
 		return lines
+	}
+	if item.Server.OAuth != nil && !*item.Server.OAuth && item.Server.BearerTokenEnvVar == "" && !item.Secrets.BearerToken {
+		return factRows("sign-in", "none", width)
+	}
+	if !canSignIn(item) {
+		return nil
 	}
 	auth := item.Secrets.Auth
 	var text string
