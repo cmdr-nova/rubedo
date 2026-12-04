@@ -34,9 +34,17 @@ test('children parses as a filter token and never as search text', () => {
     key: 'children',
     value: false,
   });
-  assert.deepEqual(parseQuery('ts-sdk is:children -is:archived'), {
+  assert.deepEqual(parseToken('is:empty'), {
+    key: 'empty',
+    value: true,
+  });
+  assert.deepEqual(parseToken('-is:empty'), {
+    key: 'empty',
+    value: false,
+  });
+  assert.deepEqual(parseQuery('ts-sdk is:children -is:archived -is:empty'), {
     text: 'ts-sdk',
-    filter: { children: true, archived: false },
+    filter: { children: true, archived: false, empty: false },
   });
   assert.deepEqual(parseQuery('is:child'), { text: 'is:child', filter: {} });
 });
@@ -72,6 +80,10 @@ test('a children listing asks the daemon for every scope, others for roots', () 
   });
   assert.deepEqual(sessionListQuery({ children: false }), {
     children: false,
+    scope: 'roots',
+  });
+  assert.deepEqual(sessionListQuery({ empty: false }), {
+    empty: false,
     scope: 'roots',
   });
   assert.deepEqual(sessionListQuery({}), { scope: 'roots' });

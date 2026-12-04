@@ -1073,8 +1073,8 @@ already holds.
 ## Session filters
 
 A session query in the sidebar, app palette, or phone picker can include filter
-tokens (`is:worktree`, `is:pinned`, `is:archived`, or `is:children`, each
-negated with a leading `-`, plus `wt` as shorthand for `worktree`).
+tokens (`is:worktree`, `is:pinned`, `is:archived`, `is:children`, or `is:empty`,
+each negated with a leading `-`, plus `wt` as shorthand for `worktree`).
 [`parseQuery`](../web/src/lib/session-filter.ts) extracts those tokens and
 passes the remaining text to the daemon, so results are not limited to sessions
 already in the list. Because `is:children` lists sessions with a parent,
@@ -1088,12 +1088,14 @@ funnel at the end of each search field, opening upward in the phone picker.
 separately from search text, and clicking a chip flips a default or clears an
 override. [`FilterSuggest`](../web/src/lib/FilterSuggest.svelte) offers token
 completions. The tokens map to the daemon's `worktree`, `pinned`, `archived`,
-and `children` list parameters (see [HTTP sessions](../docs/http-sessions.md)).
+`children`, and `empty` list parameters (see
+[HTTP sessions](../docs/http-sessions.md)).
 
-The `sessionFilter` browser preference holds default tokens (`-is:worktree`
-unless changed). [The session store](../web/src/lib/sessions.svelte.ts) lists
-under them while the search box is empty, and when the default only excludes
-worktrees, it also adds pinned sessions inside worktrees so a pin never
+The `sessionFilter` browser preference holds default tokens
+(`-is:worktree -is:empty` unless changed).
+[The session store](../web/src/lib/sessions.svelte.ts) lists under them while
+the search box is empty, and when the default only excludes worktrees or empty
+sessions, it also adds the pinned sessions it would drop so a pin never
 disappears. Typing search text or `is:children` drops the saved defaults and
 filters only by the tokens in the box so a browse default never hides a search
 result. A typed token still replaces the default for its field when the box is

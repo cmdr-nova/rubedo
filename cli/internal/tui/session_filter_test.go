@@ -75,13 +75,13 @@ func TestTypingAFilterTokenListsAgainOnlyWhenItChangesTheFilter(t *testing.T) {
 		relist bool
 		tokens string
 	}{
-		{"", false, "-is:worktree"},
+		{"", false, "-is:worktree -is:empty"},
 		{"auth", true, ""},
 		{"auth is:", false, ""},
 		{"auth is:worktree", true, "is:worktree"},
 		{"auth is:worktree ", false, "is:worktree"},
 		{"auth is:pinned", true, "is:pinned"},
-		{"", true, "-is:worktree"},
+		{"", true, "-is:worktree -is:empty"},
 	} {
 		app.SessionPicker.SearchInput.SetValue(step.search)
 		if got := app.relistForFilter() != nil; got != step.relist {
@@ -163,7 +163,7 @@ func TestSessionFilterPreferenceKeepsTheOtherKeysAndTheDefault(t *testing.T) {
 	for _, step := range []struct{ saved, tokens, file string }{
 		{`"-is:archived"`, "-is:archived", `"sessionFilter": "-is:archived"`},
 		{`""`, "", `"sessionFilter": ""`},
-		{`null`, "-is:worktree", ""},
+		{`null`, "-is:worktree -is:empty", ""},
 	} {
 		saved, err := saveTerminalPref(prefsSessionKey, json.RawMessage(step.saved))
 		if err != nil {
@@ -295,7 +295,7 @@ func TestSessionViewerArchiveClearsQueryAndRestoresFilterChips(t *testing.T) {
 	}
 	m.Filter = nil
 	m.CloseArchive()
-	if got := strings.Join(chipTokens(m.Filter), " "); got != "-is:worktree is:pinned" {
+	if got := strings.Join(chipTokens(m.Filter), " "); got != "-is:worktree is:pinned -is:empty" {
 		t.Fatalf("closing archive restored filter chips %q", got)
 	}
 }

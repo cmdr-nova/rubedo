@@ -2613,6 +2613,14 @@ paths:
             scope all when true.
           schema:
             type: boolean
+        - name: empty
+          in: query
+          required: false
+          description:
+            true lists only sessions with no transcript rows, false only
+            sessions with transcript rows.
+          schema:
+            type: boolean
         - name: sort
           in: query
           required: false

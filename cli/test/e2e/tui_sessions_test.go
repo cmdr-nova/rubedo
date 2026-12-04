@@ -21,7 +21,7 @@ func TestTUISessionPickerPinsRenamesArchivesAndDeletes(t *testing.T) {
 	providerRoute(t, echoReply)
 	t.Parallel()
 	d := newTUIDriver(t)
-	target := newSession(t, t.TempDir())
+	target := usedSession(t, t.TempDir())
 	d.Dispatch(tui.ChatBackToSessionsMsg{})
 	// highlight puts the picker cursor on id; the actions themselves are keys.
 	highlight := func(id string) {
@@ -72,7 +72,7 @@ func TestTUIChangesSessionsStraightFromTheList(t *testing.T) {
 	providerRoute(t, echoReply)
 	t.Parallel()
 	d := newTUIDriver(t)
-	archived, renamed := newSession(t, t.TempDir()), newSession(t, t.TempDir())
+	archived, renamed := usedSession(t, t.TempDir()), usedSession(t, t.TempDir())
 	d.Dispatch(tui.ChatBackToSessionsMsg{})
 	listed := func(id string) int {
 		return slices.IndexFunc(d.App.SessionPicker.Filtered, func(it tui.PickerItem) bool { return it.ID == id })

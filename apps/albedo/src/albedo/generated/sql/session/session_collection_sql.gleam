@@ -27,6 +27,9 @@ pub const archived_predicate = "AND s.archived=?"
 /// Generated from src/albedo/session/session_collection/sql/children_predicate.sql
 pub const children_predicate = "AND (f.parent IS NOT NULL)=?"
 
+/// Generated from src/albedo/session/session_collection/sql/empty_predicate.sql
+pub const empty_predicate = "AND (COALESCE(s.transcript_count,0)=0)=?"
+
 /// Generated from src/albedo/session/session_collection/sql/exclude_predicate.sql
 pub const exclude_predicate = "AND s.id NOT IN (SELECT value FROM json_each(?))"
 

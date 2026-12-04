@@ -30,6 +30,7 @@ pub type Filter {
     worktree: Option(Bool),
     pinned: Option(Bool),
     children: Option(Bool),
+    empty: Option(Bool),
     frequent: Bool,
     include_ids: Option(List(String)),
     exclude_ids: List(String),
@@ -213,6 +214,11 @@ fn filter_in(
     value_clause(
       filter.children,
       session_collection_sql.children_predicate,
+      sqlight.bool,
+    ),
+    value_clause(
+      filter.empty,
+      session_collection_sql.empty_predicate,
       sqlight.bool,
     ),
     include,

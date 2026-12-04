@@ -28,6 +28,7 @@ fn filter(
     worktree: None,
     pinned: None,
     children:,
+    empty: None,
     frequent: False,
     include_ids: None,
     exclude_ids: [],

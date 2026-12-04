@@ -126,7 +126,7 @@ interface Saved {
   focusOnHover: boolean;
   /** Whether the sessions sit on the right, and search and settings on the left. */
   sidebarRight: boolean;
-  /** The filter tokens a session list starts from while its search is empty, such as `-is:worktree`. */
+  /** The filter tokens a session list starts from while its search is empty, such as `-is:worktree -is:empty`. */
   sessionFilter: string;
   /** Whether zen mode's desk sits left of its chat rather than right. */
   deskLeft: boolean;
@@ -217,7 +217,7 @@ export function readPalette(value: unknown, mode: Mode): Palette {
   };
 }
 
-const DEFAULT_SESSION_FILTER = '-is:worktree';
+const DEFAULT_SESSION_FILTER = '-is:worktree -is:empty';
 
 function load(): Saved {
   const fallback: Saved = {

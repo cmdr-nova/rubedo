@@ -1,9 +1,10 @@
-/** What a session query can ask of the daemon besides text: `is:worktree`, `-is:pinned`, `-is:children`, `wt` for worktree. */
+/** What a session query can ask of the daemon besides text: `is:worktree`, `-is:pinned`, `-is:children`, `is:empty`, `wt` for worktree. */
 export type SessionFilter = {
   worktree?: boolean;
   pinned?: boolean;
   archived?: boolean;
   children?: boolean;
+  empty?: boolean;
 };
 
 export type FilterSuggestion = {
@@ -32,6 +33,7 @@ const FIELDS: (keyof SessionFilter)[] = [
   'pinned',
   'archived',
   'children',
+  'empty',
 ];
 
 const KEYS: Record<string, keyof SessionFilter> = {
@@ -40,6 +42,7 @@ const KEYS: Record<string, keyof SessionFilter> = {
   pinned: 'pinned',
   archived: 'archived',
   children: 'children',
+  empty: 'empty',
 };
 
 const DESCRIPTIONS: Record<string, string> = {
@@ -51,6 +54,8 @@ const DESCRIPTIONS: Record<string, string> = {
   '-is:archived': 'hide archived',
   'is:children': 'only child sessions',
   '-is:children': 'hide child sessions',
+  'is:empty': 'only empty sessions',
+  '-is:empty': 'hide empty sessions',
 };
 
 export const FILTER_SUGGESTIONS: FilterSuggestion[] = FIELDS.flatMap((key) => [

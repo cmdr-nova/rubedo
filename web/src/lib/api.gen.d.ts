@@ -9522,6 +9522,8 @@ export interface operations {
                 pinned?: boolean;
                 /** @description true lists only sessions with a parent, false only roots. Requires scope all when true. */
                 children?: boolean;
+                /** @description true lists only sessions with no transcript rows, false only sessions with transcript rows. */
+                empty?: boolean;
                 sort?: "activity" | "frequent";
                 limit?: components["parameters"]["Limit"];
                 next?: components["parameters"]["Next"];

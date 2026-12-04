@@ -685,14 +685,14 @@
             >the tokens a session list starts from while its search is empty.
             typing a search uses only the tokens you type, and is:children drops
             the default too, so it never hides what you look for. try
-            -is:worktree or -is:archived, or leave it empty.</span
+            -is:worktree -is:empty or -is:archived, or leave it empty.</span
           >
         </span>
         <input
           id="session-filter"
           class="text-field"
           bind:value={prefs.sessionFilter}
-          placeholder="-is:worktree"
+          placeholder="-is:worktree -is:empty"
           spellcheck="false"
         />
       </div>

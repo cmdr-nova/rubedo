@@ -38,6 +38,7 @@ fn inside(workspace: String, checkout: #(String, String)) -> Bool {
 fn filter(
   worktree: option.Option(Bool),
   pinned: option.Option(Bool),
+  empty: option.Option(Bool),
 ) -> Filter {
   session_collection.Filter(
     roots: False,
@@ -50,6 +51,7 @@ fn filter(
     worktree:,
     pinned:,
     children: None,
+    empty:,
     frequent: False,
     include_ids: None,
     exclude_ids: [],
@@ -115,7 +117,7 @@ pub fn the_worktree_filter_follows_the_checkouts_rule_test_() -> albedo_property
       })
     let listed = fn(worktree, pinned) {
       let assert Ok(ids) =
-        session_collection.ids(ledger, filter(worktree, pinned))
+        session_collection.ids(ledger, filter(worktree, pinned, None))
       list.sort(ids, string.compare)
     }
     let expected = fn(worktree, pinned) {
@@ -144,4 +146,22 @@ pub fn the_worktree_filter_follows_the_checkouts_rule_test_() -> albedo_property
   }
   assert store.close(ledger) == Ok(Nil)
   result
+}
+
+pub fn the_empty_filter_uses_transcript_count_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = registry.initialise_core(ledger)
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "INSERT INTO sessions(id,cwd,model,protocol,created_at,activity_at,transcript_count) VALUES('empty','/tmp','test','chat',1,1,0),('full','/tmp','test','chat',1,1,2),('legacy','/tmp','test','chat',1,1,NULL)",
+      [],
+    )
+  let assert Ok(empty_ids) =
+    session_collection.ids(ledger, filter(None, None, Some(True)))
+  let assert Ok(nonempty_ids) =
+    session_collection.ids(ledger, filter(None, None, Some(False)))
+  assert list.sort(empty_ids, string.compare) == ["empty", "legacy"]
+  assert list.sort(nonempty_ids, string.compare) == ["full"]
+  assert store.close(ledger) == Ok(Nil)
 }

@@ -594,6 +594,20 @@ func newSession(t *testing.T, workspace string) string {
 	return created.ID
 }
 
+// usedSession creates a session and finishes one turn in it. The session
+// list's default filter leaves empty sessions out, so a test that acts on a
+// listed row needs one.
+func usedSession(t *testing.T, workspace string) string {
+	t.Helper()
+	id := newSession(t, workspace)
+	sent := len(suite.provider.requests(t.Name()))
+	if _, err := daemon.NewChatClient(conn(t), id).Send(context.Background(), "hello", nil); err != nil {
+		t.Fatalf("sending to %s: %v", id, err)
+	}
+	waitIdle(t, id, t.Name(), sent+1)
+	return id
+}
+
 // cliSession creates a session through the CLI, exactly as a user would, on
 // whichever profile is active.
 func cliSession(t *testing.T, workspace string) string {

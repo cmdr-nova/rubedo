@@ -178,9 +178,11 @@ class Sessions {
   /** The sessions under the default filter, and the pinned ones it would leave out. */
   async #read(signal: AbortSignal): Promise<Session[]> {
     const filter = this.defaults;
-    // Pins stay while the default does no more than leave worktrees out.
+    // Pins stay while the default only excludes worktrees or empty sessions.
     const keepsPins =
-      filter.worktree === false &&
+      (filter.worktree === false || filter.empty === false) &&
+      filter.worktree !== true &&
+      filter.empty !== true &&
       filter.pinned === undefined &&
       !filter.archived &&
       filter.children !== true;

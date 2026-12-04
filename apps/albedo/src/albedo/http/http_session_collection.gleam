@@ -41,6 +41,7 @@ fn collection_filter(
     })
   let sort = option.unwrap(value("sort"), "activity")
   use children <- result.try(http_api.boolean_parameter(parameters, "children"))
+  use empty <- result.try(http_api.boolean_parameter(parameters, "empty"))
   use _ <- result.try(
     case
       parent != None
@@ -98,6 +99,7 @@ fn collection_filter(
       worktree,
       pinned,
       children,
+      empty,
       sort == "frequent",
       case needs_reload {
         Some(True) -> Some(pending)
@@ -137,6 +139,7 @@ pub fn read(
         "worktree",
         "pinned",
         "children",
+        "empty",
         "needs_reload",
         "sort",
         "limit",

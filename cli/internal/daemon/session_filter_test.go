@@ -29,6 +29,8 @@ var tokenMeaning = map[string]struct {
 	"is:children":  {"children", true},
 	"-is:children": {"children", false},
 	"IS:Children":  {"children", true},
+	"is:empty":     {"empty", true},
+	"-is:empty":    {"empty", false},
 }
 
 // notTokens look like tokens and stay text.
@@ -36,7 +38,7 @@ var notTokens = []string{"is:bogus", "-pinned", "is:", "wt", "is:worktree:x", "f
 
 func asked(f SessionFilter) map[string]bool {
 	out := map[string]bool{}
-	for name, value := range map[string]*bool{"worktree": f.Worktree, "pinned": f.Pinned, "archived": f.Archived, "children": f.Children} {
+	for name, value := range map[string]*bool{"worktree": f.Worktree, "pinned": f.Pinned, "archived": f.Archived, "children": f.Children, "empty": f.Empty} {
 		if value != nil {
 			out[name] = *value
 		}
@@ -138,9 +140,9 @@ func TestSuggestSessionTokensAt(t *testing.T) {
 		{"", nil, 0, [2]int{0, 0}},
 		{"auth", nil, 4, [2]int{0, 0}},
 		{"i", nil, 1, [2]int{0, 0}},
-		{"is", []string{"is:worktree", "is:pinned", "is:archived", "is:children"}, 2, [2]int{0, 2}},
-		{"auth is:", []string{"is:worktree", "is:pinned", "is:archived", "is:children"}, 8, [2]int{5, 8}},
-		{"-", []string{"-is:worktree", "-is:pinned", "-is:archived", "-is:children"}, 1, [2]int{0, 1}},
+		{"is", []string{"is:worktree", "is:pinned", "is:archived", "is:children", "is:empty"}, 2, [2]int{0, 2}},
+		{"auth is:", []string{"is:worktree", "is:pinned", "is:archived", "is:children", "is:empty"}, 10, [2]int{5, 8}},
+		{"-", []string{"-is:worktree", "-is:pinned", "-is:archived", "-is:children", "-is:empty"}, 1, [2]int{0, 1}},
 		{"is:c", []string{"is:children"}, 4, [2]int{0, 4}},
 		{"-is:w", []string{"-is:worktree"}, 5, [2]int{0, 5}},
 		{"is:wt", []string{"is:worktree"}, 5, [2]int{0, 5}},
@@ -203,7 +205,7 @@ func TestCompletedTokenBeforeEmSpace(t *testing.T) {
 func TestPromoteCompletedFilterWords(t *testing.T) {
 	property.Check(t, func(r *rapid.T) {
 		space := rapid.SampledFrom([]string{" ", "\t", "\u0085", "\u00a0", "\u2003", "\u3000"}).Draw(r, "separator")
-		words := rapid.SliceOfN(rapid.SampledFrom([]string{"is:wt", "-is:worktree", "is:pinned", "-is:pinned", "is:archived", "is:children", "-is:children", "café", "Å"}), 1, 12).Draw(r, "words")
+		words := rapid.SliceOfN(rapid.SampledFrom([]string{"is:wt", "-is:worktree", "is:pinned", "-is:pinned", "is:archived", "is:children", "-is:children", "is:empty", "-is:empty", "café", "Å"}), 1, 12).Draw(r, "words")
 		trailing := rapid.Bool().Draw(r, "completed")
 		query := strings.Join(words, space)
 		if trailing {
@@ -218,7 +220,7 @@ func TestPromoteCompletedFilterWords(t *testing.T) {
 				kept = append(kept, word)
 				continue
 			}
-			order = append(order, slices.Index([]string{"worktree", "pinned", "archived", "children"}, meaning.field))
+			order = append(order, slices.Index([]string{"worktree", "pinned", "archived", "children", "empty"}, meaning.field))
 			want[meaning.field] = meaning.value
 		}
 		text := query

@@ -13,7 +13,7 @@ import (
 // SessionFilter is what a session query can ask of the daemon besides text.
 // A nil field asks nothing.
 type SessionFilter struct {
-	Worktree, Pinned, Archived, Children *bool
+	Worktree, Pinned, Archived, Children, Empty *bool
 }
 
 // FilterChip is one active token of a listing's filter, marked when typed in
@@ -28,7 +28,7 @@ type FilterSuggestion struct {
 	Token, Description string
 }
 
-var sessionFilterNames = [...]string{"worktree", "pinned", "archived", "children"}
+var sessionFilterNames = [...]string{"worktree", "pinned", "archived", "children", "empty"}
 
 var sessionFilterSuggestions = []FilterSuggestion{
 	{"is:worktree", "only worktrees"},
@@ -39,11 +39,13 @@ var sessionFilterSuggestions = []FilterSuggestion{
 	{"-is:archived", "hide archived"},
 	{"is:children", "only child sessions"},
 	{"-is:children", "hide child sessions"},
+	{"is:empty", "only empty sessions"},
+	{"-is:empty", "hide empty sessions"},
 }
 
 // fields are the filter's values in the order of sessionFilterNames.
 func (f *SessionFilter) fields() [len(sessionFilterNames)]**bool {
-	return [...]**bool{&f.Worktree, &f.Pinned, &f.Archived, &f.Children}
+	return [...]**bool{&f.Worktree, &f.Pinned, &f.Archived, &f.Children, &f.Empty}
 }
 
 // SessionFilterOptions returns every filter token with its description.
@@ -291,24 +293,25 @@ func AppliedFilter(saved, typed SessionFilter, text string) SessionFilter {
 	return InheritedDefaults(saved, typed, text).Over(typed)
 }
 
-// KeepsPins is whether a listing under the filter may add the pinned
-// sessions it leaves out: only a filter that is no more than leaving
-// worktrees out, so one that names a pin or an archive stays exact.
+// KeepsPins is whether a listing may add the pinned sessions it leaves out:
+// only a filter that is no more than leaving worktrees or empty sessions out,
+// so one that names a pin, an archive, or children stays exact.
 func (f SessionFilter) KeepsPins() bool {
-	return f.Worktree != nil && !*f.Worktree && f.Pinned == nil && (f.Archived == nil || !*f.Archived) &&
-		(f.Children == nil || !*f.Children)
+	hides := func(field *bool) bool { return field != nil && !*field }
+	asks := func(field *bool) bool { return field != nil && *field }
+	return (hides(f.Worktree) || hides(f.Empty)) && !asks(f.Worktree) && !asks(f.Empty) &&
+		f.Pinned == nil && !asks(f.Archived) && !asks(f.Children)
 }
 
 // ListSessionsUnder lists sessions under the filter: roots, or only the
-// children it asks for. With keepPins and a filter that leaves worktrees out,
-// the pinned sessions in them come too, so a pin never disappears from a list
-// that hides worktrees by default.
+// children it asks for. With keepPins, pinned sessions left out by the saved
+// worktree/empty exclusions come too, so a pin never disappears by default.
 func ListSessionsUnder(ctx context.Context, conn *Connection, filter SessionFilter, keepPins bool) ([]Session, error) {
 	scope := "roots"
 	if filter.Children != nil && *filter.Children {
 		scope = "all"
 	}
-	query := protocol.ListSessionsParams{Scope: new(scope), Worktree: filter.Worktree, Pinned: filter.Pinned, Archived: filter.Archived, Children: filter.Children}
+	query := protocol.ListSessionsParams{Scope: new(scope), Worktree: filter.Worktree, Pinned: filter.Pinned, Archived: filter.Archived, Children: filter.Children, Empty: filter.Empty}
 	sessions, err := listSessions(ctx, conn, query)
 	if err != nil || !keepPins || !filter.KeepsPins() {
 		return sessions, err

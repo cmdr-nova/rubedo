@@ -5680,10 +5680,13 @@ type ListSessionsParams struct {
 	Pinned *bool `form:"pinned,omitempty" json:"pinned,omitempty"`
 
 	// Children true lists only sessions with a parent, false only roots. Requires scope all when true.
-	Children *bool   `form:"children,omitempty" json:"children,omitempty"`
-	Sort     *string `form:"sort,omitempty" json:"sort,omitempty"`
-	Limit    *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
-	Next     *Next   `form:"next,omitempty" json:"next,omitempty"`
+	Children *bool `form:"children,omitempty" json:"children,omitempty"`
+
+	// Empty true lists only sessions with no transcript rows, false only sessions with transcript rows.
+	Empty *bool   `form:"empty,omitempty" json:"empty,omitempty"`
+	Sort  *string `form:"sort,omitempty" json:"sort,omitempty"`
+	Limit *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Next  *Next   `form:"next,omitempty" json:"next,omitempty"`
 }
 
 // DeleteSessionParams defines parameters for DeleteSession.
@@ -18589,6 +18592,18 @@ func NewListSessionsRequest(server string, params *ListSessionsParams) (*http.Re
 		if params.Children != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "children", *params.Children, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Empty != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "empty", *params.Empty, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
