@@ -826,12 +826,18 @@ pub fn clear_filter(
   })
 }
 
-/// What the session is told when its subscription's filter is gone.
-fn lost(observed: Subscription, reason: String, at_ms: Int) -> input.Input {
+/// What the session is told when its subscription pauses. `prefix` names the
+/// pause, `detail` follows the subscription and `display` is the short line.
+fn notice(
+  prefix: String,
+  observed: Subscription,
+  detail: String,
+  display: String,
+  at_ms: Int,
+) -> input.Input {
   // One letter per pause: a later loss, after the filter was installed and
   // the subscription resumed, is a new pause and must reach the session too.
-  let key =
-    "mcp-event-filter-lost:" <> observed.id <> ":" <> int.to_string(at_ms)
+  let key = prefix <> observed.id <> ":" <> int.to_string(at_ms)
   let body =
     "MCP Events: subscription "
     <> observed.id
@@ -839,20 +845,49 @@ fn lost(observed: Subscription, reason: String, at_ms: Int) -> input.Input {
     <> observed.server
     <> "/"
     <> observed.name
-    <> " is paused: "
-    <> reason
-    <> ". Occurrences are waiting at its saved cursor. await mcp.events.resume(id) polls from there again, and the kernel rebuilds the filter from its saved source; a filter with no saved source has to be installed again first with await mcp.events.set_filter(id, filter)."
+    <> detail
   input.Input(
     to: observed.session,
     from: input.Outside("mcp:" <> observed.server),
     kind: letter.Event,
     text: body,
-    display: "MCP Events: filter lost on " <> observed.server,
+    display: display <> observed.server,
     delivery: letter.AfterTurn,
     key: input.Filed(
       digest.hex(digest.sha256(<<key:utf8>>)),
       "mcp:" <> observed.id,
     ),
+  )
+}
+
+/// What the session is told when its subscription's filter is gone.
+fn filter_lost_notice(
+  observed: Subscription,
+  reason: String,
+  at_ms: Int,
+) -> input.Input {
+  notice(
+    "mcp-event-filter-lost:",
+    observed,
+    " is paused: "
+      <> reason
+      <> ". Occurrences are waiting at its saved cursor. await mcp.events.resume(id) polls from there again, and the kernel rebuilds the filter from its saved source; a filter with no saved source has to be installed again first with await mcp.events.set_filter(id, filter).",
+    "MCP Events: filter lost on ",
+    at_ms,
+  )
+}
+
+/// What the session is told when a poll fails terminally and its subscription
+/// pauses.
+fn paused(observed: Subscription, detail: String, at_ms: Int) -> input.Input {
+  notice(
+    "mcp-event-paused:",
+    observed,
+    " is paused: "
+      <> detail
+      <> ". Occurrences are waiting at its saved cursor. Fix the cause, then resume from the saved cursor with await mcp.events.resume(id).",
+    "MCP Events: subscription paused on ",
+    at_ms,
   )
 }
 
@@ -883,7 +918,7 @@ pub fn filter_lost(
           let detail = Some("event filter lost: " <> reason)
           let now = albedo_clock.system_ms()
           use _ <- result.try(
-            inbox.post_in(connection, lost(stored, reason, now))
+            inbox.post_in(connection, filter_lost_notice(stored, reason, now))
             |> result.map_error(input.refused_text),
           )
           events_sql.pause(
@@ -968,6 +1003,7 @@ pub fn retry(
 /// forbidden subscription pauses and still occupies its reserved capacity.
 pub fn fail(
   scope: storage.Storage,
+  inbox: input.Inbox,
   observed: Subscription,
   failure: client.Failure,
 ) -> Result(Nil, String) {
@@ -975,24 +1011,30 @@ pub fn fail(
     storage.transaction(connection, fn() {
       use row <- result.try(current(connection, observed))
       let failures = int.min(row.failures + 1, 1_000_000)
-      let detail = Some(scalars.take(events_wire.failure_text(failure), 2048))
-      let next_at = albedo_clock.system_ms() + retry_ms(failures)
+      let text = scalars.take(events_wire.failure_text(failure), 2048)
+      let now = albedo_clock.system_ms()
+      let next_at = now + retry_ms(failures)
       let updated = case terminal(failure) {
-        True ->
+        True -> {
+          use _ <- result.try(
+            inbox.post_in(connection, paused(observed, text, now))
+            |> result.map_error(input.refused_text),
+          )
           events_sql.pause(
             db: connection,
             failures: failures,
             next_at: next_at,
-            detail: detail,
+            detail: Some(text),
             id: observed.id,
             session: observed.session,
           )
+        }
         False ->
           events_sql.retry(
             db: connection,
             failures: failures,
             next_at: next_at,
-            detail: detail,
+            detail: Some(text),
             id: observed.id,
             session: observed.session,
           )

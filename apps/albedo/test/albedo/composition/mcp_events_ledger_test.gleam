@@ -387,7 +387,8 @@ pub fn limits_reserve_paused_entries_and_repeated_create_is_idempotent_test() ->
     let arguments = "{\"id\":" <> int.to_string(n) <> "}"
     let assert Ok(sub) = subscribe(scope, session, "server", arguments, limits)
     assert subscribe(scope, session, "server", arguments, limits) == Ok(sub)
-    let assert Ok(_) = ledger.fail(scope, sub, client.Invalid("paused"))
+    let assert Ok(_) =
+      ledger.fail(scope, inbox.extension_inbox(), sub, client.Invalid("paused"))
   })
   assert result.is_error(subscribe(scope, session, "server", "{}", limits))
   let assert Ok(_) = subscribe(scope, "second", "server", "{}", limits)
@@ -552,7 +553,12 @@ pub fn failures_back_off_quota_and_pause_invalid_requests_test() -> Nil {
   list.each(numbers(failures), fn(n) {
     let before = albedo_clock.system_ms()
     let assert Ok(_) =
-      ledger.fail(scope, current(scope), client.Rejected(-32_025, "quota"))
+      ledger.fail(
+        scope,
+        inbox.extension_inbox(),
+        current(scope),
+        client.Rejected(-32_025, "quota"),
+      )
     let sub = current(scope)
     assert sub.status == ledger.Active
     assert sub.failures == n
@@ -560,7 +566,12 @@ pub fn failures_back_off_quota_and_pause_invalid_requests_test() -> Nil {
     assert sub.next_at <= albedo_clock.system_ms() + 300_000
   })
   let assert Ok(_) =
-    ledger.fail(scope, current(scope), client.Rejected(-32_602, "invalid"))
+    ledger.fail(
+      scope,
+      inbox.extension_inbox(),
+      current(scope),
+      client.Rejected(-32_602, "invalid"),
+    )
   assert current(scope).status == ledger.Paused
   assert store.close(db) == Ok(Nil)
 }
@@ -693,7 +704,12 @@ pub fn resume_keeps_the_cursor_and_refuses_another_configuration_test() -> Nil {
   assert ledger.resume(scope, session, sub.id, "fingerprint")
     == Ok(current(scope))
   let assert Ok(_) =
-    ledger.fail(scope, current(scope), client.Unauthorized("sign in"))
+    ledger.fail(
+      scope,
+      inbox.extension_inbox(),
+      current(scope),
+      client.Unauthorized("sign in"),
+    )
   assert current(scope).status == ledger.Paused
   assert ledger.due_pairs(scope, albedo_clock.system_ms() + 3_600_000) == Ok([])
   assert result.is_error(ledger.resume(scope, session, sub.id, "another"))
@@ -720,7 +736,13 @@ pub fn an_ended_session_frees_its_capacity_and_takes_no_late_reply_test() -> Nil
   let assert Ok(active) = subscribe(scope, session, "server", "{}", limits)
   let assert Ok(paused) =
     subscribe(scope, session, "server", "{\"id\":1}", limits)
-  let assert Ok(_) = ledger.fail(scope, paused, client.Invalid("paused"))
+  let assert Ok(_) =
+    ledger.fail(
+      scope,
+      inbox.extension_inbox(),
+      paused,
+      client.Invalid("paused"),
+    )
   assert result.is_error(subscribe(scope, "second", "server", "{}", limits))
   assert ledger.sessions(scope) == Ok([session])
   assert ledger.end_session(scope, session) == Ok(2)
@@ -733,7 +755,8 @@ pub fn an_ended_session_frees_its_capacity_and_takes_no_late_reply_test() -> Nil
     active,
     batch([occurrence("a")], "late", False),
   ))
-  assert bodies(db) == []
+  // The pause told the session once; the late poll delivered nothing.
+  let assert [_notice] = letters(db)
   assert store.close(db) == Ok(Nil)
 }
 
@@ -791,7 +814,7 @@ fn nonce_of(payload: String) -> String {
 }
 
 /// Every letter the session has: its display, the grouping it is filed under,
-/// and its body. A lost-filter notice is one of these.
+/// and its body. A pause notice is one of these.
 fn letters(db: store.Store) -> List(#(String, String, String)) {
   let decoder = {
     use display <- decode.field(0, decode.optional(decode.string))
@@ -1210,5 +1233,70 @@ pub fn a_held_batch_a_kernel_could_not_take_retries_test() -> Nil {
   // A removed subscription reports the retry as an error rather than pausing.
   let assert Ok(_) = ledger.remove(scope, session, sub.id)
   assert result.is_error(ledger.retry(scope, retried, "gone"))
+  assert store.close(db) == Ok(Nil)
+}
+
+/// A terminal poll failure pauses the subscription and says so once, with the
+/// failure and how to resume; a transient failure only backs off.
+pub fn a_terminal_failure_pauses_and_posts_one_notice_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  // A transient failure retries and tells the session nothing.
+  let assert Ok(_) =
+    ledger.fail(
+      scope,
+      inbox.extension_inbox(),
+      sub,
+      client.Rejected(-32_025, "quota"),
+    )
+  assert current(scope).status == ledger.Active
+  assert letters(db) == []
+  let assert Ok(_) =
+    ledger.fail(
+      scope,
+      inbox.extension_inbox(),
+      current(scope),
+      client.Invalid("malformed result"),
+    )
+  let paused = current(scope)
+  assert paused.status == ledger.Paused
+  assert paused.detail
+    == Some("the MCP server answered unusably: malformed result")
+  let assert [#(display, filed, body)] = letters(db)
+  assert display == "MCP Events: subscription paused on server"
+  assert filed == "mcp:" <> sub.id
+  assert string.contains(body, sub.id)
+  assert string.contains(body, "server/changed")
+  assert string.contains(body, "malformed result")
+  assert string.contains(body, "await mcp.events.resume(id)")
+  // A paused subscription refuses a further poll, and repeats no notice.
+  assert result.is_error(ledger.fail(
+    scope,
+    inbox.extension_inbox(),
+    paused,
+    client.Invalid("malformed result"),
+  ))
+  assert list.length(letters(db)) == 1
+  // A full inbox rolls the pause and the notice back together, so the retry
+  // can still tell the session.
+  let assert Ok(_) =
+    store_fixture.write(
+      db,
+      "WITH RECURSIVE n(v) AS (SELECT 1 UNION ALL SELECT v+1 FROM n WHERE v<1000) INSERT INTO mail(id,recipient,sender_name,kind,body,position,deliver,created_at) SELECT 'full-'||v,?,'outside','event','queued',v,'wait',0 FROM n",
+      [sqlight.text(session)],
+    )
+  let assert Ok(second) =
+    subscribe(scope, session, "other", "{}", ledger.default_limits())
+  assert ledger.fail(
+      scope,
+      inbox.extension_inbox(),
+      second,
+      client.Invalid("malformed result"),
+    )
+    == Error("the session's inbox is full")
+  let assert Ok([_, still]) = ledger.list(scope, session)
+  assert still.status == ledger.Active
   assert store.close(db) == Ok(Nil)
 }

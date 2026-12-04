@@ -574,7 +574,7 @@ fn fail(
   failure: client.Failure,
 ) -> Nil {
   list.each(subscriptions, fn(sub) {
-    let _ = events_ledger.fail(host.storage, sub, failure)
+    let _ = events_ledger.fail(host.storage, host.inbox, sub, failure)
     Nil
   })
 }
