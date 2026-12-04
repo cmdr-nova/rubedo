@@ -110,8 +110,8 @@ follow [wiki authoring instructions](AGENTS.md) and
   recovery.
 - [Discord](../extensions/discord/README.md): bot configuration, messages, and
   delivery.
-- [Computer use](../extensions/cua/README.md): the CUA binding and driver
-  lifecycle.
+- [Computer use](../extensions/cua/README.md): the CUA binding, driver
+  lifecycle, and Spaces.
 - [Colab](../extensions/colab/README.md): runtime management and remote
   connections.
 
