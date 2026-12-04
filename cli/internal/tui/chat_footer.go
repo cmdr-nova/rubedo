@@ -223,6 +223,9 @@ func (m ChatModel) keyHints() []chrome.Hint {
 		return []chrome.Hint{{Key: "enter", Does: "apply"}, {Key: chrome.VerticalKeys, Does: "select"}, {Key: "ctrl+x", Does: "inherit"}, {Key: "esc", Does: "cancel"}}
 	}
 	hints := []chrome.Hint{{Key: "enter", Does: "send"}, {Key: "/", Does: "commands"}, {Key: "left", Does: "sessions"}, {Key: chrome.ShiftVerticalKeys, Does: "your messages"}, {Key: chrome.PageKeys, Does: "scroll"}, {Key: chrome.BoundaryKeys, Does: "first/last"}, {Key: "ctrl+j", Does: "diffs"}, {Key: "ctrl+k", Does: "compaction"}, {Key: "ctrl+o", Does: "agents"}, {Key: "ctrl+n", Does: "new session"}, {Key: "ctrl+g", Does: "editor"}, {Key: "ctrl+v", Does: "paste image"}, {Key: "ctrl+c", Does: "quit"}}
+	if m.TextArea.Value() != "" {
+		hints[len(hints)-1].Does = "clear"
+	}
 	if slices.ContainsFunc(m.History.Entries(), func(e HistoryEntry) bool { return e.Kind == EntryShell }) {
 		hints = append(hints, chrome.Hint{Key: "ctrl+shift+o", Does: "shell output"}, chrome.Hint{Key: "ctrl+shift+x", Does: "stop shell"})
 	}

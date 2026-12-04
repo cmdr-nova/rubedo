@@ -94,6 +94,14 @@ Click in the chat composer to place the caret or drag to select draft text.
 Click a command or reasoning level to highlight it, or use the wheel to move
 through the choices.
 
+`ctrl+c` clears a draft in the composer, with its pasted images and text, and
+quits only when the composer is empty. While a queued message is being edited it
+quits as before. Holding Backspace deletes characters for 0.6 seconds and then
+whole words, at most one every 80 ms. A terminal reports a held key as repeated
+presses, so [`heldBackspace`](../cli/internal/tui/chat_backspace.go) reads a
+hold from presses no more than 110 ms apart; tapping is slower and always
+deletes one character.
+
 [`ChatModel.Init`](../cli/internal/tui/chat_subscription.go) starts the stream
 subscription and status requests. Opening a session from the picker shows its
 cached transcript preview, rendered with the same speaker labels, Markdown, tool

@@ -103,6 +103,14 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			return func() tea.Msg { return ChatBackToSessionsMsg{} }, true
 		}
 
+		// ctrl+c clears a draft first, so quitting takes a second press.
+		if msg.String() == "ctrl+c" && m.editing == nil && m.TextArea.Value() != "" {
+			m.TextArea.Reset()
+			m.Images.restore(nil)
+			m.Pastes.restore(nil)
+			m.syncLayout()
+			return nil, true
+		}
 		if msg.String() == "ctrl+c" || (msg.String() == "ctrl+d" && m.TextArea.Focused() && m.TextArea.Value() == "") {
 			m.Close()
 			return func() tea.Msg { return ChatQuitMsg{} }, true
@@ -133,6 +141,12 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			return tea.Batch(cmds...), true
 		}
 
+		step := deleteChar
+		if msg.String() == "backspace" {
+			step = m.backspace.press(time.Now())
+		} else {
+			m.backspace = heldBackspace{}
+		}
 		switch msg.String() {
 		case "ctrl+shift+o":
 			return m.toggleLatestShell(), true
@@ -164,8 +178,11 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		case "ctrl+v":
 			return m.pasteImage(), true
 		case "backspace", "ctrl+h", "ctrl+w", "alt+backspace", "ctrl+backspace":
-			if m.deleteMarker(true) {
+			if step == deleteNothing || m.deleteMarker(true) {
 				return nil, true
+			}
+			if step == deleteWord {
+				return m.updateComposer(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModAlt}, cmds), true
 			}
 		case "delete":
 			if m.deleteMarker(false) {

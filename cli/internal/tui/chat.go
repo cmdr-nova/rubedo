@@ -202,6 +202,7 @@ type ChatModel struct {
 	terminalClipboard terminalClipboardRead
 	Viewport          pane
 	TextArea          textarea.Model
+	backspace         heldBackspace
 	burstRowsKey      burstRowsKey
 	dragHead          Point
 	liveInterval      time.Duration
