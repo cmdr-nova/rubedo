@@ -31,12 +31,9 @@
       inputs.pyproject-nix.follows = "pyproject-nix";
     };
 
-    # Pinned Zig usage CLI consumed by the daemon as a non-flake archive.
-    # Spelled as attributes: Lix reads a bare URL's query string as fetcher
-    # attributes and refuses `format`.
+    # Pinned Zig usage CLI consumed by the daemon as a non-flake source tree.
     usage-core = {
-      type = "file";
-      url = "https://api.next.tangled.org/xrpc/org.tangled.temp.git.getArchive?repo=did%3Aplc%3A2lf7buutfnfcucljnmaypf7u&ref=3951be3&format=tar.gz&prefix=provide-usage-main";
+      url = "git+https://tangled.org/ptr.pet/provide-usage?ref=main&rev=3951be35ff0309ca6fc53253af556406a9553b15";
       flake = false;
     };
 

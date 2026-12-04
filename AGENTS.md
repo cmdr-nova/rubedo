@@ -66,7 +66,11 @@ Gleam packages. Do not edit the generated `manifest.toml` by hand.
 Keep a `package.nix` beside each first-party `gleam.toml` and use the shared
 `mkGleamPackage` helper. Follow
 [workspace Nix builds](robot-docs/workspace-packages.md#nix) for discovery,
-overrides, and dependency artifact reuse.
+overrides, and dependency artifact reuse. Pin external flake inputs to canonical
+repository URLs or versioned release tags, never temporary or preview API
+endpoints. Verify new or changed upstream URLs directly (for example with
+`git ls-remote` or `curl`), because a warm local Nix store cache hides dead URLs
+that fail on a clean CI runner.
 
 Use the tools supplied by `nix develop`. In particular, keep Go and gopls from
 the same pinned toolchain. The declared versions and settings live in
@@ -95,6 +99,15 @@ runs the pre-commit gate. By default, `test.sh` selects affected end-to-end
 tests. Use that default locally unless the task needs `./test.sh --full` for the
 full CI selection. [Gleam lint](robot-docs/gleam-lint.md) describes the lint
 script's optional `--review` and `--all` profiles.
+
+[test.sh](test.sh) runs from the checkout and does not evaluate the flake or
+build packaged outputs. When a change touches `flake.nix`, `flake.lock`,
+`default.nix`, `nix/`, any `package.nix`, `apps/albedo/shipment.nix`, dependency
+manifests or lockfiles, or packaged assets, run the checks in
+[the Nix workflow](.tangled/workflows/nix.yml) before committing:
+`nix flake check --all-systems --no-build --option allow-import-from-derivation false`,
+`nix-instantiate default.nix -A default --option allow-import-from-derivation false`,
+`nix flake check -L`, and `nix build` for the affected packages.
 
 Keep generated lint, audit, and benchmark reports under `/tmp`. Do not commit
 retrospective cleanup inventories. A prose-only change needs formatting, link,
@@ -172,9 +185,18 @@ Other agents may share this checkout. Stage only the paths you changed. Do not
 stash or overwrite someone else's work.
 
 Run the commit gate before committing. `jj` does not run Git hooks, so run
-`test/quick.sh` explicitly when using `jj`. Push only when the user has
-authorized the destination. Do not push to `main` on your own. Monitor CI after
-an authorized push and investigate failures.
+`test/quick.sh` explicitly when using `jj`. Do not merge a pull request whose CI
+is blocked, failing, or stale without running the relevant gate locally first
+(`./test.sh`, plus the [Nix workflow](.tangled/workflows/nix.yml) checks when
+packaging, dependencies, or Nix files change). Push only when the user has
+authorized the destination. Do not push to `main` on your own.
+
+After an authorized push or merge, monitor every workflow in the CI pipeline
+until it completes. Never dismiss a CI failure as transient or flaky without
+verifying it directly against the failing URL, command, or derivation log. If CI
+fails on a change you pushed or merged, fix the failure and confirm the
+follow-up pipeline turns green before calling the work done, or stop and report
+a verified external blocker with concrete reproduction output.
 
 If a user asks you to create a pull request, tell them that the maintainers
 require a human contributor to write the PR body in their own words and explain

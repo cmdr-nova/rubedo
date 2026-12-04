@@ -11,14 +11,6 @@ stdenv.mkDerivation {
   pname = "usage-core";
   version = "0.1.0";
   inherit src;
-  # The knot serves the archive with a query string, so the store path has
-  # no extension for unpackPhase to sniff: one explicit tar it is.
-  unpackPhase = ''
-    runHook preUnpack
-    tar -xzf $src
-    runHook postUnpack
-  '';
-  sourceRoot = "provide-usage-main";
   nativeBuildInputs = [zig_0_16];
   # The build.zig ranlib step hardcodes zig-out, so the default prefix it is
   # (no --prefix): artifacts are copied out in installPhase instead.
