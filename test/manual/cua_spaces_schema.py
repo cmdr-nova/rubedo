@@ -1,0 +1,165 @@
+"""Regenerate test/harness/cua_spaces_schema.jsonl from a live cua-spacesd.
+
+    CUA_ENV_TOKEN=<token> python3 test/manual/cua_spaces_schema.py 100.64.0.16:3211
+
+The oracle test (test/harness/cua_spaces_oracle_test.py) checks the binding's
+protobuf codec against the official cua SDK, and needs the messages of the RPCs
+the binding calls without a server to reflect. This reads them through the
+binding's own reflection client and keeps the closure of those RPCs' request
+and response types, with each field's oneof, so the test can generate valid
+messages.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "python"))
+from albedo_plugins import cua_spaces as spaces  # noqa: E402
+
+OUT = ROOT / "test" / "harness" / "cua_spaces_schema.jsonl"
+USED = [
+    "SystemService/GetCapabilities",
+    "HostSpacesService/GetHostSpaces",
+    "HostSpacesService/CreateHostSpace",
+    "HostSpacesService/DeleteHostSpace",
+    "HostSpacesService/SetHostSpacePower",
+    "ProcessService/StartProcess",
+    "ComputerService/Screenshot",
+    "ComputerService/Pointer",
+    "ComputerService/Keyboard",
+    "FilesystemService/CreateSignedUrl",
+    "FilesystemService/Stat",
+    "TunnelService/Forward",
+    "TunnelService/ListForwards",
+    "TunnelService/CloseForward",
+]
+G = ".google.protobuf."
+
+
+def _descriptor_schema() -> spaces._Schema:
+    """The binding's bootstrap plus the oneof fields it does not need itself."""
+    schema, F = spaces._Schema(spaces.BOOTSTRAP), spaces._Field
+    schema.define(
+        G + "DescriptorProto",
+        F("name", 1, spaces.STRING),
+        F("field", 2, spaces.MESSAGE, True, G + "FieldDescriptorProto"),
+        F("nested_type", 3, spaces.MESSAGE, True, G + "DescriptorProto"),
+        F("enum_type", 4, spaces.MESSAGE, True, G + "EnumDescriptorProto"),
+        F("options", 7, spaces.MESSAGE, False, G + "MessageOptions"),
+        F("oneof_decl", 8, spaces.MESSAGE, True, G + "OneofDescriptorProto"),
+    )
+    schema.define(G + "OneofDescriptorProto", F("name", 1, spaces.STRING))
+    schema.define(
+        G + "FieldDescriptorProto",
+        F("name", 1, spaces.STRING),
+        F("number", 3, spaces.INT32),
+        F("label", 4, spaces.INT32),
+        F("type", 5, spaces.INT32),
+        F("type_name", 6, spaces.STRING),
+        F("oneof_index", 9, spaces.INT32),
+        F("json_name", 10, spaces.STRING),
+        F("proto3_optional", 17, spaces.BOOL),
+    )
+    return schema
+
+
+class _Recording(spaces._Schema):
+    """A schema that keeps every file descriptor reflection returns."""
+
+    def __init__(self, base: spaces._Schema) -> None:
+        super().__init__(base)
+        self.blobs: list[bytes] = []
+
+    def add_file(self, raw: bytes) -> list[str]:
+        self.blobs.append(raw)
+        return super().add_file(raw)
+
+
+async def main(address: str) -> None:
+    endpoint = spaces.Endpoint(
+        spaces.normalize_url(address), os.environ["CUA_ENV_TOKEN"]
+    )
+    endpoint.schema = recording = _Recording(spaces.BOOTSTRAP)
+    blobs = recording.blobs
+    for method in USED:
+        await endpoint.method(method)
+    describe = _descriptor_schema()
+    messages: dict[str, dict] = {}
+    enums: dict[str, dict[str, int]] = {}
+
+    def walk(scope: str, message: dict) -> None:
+        name = f"{scope}.{message['name']}"
+        oneofs = [o["name"] for o in message.get("oneof_decl", [])]
+        fields = []
+        for f in message.get("field", []):
+            optional = bool(f.get("proto3_optional"))
+            oneof = (
+                "" if optional or "oneof_index" not in f else oneofs[f["oneof_index"]]
+            )
+            fields.append(
+                [
+                    f["name"],
+                    f["number"],
+                    f["type"],
+                    f.get("label") == 3,
+                    f.get("type_name", ""),
+                    f.get("json_name", ""),
+                    oneof,
+                    optional,
+                ]
+            )
+        map_entry = bool(message.get("options", {}).get("map_entry"))
+        messages[name] = {"fields": fields, "map_entry": map_entry}
+        for nested in message.get("nested_type", []):
+            walk(name, nested)
+        for enum in message.get("enum_type", []):
+            enums[f"{name}.{enum['name']}"] = {
+                v["name"]: v.get("number", 0) for v in enum.get("value", [])
+            }
+
+    for raw in blobs:
+        file = describe.decode(G + "FileDescriptorProto", raw)
+        scope = "." + file["package"] if file.get("package") else ""
+        for message in file.get("message_type", []):
+            walk(scope, message)
+        for enum in file.get("enum_type", []):
+            enums[f"{scope}.{enum['name']}"] = {
+                v["name"]: v.get("number", 0) for v in enum.get("value", [])
+            }
+    methods = {
+        m: [
+            endpoint.schema.methods[f"cua.env.v1.{m}"].input,
+            endpoint.schema.methods[f"cua.env.v1.{m}"].output,
+        ]
+        for m in USED
+    }
+    kept: dict[str, dict] = {}
+    todo = [t for pair in methods.values() for t in pair]
+    while todo:
+        name = todo.pop()
+        if name not in kept:
+            kept[name] = messages[name]
+            todo += [f[4] for f in messages[name]["fields"] if f[2] == spaces.MESSAGE]
+    used_enums = {
+        f[4] for m in kept.values() for f in m["fields"] if f[2] == spaces.ENUM
+    }
+    caps = (await endpoint.call("SystemService/GetCapabilities"))[0]
+    source = f"cua-spacesd {caps.get('version')} reflection"
+    protocol = [caps.get("protocol_version", 0), caps.get("protocol_revision", 0)]
+    records: list[dict[str, object]] = [{"source": source, "protocol": protocol}]
+    records += [
+        {"method": m, "input": io[0], "output": io[1]} for m, io in methods.items()
+    ]
+    records += [{"enum": n, "values": enums[n]} for n in sorted(used_enums)]
+    records += [{"message": n, **kept[n]} for n in sorted(kept)]
+    OUT.write_text("".join(json.dumps(r) + "\n" for r in records))
+    print(f"{OUT}: {len(kept)} messages, {len(used_enums)} enums")
+
+
+asyncio.run(main(sys.argv[1]))
