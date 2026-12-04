@@ -13,17 +13,19 @@ func TestLaunchdHolderAndRetryPrecedence(t *testing.T) {
 	for _, test := range []struct {
 		exit        *int
 		name, state string
+		reason      string
 		want        ServiceClass
 		found       Discovery
 		pid         int
 	}{
 		{name: "retry gap", state: "not running", exit: &failure, want: ServiceRetrying},
+		{name: "retry gap after an OS kill", state: "not running", reason: "OS_REASON_CODESIGNING", want: ServiceRetrying},
 		{name: "healthy recovery overrides prior failure", state: "running", pid: 22, exit: &failure, found: Discovery{Kind: Running, Server: daemon.ServerInfo{Pid: 22, InstanceID: "current"}, Snapshot: daemon.ConnectionSnapshot{Pid: 22, InstanceID: "current"}}, want: ManagedService},
 		{name: "spawning job with a matching daemon is not yet managed", state: "xpcproxy", pid: 22, found: Discovery{Kind: Running, Server: daemon.ServerInfo{Pid: 22, InstanceID: "current"}, Snapshot: daemon.ConnectionSnapshot{Pid: 22, InstanceID: "current"}}, want: ServiceTransition},
 		{name: "missing authenticated pid", state: "running", pid: 22, found: Discovery{Kind: Running, Snapshot: daemon.ConnectionSnapshot{Pid: 22, InstanceID: "current"}}, want: UnsafeService},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			observation := loginservice.Observation{File: loginservice.OwnedFile, Available: true, Launchd: &loginservice.LaunchdObservation{Loaded: true, State: test.state, PID: test.pid, ExitCode: test.exit}}
+			observation := loginservice.Observation{File: loginservice.OwnedFile, Available: true, Launchd: &loginservice.LaunchdObservation{Loaded: true, State: test.state, PID: test.pid, ExitCode: test.exit, OSReason: test.reason}}
 			if got := ClassifyService(observation, test.found); got != test.want {
 				t.Fatalf("got %s, want %s", got, test.want)
 			}

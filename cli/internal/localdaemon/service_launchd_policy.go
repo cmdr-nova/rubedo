@@ -53,7 +53,7 @@ func classifyLaunchd(observation loginservice.Observation, found Discovery) Serv
 	if found.Kind == Stopping || job.State == "SIGTERMed" || job.State == "running" || job.State == "xpcproxy" {
 		return ServiceTransition
 	}
-	if job.State == "spawn scheduled" || job.Signal != nil || (job.ExitCode != nil && *job.ExitCode != 0) {
+	if job.State == "spawn scheduled" || launchdRunFailed(job) {
 		return ServiceRetrying
 	}
 	if job.State == "not running" {
@@ -113,6 +113,19 @@ func (view ServiceView) LaunchdStartError() error {
 	return nil
 }
 
+// LaunchdSpawnTimeout bounds how long one spawn may stay in xpcproxy, the
+// state between launchd's spawn and the exec of the job's program. An exec
+// takes milliseconds. Tests shorten it.
+var LaunchdSpawnTimeout = 10 * time.Second
+
+// LaunchdSpawnStuck reports a spawn that never reached exec. launchd keeps
+// such a job until its registration is removed.
+type LaunchdSpawnStuck struct{ PID int }
+
+func (stuck *LaunchdSpawnStuck) Error() string {
+	return fmt.Sprintf("service spawn stuck before exec (pid %d); run albedo daemon uninstall, then albedo daemon install", stuck.PID)
+}
+
 // AwaitLaunchd waits for a bracket-validated managed daemon. Failure is
 // reported only once launchd has made an attempt after initial, so a reply
 // that precedes the spawn is not mistaken for a stopped service; runs may
@@ -128,6 +141,7 @@ func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observa
 	if baseline != nil {
 		initialRuns = baseline.Runs
 	}
+	spawnPID, spawnSeen := 0, time.Time{}
 	for {
 		view, err := ObserveService(ctx, home)
 		if err != nil {
@@ -150,8 +164,16 @@ func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observa
 		if view.Class == ManagedService {
 			return daemon.Attach(ctx, view.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, home) })
 		}
+		switch {
+		case job.State != "xpcproxy":
+			spawnPID = 0
+		case job.PID != spawnPID:
+			spawnPID, spawnSeen = job.PID, time.Now()
+		case time.Since(spawnSeen) >= LaunchdSpawnTimeout:
+			return nil, &LaunchdSpawnStuck{PID: job.PID}
+		}
 		attempted := job.Runs > initialRuns
-		failed := job.Signal != nil || (job.ExitCode != nil && *job.ExitCode != 0)
+		failed := launchdRunFailed(job)
 		if view.Class == ServiceRetrying && attempted && failed {
 			reason := "startup failure"
 			if job.ExitCode != nil {
@@ -182,9 +204,16 @@ func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observa
 	}
 }
 
+func launchdRunFailed(job *loginservice.LaunchdObservation) bool {
+	return job.Signal != nil || job.OSReason != "" || (job.ExitCode != nil && *job.ExitCode != 0)
+}
+
 func launchdHistory(job *loginservice.LaunchdObservation) string {
 	if job.Signal != nil {
 		return fmt.Sprintf(" (signal %d, runs=%d)", *job.Signal, job.Runs)
+	}
+	if job.ExitCode == nil {
+		return fmt.Sprintf(" (%s, runs=%d)", job.OSReason, job.Runs)
 	}
 	return fmt.Sprintf(" (exit %d, runs=%d)", *job.ExitCode, job.Runs)
 }

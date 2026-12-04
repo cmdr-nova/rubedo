@@ -49,6 +49,9 @@ func launchdExit(job *loginservice.LaunchdObservation) string {
 	if job.Signal != nil {
 		return fmt.Sprintf("; last signal=%d", *job.Signal)
 	}
+	if job.OSReason != "" {
+		return "; last exit reason=" + job.OSReason
+	}
 	return ""
 }
 
@@ -109,7 +112,7 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 			})
 		}
 		if current.Class != view.Class {
-			return localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, view.Observation, false, mark)
+			return connector.awaitLaunchd(ctx, view.Observation, false, mark)
 		}
 		if localdaemon.HomeHeld(connector.options.HomeDir) {
 			return nil, errors.New("home is held; service start refused")
@@ -134,11 +137,71 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 		return nil, view.MutationError()
 	}
 	submitted := view.Class == localdaemon.ServiceIdle || view.Class == localdaemon.UnloadedService
-	connection, readyErr := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, view.Observation, submitted, mark)
+	connection, readyErr := connector.awaitLaunchd(ctx, view.Observation, submitted, mark)
 	if readyErr != nil && submitted {
 		return nil, launchdPartial(view.Unit, "service start", readyErr)
 	}
 	return connection, readyErr
+}
+
+// awaitLaunchd waits as localdaemon.AwaitLaunchd does. If the job's spawn
+// never reaches exec, it re-registers a CLI-owned agent once and waits again.
+func (connector *connector) awaitLaunchd(ctx context.Context, initial loginservice.Observation, submitted bool, mark localdaemon.LogStart) (*daemon.Connection, error) {
+	connection, err := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, initial, submitted, mark)
+	stuck, ok := errors.AsType[*localdaemon.LaunchdSpawnStuck](err)
+	if !ok {
+		return connection, err
+	}
+	return connector.reregisterLaunchd(ctx, stuck)
+}
+
+// reregisterLaunchd boots out a CLI-owned agent whose spawn is stuck before
+// exec and bootstraps it again from its unchanged file. The caller holds the
+// launcher lock. No daemon runs under a spawn that has not reached exec, so
+// the bootout ends no work.
+func (connector *connector) reregisterLaunchd(ctx context.Context, stuck *localdaemon.LaunchdSpawnStuck) (*daemon.Connection, error) {
+	home := connector.options.HomeDir
+	view, err := localdaemon.ObserveService(ctx, home)
+	if err != nil {
+		return nil, err
+	}
+	job := view.Observation.Launchd
+	if view.Observation.File != loginservice.OwnedFile || view.Class != localdaemon.ServiceTransition || job == nil || job.State != "xpcproxy" || job.PID != stuck.PID || view.LaunchdStartError() != nil || !unchangedLaunchdFile(view) || localdaemon.HomeHeld(home) {
+		return nil, stuck
+	}
+	fmt.Fprintf(connector.term.Err, "daemon service %s: spawn stuck before exec (pid %d); registering it again\n", view.Unit.Name(), stuck.PID)
+	if err = view.Unit.Bootout(ctx); err != nil {
+		return nil, launchdPartial(view.Unit, "bootout", err)
+	}
+	wait, stop := context.WithTimeout(ctx, 50*time.Second)
+	defer stop()
+	var unloaded loginservice.Observation
+	for {
+		if unloaded, err = view.Unit.Observe(wait); err != nil {
+			return nil, launchdPartial(view.Unit, "bootout", err)
+		}
+		if unloaded.Problem != "" || unloaded.File != loginservice.OwnedFile || unloaded.Launchd == nil || !unchangedLaunchdFile(view) {
+			return nil, errors.New("service or file changed after bootout; file retained")
+		}
+		if !unloaded.Launchd.Loaded {
+			break
+		}
+		if err = launchdPoll(wait); err != nil {
+			return nil, launchdPartial(view.Unit, "bootout", err)
+		}
+	}
+	if localdaemon.HomeHeld(home) {
+		return nil, errors.New("home holder appeared after bootout; service left unloaded, file retained")
+	}
+	mark := localdaemon.MarkLogStart(home)
+	if err = view.Unit.Bootstrap(ctx); err != nil {
+		return nil, launchdPartial(view.Unit, "bootstrap", err)
+	}
+	connection, err := localdaemon.AwaitLaunchd(ctx, home, unloaded, true, mark)
+	if err != nil {
+		return nil, launchdPartial(view.Unit, "bootstrap", err)
+	}
+	return connection, nil
 }
 
 func sameLaunchdContract(before, after loginservice.Observation) bool {

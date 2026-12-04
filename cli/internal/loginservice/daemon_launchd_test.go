@@ -70,6 +70,32 @@ func TestLaunchdParsesNativeLifecycleStates(t *testing.T) {
 	}
 }
 
+// Regression: after the service's program was replaced, macOS killed the next
+// spawn for code signing and left the one after it in xpcproxy. launchctl then
+// printed these fields, and rejecting them left the service unmanageable.
+func TestLaunchdParsesCodeSigningKill(t *testing.T) {
+	killed := strings.Replace(nativeCapture(t, "running"), "state = running", "state = xpcproxy", 1)
+	killed = strings.Replace(killed, "last exit code = (never exited)", "last exit reason = OS_REASON_CODESIGNING", 1)
+	killed = strings.Replace(killed, "\tprogram = ", "\tBTM uuid = 2992D830-925E-4641-B4DC-7F2478B8D2BF\n\tprogram = ", 1)
+	killed = strings.Replace(killed, "properties = runatload", "properties = needs LWCR update | managed LWCR | has LWCR | runatload", 1)
+	job, err := fixtureUnit.parseLaunchd(killed)
+	if err != nil || job.State != "xpcproxy" || job.OSReason != "OS_REASON_CODESIGNING" || job.ExitCode != nil || job.Signal != nil {
+		t.Fatalf("stuck spawn: %+v %v", job, err)
+	}
+	idle := strings.Replace(nativeCapture(t, "idle"), "last exit code = 0", "last exit reason = OS_REASON_CODESIGNING", 1)
+	if job, err = fixtureUnit.parseLaunchd(idle); err != nil || job.OSReason == "" {
+		t.Fatalf("idle after kill: %+v %v", job, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(killed, "OS_REASON_CODESIGNING", "killed; runs = 2", 1),
+		strings.Replace(killed, "2992D830-", "2992D830", 1),
+	} {
+		if _, err = fixtureUnit.parseLaunchd(bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}
+
 func TestLaunchdRejectsAutomaticRestartTriggers(t *testing.T) {
 	base := nativeCapture(t, "idle")
 	semaphore := "\tsemaphores = {\n\t\tsuccessful exit => 0\n\t}\n"

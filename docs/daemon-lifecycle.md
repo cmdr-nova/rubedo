@@ -335,8 +335,17 @@ exit status, launchd keeps relaunching a daemon that refused its home with exit
 75 or 78. The CLI reports the refusal with what the daemon logged instead of
 waiting on the retries. After exit 78, update Albedo or remove the agent with
 `albedo daemon uninstall` to stop the retries. Clients bootstrap an owned agent
-that is not loaded, or kickstart a loaded idle one. They never replace a loaded
-registration.
+that is not loaded, or kickstart a loaded idle one.
+
+They replace a loaded registration in one case only. macOS can leave a spawn
+between launchd's spawn and the exec of the daemon, which the job reports as
+`xpcproxy`, and launchd keeps that job until its registration is removed. This
+was seen after the agent's program was replaced: the next spawn was killed with
+`OS_REASON_CODESIGNING` and the one after it never reached exec. A client that
+sees one spawn of a CLI-owned agent stay there for ten seconds boots the agent
+out and bootstraps it again from its unchanged file. No daemon runs under such a
+spawn, so this ends no work. An external declaration is left alone, and the
+client reports the stuck spawn instead.
 
 The [loaded-registration parser](../cli/internal/loginservice/daemon_launchd.go)
 accepts inherited `SSH_AUTH_SOCK` and `DISPLAY` values when they are nonempty

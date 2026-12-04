@@ -10,8 +10,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
+	"albedo/cli/internal/localdaemon"
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/testwire"
 )
@@ -154,5 +157,53 @@ func TestLaunchdUninstallKeepsADaemonItCouldNotReach(t *testing.T) {
 				t.Fatal("uninstall changed the plist")
 			}
 		})
+	}
+}
+
+// After the agent's program was replaced, launchd left a spawn in xpcproxy
+// that never reached exec. Clients waited on it and no daemon ran until a
+// manual launchctl bootout. Connect now registers the agent again.
+func TestLaunchdConnectReregistersASpawnStuckBeforeExec(t *testing.T) {
+	manager, unit, home := fakeLaunchdHome(t)
+	if _, err := testConnector(home).Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	plist, _ := os.ReadFile(unit.Path())
+	manager.mu.Lock()
+	job := manager.job(unit.Name())
+	job.main.exit(true)
+	job.main = nil
+	// More observations than any wait makes: this spawn never execs.
+	err := manager.beginSpawn(job, 1<<30)
+	stuck := job.spawned
+	manager.calls = nil
+	manager.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := localdaemon.LaunchdSpawnTimeout
+	localdaemon.LaunchdSpawnTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { localdaemon.LaunchdSpawnTimeout = previous })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	connection, err := testConnector(home).Connect(ctx)
+	if err != nil {
+		t.Fatalf("connect left the stuck spawn in place: %v", err)
+	}
+	connection.HTTPClient().CloseIdleConnections()
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	var mutations []string
+	for _, call := range manager.calls {
+		if call[0] != "print" && call[0] != "print-disabled" {
+			mutations = append(mutations, call[0])
+		}
+	}
+	job = manager.job(unit.Name())
+	if !slices.Equal(mutations, []string{"bootout", "bootstrap"}) || job.spawned == stuck || !job.main.isAlive() || len(manager.violations) != 0 {
+		t.Fatalf("mutations=%v alive=%v violations=%v", mutations, job.main.isAlive(), manager.violations)
+	}
+	if current, _ := os.ReadFile(unit.Path()); !bytes.Equal(current, plist) {
+		t.Fatal("connect changed the plist")
 	}
 }

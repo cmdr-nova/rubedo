@@ -19,9 +19,12 @@ import (
 )
 
 type LaunchdObservation struct {
-	Definition                                  Definition
-	ExitCode, Signal                            *int
-	State, Path                                 string
+	Definition       Definition
+	ExitCode, Signal *int
+	State, Path      string
+	// OSReason is launchd's name for why the OS ended the last run, such as
+	// OS_REASON_CODESIGNING; such a run leaves no exit code or signal.
+	OSReason                                    string
 	PID                                         int
 	Runs                                        uint64
 	Loaded, DomainAbsent, Disabled, NeverExited bool
@@ -397,6 +400,8 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 		"active count",
 		"last exit code",
 		"last terminating signal",
+		"last exit reason",
+		"BTM uuid",
 		"immediate reason",
 		"forks",
 		"execs",
@@ -424,7 +429,7 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	}
 	properties := map[string]bool{}
 	for property := range strings.SplitSeq(scalars["properties"], " | ") {
-		if properties[property] || !slices.Contains([]string{"abandon process group", "inferred program", "runatload", "managed LWCR", "has LWCR"}, property) {
+		if properties[property] || !slices.Contains([]string{"abandon process group", "inferred program", "runatload", "managed LWCR", "has LWCR", "needs LWCR update"}, property) {
 			return invalid("properties")
 		}
 		properties[property] = true
@@ -489,6 +494,15 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 			}
 			value := int(signal)
 			job.Signal = &value
+		case "last exit reason":
+			if !regexp.MustCompile(`^OS_REASON_[A-Z0-9_]+$`).MatchString(value) {
+				return invalid(key)
+			}
+			job.OSReason = value
+		case "BTM uuid":
+			if !regexp.MustCompile(`^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$`).MatchString(value) {
+				return invalid(key)
+			}
 		case "immediate reason":
 			if !slices.Contains([]string{"speculative", "non-ipc demand", "semaphore", "inefficient", "one-shot"}, value) {
 				return invalid(key)
@@ -527,7 +541,7 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	default:
 		return invalid("state")
 	}
-	if job.State == "not running" && job.ExitCode == nil && job.Signal == nil && job.Runs != 0 {
+	if job.State == "not running" && job.ExitCode == nil && job.Signal == nil && job.OSReason == "" && job.Runs != 0 {
 		return invalid("idle history")
 	}
 	for key, lines := range fields.blocks {
