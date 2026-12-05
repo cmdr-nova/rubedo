@@ -922,10 +922,18 @@
   "mcp_disclosure_test.py",
   "mcp_wire_test.py",
   "mcp_oauth_test.py",
+  "mcp_channels_test.py",
+  "mcp_events_test.py",
+  "mcp_socket_test.py",
   "acp_daemon_test.py",
   # The editor overlay probe and the settings connection check.
   "acp_test.py",
   "settings_test.py",
+]
+"python/albedo_plugins/mcp.py" = [
+  "mcp_test.py",
+  "mcp_channels_test.py",
+  "mcp_events_test.py",
 ]
 "extensions/mcp/README.md" = [
   "mcp_test.py",
@@ -1066,6 +1074,9 @@
   "opencode_go_login_test.py",
   "model_catalogs_test.py",
   "provider_protocols_test.py",
+]
+"packages/albedo_ports/src/albedo_ports/unix_socket.gleam" = [
+  "mcp_socket_test.py",
 ]
 "packages/albedo_ports/src/albedo_ports/subprocess.gleam" = [
   "bedrock_effort_catalog_test.py",
