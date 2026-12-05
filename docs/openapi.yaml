@@ -12489,7 +12489,21 @@ components:
           type: boolean
         transport:
           type: string
-          enum: [stdio, http]
+          enum: [stdio, socket, http]
+        socket:
+          anyOf:
+            - type: string
+              maxLength: 103
+              description:
+                Absolute unix socket path, at most 104 bytes including the NUL
+                terminator.
+            - type: 'null'
+        channel:
+          type: boolean
+          default: false
+          description:
+            Whether sessions may subscribe to this server's channel
+            notifications.
         command:
           anyOf:
             - type: string
@@ -12528,7 +12542,8 @@ components:
           type: boolean
           description:
             False never signs in with OAuth, so an HTTP server that asks for
-            authorization fails to connect. Stdio servers keep it true.
+            authorization fails to connect. Stdio and socket servers keep it
+            true.
         enabled_tools:
           anyOf:
             - type: array
@@ -12559,6 +12574,8 @@ components:
         [
           enabled,
           transport,
+          socket,
+          channel,
           command,
           arguments,
           cwd,
@@ -12633,7 +12650,21 @@ components:
           type: boolean
         transport:
           type: string
-          enum: [stdio, http]
+          enum: [stdio, socket, http]
+        socket:
+          anyOf:
+            - type: string
+              maxLength: 103
+              description:
+                Absolute unix socket path, at most 104 bytes including the NUL
+                terminator.
+            - type: 'null'
+        channel:
+          type: boolean
+          default: false
+          description:
+            Whether sessions may subscribe to this server's channel
+            notifications.
         command:
           anyOf:
             - type: string
@@ -12680,7 +12711,8 @@ components:
           type: boolean
           description:
             False never signs in with OAuth, so an HTTP server that asks for
-            authorization fails to connect. Stdio servers keep it true.
+            authorization fails to connect. Stdio and socket servers keep it
+            true.
         enabled_tools:
           anyOf:
             - type: array
@@ -12706,11 +12738,11 @@ components:
         secrets:
           $ref: '#/components/schemas/MCPSecretsPatch'
       description:
-        Partial merge patch. Public and secret sources cannot overlap. HTTP and
-        stdio fields are validated against transport on the complete candidate.
-        Public environment/header entries accept null removal; a null whole map
-        clears it. Switching credential sources removes the former source in the
-        same patch.
+        Partial merge patch. Public and secret sources cannot overlap. HTTP,
+        stdio and socket fields are validated against transport on the complete
+        candidate. Public environment/header entries accept null removal; a null
+        whole map clears it. Switching credential sources removes the former
+        source in the same patch.
       additionalProperties: false
     MCPSettings:
       type: object

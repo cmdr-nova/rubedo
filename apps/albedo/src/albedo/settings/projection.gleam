@@ -372,6 +372,8 @@ fn mcp_view(raw: Dynamic, secret: Dynamic) -> Result(Dynamic, Error) {
     dict.from_list([
       #("enabled", dynamic.bool(True)),
       #("transport", transport),
+      #("socket", null()),
+      #("channel", dynamic.bool(False)),
       #("command", null()),
       #("arguments", dynamic.list([])),
       #("cwd", null()),
@@ -547,6 +549,8 @@ pub fn mcp_fields() -> List(#(String, String)) {
   [
     #("enabled", "enabled"),
     #("transport", "type"),
+    #("socket", "socket"),
+    #("channel", "channel"),
     #("command", "command"),
     #("arguments", "args"),
     #("cwd", "cwd"),

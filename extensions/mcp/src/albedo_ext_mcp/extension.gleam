@@ -66,6 +66,7 @@ type Server {
     enabled: Bool,
     enabled_tools: Option(List(String)),
     disabled_tools: List(String),
+    channel: Bool,
     startup_timeout_ms: Int,
     call_timeout_ms: Int,
   )
@@ -125,6 +126,7 @@ fn server_decoder() -> decode.Decoder(Server) {
     [],
     decode.list(decode.string),
   )
+  use channel <- decode.optional_field("channel", False, decode.bool)
   use startup <- decode.optional_field("startupTimeoutMs", 20_000, decode.int)
   use call <- decode.optional_field("callTimeoutMs", 60_000, decode.int)
   case kind {
@@ -135,7 +137,15 @@ fn server_decoder() -> decode.Decoder(Server) {
   }
   |> decode.then(fn(transport) {
     let server =
-      Server(transport, enabled, enabled_tools, disabled_tools, startup, call)
+      Server(
+        transport,
+        enabled,
+        enabled_tools,
+        disabled_tools,
+        channel,
+        startup,
+        call,
+      )
     case startup > 0 && startup <= 3_600_000 && call > 0 && call <= 3_600_000 {
       True -> decode.success(server)
       False -> decode.failure(server, "positive MCP timeouts")
@@ -509,6 +519,7 @@ fn encode_server(server: Server) -> Json {
   let common = [
     #("enabled", json.bool(server.enabled)),
     #("disabledTools", json.array(server.disabled_tools, json.string)),
+    #("channel", json.bool(server.channel)),
     #("startupTimeoutMs", json.int(server.startup_timeout_ms)),
     #("callTimeoutMs", json.int(server.call_timeout_ms)),
   ]

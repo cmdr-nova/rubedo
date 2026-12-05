@@ -1288,6 +1288,7 @@ fn mcp_server(
     Ok(Ok("http")) -> {
       use _ <- result.try(ensure(absent(public, "command"), invalid()))
       use _ <- result.try(ensure(absent(public, "cwd"), invalid()))
+      use _ <- result.try(ensure(absent(public, "socket"), invalid()))
       use _ <- result.try(ensure(
         get_or(public, "args", dynamic.list([])) == dynamic.list([]),
         invalid(),
@@ -1296,7 +1297,22 @@ fn mcp_server(
     }
     Ok(Ok("stdio")) -> {
       use _ <- result.try(ensure(absent(public, "url"), invalid()))
+      use _ <- result.try(ensure(absent(public, "socket"), invalid()))
       use _ <- result.try(ensure(absent(public, "bearerTokenEnvVar"), invalid()))
+      use _ <- result.try(none(public, "headers"))
+      use _ <- result.try(none(secrets, "headers"))
+      ensure(absent(secrets, "bearerToken"), invalid())
+    }
+    Ok(Ok("socket")) -> {
+      use _ <- result.try(ensure(absent(public, "command"), invalid()))
+      use _ <- result.try(ensure(absent(public, "cwd"), invalid()))
+      use _ <- result.try(ensure(
+        get_or(public, "args", dynamic.list([])) == dynamic.list([]),
+        invalid(),
+      ))
+      use _ <- result.try(ensure(absent(public, "url"), invalid()))
+      use _ <- result.try(ensure(absent(public, "bearerTokenEnvVar"), invalid()))
+      use _ <- result.try(none(public, "env"))
       use _ <- result.try(none(public, "headers"))
       use _ <- result.try(none(secrets, "headers"))
       ensure(absent(secrets, "bearerToken"), invalid())

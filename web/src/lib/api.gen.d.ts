@@ -3663,7 +3663,13 @@ export interface components {
         MCPDefinition: {
             enabled: boolean;
             /** @enum {string} */
-            transport: "stdio" | "http";
+            transport: "stdio" | "socket" | "http";
+            socket: string | null;
+            /**
+             * @description Whether sessions may subscribe to this server's channel notifications.
+             * @default false
+             */
+            channel: boolean;
             command: string | null;
             arguments: string[];
             cwd: components["schemas"]["Workspace"] | null;
@@ -3675,7 +3681,7 @@ export interface components {
                 [key: string]: components["schemas"]["ValueSource"];
             };
             bearer_token_env_var: string | null;
-            /** @description False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio servers keep it true. */
+            /** @description False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio and socket servers keep it true. */
             oauth: boolean;
             enabled_tools: string[] | null;
             disabled_tools: string[];
@@ -3700,11 +3706,17 @@ export interface components {
                 client_secret?: string | null;
             } | null;
         };
-        /** @description Partial merge patch. Public and secret sources cannot overlap. HTTP and stdio fields are validated against transport on the complete candidate. Public environment/header entries accept null removal; a null whole map clears it. Switching credential sources removes the former source in the same patch. */
+        /** @description Partial merge patch. Public and secret sources cannot overlap. HTTP, stdio and socket fields are validated against transport on the complete candidate. Public environment/header entries accept null removal; a null whole map clears it. Switching credential sources removes the former source in the same patch. */
         MCPDefinitionPatch: {
             enabled?: boolean;
             /** @enum {string} */
-            transport?: "stdio" | "http";
+            transport?: "stdio" | "socket" | "http";
+            socket?: string | null;
+            /**
+             * @description Whether sessions may subscribe to this server's channel notifications.
+             * @default false
+             */
+            channel: boolean;
             command?: string | null;
             arguments?: string[];
             cwd?: components["schemas"]["Workspace"] | null;
@@ -3716,7 +3728,7 @@ export interface components {
                 [key: string]: components["schemas"]["ValueSource"] | null;
             } | null;
             bearer_token_env_var?: string | null;
-            /** @description False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio servers keep it true. */
+            /** @description False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio and socket servers keep it true. */
             oauth?: boolean;
             enabled_tools?: string[] | null;
             disabled_tools?: string[];

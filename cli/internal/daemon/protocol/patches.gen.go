@@ -123,6 +123,9 @@ func (p MCPDefinitionPatch) MarshalJSON() ([]byte, error) {
 	if p.CallTimeoutMs.present {
 		fields["call_timeout_ms"] = p.CallTimeoutMs
 	}
+	if p.Channel.present {
+		fields["channel"] = p.Channel
+	}
 	if p.Command.present {
 		fields["command"] = p.Command
 	}
@@ -149,6 +152,9 @@ func (p MCPDefinitionPatch) MarshalJSON() ([]byte, error) {
 	}
 	if p.Secrets.present {
 		fields["secrets"] = p.Secrets
+	}
+	if p.Socket.present {
+		fields["socket"] = p.Socket
 	}
 	if p.StartupTimeoutMs.present {
 		fields["startup_timeout_ms"] = p.StartupTimeoutMs

@@ -194,9 +194,18 @@ fn validate_server(config: Dynamic) -> Result(Nil, Nil) {
       check(command != "", fn() { unreferenced(fields, ["url", "socket"]) })
     }
     Ok("socket") -> {
+      use <- check(oauth)
       use path <- result.try(text(get("socket", term.json_null())))
       check(socket_allowed(path), fn() {
-        unreferenced(fields, ["command", "url"])
+        unreferenced(fields, [
+          "command",
+          "args",
+          "cwd",
+          "env",
+          "url",
+          "headers",
+          "bearerTokenEnvVar",
+        ])
       })
     }
     _ -> Error(Nil)

@@ -1,7 +1,7 @@
 # MCP servers
 
-Connect Model Context Protocol (`mcp`) servers over stdio or HTTP so agents can
-search and call external tools from Python.
+Connect Model Context Protocol (`mcp`) servers over stdio, unix sockets, or HTTP
+so agents can search and call external tools from Python.
 
 The `mcp` extension provides configured servers and is off by default. Enable
 `mcp` in `/extensions` or configure a server in `/mcp`. For editor-supplied
@@ -40,6 +40,30 @@ A stdio server launches a local subprocess:
 
 Stdio processes start with a stripped environment (`HOME`, `PATH`, `TMPDIR`,
 `TEMP`, `TMP`, `SystemRoot`, `WINDIR`) plus variables listed in `env`.
+
+### Socket servers
+
+A socket server connects to an existing unix-domain socket. Albedo does not
+start a process for this transport. The path must be absolute, contain no NUL,
+and be shorter than 104 bytes including the socket address terminator:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "local-daemon": {
+        "type": "socket",
+        "socket": "/tmp/mcp.sock"
+      }
+    }
+  }
+}
+```
+
+Socket servers do not use OAuth, command arguments, working directories,
+environment variables, or HTTP headers. Set `channel` to `true` only when
+sessions should subscribe to channel notifications from the configured server.
+The setting does not apply to editor-supplied servers.
 
 ### HTTP servers and OAuth
 

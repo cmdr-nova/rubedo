@@ -18,8 +18,9 @@ and ACP editor-supplied servers use separate host routes and share the
 ## Configure servers
 
 The `mcp` settings section in
-[`extension.gleam`](src/albedo_ext_mcp/extension.gleam) accepts `stdio` and
-`http` servers (see `server_decoder` and `config_section` in that module):
+[`extension.gleam`](src/albedo_ext_mcp/extension.gleam) accepts `stdio`,
+`socket`, and `http` servers (see `server_decoder` and `config_section` in that
+module):
 
 - `stdio` servers require `command` and accept `args`, `cwd`, and `env`.
 - `http` servers require `url` and accept `headers`, `bearerTokenEnvVar`, and
@@ -27,8 +28,9 @@ The `mcp` settings section in
   in, and stdio servers refuse `false`.
 - Environment and header values can be literal strings or `{"env": "VAR"}`
   references.
-- Servers default to enabled, and `enabledTools` and `disabledTools` filter
-  discovered tools.
+- Servers default to enabled. `channel` defaults to false and is a setting only;
+  it permits sessions to subscribe to channel notifications from that configured
+  server. `enabledTools` and `disabledTools` filter discovered tools.
 - Startup and call timeouts default to 20,000 and 60,000 milliseconds (both
   `1..3,600,000`), and `retryMs` defaults to 30,000 (`1..3,600,000`).
 

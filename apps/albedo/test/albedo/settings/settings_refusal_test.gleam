@@ -15,6 +15,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
+import gleeunit/should
 
 const invalid = #(400, "invalid_request", "invalid settings candidate")
 
@@ -188,6 +189,60 @@ pub fn malformed_patches_answer_their_refusal_test() -> Nil {
     #(case_.group, case_.patch, patch(home, case_.group, etag, case_.patch))
     |> should_equal(#(case_.group, case_.patch, Error(case_.refusal)))
   })
+}
+
+pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {
+  use home <- with_home
+  let assert Ok(etag) = etag(home, "mcp")
+  let created =
+    patch(
+      home,
+      "mcp",
+      etag,
+      "{\"definitions\": {\"sock\": {\"transport\": \"socket\", \"socket\": \"/tmp/mcp.sock\", \"channel\": true}}, \"validate_connection\": false}",
+    )
+  created |> should.be_ok
+  let assert Ok(settings.GroupSnapshot(value, Some(next_etag))) =
+    settings.observe_group(home, "mcp", [])
+  json.parse(
+    value,
+    decode.at(["definitions", "sock", "transport"], decode.string),
+  )
+  |> should.equal(Ok("socket"))
+  json.parse(value, decode.at(["definitions", "sock", "socket"], decode.string))
+  |> should.equal(Ok("/tmp/mcp.sock"))
+  json.parse(value, decode.at(["definitions", "sock", "channel"], decode.bool))
+  |> should.equal(Ok(True))
+
+  patch(
+    home,
+    "mcp",
+    next_etag,
+    "{\"definitions\": {\"sock\": {\"enabled\": false}}, \"validate_connection\": false}",
+  )
+  |> should.be_ok
+  let assert Ok(settings.GroupSnapshot(value, Some(next_etag))) =
+    settings.observe_group(home, "mcp", [])
+  json.parse(value, decode.at(["definitions", "sock", "enabled"], decode.bool))
+  |> should.equal(Ok(False))
+
+  let assert Ok(_) =
+    patch(
+      home,
+      "mcp",
+      next_etag,
+      "{\"definitions\": {\"sock\": {\"transport\": \"http\", \"socket\": null, \"url\": \"https://example.test/mcp\"}}, \"validate_connection\": false}",
+    )
+  let assert Ok(settings.GroupSnapshot(_, Some(next_etag))) =
+    settings.observe_group(home, "mcp", [])
+  let assert Ok(_) =
+    patch(
+      home,
+      "mcp",
+      next_etag,
+      "{\"definitions\": {\"sock\": {\"transport\": \"stdio\", \"socket\": null, \"url\": null, \"command\": \"echo\"}}, \"validate_connection\": false}",
+    )
+  Nil
 }
 
 pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {

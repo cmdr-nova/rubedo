@@ -2308,41 +2308,49 @@ type MCPDefinition struct {
 	Arguments []string `json:"arguments"`
 
 	// Auth A server's OAuth sign-in. none until the server asks for one; needs_sign_in when it asked and albedo has no usable token, signed_in, or signed_out after the user signed out. Start a sign-in with PUT /auth/logins/{login_id} and provider mcp:<server>. Tokens and client secrets never appear.
-	Auth              MCPAuth                `json:"auth"`
-	BearerTokenEnvVar *string                `json:"bearer_token_env_var" nullable:"true"`
-	CallTimeoutMs     int64                  `json:"call_timeout_ms"`
-	Command           *string                `json:"command" nullable:"true"`
-	Cwd               *Workspace             `json:"cwd" nullable:"true"`
-	DisabledTools     []string               `json:"disabled_tools"`
-	Enabled           bool                   `json:"enabled"`
-	EnabledTools      []string               `json:"enabled_tools" nullable:"true"`
-	Environment       map[string]ValueSource `json:"environment"`
-	Headers           map[string]ValueSource `json:"headers"`
+	Auth              MCPAuth `json:"auth"`
+	BearerTokenEnvVar *string `json:"bearer_token_env_var" nullable:"true"`
+	CallTimeoutMs     int64   `json:"call_timeout_ms"`
 
-	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio servers keep it true.
+	// Channel Whether sessions may subscribe to this server's channel notifications.
+	Channel       bool                   `json:"channel"`
+	Command       *string                `json:"command" nullable:"true"`
+	Cwd           *Workspace             `json:"cwd" nullable:"true"`
+	DisabledTools []string               `json:"disabled_tools"`
+	Enabled       bool                   `json:"enabled"`
+	EnabledTools  []string               `json:"enabled_tools" nullable:"true"`
+	Environment   map[string]ValueSource `json:"environment"`
+	Headers       map[string]ValueSource `json:"headers"`
+
+	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio and socket servers keep it true.
 	Oauth            bool           `json:"oauth"`
 	SecretPresence   SecretPresence `json:"secret_presence"`
+	Socket           *string        `json:"socket" nullable:"true"`
 	StartupTimeoutMs int64          `json:"startup_timeout_ms"`
 	Transport        string         `json:"transport"`
 	URL              *string        `json:"url" nullable:"true"`
 }
 
-// MCPDefinitionPatch Partial merge patch. Public and secret sources cannot overlap. HTTP and stdio fields are validated against transport on the complete candidate. Public environment/header entries accept null removal; a null whole map clears it. Switching credential sources removes the former source in the same patch.
+// MCPDefinitionPatch Partial merge patch. Public and secret sources cannot overlap. HTTP, stdio and socket fields are validated against transport on the complete candidate. Public environment/header entries accept null removal; a null whole map clears it. Switching credential sources removes the former source in the same patch.
 type MCPDefinitionPatch struct {
-	Arguments         PatchField[[]string]                        `json:"arguments,omitempty"`
-	BearerTokenEnvVar NullablePatchField[string]                  `json:"bearer_token_env_var,omitempty" nullable:"true"`
-	CallTimeoutMs     PatchField[int64]                           `json:"call_timeout_ms,omitempty"`
-	Command           NullablePatchField[string]                  `json:"command,omitempty" nullable:"true"`
-	Cwd               NullablePatchField[Workspace]               `json:"cwd,omitempty" nullable:"true"`
-	DisabledTools     PatchField[[]string]                        `json:"disabled_tools,omitempty"`
-	Enabled           PatchField[bool]                            `json:"enabled,omitempty"`
-	EnabledTools      NullablePatchField[[]string]                `json:"enabled_tools,omitempty" nullable:"true"`
-	Environment       NullablePatchField[map[string]*ValueSource] `json:"environment,omitempty" nullable:"true"`
-	Headers           NullablePatchField[map[string]*ValueSource] `json:"headers,omitempty" nullable:"true"`
+	Arguments         PatchField[[]string]       `json:"arguments,omitempty"`
+	BearerTokenEnvVar NullablePatchField[string] `json:"bearer_token_env_var,omitempty" nullable:"true"`
+	CallTimeoutMs     PatchField[int64]          `json:"call_timeout_ms,omitempty"`
 
-	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio servers keep it true.
+	// Channel Whether sessions may subscribe to this server's channel notifications.
+	Channel       PatchField[bool]                            `json:"channel,omitempty"`
+	Command       NullablePatchField[string]                  `json:"command,omitempty" nullable:"true"`
+	Cwd           NullablePatchField[Workspace]               `json:"cwd,omitempty" nullable:"true"`
+	DisabledTools PatchField[[]string]                        `json:"disabled_tools,omitempty"`
+	Enabled       PatchField[bool]                            `json:"enabled,omitempty"`
+	EnabledTools  NullablePatchField[[]string]                `json:"enabled_tools,omitempty" nullable:"true"`
+	Environment   NullablePatchField[map[string]*ValueSource] `json:"environment,omitempty" nullable:"true"`
+	Headers       NullablePatchField[map[string]*ValueSource] `json:"headers,omitempty" nullable:"true"`
+
+	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio and socket servers keep it true.
 	Oauth            PatchField[bool]            `json:"oauth,omitempty"`
 	Secrets          PatchField[MCPSecretsPatch] `json:"secrets,omitempty"`
+	Socket           NullablePatchField[string]  `json:"socket,omitempty" nullable:"true"`
 	StartupTimeoutMs PatchField[int64]           `json:"startup_timeout_ms,omitempty"`
 	Transport        PatchField[string]          `json:"transport,omitempty"`
 	URL              NullablePatchField[string]  `json:"url,omitempty" nullable:"true"`
