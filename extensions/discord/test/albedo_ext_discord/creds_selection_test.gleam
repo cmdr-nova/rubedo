@@ -23,6 +23,7 @@ import albedo_sdk/extension as sdk_extension
 import albedo_sdk/extension/grants
 import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/input
+import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/mail
 import albedo_sdk/peers
 import albedo_sdk/selection as sdk_selection
@@ -1095,6 +1096,7 @@ pub fn the_registered_allowed_check_never_waits_for_the_settings_lock_test() -> 
       ),
       registry,
       storage.host(fix.ledger_store),
+      sdk_kernel.no_events(),
     )
   let assert Ok(#(_, [])) =
     sdk_extension.install([extension.extension()], ["discord"], [], startup)

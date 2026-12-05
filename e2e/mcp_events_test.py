@@ -5,6 +5,7 @@ and a restarted kernel rebuilds the filter from the source the daemon saved."""
 import datetime
 import json
 import unittest
+from typing import Any
 
 from fake_mcp_http_server import Server
 from harness import Albedo, Provider, Reply, cell_output, exclusive, text, wait_until
@@ -30,7 +31,7 @@ class McpEventsTests(unittest.TestCase):
 
         def prepare(app):
             path = app.home / "extensions.json"
-            settings = (
+            settings: dict[str, Any] = (
                 json.loads(path.read_text())
                 if path.exists()
                 else {"models": {"refreshHours": 0}}

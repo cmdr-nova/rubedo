@@ -5,7 +5,7 @@
 //// posting are seams.
 
 import albedo_clock
-import albedo_ext_mcp/channel_support.{notification, wait_ms}
+import albedo_ext_mcp/channel_support
 import albedo_ext_mcp/channels_config.{Config, Server}
 import albedo_ext_mcp/channels_ledger
 import albedo_ext_mcp/channels_manager.{
@@ -91,7 +91,7 @@ fn seams(key: String, heard: Subject(Heard)) -> channels_manager.Seams {
       let assert Ok(connection) =
         client.start(
           channel_support.transport("modern", declared),
-          wait_ms,
+          channel_support.wait_ms,
           process.self(),
         )
       process.send(heard, Open(connection))
@@ -122,7 +122,7 @@ fn seams(key: String, heard: Subject(Heard)) -> channels_manager.Seams {
 
 /// The next thing heard that `pick` takes, skipping what it does not.
 fn next(heard: Subject(Heard), pick: fn(Heard) -> Result(a, Nil)) -> a {
-  let assert Ok(message) = process.receive(heard, wait_ms)
+  let assert Ok(message) = process.receive(heard, channel_support.wait_ms)
     as "the manager went quiet"
   case pick(message) {
     Ok(found) -> found
@@ -193,7 +193,7 @@ fn stop(manager: process.Pid) -> Nil {
   let _ =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
-    |> process.selector_receive(wait_ms)
+    |> process.selector_receive(channel_support.wait_ms)
   Nil
 }
 
@@ -202,7 +202,7 @@ fn ended(connection: client.Client) -> Bool {
   let monitor = process.monitor(client.pid(connection))
   process.new_selector()
   |> process.select_specific_monitor(monitor, fn(_) { True })
-  |> process.selector_receive(wait_ms)
+  |> process.selector_receive(channel_support.wait_ms)
   |> result.unwrap(False)
 }
 
@@ -213,10 +213,10 @@ pub fn a_pushed_event_is_posted_for_its_pair_by_the_worker_test() -> Nil {
     start("posted", Facts([#("fake", "f1")], [pair], True, [], []))
   let connection = listening(heard)
   channel_support.push(connection, early: [], frames: [
-    notification("hello from the fake", [#("chat_id", "C1")]),
+    channel_support.notification("hello from the fake", [#("chat_id", "C1")]),
     // A notification with nothing to read is dropped, and listening goes on.
     channel_support.frame("notifications/claude/channel", Error(Nil)),
-    notification("and again", []),
+    channel_support.notification("and again", []),
   ])
   let #(to, body, debounce_ms, poster) = posted(heard)
   to |> should.equal(pair)
@@ -263,7 +263,9 @@ pub fn a_suspended_session_is_not_listened_to_and_an_ended_one_is_removed_test()
   hears(heard, 2500, fn(message) { message == EndSession("s1") })
   |> should.be_false
   save(key, Facts([#("fake", "f1")], [pair], True, [], ["s1"]))
-  hears(heard, wait_ms, fn(message) { message == EndSession("s1") })
+  hears(heard, channel_support.wait_ms, fn(message) {
+    message == EndSession("s1")
+  })
   |> should.be_true
   stop(manager)
 }
@@ -273,7 +275,7 @@ pub fn a_server_that_offers_no_channel_is_closed_and_not_reopened_test() -> Nil 
   let #(manager, heard) =
     start(key, Facts([#("fake", "f1")], [pair], False, [], []))
   ended(opened(heard)) |> should.be_true
-  hears(heard, wait_ms, fn(message) {
+  hears(heard, channel_support.wait_ms, fn(message) {
     message == Report(pair, channels_ledger.Unavailable, Some("no channel"))
   })
   |> should.be_true
@@ -302,7 +304,7 @@ pub fn a_pair_whose_server_is_not_a_channel_is_reported_once_test() -> Nil {
       _ -> False
     }
   }
-  hears(heard, wait_ms, unoffered) |> should.be_true
+  hears(heard, channel_support.wait_ms, unoffered) |> should.be_true
   hears(heard, 4500, unoffered) |> should.be_false
   stop(manager)
 }

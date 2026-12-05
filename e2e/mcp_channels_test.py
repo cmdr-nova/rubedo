@@ -5,6 +5,7 @@ import json
 import sys
 import time
 import unittest
+from typing import Any
 from pathlib import Path
 
 from harness import Albedo, Provider, Reply, cell_output, exclusive, text, wait_until
@@ -30,11 +31,11 @@ class McpChannelTests(unittest.TestCase):
         self.addCleanup(self.provider.close)
 
         def prepare(app):
-            self.control = app.root / "control"
-            self.control.mkdir()
-            (self.control / "channel").write_text("")
+            control = app.root / "control"
+            control.mkdir()
+            (control / "channel").write_text("")
             path = app.home / "extensions.json"
-            settings = (
+            settings: dict[str, Any] = (
                 json.loads(path.read_text())
                 if path.exists()
                 else {"models": {"refreshHours": 0}}
@@ -46,7 +47,7 @@ class McpChannelTests(unittest.TestCase):
                         "type": "stdio",
                         "command": sys.executable,
                         "args": [str(SERVER)],
-                        "env": {"FAKE_MCP_CONTROL": str(self.control)},
+                        "env": {"FAKE_MCP_CONTROL": str(control)},
                         "channel": True,
                     },
                     # Configured, but its settings offer no channel.
@@ -62,6 +63,7 @@ class McpChannelTests(unittest.TestCase):
         self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
+        self.control = self.app.root / "control"
         self.listener = self.session()
         self.bystander = self.session()
 

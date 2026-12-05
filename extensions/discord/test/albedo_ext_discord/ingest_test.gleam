@@ -10,6 +10,7 @@ import albedo_sdk/extension
 import albedo_sdk/extension/grants
 import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/input
+import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/peers
 import albedo_sdk/selection
 import albedo_sdk/session_info
@@ -190,6 +191,7 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
         discord_selection,
         peers.empty(),
         host_handle,
+        sdk_kernel.no_events(),
       ),
     )
   // Installing no extensions published an empty default set; Discord is on.
@@ -213,6 +215,7 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
       discord_selection,
       peers.scope(reg_starting, "discord"),
       scoped_storage,
+      sdk_kernel.no_events(),
     )
   let hooks_starting = discord_extension.memory_hooks(startup_starting)
   let assert Error("Honcho memory peer is still starting") =

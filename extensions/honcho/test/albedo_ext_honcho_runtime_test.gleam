@@ -19,6 +19,7 @@ import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/hook
 import albedo_sdk/hosts
 import albedo_sdk/input
+import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/location
 import albedo_sdk/mail
 import albedo_sdk/peers
@@ -497,7 +498,14 @@ fn dummy_startup(
       raised_caps: fn() { [] },
       raise_cap: fn(_, _) { Ok(Nil) },
     )
-  extension.Startup(dummy_inbox, fn(_, _, _) { Nil }, sel, peers, db)
+  extension.Startup(
+    dummy_inbox,
+    fn(_, _, _) { Nil },
+    sel,
+    peers,
+    db,
+    sdk_kernel.no_events(),
+  )
 }
 
 fn count_rows(ledger: store.Store, sql_query: String) -> Int {

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Any
 from pathlib import Path
 
 from harness import Albedo, Provider, cell_output, exclusive, mcp_call, mcp_operations
@@ -38,7 +39,7 @@ class McpSocketTests(unittest.TestCase):
 
         def prepare(app):
             path = app.home / "extensions.json"
-            settings = (
+            settings: dict[str, Any] = (
                 json.loads(path.read_text())
                 if path.exists()
                 else {"models": {"refreshHours": 0}}

@@ -17,6 +17,7 @@ import albedo_sdk/extension
 import albedo_sdk/extension/grants
 import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/helper_port
+import albedo_sdk/kernel as sdk_kernel
 
 import albedo_sdk/input
 import albedo_sdk/peers
@@ -805,6 +806,7 @@ fn open_fixture(
       ),
       peers: peers.empty(),
       storage: db,
+      kernel_events: sdk_kernel.no_events(),
     )
   #(ledger_store, db, startup, posted)
 }

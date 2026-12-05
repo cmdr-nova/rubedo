@@ -379,6 +379,7 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
       dummy_selection(),
       peers.empty(),
       declared,
+      kernel.no_events(),
     )
   let assert Error(_) = extension.install([], [], [], startup)
 
@@ -648,6 +649,7 @@ pub fn install_publishes_defaults_after_the_schema_commits_test() -> Nil {
       watching,
       peers.empty(),
       storage.host(ledger),
+      kernel.no_events(),
     )
   let assert Ok(#(_, [])) =
     extension.install(
@@ -680,6 +682,7 @@ pub fn extension_migrate_gates_session_choice_renames_test() -> Nil {
       dummy_selection(),
       peers.empty(),
       host,
+      kernel.no_events(),
     )
   let assert Ok(#(_, [])) = extension.install([], [], [], startup)
   let assert Ok(Nil) =

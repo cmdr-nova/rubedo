@@ -177,6 +177,12 @@ pub type Events {
   Events(post: fn(String, String, json.Json) -> Result(Nil, String))
 }
 
+/// An `Events` that reaches no kernel: every post is the error. For a host
+/// that has none to offer, as a test's startup.
+pub fn no_events() -> Events {
+  Events(post: fn(_, _, _) { Error("this host posts no kernel events") })
+}
+
 /// The `kernel_resources` capability: where sessions' processes run, as the
 /// daemon last recorded them.
 pub type Resources {

@@ -536,6 +536,7 @@ pub fn owner_memory_ledger_fails_closed_when_discord_attachment_is_unavailable_t
       honcho_selection(),
       reg,
       host_handle,
+      kernel.no_events(),
     )
   let assert Ok(#([installed], [])) =
     extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup)
@@ -605,6 +606,7 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
       honcho_selection(),
       reg,
       storage.host(db),
+      kernel.no_events(),
     )
   let assert Ok(#([installed], [])) =
     extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup)
@@ -658,6 +660,7 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
       honcho_selection(),
       reg2,
       storage.host(db2),
+      kernel.no_events(),
     )
   let assert Ok(#([installed2], [])) =
     extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup2)
@@ -701,6 +704,7 @@ pub fn recall_reply_refused_before_sending_is_kept_and_sent_at_most_once_test() 
       honcho_selection(),
       reg,
       storage.host(db),
+      kernel.no_events(),
     )
   // Without its startup plugin no delivery worker runs, so only this test
   // steps the job.

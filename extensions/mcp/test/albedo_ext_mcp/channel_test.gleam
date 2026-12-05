@@ -5,7 +5,7 @@
 //// them, since the capability lives in the open result and the notification
 //// arrives over the transport.
 
-import albedo_ext_mcp/channel_support.{notification}
+import albedo_ext_mcp/channel_support
 import albedo_ext_mcp/channels_wire.{type Event, Event}
 import albedo_ext_mcp/client
 import gleam/erlang/process
@@ -91,7 +91,10 @@ pub fn channel_notification_reaches_the_callback_test() -> Nil {
   let started = start("modern", True)
   let notified = listen(started)
   channel_support.push(started, early: [], frames: [
-    notification("hello from the server", [#("chat_id", "C1"), #("ts", "42")]),
+    channel_support.notification("hello from the server", [
+      #("chat_id", "C1"),
+      #("ts", "42"),
+    ]),
   ])
   process.receive(notified, event_ms)
   |> should.equal(
@@ -111,7 +114,7 @@ pub fn channel_notification_without_content_is_dropped_test() -> Nil {
       "notifications/claude/channel",
       Ok(json.preprocessed_array([json.string("not an object")])),
     ),
-    notification("after the unreadable ones", []),
+    channel_support.notification("after the unreadable ones", []),
   ])
   contents(notified, 1) |> should.equal(["after the unreadable ones"])
   client.request(started, "tools/list", "{}", 5000) |> should.be_ok
@@ -137,7 +140,10 @@ pub fn channel_notifications_pushed_before_registration_are_drained_test() -> Ni
   // registers a message hop later.
   channel_support.push(
     started,
-    early: [notification("first", []), notification("second", [])],
+    early: [
+      channel_support.notification("first", []),
+      channel_support.notification("second", []),
+    ],
     frames: [],
   )
   contents(listen(started), 2) |> should.equal(["first", "second"])
@@ -146,7 +152,7 @@ pub fn channel_notifications_pushed_before_registration_are_drained_test() -> Ni
 
 pub fn channel_backlog_drops_the_oldest_test() -> Nil {
   let started = start("modern", True)
-  let many = list.map(numbered(0, 39), notification(_, []))
+  let many = list.map(numbered(0, 39), channel_support.notification(_, []))
   channel_support.push(started, early: many, frames: [])
   let notified = listen(started)
   // Only the backlog's 32 newest survive, oldest first: m8 through m39.
@@ -159,9 +165,15 @@ pub fn channel_backlog_drops_the_oldest_test() -> Nil {
 /// it pushes before one registers or after.
 pub fn an_undeclared_server_reaches_no_listener_test() -> Nil {
   let started = start("modern", False)
-  channel_support.push(started, early: [notification("early", [])], frames: [])
+  channel_support.push(
+    started,
+    early: [channel_support.notification("early", [])],
+    frames: [],
+  )
   let notified = listen(started)
-  channel_support.push(started, early: [], frames: [notification("late", [])])
+  channel_support.push(started, early: [], frames: [
+    channel_support.notification("late", []),
+  ])
   process.receive(notified, 300) |> should.equal(Error(Nil))
   client.request(started, "tools/list", "{}", 5000) |> should.be_ok
   stop(started)
@@ -171,7 +183,10 @@ pub fn registering_again_replaces_and_drains_nothing_test() -> Nil {
   let started = start("modern", True)
   channel_support.push(
     started,
-    early: [notification("first", []), notification("second", [])],
+    early: [
+      channel_support.notification("first", []),
+      channel_support.notification("second", []),
+    ],
     frames: [],
   )
   let first = listen(started)
@@ -180,7 +195,9 @@ pub fn registering_again_replaces_and_drains_nothing_test() -> Nil {
   // replaces the first.
   let second = listen(started)
   process.receive(second, 200) |> should.equal(Error(Nil))
-  channel_support.push(started, early: [], frames: [notification("third", [])])
+  channel_support.push(started, early: [], frames: [
+    channel_support.notification("third", []),
+  ])
   process.receive(first, 200) |> should.equal(Error(Nil))
   contents(second, 1) |> should.equal(["third"])
   stop(started)
