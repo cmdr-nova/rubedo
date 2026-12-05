@@ -66,7 +66,7 @@ func TestTUIIdleBackgroundJobKeepsItsMarkerWithoutAFace(t *testing.T) {
 			marker = strings.TrimSpace(line)
 		}
 	}
-	if !strings.HasPrefix(marker, "1 background job running · sleep 300") {
+	if !strings.HasPrefix(marker, "1 background job running: sleep 300") {
 		t.Fatalf("the idle job marker reads %q:\n%s", marker, view)
 	}
 	// every face is parenthesised; the marker is not
