@@ -65,7 +65,11 @@ fn section(owner: extension.Extension) -> Nil {
     "honcho" -> [albedo_ext_honcho.instructions]
     "photon" -> [albedo_ext_photon.instructions]
     "editor-mcp" -> [mcp.binding_instructions]
-    "mcp" -> [mcp.binding_instructions, mcp.event_instructions]
+    "mcp" -> [
+      mcp.binding_instructions,
+      mcp.event_instructions,
+      mcp.channel_instructions,
+    ]
     _ -> []
   }
   let declared_commands = list.flat_map(declared, fn(part) { part.commands })
