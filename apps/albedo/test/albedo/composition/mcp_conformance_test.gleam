@@ -1746,16 +1746,20 @@ pub fn events_manager_posts_a_filtered_batch_and_pauses_a_kernelless_one_test() 
     events_manager.Seams(
       fn(_) { Ok(events_config_for(fake.url)) },
       fn(_) { events_manager.Polling },
+      // The two sessions' workers post in either order, so only the frame
+      // the kernel took is collected.
       fn(owner, name, payload) {
-        process.send(frames, #(owner, name, payload))
         case owner {
-          "filtered" -> Ok(Nil)
+          "filtered" -> {
+            process.send(frames, #(name, payload))
+            Ok(Nil)
+          }
           _ -> Error("the session has no kernel")
         }
       },
     )
   let assert Ok(manager) = events_manager.start_with(host, seams)
-  let assert Ok(#("filtered", name, payload)) = process.receive(frames, 20_000)
+  let assert Ok(#(name, payload)) = process.receive(frames, 20_000)
   assert name == "mcp_event_batch"
   assert frame_events(payload) == ["first"]
   // The held batch keeps its cursor until the kernel decides.
