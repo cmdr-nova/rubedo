@@ -60,7 +60,7 @@ pub fn client(protocol: Protocol, base_url: String, api_key: String) -> Client {
     protocol,
     base_url,
     api_key,
-    timeout_ms: 60_000,
+    timeout_ms: 300_000,
     max_event_bytes: 8 * 1024 * 1024,
   )
 }
