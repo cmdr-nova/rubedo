@@ -3,6 +3,7 @@
   import {
     draftFor,
     nameFromCommand,
+    nameFromSocket,
     nameFromUrl,
     problems,
     splitCommand,
@@ -84,11 +85,7 @@
       return;
     }
     if (draft.transport === 'socket') {
-      const base = draft.socket.trim().split('/').filter(Boolean).pop() ?? '';
-      draft.name = base
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, '-')
-        .slice(0, 64);
+      draft.name = nameFromSocket(draft.socket);
       return;
     }
     try {

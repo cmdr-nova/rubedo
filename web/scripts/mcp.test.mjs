@@ -19,11 +19,13 @@ const {
   tone,
   chip,
   summary,
+  address,
   authLine,
   splitCommand,
   joinCommand,
   nameFromUrl,
   nameFromCommand,
+  nameFromSocket,
   draftFor,
   problems,
   patchFor,
@@ -355,6 +357,22 @@ test('nameFromCommand finds the package', () => {
     'bridge-py',
   );
   assert.equal(nameFromCommand([]), '');
+});
+
+test('nameFromSocket drops the directory and the extension', () => {
+  assert.equal(nameFromSocket('/run/user/501/alerts.sock'), 'alerts');
+  assert.equal(nameFromSocket(' /tmp/My Chat '), 'my-chat');
+  assert.equal(nameFromSocket('/tmp/'), '');
+});
+
+test('summary and address name a socket server by its path', () => {
+  const socket = server({
+    transport: 'socket',
+    url: null,
+    socket: '/tmp/x.sock',
+  });
+  assert.equal(address(socket), '/tmp/x.sock');
+  assert.equal(summary(socket), 'socket · /tmp/x.sock');
 });
 
 // --- draft + problems ---

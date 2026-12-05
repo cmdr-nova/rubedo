@@ -77,16 +77,17 @@ export function chip(s: McpServer, signing: boolean): string {
   return 'on';
 }
 
+/** Where a server is reached: its URL, its socket path, or its command line. */
+export function address(s: McpServer): string {
+  if (s.transport === 'http') return s.url ?? '';
+  if (s.transport === 'socket') return s.socket ?? '';
+  return joinCommand(s.command ?? '', s.arguments);
+}
+
 /** Line 2: transport and address, as text — a server's URL is never a link. */
 export function summary(s: McpServer): string {
-  const address =
-    s.transport === 'http'
-      ? (s.url ?? '')
-      : s.transport === 'socket'
-        ? (s.socket ?? '')
-        : joinCommand(s.command ?? '', s.arguments);
   const where = s.cwd ? ` · in ${s.cwd}` : '';
-  return `${s.transport} · ${address}${where}`;
+  return `${s.transport} · ${address(s)}${where}`;
 }
 
 /** "renews 09:14" today, "renews 13 Nov 09:14" otherwise. */
@@ -238,6 +239,12 @@ export function nameFromCommand(argv: string[]): string {
   for (const affix of ['-mcp-server', '-mcp', '-server'])
     if (target.endsWith(affix)) target = target.slice(0, -affix.length);
   return cleanName(target);
+}
+
+/** /run/user/501/alerts.sock → alerts. */
+export function nameFromSocket(path: string): string {
+  const file = path.trim().split('/').pop() ?? '';
+  return cleanName(file.replace(/\.[^.]*$/, ''));
 }
 
 // --- the form's draft ---

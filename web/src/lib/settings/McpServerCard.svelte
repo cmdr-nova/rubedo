@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mcp } from './mcp.svelte';
   import {
+    address,
     authLine,
     chip,
     joinCommand,
@@ -175,11 +176,7 @@
               >{status}</span
             >{/if}
         </span>
-        <span class="address" title={summary(server)}
-          >{server.transport === 'http'
-            ? server.url
-            : joinCommand(server.command ?? '', server.arguments)}</span
-        >
+        <span class="address" title={summary(server)}>{address(server)}</span>
       </span>
       <svg
         class="chevron"
@@ -269,6 +266,9 @@
         {#if server.transport === 'http'}
           <dt>address</dt>
           <dd class="mono">{server.url}</dd>
+        {:else if server.transport === 'socket'}
+          <dt>socket path</dt>
+          <dd class="mono">{server.socket}</dd>
         {:else}
           <dt>command</dt>
           <dd class="mono">
@@ -284,7 +284,7 @@
           <dd>{line}</dd>
         {/if}
         <dt>channel</dt>
-        <dd>{server.channel ? 'allowed' : 'off'}</dd>
+        <dd>{server.channel ? 'sessions may listen' : 'off'}</dd>
         {#if publicEntries.length}
           <dt>{server.transport === 'http' ? 'headers' : 'environment'}</dt>
           <dd>{publicEntries.join(', ')}</dd>
