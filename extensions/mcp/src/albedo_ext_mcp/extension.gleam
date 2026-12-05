@@ -648,7 +648,7 @@ fn start_listeners(
       tools: [],
       python_modules: [],
       shared_python_modules: ["mcp"],
-      routes: [#("mcp_events", events_rpc.handler(deliverable_in))],
+      routes: [#("mcp_events", events_rpc.handler(host.inbox, deliverable_in))],
     ),
     extension.StartedTool(
       instructions: channel_instructions,

@@ -1609,7 +1609,7 @@ pub fn the_filter_routes_carry_a_subscription_through_its_decisions_test() -> Ni
   let sub = events_subscribe(scope, "route-owner", "route")
   let context = route_context(db, scope, "route-owner")
   let route =
-    events_rpc.handler(fn(connection, session) {
+    events_rpc.handler(inbox.extension_inbox(), fn(connection, session) {
       selection.deliverable_in(scope, connection, session, "mcp")
     })
   let answer = fn(method: String, fields: List(#(String, json.Json))) {
