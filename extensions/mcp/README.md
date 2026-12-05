@@ -142,6 +142,31 @@ session through the [inbox](../../robot-docs/inbox.md) external-event path only
 when a poll returns new occurrences, waiting for any running turn to finish.
 Occurrences are untrusted data, not instructions or authorization.
 
+### Event filters
+
+`mcp.events.set_filter(id, filter)` runs `filter(event) -> bool` in the
+session's current Python kernel before delivery. For each nonempty poll, the
+daemon holds the cursor, deduplication history, and batch, then posts a typed
+`mcp_event_batch` frame to that kernel. The frame carries the subscription ID, a
+nonce, cursor, replay flags, and the occurrences. `True` occurrences are
+committed through `mcp.events.decide`; they become the usual inbox events.
+`False` occurrences are consumed without waking the agent.
+
+The daemon keeps only the source of a plain module-level `def` or `async def`
+without closures. The kernel owns the callable and rebuilds it after a restart
+when the next batch arrives. If the callable cannot be rebuilt, raises, returns
+a non-boolean value, or runs for more than five minutes, the daemon reports
+`mcp_events.filter_lost`, pauses the subscription, and leaves occurrences at the
+saved cursor. Install the filter again and call `resume`. `clear_filter` drops a
+held batch and polls again from its unmoved cursor without filtering. A held
+batch is replaced and redispatched after its 10-minute decision horizon; the old
+nonce is then refused as stale.
+
+Filter source is limited to 16 KiB. Event delivery is at least once, and the
+daemon keeps at most 128 recent event IDs within 16 KiB per subscription. Make
+filter actions idempotent, because a filter or an occurrence can run again after
+a retry, restart, or reconnect.
+
 ### Worker lifecycle and leases
 
 [`events_manager.gleam`](src/albedo_ext_mcp/events_manager.gleam) owns one

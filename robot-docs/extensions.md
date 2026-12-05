@@ -268,7 +268,9 @@ provider contracts:
   `kernel_jobs`, `kernel_resources`, and `kernel_events` capabilities. The
   kernel runtime behind the handle stays in core, which builds those records
   (`kernel/jobs.capability`, `kernel/resources.capability`, and
-  `kernel/events.capability`).
+  `kernel/events.capability`). `Events.post` carries a typed `json.Json` value;
+  keep it typed through extension and kernel code and let `kernel/wire` encode
+  it at the socket boundary.
 - [`sdk/python_repair`](../packages/albedo_sdk/src/albedo_sdk/python_repair.gleam)
   owns the python tool's replay repair. It detects whether cell source shows
   token-stream corruption, and `replay_item` elides that source from python

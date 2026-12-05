@@ -109,6 +109,26 @@ Each server entry supports these filtering and timeout options:
 - `retryMs` (default `30000`). Set the initial backoff before re-probing a
   server that was down when the session prepared.
 
+## Filter noisy event subscriptions
+
+Use a filter when a poll subscription contains events the agent does not need:
+
+```python
+async def keep_urgent(event):
+    return event.data.get("urgent", False)
+
+await mcp.events.set_filter(subscription.id, keep_urgent)
+```
+
+The filter runs in this session's kernel. `True` delivers the occurrence and
+`False` consumes it. Keep actions idempotent: delivery is at least once. Only a
+plain module-level `def` or `async def` without closures can be saved for a
+kernel restart. A filter that cannot be rebuilt, raises, returns a non-boolean,
+or runs longer than five minutes pauses the subscription. Reinstall it and call
+`await mcp.events.resume(subscription.id)` after fixing the cause. Use
+`await mcp.events.clear_filter(subscription.id)` to return to unfiltered
+delivery.
+
 ## Use a server's tools
 
 Once a server is connected, describe the task rather than tool names. The agent

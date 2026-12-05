@@ -162,7 +162,10 @@ The modules in `apps/albedo/src/albedo/kernel` divide the work as follows:
   and the kernel's sequence dedup drops the repeat; a handler that must report
   something does so with an ordinary host call, whose call ledger makes it
   exactly-once. The types those capabilities carry are in
-  [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam).
+  [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam). Event
+  payloads remain typed `json.Json` through the SDK, runtime, and driver;
+  [`kernel/wire`](../apps/albedo/src/albedo/kernel/wire.gleam) converts them to
+  JSON text only when encoding the socket frame.
 - [`kernel/cell_codec`](../apps/albedo/src/albedo/kernel/cell_codec.gleam)
   encodes the stored form of a cell's outcome and trace. It reads every shape
   earlier daemons wrote.
