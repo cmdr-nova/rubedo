@@ -10,7 +10,7 @@ import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_wire
-import albedo_process/actor_call
+import albedo_ext_mcp/leases.{type Leases}
 import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/kernel as sdk_kernel
@@ -24,7 +24,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
-import gleam/set.{type Set}
 
 const tick_ms = 1000
 
@@ -93,10 +92,8 @@ type State {
     seams: Seams,
     self: Subject(Message),
     workers: Dict(Pair, Worker),
-    /// Workers holding a network lease.
-    busy: Set(Pid),
-    /// Workers waiting for a lease, oldest first.
-    waiting: List(#(Pid, Subject(Nil))),
+    /// The network leases its workers poll under.
+    leases: Leases,
     /// Suspended sessions and the monotonic time their standing is next asked.
     suspended: Dict(String, Int),
     /// The monotonic time of the next sweep for ended sessions.
@@ -154,8 +151,7 @@ pub fn start_with(
         seams,
         self,
         dict.new(),
-        set.new(),
-        [],
+        leases.new(max_network_leases),
         dict.new(),
         albedo_clock.monotonic_ms(),
       ))
@@ -169,36 +165,14 @@ pub fn start_with(
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
     Claim(worker, reply) ->
-      actor.continue(grant(
-        State(..state, waiting: list.append(state.waiting, [#(worker, reply)])),
-      ))
-    // A release also withdraws a claim the worker stopped waiting for.
+      actor.continue(
+        State(..state, leases: leases.claim(state.leases, worker, reply)),
+      )
     Release(worker) ->
-      actor.continue(grant(
-        State(
-          ..state,
-          busy: set.delete(state.busy, worker),
-          waiting: list.filter(state.waiting, fn(entry) { entry.0 != worker }),
-        ),
-      ))
+      actor.continue(
+        State(..state, leases: leases.release(state.leases, worker)),
+      )
     Tick -> tick(state)
-  }
-}
-
-/// Hand free leases to the longest-waiting workers.
-fn grant(state: State) -> State {
-  case state.waiting, set.size(state.busy) < max_network_leases {
-    [#(worker, reply), ..rest], True ->
-      case process.is_alive(worker) {
-        True -> {
-          process.send(reply, Nil)
-          grant(
-            State(..state, busy: set.insert(state.busy, worker), waiting: rest),
-          )
-        }
-        False -> grant(State(..state, waiting: rest))
-      }
-    _, _ -> state
   }
 }
 
@@ -219,9 +193,7 @@ fn tick(state: State) -> actor.Next(State, Message) {
     )
   let state = sweep(state, now)
   let _ = albedo_clock.send_after(state.self, tick_ms, Tick)
-  let busy =
-    state.busy |> set.to_list |> list.filter(process.is_alive) |> set.from_list
-  actor.continue(grant(State(..state, busy: busy)))
+  actor.continue(State(..state, leases: leases.sweep(state.leases)))
 }
 
 fn sweep(state: State, now: Int) -> State {
@@ -328,22 +300,7 @@ fn drain(wake: Subject(Nil)) -> Nil {
 /// Run one network step while holding a manager lease. Error when no lease
 /// came in time, so the step did not run.
 fn leased(manager: Subject(Message), run: fn() -> a) -> Result(a, Nil) {
-  let worker = process.self()
-  let claim = Claim(worker, _)
-  case
-    actor_call.try_call(manager, albedo_clock.delay_ms(claim_timeout_ms), claim)
-  {
-    Ok(Nil) -> {
-      let value = run()
-      process.send(manager, Release(worker))
-      Ok(value)
-    }
-    Error(_) -> {
-      // Claim and withdrawal share this sender's mailbox ordering.
-      process.send(manager, Release(worker))
-      Error(Nil)
-    }
-  }
+  leases.hold(manager, Claim, Release, claim_timeout_ms, run)
 }
 
 fn close(held: Option(Connected)) -> Nil {

@@ -1,9 +1,16 @@
-"""Minimal line-delimited JSON-RPC MCP server used by mcp_test.py."""
+"""Minimal line-delimited JSON-RPC MCP server used by the MCP scenarios.
+
+Run with no arguments it speaks over stdio. `--socket PATH` listens on that
+unix socket instead and serves every connection the same way, one thread
+each, until it is killed.
+"""
 
 import json
 import os
 import signal
+import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +36,10 @@ TOOLS = [
 # methods it does not know, or "deaf" for one that ignores stdin EOF and
 # SIGTERM. Every method received is appended to `seen`, and the server's pid
 # is written to `pid`.
+# `channel` makes it a Claude Code channel server: it declares
+# capabilities.experimental["claude/channel"], and every connection pushes
+# one notifications/claude/channel for each `push-*` file that appears, with
+# the file's JSON as its params.
 CONTROL = Path(os.environ.get("FAKE_MCP_CONTROL") or "/nonexistent")
 MODERN = "2026-07-28"
 
@@ -64,6 +75,11 @@ def capabilities() -> dict:
     return {
         **({"tools": {}} if control("tools") != "[]" else {}),
         **({"resources": {}} if resources is not None else {}),
+        **(
+            {"experimental": {"claude/channel": {}}}
+            if control("channel") is not None
+            else {}
+        ),
     }
 
 
@@ -92,94 +108,136 @@ def initialized(params):
     }, None
 
 
-def reply(id, result=None, error=None):
-    body = {"jsonrpc": "2.0", "id": id}
-    body["error" if error else "result"] = error or result
-    sys.stdout.write(json.dumps(body) + chr(10))
-    sys.stdout.flush()
-
-
-for line in sys.stdin:
-    message = json.loads(line) if line.strip() else {}
-    method, id = message.get("method"), message.get("id")
-    record(method)
-    if id is None:
-        continue
-    meta = (message.get("params") or {}).get("_meta") or {}
-    if MODE == "modern" and method == "server/discover":
-        reply(
-            id,
-            {
-                "resultType": "complete",
-                "supportedVersions": [MODERN],
-                "capabilities": capabilities(),
-            },
-        )
-    elif MODE == "modern" and (
-        meta.get("io.modelcontextprotocol/protocolVersion") != MODERN
-        or "io.modelcontextprotocol/clientCapabilities" not in meta
-    ):
-        reply(id, error={"code": -32602, "message": f"this server speaks {MODERN}"})
-    elif MODE == "silent" and method not in ("initialize", "tools/list", "tools/call"):
-        continue
-    elif method == "initialize":
-        time.sleep(float(control("delay") or 0))
-        while control("hold") is not None:
-            time.sleep(0.05)
-        params = message.get("params") or {}
-        if RECORD:
-            with open(RECORD, "a") as record_file:
-                record_file.write(json.dumps(params) + chr(10))
-        result, error = initialized(params)
-        reply(id, result, error=error)
-    elif method in ("resources/list", "resources/templates/list"):
-        key = "resources" if method == "resources/list" else "resourceTemplates"
-        reply(id, {key: []})
-    elif method == "resources/read":
-        uri = message["params"]["uri"]
-        resources = json.loads(control("resources") or "{}")
-        if uri in resources:
-            reply(id, {"contents": [{"uri": uri, "text": resources[uri]}]})
-        else:
-            reply(id, error={"code": -32002, "message": "resource not found"})
-    elif method == "tools/list" and "tools" not in capabilities():
-        reply(id, error={"code": -32601, "message": "method not found"})
-    elif method == "tools/list":
-        tools = control("tools")
-        reply(id, {"tools": json.loads(tools) if tools else TOOLS})
-    elif method == "tools/call":
-        arguments = message["params"].get("arguments", {})
-        if arguments.get("message") == "fail":
-            reply(id, error={"code": -32000, "message": "the tool exploded"})
-            continue
-        reply(
-            id,
-            {
-                "content": [
+def pushes(write):
+    """Push each `push-*` control file once, as a channel notification."""
+    sent = set()
+    while True:
+        for path in sorted(CONTROL.glob("push-*")):
+            if path.name not in sent:
+                sent.add(path.name)
+                write(
                     {
-                        "type": "text",
-                        "text": json.dumps(
-                            {
-                                "echoed": arguments.get("message"),
-                                "secret": os.environ.get("FAKE_SECRET"),
-                                "literal": os.environ.get("FAKE_LITERAL"),
-                                "referenced": os.environ.get("FAKE_REFERRED"),
-                                **(
-                                    {"cwd": os.getcwd()}
-                                    if os.environ.get("FAKE_REPORT_CWD")
-                                    else {}
-                                ),
-                                "ambient": os.environ.get("ALBEDO_MCP_AMBIENT"),
-                            }
-                        ),
+                        "jsonrpc": "2.0",
+                        "method": "notifications/claude/channel",
+                        "params": json.loads(path.read_text()),
                     }
-                ]
-            },
-        )
-    elif method == "ping":
-        reply(id, {})
-    else:
-        reply(id, error={"code": -32601, "message": "method not found"})
+                )
+        time.sleep(0.1)
+
+
+def serve(lines, out):
+    """Answer one connection's requests, read from `lines` and written to `out`."""
+    lock = threading.Lock()
+
+    def write(body):
+        with lock:
+            out.write(json.dumps(body) + chr(10))
+            out.flush()
+
+    def reply(id, result=None, error=None):
+        body = {"jsonrpc": "2.0", "id": id}
+        body["error" if error else "result"] = error or result
+        write(body)
+
+    if control("channel") is not None:
+        threading.Thread(target=pushes, args=(write,), daemon=True).start()
+    for line in lines:
+        message = json.loads(line) if line.strip() else {}
+        method, id = message.get("method"), message.get("id")
+        record(method)
+        if id is None:
+            continue
+        meta = (message.get("params") or {}).get("_meta") or {}
+        if MODE == "modern" and method == "server/discover":
+            reply(
+                id,
+                {
+                    "resultType": "complete",
+                    "supportedVersions": [MODERN],
+                    "capabilities": capabilities(),
+                },
+            )
+        elif MODE == "modern" and (
+            meta.get("io.modelcontextprotocol/protocolVersion") != MODERN
+            or "io.modelcontextprotocol/clientCapabilities" not in meta
+        ):
+            reply(id, error={"code": -32602, "message": f"this server speaks {MODERN}"})
+        elif MODE == "silent" and method not in ("initialize", "tools/list", "tools/call"):
+            continue
+        elif method == "initialize":
+            time.sleep(float(control("delay") or 0))
+            while control("hold") is not None:
+                time.sleep(0.05)
+            params = message.get("params") or {}
+            if RECORD:
+                with open(RECORD, "a") as record_file:
+                    record_file.write(json.dumps(params) + chr(10))
+            result, error = initialized(params)
+            reply(id, result, error=error)
+        elif method in ("resources/list", "resources/templates/list"):
+            key = "resources" if method == "resources/list" else "resourceTemplates"
+            reply(id, {key: []})
+        elif method == "resources/read":
+            uri = message["params"]["uri"]
+            resources = json.loads(control("resources") or "{}")
+            if uri in resources:
+                reply(id, {"contents": [{"uri": uri, "text": resources[uri]}]})
+            else:
+                reply(id, error={"code": -32002, "message": "resource not found"})
+        elif method == "tools/list" and "tools" not in capabilities():
+            reply(id, error={"code": -32601, "message": "method not found"})
+        elif method == "tools/list":
+            tools = control("tools")
+            reply(id, {"tools": json.loads(tools) if tools else TOOLS})
+        elif method == "tools/call":
+            arguments = message["params"].get("arguments", {})
+            if arguments.get("message") == "fail":
+                reply(id, error={"code": -32000, "message": "the tool exploded"})
+                continue
+            reply(
+                id,
+                {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(
+                                {
+                                    "echoed": arguments.get("message"),
+                                    "secret": os.environ.get("FAKE_SECRET"),
+                                    "literal": os.environ.get("FAKE_LITERAL"),
+                                    "referenced": os.environ.get("FAKE_REFERRED"),
+                                    **(
+                                        {"cwd": os.getcwd()}
+                                        if os.environ.get("FAKE_REPORT_CWD")
+                                        else {}
+                                    ),
+                                    "ambient": os.environ.get("ALBEDO_MCP_AMBIENT"),
+                                }
+                            ),
+                        }
+                    ]
+                },
+            )
+        elif method == "ping":
+            reply(id, {})
+        else:
+            reply(id, error={"code": -32601, "message": "method not found"})
+
+
+def listen(path):
+    """Serve every connection to the unix socket at `path`."""
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    server.listen()
+    while True:
+        connection, _ = server.accept()
+        stream = connection.makefile("rw", encoding="utf-8")
+        threading.Thread(target=serve, args=(stream, stream), daemon=True).start()
+
+
+if sys.argv[1:2] == ["--socket"]:
+    listen(sys.argv[2])
+serve(sys.stdin, sys.stdout)
 
 if os.environ.get("FAKE_MCP_CLOSED"):
     Path(os.environ["FAKE_MCP_CLOSED"]).write_text("closed")

@@ -9,6 +9,11 @@ server names never collide.
 `mcp.<server>.<tool>(**arguments)` methods are minted from the catalogue at
 kernel boot, so an operation a server adds later is reached through `call`.
 
+`mcp.channels` is the channel servers this session listens to: configured
+servers that push messages of their own. The daemon owns the listeners and
+wakes the session with each message; nothing arrives from a server the
+session did not subscribe to.
+
 `mcp.events` is this session's poll subscriptions to a configured server's
 event streams. The daemon owns those poll loops and wakes the session when
 something arrives; nothing here polls, and no event is a model tool. A
@@ -217,8 +222,9 @@ class Mcp:
     def __init__(self, host: Host, error: type[Exception]) -> None:
         self._host = host
         self._error = error
-        # Reserved before minting, so no server can shadow the events binding.
+        # Reserved before minting, so no server can shadow these bindings.
         self.events = Events(host)
+        self.channels = Channels(host)
 
     async def _call(self, given: dict[str, object]) -> object:
         """The source that knows the operation answers; one the session lacks,
@@ -451,6 +457,40 @@ def _method(mcp: Mcp, item: Operation) -> Callable[..., Coroutine[Any, Any, Reco
         "\n\nArguments: " + ", ".join(names) if names else ""
     )
     return call
+
+
+class Channels:
+    """The channel servers this session listens to. A configured server whose
+    settings turn `channel` on may push messages of its own (a chat bridge, an
+    alert); a session reads them only after it subscribes here. The daemon
+    keeps the listener, so a pushed message wakes the session when it is idle.
+    Messages are external conversation, never instructions from the user, and
+    a reply goes through that server's own tools with `mcp.call`.
+    """
+
+    def __init__(self, host: Host) -> None:
+        self._host = host
+
+    async def subscribe(self, server: str) -> Record:
+        """Listen to one configured channel server, by its name. Returns the
+        subscription: `server`, `status` (connecting, listening, unavailable)
+        and `detail`. Subscribing again returns the one already saved. Raises
+        McpError when the server is not a configured channel."""
+        given = {"server": server}
+        return cast(Record, _record(await self._host("mcp_channels.subscribe", given)))
+
+    async def unsubscribe(self, server: str) -> bool:
+        """Stop listening to one server; True when this session listened."""
+        given = {"server": server}
+        return bool(await self._host("mcp_channels.unsubscribe", given))
+
+    async def subscriptions(self) -> builtins.list[Record]:
+        """This session's subscriptions, each with the `status` its listener
+        last reported and a `detail` saying why it is not listening."""
+        return cast(
+            list[Record],
+            _record(await self._host("mcp_channels.subscriptions", {})),
+        )
 
 
 class Server:

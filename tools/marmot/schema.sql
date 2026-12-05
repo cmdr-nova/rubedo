@@ -307,6 +307,14 @@ CREATE TABLE mail_stops (
  detail TEXT
 ) WITHOUT ROWID;
 CREATE TABLE mcp_catalogues(server TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,catalogue BLOB NOT NULL);
+CREATE TABLE mcp_channel_subscriptions (
+ session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ server TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'connecting' CHECK(status IN ('connecting','listening','unavailable')),
+ detail TEXT,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(session, server)
+) WITHOUT ROWID;
 CREATE TABLE mcp_event_subscriptions (
  id TEXT PRIMARY KEY,
  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

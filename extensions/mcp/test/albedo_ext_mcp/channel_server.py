@@ -1,14 +1,15 @@
-"""A stdio MCP server that declares, and pushes, Claude Code channel events.
+"""A stdio MCP server that declares the Claude Code channel capability and
+pushes the frames a test names.
 
-`CHANNEL_MODE` is "modern" for a 2026-07-28 server that answers server/discover,
-or "legacy" for one opened by initialize. `CHANNEL_CAPABILITY` is "1" when the
-open result declares capabilities.experimental["claude/channel"].
+`CHANNEL_MODE` is "modern" for a 2026-07-28 server that answers
+server/discover; anything else is opened by initialize. `CHANNEL_CAPABILITY`
+is "1" when the open result declares
+capabilities.experimental["claude/channel"].
 
-A `test/push` request pushes the notification its `kind` params name: the
-kinds in PUSHES after the answer, so the client's callback is registered before
-they arrive, and the kinds in EARLY before it, so a test can push ahead of
-registering one and still know the client handled them by the time the request
-returns.
+A `test/push` request writes each frame in its `early` params, answers, then
+writes each frame in its `frames` params. A test that registers its listener
+after the request therefore knows the early frames arrived first, and one
+that registered before it controls every notification the listener sees.
 """
 
 import json
@@ -24,47 +25,7 @@ def capabilities() -> dict:
     return {"experimental": {"claude/channel": {}}}
 
 
-PUSHES = {
-    "channel": {
-        "jsonrpc": "2.0",
-        "method": "notifications/claude/channel",
-        "params": {
-            "content": "hello from the server",
-            "meta": {"chat_id": "C1", "ts": "42"},
-        },
-    },
-    "channel-without-params": {
-        "jsonrpc": "2.0",
-        "method": "notifications/claude/channel",
-    },
-    "channel-with-odd-params": {
-        "jsonrpc": "2.0",
-        "method": "notifications/claude/channel",
-        "params": ["not", "an", "object"],
-    },
-    "list-changed": {
-        "jsonrpc": "2.0",
-        "method": "notifications/tools/list_changed",
-    },
-}
-
-
-def channel_frame(content: str) -> dict:
-    return {
-        "jsonrpc": "2.0",
-        "method": "notifications/claude/channel",
-        "params": {"content": content, "meta": {"chat_id": "C1"}},
-    }
-
-
-# Pushed before the request is answered, one per line, in this order.
-EARLY = {
-    "two-channels": [channel_frame("first"), channel_frame("second")],
-    "many-channels": [channel_frame(f"m{index}") for index in range(40)],
-}
-
-
-def write(frame: dict) -> None:
+def write(frame) -> None:
     sys.stdout.write(json.dumps(frame) + "\n")
     sys.stdout.flush()
 
@@ -100,12 +61,12 @@ for line in sys.stdin:
     elif method == "tools/list":
         reply(id, {"tools": []})
     elif method == "test/push":
-        kind = (message.get("params") or {}).get("kind")
-        for frame in EARLY.get(kind, []):
+        params = message.get("params") or {}
+        for frame in params.get("early") or []:
             write(frame)
         reply(id, {})
-        if kind in PUSHES:
-            write(PUSHES[kind])
+        for frame in params.get("frames") or []:
+            write(frame)
     elif id is not None:
         write(
             {
