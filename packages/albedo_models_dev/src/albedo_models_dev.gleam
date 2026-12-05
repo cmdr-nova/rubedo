@@ -10,7 +10,6 @@ import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/settings
 import gleam/bit_array
-import gleam/dict
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -210,7 +209,7 @@ fn native_lookup(
     case catalog_cache.catalog(path) {
       Ok(#(index, providers)) ->
         catalog.select(
-          dict.get(index, model) |> result.unwrap([]),
+          catalog.candidates_for(index, model),
           providers,
           catalog.host_of(endpoint),
         )
@@ -232,7 +231,7 @@ fn native_lookup_provider(
     case catalog_cache.catalog(path) {
       Ok(#(index, providers)) ->
         catalog.select_provider(
-          dict.get(index, model) |> result.unwrap([]),
+          catalog.candidates_for(index, model),
           providers,
           provider,
         )

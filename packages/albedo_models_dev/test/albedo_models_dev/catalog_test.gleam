@@ -53,3 +53,25 @@ pub fn qualified_keys_keep_alias_candidates_and_raw_metadata_test() -> Nil {
   |> should.be_error
   prepared.replacement |> should.equal(None)
 }
+
+pub fn qualified_query_falls_back_to_the_trailing_segment_test() -> Nil {
+  let prepared =
+    prepare(
+      "{\"p\":{\"api\":\"https://p.example/v1\",\"models\":{\"a/m\":{\"id\":\"a/m\",\"limit\":{\"context\":100,\"output\":10}},\"b/m\":{\"id\":\"b/m\",\"limit\":{\"context\":200,\"output\":20}}}}}",
+    )
+  // The trailing alias holds both providers' candidates.
+  let assert Ok(alias) = dict.get(prepared.index, "m")
+  list.length(alias) |> should.equal(2)
+  // A query id carrying another provider's prefix reaches the same alias.
+  list.length(catalog.candidates_for(prepared.index, "x/m"))
+  |> should.equal(2)
+  // An exact key wins over its trailing alias.
+  let qualified =
+    prepare(
+      "{\"p\":{\"api\":\"https://p.example/v1\",\"models\":{\"x/m\":{\"id\":\"x/m\",\"limit\":{\"context\":300,\"output\":30}},\"a/m\":{\"id\":\"a/m\",\"limit\":{\"context\":100,\"output\":10}}}}}",
+    )
+  list.length(catalog.candidates_for(qualified.index, "x/m"))
+  |> should.equal(1)
+  // A model no provider lists stays empty.
+  catalog.candidates_for(qualified.index, "missing") |> should.equal([])
+}
