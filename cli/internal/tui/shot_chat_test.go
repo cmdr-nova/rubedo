@@ -133,6 +133,7 @@ func init() {
 		tuishots.State{Name: "fast-on", View: func(w, h int) string { return renderFastChatShot(true, w, h) }},
 		tuishots.State{Name: "direnv-blocked", View: renderDirenvChatShot},
 		tuishots.State{Name: "background-jobs-nested", View: renderBackgroundJobsChatShot},
+		tuishots.State{Name: "cell-running-jobs", View: renderCellRunningJobsChatShot},
 		tuishots.State{Name: "inline-skill", View: func(w, h int) string {
 			return renderCommandMenuChatShot("Review this patch with $baby", w, h)
 		}},
@@ -275,6 +276,22 @@ func renderBackgroundJobsChatShot(width, height int) string {
 		{ID: cellID, Command: "watch CI pipelines for 22b97eb1 and 03d1d869", Kind: "cell", StartedAt: started},
 		{ID: "job-2", Command: "cargo test --release --locked", Kind: "command", ParentID: &cellID, StartedAt: started + 10_000},
 		{ID: "job-3", Command: "nix develop -c npm --prefix web run check", Kind: "command", StartedAt: started - 30_000},
+	}
+	m.SetSize(width, height)
+	return m.View()
+}
+
+func renderCellRunningJobsChatShot(width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	started := time.Now().Add(-time.Minute).UnixMilli()
+	m.Status.Running = true
+	m.rememberProgress(&daemon.ToolProgress{CallID: "call-1", Name: "python", Phase: "running"})
+	m.Status.RunningJobs = []protocol.KernelJob{
+		{ID: "f3a9", Command: "go -C cli test ./...", Kind: "command", StartedAt: started + 2000},
+		{ID: "0b17", Command: "cargo test --release --locked", Kind: "command", StartedAt: started},
+		{ID: "7c42", Command: "npm --prefix web run check", Kind: "command", StartedAt: started + 1000},
 	}
 	m.SetSize(width, height)
 	return m.View()

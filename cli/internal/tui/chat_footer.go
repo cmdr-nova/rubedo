@@ -3,6 +3,7 @@ package tui
 import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -29,6 +30,14 @@ func isTopLevelJob(job protocol.KernelJob, jobs []protocol.KernelJob) bool {
 	return job.ParentID == nil || !slices.ContainsFunc(jobs, func(j protocol.KernelJob) bool { return j.ID == *job.ParentID })
 }
 
+// startOrder is jobs oldest first. The daemon lists them by id, and job ids
+// are random, so its order would reshuffle every row as jobs come and go.
+func startOrder(jobs []protocol.KernelJob) []protocol.KernelJob {
+	return slices.SortedStableFunc(slices.Values(jobs), func(a, b protocol.KernelJob) int {
+		return cmp.Or(cmp.Compare(a.StartedAt, b.StartedAt), strings.Compare(a.ID, b.ID))
+	})
+}
+
 func jobLabel(job protocol.KernelJob) string {
 	if cmd := oneLine(job.Command); cmd != "" {
 		return cmd
@@ -36,11 +45,12 @@ func jobLabel(job protocol.KernelJob) string {
 	return "job " + job.ID
 }
 
-// agedJobs are the live jobs past their grace: the work the sidebar and the
-// idle status line call background. A job with no start time is settled.
+// agedJobs are the live jobs past their grace, oldest first: the work the
+// sidebar and the idle status line call background. A job with no start time
+// is settled.
 func (m ChatModel) agedJobs() []protocol.KernelJob {
 	jobs := make([]protocol.KernelJob, 0, len(m.Status.RunningJobs))
-	for _, job := range m.Status.RunningJobs {
+	for _, job := range startOrder(m.Status.RunningJobs) {
 		if isAgedJob(job) {
 			jobs = append(jobs, job)
 		}

@@ -1,11 +1,16 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/property"
+
+	"pgregory.net/rapid"
 )
 
 func TestBackgroundJobCountAndRowsNestChildrenUnderCells(t *testing.T) {
@@ -23,8 +28,8 @@ func TestBackgroundJobCountAndRowsNestChildrenUnderCells(t *testing.T) {
 	if got := m.backgroundJobCount(); got != 1 {
 		t.Fatalf("backgroundJobCount() = %d, want 1", got)
 	}
-	if got := m.agedJobCommand(); got != "watch CI pipelines" {
-		t.Fatalf("agedJobCommand() = %q, want %q", got, "watch CI pipelines")
+	if got := m.agedJobCommands(); !slices.Equal(got, []string{"watch CI pipelines"}) {
+		t.Fatalf("agedJobCommands() = %q, want [watch CI pipelines]", got)
 	}
 	rows := m.jobRows()
 	if len(rows) != 2 {
@@ -44,16 +49,29 @@ func TestBackgroundJobCountAndRowsNestChildrenUnderCells(t *testing.T) {
 	}
 }
 
-func TestRunningJobCommandSkipsCells(t *testing.T) {
-	m := ChatModel{
-		Status: daemon.AgentStatus{
-			RunningJobs: []protocol.KernelJob{
-				{ID: "sess/c1", Command: "older background cell", Kind: "cell"},
-				{ID: "job-2", Command: "go test ./...", Kind: "command"},
-			},
-		},
-	}
-	if got := m.runningJobCommand(); got != "go test ./..." {
-		t.Fatalf("runningJobCommand() = %q, want %q", got, "go test ./...")
-	}
+// The daemon lists jobs by random id, so a job starting or ending reorders
+// the list; the action row must name the same jobs in the same order anyway.
+func TestRunningJobCommandsListEveryCommandOldestFirst(t *testing.T) {
+	property.Check(t, func(t *rapid.T) {
+		count := rapid.IntRange(0, 6).Draw(t, "count")
+		var jobs []protocol.KernelJob
+		var want []string
+		for i := range count {
+			job := protocol.KernelJob{
+				ID:        rapid.StringMatching(`[0-9a-f]{8}`).Draw(t, "id"),
+				Command:   fmt.Sprintf("cmd %d", i),
+				Kind:      rapid.SampledFrom([]string{"cell", "command"}).Draw(t, "kind"),
+				StartedAt: int64(1000 + i),
+			}
+			jobs = append(jobs, job)
+			if job.Kind == "command" {
+				want = append(want, job.Command)
+			}
+		}
+		shuffled := rapid.Permutation(jobs).Draw(t, "listed order")
+		m := ChatModel{Status: daemon.AgentStatus{RunningJobs: shuffled}}
+		if got := m.runningJobCommands(); !slices.Equal(got, want) {
+			t.Fatalf("runningJobCommands() = %q, want %q", got, want)
+		}
+	})
 }
