@@ -121,13 +121,7 @@ pub fn encode(frame: Outgoing) -> String {
       json.object([#("type", json.string("shutdown"))]) |> json.to_string
     JobStop(id:) -> typed("job_stop", id, [])
     Event(id:, name:, payload:) ->
-      "{\"type\":\"event\",\"id\":"
-      <> json.to_string(json.string(id))
-      <> ",\"name\":"
-      <> json.to_string(json.string(name))
-      <> ",\"payload\":"
-      <> json.to_string(payload)
-      <> "}"
+      typed("event", id, [#("name", json.string(name)), #("payload", payload)])
     Ask(id:, question:) ->
       typed(kernel_frame.ask_name(question_kind(question)), id, case question {
         HookScope(epoch:, names:) -> [

@@ -162,7 +162,11 @@ def serve(lines, out):
             or "io.modelcontextprotocol/clientCapabilities" not in meta
         ):
             reply(id, error={"code": -32602, "message": f"this server speaks {MODERN}"})
-        elif MODE == "silent" and method not in ("initialize", "tools/list", "tools/call"):
+        elif MODE == "silent" and method not in (
+            "initialize",
+            "tools/list",
+            "tools/call",
+        ):
             continue
         elif method == "initialize":
             time.sleep(float(control("delay") or 0))

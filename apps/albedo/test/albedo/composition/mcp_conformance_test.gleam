@@ -1782,7 +1782,7 @@ pub fn events_manager_posts_a_filtered_batch_and_pauses_a_kernelless_one_test() 
     == ["MCP Events: filter lost on fake"]
   assert notices(db, "filtered") == []
   end_manager(manager.pid)
-  store.close(db)
+  assert store.close(db) == Ok(Nil)
   stop(fake)
 }
 

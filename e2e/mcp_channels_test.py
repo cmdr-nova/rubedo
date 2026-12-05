@@ -91,6 +91,12 @@ class McpChannelTests(unittest.TestCase):
                     output = item["output"]
         return cell_output(output)
 
+    def status(self):
+        return self.run_cell(
+            self.listener,
+            "print([(s.server, s.status) for s in await mcp.channels.subscriptions()])",
+        )
+
     def connections(self):
         """How many times a client opened the fake server."""
         seen = self.control / "seen"
@@ -138,12 +144,10 @@ class McpChannelTests(unittest.TestCase):
             'print((await mcp.channels.subscribe("fake")).server)',
         )
         self.assertEqual(subscribed.strip(), "fake")
-        status = lambda: self.run_cell(
-            self.listener,
-            "print([(s.server, s.status) for s in await mcp.channels.subscriptions()])",
-        )
         wait_until(
-            lambda: "('fake', 'listening')" in status(), 30, "the listener never opened"
+            lambda: "('fake', 'listening')" in self.status(),
+            30,
+            "the listener never opened",
         )
 
         idle = len(self.provider.requests)

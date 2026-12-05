@@ -92,7 +92,8 @@ package's name, so the module `albedo_process/memo` compiles to the atom
 - [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam) opens
   programs through ports with typed settings and events, selective reads, and
   deadline kills. `albedo_ports/subprocess` runs a bounded command with an
-  environment allowlist.
+  environment allowlist, and `albedo_ports/unix_socket` reads a connected unix
+  socket one newline-delimited line at a time.
 - [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) provides whole,
   optional, reason-preserving (`read_detailed`), and byte-bounded reads by path,
   plus `read_link` for symbolic link targets. It also provides canonical

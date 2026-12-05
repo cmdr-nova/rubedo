@@ -7,10 +7,11 @@ and ACP editor-supplied servers use separate host routes and share the
 [MCP user guide](guide.md).
 
 - `"mcp"` (`configured_extension`, off by default) has no extension dependencies
-  (`requires: []`), declares `uses: [capability.Inbox, capability.Selection]`,
-  and creates `mcp_catalogues` and `mcp_event_subscriptions`. It initializes its
-  schema through `extension_sql.initialise_schema` and
-  `events_sql.initialise_schema`.
+  (`requires: []`) and declares
+  `uses: [capability.Inbox, capability.KernelEvents, capability.Selection, capability.Sessions]`.
+  It creates `mcp_catalogues`, `mcp_event_subscriptions`, and
+  `mcp_channel_subscriptions` through `extension_sql.initialise_schema`,
+  `events_sql.initialise_schema`, and `channels_sql.initialise_schema`.
 - `"editor-mcp"` (`editor_extension`, on by default) has no extension
   dependencies (`requires: []`), creates no tables (`tables: []`), and declares
   `uses: [capability.EditorOverlay]`.
@@ -157,10 +158,18 @@ without closures. The kernel owns the callable and rebuilds it after a restart
 when the next batch arrives. If the callable cannot be rebuilt, raises, returns
 a non-boolean value, or runs for more than five minutes, the daemon reports
 `mcp_events.filter_lost`, pauses the subscription, and leaves occurrences at the
-saved cursor. Install the filter again and call `resume`. `clear_filter` drops a
-held batch and polls again from its unmoved cursor without filtering. A held
-batch is replaced and redispatched after its 10-minute decision horizon; the old
-nonce is then refused as stale.
+saved cursor. `resume` polls from there again and the next batch rebuilds the
+filter; one with no saved source has to be installed again first. `clear_filter`
+drops a held batch and polls again from its unmoved cursor without filtering. A
+held batch is replaced and redispatched after its 10-minute decision horizon;
+the old nonce is then refused as stale.
+
+The frame goes to the session's attached kernel through the `kernel_events`
+capability ([kernel](../../robot-docs/kernel.md)). A session with no attached
+kernel cannot run a filter, so its subscription pauses the same way. The `mcp`
+binding therefore holds the kernel (`owns_resources`) while a filter is
+installed, and lets it go once the filter is reported lost, cleared, or
+unsubscribed.
 
 Filter source is limited to 16 KiB. Event delivery is at least once, and the
 daemon keeps at most 128 recent event IDs within 16 KiB per subscription. Make
@@ -183,11 +192,12 @@ suspended sessions recheck once a minute. Closed children and peers have their
 subscriptions (including paused ones) removed, and a 10-minute sweep cleans up
 closed sessions whose subscriptions are never due.
 
-Every network step (open, list, and each poll) takes one of eight FIFO leases.
-Workers waiting a minute without a lease leave their poll due. Event-type
-list-change bursts coalesce into one invalidation. A poll rejected with
-`HeaderMismatch` (`-32020`) refreshes event types and retries once.
-`start_events` runs the manager under a `OneForOne` supervisor with
+Every network step (open, list, and each poll) takes one of eight FIFO leases
+([`leases.gleam`](src/albedo_ext_mcp/leases.gleam)). Workers waiting a minute
+without a lease leave their poll due. Event-type list-change bursts coalesce
+into one invalidation. A poll rejected with `HeaderMismatch` (`-32020`)
+refreshes event types and retries once. `start_listeners` runs the manager under
+a `OneForOne` supervisor with
 `supervisor.restart_tolerance(intensity: 10, period: 60)` and stops it before
 storage closes.
 
@@ -232,6 +242,103 @@ reason shown by `subscriptions()`. Fixing the cause (such as signing in) allows
 `mcp.events.resume(id)` to continue from the saved cursor. Keep Events policy
 and SQL here and use the SDK inbox
 ([contributing](../../robot-docs/contributing.md)).
+
+## Channel notifications
+
+`"mcp"` supports the messaging half of the Claude Code
+[channels contract](https://code.claude.com/docs/en/channels-reference): a
+server that declares `capabilities.experimental["claude/channel"]` pushes
+`notifications/claude/channel` with `{content, meta?}`, on any protocol
+revision. Reply tools are the server's own operations through `mcp.call`.
+Permission relay (`claude/channel/permission`) is not supported, and editor
+servers cannot be channels.
+
+```python
+await mcp.channels.subscribe("chat")
+await mcp.channels.subscriptions()
+await mcp.channels.unsubscribe("chat")
+```
+
+### Who hears a channel
+
+Two things have to be true before a server's push reaches a session, as the
+contract's `--channels` opt-in requires:
+
+- The server's saved settings turn `channel` on. The flag is not part of the
+  catalogue fingerprint (`servers.fingerprint`), so toggling it never
+  invalidates a saved catalogue.
+- The session subscribed to that server with `mcp.channels.subscribe`.
+  [`channels_rpc.gleam`](src/albedo_ext_mcp/channels_rpc.gleam) refuses a server
+  that is not a configured channel, and
+  [`channels_ledger.gleam`](src/albedo_ext_mcp/channels_ledger.gleam) stores the
+  pair in `mcp_channel_subscriptions`, at most 16 servers a session.
+
+Subscriptions transfer with their session. Do not deliver a channel to sessions
+that did not subscribe: every delivery starts a model turn, and every listener
+is a connection of its own.
+
+### Listeners
+
+[`channels_manager.gleam`](src/albedo_ext_mcp/channels_manager.gleam) keeps one
+linked worker per stored `(session, server)` pair, beside the Events manager and
+under the same supervisor. Every two seconds it rereads the stored pairs, and
+the channel settings
+([`channels_config.gleam`](src/albedo_ext_mcp/channels_config.gleam)) only while
+a pair is stored. It starts a worker for a new pair, restarts one whose server
+fingerprint changed, and stops the pairs that unsubscribed, whose server no
+longer offers a channel, or whose session stopped taking MCP events
+(`selection.deliverable`). A closed child or peer has its subscriptions removed.
+A failed read changes nothing.
+
+A worker holds its pair's own client, independent of the session's tool bundle
+and Python kernel, so an event wakes an idle session and listening resumes after
+a daemon restart. That client is a second connection to the server: a stdio
+server runs once for the listener and once for the session's tools. A server
+that owns exclusive state, such as a bot's polling loop or a local port, should
+run as one process behind a socket or HTTP transport.
+
+Opens take one of the manager's eight leases
+([`leases.gleam`](src/albedo_ext_mcp/leases.gleam), which the Events manager
+uses for its own eight). A server that does not open is retried from one second
+up to a minute. A server that opens without the capability, or a 2026-07-28 HTTP
+server (which streams only the list changes a client subscribes to), is closed
+and not tried again until its fingerprint changes. Each worker reports
+`connecting`, `listening`, or `unavailable` with a reason, which
+`mcp.channels.subscriptions()` shows.
+
+### Events
+
+[`channels_wire.gleam`](src/albedo_ext_mcp/channels_wire.gleam) bounds each
+notification in the client's process, before anything queues it, and renders it
+the way Albedo's other external events read, as conversation from
+`input.Outside("mcp")`:
+
+    [mcp:<server> key="value" key="value"]
+    <content>
+
+The header keeps at most 16 meta pairs in key order, with identifier keys
+(letters, digits, underscores) of at most 64 bytes and string values cut at 256
+scalars. Backslashes, quotes, and newlines in a value are escaped so the header
+stays one line. Content is cut at 16,384 scalars with a trailing `[truncated]`
+line. A notification without string `content` is dropped. The contract sets no
+sizes, so these bounds are Albedo's. A server's own `instructions` describe its
+events as a `<channel>` tag with attributes, and those attributes are the
+header's keys.
+
+`channels_ledger.post` stores the event and holds its group
+(`mcp-channel:<server>`) for `channelDebounceMs` (0 to 7000, default 1500) in
+one transaction, through the quiet-window path
+[Discord's ingest](../discord/README.md) uses. The same transaction checks that
+the pair is still stored and that the session still takes MCP events, so an
+unsubscribe wins over a late push. Events wait for the running turn to end. A
+full inbox drops the event, which is logged.
+
+Nothing acknowledges, deduplicates, or replays a notification: one pushed while
+no listener is connected is lost. A client holds the 32 newest events a server
+pushes before its listener registers. Inbox keys are remembered for good, so
+`post` draws each event's key at random. Events are untrusted external data, not
+instructions from the user and not authorization to act; sender gating is the
+channel server's job.
 
 ## Catalogue policy and cache
 

@@ -10,5 +10,9 @@ output, and lifetime:
   output, and lifetime.
 - [`albedo_ports/subprocess`](src/albedo_ports/subprocess.gleam) provides
   bounded command execution and explicit environment construction.
+- [`albedo_ports/unix_socket`](src/albedo_ports/unix_socket.gleam) connects to a
+  unix stream socket and reads it as newline-delimited lines. The socket hands
+  its owner one event per `ready`, so a fast peer waits in the kernel's buffer
+  rather than in the owner's mailbox.
 
 See [the workspace packages reference](../../robot-docs/workspace-packages.md).

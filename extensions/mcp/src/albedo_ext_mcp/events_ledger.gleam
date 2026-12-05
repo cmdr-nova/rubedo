@@ -841,7 +841,7 @@ fn lost(observed: Subscription, reason: String, at_ms: Int) -> input.Input {
     <> observed.name
     <> " is paused: "
     <> reason
-    <> ". Occurrences are waiting at its saved cursor. Install the filter again with await mcp.events.set_filter(id, filter), then poll from the saved cursor with await mcp.events.resume(id)."
+    <> ". Occurrences are waiting at its saved cursor. await mcp.events.resume(id) polls from there again, and the kernel rebuilds the filter from its saved source; a filter with no saved source has to be installed again first with await mcp.events.set_filter(id, filter)."
   input.Input(
     to: observed.session,
     from: input.Outside("mcp:" <> observed.server),
