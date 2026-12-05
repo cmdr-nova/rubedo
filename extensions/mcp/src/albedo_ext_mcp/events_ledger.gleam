@@ -548,10 +548,7 @@ pub fn accept(
     storage.transaction(connection, fn() {
       use row <- result.try(current(connection, observed))
       use _ <- result.try(live(scope, connection, observed.session))
-      use <- bool.guard(
-        !deliverable(connection, observed.session),
-        Ok(Handled),
-      )
+      use <- bool.guard(!deliverable(connection, observed.session), Ok(Handled))
       use seen <- result.try(seen_of(row))
       let #(events, seen) = fresh(batch.events, list.reverse(seen))
       let gap = observed.truncated || gap(batch)

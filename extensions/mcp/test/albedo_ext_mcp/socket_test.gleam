@@ -160,6 +160,8 @@ fn socket_path(name: String) -> String {
 /// Listens on `path` and runs `script` for the client that connects, then
 /// closes the socket and removes its file.
 fn serve(path: String, script: fn(Socket) -> Nil) -> process.Pid {
+  // A run that failed left its file, and unique integers repeat across runs.
+  let _ = delete_file(path)
   let assert Ok(listener) = listen(path)
   process.spawn_unlinked(fn() {
     case accept(listener) {

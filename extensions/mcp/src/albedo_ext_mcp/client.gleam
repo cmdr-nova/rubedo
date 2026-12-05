@@ -579,7 +579,8 @@ fn run(
       let link = case transport {
         Stdio(executable, arguments, environment) ->
           open(executable, arguments, environment) |> result.map(Pipe)
-        Socket(path) -> connect(path, startup_ms) |> result.map(Wire)
+        Socket(path) ->
+          unix_socket.connect(path, line_bytes, startup_ms) |> result.map(Wire)
         Http(url, headers, auth) ->
           Ok(Web(url, headers, auth, None, dict.new()))
       }
@@ -661,10 +662,13 @@ fn loop(state: State) -> Nil {
       selector
       |> albedo_ports.select(port, fn(event) { FromChannel(classify(event)) })
       |> process.select_other(fn(_) { FromChannel(Other) })
-    Wire(socket) ->
+    Wire(socket) -> {
+      // One line a pass: the rest waits in the socket until the loop is back.
+      unix_socket.ready(socket)
       unix_socket.select(selector, socket, fn(event) {
         FromChannel(classify_socket(event))
       })
+    }
     Web(..) -> selector
   }
   case process.selector_receive_forever(selector) {
@@ -1713,9 +1717,8 @@ fn post_headers(
   ]
 }
 
-/// Lines longer than this arrive in pieces the client joins. A socket
-/// delivers the same pieces: the part of a longer line that ends at its
-/// buffer.
+/// Lines longer than this arrive in pieces the client joins, over a port or
+/// a socket.
 const line_bytes = 1_048_576
 
 /// Opens the server's port: newline-delimited frames in, lines out. The
@@ -1734,27 +1737,6 @@ fn open(
     albedo_ports.ExitStatus,
     albedo_ports.Hide,
   ])
-}
-
-/// Connects to the server's socket, reading it as the port above is read:
-/// only the framing's carrier differs, not its rules. The calling process
-/// owns the socket.
-fn connect(
-  path: String,
-  startup_ms: Int,
-) -> Result(unix_socket.Socket, String) {
-  unix_socket.connect(
-    path,
-    [
-      unix_socket.Local,
-      unix_socket.Binary,
-      unix_socket.Lines,
-      // A socket line is at most its buffer, as a port's is `line_bytes`.
-      unix_socket.Buffer(line_bytes),
-      unix_socket.Active(True),
-    ],
-    Some(startup_ms),
-  )
 }
 
 /// The frame and the newline that ends it, as both local channels send it.
@@ -1786,26 +1768,8 @@ fn classify(event: albedo_ports.Event) -> Channel {
 
 fn classify_socket(event: unix_socket.Event) -> Channel {
   case event {
-    unix_socket.Received(bytes) -> socket_line(bytes)
-    unix_socket.Hangup -> Closed
-    unix_socket.Elsewhere -> Other
-  }
-}
-
-/// A socket line carries its newline, where a port's line arrives without
-/// one, so the frame is read with the newline taken off.
-fn socket_line(bytes: BitArray) -> Channel {
-  let size = bit_array.byte_size(bytes)
-  case size {
-    0 -> Line(bytes, False)
-    _ ->
-      case bit_array.slice(bytes, size - 1, 1) {
-        Ok(<<0x0A>>) ->
-          Line(
-            bit_array.slice(bytes, 0, size - 1) |> result.unwrap(bytes),
-            True,
-          )
-        _ -> Line(bytes, False)
-      }
+    unix_socket.Line(bytes, complete) -> Line(bytes, complete)
+    unix_socket.Closed -> Closed
+    unix_socket.Other -> Other
   }
 }

@@ -6,10 +6,10 @@ import albedo_ext_mcp/client
 import albedo_ext_mcp/servers
 import albedo_property
 import gleam/dynamic.{type Dynamic}
-import gleam/list
-import gleam/option.{None, Some}
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleeunit/should
