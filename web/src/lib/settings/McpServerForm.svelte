@@ -397,10 +397,11 @@
       <div class="control">
         <label class="check">
           <input type="checkbox" bind:checked={draft.channel} />
-          <span>allow channel notifications</span>
+          <span>let sessions listen to this server</span>
         </label>
         <span class="hint"
-          >Keep a listener for notifications from this server.</span
+          >For a server that pushes messages of its own. A session hears them
+          once it subscribes.</span
         >
       </div>
     </div>
