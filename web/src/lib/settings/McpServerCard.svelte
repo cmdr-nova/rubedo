@@ -283,6 +283,8 @@
           <dt>sign-in</dt>
           <dd>{line}</dd>
         {/if}
+        <dt>channel</dt>
+        <dd>{server.channel ? 'allowed' : 'off'}</dd>
         {#if publicEntries.length}
           <dt>{server.transport === 'http' ? 'headers' : 'environment'}</dt>
           <dd>{publicEntries.join(', ')}</dd>

@@ -17,6 +17,8 @@ func TestGetSettingsPropagatesMCPOAuth(t *testing.T) {
 			return map[string]any{
 				"enabled":              true,
 				"transport":            "http",
+				"socket":               nil,
+				"channel":              false,
 				"command":              nil,
 				"arguments":            []string{},
 				"cwd":                  nil,

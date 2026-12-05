@@ -83,6 +83,14 @@
       draft.name = nameFromUrl(draft.url.trim());
       return;
     }
+    if (draft.transport === 'socket') {
+      const base = draft.socket.trim().split('/').filter(Boolean).pop() ?? '';
+      draft.name = base
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .slice(0, 64);
+      return;
+    }
     try {
       draft.name = draft.command.trim()
         ? nameFromCommand(splitCommand(draft.command))
@@ -269,6 +277,15 @@
               />
               <span>stdio command</span>
             </label>
+            <label>
+              <input
+                type="radio"
+                name="{uid}-transport"
+                value="socket"
+                bind:group={draft.transport}
+              />
+              <span>unix socket</span>
+            </label>
           </div>
         </div>
       </div>
@@ -291,7 +308,7 @@
           {@render issue('url')}
         </div>
       </div>
-    {:else}
+    {:else if draft.transport === 'stdio'}
       <div class="field">
         <label class="label" for={at('command')}>command</label>
         <div class="control">
@@ -329,6 +346,28 @@
           {@render issue('cwd')}
         </div>
       </div>
+    {:else}
+      <div class="field">
+        <label class="label" for={at('socket')}>socket path</label>
+        <div class="control">
+          <input
+            id={at('socket')}
+            class="mono"
+            bind:value={draft.socket}
+            placeholder="/tmp/mcp.sock"
+            autocomplete="off"
+            spellcheck="false"
+            aria-invalid={!!shown('socket')}
+            aria-describedby="{at('socket-hint')} {shown('socket')
+              ? at('socket-error')
+              : ''}"
+          />
+          <span class="hint" id={at('socket-hint')}
+            >An absolute unix socket path, under 104 bytes.</span
+          >
+          {@render issue('socket')}
+        </div>
+      </div>
     {/if}
 
     {#if mode === 'add'}
@@ -352,6 +391,19 @@
         </div>
       </div>
     {/if}
+
+    <div class="field">
+      <span class="label" id={at('channel')}>channel</span>
+      <div class="control">
+        <label class="check">
+          <input type="checkbox" bind:checked={draft.channel} />
+          <span>allow channel notifications</span>
+        </label>
+        <span class="hint"
+          >Keep a listener for notifications from this server.</span
+        >
+      </div>
+    </div>
 
     {#if draft.transport === 'http'}
       <div class="field">
@@ -454,30 +506,32 @@
       </div>
     {/if}
 
-    <div class="field">
-      <span class="label"
-        >{draft.transport === 'http' ? 'headers' : 'environment'}</span
-      >
-      <div class="control">
-        {#if draft.transport === 'http'}
-          {@render sourceRows(draft.headers, 'header')}
-          <button
-            type="button"
-            class="link"
-            onclick={() => addRow(draft.headers)}>+ add a header</button
-          >
-          {@render issue('headers')}
-        {:else}
-          {@render sourceRows(draft.environment, 'variable')}
-          <button
-            type="button"
-            class="link"
-            onclick={() => addRow(draft.environment)}>+ add a variable</button
-          >
-          {@render issue('environment')}
-        {/if}
+    {#if draft.transport !== 'socket'}
+      <div class="field">
+        <span class="label"
+          >{draft.transport === 'http' ? 'headers' : 'environment'}</span
+        >
+        <div class="control">
+          {#if draft.transport === 'http'}
+            {@render sourceRows(draft.headers, 'header')}
+            <button
+              type="button"
+              class="link"
+              onclick={() => addRow(draft.headers)}>+ add a header</button
+            >
+            {@render issue('headers')}
+          {:else}
+            {@render sourceRows(draft.environment, 'variable')}
+            <button
+              type="button"
+              class="link"
+              onclick={() => addRow(draft.environment)}>+ add a variable</button
+            >
+            {@render issue('environment')}
+          {/if}
+        </div>
       </div>
-    </div>
+    {/if}
   </div>
 
   <button

@@ -54,6 +54,7 @@ func init() {
 	right := tea.KeyPressMsg{Code: tea.KeyRight}
 	up := tea.KeyPressMsg{Code: tea.KeyUp}
 	stdio := slices.Concat([]tea.Msg{chord('o'), up, right, down}, typed("npx -y @modelcontextprotocol/server-filesystem /tmp/notes"), []tea.Msg{down, down}, typed("NOTES_ROOT=/tmp/notes LOG=warn"))
+	socket := slices.Concat([]tea.Msg{chord('o'), up, right, right, down}, typed("/tmp/mcp.sock"))
 	tuishots.Register("caps",
 		tuishots.State{Name: "skills-list", View: capsShot("skills", skills, true, capsDiagnostics)},
 		tuishots.State{Name: "skills-cursor-overridden", View: capsShot("skills", skills, true, nil, down)},
@@ -111,6 +112,7 @@ func init() {
 			return m.View()
 		}},
 		tuishots.State{Name: "mcp-form-stdio", View: capsShot("mcp", servers, true, nil, stdio...)},
+		tuishots.State{Name: "mcp-form-socket", View: capsShot("mcp", servers, true, nil, socket...)},
 		tuishots.State{Name: "mcp-needs-sign-in", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "needs_sign_in", Reason: "the server asks you to sign in"}), true, nil)},
 		tuishots.State{Name: "mcp-signed-out", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_out"}), true, nil)},
 		tuishots.State{Name: "mcp-signing-in", View: func(w, h int) string {
@@ -189,5 +191,6 @@ func capsServers() []capabilityItem {
 		{ID: "docs", Title: "docs", Detail: "http · https://docs.example/mcp", Server: config.MCPServer{Type: "http", URL: "https://docs.example/mcp", Enabled: &on, StartupTimeoutMs: 8000}, Secrets: daemon.MCPSecretNames{BearerToken: true, Headers: []string{"X-Team"}}},
 		{ID: "filesystem", Title: "filesystem", Detail: "stdio · npx", Server: config.MCPServer{Type: "stdio", Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-filesystem", "/tmp/notes"}, Enabled: &off, EnabledTools: []string{"read_file"}}},
 		{ID: "local", Title: "local", Detail: "http · http://127.0.0.1:8787/mcp", Server: config.MCPServer{Type: "http", URL: "http://127.0.0.1:8787/mcp"}},
+		{ID: "socket", Title: "socket", Detail: "socket · /tmp/mcp.sock", Server: config.MCPServer{Type: "socket", Socket: "/tmp/mcp.sock", Channel: true}},
 	}
 }

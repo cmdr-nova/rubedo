@@ -25,7 +25,8 @@ type mcpForm struct {
 	form
 	// Editing names the server being edited; empty for a new server.
 	Editing   string
-	Transport string // "http" or "stdio"
+	Transport string // "http", "stdio", or "socket"
+	Channel   bool
 	// Base keeps fields the form does not edit (enabled, tools, timeouts).
 	Base config.MCPServer
 	// NameTouched stops the name following the URL or command once typed.
@@ -35,6 +36,8 @@ type mcpForm struct {
 const (
 	fieldTransport = "transport"
 	fieldURL       = "url"
+	fieldSocket    = "socket"
+	fieldChannel   = "channel"
 	fieldCommand   = "command"
 	fieldName      = "name"
 	fieldToken     = "token"
@@ -52,12 +55,13 @@ var mcpFieldLabels = map[string]string{
 
 func newMCPForm(editing string, server config.MCPServer, stored daemon.MCPSecretNames) *mcpForm {
 	transport := "http"
-	if server.Type == "stdio" {
-		transport = "stdio"
+	if server.Type == "stdio" || server.Type == "socket" {
+		transport = server.Type
 	}
-	keys := []string{fieldURL, fieldCommand, fieldName, fieldToken, fieldHeader, fieldValue, fieldEnv}
-	f := &mcpForm{Editing: editing, Transport: transport, Base: server, form: newForm(keys, fieldToken, fieldValue, fieldEnv)}
+	keys := []string{fieldURL, fieldSocket, fieldCommand, fieldName, fieldChannel, fieldToken, fieldHeader, fieldValue, fieldEnv}
+	f := &mcpForm{Editing: editing, Transport: transport, Channel: server.Channel, Base: server, form: newForm(keys, fieldToken, fieldValue, fieldEnv)}
 	f.Inputs[fieldURL].SetValue(server.URL)
+	f.Inputs[fieldSocket].SetValue(server.Socket)
 	f.Inputs[fieldCommand].SetValue(joinCommand(server.Command, server.Args))
 	f.Inputs[fieldName].SetValue(editing)
 	f.NameTouched = editing != ""
@@ -78,10 +82,14 @@ func newMCPForm(editing string, server config.MCPServer, stored daemon.MCPSecret
 
 // fields lists the rows for the current transport, in order.
 func (f *mcpForm) fields() []string {
-	if f.Transport == "stdio" {
-		return []string{fieldTransport, fieldCommand, fieldName, fieldEnv}
+	switch f.Transport {
+	case "stdio":
+		return []string{fieldTransport, fieldCommand, fieldName, fieldChannel, fieldEnv}
+	case "socket":
+		return []string{fieldTransport, fieldSocket, fieldName, fieldChannel}
+	default:
+		return []string{fieldTransport, fieldURL, fieldName, fieldChannel, fieldToken, fieldHeader, fieldValue}
 	}
-	return []string{fieldTransport, fieldURL, fieldName, fieldToken, fieldHeader, fieldValue}
 }
 
 func (f *mcpForm) current() string {
@@ -98,9 +106,12 @@ func (f *mcpForm) update(msg tea.Msg) (submit bool, cmd tea.Cmd) {
 		if key, ok := msg.(tea.KeyPressMsg); ok && f.Editing == "" {
 			switch key.String() {
 			case "left", "right", "space":
-				if f.Transport == "http" {
+				switch f.Transport {
+				case "http":
 					f.Transport = "stdio"
-				} else {
+				case "stdio":
+					f.Transport = "socket"
+				default:
 					f.Transport = "http"
 				}
 				f.suggestName()
@@ -110,6 +121,12 @@ func (f *mcpForm) update(msg tea.Msg) (submit bool, cmd tea.Cmd) {
 	}
 	if f.current() == fieldName && f.Editing != "" {
 		return false, nil // renaming would orphan stored credentials
+	}
+	if f.current() == fieldChannel {
+		if key, ok := msg.(tea.KeyPressMsg); ok && (key.String() == "left" || key.String() == "right" || key.String() == "space") {
+			f.Channel = !f.Channel
+		}
+		return false, nil
 	}
 	input := f.Inputs[f.current()]
 	before := input.Value()
@@ -133,6 +150,8 @@ func (f *mcpForm) suggestName() {
 	name := ""
 	if f.Transport == "http" {
 		name = nameFromURL(f.Inputs[fieldURL].Value())
+	} else if f.Transport == "socket" {
+		name = cleanName(path.Base(f.Inputs[fieldSocket].Value()))
 	} else if argv, err := splitCommand(f.Inputs[fieldCommand].Value()); err == nil {
 		name = nameFromCommand(argv)
 	}
@@ -157,6 +176,7 @@ func (f *mcpForm) submission(existing []capabilityItem) (mcpSubmission, error) {
 	}
 	server := f.Base
 	server.Type = f.Transport
+	server.Channel = f.Channel
 	secrets := daemon.MCPSecretsPatch{}
 	if f.Transport == "http" {
 		raw := f.value(fieldURL)
@@ -164,7 +184,7 @@ func (f *mcpForm) submission(existing []capabilityItem) (mcpSubmission, error) {
 		if raw == "" || err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 			return mcpSubmission{}, errors.New("enter a server URL starting with http:// or https://")
 		}
-		server.URL, server.Command, server.Args, server.CWD = raw, "", nil, ""
+		server.URL, server.Socket, server.Command, server.Args, server.CWD = raw, "", "", nil, ""
 		if token := f.value(fieldToken); token == "-" {
 			secrets.RemoveBearerToken = true
 		} else if token != "" {
@@ -183,12 +203,19 @@ func (f *mcpForm) submission(existing []capabilityItem) (mcpSubmission, error) {
 			secrets.Headers = map[string]*string{header: &value}
 		}
 		secrets.ClearEnv = true
+	} else if f.Transport == "socket" {
+		raw := f.value(fieldSocket)
+		if !strings.HasPrefix(raw, "/") || strings.ContainsRune(raw, 0) || len([]byte(raw)) >= 104 {
+			return mcpSubmission{}, errors.New("enter an absolute unix socket path shorter than 104 bytes")
+		}
+		server.Socket, server.URL, server.Command, server.Args, server.CWD = raw, "", "", nil, ""
+		secrets.ClearEnv, secrets.ClearHeaders, secrets.RemoveBearerToken = true, true, true
 	} else {
 		argv, err := splitCommand(f.Inputs[fieldCommand].Value())
 		if err != nil || len(argv) == 0 {
 			return mcpSubmission{}, errors.New("enter the command that starts the server")
 		}
-		server.Command, server.Args, server.URL = argv[0], argv[1:], ""
+		server.Command, server.Args, server.Socket, server.URL = argv[0], argv[1:], "", ""
 		entries, err := splitCommand(f.Inputs[fieldEnv].Value())
 		if err != nil {
 			return mcpSubmission{}, fmt.Errorf("check environment variables: %w", err)
@@ -229,10 +256,18 @@ func (f *mcpForm) view(width int, pick *terminalui.RowPick) []string {
 		if key != fieldTransport {
 			value = f.Inputs[key].View()
 		} else if f.Editing == "" {
-			value, pad = " http  ‹stdio›", 12
-			if f.Transport == "http" {
-				value = "‹http›  stdio "
+			value, pad = " http  stdio  ‹socket›", 12
+			switch f.Transport {
+			case "http":
+				value = "‹http›  stdio  socket"
+			case "stdio":
+				value = " http  ‹stdio›  socket"
 			}
+		} else {
+			value = f.Transport
+		}
+		if key == fieldChannel {
+			value, pad = map[bool]string{true: "on", false: "off"}[f.Channel], 13
 		}
 		label := cmp.Or(mcpFieldLabels[key], key)
 		pick.Row(len(rows), i, f.Focus)
@@ -248,8 +283,10 @@ func (f *mcpForm) footer(render chrome.FooterRenderer, width int) string {
 	switch f.current() {
 	case fieldTransport:
 		if f.Editing == "" {
-			own = []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "http or stdio"}}
+			own = []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "http, stdio, or socket"}}
 		}
+	case fieldChannel:
+		note = "whether sessions may subscribe to channel notifications"
 	case fieldToken:
 		note = "optional · sent as an Authorization: Bearer header"
 	case fieldHeader, fieldValue:

@@ -6,6 +6,8 @@ type MCPServer struct {
 	Headers           map[string]map[string]string `json:"headers,omitempty"`
 	Env               map[string]map[string]string `json:"env,omitempty"`
 	Type              string                       `json:"type"`
+	Socket            string                       `json:"socket,omitempty"`
+	Channel           bool                         `json:"channel,omitempty"`
 	URL               string                       `json:"url,omitempty"`
 	Command           string                       `json:"command,omitempty"`
 	CWD               string                       `json:"cwd,omitempty"`

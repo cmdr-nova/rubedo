@@ -151,8 +151,11 @@ func mcpItems(settings daemon.Settings) []capabilityItem {
 	items := make([]capabilityItem, 0, len(settings.MCP))
 	for name, server := range settings.MCP {
 		address := server.URL
-		if server.Type == "stdio" {
+		switch server.Type {
+		case "stdio":
 			address = server.Command
+		case "socket":
+			address = server.Socket
 		}
 		items = append(items, capabilityItem{ID: name, Title: name, Detail: server.Type + " · " + address, Server: server, Secrets: settings.Credentials.MCP[name]})
 	}
@@ -609,12 +612,15 @@ func (m CapabilityPageModel) serverDetails(item capabilityItem, asked string, wi
 		lines, scopes = append(lines, scopes...), nil
 	}
 	lines = append(lines, factRows("transport", server.Type, width)...)
-	if server.Type == "stdio" {
+	switch server.Type {
+	case "stdio":
 		lines = append(lines, factRows("command", joinCommand(server.Command, server.Args), width)...)
 		if server.CWD != "" {
 			lines = append(lines, factRows("cwd", server.CWD, width)...)
 		}
-	} else {
+	case "socket":
+		lines = append(lines, factRows("socket", server.Socket, width)...)
+	default:
 		lines = append(lines, factRows("url", server.URL, width)...)
 		lines = append(lines, m.signInRows(item, width)...)
 	}
@@ -623,6 +629,7 @@ func (m CapabilityPageModel) serverDetails(item capabilityItem, asked string, wi
 		file = "disabled"
 	}
 	lines = append(lines, factRows("config", file, width)...)
+	lines = append(lines, factRows("channel", onOff(server.Channel), width)...)
 	lines = append(lines, scopes...)
 	lines = append(lines, factRows("tools", serverTools(server), width)...)
 	timeouts := fmt.Sprintf("startup %s · call %s", timeoutLabel(server.StartupTimeoutMs), timeoutLabel(server.CallTimeoutMs))

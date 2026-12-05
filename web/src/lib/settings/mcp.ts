@@ -36,7 +36,8 @@ export type Credential =
  * `oauth: false`.
  */
 export function credential(s: McpServer): Credential {
-  if (s.transport === 'stdio') return { kind: 'process' };
+  if (s.transport === 'stdio' || s.transport === 'socket')
+    return { kind: 'process' };
   if (s.bearer_token_env_var)
     return { kind: 'bearer-env', variable: s.bearer_token_env_var };
   if (s.secret_presence.bearer_token) return { kind: 'bearer' };
@@ -81,7 +82,9 @@ export function summary(s: McpServer): string {
   const address =
     s.transport === 'http'
       ? (s.url ?? '')
-      : joinCommand(s.command ?? '', s.arguments);
+      : s.transport === 'socket'
+        ? (s.socket ?? '')
+        : joinCommand(s.command ?? '', s.arguments);
   const where = s.cwd ? ` · in ${s.cwd}` : '';
   return `${s.transport} · ${address}${where}`;
 }
@@ -247,8 +250,10 @@ export type SourceRow = {
 };
 
 export type Draft = {
-  transport: 'http' | 'stdio';
+  transport: 'http' | 'stdio' | 'socket';
   url: string;
+  socket: string;
+  channel: boolean;
   command: string;
   cwd: string;
   name: string;
@@ -276,6 +281,8 @@ export function draftFor(s?: McpServer): Draft {
     return {
       transport: 'http',
       url: '',
+      socket: '',
+      channel: false,
       command: '',
       cwd: '',
       name: '',
@@ -323,6 +330,8 @@ export function draftFor(s?: McpServer): Draft {
   return {
     transport: s.transport,
     url: s.url ?? '',
+    socket: s.socket ?? '',
+    channel: s.channel,
     command: s.command ? joinCommand(s.command, s.arguments) : '',
     cwd: s.cwd ?? '',
     name: s.name,
@@ -413,6 +422,14 @@ export function problems(
     }
     if (d.signIn === 'bearer' && !d.tokenStored && !d.removeToken && !d.token)
       out.token = 'Enter the token, or remove the saved one first';
+  } else if (d.transport === 'socket') {
+    const raw = d.socket.trim();
+    if (
+      !raw.startsWith('/') ||
+      raw.includes('\0') ||
+      new TextEncoder().encode(raw).length >= 104
+    )
+      out.socket = 'Enter an absolute unix socket path shorter than 104 bytes';
   } else {
     let argv: string[];
     try {
@@ -497,8 +514,9 @@ type SecretPatch = NonNullable<components['schemas']['MCPSecretsPatch']>;
  */
 export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
   const http = d.transport === 'http';
+  const socket = d.transport === 'socket';
   let argv: string[] = [];
-  if (!http) {
+  if (!http && !socket) {
     try {
       argv = splitCommand(d.command);
     } catch {
@@ -598,7 +616,7 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
       editing?.headers ?? {},
       nowSecret(d.headers),
     );
-  } else {
+  } else if (!socket) {
     secretChanges(
       d.environment,
       editing?.secret_presence.environment ?? [],
@@ -623,15 +641,17 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
   const patch: McpDefinitionPatch = {
     enabled: editing?.enabled ?? true,
     transport: d.transport,
+    socket: socket ? d.socket.trim() : null,
+    channel: d.channel,
     url: http ? d.url.trim() : null,
-    command: http ? null : (argv[0] ?? null),
-    arguments: http ? [] : argv.slice(1),
-    cwd: http ? null : d.cwd.trim() || null,
+    command: http || socket ? null : (argv[0] ?? null),
+    arguments: http || socket ? [] : argv.slice(1),
+    cwd: http || socket ? null : d.cwd.trim() || null,
     bearer_token_env_var:
       http && d.signIn === 'bearer-env' ? d.envVariable.trim() : null,
     oauth: !(http && d.signIn === 'none'),
     headers: http ? headers : null,
-    environment: http ? null : environment,
+    environment: http || socket ? null : environment,
     enabled_tools: d.tools === 'only' ? toolList(d.toolList) : null,
     disabled_tools: d.tools === 'except' ? toolList(d.toolList) : [],
     ...timeout(

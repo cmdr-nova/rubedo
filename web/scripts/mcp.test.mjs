@@ -440,6 +440,8 @@ test('patchFor: a new http oauth server sends the whole public shape', () => {
   assert.deepEqual(patch, {
     enabled: true,
     transport: 'http',
+    socket: null,
+    channel: false,
     url: 'https://mcp.linear.app/sse',
     command: null,
     arguments: [],
@@ -447,6 +449,32 @@ test('patchFor: a new http oauth server sends the whole public shape', () => {
     bearer_token_env_var: null,
     oauth: true,
     headers: {},
+    environment: null,
+    enabled_tools: null,
+    disabled_tools: [],
+  });
+});
+
+test('patchFor: a new socket server', () => {
+  const d = {
+    ...draftFor(),
+    transport: 'socket',
+    socket: '/tmp/mcp.sock',
+    channel: true,
+    name: 'local',
+  };
+  assert.deepEqual(patchFor(d), {
+    enabled: true,
+    transport: 'socket',
+    socket: '/tmp/mcp.sock',
+    channel: true,
+    url: null,
+    command: null,
+    arguments: [],
+    cwd: null,
+    bearer_token_env_var: null,
+    oauth: true,
+    headers: null,
     environment: null,
     enabled_tools: null,
     disabled_tools: [],
