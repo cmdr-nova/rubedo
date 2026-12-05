@@ -51,9 +51,9 @@ pub type Outgoing {
   /// frame comes back: a handler that must report something does so with an
   /// ordinary host call, whose reply ledger makes it exactly-once. The frame
   /// is persisted in the outbox like any other, so a reattach resends it and
-  /// the kernel's sequence dedup drops the repeat. `payload` is JSON text,
-  /// spliced in as it came.
-  Event(id: String, name: String, payload: String)
+  /// the kernel's sequence dedup drops the repeat. `payload` stays typed until
+  /// this encoder.
+  Event(id: String, name: String, payload: json.Json)
   /// Save the namespace to `path`.
   Snapshot(id: String, path: String)
   /// Revive the namespace saved at `path`, with the archive of original
@@ -126,7 +126,7 @@ pub fn encode(frame: Outgoing) -> String {
       <> ",\"name\":"
       <> json.to_string(json.string(name))
       <> ",\"payload\":"
-      <> payload
+      <> json.to_string(payload)
       <> "}"
     Ask(id:, question:) ->
       typed(kernel_frame.ask_name(question_kind(question)), id, case question {

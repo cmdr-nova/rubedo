@@ -6,7 +6,6 @@ import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_wire
 import albedo_model as types
 import albedo_sdk/host
-import albedo_sdk/input
 import albedo_sdk/rpc
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -16,18 +15,17 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-/// The routes of a composition whose daemon inbox is `inbox`. A filter
-/// decision posts its letter with it, so the inbox comes from the extension
-/// that declared `Inbox` rather than from the calling context.
+/// The routes of a composition. Filter decisions use the context's gated
+/// inbox and the extension's deliverable check.
 pub fn handler(
-  inbox: input.Inbox,
+  deliverable: events_ledger.Deliverable,
 ) -> fn(host.Context, String, Dynamic) -> Result(json.Json, #(String, String)) {
-  fn(context, method, args) { handle(context, inbox, method, args) }
+  fn(context, method, args) { handle(context, deliverable, method, args) }
 }
 
 fn handle(
   context: host.Context,
-  inbox: input.Inbox,
+  deliverable: events_ledger.Deliverable,
   method: String,
   args: Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -35,7 +33,7 @@ fn handle(
     method,
     args,
     fn(method, args) {
-      route(context, inbox, method, args)
+      route(context, deliverable, method, args)
       |> result.map_error(fn(detail) { #("mcp", detail) })
     },
     fn(failure) { failure },
@@ -44,7 +42,7 @@ fn handle(
 
 fn route(
   context: host.Context,
-  inbox: input.Inbox,
+  deliverable: events_ledger.Deliverable,
   method: String,
   args: Dynamic,
 ) -> Result(json.Json, String) {
@@ -118,8 +116,8 @@ fn route(
       events_ledger.clear_filter(context.storage, context.session, id)
       |> result.map(encode_subscription)
     }
-    Ok(#(_, "decide")) -> decide(context, inbox, args)
-    Ok(#(_, "filter_lost")) -> filter_lost(context, inbox, args)
+    Ok(#(_, "decide")) -> decide(context, deliverable, args)
+    Ok(#(_, "filter_lost")) -> filter_lost(context, args)
     Ok(#(_, "subscribe")) -> subscribe(context, args)
     _ -> Error("unknown MCP Events operation")
   }
@@ -152,7 +150,7 @@ fn set_filter(
 /// that decision.
 fn decide(
   context: host.Context,
-  inbox: input.Inbox,
+  deliverable: events_ledger.Deliverable,
   args: Dynamic,
 ) -> Result(json.Json, String) {
   let decoder = {
@@ -167,7 +165,15 @@ fn decide(
       "decide needs an id, a nonce, and the kept event ids",
     ),
   )
-  events_ledger.decide(context.storage, inbox, context.session, id, nonce, keep)
+  events_ledger.decide(
+    context.storage,
+    context.inbox,
+    deliverable,
+    context.session,
+    id,
+    nonce,
+    keep,
+  )
   |> result.map(encode_subscription)
 }
 
@@ -175,7 +181,6 @@ fn decide(
 /// the session is told how to install it again.
 fn filter_lost(
   context: host.Context,
-  inbox: input.Inbox,
   args: Dynamic,
 ) -> Result(json.Json, String) {
   let decoder = {
@@ -187,7 +192,13 @@ fn filter_lost(
     decode.run(args, decoder)
     |> result.replace_error("filter_lost needs an id and a reason"),
   )
-  events_ledger.filter_lost(context.storage, inbox, context.session, id, reason)
+  events_ledger.filter_lost(
+    context.storage,
+    context.inbox,
+    context.session,
+    id,
+    reason,
+  )
   |> result.map(encode_subscription)
 }
 

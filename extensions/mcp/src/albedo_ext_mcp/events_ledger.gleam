@@ -80,7 +80,7 @@ pub type Subscription {
 pub type Acceptance {
   Handled
   /// The `mcp_event_batch` payload to post, whose decision returns `decide`.
-  Dispatch(payload: String)
+  Dispatch(payload: json.Json)
 }
 
 const recent_count = 128
@@ -574,7 +574,7 @@ pub fn accept(
           let payload = frame(observed, batch, events, gap)
           events_sql.hold_pending(
             db: connection,
-            pending: Some(payload),
+            pending: Some(json.to_string(payload)),
             next_at: albedo_clock.system_ms() + pending_horizon_ms,
             truncated: flag(gap),
             id: observed.id,
@@ -683,7 +683,7 @@ fn frame(
   batch: events_wire.Batch,
   events: List(events_wire.Occurrence),
   truncated: Bool,
-) -> String {
+) -> json.Json {
   json.object([
     #("id", json.string(observed.id)),
     #("nonce", json.string(nonce(observed.id, batch.cursor, events))),
@@ -695,7 +695,6 @@ fn frame(
     #("truncated", json.bool(truncated)),
     #("events", json.array(events, occurrence_json)),
   ])
-  |> json.to_string
 }
 
 /// Delivers the events a filter kept and commits the held batch, so events the
@@ -704,6 +703,7 @@ fn frame(
 pub fn decide(
   scope: storage.Storage,
   inbox: input.Inbox,
+  deliverable: Deliverable,
   session: String,
   id: String,
   nonce: String,
@@ -720,6 +720,10 @@ pub fn decide(
         Active -> Ok(Nil)
         Paused -> Error("the MCP subscription is paused")
       })
+      use <- bool.guard(
+        !deliverable(connection, session),
+        Error("the session is not deliverable"),
+      )
       use held <- result.try(pending(stored.pending))
       use _ <- result.try(case held.nonce == nonce {
         True -> Ok(Nil)

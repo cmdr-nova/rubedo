@@ -953,7 +953,7 @@ fn field_calls(world: World) -> List(Call) {
     on_startup(
       "kernel_events",
       [capability.KernelEvents, capability.Sessions],
-      fn(s) { outcome(s.kernel_events.post(own, "probe", "{}")) },
+      fn(s) { outcome(s.kernel_events.post(own, "probe", json.object([]))) },
     ),
     field("extension.Setup", "inbox", [capability.Inbox], fn(fixture) {
       inbox_answer(extension.gate_setup(setup(world), fixture).inbox)

@@ -370,7 +370,7 @@ fn outgoing() -> Generator(wire.Outgoing) {
       wire.Ask(id:, question:)
     }),
     qcheck.map3(text(), text(), json_object(2), fn(id, name, payload) {
-      wire.Event(id:, name:, payload: json.to_string(payload))
+      wire.Event(id:, name:, payload:)
     }),
     qcheck.map2(text(), text(), fn(id, path) { wire.Snapshot(id:, path:) }),
     qcheck.map3(text(), text(), qcheck.option_from(text()), fn(id, path, o) {

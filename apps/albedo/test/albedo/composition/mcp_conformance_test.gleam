@@ -1583,17 +1583,20 @@ fn args(value: json.Json) -> Dynamic {
 }
 
 /// The frame's nonce, as the kernel reads it.
-fn frame_nonce(payload: String) -> String {
+fn frame_nonce(payload: json.Json) -> String {
   let assert Ok(nonce) =
-    decode.run(json_input(payload), decode.at(["nonce"], decode.string))
+    decode.run(
+      json_input(json.to_string(payload)),
+      decode.at(["nonce"], decode.string),
+    )
   nonce
 }
 
 /// The `mcp_event_batch` payload the kernel would receive for `payload`.
-fn frame_events(payload: String) -> List(String) {
+fn frame_events(payload: json.Json) -> List(String) {
   let assert Ok(ids) =
     decode.run(
-      json_input(payload),
+      json_input(json.to_string(payload)),
       decode.at(["events"], decode.list(decode.at(["eventId"], decode.string))),
     )
   ids
@@ -1605,7 +1608,10 @@ pub fn the_filter_routes_carry_a_subscription_through_its_decisions_test() -> Ni
   let #(db, scope) = events_store(["route-owner"])
   let sub = events_subscribe(scope, "route-owner", "route")
   let context = route_context(db, scope, "route-owner")
-  let route = events_rpc.handler(inbox.extension_inbox())
+  let route =
+    events_rpc.handler(fn(connection, session) {
+      selection.deliverable_in(scope, connection, session, "mcp")
+    })
   let answer = fn(method: String, fields: List(#(String, json.Json))) {
     let assert Ok(value) = route(context, method, args(json.object(fields)))
     args(value)
@@ -1755,7 +1761,7 @@ pub fn events_manager_posts_a_filtered_batch_and_pauses_a_kernelless_one_test() 
   // The held batch keeps its cursor until the kernel decides.
   let assert Ok([held]) = events_ledger.list(scope, "filtered")
   assert held.cursor == Some("cursor-0")
-  assert held.pending == Some(payload)
+  assert held.pending == Some(json.to_string(payload))
   await(
     fn() {
       case events_ledger.list(scope, "kernelless") {

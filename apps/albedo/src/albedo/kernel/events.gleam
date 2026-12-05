@@ -9,6 +9,7 @@ import albedo/kernel as kernel_runtime
 import albedo/session/command_state
 import albedo_sdk/command
 import albedo_sdk/kernel as sdk_kernel
+import gleam/json
 import gleam/option.{None, Some}
 
 /// The capability over every session's attached kernel.
@@ -16,7 +17,11 @@ pub fn capability() -> sdk_kernel.Events {
   sdk_kernel.Events(post: post)
 }
 
-fn post(session: String, name: String, payload: String) -> Result(Nil, String) {
+fn post(
+  session: String,
+  name: String,
+  payload: json.Json,
+) -> Result(Nil, String) {
   case command_state.context(session).state(command.KernelRead) {
     Ok(command.AttachedKernel(Some(kernel))) ->
       kernel_runtime.post_event(kernel, name, payload)

@@ -81,8 +81,8 @@ pub type Seams {
     config: fn(String) -> Result(events_config.Config, String),
     standing: fn(String) -> Standing,
     /// Post an event frame to a session's kernel, given the session, the
-    /// frame's name, and its payload: `sdk_kernel.Events.post`.
-    post: fn(String, String, String) -> Result(Nil, String),
+    /// frame's name, and its typed JSON payload: `sdk_kernel.Events.post`.
+    post: fn(String, String, json.Json) -> Result(Nil, String),
   )
 }
 
@@ -544,7 +544,7 @@ fn settle(
 fn dispatch(
   context: Context,
   sub: events_ledger.Subscription,
-  payload: String,
+  payload: json.Json,
 ) -> Nil {
   let host = context.host
   case context.seams.post(sub.session, "mcp_event_batch", payload) {

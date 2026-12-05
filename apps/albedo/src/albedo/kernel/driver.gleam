@@ -506,7 +506,7 @@ pub type Request {
     reply: Subject(Result(Nil, String)),
     id: String,
     name: String,
-    payload: String,
+    payload: json.Json,
   )
   Rebind(reply: Subject(Nil), host: fn(String, Dynamic) -> String)
   Events(reply: Subject(List(String)))
@@ -751,7 +751,7 @@ pub fn event(
   kernel: Kernel,
   id: String,
   name: String,
-  payload: String,
+  payload: json.Json,
 ) -> Result(Nil, String) {
   case call(kernel, Event(_, id, name, payload)) {
     Ok(result) -> result

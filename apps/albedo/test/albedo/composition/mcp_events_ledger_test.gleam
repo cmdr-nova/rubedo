@@ -834,21 +834,37 @@ pub fn a_filter_holds_the_batch_until_the_kernel_decides_test() -> Nil {
     )
   assert bodies(db) == []
   let held = current(scope)
-  assert held.pending == Some(payload)
+  assert held.pending == Some(json.to_string(payload))
   assert held.cursor == Some("start")
   assert held.next_at >= before + 600_000
-  let #(id, nonce, ids) = frame(payload)
+  let #(id, nonce, ids) = frame(json.to_string(payload))
   assert id == sub.id
   assert ids == ["a", "b"]
   let assert Ok(decided) =
-    ledger.decide(scope, inbox.extension_inbox(), session, sub.id, nonce, ["a"])
+    ledger.decide(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      session,
+      sub.id,
+      nonce,
+      ["a"],
+    )
   assert decided.cursor == Some("first")
   assert decided.pending == None
   assert bodies(db) == [#(["a"], False)]
   // The batch is committed, so a second decision finds nothing waiting.
-  assert ledger.decide(scope, inbox.extension_inbox(), session, sub.id, nonce, [
-      "a",
-    ])
+  assert ledger.decide(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      session,
+      sub.id,
+      nonce,
+      [
+        "a",
+      ],
+    )
     == Error("no MCP event batch is waiting for a decision")
   assert bodies(db) == [#(["a"], False)]
   // A later batch needs its own nonce.
@@ -860,19 +876,28 @@ pub fn a_filter_holds_the_batch_until_the_kernel_decides_test() -> Nil {
       decided,
       batch([occurrence("c")], "second", True),
     )
-  assert ledger.decide(scope, inbox.extension_inbox(), session, sub.id, nonce, [
-      "c",
-    ])
+  assert ledger.decide(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      session,
+      sub.id,
+      nonce,
+      [
+        "c",
+      ],
+    )
     == Error("stale decision")
-  assert current(scope).pending == Some(second)
+  assert current(scope).pending == Some(json.to_string(second))
   assert bodies(db) == [#(["a"], False)]
   let assert Ok(settled) =
     ledger.decide(
       scope,
       inbox.extension_inbox(),
+      deliverable(scope),
       session,
       sub.id,
-      nonce_of(second),
+      nonce_of(json.to_string(second)),
       ["c"],
     )
   assert settled.cursor == Some("second")
@@ -891,14 +916,57 @@ pub fn a_filter_holds_the_batch_until_the_kernel_decides_test() -> Nil {
     ledger.decide(
       scope,
       inbox.extension_inbox(),
+      deliverable(scope),
       session,
       sub.id,
-      nonce_of(third),
+      nonce_of(json.to_string(third)),
       [],
     )
   assert consumed.cursor == Some("third")
   assert consumed.pending == None
   assert bodies(db) == [#(["a"], False), #(["c"], True)]
+  assert store.close(db) == Ok(Nil)
+}
+
+/// Once a held batch reaches its ten-minute horizon, the next poll replaces it
+/// and the nonce from the first frame is refused.
+pub fn a_held_batch_is_redispatched_after_its_horizon_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(filtered) = ledger.set_filter(scope, session, sub.id, None)
+  let assert Ok(ledger.Dispatch(first)) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      filtered,
+      batch([occurrence("first")], "first-cursor", False),
+    )
+  let held = current(scope)
+  let first_nonce = nonce_of(json.to_string(first))
+  assert ledger.due_pairs(scope, held.next_at - 1) == Ok([])
+  assert ledger.due_pairs(scope, held.next_at) == Ok([#(session, "server")])
+  let assert Ok(ledger.Dispatch(second)) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      held,
+      batch([occurrence("second")], "second-cursor", False),
+    )
+  assert ledger.decide(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      session,
+      sub.id,
+      first_nonce,
+      ["first"],
+    )
+    == Error("stale decision")
+  assert current(scope).pending == Some(json.to_string(second))
   assert store.close(db) == Ok(Nil)
 }
 
@@ -983,9 +1051,10 @@ pub fn clearing_a_filter_while_a_batch_is_held_polls_again_now_test() -> Nil {
     ledger.decide(
       scope,
       inbox.extension_inbox(),
+      deliverable(scope),
       session,
       sub.id,
-      nonce_of(held),
+      nonce_of(json.to_string(held)),
       ["a"],
     ),
   )

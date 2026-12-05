@@ -582,13 +582,13 @@ pub fn events(kernel: Kernel) -> List(String) {
 /// Post an unsolicited event frame to the kernel. The frame is persisted in
 /// the kernel's outbox, so a kernel that is not greeted yet receives it on
 /// attach and a reattach resends it; the kernel's sequence dedup drops the
-/// repeat. `payload` is JSON text. Fails when the kernel is out of reach or
+/// repeat. `payload` is a typed JSON value. Fails when the kernel is out of reach or
 /// the frame could not be persisted. A handler that must report something
 /// does so with an ordinary host call, never an answer frame.
 pub fn post_event(
   kernel: Kernel,
   name: String,
-  payload: String,
+  payload: json.Json,
 ) -> Result(Nil, String) {
   driver.event(kernel, "event-" <> ids.random_hex(8), name, payload)
 }
