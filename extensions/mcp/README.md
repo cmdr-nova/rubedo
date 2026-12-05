@@ -410,11 +410,13 @@ newer catalogue.
 `await mcp.describe(name)` returns one schema, and
 `await mcp.call(name, arguments=None, **kwargs)` calls an advertised name or
 `server/tool`. Boot-time catalogues also mint
-`await mcp.<server>.<tool>(**args)`. See
+`await mcp.<server>.<tool>(**args)`. `mcp.events` holds the session's
+[Events subscriptions](#upstream-events) and their filters, and `mcp.channels`
+its [channel subscriptions](#channel-notifications). See
 [`mcp.py`](../../python/albedo_plugins/mcp.py).
 
 ## Outbound routing
 
 The `mcp` [outbound route](../../robot-docs/network.md) applies to remote HTTP
-servers, discovery, and OAuth, resolved when a client starts. Stdio servers are
-not routed.
+servers, discovery, and OAuth, resolved when a client starts. Stdio and socket
+servers are not routed.
