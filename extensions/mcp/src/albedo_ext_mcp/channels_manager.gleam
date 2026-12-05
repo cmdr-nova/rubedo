@@ -54,6 +54,11 @@ const retry_first_ms = 1000
 
 const retry_limit_ms = 60_000
 
+/// How often a listening worker reports that it is. A session that
+/// unsubscribes and subscribes again stores a new row, which the worker
+/// never hears of.
+const report_ms = 30_000
+
 /// Whether a session still takes channel events.
 pub type Standing {
   /// The session selects MCP, is not moving, and is not a closed child or
@@ -484,7 +489,9 @@ fn step(context: Context, server: Server, debounce_ms: Int, held: Held) -> Nil {
         Pushed(_) | Lost | Idle -> step(context, server, debounce_ms, held)
       }
     Armed(connection) ->
-      case await(context, Some(connection), None) {
+      case
+        await(context, Some(connection), Some(albedo_clock.delay_ms(report_ms)))
+      {
         Told(Stop) -> connection.close()
         // A changed quiet window needs no new connection; a changed
         // definition does.
@@ -509,7 +516,10 @@ fn step(context: Context, server: Server, debounce_ms: Int, held: Held) -> Nil {
           )
           step(context, server, debounce_ms, retrying(1))
         }
-        Idle -> step(context, server, debounce_ms, held)
+        Idle -> {
+          context.seams.report(context.pair, channels_ledger.Listening, None)
+          step(context, server, debounce_ms, held)
+        }
       }
   }
 }
