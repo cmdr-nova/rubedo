@@ -116,6 +116,8 @@ class Server(ThreadingHTTPServer):
         self.events_page_size = events_page_size
         # Seconds every poll takes, for a test of polls that overlap.
         self.events_poll_delay = events_poll_delay
+        # The `nextPollMs` every poll answers with.
+        self.events_next_poll_ms = 30000
         # Append-only occurrence history; a poll reads it from a cursor and
         # never removes from it. ``event_floor`` is where replay starts after
         # a gap: the lowest cursor position still served.
@@ -636,7 +638,7 @@ class Handler(BaseHTTPRequestHandler):
             "cursor": f"cursor-{position}",
             "truncated": truncated,
             "hasMore": has_more,
-            "nextPollMs": 30000,
+            "nextPollMs": server.events_next_poll_ms,
         }
         if server.event_mismatch:
             # One occurrence of another event type: a malformed poll answer.
