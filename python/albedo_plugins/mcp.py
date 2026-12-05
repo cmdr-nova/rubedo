@@ -74,6 +74,11 @@ _INFLIGHT: set[str] = set()
 NO_FILTER = "no filter installed in this kernel (lost after a kernel restart?)"
 
 
+async def _filter_lost(host: Host, id: str, reason: str) -> None:
+    await host("mcp_events.filter_lost", {"id": id, "reason": reason[:500]})
+    _FILTERS.pop(id, None)
+
+
 def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
@@ -114,12 +119,16 @@ def _named(operations: list[Operation], name: str) -> list[Operation]:
 
 
 def _source(fn: Callable[[object], object]) -> str | None:
-    """A filter's source, best effort: what the daemon saves for display and a
-    reinstall, None when Python cannot recover it (a builtin, or code with no
-    file behind it)."""
+    """Save source only when the callable can be rebuilt as a plain function."""
+    if not inspect.isfunction(fn):
+        return None
+    if fn.__name__ == "<lambda>" or fn.__qualname__ != fn.__name__:
+        return None
+    if fn.__closure__ is not None:
+        return None
     try:
         return textwrap.dedent(inspect.getsource(fn))
-    except (OSError, TypeError):
+    except OSError, TypeError:
         return None
 
 
@@ -131,7 +140,9 @@ async def _kept(fn: Callable[[object], object], events: list[object]) -> list[st
         result = fn(Record(occurrence))
         if inspect.isawaitable(result):
             result = await result
-        if bool(result):
+        if type(result) is not bool:
+            raise TypeError(f"filter returned {type(result).__name__}, not bool")
+        if result:
             keep.append(cast(str, occurrence["eventId"]))
     return keep
 
@@ -148,15 +159,19 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     source = next((s.get("filter") for s in subs if s.get("id") == id), None)
     if not isinstance(source, str):
         return None
-    names = [
-        node.name
-        for node in ast.parse(source).body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    ]
-    if not names:
+    definition = next(
+        (
+            node
+            for node in ast.parse(source).body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ),
+        None,
+    )
+    if definition is None:
         return None
-    exec(compile(source, f"<mcp filter {id}>", "exec"), namespace)
-    fn = namespace[names[0]]
+    scratch: dict[str, object] = {}
+    exec(compile(source, f"<mcp filter {id}>", "exec"), namespace, scratch)
+    fn = scratch.get(definition.name)
     if not callable(fn):
         return None
     _FILTERS[id] = cast(Callable[[object], object], fn)
@@ -195,19 +210,19 @@ async def _handle_batch(message: dict[str, object]) -> None:
         fn = _FILTERS.get(id)
         if fn is None:
             try:
-                fn = await _reinstall(host, id)
+                fn = await _within(lambda: _reinstall(host, id), FILTER_TIMEOUT_S)
             except Exception as error:
                 reason = f"reinstalling the saved filter failed: {str(error) or type(error).__name__}"
-                await host("mcp_events.filter_lost", {"id": id, "reason": reason[:500]})
+                await _filter_lost(host, id, reason)
                 return
         if fn is None:
-            await host("mcp_events.filter_lost", {"id": id, "reason": NO_FILTER})
+            await _filter_lost(host, id, NO_FILTER)
             return
         try:
             keep = await _within(lambda: _kept(fn, events), FILTER_TIMEOUT_S)
         except Exception as error:
             reason = f"filter failed: {str(error) or type(error).__name__}"
-            await host("mcp_events.filter_lost", {"id": id, "reason": reason[:500]})
+            await _filter_lost(host, id, reason)
             return
         await host("mcp_events.decide", {"id": id, "nonce": nonce, "keep": keep})
     finally:
@@ -386,15 +401,18 @@ class Events:
     async def unsubscribe(self, id: str) -> bool:
         """Remove one subscription by the `id` `subscribe()` or
         `subscriptions()` gave; True when it was there."""
-        return bool(await self._host("mcp_events.unsubscribe", {"id": id}))
+        removed = bool(await self._host("mcp_events.unsubscribe", {"id": id}))
+        _FILTERS.pop(id, None)
+        return removed
 
     async def set_filter(self, id: str, fn: Callable[[object], object]) -> Record:
         """Notify the agent about a subscription's occurrences only when
         `fn(event)` accepts them: True notifies, False consumes the occurrence
         silently, and an async filter is awaited, so it may call tools. The
-        daemon saves `fn`'s source for display and a reinstall, best effort;
-        it is None when Python cannot recover it. The subscription filters from
-        the daemon's answer on, so this returns the saved record. A failing
+        daemon saves only a plain module-level `def` or `async def` without
+        closures for display and reinstall; other callables have no saved source.
+        The subscription filters from the daemon's answer on, so this returns the
+        saved record. A failing
         host call raises McpError and installs nothing."""
         if not callable(fn):
             raise TypeError("a filter is a callable: filter(event) -> bool")

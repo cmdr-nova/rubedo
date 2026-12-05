@@ -167,6 +167,39 @@ class KernelEventsTest(unittest.TestCase):
         ]
         self.assertIn("timed out", cast(str, cast(dict, reported)["reason"]))
 
+    def test_a_late_deadline_cancel_does_not_cancel_the_next_await(self):
+        done = self.kernel.execute(
+            "import sys, asyncio\n"
+            "B = sys.modules['albedo_plugins.mcp']._BOUNDED\n"
+            "async def probe():\n"
+            "    async def call():\n"
+            "        while True:\n"
+            "            pass\n"
+            "    try:\n"
+            "        await B(call, 0.2)\n"
+            "    except TimeoutError:\n"
+            "        pass\n"
+            "    await asyncio.sleep(0.2)\n"
+            "    return 'survived'\n"
+            "t = asyncio.ensure_future(probe())\n"
+            "await asyncio.sleep(0.8)\n"
+            "print('cancelled' if t.cancelled() else t.result())\n"
+        )
+        self.assertEqual(done["status"], "ok", done)
+        self.assertEqual(done["output"], "survived\n")
+
+    def test_reinstall_runs_inside_the_filter_deadline(self):
+        self.saved["filter"] = (
+            "def specs(event, value=__import__('time').sleep(30)):\n    return True\n"
+        )
+        done = self.kernel.execute(
+            "import sys\nsys.modules['albedo_plugins.mcp'].FILTER_TIMEOUT_S = 0.3\n"
+        )
+        self.assertEqual(done["status"], "ok", done)
+        self.post()
+        reported = self.host_call("mcp_events.filter_lost")
+        self.assertIn("reinstalling", cast(str, reported["reason"]))
+
     def test_an_event_no_plugin_handles_leaves_the_kernel_running(self):
         self.post(name="nobody_listens")
         done = self.kernel.execute("print('still here')")

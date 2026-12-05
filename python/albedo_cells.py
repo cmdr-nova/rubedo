@@ -984,7 +984,12 @@ async def bounded(call: Callable[[], Awaitable[_T]], timeout: float) -> _T:
         if not me.done():
             EXPIRED_TASKS.add(me)
             os.kill(os.getpid(), signal.SIGINT)
-            _ = LOOP.call_soon_threadsafe(me.cancel)
+
+            def cancel_if_expired() -> None:
+                if me in EXPIRED_TASKS and not me.done():
+                    me.cancel()
+
+            _ = LOOP.call_soon_threadsafe(cancel_if_expired)
 
     alarm = albedo_alarms.deadlines.after(timeout, expire)
     expired = False
@@ -995,7 +1000,7 @@ async def bounded(call: Callable[[], Awaitable[_T]], timeout: float) -> _T:
             alarm.cancel()
             expired = me in EXPIRED_TASKS
             EXPIRED_TASKS.discard(me)
-    except (KeyboardInterrupt, asyncio.CancelledError):
+    except KeyboardInterrupt, asyncio.CancelledError:
         # The outer handler also covers a SIGINT landing in the finally above.
         if expired or me in EXPIRED_TASKS:
             EXPIRED_TASKS.discard(me)
@@ -1420,7 +1425,7 @@ def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
 
 
 # Cells whose source linecache holds, oldest first; see remember_source.
-CELL_SOURCES: collections.deque[str] = collections.deque()
+CELL_SOURCES: collections.OrderedDict[str, None] = collections.OrderedDict()
 CELL_SOURCES_LIMIT = 256
 
 
@@ -1429,9 +1434,11 @@ def remember_source(source: str, filename: str) -> None:
     or a callback saves its own source that way. linecache keeps an entry with
     no mtime through checkcache; the oldest cells' entries are dropped."""
     linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
-    CELL_SOURCES.append(filename)
+    CELL_SOURCES.pop(filename, None)
+    CELL_SOURCES[filename] = None
     while len(CELL_SOURCES) > CELL_SOURCES_LIMIT:
-        _ = linecache.cache.pop(CELL_SOURCES.popleft(), None)
+        oldest, _ = CELL_SOURCES.popitem(last=False)
+        _ = linecache.cache.pop(oldest, None)
 
 
 def compile_cell(

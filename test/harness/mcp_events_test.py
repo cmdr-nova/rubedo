@@ -245,19 +245,24 @@ class FilterTest(unittest.TestCase):
     def test_set_filter_saves_the_source_and_then_installs_it(self):
         self.stub.answers["mcp_events.set_filter"] = SUBSCRIPTION
 
-        def pick(event: object) -> bool:
-            return getattr(event, "name", None) == "documents/changed"
-
-        record = run(self.events().set_filter("sub-1", pick))
+        record = run(self.events().set_filter("sub-1", only_specs))
         [(route, args)] = self.stub.calls
         self.assertEqual(route, "mcp_events.set_filter")
         self.assertEqual(args["id"], "sub-1")
         # The source is dedented, so a filter written inside a cell or a test
         # reinstalls from the text the daemon saved.
-        self.assertTrue(cast(str, args["source"]).startswith("def pick("), args)
-        self.assertIn("return getattr(event", cast(str, args["source"]))
-        self.assertIs(binding._FILTERS["sub-1"], pick)
+        self.assertTrue(cast(str, args["source"]).startswith("def only_specs("), args)
+        self.assertIn("return isinstance(data", cast(str, args["source"]))
+        self.assertIs(binding._FILTERS["sub-1"], only_specs)
         self.assertEqual(record.id, "sub-1")
+
+    def test_a_nested_or_bound_filter_saves_no_source(self):
+        def nested(event: object) -> bool:
+            return True
+
+        self.assertIsNone(binding._source(nested))
+        self.assertIsNone(binding._source(lambda event: True))
+        self.assertIsNone(binding._source(only_specs.__call__))
 
     def test_a_filter_python_cannot_quote_saves_no_source(self):
         # A builtin has no source: the daemon still filters, and the record it
@@ -294,6 +299,12 @@ class FilterTest(unittest.TestCase):
         with self.assertRaises(HostError):
             run(self.events().clear_filter("sub-1"))
         self.assertIs(binding._FILTERS["sub-1"], only_specs)
+
+    def test_unsubscribe_drops_the_filter_after_the_daemon_answers(self):
+        binding._FILTERS["sub-1"] = only_specs
+        self.stub.answers["mcp_events.unsubscribe"] = True
+        self.assertTrue(run(self.events().unsubscribe("sub-1")))
+        self.assertNotIn("sub-1", binding._FILTERS)
 
     def test_setup_registers_the_batch_handler_that_setup_gave_a_host(self):
         registered: dict[str, Callable[[dict], Awaitable[None]]] = {}
@@ -379,8 +390,17 @@ class BatchTest(unittest.TestCase):
         [(route, args)] = self.stub.calls
         self.assertEqual(route, "mcp_events.filter_lost")
         self.assertEqual(args["reason"], "filter failed: no route matches /specs")
+        self.assertNotIn("sub-1", binding._FILTERS)
         # The batch is no longer in flight, so a later poll can decide.
         self.assertEqual(binding._INFLIGHT, set())
+
+    def test_a_non_boolean_filter_result_is_reported_lost(self):
+        binding._FILTERS["sub-1"] = lambda event: 1
+        run(binding._handle_batch(batch()))
+        [(route, args)] = self.stub.calls
+        self.assertEqual(route, "mcp_events.filter_lost")
+        self.assertIn("int", cast(str, args["reason"]))
+        self.assertNotIn("sub-1", binding._FILTERS)
 
     def test_a_filter_slower_than_the_deadline_is_reported_lost(self):
         async def stuck(event: object) -> bool:
