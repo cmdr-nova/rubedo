@@ -109,7 +109,9 @@ class EditorTest(unittest.TestCase):
                 os.write(master, b"recovered\r")
                 until(b"EDITOR_DONE")
                 until(b"commands")
-                os.write(master, b"\x03")
+                # The composer holds the edited draft, so the first ctrl+c
+                # clears it and the second quits.
+                os.write(master, b"\x03\x03")
                 # Keep reading: macOS's small pty buffer would otherwise block
                 # the CLI's last frames and its exit behind a full terminal.
                 deadline = time.monotonic() + 10
