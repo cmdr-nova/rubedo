@@ -240,7 +240,18 @@ pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {
       home,
       "mcp",
       next_etag,
-      "{\"definitions\": {\"sock\": {\"transport\": \"stdio\", \"socket\": null, \"url\": null, \"command\": \"echo\"}}, \"validate_connection\": false}",
+      "{\"definitions\": {\"sock\": {\"transport\": \"stdio\", \"socket\": null, \"url\": null, \"command\": \"echo\", \"arguments\": [\"hi\"]}}, \"validate_connection\": false}",
+    )
+  // Back to a socket, as a form does: it clears the command and sends the
+  // empty argument list it has.
+  let assert Ok(settings.GroupSnapshot(_, Some(next_etag))) =
+    settings.observe_group(home, "mcp", [])
+  let assert Ok(_) =
+    patch(
+      home,
+      "mcp",
+      next_etag,
+      "{\"definitions\": {\"sock\": {\"transport\": \"socket\", \"socket\": \"/tmp/mcp.sock\", \"command\": null, \"arguments\": []}}, \"validate_connection\": false}",
     )
   Nil
 }
