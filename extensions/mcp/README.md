@@ -413,7 +413,11 @@ newer catalogue.
 `await mcp.<server>.<tool>(**args)`. `mcp.events` holds the session's
 [Events subscriptions](#upstream-events) and their filters, and `mcp.channels`
 its [channel subscriptions](#channel-notifications). See
-[`mcp.py`](../../python/albedo_plugins/mcp.py).
+[`mcp.py`](../../python/albedo_plugins/mcp.py). The code that saves, rebuilds,
+and runs a filter is
+[`mcp_filters.py`](../../python/albedo_plugins/mcp_filters.py), which `mcp.py`
+imports on the first `set_filter` or batch. Every kernel loads `mcp.py`, so keep
+filter-only code out of it.
 
 ## Outbound routing
 

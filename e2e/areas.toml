@@ -935,6 +935,7 @@
   "mcp_channels_test.py",
   "mcp_events_test.py",
 ]
+"python/albedo_plugins/mcp_filters.py" = ["mcp_events_test.py"]
 "extensions/mcp/README.md" = [
   "mcp_test.py",
   "mcp_ownership_test.py",

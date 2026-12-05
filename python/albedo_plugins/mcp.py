@@ -27,23 +27,19 @@ A subscription may carry a filter: `set_filter(id, fn)` installs
 polls, so it may await tools and route events itself. True notifies the agent,
 False consumes the occurrence silently while the cursor still advances. The
 daemon keeps the filter's source for display, but the live callable lives in
-this kernel: a kernel restart loses it, and the daemon then pauses the
-subscription and notifies the agent on its next batch. Reinstalling the filter
-with `set_filter(id, fn)` and calling `resume(id)` continues from the saved
-cursor.
+this kernel: after a kernel restart the next batch rebuilds it from that
+source. A filter that cannot be rebuilt, raises, or times out pauses the
+subscription and notifies the agent; `set_filter(id, fn)` then `resume(id)`
+continues from the saved cursor.
 """
 
 from __future__ import annotations
 
-import ast
-import asyncio
 import builtins
-import inspect
 import keyword
 import re
-import textwrap
 from collections.abc import Awaitable, Callable, Coroutine
-from typing import Any, TypeVar, cast
+from typing import Any, cast
 
 import albedo_hook as hook
 import albedo_trace
@@ -67,16 +63,9 @@ _HOST: Host | None = None
 # alone: the daemon keeps only its source, so a restart loses the callable.
 _FILTERS: dict[str, Callable[[object], object]] = {}
 _BOUNDED: Callable[[Callable[[], Awaitable[Any]], float], Awaitable[Any]] | None = None
-_K = TypeVar("_K")
 _NAMESPACE: dict[str, object] | None = None
 # Batch nonces being decided now, so a resent batch decides nothing twice.
 _INFLIGHT: set[str] = set()
-NO_FILTER = "no filter installed in this kernel (lost after a kernel restart?)"
-
-
-async def _filter_lost(host: Host, id: str, reason: str) -> None:
-    await host("mcp_events.filter_lost", {"id": id, "reason": reason[:500]})
-    _FILTERS.pop(id, None)
 
 
 def _words(text: str) -> set[str]:
@@ -118,115 +107,16 @@ def _named(operations: list[Operation], name: str) -> list[Operation]:
     return found
 
 
-def _source(fn: Callable[[object], object]) -> str | None:
-    """Save source only when the callable can be rebuilt as a plain function."""
-    if not inspect.isfunction(fn):
-        return None
-    if fn.__name__ == "<lambda>" or fn.__qualname__ != fn.__name__:
-        return None
-    if fn.__closure__ is not None:
-        return None
-    try:
-        return textwrap.dedent(inspect.getsource(fn))
-    except OSError, TypeError:
-        return None
-
-
-async def _kept(fn: Callable[[object], object], events: list[object]) -> list[str]:
-    """The ids of the occurrences `fn` accepts, in the batch's order."""
-    keep: list[str] = []
-    for ev in events:
-        occurrence = cast(dict[str, object], ev)
-        result = fn(Record(occurrence))
-        if inspect.isawaitable(result):
-            result = await result
-        if type(result) is not bool:
-            raise TypeError(f"filter returned {type(result).__name__}, not bool")
-        if result:
-            keep.append(cast(str, occurrence["eventId"]))
-    return keep
-
-
-async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
-    """The subscription's filter rebuilt from the source the daemon saved, as
-    after a kernel restart; None when it saved none. The source is what this
-    session's own set_filter sent, never occurrence data, so it runs in the
-    session's namespace, where the names it uses live."""
-    namespace = _NAMESPACE
-    if namespace is None:
-        return None
-    subs = cast(list[dict[str, object]], await host("mcp_events.subscriptions", {}))
-    source = next((s.get("filter") for s in subs if s.get("id") == id), None)
-    if not isinstance(source, str):
-        return None
-    definition = next(
-        (
-            node
-            for node in ast.parse(source).body
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        ),
-        None,
-    )
-    if definition is None:
-        return None
-    scratch: dict[str, object] = {}
-    exec(compile(source, f"<mcp filter {id}>", "exec"), namespace, scratch)
-    fn = scratch.get(definition.name)
-    if not callable(fn):
-        return None
-    _FILTERS[id] = cast(Callable[[object], object], fn)
-    return _FILTERS[id]
-
-
-async def _within(call: Callable[[], Awaitable[_K]], timeout: float) -> _K:
-    """`call()` bounded by the kernel's deadline, which also interrupts a
-    synchronous filter that holds the loop; a host without one only cancels
-    at an await."""
-    if _BOUNDED is not None:
-        return cast(_K, await _BOUNDED(call, timeout))
-    return await asyncio.wait_for(call(), timeout)
-
-
 async def _handle_batch(message: dict[str, object]) -> None:
-    """Decide one `mcp_event_batch` frame: run its subscription's filter over
-    the occurrences and tell the daemon which ones to notify the agent about.
-
-    The daemon posts a batch without waiting for an answer, so every outcome
-    is a host call: `decide` with the kept ids, or `filter_lost` when the
-    filter is missing (a kernel restart) or fails, which pauses the
-    subscription and notifies the agent. A batch is known by its nonce, so a
-    resend of one still being decided is dropped instead of run twice.
-    """
+    """Decide one `mcp_event_batch` frame with its subscription's filter. The
+    code that does it loads with the first batch or `set_filter`, so a kernel
+    that never filters keeps none of it."""
     host = _HOST
     if host is None:
         return  # nothing to report to; the subscription's next poll asks again
-    payload = cast(dict[str, object], message["payload"])
-    id, nonce = cast(str, payload["id"]), cast(str, payload["nonce"])
-    events = cast(list[object], payload["events"])
-    if nonce in _INFLIGHT:
-        return
-    _INFLIGHT.add(nonce)
-    try:
-        fn = _FILTERS.get(id)
-        if fn is None:
-            try:
-                fn = await _within(lambda: _reinstall(host, id), FILTER_TIMEOUT_S)
-            except Exception as error:
-                reason = f"reinstalling the saved filter failed: {str(error) or type(error).__name__}"
-                await _filter_lost(host, id, reason)
-                return
-        if fn is None:
-            await _filter_lost(host, id, NO_FILTER)
-            return
-        try:
-            keep = await _within(lambda: _kept(fn, events), FILTER_TIMEOUT_S)
-        except Exception as error:
-            reason = f"filter failed: {str(error) or type(error).__name__}"
-            await _filter_lost(host, id, reason)
-            return
-        await host("mcp_events.decide", {"id": id, "nonce": nonce, "keep": keep})
-    finally:
-        _INFLIGHT.discard(nonce)
+    from albedo_plugins import mcp_filters
+
+    await mcp_filters.decide(host, message)
 
 
 class Mcp:
@@ -359,10 +249,10 @@ class Events:
     True notifies the agent about the occurrence and False consumes it
     silently, with the cursor advancing either way. The filter runs in this
     kernel, so it may await tools and route events itself, and the daemon keeps
-    only its source. A kernel restart loses the callable, which pauses the
-    subscription and notifies the agent; `set_filter(id, fn)` then `resume(id)`
-    continues from the saved cursor. `clear_filter(id)` notifies about every
-    occurrence again.
+    only its source, which the next batch after a kernel restart rebuilds it
+    from. A filter that is lost or fails pauses the subscription and notifies
+    the agent; `set_filter(id, fn)` then `resume(id)` continues from the saved
+    cursor. `clear_filter(id)` notifies about every occurrence again.
     """
 
     def __init__(self, host: Host) -> None:
@@ -416,8 +306,10 @@ class Events:
         host call raises McpError and installs nothing."""
         if not callable(fn):
             raise TypeError("a filter is a callable: filter(event) -> bool")
+        from albedo_plugins import mcp_filters
+
         record = await self._host(
-            "mcp_events.set_filter", {"id": id, "source": _source(fn)}
+            "mcp_events.set_filter", {"id": id, "source": mcp_filters.source(fn)}
         )
         # Only a daemon that saved the filter may have this kernel run it.
         _FILTERS[id] = fn

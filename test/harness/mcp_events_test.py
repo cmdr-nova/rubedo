@@ -22,6 +22,7 @@ occurrences a filter rejected.
 """
 
 import asyncio
+import subprocess
 import sys
 import unittest
 from dataclasses import dataclass, field
@@ -29,11 +30,13 @@ from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import cast
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+PYTHON = Path(__file__).resolve().parents[2] / "python"
+sys.path.insert(0, str(PYTHON))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hypothesis_profiles  # noqa: E402
 from albedo_api import HostError, PythonApi  # noqa: E402
 from albedo_plugins import mcp as binding  # noqa: E402
+from albedo_plugins import mcp_filters  # noqa: E402
 from hypothesis import given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 
@@ -260,9 +263,9 @@ class FilterTest(unittest.TestCase):
         def nested(event: object) -> bool:
             return True
 
-        self.assertIsNone(binding._source(nested))
-        self.assertIsNone(binding._source(lambda event: True))
-        self.assertIsNone(binding._source(only_specs.__call__))
+        self.assertIsNone(mcp_filters.source(nested))
+        self.assertIsNone(mcp_filters.source(lambda event: True))
+        self.assertIsNone(mcp_filters.source(only_specs.__call__))
 
     def test_a_filter_python_cannot_quote_saves_no_source(self):
         # A builtin has no source: the daemon still filters, and the record it
@@ -320,6 +323,21 @@ class FilterTest(unittest.TestCase):
         binding._FILTERS["sub-1"] = only_specs
         run(registered["mcp_event_batch"](batch()))
         self.assertEqual(self.stub.calls[-1][0], "mcp_events.decide")
+
+    def test_the_plugin_loads_no_filter_code_until_a_filter_is_used(self):
+        # Every kernel loads the plugin, and few filter: the filter code is
+        # memory each of them would otherwise keep.
+        probe = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import albedo_plugins.mcp; "
+            "print('albedo_plugins.mcp_filters' in sys.modules)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", probe, str(PYTHON)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.stdout.strip(), "False", result.stderr)
 
     def test_an_installed_filter_keeps_the_kernel_from_idling_out(self):
         # A filter lives only in this kernel, so the kernel must not be
