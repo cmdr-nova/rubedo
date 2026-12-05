@@ -450,37 +450,39 @@ fn models(
       use ids <- result.map(
         model_catalog.ids(body, fn(id) { is_chat_model(id, produces) }),
       )
-      save_modalities(home, endpoint, model_catalog.input_modalities(body))
+      save_facts(
+        home,
+        endpoint,
+        model_catalog.input_modalities(body),
+        model_catalog.efforts(body),
+      )
       ids
     }
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))
   }
 }
 
-/// What the endpoint's own /models list says a model reads, saved when the
-/// list is fetched; a text-only model then gets no images. Other facts come
-/// from models.dev as before.
-fn lookup(
+/// What the endpoint's own /models list says about one model: the input
+/// modalities it reads and the reasoning effort names it takes.
+pub type ModelFact {
+  ModelFact(modalities: List(String), efforts: List(String))
+}
+
+/// What the endpoint's own /models list says a model reads and the efforts it
+/// takes, saved when the list is fetched; a text-only model then gets no
+/// images. Other facts come from models.dev as before.
+pub fn lookup(
   model: String,
   endpoint: Option(String),
 ) -> Option(extension.ModelInfo) {
   use url <- option.then(endpoint)
-  use saved <- option.then(
-    albedo_file.read(albedo_file.join(settings.home(), modalities_file(url)))
-    |> result.try(fn(bytes) {
-      json.parse_bits(
-        bytes,
-        decode.dict(decode.string, decode.list(decode.string)),
-      )
-      |> result.replace_error(Nil)
-    })
-    |> option.from_result,
-  )
-  use modalities <- option.then(dict.get(saved, model) |> option.from_result)
+  use saved <- option.then(read_facts(settings.home(), url))
+  use facts <- option.then(dict.get(saved, model) |> option.from_result)
   Some(models.complete_model(
     extension.ModelInfo(
       ..extension.blank_model(model, "openai"),
-      input_modalities: modalities,
+      input_modalities: facts.modalities,
+      efforts: types.parse_efforts(facts.efforts),
       endpoint: Some(url),
       source: "the endpoint's /models list",
     ),
@@ -488,25 +490,85 @@ fn lookup(
   ))
 }
 
-fn save_modalities(
+/// The saved facts for `endpoint`, keyed by model id. Older files hold a
+/// bare modality list per model, which still loads with no efforts.
+pub fn read_facts(
+  home: String,
+  endpoint: String,
+) -> Option(dict.Dict(String, ModelFact)) {
+  albedo_file.read(albedo_file.join(home, facts_file(endpoint)))
+  |> result.try(fn(bytes) {
+    json.parse_bits(bytes, facts_decoder()) |> result.replace_error(Nil)
+  })
+  |> option.from_result
+}
+
+pub fn save_facts(
   home: String,
   endpoint: String,
   modalities: List(#(String, List(String))),
+  efforts: List(#(String, List(String))),
 ) -> Nil {
-  let text =
-    dict.from_list(modalities)
-    |> json.dict(fn(id) { id }, json.array(_, json.string))
-    |> json.to_string
-  let _ =
-    albedo_file.write_private(
-      albedo_file.join(home, modalities_file(endpoint)),
-      <<text:utf8>>,
-    )
+  let path = albedo_file.join(home, facts_file(endpoint))
+  let text = facts_json(modalities, efforts) |> json.to_string
+  let _ = albedo_file.write_private(path, <<text:utf8>>)
   Nil
 }
 
-/// One file per endpoint, named by a hash of its root url.
-fn modalities_file(endpoint: String) -> String {
+fn facts_decoder() -> decode.Decoder(dict.Dict(String, ModelFact)) {
+  decode.dict(
+    decode.string,
+    decode.one_of(model_fact_decoder(), [
+      decode.map(decode.list(decode.string), fn(modalities) {
+        ModelFact(modalities: modalities, efforts: [])
+      }),
+    ]),
+  )
+}
+
+fn model_fact_decoder() -> decode.Decoder(ModelFact) {
+  use modalities <- decode.field("modalities", decode.list(decode.string))
+  use efforts <- decode.field("efforts", decode.list(decode.string))
+  decode.success(ModelFact(modalities: modalities, efforts: efforts))
+}
+
+fn facts_json(
+  modalities: List(#(String, List(String))),
+  efforts: List(#(String, List(String))),
+) -> json.Json {
+  let modalities = dict.from_list(modalities)
+  let efforts = dict.from_list(efforts)
+  let ids =
+    dict.keys(modalities)
+    |> list.append(dict.keys(efforts))
+    |> list.unique
+    |> list.sort(string.compare)
+  json.object(
+    list.map(ids, fn(id) {
+      #(
+        id,
+        json.object([
+          #(
+            "modalities",
+            json.array(
+              dict.get(modalities, id) |> result.unwrap([]),
+              json.string,
+            ),
+          ),
+          #(
+            "efforts",
+            json.array(dict.get(efforts, id) |> result.unwrap([]), json.string),
+          ),
+        ]),
+      )
+    }),
+  )
+}
+
+/// One file per endpoint, named by a hash of its root url. The prefix stays
+/// `openai-modalities-` so endpoints fetched before efforts existed keep
+/// their saved modalities.
+pub fn facts_file(endpoint: String) -> String {
   let id = digest.hex(digest.sha256(<<model_catalog.root(endpoint):utf8>>))
   "openai-modalities-" <> id <> ".json"
 }

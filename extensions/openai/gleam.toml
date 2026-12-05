@@ -18,4 +18,6 @@ albedo_openai = { path = "../../packages/albedo_openai" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
 
 [dev_dependencies]
+albedo_env = { path = "../../packages/albedo_env" }
+albedo_protect = { path = "../../packages/albedo_protect" }
 gleeunit = ">= 1.0.0 and < 2.0.0"

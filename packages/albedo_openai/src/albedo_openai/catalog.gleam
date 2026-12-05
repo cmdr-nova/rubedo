@@ -46,6 +46,26 @@ pub fn output_modalities(body: BitArray) -> List(#(String, List(String))) {
   modalities(body, "output_modalities")
 }
 
+/// The reasoning effort names each model reports at the row's top level, as
+/// proxy gateways list them (`"efforts": ["low", "medium", ...]`). Models
+/// without the field are left out, and entries that are not strings are
+/// skipped.
+pub fn efforts(body: BitArray) -> List(#(String, List(String))) {
+  let row = {
+    use id <- decode.field("id", decode.string)
+    use efforts <- decode.field("efforts", decode.list(decode.dynamic))
+    decode.success(#(
+      id,
+      list.filter_map(efforts, fn(value) {
+        decode.run(value, decode.string) |> result.replace_error(Nil)
+      }),
+    ))
+  }
+  json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
+  |> result.unwrap([])
+  |> list.filter_map(fn(item) { decode.run(item, row) })
+}
+
 fn modalities(body: BitArray, field: String) -> List(#(String, List(String))) {
   let row = {
     use id <- decode.field("id", decode.string)
