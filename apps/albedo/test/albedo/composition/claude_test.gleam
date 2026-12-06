@@ -296,6 +296,8 @@ pub fn claude_schema_preserves_metadata_and_merge_precedence_in_requests_test() 
       decode.dynamic,
     )
   assert actual == expected
+  assert decode.run(tool, decode.at(["eager_input_streaming"], decode.bool))
+    == Ok(True)
 }
 
 pub fn claude_stream_preserves_tool_calls_and_replay_test() -> Nil {

@@ -685,6 +685,9 @@ fn tool_block(tool: types.Tool, last: Bool) -> Json {
     #("name", json.string(claude_name(tool.name))),
     #("description", json.string(tool.description)),
     #("input_schema", schema.normalize(tool.parameters)),
+    // Stream the call's input as it is generated, as Claude Code does, rather
+    // than after Anthropic has buffered and validated it whole.
+    #("eager_input_streaming", json.bool(True)),
     ..case last {
       True -> [head_cache()]
       False -> []
