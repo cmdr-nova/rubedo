@@ -1,13 +1,19 @@
-//// An OpenAI-compatible endpoint over every saved profile. Stateless: each
-//// request carries its conversation, which is projected onto the profile's
-//// upstream and streamed back as Chat Completions.
+//// An OpenAI-compatible endpoint over every saved profile. Each request
+//// carries its conversation, which is projected onto the profile's upstream
+//// and streamed back as Chat Completions. The one state kept between
+//// requests is each tool-calling turn's native output (`turns`), saved under
+//// a token its first call id carries, so a later request replays it.
 
 import albedo_clock
 
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_env
+import albedo_env/log
 import albedo_ext_proxy/chat
+import albedo_ext_proxy/generated/sql/turns_sql
+import albedo_ext_proxy/transfer
+import albedo_ext_proxy/turns
 import albedo_model as types
 import albedo_model/refusal
 import albedo_sdk/capability
@@ -40,9 +46,10 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.ServicePlugin(extension.Service(admission, handle)),
+      extension.TransferPlugin(transfer.adapter()),
     ],
-    extension.no_initialise,
-    tables: [],
+    extension.schema_initialise(turns_sql.initialise_schema),
+    tables: turns.tables,
     uses:,
   )
 }
@@ -265,8 +272,15 @@ fn complete(
     ))
     // Carried turns replay verbatim only to the profile that produced them.
     // Projection takes and returns history newest first.
+    let #(history, lost) =
+      chat.tokens(completion)
+      |> turns.load(daemon.storage, _, albedo_clock.system_seconds())
+      |> chat.history(completion, _)
+    list.each(lost, fn(lost) {
+      log.warning("proxy replays a turn portably: " <> chat.describe_lost(lost))
+    })
     use input <- result.map(
-      completion.history
+      history
       |> list.reverse
       |> projection.for_model(
         profile.name,
@@ -287,35 +301,73 @@ fn complete(
       albedo_clock.system_seconds(),
       completion.requested,
     )
+  let token = chat.token()
   case resolved, completion.stream {
     Error(message), _ -> respond(400, chat.error(message))
     Ok(#(profile, upstream, request)), False ->
       case upstream.stream(request, fn(_) { types.Continue }) {
-        Ok(turn) ->
-          respond(
-            200,
-            chat.completion(reply, chat.carry(turn, profile, upstream.protocol)),
-          )
+        Ok(turn) -> {
+          case turn.tool_calls {
+            [] -> Nil
+            _ -> save(daemon, token, turn, profile, upstream.protocol)
+          }
+          respond(200, chat.completion(reply, chat.carrying(turn, token)))
+        }
         Error(error) -> respond(502, chat.error(describe(upstream, error)))
       }
     Ok(#(profile, upstream, request)), True ->
-      stream(req, profile, upstream, request, reply, completion.include_usage)
+      stream(
+        daemon,
+        req,
+        Streaming(profile, upstream, reply, token, completion.include_usage),
+        request,
+      )
   }
+}
+
+/// Saves the turn a reply's token names, before the client can echo it.
+fn save(
+  daemon: extension.Daemon,
+  token: String,
+  turn: types.Turn,
+  profile: String,
+  protocol: types.Protocol,
+) -> Nil {
+  let state = chat.state(turn, profile, protocol)
+  case turns.save(daemon.storage, token, state, albedo_clock.system_seconds()) {
+    Ok(Nil) -> Nil
+    Error(reason) ->
+      log.warning("proxy could not save turn " <> token <> ": " <> reason)
+  }
+}
+
+/// What a streamed reply answers with, and how.
+type Streaming {
+  Streaming(
+    profile: String,
+    upstream: extension.Upstream,
+    reply: chat.Reply,
+    token: String,
+    include_usage: Bool,
+  )
 }
 
 type Out {
   Chunk(Json)
-  Done
+  Streamed(types.Event)
+  Finished(types.Turn)
+  Failed(Json)
 }
 
+/// The worker streams the upstream's events to the connection's actor, which
+/// keeps what the reply has sent of its calls and settles the turn.
 fn stream(
+  daemon: extension.Daemon,
   req: request.Request(mist.Connection),
-  profile: String,
-  upstream: extension.Upstream,
+  streaming: Streaming,
   request: types.Request,
-  reply: chat.Reply,
-  include_usage: Bool,
 ) -> response.Response(mist.ResponseData) {
+  let Streaming(profile, upstream, reply, token, include_usage) = streaming
   mist.server_sent_events(
     req,
     response.new(200) |> response.set_header("cache-control", "no-cache"),
@@ -323,28 +375,17 @@ fn stream(
       let sink = process.self()
       let worker =
         process.spawn(fn() {
-          let send = fn(chunk) {
-            process.send(self, Chunk(chunk))
-            types.Continue
-          }
-          let _ = send(chat.opening(reply))
+          process.send(self, Chunk(chat.opening(reply)))
           let outcome =
             upstream.stream(request, fn(event) {
-              chat.delta(reply, event)
-              |> option.map(send)
-              |> option.unwrap(types.Continue)
+              process.send(self, Streamed(event))
+              types.Continue
             })
           case outcome {
-            Ok(turn) ->
-              chat.carry(turn, profile, upstream.protocol)
-              |> chat.closing(reply, _, include_usage)
-              |> list.each(send)
-            Error(error) -> {
-              let _ = send(chat.error(describe(upstream, error)))
-              Nil
-            }
+            Ok(turn) -> process.send(self, Finished(turn))
+            Error(error) ->
+              process.send(self, Failed(chat.error(describe(upstream, error))))
           }
-          process.send(self, Done)
         })
       process.spawn_unlinked(fn() {
         let selector =
@@ -360,28 +401,54 @@ fn stream(
           False -> Nil
         }
       })
-      Nil
+      chat.calls(token)
     },
-    fn(state, message, connection) {
+    fn(calls, message, connection) {
       case message {
         Chunk(value) ->
-          case
-            mist.send_event(connection, mist.event(json.to_string_tree(value)))
-          {
-            Ok(_) -> actor.continue(state)
-            Error(_) -> actor.stop()
+          emit(connection, [value], fn() { actor.continue(calls) })
+        Streamed(event) ->
+          case chat.delta(reply, calls, event) {
+            #(calls, option.Some(value)) ->
+              emit(connection, [value], fn() { actor.continue(calls) })
+            #(calls, option.None) -> actor.continue(calls)
           }
-        Done -> {
-          let _ =
-            mist.send_event(
-              connection,
-              mist.event(string_tree.from_string("[DONE]")),
-            )
-          actor.stop()
+        Finished(turn) -> {
+          let #(calls, chunks) = chat.closing(reply, calls, turn, include_usage)
+          case chat.carries(calls) {
+            True -> save(daemon, token, turn, profile, upstream.protocol)
+            False -> Nil
+          }
+          emit(connection, chunks, fn() { done(connection) })
         }
+        Failed(value) -> emit(connection, [value], fn() { done(connection) })
       }
     },
   )
+}
+
+/// Sends `values` in order, then goes on as `next` says, or stops at the
+/// first the client did not take.
+fn emit(
+  connection: mist.SSEConnection,
+  values: List(Json),
+  next: fn() -> actor.Next(state, message),
+) -> actor.Next(state, message) {
+  case
+    list.try_each(values, fn(value) {
+      mist.send_event(connection, mist.event(json.to_string_tree(value)))
+    })
+  {
+    Ok(Nil) -> next()
+    Error(_) -> actor.stop()
+  }
+}
+
+/// Ends the stream with `[DONE]`.
+fn done(connection: mist.SSEConnection) -> actor.Next(state, message) {
+  let _ =
+    mist.send_event(connection, mist.event(string_tree.from_string("[DONE]")))
+  actor.stop()
 }
 
 fn describe(upstream: extension.Upstream, error: types.Error) -> String {

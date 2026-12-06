@@ -4,6 +4,7 @@
 
 import albedo_bytes
 import albedo_bytes/digest
+import albedo_bytes/ids
 import albedo_bytes/zlib
 import albedo_env/log
 import albedo_model as types
@@ -13,7 +14,7 @@ import albedo_sdk/image
 import albedo_sdk/message_content as events
 import albedo_sdk/transcript
 import gleam/bit_array
-import gleam/dict
+import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json.{type Json}
@@ -32,7 +33,9 @@ pub type Completion {
     /// Always without input: the conversation is `history`, which the
     /// proxy projects onto the resolved upstream.
     request: types.Request,
-    history: List(transcript.Entry),
+    /// The conversation as read. `history` makes it albedo history once the
+    /// saved turns it names (`tokens`) are loaded.
+    history: List(Read),
     stream: Bool,
     include_usage: Bool,
     /// Stable across one conversation's requests; seeds upstream identity.
@@ -517,7 +520,7 @@ fn validate_options(options: types.Options) -> Result(Nil, String) {
 /// stays where the client put it, as a note the model reads in order.
 fn inputs(
   messages: List(Message),
-) -> Result(#(Option(String), List(transcript.Entry), String), String) {
+) -> Result(#(Option(String), List(Read), String), String) {
   let #(leading, rest) =
     list.split_while(messages, fn(message) { system(message.role) })
   let instructions = case list.map(leading, fn(m) { text(m.parts) }) {
@@ -526,29 +529,30 @@ fn inputs(
   }
   use groups <- result.map(
     list.try_map(rest, fn(message) {
-      input(message) |> result.map(fn(entries) { #(message.role, entries) })
+      input(message) |> result.map(fn(read) { #(message.role, read) })
     }),
   )
   let seed =
     list.find_map(groups, fn(group) {
       case group {
-        #("user", [entry]) -> Ok(user_seed(entry.input))
+        #("user", Portable([entry])) -> Ok(user_seed(entry.input))
         _ -> Error(Nil)
       }
     })
     |> result.unwrap("")
-  #(instructions, list.flat_map(groups, fn(group) { group.1 }), seed)
+  #(instructions, list.map(groups, fn(group) { group.1 }), seed)
 }
 
 fn system(role: String) -> Bool {
   role == "system" || role == "developer"
 }
 
-fn input(message: Message) -> Result(List(transcript.Entry), String) {
+fn input(message: Message) -> Result(Read, String) {
   let Message(role, parts, calls, call_id, thinking) = message
-  let portable = fn(inputs) {
+  let entries = fn(inputs) {
     list.map(inputs, transcript.Entry(_, None, None, None, None, None, False))
   }
+  let portable = fn(inputs) { Portable(entries(inputs)) }
   case role {
     "user" -> user(parts) |> result.map(portable)
     "system" | "developer" ->
@@ -564,19 +568,19 @@ fn input(message: Message) -> Result(List(transcript.Entry), String) {
               assistant(text(parts), thinking, [])
               |> result.map(fn(item) { portable([item]) })
           }
-        calls ->
-          case list.find_map(calls, fn(call) { carried(call.id) }) {
-            Ok(entries) -> Ok(entries)
-            Error(_) ->
-              assistant(
-                text(parts),
-                thinking,
-                list.map(calls, fn(call) {
-                  types.ToolCall(..call, id: original(call.id))
-                }),
-              )
-              |> result.map(fn(item) { portable([item]) })
+        calls -> {
+          use item <- result.map(assistant(
+            text(parts),
+            thinking,
+            list.map(calls, fn(call) {
+              types.ToolCall(..call, id: original(call.id))
+            }),
+          ))
+          case list.find_map(calls, fn(call) { carrier(call.id) }) {
+            Ok(carrier) -> Carried(carrier, entries([item]))
+            Error(Nil) -> portable([item])
           }
+        }
       }
     other -> Error("unsupported message role " <> other)
   }
@@ -584,41 +588,113 @@ fn input(message: Message) -> Result(List(transcript.Entry), String) {
 
 // ---- provider state in tool-call ids ---------------------------------------
 
-/// Separates a tool call's own id from the provider state riding with it.
+/// Separates a tool call's own id from the token of its saved turn.
 const marker = "__albedo__"
 
-/// Past this the state is dropped rather than risk clients that cap id size;
-/// the turn still replays portably.
-const max_carried = 262_144
+/// A conversation message as read: entries that replay the same to every
+/// profile, or a tool-calling assistant turn whose first call id names where
+/// its native output is kept, with the portable entries it falls back to.
+pub opaque type Read {
+  Portable(entries: List(transcript.Entry))
+  Carried(carrier: Carrier, portable: List(transcript.Entry))
+}
 
-/// Puts a tool-calling turn's native output, tagged with the profile that
-/// produced it, on its first call's id. Those are the turns whose reasoning
-/// providers require back, and every client echoes a call id verbatim.
-pub fn carry(
+/// Where a tool-calling turn's native output is kept, as its call id says.
+type Carrier {
+  /// Saved by the proxy under this token (`turns`).
+  Stored(token: String)
+  /// Packed into the id itself as zlib and URL-safe base64, as the proxy did
+  /// before it saved turns. Still read, never written.
+  Packed(state: String)
+}
+
+/// Why a carried turn replays portably.
+pub type Lost {
+  /// No saved turn answers the token: it went unused past `turns.kept_seconds`,
+  /// or its reply failed before the turn ended.
+  Unknown(token: String)
+  /// The state did not read back: the client cut or rewrote a packed id, or
+  /// a saved row is damaged.
+  Damaged
+  /// The saved turns could not be read.
+  Unavailable(reason: String)
+}
+
+/// A fresh token for a reply's saved turn: 16 random bytes as lowercase hex.
+pub fn token() -> String {
+  ids.random_hex(16)
+}
+
+/// The turn with `token` riding on its first call's id.
+pub fn carrying(turn: types.Turn, token: String) -> types.Turn {
+  case turn.tool_calls {
+    [] -> turn
+    [first, ..rest] ->
+      types.Turn(..turn, tool_calls: [
+        types.ToolCall(..first, id: first.id <> marker <> token),
+        ..rest
+      ])
+  }
+}
+
+/// What the proxy saves for a turn: its native output, tagged with the
+/// profile that produced it, as zlib-compressed JSON.
+pub fn state(
   turn: types.Turn,
   profile: String,
   protocol: types.Protocol,
-) -> types.Turn {
-  case turn.tool_calls {
-    [] -> turn
-    [first, ..rest] -> {
-      let state =
-        json.object([
-          #("profile", json.string(profile)),
-          #("protocol", json.string(types.protocol_name(protocol))),
-          #("output", json.array(turn.output, types.replay_json)),
-        ])
-        |> json.to_string
-        |> pack
-      case string.byte_size(state) > max_carried {
-        True -> turn
-        False ->
-          types.Turn(..turn, tool_calls: [
-            types.ToolCall(..first, id: first.id <> marker <> state),
-            ..rest
-          ])
-      }
+) -> BitArray {
+  json.object([
+    #("profile", json.string(profile)),
+    #("protocol", json.string(types.protocol_name(protocol))),
+    #("output", json.array(turn.output, types.replay_json)),
+  ])
+  |> json.to_string
+  |> bit_array.from_string
+  |> zlib.compress
+}
+
+/// The tokens of the saved turns the conversation replays.
+pub fn tokens(completion: Completion) -> List(String) {
+  list.filter_map(completion.history, fn(read) {
+    case read {
+      Carried(Stored(token), _) -> Ok(token)
+      _ -> Error(Nil)
     }
+  })
+}
+
+/// The conversation as albedo history, given the saved state of the tokens
+/// it names. A carried turn replays its native output to the profile that
+/// produced it; one whose state is missing replays portably, and why is
+/// listed after the history.
+pub fn history(
+  completion: Completion,
+  saved: Result(Dict(String, BitArray), String),
+) -> #(List(transcript.Entry), List(Lost)) {
+  let replayed =
+    list.map(completion.history, fn(read) {
+      case read {
+        Portable(entries) -> #(entries, [])
+        Carried(carrier, portable) ->
+          case restore(carrier, saved) {
+            Ok(entries) -> #(entries, [])
+            Error(lost) -> #(portable, [lost])
+          }
+      }
+    })
+  #(
+    list.flat_map(replayed, fn(pair) { pair.0 }),
+    list.flat_map(replayed, fn(pair) { pair.1 }),
+  )
+}
+
+/// Why a carried turn replays portably, for the daemon log.
+pub fn describe_lost(lost: Lost) -> String {
+  case lost {
+    Unknown(token) -> "no saved turn " <> token
+    Damaged -> "carried state did not read back"
+    Unavailable(reason) -> "saved turns unavailable: " <> reason
   }
 }
 
@@ -629,9 +705,53 @@ fn original(id: String) -> String {
   }
 }
 
-fn carried(id: String) -> Result(List(transcript.Entry), Nil) {
-  use #(_, state) <- result.try(string.split_once(id, marker))
-  use state <- result.try(unpack(state))
+fn carrier(id: String) -> Result(Carrier, Nil) {
+  use #(_, carried) <- result.map(string.split_once(id, marker))
+  case is_token(carried) {
+    True -> Stored(carried)
+    False -> Packed(carried)
+  }
+}
+
+/// `token` makes 32 lowercase hex digits; packed state is never that short.
+fn is_token(text: String) -> Bool {
+  string.byte_size(text) == 32
+  && list.all(string.to_graphemes(text), string.contains("0123456789abcdef", _))
+}
+
+fn restore(
+  carrier: Carrier,
+  saved: Result(Dict(String, BitArray), String),
+) -> Result(List(transcript.Entry), Lost) {
+  case carrier {
+    Packed(state) ->
+      albedo_bytes.base64_url_decode(state)
+      |> result.try(native(_, max_packed_bytes))
+      |> result.replace_error(Damaged)
+    Stored(token) -> {
+      use saved <- result.try(result.map_error(saved, Unavailable))
+      use state <- result.try(
+        dict.get(saved, token) |> result.replace_error(Unknown(token)),
+      )
+      native(state, max_saved_bytes) |> result.replace_error(Damaged)
+    }
+  }
+}
+
+/// The largest state a client-supplied packed id may inflate to.
+const max_packed_bytes = 4_194_304
+
+/// The largest saved state read back. The proxy wrote it, so this only
+/// bounds a damaged row.
+const max_saved_bytes = 67_108_864
+
+/// The entries a turn's compressed state replays, tagged with its profile.
+/// A truncated or rewritten state fails the zlib checksum.
+fn native(
+  state: BitArray,
+  max_bytes: Int,
+) -> Result(List(transcript.Entry), Nil) {
+  use state <- result.try(zlib.inflate(state, max_bytes))
   let decoder = {
     use profile <- decode.field("profile", decode.string)
     use protocol <- decode.field("protocol", types.protocol_decoder())
@@ -804,49 +924,119 @@ pub fn opening(reply: Reply) -> Json {
   )
 }
 
-/// Text and thinking stream as they arrive; argument fragments do not,
-/// because each call is sent whole with its id and name when the turn ends.
-pub fn delta(reply: Reply, event: types.Event) -> Option(Json) {
+/// What a streamed reply has sent of its tool calls, by the provider's output
+/// index, and the token its first call's id carries.
+pub opaque type Calls {
+  Calls(token: String, sent: Dict(Int, Sent), count: Int)
+}
+
+/// A call whose header went out: its index among the reply's calls, its id
+/// as sent, and the argument text streamed for it so far, newest first.
+type Sent {
+  Sent(index: Int, id: String, arguments: List(String))
+}
+
+/// No calls sent yet; the first will carry `token`.
+pub fn calls(token: String) -> Calls {
+  Calls(token, dict.new(), 0)
+}
+
+/// Whether any call went out, so its id names the reply's saved turn.
+pub fn carries(calls: Calls) -> Bool {
+  calls.count > 0
+}
+
+/// The chunk for one stream event, if it shows the client anything. Text and
+/// thinking stream as they arrive. A call goes out as a header with its id
+/// and name once the provider names them, then its argument fragments; the
+/// fragments of a call the provider never announced wait for `closing`.
+pub fn delta(
+  reply: Reply,
+  calls: Calls,
+  event: types.Event,
+) -> #(Calls, Option(Json)) {
   case event {
-    types.TextDelta(_, _, text) ->
-      Some(chunk(reply, [#("content", json.string(text))], None))
-    types.ThinkingDelta(text) ->
-      Some(chunk(reply, [#("reasoning_content", json.string(text))], None))
-    types.ArgumentsDelta(..)
-    | types.CallStarted(..)
-    | types.Started(_)
+    types.TextDelta(_, _, text) -> #(
+      calls,
+      Some(chunk(reply, [#("content", json.string(text))], None)),
+    )
+    types.ThinkingDelta(text) -> #(
+      calls,
+      Some(chunk(reply, [#("reasoning_content", json.string(text))], None)),
+    )
+    types.CallStarted(output_index, id, name) ->
+      case dict.has_key(calls.sent, output_index) {
+        True -> #(calls, None)
+        False -> {
+          let index = calls.count
+          let id = sent_id(calls, id)
+          #(
+            Calls(
+              ..calls,
+              sent: dict.insert(calls.sent, output_index, Sent(index, id, [])),
+              count: index + 1,
+            ),
+            Some(
+              tool_calls(reply, [
+                call_json(Some(index), types.ToolCall(id, name, "")),
+              ]),
+            ),
+          )
+        }
+      }
+    types.ArgumentsDelta(output_index, _, text) ->
+      case dict.get(calls.sent, output_index) {
+        Ok(Sent(index, id, arguments)) if text != "" -> #(
+          Calls(
+            ..calls,
+            sent: dict.insert(
+              calls.sent,
+              output_index,
+              Sent(index, id, [text, ..arguments]),
+            ),
+          ),
+          Some(tool_calls(reply, [arguments_json(index, text)])),
+        )
+        _ -> #(calls, None)
+      }
+    types.Started(_)
     | types.Responded(_)
     | types.RefusalHeaders(..)
     | types.Metered(..)
     | types.Served(..)
-    | types.Billed(_) -> None
+    | types.Billed(_) -> #(calls, None)
   }
 }
 
-/// The chunks that settle a streamed turn, ending with usage when asked.
+/// The chunks that settle a streamed turn, ending with usage when asked: the
+/// rest of each sent call's arguments, then every call that was never
+/// announced, whole. The calls also say whether any went out.
 pub fn closing(
   reply: Reply,
+  calls: Calls,
   turn: types.Turn,
   include_usage: Bool,
-) -> List(Json) {
-  let calls = case turn.tool_calls {
+) -> #(Calls, List(Json)) {
+  let #(calls, fragments) =
+    list.fold(turn.tool_calls, #(calls, []), fn(acc, call) {
+      let #(calls, fragments) = acc
+      let sent =
+        list.key_find(turn.call_indices, call.id)
+        |> result.try(dict.get(calls.sent, _))
+      case sent {
+        Ok(sent) -> #(calls, list.append(remainder(sent, call), fragments))
+        Error(Nil) -> {
+          let id = sent_id(calls, call.id)
+          #(Calls(..calls, count: calls.count + 1), [
+            call_json(Some(calls.count), types.ToolCall(..call, id: id)),
+            ..fragments
+          ])
+        }
+      }
+    })
+  let fragments = case fragments {
     [] -> []
-    calls -> [
-      chunk(
-        reply,
-        [
-          #(
-            "tool_calls",
-            json.preprocessed_array(
-              list.index_map(calls, fn(call, index) {
-                call_json(Some(index), call)
-              }),
-            ),
-          ),
-        ],
-        None,
-      ),
-    ]
+    fragments -> [tool_calls(reply, list.reverse(fragments))]
   }
   let usage = case include_usage {
     False -> []
@@ -857,7 +1047,58 @@ pub fn closing(
       ]),
     ]
   }
-  list.flatten([calls, [chunk(reply, [], Some(finish(turn.finish)))], usage])
+  #(
+    calls,
+    list.flatten([
+      fragments,
+      [chunk(reply, [], Some(finish(turn.finish)))],
+      usage,
+    ]),
+  )
+}
+
+/// The first call to go out carries the reply's token.
+fn sent_id(calls: Calls, id: String) -> String {
+  case calls.count {
+    0 -> id <> marker <> calls.token
+    _ -> id
+  }
+}
+
+/// What a sent call's arguments still lack. A provider that settled its
+/// arguments to something other than what streamed (an empty input becoming
+/// `{}`) sends the rest; one that rewrote them cannot take back what the
+/// client has.
+fn remainder(sent: Sent, call: types.ToolCall) -> List(Json) {
+  let streamed = string.concat(list.reverse(sent.arguments))
+  let size = string.byte_size(streamed)
+  let rest =
+    bit_array.from_string(call.arguments)
+    |> bit_array.slice(size, string.byte_size(call.arguments) - size)
+    |> result.try(bit_array.to_string)
+  case string.starts_with(call.arguments, streamed), rest {
+    True, Ok("") -> []
+    True, Ok(rest) -> [arguments_json(sent.index, rest)]
+    _, _ -> {
+      log.warning(
+        "proxy streamed arguments for call "
+        <> sent.id
+        <> " that its turn then replaced",
+      )
+      []
+    }
+  }
+}
+
+fn tool_calls(reply: Reply, fragments: List(Json)) -> Json {
+  chunk(reply, [#("tool_calls", json.preprocessed_array(fragments))], None)
+}
+
+fn arguments_json(index: Int, text: String) -> Json {
+  json.object([
+    #("index", json.int(index)),
+    #("function", json.object([#("arguments", json.string(text))])),
+  ])
 }
 
 /// Ok when the model takes the requested effort or none was named; otherwise
@@ -999,21 +1240,4 @@ fn when(
 
 pub fn id(seed: Int) -> String {
   "chatcmpl-" <> int.to_base36(seed)
-}
-
-/// The largest provider state a tool-call id may inflate to.
-const max_state_bytes = 4_194_304
-
-/// Provider state made safe for a tool-call id: `[A-Za-z0-9_-]` only.
-fn pack(json: String) -> String {
-  bit_array.from_string(json)
-  |> zlib.compress
-  |> bit_array.base64_url_encode(False)
-}
-
-/// The state `pack` carried. A client that truncated or rewrote the id fails
-/// the stream checksum and gets the portable path.
-fn unpack(state: String) -> Result(BitArray, Nil) {
-  use compressed <- result.try(albedo_bytes.base64_url_decode(state))
-  zlib.inflate(compressed, max_state_bytes)
 }

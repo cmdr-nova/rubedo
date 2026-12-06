@@ -417,6 +417,11 @@ CREATE TABLE photon_sends (
       client_id TEXT NOT NULL, text TEXT NOT NULL, sent_guid TEXT,
       PRIMARY KEY (session, server, recipient, send_key));
 CREATE TABLE provider_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER,kind TEXT NOT NULL,profile TEXT NOT NULL,provider TEXT NOT NULL,account TEXT,model TEXT NOT NULL,started_ms INTEGER NOT NULL,finished_ms INTEGER NOT NULL,outcome TEXT NOT NULL,status INTEGER,error TEXT,input_tokens INTEGER,cached_input_tokens INTEGER,cache_creation_tokens INTEGER,cache_write_5m_tokens INTEGER,cache_write_1h_tokens INTEGER,output_tokens INTEGER,reasoning_tokens INTEGER,head_hash TEXT NOT NULL,inputs INTEGER NOT NULL,replaced INTEGER,projection_hash TEXT,strategy TEXT,cache_marks TEXT NOT NULL DEFAULT '[]',cost TEXT, run_id TEXT, input_chain TEXT, first_event_ms INTEGER, streamed_events INTEGER, streamed_thinking_bytes INTEGER, streamed_output_bytes INTEGER, first_byte_ms INTEGER, total_tokens INTEGER, response_id TEXT, model_version TEXT, trace_id TEXT, effort TEXT, max_output_tokens INTEGER, output_room INTEGER);
+CREATE TABLE proxy_turns (
+  token TEXT PRIMARY KEY NOT NULL,
+  state BLOB NOT NULL,
+  last_used INTEGER NOT NULL
+);
 CREATE TABLE question_sets (
   id TEXT PRIMARY KEY NOT NULL,
   session TEXT NOT NULL,
@@ -658,6 +663,8 @@ CREATE INDEX photon_reactions_recent
       ON photon_reactions(session, server, recipient, attempted_at);
 CREATE INDEX provider_requests_head ON provider_requests(head_hash,model,id);
 CREATE INDEX provider_requests_session_finished ON provider_requests(session,id,finished_ms);
+CREATE INDEX proxy_turns_last_used
+  ON proxy_turns(last_used);
 CREATE INDEX question_sets_session_status
   ON question_sets(session, status, created_at);
 CREATE INDEX question_sets_target_status

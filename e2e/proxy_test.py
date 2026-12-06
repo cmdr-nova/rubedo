@@ -115,6 +115,38 @@ def fixture(request):
     return Reply("raw", events=events)
 
 
+def accumulate_calls(deltas):
+    """The tool calls a client builds from streamed deltas: each index's first
+    fragment names the call, and later ones add to its arguments."""
+    calls = {}
+    for delta in deltas:
+        for fragment in delta.get("tool_calls", []):
+            call = calls.get(fragment["index"])
+            if call is None:
+                assert {"id", "type", "function"} <= fragment.keys(), fragment
+                calls[fragment["index"]] = {
+                    "id": fragment["id"],
+                    "type": fragment["type"],
+                    "function": dict(fragment["function"]),
+                }
+            else:
+                assert "id" not in fragment, fragment
+                call["function"]["arguments"] += fragment["function"]["arguments"]
+    assert sorted(calls) == list(range(len(calls))), calls
+    return [calls[index] for index in sorted(calls)]
+
+
+def read_event(response):
+    """The next SSE data payload of a streamed response."""
+    while True:
+        line = response.readline()
+        if not line:
+            raise AssertionError("stream ended")
+        if line.startswith(b"data: "):
+            data = line[6:].strip().decode()
+            return data if data == "[DONE]" else json.loads(data)
+
+
 class ProxyTests(unittest.TestCase):
     def setUp(self):
         self.provider = Provider(fixture)
@@ -412,7 +444,7 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(
             "".join(delta.get("reasoning_content", "") for delta in deltas), "hmm"
         )
-        [call] = [call for delta in deltas for call in delta.get("tool_calls", [])]
+        [call] = accumulate_calls(deltas)
         self.assertTrue(call["id"].startswith("call-1__albedo__"))
         self.assertEqual(call["function"], CALL["function"])
         self.assertEqual(
@@ -430,6 +462,101 @@ class ProxyTests(unittest.TestCase):
         self.assertTrue(path.endswith("/v1/chat/completions"), path)
         self.assertEqual(sent["model"], "m-chat")
         self.assertEqual(sent["messages"][0], OPENING[0])
+
+    # exclusive: restarts the daemon to show the saved turn outlives it
+    @exclusive
+    def test_streamed_call_arguments_arrive_before_the_turn_ends_and_replay(self):
+        self.enable()
+        held = threading.Event()
+        released = threading.Event()
+
+        def stalled():
+            for chunk, reason in [
+                ({"role": "assistant", "reasoning_content": "hmm"}, None),
+                (
+                    {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                **CALL,
+                                "function": {
+                                    "name": "bash",
+                                    "arguments": '{"command":',
+                                },
+                            }
+                        ]
+                    },
+                    None,
+                ),
+            ]:
+                yield {
+                    "id": "c",
+                    "choices": [{"index": 0, "delta": chunk, "finish_reason": reason}],
+                }
+            held.set()
+            released.wait(20)
+            for chunk, reason in [
+                (
+                    {"tool_calls": [{"index": 0, "function": {"arguments": '"ls"}'}}]},
+                    None,
+                ),
+                ({}, "tool_calls"),
+            ]:
+                yield {
+                    "id": "c",
+                    "choices": [{"index": 0, "delta": chunk, "finish_reason": reason}],
+                }
+
+        self.provider.script = lambda request: (
+            Reply("raw", events=stalled())
+            if request["messages"][-1]["role"] == "user"
+            else fixture(request)
+        )
+        with self.post(
+            {"model": self.chat, "messages": OPENING, "tools": TOOLS, "stream": True}
+        ) as response:
+            early = []
+            while (
+                "".join(
+                    fragment["function"].get("arguments", "")
+                    for delta in early
+                    for fragment in delta.get("tool_calls", [])
+                )
+                != '{"command":'
+            ):
+                early.append(read_event(response)["choices"][0]["delta"])
+            # The provider has not finished: the call and its first fragment
+            # reached the client while the turn was still open.
+            self.assertTrue(held.is_set())
+            self.assertFalse(released.is_set())
+            [header] = accumulate_calls(early)
+            released.set()
+            rest = []
+            while (event := read_event(response)) != "[DONE]":
+                rest.extend(choice["delta"] for choice in event["choices"])
+        [call] = accumulate_calls(early + rest)
+        self.assertEqual(call["id"], header["id"])
+        self.assertRegex(call["id"], r"^call-1__albedo__[0-9a-f]{32}$")
+        self.assertEqual(call["function"], CALL["function"])
+        echoed = OPENING + [
+            {"role": "assistant", "content": None, "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": call["id"], "content": "a.txt"},
+        ]
+        for restart in (False, True):
+            if restart:
+                self.app.restart()
+                self.base = self.app.base + "/extensions/proxy/v1"
+            with self.subTest(restart=restart):
+                with self.post(
+                    {"model": self.chat, "messages": echoed, "tools": TOOLS}
+                ) as response:
+                    json.load(response)
+                _, sent = self.sent()
+                # The saved turn replays the reasoning the client never echoed.
+                [assistant] = [m for m in sent["messages"] if m["role"] == "assistant"]
+                self.assertEqual(assistant.get("reasoning_content"), "hmm")
+                self.assertEqual(assistant["tool_calls"][0]["id"], "call-1")
+                self.assertEqual(sent["messages"][-1]["tool_call_id"], "call-1")
 
     def test_audio_parts_reach_the_provider_as_input_audio(self):
         clip = io.BytesIO()

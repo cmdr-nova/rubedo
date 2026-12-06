@@ -7,7 +7,7 @@ provider profiles. See [authentication](../../robot-docs/auth.md) and
 
 - **Requires**: `[]`
 - **Uses**: `capability.Models`, `capability.Upstream`
-- **Tables**: `[]`
+- **Tables**: `proxy_turns`
 - **Plugins**: `ServicePlugin`
 
 ## Endpoint
@@ -54,12 +54,44 @@ default when no effort is given. Because Claude's catalogue has no `none`
 option, pick a lower supported effort such as `low` to reduce thinking budget
 usage.
 
+## Streaming
+
+Text and thinking stream as `delta.content` and `delta.reasoning_content`. Tool
+calls stream as the Chat Completions spec describes: each call's first chunk
+carries its `index`, `id`, `type` and `function.name`, and later chunks carry
+the same `index` and fragments of `function.arguments`. Indices count from 0 in
+the order calls first appear.
+
+A call streams once its provider announces it with
+[`CallStarted`](../../packages/albedo_model/src/albedo_model.gleam), the id and
+name the turn's `tool_calls` will give it, before its argument fragments. The
+closing chunk adds what the settled turn has beyond the streamed fragments
+(Claude settles an empty input as `{}`), and sends whole every call that was
+never announced. A provider that rewrote arguments it already streamed cannot
+take them back; the proxy logs it.
+
 ## State
 
-[`chat.carry`](src/albedo_ext_proxy/chat.gleam) packs provider-specific turn
-state into URL-safe base64 zlib payloads (`chat.unpack` caps decompression at 4
-MiB) and replays carried turns verbatim only to the originating profile. Invalid
-or altered state falls back to portable replay.
+Providers need a tool-calling turn's own output back on the next request: signed
+thinking, encrypted reasoning, item ids. Clients echo only the call ids, so the
+proxy saves that output in `proxy_turns`
+([`turns.gleam`](src/albedo_ext_proxy/turns.gleam)) under a random token, and
+the first call the client sees gets the id `<provider id>__albedo__<token>`. A
+streamed reply mints the token before its first call goes out and saves the row
+when the turn ends, before the closing chunks; a nonstreaming reply saves it
+before answering. A request that echoes the id replays the saved output verbatim
+to the profile that produced it, and other profiles get portable history.
+
+A row lasts 30 days from its last use, and replaying it counts as use (refreshed
+at most once a day). Saving a turn deletes the expired rows through the
+`last_used` index. There is no size bound beyond that: the table grows with
+model output over the window, compressed with zlib.
+
+A token no row answers, a store that cannot be read, or state that does not read
+back replays the turn portably, and the proxy logs the reason (`chat.Lost`). Ids
+from before the store carried the state itself as URL-safe base64 zlib; the
+proxy still reads those (decompression capped at 4 MiB) and no longer writes
+them.
 
 Synthetic conversation IDs (`proxy-` plus 12 SHA-256 hex bytes) can also key
 provider metadata. The seed includes the first user message and hashes of its

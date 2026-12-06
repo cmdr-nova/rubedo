@@ -1,6 +1,8 @@
 // Proxy history and encoded provider-state IDs have malformed and truncated wire inputs the E2E flow cannot reliably generate.
 import albedo_ext_proxy/chat
 import albedo_model as types
+import gleam/bit_array
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -12,7 +14,8 @@ fn parse(body: String) -> Result(chat.Completion, String) {
 }
 
 fn inputs(completion: chat.Completion) -> List(types.Input) {
-  list.map(completion.history, fn(entry) { entry.input })
+  chat.history(completion, Ok(dict.new())).0
+  |> list.map(fn(entry) { entry.input })
 }
 
 pub fn tool_history_becomes_replay_and_tool_output_test() -> List(types.Tool) {
@@ -71,22 +74,21 @@ pub fn input_audio_belongs_to_user_messages_test() -> Nil {
   Nil
 }
 
-pub fn provider_state_rides_back_in_the_first_call_id_test() -> Nil {
-  let carried = chat.carry(responses_turn(), "cx", types.Responses)
+const token = "0123456789abcdef0123456789abcdef"
+
+pub fn a_saved_turn_replays_its_native_output_test() -> Nil {
+  let carried = chat.carrying(responses_turn(), token)
   let assert [first, second] = carried.tool_calls
-  assert string.starts_with(first.id, "call_1__albedo__")
+  assert first.id == "call_1__albedo__" <> token
   assert second.id == "call_2"
-  // Strict clients accept only [A-Za-z0-9_-] in ids.
-  assert string.to_graphemes(first.id)
-    |> list.all(fn(c) {
-      string.contains(
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-",
-        c,
-      )
-    })
   let assert Ok(completion) = parse(echoed(carried))
-  let assert [_, reasoning, call, first_result, second_result] =
-    completion.history
+  assert chat.tokens(completion) == [token]
+  let saved =
+    dict.from_list([
+      #(token, chat.state(responses_turn(), "cx", types.Responses)),
+    ])
+  let assert #([_, reasoning, call, first_result, second_result], []) =
+    chat.history(completion, Ok(saved))
   // The native items return tagged with the profile that produced them.
   assert reasoning.provider == Some("cx")
   let assert types.Replay(item) = reasoning.input
@@ -102,12 +104,49 @@ pub fn provider_state_rides_back_in_the_first_call_id_test() -> Nil {
   assert second_result.input == types.ToolOutput("call_2", "ok", [])
 }
 
+/// A token no saved turn answers, or a store that cannot be read, replays
+/// the turn portably and says why.
+pub fn a_missing_saved_turn_replays_portably_test() -> Nil {
+  let assert Ok(completion) =
+    parse(echoed(chat.carrying(responses_turn(), token)))
+  let portable = fn(saved) {
+    let #(history, lost) = chat.history(completion, saved)
+    let assert [_, call, first_result, _] = history
+    assert call.provider == None
+    assert first_result.input == types.ToolOutput("call_1", "ok", [])
+    lost
+  }
+  assert portable(Ok(dict.new())) == [chat.Unknown(token)]
+  assert portable(Error("busy")) == [chat.Unavailable("busy")]
+}
+
+/// Clients still hold ids from before the proxy saved turns: the state
+/// packed into the id itself as URL-safe base64.
+pub fn a_packed_id_from_before_saved_turns_still_replays_test() -> Nil {
+  let packed =
+    chat.state(responses_turn(), "cx", types.Responses)
+    |> bit_array.base64_url_encode(False)
+  let assert [first, second] = responses_turn().tool_calls
+  let turn =
+    types.Turn(..responses_turn(), tool_calls: [
+      types.ToolCall(..first, id: first.id <> "__albedo__" <> packed),
+      second,
+    ])
+  let assert Ok(completion) = parse(echoed(turn))
+  assert chat.tokens(completion) == []
+  let assert #([_, reasoning, _, first_result, _], []) =
+    chat.history(completion, Ok(dict.new()))
+  assert reasoning.provider == Some("cx")
+  assert first_result.input == types.ToolOutput("call_1", "ok", [])
+}
+
 pub fn damaged_state_falls_back_to_portable_history_test() -> Nil {
   let assert Ok(completion) =
     parse(
       "{\"model\":\"cx/m\",\"messages\":[{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_1__albedo__not-state\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call_1__albedo__not-state\",\"content\":\"ok\"}]}",
     )
-  let assert [call, result] = completion.history
+  let assert #([call, result], [chat.Damaged]) =
+    chat.history(completion, Ok(dict.new()))
   assert call.provider == None
   let assert types.Replay(item) = call.input
   assert types.inspect_item(
@@ -121,18 +160,21 @@ pub fn damaged_state_falls_back_to_portable_history_test() -> Nil {
 /// Clients that normalize ids (LiteLLM #37849) must not corrupt a replay.
 /// Short cuts can remove only the zlib checksum and leave complete JSON, so
 /// every one replays portably instead of trusting unverified state.
-pub fn a_shortened_carried_id_replays_portably_test() -> Nil {
-  let carried = chat.carry(responses_turn(), "cx", types.Responses)
-  let assert [first, second] = carried.tool_calls
+pub fn a_shortened_packed_id_replays_portably_test() -> Nil {
+  let packed =
+    chat.state(responses_turn(), "cx", types.Responses)
+    |> bit_array.base64_url_encode(False)
+  let assert [first, second] = responses_turn().tool_calls
   list.each([1, 2, 3, 4, 5, 6], fn(n) {
-    let cut = string.drop_end(first.id, n)
+    let cut = string.drop_end(first.id <> "__albedo__" <> packed, n)
     let shortened =
-      types.Turn(..carried, tool_calls: [
+      types.Turn(..responses_turn(), tool_calls: [
         types.ToolCall(..first, id: cut),
         second,
       ])
     let assert Ok(completion) = parse(echoed(shortened))
-    let assert [_, call, first_result, _] = completion.history
+    let assert #([_, call, first_result, _], [chat.Damaged]) =
+      chat.history(completion, Ok(dict.new()))
     assert call.provider == None
     assert first_result.input == types.ToolOutput("call_1", "ok", [])
   })

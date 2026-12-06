@@ -227,9 +227,11 @@ same path.
 ## OpenAI proxy
 
 The optional proxy uses an OpenAI-compatible envelope, including JSON and
-streaming responses. It is stateless with respect to agent sessions because the
-caller supplies the history. Its format and body bounds override platform
-conventions for those routes.
+streaming responses. The caller supplies the history, so the proxy keeps no
+agent sessions. It saves only each tool-calling turn's provider output, which
+the first call id names, so a later request replays it; see
+[proxy state](../extensions/proxy/README.md#state). Its format and body bounds
+override platform conventions for those routes.
 
 The supported request subset and provider translation belong to
 [the proxy contract](../extensions/proxy/README.md#translation) and the
@@ -238,12 +240,14 @@ User images must be base64 data URLs, because remote image URLs are not fetched.
 Unknown top-level fields are ignored and logged at debug level. Invalid values
 of supported fields return a proxy-format error.
 
-Text and reasoning stream as `delta.content` and `delta.reasoning_content`.
-Complete tool calls publish when the turn ends. Provider failure sends an error
-chunk before termination, or a JSON error for a nonstreaming request. The proxy
-uses daemon bearer authentication. An operator may explicitly enable anonymous
-loopback access, and that policy never grants access to core or other extension
-routes.
+Text and reasoning stream as `delta.content` and `delta.reasoning_content`. Tool
+calls stream as they arrive: a call's first chunk names its `id` and function,
+and later chunks add argument fragments, as
+[proxy streaming](../extensions/proxy/README.md#streaming) describes. Provider
+failure sends an error chunk before termination, or a JSON error for a
+nonstreaming request. The proxy uses daemon bearer authentication. An operator
+may explicitly enable anonymous loopback access, and that policy never grants
+access to core or other extension routes.
 
 ## Related guides
 
