@@ -10,8 +10,10 @@ target = "erlang"
 gleam_stdlib = ">= 1.0.0 and < 2.0.0"
 gleam_json = ">= 3.1.0 and < 4.0.0"
 albedo_anthropic = { path = "../../packages/albedo_anthropic" }
+albedo_bytes = { path = "../../packages/albedo_bytes" }
 albedo_clock = { path = "../../packages/albedo_clock" }
 albedo_env = { path = "../../packages/albedo_env" }
+albedo_file = { path = "../../packages/albedo_file" }
 albedo_gemini = { path = "../../packages/albedo_gemini" }
 albedo_http = { path = "../../packages/albedo_http" }
 albedo_model = { path = "../../packages/albedo_model" }
@@ -21,5 +23,4 @@ albedo_opencode = { path = "../../packages/albedo_opencode" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
 
 [dev_dependencies]
-albedo_file = { path = "../../packages/albedo_file" }
 gleeunit = ">= 1.0.0 and < 2.0.0"

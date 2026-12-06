@@ -290,6 +290,17 @@ Only a listed model without that field is judged by its ID's name. The
 preserves response headers for conditional catalog requests. Mixed-credential
 catalog reads do not establish model-session affinity.
 
+The
+[OpenCode Go catalog](../extensions/opencode_go/src/albedo_ext_opencode_go/catalog.gleam)
+keeps the api its gateway's `/models` names for each model (the row's
+`recommended_api`, or its only `api` key) in `opencode-go-routes-<hash>.json`
+per endpoint. Each connection carries the answer for its endpoint, and the
+[wire](../extensions/opencode_go/src/albedo_ext_opencode_go/wire.gleam) sends a
+request on the route it names, and the clip types, frame rate, and cache marks
+follow the same route. A model the saved list has not named, or whose api albedo
+does not read, falls back to its name, which the
+[extension README](../extensions/opencode_go/README.md) lists.
+
 ### GitHub Copilot and Codex lists
 
 The

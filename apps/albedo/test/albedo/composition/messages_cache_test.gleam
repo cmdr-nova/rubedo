@@ -39,6 +39,7 @@ fn opencode_client() -> opencode.Client {
     "key",
     "session",
     "org",
+    dict.new(),
   )
 }
 
@@ -210,6 +211,9 @@ pub fn opencode_messages_marks_use_the_default_lease_test() -> Nil {
       limited(request),
     )
   let assert Ok(encoded) = encoded_marks(body_text(exchange))
-  assert declared_marks(opencode.cache_marks(request)) == encoded
+  // This request is served on Messages, and the marks its ledger row names
+  // are the ones that route declares.
+  assert declared_marks(opencode.cache_marks(opencode.MessagesRoute, request))
+    == encoded
   assert list.all(encoded, fn(mark) { mark.1 == 300 })
 }

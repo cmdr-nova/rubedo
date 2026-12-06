@@ -17,13 +17,44 @@ import unittest
 from collections.abc import Callable
 from typing import Any
 
-from harness import Albedo, Provider, Reply, cell_output, exclusive_class, python, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    cell_output,
+    exclusive_class,
+    python,
+    text,
+)
 
 MESSAGES_MODEL = "claude-go-fixture"
 GEMINI_MODEL = "gemini-go-fixture"
 RESPONSES_MODEL = "gpt-go-fixture"
 CHAT_MODEL = "glm-go-fixture"
-MODELS = [MESSAGES_MODEL, GEMINI_MODEL, RESPONSES_MODEL, CHAT_MODEL, "minimax-m2.7"]
+# The gateway lists the api each model is served on. This id suggests the other
+# route by name, so the /models answer is what decides.
+CATALOG_RESPONSES_MODEL = "glm-catalog-responses-fixture"
+MODELS = [
+    MESSAGES_MODEL,
+    GEMINI_MODEL,
+    RESPONSES_MODEL,
+    CHAT_MODEL,
+    CATALOG_RESPONSES_MODEL,
+    "minimax-m2.7",
+]
+
+
+def catalog_row(model_id: str) -> dict[str, Any]:
+    """One row of the gateway's /models answer. The catalog fixture names its
+    api in both fields the gateway uses, so either one is read from one row."""
+    if model_id == CATALOG_RESPONSES_MODEL:
+        return {
+            "id": model_id,
+            "recommended_api": "responses",
+            "api": {"responses": {}},
+        }
+    return {"id": model_id}
+
 
 # A ceiling no wire would pick by itself.
 CEILING = 12345
@@ -56,7 +87,7 @@ class ProviderProtocolTests(unittest.TestCase):
         script: Callable[[dict[str, Any]], list[Reply]] = tool_turn,
     ) -> tuple[Albedo, Provider]:
         provider = Provider(
-            script, catalog={"data": [{"id": model_id} for model_id in MODELS]}
+            script, catalog={"data": [catalog_row(model_id) for model_id in MODELS]}
         )
         self.addCleanup(provider.close)
 
@@ -203,6 +234,22 @@ class ProviderProtocolTests(unittest.TestCase):
         self.assertTrue(call["call_id"])
         self.assertEqual(result["call_id"], call["call_id"])
         self.assertEqual(cell_output(result["output"]), "42\n")
+
+    def test_the_published_api_chooses_the_route_over_the_model_name(self) -> None:
+        """glm-catalog-responses-fixture would take Chat Completions by name;
+        the gateway says its api is responses, and that answer wins.
+
+        Nothing lists models first: the session's own first request asks the
+        gateway which api serves the model, and the name table answers only
+        when that fetch fails or names no api.
+        """
+        app, provider = self.start(CATALOG_RESPONSES_MODEL)
+        session = app.session()
+        shown = self.turn(app, session, "what is six times seven")
+        asked = provider.requests[0]
+        self.assertTrue(asked["path"].endswith("/responses"), asked["path"])
+        self.assertEqual(asked["model"], CATALOG_RESPONSES_MODEL)
+        self.assert_stream_reduced(app, session, shown)
 
     def test_request_ledger_marks_only_explicit_messages_cache_breakpoints(
         self,

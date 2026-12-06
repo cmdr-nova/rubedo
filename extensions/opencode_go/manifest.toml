@@ -50,6 +50,7 @@ packages = [
 
 [requirements]
 albedo_anthropic = { path = "../../packages/albedo_anthropic" }
+albedo_bytes = { path = "../../packages/albedo_bytes" }
 albedo_clock = { path = "../../packages/albedo_clock" }
 albedo_env = { path = "../../packages/albedo_env" }
 albedo_file = { path = "../../packages/albedo_file" }

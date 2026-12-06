@@ -89,6 +89,30 @@ fn resolve(
   )
   let pool = pool(context.home, context.profile, context.session, context.keys)
   use client <- result.map(pool.current())
+  let route = wire.route_on(client.client, context.model)
+  // The route this request was prepared on. Rotation can move to a sibling
+  // account on another endpoint, which may serve the model on another api;
+  // re-encoding there would send a wire the media limits and cache marks above
+  // do not describe, so that hop is refused rather than quietly switched.
+  let pool =
+    rotation.Pool(
+      ..pool,
+      stream: fn(
+        connection: Connection,
+        request: types.Request,
+        on_event: fn(types.Event) -> types.Control,
+      ) -> Result(types.Turn, types.Error) {
+        case wire.route_on(connection.client, request.model) == route {
+          True -> pool.stream(connection, request, on_event)
+          False ->
+            Error(types.InvalidRequest(
+              "the next OpenCode Go account serves "
+              <> request.model
+              <> " on another route",
+            ))
+        }
+      },
+    )
   // `count` stays None: OpenCode Go publishes no token-count endpoint for its
   // Chat Completions, Responses or Messages routes.
   let upstream =
@@ -103,14 +127,16 @@ fn resolve(
       },
       types.ImageLimits(
         ..types.any_images,
-        media: wire.media(context.model),
-        frame_rate: wire.frame_rate(context.model),
+        media: wire.media(route),
+        frame_rate: wire.frame_rate(route),
         clip_budget: wire.clip_budget,
       ),
     )
-  // Claude models are served on the Messages route, which caches only the
-  // prefixes a request marks; the gateway's other routes cache on their own.
-  extension.Upstream(..upstream, cache_marks: wire.cache_marks)
+  // A model served on the Messages route caches only the prefixes a request
+  // marks; the gateway's other routes cache on their own.
+  extension.Upstream(..upstream, cache_marks: fn(request: types.Request) {
+    wire.cache_marks(route, request)
+  })
 }
 
 pub type Connection {
@@ -133,12 +159,11 @@ pub fn pool(
       rotation.same_client(a.client.connection, b.client.connection)
     },
     stream: fn(connection, request, on_event) {
-      catalog.catalog().lookup(
-        request.model,
-        Some(connection.client.connection.base_url),
-      )
+      let endpoint = connection.client.connection.base_url
+      let route = wire.route_on(connection.client, request.model)
+      catalog.catalog().lookup(request.model, Some(endpoint))
       |> extension.within_listed_efforts(request, _)
-      |> wire.stream(connection.client, _, on_event)
+      |> wire.stream_on(route, connection.client, _, on_event)
     },
     reject: fn(connection) {
       let _ = credentials.expire(connection.account)
@@ -170,6 +195,7 @@ fn connect(
           accounts.access(value),
           session_id,
           accounts.org_id(value),
+          catalog.saved_apis(home, base_url),
         ),
       ))
     }
