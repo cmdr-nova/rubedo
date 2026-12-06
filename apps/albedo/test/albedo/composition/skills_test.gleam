@@ -35,6 +35,23 @@ pub fn catalog_xml_escapes_malicious_metadata_test() -> Nil {
   scratch.cleanup(root)
 }
 
+/// A session whose workspace is the home directory names the home roots a
+/// second time. Each skill is found once, and none reports itself as its own
+/// duplicate.
+pub fn workspace_at_home_scans_each_root_once_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let _ =
+    scratch.write(
+      home,
+      ".agents/skills/demo/SKILL.md",
+      "---\nname: demo\ndescription: demo skill\n---\nbody\n",
+    )
+  let assert Ok(snapshot) = catalog.scan_at(home, home, "", readable: Ok)
+  scratch.cleanup(root)
+  assert snapshot.diagnostics == []
+  assert list.map(snapshot.skills, fn(skill) { skill.name }) == ["demo"]
+}
+
 pub fn frontmatter_yaml_and_diagnostic_precedence_test() -> Nil {
   for_metadata(
     "name: demo\ndescription: >-\n  a folded\n  description",

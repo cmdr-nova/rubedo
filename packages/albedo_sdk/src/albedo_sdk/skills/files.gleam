@@ -196,6 +196,10 @@ type Pass {
     diagnostics: List(String),
     count: Int,
     limited: Bool,
+    /// The resolved roots already scanned. A workspace that is the home
+    /// directory names the home roots a second time, and scanning one again
+    /// would report every skill in it as a duplicate of itself.
+    scanned: List(String),
   )
 }
 
@@ -206,11 +210,18 @@ fn scan(
 ) -> Result(Scanned, String) {
   albedo_protect.attempt(fn() {
     let user =
-      scan_roots(roots(workspace, home), Pass(dict.new(), [], [], 0, False))
+      scan_roots(roots(workspace, home), Pass(dict.new(), [], [], 0, False, []))
     let shipped =
       scan_roots(
         builtin_roots(builtin),
-        Pass(dict.new(), [], user.diagnostics, user.count, user.limited),
+        Pass(
+          dict.new(),
+          [],
+          user.diagnostics,
+          user.count,
+          user.limited,
+          user.scanned,
+        ),
       )
     let winners = dict.merge(shipped.winners, user.winners)
     let candidates =
@@ -288,8 +299,19 @@ fn scan_roots(roots: List(String), pass: Pass) -> Pass {
       scan_roots(rest, Pass(..pass, limited: True))
     [root, ..rest] ->
       case root_entries(root) {
-        RootEntries(lexical, entries) ->
-          scan_roots(rest, scan_entries(entries, lexical, pass))
+        RootEntries(resolved, lexical, entries) ->
+          case list.contains(pass.scanned, resolved) {
+            True -> scan_roots(rest, pass)
+            False ->
+              scan_roots(
+                rest,
+                scan_entries(
+                  entries,
+                  lexical,
+                  Pass(..pass, scanned: [resolved, ..pass.scanned]),
+                ),
+              )
+          }
         RootFailed(message) ->
           scan_roots(
             rest,
@@ -304,8 +326,9 @@ fn scan_roots(roots: List(String), pass: Pass) -> Pass {
 }
 
 type RootListing {
-  /// The root as given, made absolute, and its sorted entries.
-  RootEntries(lexical: String, entries: List(String))
+  /// The root with its links resolved, the root as given made absolute, and
+  /// its sorted entries.
+  RootEntries(resolved: String, lexical: String, entries: List(String))
   /// A root that exists but cannot be listed, and why.
   RootFailed(message: String)
   /// No root at all, which is not worth a diagnostic.
@@ -318,6 +341,7 @@ fn root_entries(root: String) -> RootListing {
       case file_info.list(resolved) {
         Ok(entries) ->
           RootEntries(
+            resolved,
             albedo_file.absolute(root),
             list.sort(entries, string.compare),
           )
@@ -493,29 +517,42 @@ pub fn inputs(workspace: String, home: String, builtin: String) -> Inputs {
     input_roots(
       list.append(roots(workspace, home), builtin_roots(builtin)),
       [],
+      [],
       0,
     )
   Inputs(sources)
 }
 
+/// Walks the roots as `scan_roots` does, skipping a root that resolves to
+/// one already walked.
 fn input_roots(
   roots: List(String),
+  scanned: List(String),
   sources: List(Source),
   count: Int,
 ) -> #(List(Source), Int) {
   case roots {
     [] -> #(list.reverse(sources), count)
     [root, ..rest] if count >= max_skills ->
-      input_roots(rest, [Limited(root), ..sources], count)
+      input_roots(rest, scanned, [Limited(root), ..sources], count)
     [root, ..rest] ->
       case root_entries(root) {
-        RootEntries(lexical, entries) -> {
-          let #(sources, count) =
-            input_entries(entries, lexical, sources, count)
-          input_roots(rest, sources, count)
-        }
+        RootEntries(resolved, lexical, entries) ->
+          case list.contains(scanned, resolved) {
+            True -> input_roots(rest, scanned, sources, count)
+            False -> {
+              let #(sources, count) =
+                input_entries(entries, lexical, sources, count)
+              input_roots(rest, [resolved, ..scanned], sources, count)
+            }
+          }
         listing ->
-          input_roots(rest, [UnlistedRoot(root, listing), ..sources], count)
+          input_roots(
+            rest,
+            scanned,
+            [UnlistedRoot(root, listing), ..sources],
+            count,
+          )
       }
   }
 }
