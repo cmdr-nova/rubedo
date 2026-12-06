@@ -28,8 +28,25 @@ from hypothesis import example, given, settings, strategies as st  # noqa: E402
 from albedo_plugins import cua_spaces as spaces  # noqa: E402
 from albedo_plugins.cua import CuaError  # noqa: E402
 from cua_spaces_support import FakeSpacesd  # noqa: E402
+from kernel_owner_support import Kernel  # noqa: E402
 
 F = spaces._Field
+
+
+class PreloadTest(unittest.TestCase):
+    def test_a_kernel_loads_cua_spaces_only_when_spaces_is_used(self):
+        """Every kernel loads the cua plugin, and importing cua_spaces with it
+        cost each one about 350 KB of heap for a binding few sessions use."""
+        kernel = Kernel(modules=("cua",))
+        self.addCleanup(kernel.close)
+        loaded = "print('albedo_plugins.cua_spaces' in sys.modules)"
+        boot = kernel.execute("import sys\n" + loaded)
+        self.assertEqual(boot["output"].strip(), "False", boot)
+        used = kernel.execute("print(cua.spaces)\n" + loaded)
+        self.assertIn("<cua.spaces", used["output"], used)
+        self.assertTrue(used["output"].strip().endswith("True"), used)
+
+
 T = ".test."
 
 

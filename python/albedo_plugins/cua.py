@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import functools
 import json
 import os
 import shutil
@@ -21,14 +22,20 @@ import uuid
 import warnings
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import albedo_helper_lifetime
 import albedo_hook as hook
 import albedo_trace
+
+# cua_spaces loads on first use, after the kernel's own directory has left
+# sys.path, so the top-level module it imports is loaded here.
+import albedo_ws  # noqa: F401
 from albedo_api import HostError, HostNow, PythonApi, Record, check_timeout
 from albedo_api import nested_record as _record
-from albedo_plugins import cua_spaces
+
+if TYPE_CHECKING:
+    from albedo_plugins import cua_spaces
 
 STARTUP_TIMEOUT = 15.0
 CALL_TIMEOUT = 60.0
@@ -1145,7 +1152,13 @@ def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
 class Cua:
     """Native desktop GUI control backed by `cua-driver`, and Cua Spaces as `cua.spaces`."""
 
-    spaces = cua_spaces.Spaces()
+    @functools.cached_property
+    def spaces(self) -> cua_spaces.Spaces:
+        """Cua Spaces over cua-spacesd. Its module loads on first use: every
+        kernel loads this plugin and few sessions use Spaces."""
+        from albedo_plugins import cua_spaces
+
+        return cua_spaces.Spaces()
 
     def configure(
         self,
@@ -2069,7 +2082,9 @@ sys.modules["cua"] = sys.modules[__name__]
 
 async def _cleanup() -> None:
     await _CLIENT.close()
-    await cua_spaces.close_all()
+    spaces = sys.modules.get("albedo_plugins.cua_spaces")
+    if spaces is not None:
+        await spaces.close_all()
 
 
 def setup(api: PythonApi) -> dict[str, object]:

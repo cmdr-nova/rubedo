@@ -11,7 +11,11 @@ tables.
 - [`cua.py`](../../python/albedo_plugins/cua.py) manages the persistent
   `cua-driver` subprocess and JSON-RPC communication.
 - [`cua_spaces.py`](../../python/albedo_plugins/cua_spaces.py) is `cua.spaces`,
-  the cua-spacesd client.
+  the cua-spacesd client. `cua.py` imports it on the first use of `cua.spaces`,
+  not at kernel boot, because importing it costs every kernel about 350 KB of
+  heap. Keep it out of `cua.py`'s module-level imports. A top-level `albedo_*`
+  module that `cua_spaces.py` needs must be imported by `cua.py` itself, since
+  the kernel's own directory has left `sys.path` by then.
 
 ## Driver and actions
 
