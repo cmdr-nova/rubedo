@@ -142,10 +142,12 @@ from an older snapshot without that field appears without a parent.
 writing when the path and kernel change counter match and the file's
 modification time and size still match. This is an optimization, not a content
 integrity check. The kernel refuses a snapshot while cells are active or queued.
-A successful matching-writer restore also seeds this unchanged check, so a
-snapshot before any work reuses the original file. A portable restore does not
-seed it, because its next snapshot must write the current interpreter's
-encoding.
+The save before a [memory-cap restart](kernel.md#memory-cap) is the exception.
+It runs after the interrupted cell ends, even while a backgrounded cell still
+runs, because the daemon ends that kernel next. A successful matching-writer
+restore also seeds this unchanged check, so a snapshot before any work reuses
+the original file. A portable restore does not seed it, because its next
+snapshot must write the current interpreter's encoding.
 
 Idle resting sessions also checkpoint their kernel namespace in the background
 `checkpoint_idle_ms` (2 s) after a turn settles (`CheckpointKernel` in

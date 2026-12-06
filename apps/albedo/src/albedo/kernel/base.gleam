@@ -50,7 +50,7 @@ pub fn contribution() -> extension.Extension {
           }),
           #("user_shell_output", python_tool.read_shell_output),
           #("session", fn(context: host.Context, method, args) {
-            cells.session(context.workspace, method, args)
+            cells.session(context.workspace, context.session, method, args)
           }),
         ],
       ),

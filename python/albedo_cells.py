@@ -2873,15 +2873,43 @@ def over_cap() -> bool:
 
 RESTARTING = (
     "so the kernel is restarting: albedo ends it and its jobs, and the next cell"
-    " starts a fresh kernel that restores the variables last saved to disk; check"
-    " side effects before rerunning anything."
+    " starts a fresh kernel that restores {kept}; check side effects before"
+    " rerunning anything."
 )
+# How long the owner may take to say where the session keeps its namespace.
+STATE_PATH_WAIT = 5.0
 # A backgrounded cell's result reaches no caller the owner could hold it for.
 STAYING = (
     "and nothing can replace the kernel from a backgrounded cell: /kernel restart,"
     " which the user runs, replaces it now, and a session recycles a kernel past"
     " its cap when it rests."
 )
+
+
+async def save_for_restart() -> str:
+    """Saves the namespace where the session keeps it, before the owner
+    replaces a kernel held past its cap, so the fresh kernel restores what this
+    one holds. Returns what the fresh kernel restores, for RESTARTING."""
+    try:
+        path = await asyncio.wait_for(host("session.state", {}), STATE_PATH_WAIT)
+        if not isinstance(path, str):
+            raise LookupError("the session has no state file")
+        # Past the cap already: the save needs room to serialise.
+        with albedo_memory.headroom():
+            state = snapshot(path)
+        if "error" in state:
+            raise RuntimeError(str(state["error"]))
+    except Exception as error:
+        return (
+            "the variables last saved to disk (saving them now failed:"
+            f" {fault_description(error)})"
+        )
+    skipped = [
+        entry["name"] for entry in cast(list[dict[str, str]], state.get("skipped", []))
+    ]
+    return "the variables this one holds, saved just now" + (
+        f" (not saved: {', '.join(skipped[:10])})" if skipped else ""
+    )
 
 
 def held_note(outcome: str) -> str:
@@ -3337,7 +3365,8 @@ async def serve() -> None:
             done = cell_outcome(task, capture)
             if capture.id in HELD_PAST_CAP:
                 # The owner ends this kernel before the caller hears the result.
-                capture.write(held_note(RESTARTING))
+                kept = await save_for_restart()
+                capture.write(held_note(RESTARTING.format(kept=kept)))
                 reread_output(done, capture)
                 done["restart"] = True
             retain_cell_result(capture.id, done)

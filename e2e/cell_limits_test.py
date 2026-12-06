@@ -1,6 +1,6 @@
 """What the daemon does with a kernel's memory: restart one whose stuck
-threads hold memory past the cap, recycle one still over its cap when its
-session rests, and keep spills under its home.
+threads hold memory past the cap with its variables carried over, recycle one
+still over its cap when its session rests, and keep spills under its home.
 
 The cap, spills and paged values themselves are the kernel's own and are
 checked in a kernel with no daemon (test/harness/kernel_memory_test.py).
@@ -62,10 +62,12 @@ grow()
 # existing kernel footprint takes it over the cap. Start the worker before
 # allocating, as the kernel documentation directs for allocation-heavy work:
 # after the mapping, the room below the allocation limit no longer fits a
-# new thread stack (the first frame's imports alone can take it).
+# new thread stack (the first frame's imports alone can take it). `kept` is
+# bound by this cell alone, so only a save made before the restart carries it.
 STUCK_THREAD = f"""
 import asyncio, mmap, os, threading, time
 print("pid", os.getpid())
+kept = "from the stuck cell"
 gate = threading.Lock()
 gate.acquire()
 held = []
@@ -80,7 +82,7 @@ del chunk
 await asyncio.sleep(60)
 """
 
-PID = 'import os\nprint("pid", os.getpid(), "keep" in globals())'
+PID = 'import os\nprint("pid", os.getpid(), "keep" in globals(), globals().get("kept"))'
 SPILL = "for i in range(3000):\n    print(f'line {i:05d} ' + 'x' * 60)\n"
 
 
@@ -146,6 +148,8 @@ class CellLimitsTests(unittest.TestCase):
         self.assertNotEqual(before, after)
         self.assertFalse(alive(before))
         self.assertTrue(self.notes)
+        # The kernel saved its namespace before asking to be replaced.
+        self.assertIn("from the stuck cell", fresh["output"])
 
     def test_a_kernel_still_over_the_cap_is_recycled_when_its_session_rests(self):
         # A detached kernel spills beside its run directory, under the

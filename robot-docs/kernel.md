@@ -136,7 +136,8 @@ The modules in `apps/albedo/src/albedo/kernel` divide the work as follows:
   rewrites calls across every protocol, including Bedrock Converse blocks, while
   leaving every other item unchanged.
 - [`kernel/cells`](../apps/albedo/src/albedo/kernel/cells.gleam) serves the
-  `cells` and `session` host routes.
+  `cells` and `session` host routes. `session.state` returns the path of the
+  session's saved namespace, or null for a session without one.
 - [`kernel/kernel_command`](../apps/albedo/src/albedo/kernel/kernel_command.gleam)
   declares `/kernel` and its client bindings.
 - [`kernel/place`](../apps/albedo/src/albedo/kernel/place.gleam) tells the model
@@ -336,9 +337,20 @@ behind that write.
 after one second if the process is back under its cap. If workers remain after
 five seconds and keep the process over its cap, the foreground cell requests a
 kernel restart. That happens only for threads the socket shutdown above cannot
-reach. Replacement restores the last saved variables, subject to the
-[saved-state limits](kernel-state.md). Check side effects before rerunning a
-cell, because current objects and background jobs need not survive replacement.
+reach.
+
+Before it asks, [`save_for_restart`](../python/albedo_cells.py) saves the
+namespace. It gets the session's state path from the daemon through the
+`session.state` host route and writes a snapshot there. The replacement then
+restores the variables the old kernel held, subject to the
+[saved-state limits](kernel-state.md). If the route or the save fails, the
+replacement restores the previous checkpoint. The cell's output says which of
+the two happened, and names the variables the save skipped. Check side effects
+before rerunning a cell, because current objects and background jobs do not
+survive replacement.
+
+A backgrounded cell does not request a restart, so nothing is saved for it. Its
+output says the kernel stays past its cap.
 
 ## Process jobs
 

@@ -1,14 +1,17 @@
 //// The kernel's `cells` and `session` host routes: saved cells, their notices,
-//// and the session facts plugins ask for at boot. `kernel/base` binds them.
+//// and the session facts the kernel and its plugins ask for. `kernel/base`
+//// binds them.
 
 import albedo/kernel as python
 import albedo/kernel/cell_status
 import albedo/kernel/cell_title
 import albedo/kernel/journal
+import albedo/kernel/state_file
 import albedo_sdk/command
 import albedo_sdk/input
 import albedo_sdk/notice
 import albedo_sdk/rpc
+import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -16,9 +19,12 @@ import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
-/// Session metadata is requested by plugins at boot, not injected into the kernel environment.
+/// Session metadata is requested by the kernel and its plugins, not injected
+/// into the kernel environment. `session.state` is the path of the session's
+/// saved namespace, null for a session that has none.
 pub fn session(
   cwd: String,
+  session: String,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -28,6 +34,12 @@ pub fn session(
         rpc.fields(args, [], #("invalid", "session.cwd takes no arguments")),
       )
       Ok(json.string(cwd))
+    }
+    "session.state" -> {
+      use _ <- result.try(
+        rpc.fields(args, [], #("invalid", "session.state takes no arguments")),
+      )
+      Ok(json.nullable(state_file.path(settings.home(), session), json.string))
     }
     _ -> Error(#("session", "unknown session operation"))
   }
