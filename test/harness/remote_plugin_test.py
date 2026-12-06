@@ -104,6 +104,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         remote.configured.clear()
         remote.connections.clear()
+        remote._fallback_done.clear()
         notices.clear()
         self.home = tempfile.mkdtemp(prefix="albedo-remote-home-")
         self.workspace = tempfile.mkdtemp(prefix="albedo-remote-ws-")
@@ -771,6 +772,94 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.05)
         self.assertNotIn(job.id, rem._live)
 
+    async def job_book(self, **request):
+        """What the daemon's job_list or job_read gets back with only this
+        plugin's jobs in the book."""
+        answers = []
+        with (
+            patch.object(albedo_cells, "JOB_VIEWS", [remote.view_jobs]),
+            patch.object(albedo_cells, "send", answers.append),
+        ):
+            await albedo_cells.serve_job_view({"id": "ask", **request})
+        [answer] = answers
+        for record in answer.get(
+            "jobs", [answer.get("job")] if "job" in answer else []
+        ):
+            self.assertEqual(set(record) - {"source"}, BOOK_FIELDS, record)
+            self.assertIn(record["state"], ("running", "exited"))
+        return answer
+
+    async def test_remote_kernel_jobs_are_in_the_job_book(self):
+        rem = await self.connect()
+        self.addCleanup(rem.close)
+        remote.current_cell = lambda: "cell-1"
+        self.addCleanup(setattr, remote, "current_cell", None)
+        done = rem.run("echo", "remote-book")
+        await done
+        running = rem.run("sleep", "30")
+        for _ in range(100):
+            if running.id in rem._live:
+                break
+            await asyncio.sleep(0.05)
+        listing = await self.job_book(type="job_list")
+        self.assertTrue(listing["ok"])
+        jobs = {job["id"]: job for job in listing["jobs"]}
+        self.assertEqual(jobs[running.id]["state"], "running")
+        self.assertEqual(jobs[done.id]["state"], "exited")
+        self.assertEqual(jobs[done.id]["exit_code"], 0)
+        self.assertEqual(jobs[done.id]["command"], "echo remote-book")
+        page = await self.job_book(type="job_read", job=done.id, limit=4000)
+        self.assertEqual(page["text"], "remote-book\n")
+        self.assertEqual(page["job"]["id"], done.id)
+        missing = await self.job_book(type="job_read", job="a-local-job", limit=4000)
+        self.assertEqual(missing["code"], "not_found")
+        await running.stop()
+
+    async def test_a_silent_host_never_holds_the_job_book(self):
+        connection, stream, _ = self.reader_connection()
+        connection._stdin = SilentPipe()
+        remote.connections.append(connection)
+        reader = self.loop.create_task(connection._read_frames())
+        self.addCleanup(reader.cancel)
+        start = {
+            "type": "job_start",
+            "id": "slow-job",
+            "command": "make",
+            "service": False,
+        }
+        data = json.dumps(start).encode()
+        stream.feed_data(struct.pack(">I", len(data)) + data)
+        await asyncio.sleep(0)
+        used = connection._used_at
+        with patch.object(remote, "VIEW_TIMEOUT", 0.2):
+            listing = await asyncio.wait_for(self.job_book(type="job_list"), 2)
+            [job] = listing["jobs"]
+            self.assertEqual((job["id"], job["state"]), ("slow-job", "running"))
+            page = await asyncio.wait_for(
+                self.job_book(type="job_read", job="slow-job", limit=4000), 2
+            )
+        self.assertEqual(page["code"], "failed")
+        self.assertIn("did not answer", page["error"])
+        self.assertEqual(connection._views, {})
+        self.assertEqual(
+            connection._used_at, used, "watching jobs is not using the link"
+        )
+
+    async def test_ssh_command_mode_jobs_are_in_the_job_book(self):
+        rem = await self.connect(modules=["definitely-not-a-module"])
+        self.addCleanup(rem.close)
+        running = rem.run(sys.executable, "-c", "import time; time.sleep(60)")
+        done = rem.run("echo", "degraded-book")
+        await done
+        jobs = {j["id"]: j for j in (await self.job_book(type="job_list"))["jobs"]}
+        self.assertEqual(jobs[running.id]["state"], "running")
+        self.assertEqual(
+            (jobs[done.id]["state"], jobs[done.id]["exit_code"]), ("exited", 0)
+        )
+        page = await self.job_book(type="job_read", job=done.id, limit=4000)
+        self.assertEqual(page["text"], "degraded-book\n")
+        await running.stop()
+
     async def test_stop_remote_job_unknown_returns_none(self):
         result = await remote.stop_remote_job("unknown-id")
         self.assertIsNone(result)
@@ -847,6 +936,31 @@ async def outcome(call, *args, **kwargs) -> tuple[str, object]:
         # remote one.
         return ("refused", getattr(error, "ename", type(error).__name__))
     return ("value", str(value))
+
+
+BOOK_FIELDS = {
+    "id",
+    "command",
+    "state",
+    "exit_code",
+    "timed_out",
+    "service",
+    "kind",
+    "parent_id",
+    "started_at",
+    "ended_at",
+    "bytes",
+}  # what kernel/jobs.gleam decodes of a job record
+
+
+class SilentPipe:
+    """A link that takes every frame and never delivers one."""
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
 
 
 def captured(job: object) -> Capture:

@@ -373,6 +373,15 @@ the job-stop route. Live `run` jobs started inside a still-running backgrounded
 cell carry `parent_id` naming that cell and promote to top-level if they outlive
 it. `live_job_count` counts top-level items.
 
+`rem.run` jobs join the job book through the
+[remote plugin](../python/albedo_plugins/remote.py). Each open remote kernel
+answers its own book over the SSH channel. Degraded SSH command-mode jobs list
+from this kernel, keeping as many finished ones as local `run` does. A host that
+does not answer within 3 seconds lists only the jobs its start frames named, and
+reading one of its jobs fails as unavailable. Watching jobs does not count as
+using the connection, so it never delays the idle close. A closed connection's
+finished jobs leave the book.
+
 ## Unresponsive kernels
 
 While a kernel has work, the
