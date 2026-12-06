@@ -10,6 +10,9 @@
 //// A lifetime owner process holds the port. It watches the caller before
 //// opening the port, so a caller that dies at any point cancels the helper.
 //// Cancellation is one NUL byte on the helper's control stream.
+////
+//// `open` starts a long-running helper the same way and hands its port to
+//// the caller, which reads and closes it itself.
 
 import albedo_bytes
 import albedo_clock
@@ -25,6 +28,7 @@ import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Monitor}
 import gleam/int
 import gleam/list
+import gleam/result
 
 /// How a helper run ended.
 pub type Outcome {
@@ -62,6 +66,26 @@ pub fn run(
   wait wait: Int,
 ) -> Outcome {
   run_capped(script, label, request, wait, max_output_bytes)
+}
+
+/// Starts `script`, a file name in the kernel's Python tree, as a helper the
+/// calling process reads itself. The caller owns the port: closing it ends
+/// the helper's stdin. `environment` is added to the helper's cleaned
+/// environment and `settings` to the port's, such as packet framing. The
+/// error says why the helper could not start.
+pub fn open(
+  script script: String,
+  label label: String,
+  environment environment: List(#(String, String)),
+  settings settings: List(albedo_ports.Setting),
+) -> Result(Port, String) {
+  host_resources.open_kernel_script(host_resources.PythonScript(
+    script:,
+    label:,
+    environment:,
+    settings:,
+  ))
+  |> result.map_error(host_resources.describe)
 }
 
 /// `run` with `cap` bytes of stdout in place of 16 MiB.

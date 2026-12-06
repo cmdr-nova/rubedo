@@ -507,7 +507,11 @@ The SDK also provides these helpers:
   program on `PATH` and starts it with the usage feed's environment allowlist.
   The SDK starts no process itself.
 - [`sdk/helper`](../packages/albedo_sdk/src/albedo_sdk/helper.gleam) runs Python
-  helper subprocesses with explicit outcomes.
+  helper subprocesses with explicit outcomes. `run` sends one request and
+  collects the answer. `open` starts a long-running helper from the kernel's
+  Python tree and returns its port, which the caller reads and closes. An
+  extension uses these instead of the launch policies in `sdk/host_resources`,
+  which the lint reserves for the host.
 - [`sdk/renderer`](../packages/albedo_sdk/src/albedo_sdk/renderer.gleam) runs
   the optional `albedo-render` binary, collects its report lines, and deletes a
   scratch directory after each render.

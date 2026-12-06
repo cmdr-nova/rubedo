@@ -14,7 +14,7 @@ import albedo_ext_browser/registry
 import albedo_ext_browser/rpc
 import albedo_ports
 import albedo_sdk/extension
-import albedo_sdk/host_resources
+import albedo_sdk/helper
 import albedo_sdk/http_api as api
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -336,15 +336,12 @@ fn port_event(event: albedo_ports.Event) -> Event {
 }
 
 fn open_helper(endpoint: String) -> Result(Port, String) {
-  host_resources.open_kernel_script(
-    host_resources.PythonScript(
-      script: helper_script,
-      label: "browser-view",
-      environment: [#(endpoint_variable, endpoint)],
-      settings: [albedo_ports.Packet(4)],
-    ),
+  helper.open(
+    script: helper_script,
+    label: "browser-view",
+    environment: [#(endpoint_variable, endpoint)],
+    settings: [albedo_ports.Packet(4)],
   )
-  |> result.map_error(host_resources.describe)
 }
 
 fn forward(

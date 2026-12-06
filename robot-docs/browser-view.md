@@ -54,8 +54,9 @@ digits, `-`, or `_`.
 
 Each view connection opens
 [`python/albedo_browser_view.py`](../python/albedo_browser_view.py) beside the
-kernel's own Python scripts, through `albedo_sdk/host_resources`. The daemon is
-a checked pipe between that helper and the WebSocket:
+kernel's own Python scripts, through
+[`sdk/helper.open`](../packages/albedo_sdk/src/albedo_sdk/helper.gleam). The
+daemon is a checked pipe between that helper and the WebSocket:
 
 - A helper packet starts with `0x00` for a UTF-8 JSON text frame, or `0x01` for
   a binary frame forwarded as it is. `0x02` and a UTF-8 detail report that the
@@ -76,8 +77,8 @@ a checked pipe between that helper and the WebSocket:
 - The daemon sends `{"type": "pong"}` every 15 s.
 
 The relay takes the browser's endpoint from the environment
-(`ALBEDO_BROWSER_VIEW_ENDPOINT`), because `host_resources` starts a helper with
-its script and environment and no extra arguments. The helper also accepts the
+(`ALBEDO_BROWSER_VIEW_ENDPOINT`), because `helper.open` starts a helper with its
+script and environment and no extra arguments. The helper also accepts the
 endpoint as its first argument, which is how the harness test runs it.
 
 ## The helper
