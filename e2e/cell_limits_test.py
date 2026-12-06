@@ -52,9 +52,9 @@ def grow():
 grow()
 """
 
-# A worker blocked in a C call (a lock nobody releases) holds memory past the
-# cap: the stop raised into it never lands, so the kernel must restart rather
-# than stay past its cap. It blocks before the memory is touched, so no
+# A worker blocked in a C call (a lock nobody releases, which the kernel cannot
+# end as it ends a socket read) holds memory past the cap: the stop raised into
+# it never lands, so the kernel must restart rather than stay past its cap. It blocks before the memory is touched, so no
 # interrupt can reach it first; the namespace holds none of it. The memory is
 # a private anonymous mapping, not a bytearray: bytearray(n) zero-fills, so the
 # cap could interrupt the cell before any thread held it, and a shared mapping

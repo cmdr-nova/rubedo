@@ -412,9 +412,16 @@ def guard_memory() -> None:
 
     Cancelling a cell does not stop the threads it started, so each sample
     past the cap also stops every thread still running cell code, until none
-    is left or the kernel is back under its cap: a pool starts its next item
-    as soon as the last one is stopped."""
+    is left or the kernel is back under its cap.
+
+    The stop reaches a thread only between bytecodes. One still there
+    STOP_WAIT after the interrupt is blocked, so from then on the guard also
+    shuts down the sockets such threads wait on. It does that here because
+    the interrupted cell's own thread may be waiting for them, as
+    `with ThreadPoolExecutor()` does on its way out."""
     stopping = False
+    told = 0.0  # when the interrupt that began this round of stopping was sent
+    unblocked: set[int] = set()
     while True:
         time.sleep(albedo_memory.INTERVAL)
         if not CELL_STARTS and not stopping:
@@ -431,11 +438,22 @@ def guard_memory() -> None:
                 if capture is None or capture.interruption == "memory":
                     continue  # already told; it is unwinding
                 if used > albedo_memory.threshold(start):
-                    receive({"type": "interrupt", "id": id, "reason": "memory"})
+                    if not stopping:
+                        told = now
+                        unblocked.clear()
+                        ENDED_WAITS[:] = 0, 0
                     stopping = True
+                    receive({"type": "interrupt", "id": id, "reason": "memory"})
             if stopping:
                 over = used > albedo_memory.LIMIT
-                stopping = over and albedo_memory.stop_cell_threads() > 0
+                stopping = over and stop_cell_threads() > 0
+            if stopping and now - told >= albedo_memory.STOP_WAIT:
+                ENDED_WAITS[0] += albedo_memory.unblock_cell_threads(
+                    unblocked,
+                    LINK.resources()[1]
+                    if isinstance(LINK, albedo_link.SocketLink)
+                    else (),
+                )
         except Exception:
             continue  # an allocation failed at the limit: sample again
 
@@ -801,6 +819,9 @@ SHUTTING_DOWN = False
 # Cells whose threads kept the kernel past its memory cap: a waiting caller's
 # result asks the owner to replace the kernel (stop_threads).
 HELD_PAST_CAP: set[str] = set()
+# Sockets shut down and pool tasks cancelled to stop an interrupted cell's
+# threads, until that cell's output says so (unblocked_note).
+ENDED_WAITS = [0, 0]
 DECODER = codecs.getincrementaldecoder("utf-8")("replace")
 NATIVE_SINKS: dict[asyncio.Task[object], Capture] = {}
 ACTIVE_CAPTURES: set[str] = set()
@@ -2792,15 +2813,26 @@ async def announce_cells() -> None:
                 CELL_NOTICES.poke()
 
 
+def stop_cell_threads() -> int:
+    """albedo_memory.stop_cell_threads, sparing the queue of asyncio.to_thread's
+    pool, where the kernel's own calls wait. Returns how many threads were hit."""
+    hit, cancelled = albedo_memory.stop_cell_threads(
+        getattr(LOOP, "_default_executor", None)
+    )
+    ENDED_WAITS[1] += cancelled
+    return hit
+
+
 async def stop_threads() -> bool:
     """Stops the threads still running cell code before a cell the memory cap
     interrupted reports, so the next cell does not start while they grow.
     With the kernel back under its cap, one still running past STOP_WAIT is
     left to the guard. True when some still run RESTART_AFTER on with the
-    kernel past its cap: the stop cannot reach them (blocked in a C call, or
-    catching BaseException), so the kernel must restart."""
+    kernel past its cap: neither the stop nor the guard's unblocking reaches
+    them (blocked in a C call other than a socket read, or catching
+    BaseException), so the kernel must restart."""
     began = LOOP.time()
-    while albedo_memory.stop_cell_threads():
+    while stop_cell_threads():
         waited = LOOP.time() - began
         if waited >= albedo_memory.STOP_WAIT and not over_cap():
             return False
@@ -2811,6 +2843,28 @@ async def stop_threads() -> bool:
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.sleep(albedo_memory.INTERVAL / 5)
     return False
+
+
+def unblocked_note() -> str:
+    """What stopping the interrupted cell's threads ended since the last
+    note; "" when that was nothing."""
+    shut, cancelled = ENDED_WAITS
+    ENDED_WAITS[:] = 0, 0
+    ended = [
+        f"cancelled {cancelled} task(s) queued in its thread pools"
+        if cancelled
+        else "",
+        f"shut down {shut} socket(s) its threads were still blocked on"
+        f" {albedo_memory.STOP_WAIT:g} s later"
+        if shut
+        else "",
+    ]
+    if not any(ended):
+        return ""
+    return (
+        f"\n[to stop this cell's threads the kernel {' and '.join(filter(None, ended))}."
+        " Submit again or reconnect for what is still needed.]\n"
+    )
 
 
 def over_cap() -> bool:
@@ -2833,8 +2887,8 @@ STAYING = (
 def held_note(outcome: str) -> str:
     return (
         f"\n[threads this cell started still ran {albedo_memory.RESTART_AFTER:g} s"
-        " after the cap interrupted it (blocked in a C call, or catching"
-        f" BaseException) and keep the kernel past its cap, {outcome}]\n"
+        " after the cap interrupted it (blocked in a C call other than a socket read,"
+        f" or catching BaseException) and keep the kernel past its cap, {outcome}]\n"
     )
 
 
@@ -2869,6 +2923,7 @@ async def execute_cell(
                 f" cap {albedo_memory.mebibytes(albedo_memory.LIMIT)}; execution interrupted."
                 " The namespace is kept: del large variables, gc.collect(), or work in smaller pieces.]\n"
             )
+            capture.write(unblocked_note())
     except BaseException as error:
         status = "error"
         failed = getattr(error, "_albedo_cell_id", capture.id)
@@ -2902,7 +2957,14 @@ async def execute_cell(
             )
         if moved:
             capture.write("\n" + moved)
-        if stuck and over_cap() and albedo_memory.stop_cell_threads():
+        elif capture.interruption != "memory":
+            # The cap's own note, or the move's, already says where memory stands.
+            with contextlib.suppress(BaseException):
+                began_at = CELL_STARTS.get(capture.id, (0, 0.0))[0]
+                near = albedo_spill.near_cap(NAMESPACE, INJECTED, began_at)
+                if near:
+                    capture.write("\n" + near)
+        if stuck and over_cap() and stop_cell_threads():
             HELD_PAST_CAP.add(capture.id)
         try:
             deliver_trace(capture, message["code"])

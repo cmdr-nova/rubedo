@@ -261,14 +261,9 @@ def trim() -> None:
         pass
 
 
-def relieve(namespace: dict[str, object], injected: set[str]) -> str:
-    """When the kernel is past its cap, moves every large value the namespace
-    binds to disk and returns the note that names them, or "" when nothing
-    moved. The moved names are rebound to `Paged` handles."""
-    used = albedo_memory.footprint()
-    if used is None or used <= albedo_memory.LIMIT:
-        return ""
-    held = sorted(
+def ranked(namespace: dict[str, object], injected: set[str]) -> list[tuple[int, str]]:
+    """The size and name of each value a cell bound, largest first."""
+    return sorted(
         (
             (size_of(value), name)
             for name, value in list(dict.items(namespace))
@@ -281,6 +276,36 @@ def relieve(namespace: dict[str, object], injected: set[str]) -> str:
         key=lambda item: item[0],
         reverse=True,
     )
+
+
+def near_cap(namespace: dict[str, object], injected: set[str], start: int) -> str:
+    """The note for a cell that started at footprint `start` and ends with the
+    kernel near its cap (albedo_memory.warning), naming the largest values so
+    a later cell can free them; "" under that."""
+    used = albedo_memory.footprint()
+    if used is None or used < albedo_memory.warning(start):
+        return ""
+    large = ", ".join(
+        f"{name} ({mebibytes(size)})"
+        for size, name in ranked(namespace, injected)[:3]
+        if size >= 1 << 20
+    )
+    return (
+        f"[kernel memory is {mebibytes(used)} of its {mebibytes(albedo_memory.LIMIT)}"
+        " cap, and a cell that passes the cap is interrupted."
+        + (f" Largest values: {large}." if large else "")
+        + " del what is no longer needed and gc.collect(), or keep large results in files.]\n"
+    )
+
+
+def relieve(namespace: dict[str, object], injected: set[str]) -> str:
+    """When the kernel is past its cap, moves every large value the namespace
+    binds to disk and returns the note that names them, or "" when nothing
+    moved. The moved names are rebound to `Paged` handles."""
+    used = albedo_memory.footprint()
+    if used is None or used <= albedo_memory.LIMIT:
+        return ""
+    held = ranked(namespace, injected)
     moved: list[str] = []
     handles: dict[int, Paged] = {}
     value: object = None

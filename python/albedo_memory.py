@@ -14,11 +14,13 @@ import contextlib
 import ctypes
 import io
 import os
+import queue
+import socket
 import struct
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Collection, Generator, Iterator
 from types import FrameType, TracebackType
 from typing import IO, Any, ParamSpec, TypeVar
 
@@ -29,6 +31,8 @@ INTERVAL = 0.1  # seconds between samples while a cell runs
 # A cell that starts with the kernel already past the cap (a large variable
 # left behind) may still grow this much, so `del big` and gc.collect() run.
 SLACK = 8 * 1024 * 1024
+# A cell that ends with the kernel holding this much is told it is near the cap.
+WARN = LIMIT * 4 // 5
 PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 # What the soft limit allows above the cap. Linux counts private writable
 # mappings only (thread stacks included); Darwin counts the whole address
@@ -42,6 +46,10 @@ STOP_WAIT = 1.0
 # How long after the cap interrupted a cell its threads may still run with the
 # kernel past its cap before the kernel restarts instead.
 RESTART_AFTER = 5.0
+# How many of a blocked thread's innermost frames are searched for the socket
+# it waits on: ssl's read holds it as `self`, SocketIO.readinto as
+# `self._sock`, create_connection as `sock`.
+SOCKET_FRAMES = 3
 # The most a read of a large file may take in one call.
 READ_CHUNK = max(1024 * 1024, LIMIT // 8)
 
@@ -101,6 +109,13 @@ def bloated() -> bool:
 def threshold(start: int) -> int:
     """The footprint past which a cell that started at `start` is interrupted."""
     return max(LIMIT, start + SLACK)
+
+
+def warning(start: int) -> int:
+    """The footprint from which a cell that started at `start` is told the
+    kernel is near its cap. A kernel already there is told again only once it
+    has grown by SLACK, so the note is not repeated on every cell."""
+    return WARN if start < WARN else start + SLACK
 
 
 def mebibytes(size: int) -> str:
@@ -190,20 +205,120 @@ def runs_cell_code(frame: FrameType | None) -> bool:
     return False
 
 
-def stop_cell_threads() -> int:
-    """Raises CellMemoryCap in every thread but the main one that is
-    running cell code (a worker a cell started, a pool it fans out over), so
-    an interrupted cell's threads stop growing the kernel too. A thread blocked
-    in a C call gets it when the call returns. Returns how many were hit."""
-    hit = 0
+def cell_threads() -> dict[int, FrameType]:
+    """The innermost frame of every thread but the main one that is running
+    cell code (a worker a cell started, a pool it fans out over), by ident."""
     main = threading.main_thread().ident
-    for ident, frame in sys._current_frames().items():
-        if ident == main or not runs_cell_code(frame):
-            continue
-        hit += ctypes.pythonapi.PyThreadState_SetAsyncExc(
+    return {
+        ident: frame
+        for ident, frame in sys._current_frames().items()
+        if ident != main and runs_cell_code(frame)
+    }
+
+
+def pool_queue(frame: FrameType | None, spare: object) -> queue.SimpleQueue[Any] | None:
+    """The task queue of the ThreadPoolExecutor worker whose stack `frame` is
+    on; None for a thread that is no such worker, or whose executor is `spare`."""
+    import concurrent.futures.thread as pools
+
+    while frame is not None and frame.f_code is not pools._worker.__code__:
+        frame = frame.f_back
+    if frame is None:
+        return None
+    waiting = frame.f_locals.get("work_queue")
+    owner = frame.f_locals.get("executor_reference")
+    if spare is not None and callable(owner) and owner() is spare:
+        return None
+    return waiting if isinstance(waiting, queue.SimpleQueue) else None
+
+
+def cancel_queued(waiting: queue.SimpleQueue[Any]) -> int:
+    """Cancels every task waiting in a ThreadPoolExecutor's queue, as
+    shutdown(cancel_futures=True) does, and leaves the pool open. Returns how
+    many."""
+    cancelled = wakes = 0
+    while True:
+        try:
+            item = waiting.get_nowait()
+        except queue.Empty:
+            break
+        if item is None:
+            wakes += 1  # a worker's signal to look at its executor: put back
+        elif item.future.cancel():
+            cancelled += 1
+    for _ in range(wakes):
+        waiting.put(None)
+    return cancelled
+
+
+def stop_cell_threads(spare: object) -> tuple[int, int]:
+    """Stops every thread running cell code, so an interrupted cell's threads
+    stop growing the kernel too: cancels the tasks queued behind each pool
+    worker, then raises CellMemoryCap in the threads. Returns how many threads
+    were hit and how many tasks cancelled.
+
+    The tasks go first because a worker whose task is stopped takes the next
+    one. A thread blocked in a C call gets the exception when the call
+    returns. The queue of executor `spare` is left alone."""
+    threads = cell_threads()
+    cancelled = 0
+    for frame in threads.values():
+        waiting = pool_queue(frame, spare)
+        if waiting is not None:
+            cancelled += cancel_queued(waiting)
+    hit = sum(
+        ctypes.pythonapi.PyThreadState_SetAsyncExc(
             ctypes.c_ulong(ident), ctypes.py_object(CellMemoryCap)
         )
-    return hit
+        for ident in threads
+    )
+    return hit, cancelled
+
+
+def held_sockets(frame: FrameType | None) -> Iterator[socket.socket]:
+    """The sockets a thread's SOCKET_FRAMES innermost frames hold, as a local
+    or as a local's `_sock`: a blocked read, write or connect keeps its socket
+    there."""
+    for _ in range(SOCKET_FRAMES):
+        if frame is None:
+            return
+        for value in list(frame.f_locals.values()):
+            if not isinstance(value, socket.socket):
+                try:
+                    value = vars(value).get("_sock")
+                except Exception:
+                    continue
+            if isinstance(value, socket.socket):
+                yield value
+        frame = frame.f_back
+
+
+def unblock_cell_threads(seen: set[int], own: Collection[int]) -> int:
+    """Shuts down the sockets the threads running cell code hold, so a blocked
+    read returns and the CellMemoryCap raised into the thread lands. Returns
+    how many sockets were shut down.
+
+    Each thread is unblocked once (`seen` holds their idents): one that blocks
+    again took new work from a pool `stop_cell_threads` could not empty, and
+    ending that would start the work after it. Descriptors in `own` are the
+    kernel's and are left alone."""
+    waiting: dict[int, socket.socket] = {}
+    for ident, frame in cell_threads().items():
+        if ident in seen:
+            continue
+        seen.add(ident)
+        waiting.update((id(held), held) for held in held_sockets(frame))
+    shut = 0
+    for held in waiting.values():
+        if held.fileno() in own:
+            continue
+        try:
+            # Not held.shutdown(): ssl's also drops the object its reader uses.
+            socket.socket.shutdown(held, socket.SHUT_RDWR)
+        except OSError:
+            continue  # closed, or never connected
+        shut += 1
+    return shut
 
 
 def enforce() -> int | None:

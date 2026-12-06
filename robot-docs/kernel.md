@@ -269,6 +269,15 @@ cleanup slack so it can release retained objects.
 [`albedo_spill.relieve`](../python/albedo_spill.py) can move large namespace
 values to disk and replace them with `Paged` handles when memory remains high.
 
+[`albedo_spill.near_cap`](../python/albedo_spill.py) adds a note to the output
+of a cell that ends with the footprint at 80% of the cap or more. The note gives
+the footprint, the cap, and up to three of the largest namespace values of at
+least 1 MiB. A cell that starts at or above that mark gets the note only after
+another 8 MiB of growth. A cell the cap interrupted, or one whose values moved
+to disk, gets those notes instead. The note is written when the cell ends, so it
+helps a later cell. A single cell that grows from below the mark to the cap gets
+only the interrupt.
+
 `albedo_memory.enforce` also sets a soft allocation limit above the starting
 allocation size plus the cap and a platform margin, when supported. It uses
 `RLIMIT_DATA` on Linux and `RLIMIT_AS` on Darwin. This backstop and the sampled
@@ -284,6 +293,37 @@ Under allocation pressure, thread startup can fail before reporting that it
 started, leaving `Thread.start()` waiting. Start worker threads before beginning
 a deliberately allocation-heavy workload.
 
+[`albedo_memory.stop_cell_threads`](../python/albedo_memory.py) first cancels
+the tasks queued behind each `ThreadPoolExecutor` worker that runs cell code,
+then raises the exception. It leaves the pool open. The order matters because a
+worker whose task is stopped takes the next queued task. It does not cancel the
+queue of the event loop's default executor, because the kernel's own
+`asyncio.to_thread` calls wait there.
+
+One second after a memory interrupt, the guard also shuts down the sockets that
+the remaining threads wait on. It does this on each sample while the process is
+over its cap and threads still run cell code.
+[`albedo_memory.unblock_cell_threads`](../python/albedo_memory.py) looks for
+sockets in each thread's three innermost frames, so a blocked read returns and
+the exception lands. The guard does this work because the cell's own thread can
+be waiting for its pool, as it does when leaving `with ThreadPoolExecutor()`.
+The interrupted cell's output reports how many tasks were cancelled and how many
+sockets were shut down.
+
+Keep these limits when changing it:
+
+- Do not shut down a thread's sockets twice. A thread that blocks again took new
+  work from a pool this code cannot empty, and ending that call would start the
+  work after it.
+- Do not shut down the kernel link's descriptors.
+- Only sockets are ended. A thread blocked on a lock, a sleep, or a child
+  process still waits for its call to return.
+
+This code reads CPython internals: the `work_queue` and `executor_reference`
+locals of `concurrent.futures.thread._worker`, and `_sock` attributes. Run the
+[kernel memory tests](../test/harness/kernel_memory_test.py) before changing the
+supported Python version.
+
 The kernel itself starts no thread per cell. Each cell's deadline and background
 timers run as alarms on the two threads that
 [`albedo_alarms`](../python/albedo_alarms.py) starts with the kernel, so a cell
@@ -295,7 +335,8 @@ behind that write.
 [`stop_threads`](../python/albedo_cells.py) can leave a worker to the guard
 after one second if the process is back under its cap. If workers remain after
 five seconds and keep the process over its cap, the foreground cell requests a
-kernel restart. Replacement restores the last saved variables, subject to the
+kernel restart. That happens only for threads the socket shutdown above cannot
+reach. Replacement restores the last saved variables, subject to the
 [saved-state limits](kernel-state.md). Check side effects before rerunning a
 cell, because current objects and background jobs need not survive replacement.
 

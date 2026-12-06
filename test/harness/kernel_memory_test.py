@@ -2,8 +2,10 @@
 
 The cap is the kernel's own: it samples its footprint, interrupts the cell
 past the cap, moves large bindings to disk behind handles that page, and sets
-an allocation limit that refuses one huge allocation. Spills keep a cell's
-whole output in a file past the preview. A defect here kills the kernel with
+an allocation limit that refuses one huge allocation. It tells a cell that
+ends near the cap, and ends the socket reads and queued pool tasks that keep
+an interrupted cell's threads from stopping. Spills keep a cell's whole output
+in a file past the preview. A defect here kills the kernel with
 the user's namespace, or leaves it past its cap. None of it involves the
 daemon, so each case runs in its own kernel process (well under a second to
 start) instead of through a model turn. What does involve the daemon (a
@@ -218,6 +220,52 @@ for size, leave in ((1 << 20, 1 << 20), (1 << 12, 64 * 1024)):
 print("room", room())
 """
 
+# Eight pool workers block reading an HTTP response a listener never sends,
+# with 32 more calls queued behind them, as a fan-out over a slow API sits. The
+# stop raised into a blocked worker lands only when its read returns, and the
+# cell's own thread waits for the pool on its way out of the `with`. The memory
+# is one private mapping touched in a single statement once the workers are
+# parked, so the cap is passed all at once and nothing can be stopped halfway;
+# `_chunk` is no value the kernel could move to disk. Small stacks, and workers
+# started before the mapping, leave room under the allocation limit.
+BLOCKED_POOL = f"""
+import concurrent.futures, mmap, socket, threading, time, urllib.request
+threading.stack_size(256 * 1024)
+server = socket.create_server(("127.0.0.1", 0), backlog=64)
+url = "http://127.0.0.1:%d/" % server.getsockname()[1]
+sent = []
+def fetch(_):
+    sent.append(1)
+    return urllib.request.urlopen(url).read()
+pool = concurrent.futures.ThreadPoolExecutor(8)
+futures = [pool.submit(fetch, i) for i in range(40)]
+while len(sent) < 8:
+    time.sleep(0.01)
+time.sleep(0.3)
+_chunk = mmap.mmap(-1, {CAP}, flags=mmap.MAP_PRIVATE)
+_chunk[::4096] = b"\\1" * len(_chunk[::4096])
+with pool:
+    concurrent.futures.wait(futures)
+"""
+
+# The calls that were queued never started, and nothing is left running.
+BLOCKED_AFTER = """
+import os
+print("pid", os.getpid(), kept, "sent", len(sent),
+      "cancelled", sum(f.cancelled() for f in futures),
+      "running", sum(not f.done() for f in futures))
+"""
+
+# Grows to 4 MiB past the mark where a cell is told the kernel is near its cap,
+# measured by the kernel itself so the baseline does not matter, and well
+# short of the cap. Every page is written so it counts in the footprint.
+NEAR_CAP = """
+import albedo_memory
+big = bytearray(albedo_memory.WARN + (4 << 20) - albedo_memory.footprint())
+big[::4096] = bytes(len(big[::4096]))
+print("grown")
+"""
+
 REMEMBER = 'import os\nkept = "still here"\nprint("pid", os.getpid())'
 # The workers are stopped: what they grew no longer changes.
 RECALL = """
@@ -307,6 +355,26 @@ class KernelMemoryTest(unittest.TestCase):
         after, out = self.pid(kernel, RECALL, hog["output"])
         self.assertIn("still here stopped", out, hog["output"])
         self.assertEqual(before, after, out)
+
+    def test_threads_blocked_on_sockets_are_unblocked_and_the_kernel_kept(self):
+        kernel = self.kernel()
+        before, _ = self.pid(kernel, REMEMBER)
+        blocked = self.cell(kernel, BLOCKED_POOL, "interrupted")
+        # A restart would lose `kept`; the harness has no daemon to do it.
+        self.assertNotIn("restart", blocked, blocked["output"])
+        after, out = self.pid(kernel, BLOCKED_AFTER, blocked["output"])
+        self.assertEqual(before, after, out)
+        self.assertIn("still here sent 8 cancelled 32 running 0", out)
+
+    def test_a_cell_that_ends_near_the_cap_is_told_once(self):
+        kernel = self.kernel()
+        grown = self.cell(kernel, NEAR_CAP)
+        self.assertIn("grown", grown["output"])
+        self.assertIn("of its 96 MiB cap", grown["output"])
+        self.assertIn("Largest values: big (", grown["output"])
+        # Still there, and no larger: the next cell is not told again.
+        quiet = self.cell(kernel, ALIVE)
+        self.assertEqual(quiet["output"].strip(), "alive 1024")
 
     def test_a_cell_stopped_while_it_deletes_a_name_is_interrupted(self):
         self.cell(self.kernel(), DELETE_HOG, "interrupted")
