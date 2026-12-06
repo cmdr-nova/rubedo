@@ -237,8 +237,9 @@ notes.
    `mail.register`. On notification, it rereads its inbox, publishes the queue
    change, and starts a turn when it is at rest and a waiting row requires one.
    A running turn reads the row at its next step or when it ends. An event filed
-   for a burst can restart a request that has not shown output or started a
-   tool, joining that request through the normal steering batch.
+   for a burst can restart a request that is still being prepared or has not
+   shown output or started a tool, joining that request through the normal
+   steering batch.
 3. If the session is not running, `mail.waiting` wakes the registry's
    dispatcher. The dispatcher also runs on its tick, loads each session holding
    a waiting row that starts a turn (`mail.recipients`), and settles the rows of

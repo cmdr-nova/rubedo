@@ -270,6 +270,12 @@ fn active_request_state(state: Int) -> Bool {
   state >= active_request && state < restarting_request
 }
 
+/// Before a request begins, or while it runs without output, a restart can
+/// still fold a new message into it.
+fn restartable_request_state(state: Int) -> Bool {
+  state < max_restarts || active_request_state(state)
+}
+
 fn restarting_request_state(state: Int) -> Bool {
   state >= restarting_request && state < sealed_request
 }
@@ -295,10 +301,9 @@ pub fn begin_request(latch: Latch) -> Request {
 pub fn request_restartable(run: Run) -> Bool {
   case run.work {
     Turn(..) ->
-      run.opened
-      && !run.cancelled
+      !run.cancelled
       && !raised(run.stop)
-      && active_request_state(get(run.stop, request_gate))
+      && restartable_request_state(get(run.stop, request_gate))
     _ -> False
   }
 }
@@ -307,12 +312,8 @@ pub fn restart_request(run: Run) -> Nil {
   use <- bool.guard(!request_restartable(run), Nil)
   let state = get(run.stop, request_gate)
   case
-    active_request_state(state)
-    && advance_request(
-      run.stop,
-      state,
-      restarting_request + state - active_request,
-    )
+    restartable_request_state(state)
+    && advance_request(run.stop, state, restarting_request + restarts(state))
   {
     True -> send(run.pid, #(atom.create("albedo_run_restart_request")))
     False -> Nil

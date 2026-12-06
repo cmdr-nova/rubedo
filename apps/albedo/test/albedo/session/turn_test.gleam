@@ -5,6 +5,7 @@ import albedo_sdk/compaction
 import albedo_sdk/session_info
 import gleam/erlang/process
 import gleam/int
+import gleam/list
 import gleam/option.{None, Some}
 import gleeunit/should
 
@@ -98,8 +99,6 @@ pub fn only_the_request_or_the_restart_can_win_test() -> Nil {
   int.range(from: 0, to: 5, with: Nil, run: fn(_, index) {
     let request = turn.begin_request(active.stop)
     turn.claim_request(request, fn() { False }) |> should.be_true
-    turn.restart_request(active)
-    turn.take_request_restart(active.stop) |> should.be_false
 
     let request = turn.begin_request(active.stop)
     turn.request_restartable(active) |> should.equal(index < 3)
@@ -126,6 +125,34 @@ pub fn only_the_request_or_the_restart_can_win_test() -> Nil {
   turn.begin_request(visible.stop)
   turn.request_restartable(visible) |> should.be_false
   process.demonitor_process(visible.monitor)
+}
+
+// A follow-up restarts the turn's request whether it lands while the worker
+// still prepares it or while the model thinks, and either way the provider's
+// answer to the stale request is never claimed.
+pub fn a_follow_up_restarts_a_preparing_or_thinking_request_test() -> Nil {
+  [False, True]
+  |> list.each(fn(thinking) {
+    let active = run("run", turn.Turn(None))
+    let begin = fn() {
+      case thinking {
+        True -> Some(turn.begin_request(active.stop))
+        False -> None
+      }
+    }
+    let early = begin()
+    turn.request_restartable(active) |> should.be_true
+    turn.restart_request(active)
+    turn.request_restartable(active) |> should.be_false
+    let request =
+      option.lazy_unwrap(early, fn() { turn.begin_request(active.stop) })
+    turn.restart_pending(active.stop) |> should.be_true
+    turn.claim_request(request, fn() { True }) |> should.be_false
+    turn.take_request_restart(active.stop) |> should.be_true
+    // the rebuilt request prepares again, so the next follow-up restarts it.
+    turn.request_restartable(active) |> should.be_true
+    process.demonitor_process(active.monitor)
+  })
 }
 
 pub fn user_stop_beats_a_pending_request_restart_test() -> Nil {
