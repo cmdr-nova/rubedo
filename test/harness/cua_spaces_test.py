@@ -35,8 +35,8 @@ F = spaces._Field
 
 class PreloadTest(unittest.TestCase):
     def test_a_kernel_loads_cua_spaces_only_when_spaces_is_used(self):
-        """Every kernel loads the cua plugin, and importing cua_spaces with it
-        cost each one about 350 KB of heap for a binding few sessions use."""
+        """Importing cua_spaces with the cua plugin cost each kernel that loads
+        the plugin about 350 KB of heap, whether or not it uses Spaces."""
         kernel = Kernel(modules=("cua",))
         self.addCleanup(kernel.close)
         loaded = "print('albedo_plugins.cua_spaces' in sys.modules)"

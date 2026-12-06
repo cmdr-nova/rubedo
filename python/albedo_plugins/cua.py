@@ -1154,8 +1154,8 @@ class Cua:
 
     @functools.cached_property
     def spaces(self) -> cua_spaces.Spaces:
-        """Cua Spaces over cua-spacesd. Its module loads on first use: every
-        kernel loads this plugin and few sessions use Spaces."""
+        """Cua Spaces over cua-spacesd. Its module loads on first use: a
+        session that drives the desktop need not pay for the Spaces client."""
         from albedo_plugins import cua_spaces
 
         return cua_spaces.Spaces()
