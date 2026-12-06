@@ -248,7 +248,9 @@ notes.
 4. A session reads its inbox when it loads, and starts a turn when a waiting row
    requires one.
 5. The commit that writes a row into the transcript marks it delivered
-   (`mail.receive`).
+   (`mail.receive`). A row withdrawn after a new turn took it fails that commit;
+   the session then starts the turn again with the rows that still wait, without
+   reporting a blocked inbox (`withdrawn_since_taken`).
 
 Children that fail together land in one turn. A resting parent waits 400 ms
 after a child's failure letter arrives so failure letters from sibling children
