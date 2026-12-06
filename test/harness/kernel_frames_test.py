@@ -181,10 +181,13 @@ class KernelFramesTest(unittest.TestCase):
             literals | produced,
             incoming | outgoing | UNTYPED_OBSERVATIONS,
         )
-        # Job view replies copy the request's type instead of using a literal.
+        # Job view replies copy the request's type instead of using a literal,
+        # and remote.py sends its own `job_list` to the remote kernel.
+        job_views = {"job_list", "job_read"}
         self.assertEqual(
-            (literals - incoming - REMOTE_REPLIES) | (literals & outgoing & incoming),
-            consumed - {"job_list", "job_read"},
+            ((literals - incoming - REMOTE_REPLIES) | (literals & outgoing & incoming))
+            - job_views,
+            consumed - job_views,
         )
 
 
