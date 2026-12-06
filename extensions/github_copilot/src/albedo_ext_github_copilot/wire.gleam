@@ -315,40 +315,32 @@ pub fn encode_responses(
   )
 }
 
-/// The lease Copilot's Anthropic route honours on a cache write, measured
-/// there on 2026-11-09: a marked request wrote hour-long entries, and the next
-/// identical one read them back.
-pub const cache_ttl_seconds = 3600
+/// How long Copilot keeps a marked prefix cached. An hour costs 2× the input
+/// price where five minutes costs 1.25×, and the last message changes every
+/// turn. VS Code's Copilot client uses five minutes by default, so albedo does
+/// too.
+pub const cache_ttl_seconds = 300
 
 /// What `encode_messages` marks, as the request ledger records it.
 pub fn cache_marks(request: Request) -> List(types.CacheMark) {
-  messages_request.cache_marks(request, messages_cache_ttl(request.model))
+  messages_request.cache_marks(request, cache_ttl_seconds)
 }
 
 /// A ChatCompletions-projected request as a Copilot `/v1/messages` exchange.
 /// Copilot authorizes its Anthropic route with the bearer token, not
-/// `x-api-key`, and takes Claude Code's interleaved-thinking beta. Marked
-/// prefixes need the extended-TTL beta as well, which Copilot accepts.
+/// `x-api-key`, and takes Claude Code's interleaved-thinking beta. Five-minute
+/// cache writes need no beta.
 pub fn encode_messages(
   client: Client,
   request: Request,
 ) -> Result(albedo_openai.Exchange, Error) {
   use body <- result.map(messages_request.encode_body_cached(
     request,
-    messages_cache_ttl(request.model),
+    cache_ttl_seconds,
   ))
   let headers = [
     #("anthropic-version", "2023-06-01"),
-    #(
-      "anthropic-beta",
-      case
-        request.options.cache
-        && messages_cache_ttl(request.model) == cache_ttl_seconds
-      {
-        True -> "interleaved-thinking-2025-05-14,extended-cache-ttl-2025-04-11"
-        False -> "interleaved-thinking-2025-05-14"
-      },
-    ),
+    #("anthropic-beta", "interleaved-thinking-2025-05-14"),
     ..headers(client, request)
   ]
   albedo_openai.Exchange(
@@ -361,13 +353,6 @@ pub fn encode_messages(
     True,
     refusal:,
   )
-}
-
-fn messages_cache_ttl(model: String) -> Int {
-  case family_route(served_key(model)) {
-    MessagesRoute -> cache_ttl_seconds
-    _ -> 300
-  }
 }
 
 fn base(client: Client) -> String {

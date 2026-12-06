@@ -499,11 +499,10 @@ class GithubCopilotTests(unittest.TestCase):
         self.assertEqual(request["authorization"], f"Bearer {COPILOT_TOKEN}")
         headers = request["headers"]
         self.assertEqual(headers["anthropic-version"], "2023-06-01")
-        self.assertEqual(
-            headers["anthropic-beta"],
-            "interleaved-thinking-2025-05-14,extended-cache-ttl-2025-04-11",
-        )
+        self.assertEqual(headers["anthropic-beta"], "interleaved-thinking-2025-05-14")
         self.assertNotIn("x-api-key", headers)
+        # Five-minute writes only: no 1h ttl in the body.
+        self.assertNotIn('"ttl"', json.dumps(request["request"]))
         self.assertEqual(request["request"]["model"], MESSAGES_MODEL)
         # The catalogue's ceiling, not the wire's 8192 default: a long answer
         # must not be cut off for a budget the turn never named.

@@ -187,15 +187,15 @@ fn body_text(exchange: albedo_openai.Exchange) -> String {
   text
 }
 
-/// Copilot writes hour-long entries, as its Messages route was measured to,
-/// and the ledger must name exactly the breakpoints the body carries.
+/// Copilot's cache marks use a five-minute lifetime, and the ledger must name
+/// the same marks the body carries.
 pub fn copilot_messages_marks_match_the_body_test() -> Nil {
   use request <- list.each(requests())
   let assert Ok(exchange) =
     copilot.encode_messages(copilot_client(), limited(request))
   let assert Ok(encoded) = encoded_marks(body_text(exchange))
   assert declared_marks(copilot.cache_marks(request)) == encoded
-  assert list.all(encoded, fn(mark) { mark.1 == 3600 })
+  assert list.all(encoded, fn(mark) { mark.1 == 300 })
   assert { encoded == [] } == !request.options.cache
 }
 
