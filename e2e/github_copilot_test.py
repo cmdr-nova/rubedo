@@ -40,6 +40,10 @@ OVERLAY_MODEL = "gemini-3.8-flash"  # models.dev describes it differently
 LISTED_CHAT_MODEL = "grok-code-chat"
 RESPONSES_MODEL = "gpt-5.4-luna"
 MESSAGES_MODEL = "claude-haiku-5.5"
+# Its long-context tier costs more than its default tier.
+COSTLIER_TIER_MODEL = "gemini-3.1-pro"
+# Its long-context tier costs the same, so the whole window applies.
+SAME_PRICE_MODEL = "claude-opus-5"
 
 # The Copilot API's own model list: what the account may pick, and what each
 # model is served on.
@@ -111,6 +115,68 @@ API_MODELS = {
             },
         },
         {
+            "id": COSTLIER_TIER_MODEL,
+            "name": "Gemini 3.1 Pro",
+            "version": "2026-02-19",
+            "model_picker_enabled": True,
+            "supported_endpoints": ["/chat/completions"],
+            "capabilities": {
+                "family": "gemini",
+                "limits": {
+                    "max_context_window_tokens": 1048576,
+                    "max_output_tokens": 65536,
+                    "max_prompt_tokens": 1048576,
+                },
+                "supports": {"tool_calls": True},
+            },
+            "billing": {
+                "token_prices": {
+                    "batch_size": 1000000,
+                    "default": {
+                        "max_prompt_tokens": 200000,
+                        "input_price": 2.0,
+                        "output_price": 12.0,
+                    },
+                    "long_context": {
+                        "max_prompt_tokens": 1048576,
+                        "input_price": 4.0,
+                        "output_price": 18.0,
+                    },
+                }
+            },
+        },
+        {
+            "id": SAME_PRICE_MODEL,
+            "name": "Claude Opus 5",
+            "version": "2026-09-01",
+            "model_picker_enabled": True,
+            "supported_endpoints": ["/v1/messages"],
+            "capabilities": {
+                "family": "claude",
+                "limits": {
+                    "max_context_window_tokens": 1000000,
+                    "max_output_tokens": 128000,
+                    "max_prompt_tokens": 1000000,
+                },
+                "supports": {"tool_calls": True},
+            },
+            "billing": {
+                "token_prices": {
+                    "batch_size": 1000000,
+                    "default": {
+                        "max_prompt_tokens": 264000,
+                        "input_price": 15.0,
+                        "output_price": 75.0,
+                    },
+                    "long_context": {
+                        "max_prompt_tokens": 1000000,
+                        "input_price": 15.0,
+                        "output_price": 75.0,
+                    },
+                }
+            },
+        },
+        {
             "id": LISTED_CHAT_MODEL,
             "name": "Grok Code",
             "version": "2026-07-15",
@@ -154,6 +220,12 @@ MODELS_DEV = {
                 "reasoning_options": [
                     {"type": "effort", "values": ["low", "medium", "high"]}
                 ],
+            },
+            # The whole window: a session that read only models.dev would
+            # start past the default tier and cross the price boundary.
+            COSTLIER_TIER_MODEL: {
+                "id": COSTLIER_TIER_MODEL,
+                "limit": {"context": 1048576, "output": 65536},
             },
             MESSAGES_MODEL: {
                 "id": MESSAGES_MODEL,
@@ -604,6 +676,72 @@ class GithubCopilotTests(unittest.TestCase):
         self.assertTrue(request["path"].endswith("/responses"), request["path"])
         self.assertEqual(request["request"]["reasoning"]["effort"], "high")
 
+    def test_a_long_context_tier_that_costs_more_applies_only_when_raised(
+        self,
+    ) -> None:
+        """A long-context tier that costs more applies only after /raise-cap.
+
+        The session starts at the default tier's prompt budget, so compaction
+        keeps the prompt under the tier's limit. The model's whole window stays
+        available to /raise-cap. A long-context tier with the same prices
+        changes nothing.
+        """
+        app, provider = self.start(
+            COSTLIER_TIER_MODEL,
+            [text("from gemini")],
+            token="github-fixture-priced",
+        )
+        endpoint = urllib.parse.quote(provider.url, safe="")
+        with app.api(
+            f"/models?provider=github-copilot&endpoint={endpoint}"
+        ) as response:
+            listed = {item["id"]: item for item in json.load(response)["items"]}
+
+        costlier = listed[COSTLIER_TIER_MODEL]
+        self.assertEqual(costlier["default_context_tokens"], 200000)
+        self.assertEqual(costlier["max_context_tokens"], 1048576)
+
+        same = listed[SAME_PRICE_MODEL]
+        self.assertEqual(same["default_context_tokens"], 1000000)
+        self.assertIsNone(same["max_context_tokens"])
+
+    def test_a_session_started_without_a_listing_starts_under_the_tier(
+        self,
+    ) -> None:
+        """A saved profile resolves the tier the account's list describes.
+
+        Nothing here calls /models: the session's own first request is what
+        fetches the list. models.dev names the whole window, so a session that
+        read models.dev alone would start at 1048576 and cross the price
+        boundary without the user raising the cap.
+        """
+        app, provider = self.start(
+            COSTLIER_TIER_MODEL,
+            [text("first"), text("second")],
+            token="github-fixture-tier",
+        )
+        session = app.session()
+
+        def window() -> dict[str, Any]:
+            with app.api(f"/sessions/{session}/context-window") as response:
+                return json.load(response)
+
+        self.ask(app, session, "how wide is this window")
+        self.assertEqual(window()["effective_context_tokens"], 200000)
+
+        with app.api("/settings/models") as response:
+            json.load(response)
+            etag = response.headers["ETag"]
+        with app.api(
+            "/settings/models",
+            {"raised_caps": {COSTLIER_TIER_MODEL: True}},
+            method="PATCH",
+            headers={"If-Match": etag},
+        ) as response:
+            response.read()
+        self.ask(app, session, "and now")
+        self.assertEqual(window()["effective_context_tokens"], 1048576)
+
     def acp(
         self, client: AcpClient, method: str, params: dict[str, Any]
     ) -> dict[str, Any]:
@@ -628,6 +766,8 @@ class GithubCopilotTests(unittest.TestCase):
                     MESSAGES_MODEL,
                     FRESH_MODEL,
                     OVERLAY_MODEL,
+                    COSTLIER_TIER_MODEL,
+                    SAME_PRICE_MODEL,
                     LISTED_CHAT_MODEL,
                 ]
             ),

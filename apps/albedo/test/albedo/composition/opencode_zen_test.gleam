@@ -183,6 +183,7 @@ pub fn zen_reused_upstream_selects_the_lane_for_each_sent_model_test() -> Nil {
             key_environment.empty(),
             harness.unscoped(ledger),
           ),
+          None,
         )
       list.each(sends, fn(send) {
         let #(model, key, tools) = send

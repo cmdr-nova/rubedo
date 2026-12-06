@@ -594,7 +594,7 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
     extension.fast_mode(installed, model_ctx)
   let assert Error(_) = extension.cyber_catalog(installed, model_ctx)
   let assert Error(_) = extension.cyber_access(installed, model_ctx)
-  let assert Error(_) = extension.upstream(installed, model_ctx)
+  let assert Error(_) = extension.upstream(installed, model_ctx, None)
 
   // Ensure none of the gated extension callbacks ran.
   assert process.receive(reached, 0) == Error(Nil)
@@ -1324,7 +1324,7 @@ pub fn count_uses_the_resolved_route_and_restores_the_callers_route_test() -> Ni
       tables: [],
       uses: [],
     )
-  let assert Ok(upstream) = extension.upstream([ext], context)
+  let assert Ok(upstream) = extension.upstream([ext], context, None)
   let assert Some(count) = upstream.count
   network_context.with_route(other, fn() {
     assert count(types.Request("model", None, [], [], None, types.defaults))

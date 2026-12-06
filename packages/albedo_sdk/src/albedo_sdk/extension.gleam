@@ -3180,12 +3180,37 @@ pub fn cyber_access(
   |> result.unwrap(Ok(False))
 }
 
+/// Fetch, at most once per endpoint, the list a catalog derives its per-model
+/// facts from: the api a gateway serves a model on, the price tier its window
+/// starts under. A session that never lists models would otherwise resolve
+/// against facts no fetch has written and take the catalog's name-based
+/// fallback for an answer. Waits on the shared fetch only while nothing is
+/// saved, as a listing's first fetch does, and keeps the catalog's fallback
+/// when the fetch fails.
+fn prime_catalog(
+  installed: List(Extension),
+  context: ModelContext,
+  endpoint: Option(String),
+) -> Nil {
+  case
+    list.filter(catalogs(installed), fn(entry) { entry.0 == context.provider })
+  {
+    [#(owner, catalog), ..] -> {
+      let _ =
+        listed(owner, catalog.list(context.provider, endpoint, context.keys))
+      Nil
+    }
+    [] -> Nil
+  }
+}
+
 /// Resolve an upstream through providers in the supplied extension order.
 /// The first `Some` result wins, including an error. Return an error if no
 /// provider handles the context. Resolution may perform credential I/O.
 pub fn upstream(
   installed: List(Extension),
   context: ModelContext,
+  endpoint: Option(String),
 ) -> Result(Upstream, String) {
   use _ <- result.try(storage.require_host(
     context.storage,
@@ -3193,6 +3218,7 @@ pub fn upstream(
   ))
   use route <- result.try(model_route(context))
   use <- network_context.with_route(route)
+  prime_catalog(installed, context, endpoint)
   extension_values(installed, fn(extension, plugin) {
     case plugin {
       ModelProviderPlugin(provider) ->
@@ -3228,6 +3254,8 @@ pub fn upstream(
   })
 }
 
+/// The base url the session's profile saves, when it names one: the host a
+/// catalog's list must be fetched from, not the provider's default.
 fn model_route(context: ModelContext) -> Result(route.Route, String) {
   network.resolve_model(context.profile, network.Extension(context.provider))
 }

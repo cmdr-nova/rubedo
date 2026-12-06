@@ -2569,6 +2569,17 @@ pub fn cyber_access(
   )
 }
 
+/// The base url a saved profile names for its provider.
+fn profile_endpoint(home: String, profile: String) -> Option(String) {
+  configuration.settings(
+    home,
+    profile,
+    decode.optional_field("baseUrl", "", decode.string, decode.success),
+  )
+  |> result.unwrap("")
+  |> extension.clean_endpoint
+}
+
 pub fn profile_efforts(
   runtime: Runtime,
   home: String,
@@ -2881,7 +2892,8 @@ pub fn upstream(
     Some(_) -> Error(Other("unsupported cyber_access"))
   })
   use upstream <- result.map(
-    extension.upstream(selected, context) |> result.map_error(Other),
+    extension.upstream(selected, context, profile_endpoint(home, profile))
+    |> result.map_error(Other),
   )
   let info =
     extension.model_info(

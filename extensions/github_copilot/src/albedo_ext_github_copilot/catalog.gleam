@@ -33,10 +33,21 @@ import gleam/string
 
 pub const provider_name = "github-copilot"
 
+/// The shape of what a `/models` fetch derives. It names both the facts file
+/// and the cached list, so a home that saved either one under an older shape
+/// fetches once more rather than resolving a price tier it cannot see: a
+/// facts file without the tier budget is never read as if it had none.
+const facts_version = 2
+
 /// What the account's list says about a model's limits, not its endpoints.
 type Facts {
   Facts(
+    /// The model's whole window.
     context_tokens: Option(Int),
+    /// The prompt budget of the default price tier, which is the window
+    /// compaction targets. `None` when no long-context tier costs more, so
+    /// the whole window applies.
+    default_tokens: Option(Int),
     max_output_tokens: Option(Int),
     /// Spelled as the API spells them.
     efforts: List(String),
@@ -73,9 +84,11 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 
 /// A model models.dev has no row for, from the account's list alone.
 fn listed_model(id: String, facts: Facts) -> extension.ModelInfo {
+  let #(context_tokens, max_context_tokens) = windows(facts)
   extension.ModelInfo(
     ..extension.blank_model(id, provider_name),
-    context_tokens: facts.context_tokens,
+    context_tokens:,
+    max_context_tokens:,
     max_output_tokens: facts.max_output_tokens,
     source: "the account's model list",
     efforts: types.parse_efforts(facts.efforts),
@@ -87,10 +100,12 @@ fn with_listed_facts(
   info: extension.ModelInfo,
   facts: Facts,
 ) -> extension.ModelInfo {
+  let #(context_tokens, max_context_tokens) = windows(facts)
   let merged =
     extension.ModelInfo(
       ..info,
-      context_tokens: option.or(facts.context_tokens, info.context_tokens),
+      context_tokens: option.or(context_tokens, info.context_tokens),
+      max_context_tokens: option.or(max_context_tokens, info.max_context_tokens),
       max_output_tokens: option.or(
         facts.max_output_tokens,
         info.max_output_tokens,
@@ -110,6 +125,17 @@ fn with_listed_facts(
   }
 }
 
+/// The window a session starts with, and the whole window when long context
+/// costs more. `/raise-cap` raises the window to the whole one.
+fn windows(facts: Facts) -> #(Option(Int), Option(Int)) {
+  let start = option.or(facts.default_tokens, facts.context_tokens)
+  let whole = case facts.default_tokens, facts.context_tokens {
+    Some(default), Some(context) if context > default -> Some(context)
+    _, _ -> None
+  }
+  #(start, whole)
+}
+
 /// The models the signed-in account may pick that can call tools, or
 /// models.dev's list until the API answers.
 fn list_models(
@@ -124,7 +150,10 @@ fn list_models(
   case accounts.discovery_account(home, keys) {
     Ok(account) ->
       extension.Remote(
-        url <> "\u{0000}" <> accounts.identity(credentials.value(account)),
+        "v2:"
+          <> url
+          <> "\u{0000}"
+          <> accounts.identity(credentials.value(account)),
         fn() { models(home, account, url) },
         fallback,
       )
@@ -227,7 +256,9 @@ fn endpoints_file(api: String) -> String {
 
 /// The facts file for `api`, hashed like `endpoints_file`.
 fn facts_file(api: String) -> String {
-  "github-copilot-facts-"
+  "github-copilot-facts-v"
+  <> int.to_string(facts_version)
+  <> "-"
   <> digest.hex(digest.sha256(<<string.trim(api):utf8>>))
   <> ".json"
 }
@@ -240,20 +271,87 @@ fn listed_facts(rows: List(ModelRow)) -> Dict(String, Facts) {
 
 fn listed_facts_row(row: ModelRow) -> Result(#(String, Facts), Nil) {
   let item = row.data
+  let context_tokens =
+    positive(item, ["capabilities", "limits", "max_context_window_tokens"])
+  let prompt_tokens =
+    positive(item, ["capabilities", "limits", "max_prompt_tokens"])
+  let max_output_tokens =
+    positive(item, ["capabilities", "limits", "max_output_tokens"])
+  let whole = option.or(context_tokens, prompt_tokens)
   let facts =
     Facts(
-      context_tokens: positive(item, [
-        "capabilities", "limits", "max_context_window_tokens",
-      ]),
-      max_output_tokens: positive(item, [
-        "capabilities", "limits", "max_output_tokens",
-      ]),
+      context_tokens: whole,
+      default_tokens: default_tokens(item, whole, prompt_tokens),
+      max_output_tokens:,
       efforts: texts(item, ["capabilities", "supports", "reasoning_effort"]),
     )
-  case facts == Facts(None, None, []) {
+  case facts == Facts(None, None, None, []) {
     True -> Error(Nil)
     False -> Ok(#(row.key, facts))
   }
+}
+
+/// The prompt budget of the default price tier, capped at the model's whole
+/// window. A session compacts at 80% of that budget, which keeps an ordinary
+/// prompt under the tier's limit. Compaction is a target, not a hard limit:
+/// Copilot publishes no token count, and a prompt already past the budget is
+/// sent as it is. A long-context tier with the same prices returns `None`, and
+/// the whole window applies.
+fn default_tokens(
+  item: Dynamic,
+  whole: Option(Int),
+  prompt_tokens: Option(Int),
+) -> Option(Int) {
+  case long_context_costs_more(item) {
+    False -> None
+    True -> {
+      let prompt =
+        positive(item, [
+          "billing", "token_prices", "default", "max_prompt_tokens",
+        ])
+        |> option.or(prompt_tokens)
+      use prompt <- option.then(prompt)
+      Some(case whole {
+        Some(whole) -> int.min(prompt, whole)
+        None -> prompt
+      })
+    }
+  }
+}
+
+/// Whether the card's long-context tier costs more than its default tier,
+/// for input or output. A missing tier, or one with the same prices, returns
+/// `False`.
+fn long_context_costs_more(item: Dynamic) -> Bool {
+  let base = ["billing", "token_prices", "default"]
+  let long = ["billing", "token_prices", "long_context"]
+  more_than(
+    price(item, list.append(long, ["input_price"])),
+    price(item, list.append(base, ["input_price"])),
+  )
+  || more_than(
+    price(item, list.append(long, ["output_price"])),
+    price(item, list.append(base, ["output_price"])),
+  )
+}
+
+fn more_than(long: Option(Float), base: Option(Float)) -> Bool {
+  case long, base {
+    Some(long), Some(base) -> long >. base
+    _, _ -> False
+  }
+}
+
+/// A price at `path`, whether the card writes it as an integer or a float.
+fn price(item: Dynamic, path: List(String)) -> Option(Float) {
+  decode.run(
+    item,
+    decode.at(
+      path,
+      decode.one_of(decode.float, [decode.map(decode.int, int.to_float)]),
+    ),
+  )
+  |> option.from_result
 }
 
 fn positive(row: Dynamic, path: List(String)) -> Option(Int) {
@@ -317,6 +415,7 @@ fn save_facts(home: String, api: String, facts: Dict(String, Facts)) -> Nil {
     json.dict(facts, fn(id) { id }, fn(facts) {
       json.object([
         #("context", json.nullable(facts.context_tokens, json.int)),
+        #("default", json.nullable(facts.default_tokens, json.int)),
         #("output", json.nullable(facts.max_output_tokens, json.int)),
         #("efforts", json.array(facts.efforts, json.string)),
       ])
@@ -335,6 +434,11 @@ fn facts_decoder() -> decode.Decoder(Facts) {
     None,
     decode.optional(decode.int),
   )
+  use default_tokens <- decode.optional_field(
+    "default",
+    None,
+    decode.optional(decode.int),
+  )
   use max_output_tokens <- decode.optional_field(
     "output",
     None,
@@ -345,5 +449,10 @@ fn facts_decoder() -> decode.Decoder(Facts) {
     [],
     decode.list(decode.string),
   )
-  decode.success(Facts(context_tokens, max_output_tokens, efforts))
+  decode.success(Facts(
+    context_tokens,
+    default_tokens,
+    max_output_tokens,
+    efforts,
+  ))
 }

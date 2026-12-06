@@ -222,9 +222,15 @@ argument. A remote listing that discovers an environment key passes it on, and
 other catalogs ignore it. Its cache stores lists separately from the general
 catalog, in the `albedo_model_lists` registry table and
 `$ALBEDO_HOME/model-lists`, and applies success and failure expiry periods. The
-registry uses the cache file path as its key, so different homes do not share a
-list or its in-flight fetch. Consumers must handle a missing or unavailable
-list. Explicit refetches join a fetch already running for the same entry. The
+host asks the resolved provider's catalog for its listing before that provider
+resolves a request, and runs a remote one through `model_lists`. A session
+started from a saved profile therefore still resolves against the facts the last
+fetch wrote, without opening the model picker: its first request fetches the
+list once when nothing is saved, waits as a listing does, and keeps the
+catalog's fallback when that fetch fails. The registry uses the cache file path
+as its key, so different homes do not share a list or its in-flight fetch.
+Consumers must handle a missing or unavailable list. Explicit refetches join a
+fetch already running for the same entry. The
 [proxy](../extensions/proxy/README.md) uses one saved-profile snapshot to list
 models, choose endpoints, and resolve profile efforts. Bedrock reads its API
 mode from the decoded profile supplied by the runtime.
@@ -306,6 +312,14 @@ inheriting its profile's level is refused (clients report the model as not
 accepted). Copilot ignores blank model IDs. When a hidden row and a selectable
 row share an ID after trimming whitespace and folding case, only selectable rows
 supply that model's facts and routes.
+
+When the card's long-context price tier costs more than its default tier, the
+facts file also carries the default tier's prompt budget. A session starts its
+compaction window at that budget, which keeps an ordinary prompt under the
+tier's limit. Compaction is a target rather than a hard prompt limit: Copilot
+publishes no token count, and a prompt already larger than the budget is sent as
+it is. The model's whole window remains the cap that `/raise-cap` can raise to.
+A long-context tier with the same prices changes nothing.
 
 Codex reads `codex-models.json` from the correctly encoded home path. If that
 file is absent, it checks the legacy path that treated UTF-8 bytes as Unicode
