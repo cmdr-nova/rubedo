@@ -333,6 +333,11 @@ pre code {
   color: var(--ink);
   white-space: pre;
 }
+pre.shell .line:not(:empty)::before {
+  content: '$ ';
+  color: var(--faint);
+  user-select: none;
+}
 article[data-page='model-tools.md'] pre code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

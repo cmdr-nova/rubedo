@@ -210,9 +210,18 @@ function render(markdown, currentFile) {
         const language = highlighter.getLoadedLanguages().includes(lang)
           ? lang
           : 'text';
+        // Shell blocks hold one command per line, each shown after a prompt.
+        const shell = lang === 'sh' && {
+          pre(node) {
+            this.addClassToHast(node, 'shell');
+          },
+        };
         return (
-          highlighter.codeToHtml(text, { lang: language, theme: 'madoromi' }) +
-          '\n'
+          highlighter.codeToHtml(text, {
+            lang: language,
+            theme: 'madoromi',
+            transformers: shell ? [shell] : [],
+          }) + '\n'
         );
       },
       // A picture beside <name>.png called <name>-light.png is shown on the light page.
