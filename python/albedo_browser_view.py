@@ -41,7 +41,7 @@ from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from albedo_plugins.ws import ConnectionClosed, SimpleWebSocketClient
+from albedo_ws import ConnectionClosed, SimpleWebSocketClient
 
 FRAME_TEXT = 0
 FRAME_BINARY = 1
