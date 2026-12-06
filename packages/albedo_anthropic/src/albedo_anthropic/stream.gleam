@@ -240,8 +240,14 @@ fn start(
     }
     _ -> None
   }
+  let events = case block {
+    Some(Tool(index, id, name, _)) if id != "" && name != "" -> [
+      types.CallStarted(index, id, name),
+    ]
+    _ -> []
+  }
   case block {
-    Some(block) -> emit(State(..state, blocks: [block, ..state.blocks]), [])
+    Some(block) -> emit(State(..state, blocks: [block, ..state.blocks]), events)
     None -> emit(state, [])
   }
 }

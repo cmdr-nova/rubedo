@@ -436,15 +436,17 @@ fn block_event(
         [_] -> Ok(Opaque(start))
         _ -> Error(invalid("invalid content block start union"))
       })
-      Ok(
-        #(
-          State(
-            ..state,
-            blocks: dict.insert(state.blocks, index, Builder(block, False)),
-          ),
-          [],
+      let events = case block {
+        Tool(id, name, ..) -> [types.CallStarted(index, id, name)]
+        _ -> []
+      }
+      Ok(#(
+        State(
+          ..state,
+          blocks: dict.insert(state.blocks, index, Builder(block, False)),
         ),
-      )
+        events,
+      ))
     }
     "contentBlockStop" -> {
       use builder <- result.try(

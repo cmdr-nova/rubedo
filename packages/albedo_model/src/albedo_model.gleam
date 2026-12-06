@@ -1165,6 +1165,10 @@ pub type Event {
   TextDelta(output_index: Int, content_index: Int, text: String)
   /// Reasoning text, streamed separately from the user-visible answer.
   ThinkingDelta(text: String)
+  /// A tool call's id and name, sent once before its argument fragments when
+  /// the provider names them. The id is the one the turn's `tool_calls` give
+  /// the call at this output index, if the turn publishes it.
+  CallStarted(output_index: Int, id: String, name: String)
   /// A fragment of a call's arguments; name is the tool it calls, or empty
   /// until the provider has said.
   ArgumentsDelta(output_index: Int, name: String, text: String)

@@ -813,6 +813,7 @@ pub fn delta(reply: Reply, event: types.Event) -> Option(Json) {
     types.ThinkingDelta(text) ->
       Some(chunk(reply, [#("reasoning_content", json.string(text))], None))
     types.ArgumentsDelta(..)
+    | types.CallStarted(..)
     | types.Started(_)
     | types.Responded(_)
     | types.RefusalHeaders(..)

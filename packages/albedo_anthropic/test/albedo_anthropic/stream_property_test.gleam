@@ -3,7 +3,10 @@
 //// or tool input lost, doubled, or misordered across deltas and interleaved
 //// block indices; a signed thinking block replayed without its signature or
 //// out of place; usage from `message_start` or `message_delta` dropped; and a
-//// stream that broke off, or failed, yielding a turn. The encoder writes the
+//// stream that broke off, or failed, yielding a turn; and a call announced
+//// with an id other than the one its turn publishes, or after its first
+//// argument fragment, which a client relaying the stream would then see
+//// under the wrong id. The encoder writes the
 //// event shapes of Anthropic's streaming reference, independently of the
 //// reducer.
 
@@ -42,7 +45,8 @@ pub fn a_messages_stream_reads_back_the_blocks_it_encodes_test_() -> albedo_prop
       300,
       qcheck.tuple2(message(), qcheck.bool()),
     )
-    let #(result, text, thinking) = read(encode(message, interleave), True)
+    let #(result, text, thinking, calls) =
+      read(encode(message, interleave), True)
     let assert Ok(turn) = result as "a complete stream failed"
     let texts =
       list.filter_map(message.blocks, fn(block) {
@@ -70,6 +74,11 @@ pub fn a_messages_stream_reads_back_the_blocks_it_encodes_test_() -> albedo_prop
     assert string.length(text) == string.length(string.concat(texts))
     assert string.length(thinking) == string.length(string.concat(thoughts))
     assert turn.tool_calls == tools
+    assert announced_before_arguments(calls)
+    assert list.map(turn.call_indices, fn(binding) {
+        list.key_find(announcements(calls), binding.1)
+      })
+      == list.map(tools, fn(call) { Ok(#(call.id, call.name)) })
     assert turn.finish
       == case message.stop, tools {
         "max_tokens", _ -> types.LengthLimit
@@ -120,7 +129,7 @@ pub fn a_cut_or_failed_messages_stream_yields_no_turn_test_() -> albedo_property
         ])
       False -> kept
     }
-    let #(result, _, _) = read(kept, True)
+    let #(result, _, _, _) = read(kept, True)
     let assert Error(_) = result as "a cut stream settled as a turn"
     Nil
   })
@@ -252,31 +261,51 @@ fn arguments(input: List(String)) -> String {
 
 // ---- reading ----------------------------------------------------------------
 
-/// The settled turn, or the error, with the streamed text and thinking.
-/// `settle` ends the body after the last event.
+/// The settled turn, or the error, with the streamed text and thinking and
+/// the call events in the order they came. `settle` ends the body after the
+/// last event.
 fn read(
   events: List(String),
   settle: Bool,
-) -> #(Result(types.Turn, types.Error), String, String) {
+) -> #(Result(types.Turn, types.Error), String, String, List(types.Event)) {
   let reducer = stream.reducer("claude-fixture", [], cost.none)
-  let #(reducer, outcome, text, thinking) =
-    list.fold(events, #(reducer, None, "", ""), fn(state, data) {
-      let #(reducer, outcome, text, thinking) = state
+  let #(reducer, outcome, text, thinking, calls) =
+    list.fold(events, #(reducer, None, "", "", []), fn(state, data) {
+      let #(reducer, outcome, text, thinking, calls) = state
       case outcome {
         Some(_) -> state
         None ->
           case reducer.feed(data) {
-            Error(error) -> #(reducer, Some(Error(error)), text, thinking)
+            Error(error) -> #(
+              reducer,
+              Some(Error(error)),
+              text,
+              thinking,
+              calls,
+            )
             Ok(#(next, events, turn)) -> {
-              let #(text, thinking) =
-                list.fold(events, #(text, thinking), fn(seen, event) {
+              let #(text, thinking, calls) =
+                list.fold(events, #(text, thinking, calls), fn(seen, event) {
                   case event {
-                    types.TextDelta(_, _, delta) -> #(seen.0 <> delta, seen.1)
-                    types.ThinkingDelta(delta) -> #(seen.0, seen.1 <> delta)
+                    types.TextDelta(_, _, delta) -> #(
+                      seen.0 <> delta,
+                      seen.1,
+                      seen.2,
+                    )
+                    types.ThinkingDelta(delta) -> #(
+                      seen.0,
+                      seen.1 <> delta,
+                      seen.2,
+                    )
+                    types.CallStarted(..) | types.ArgumentsDelta(..) -> #(
+                      seen.0,
+                      seen.1,
+                      [event, ..seen.2],
+                    )
                     _ -> seen
                   }
                 })
-              #(next, option.map(turn, Ok), text, thinking)
+              #(next, option.map(turn, Ok), text, thinking, calls)
             }
           }
       }
@@ -286,7 +315,32 @@ fn read(
     None, True -> reducer.finish()
     None, False -> Error(types.UnexpectedEnd)
   }
-  #(outcome, text, thinking)
+  #(outcome, text, thinking, list.reverse(calls))
+}
+
+/// Each announced call's id and name, by output index.
+fn announcements(calls: List(types.Event)) -> List(#(Int, #(String, String))) {
+  list.filter_map(calls, fn(event) {
+    case event {
+      types.CallStarted(index, id, name) -> Ok(#(index, #(id, name)))
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// No argument fragment comes before its call's announcement.
+fn announced_before_arguments(calls: List(types.Event)) -> Bool {
+  list.fold_until(calls, #(True, []), fn(seen, event) {
+    case event {
+      types.CallStarted(index, ..) -> list.Continue(#(True, [index, ..seen.1]))
+      types.ArgumentsDelta(index, ..) ->
+        case list.contains(seen.1, index) {
+          True -> list.Continue(seen)
+          False -> list.Stop(#(False, seen.1))
+        }
+      _ -> list.Continue(seen)
+    }
+  }).0
 }
 
 /// The replayed native blocks as (type, what identifies its content).

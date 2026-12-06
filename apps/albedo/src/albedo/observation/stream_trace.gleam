@@ -98,6 +98,7 @@ pub fn observe(trace: Trace, event: types.Event, now_ms: Int) -> Nil {
       process.send(notes, #(event, now_ms))
       count(counters, started_ms, now_ms, None)
     }
+    types.CallStarted(..) -> count(counters, started_ms, now_ms, None)
     types.ThinkingDelta(text) ->
       count(counters, started_ms, now_ms, Some(#(thinking, text)))
     types.TextDelta(_, _, text) | types.ArgumentsDelta(_, _, text) ->
@@ -157,6 +158,7 @@ fn note(reported: Reported, event: types.Event, at_ms: Int) -> Reported {
     types.Started(id) -> Reported(..reported, response_id: Some(id))
     types.ThinkingDelta(_)
     | types.TextDelta(..)
+    | types.CallStarted(..)
     | types.ArgumentsDelta(..)
     | types.RefusalHeaders(..) -> reported
   }

@@ -278,8 +278,10 @@ pub fn expected_events(reply: Reply) -> List(types.Event) {
                 _ -> Ok(types.ThinkingDelta(text))
               }
             })
-          Tool(name, input, ..) ->
-            list.map(input, types.ArgumentsDelta(index, name, _))
+          Tool(name, input, ..) -> [
+            types.CallStarted(index, tool_id(index), name),
+            ..list.map(input, types.ArgumentsDelta(index, name, _))
+          ]
           Redacted(_) | Opaque -> []
         }
       }),

@@ -142,6 +142,7 @@ fn add(blocks: List(Block), part: Part) -> #(List(Block), List(types.Event)) {
         False -> id
       }
       #([Call(types.ToolCall(id, name, arguments)), ..blocks], [
+        types.CallStarted(index, id, name),
         types.ArgumentsDelta(index, name, arguments),
       ])
     }

@@ -31,7 +31,14 @@ pub opaque type State {
 }
 
 type ToolBuilder {
-  ToolBuilder(id: Option(String), name: Option(String), arguments: List(String))
+  ToolBuilder(
+    id: Option(String),
+    name: Option(String),
+    arguments: List(String),
+    /// The id the call was announced with once its id and name were known,
+    /// made unique among the turn's calls; the finished call keeps it.
+    announced: Option(String),
+  )
 }
 
 type Chunk {
@@ -338,7 +345,10 @@ fn apply_chunk(
           state.reasoning,
           reasoning_delta,
         ))
-        use tools <- result.try(merge_fragments(state.tools, fragments))
+        use #(tools, call_events) <- result.try(merge_fragments(
+          state.tools,
+          fragments,
+        ))
         Ok(#(
           append_optional(state.content, content_delta),
           append_optional(state.refusal, refusal_delta),
@@ -348,8 +358,7 @@ fn apply_chunk(
           delta_events(
             content_delta,
             reasoning.stream_text(reasoning_delta),
-            fragments,
-            tools,
+            call_events,
           ),
         ))
       }
@@ -381,8 +390,7 @@ fn apply_chunk(
 fn delta_events(
   content: Option(String),
   reasoning: String,
-  fragments: List(ToolFragment),
-  tools: Dict(Int, ToolBuilder),
+  calls: List(types.Event),
 ) -> List(types.Event) {
   let thinking = case reasoning {
     "" -> []
@@ -392,26 +400,7 @@ fn delta_events(
     Some(text) -> [types.TextDelta(0, 0, text)]
     None -> []
   }
-  let arguments =
-    fragments
-    |> list.filter_map(fn(fragment) {
-      case fragment.arguments, fragment.name {
-        None, None -> Error(Nil)
-        arguments, _ -> {
-          // the name so far: it arrives with the call's first fragments
-          let name = case dict.get(tools, fragment.index) {
-            Ok(ToolBuilder(_, Some(name), _)) -> name
-            _ -> ""
-          }
-          Ok(types.ArgumentsDelta(
-            fragment.index,
-            name,
-            option.unwrap(arguments, ""),
-          ))
-        }
-      }
-    })
-  list.flatten([thinking, text, arguments])
+  list.flatten([thinking, text, calls])
 }
 
 fn append_optional(
@@ -461,11 +450,14 @@ fn finish_reason(reason: String) -> types.Finish {
   }
 }
 
+/// Each fragment's events: the call's announcement the first time its id and
+/// name are both known, then the fragment of its arguments.
 fn merge_fragments(
   tools: Dict(Int, ToolBuilder),
   fragments: List(ToolFragment),
-) -> Result(Dict(Int, ToolBuilder), types.Error) {
-  list.try_fold(fragments, tools, fn(tools, fragment) {
+) -> Result(#(Dict(Int, ToolBuilder), List(types.Event)), types.Error) {
+  list.try_fold(fragments, #(tools, []), fn(acc, fragment) {
+    let #(tools, events) = acc
     let ToolFragment(index, id, name, arguments) = fragment
     use _ <- result.try(case index < 0 {
       True -> Error(types.InvalidEvent("negative tool call index"))
@@ -473,20 +465,51 @@ fn merge_fragments(
     })
     let builder =
       dict.get(tools, index)
-      |> result.unwrap(ToolBuilder(None, None, []))
-    let ToolBuilder(old_id, old_name, old_arguments) = builder
+      |> result.unwrap(ToolBuilder(None, None, [], None))
+    let ToolBuilder(old_id, old_name, old_arguments, announced) = builder
     use id <- result.try(merge_identity(old_id, id, "tool call id"))
     let name = case old_name, name {
       value, None -> value
       None, value -> value
       Some(prefix), Some(suffix) -> Some(prefix <> suffix)
     }
+    let #(announced, started) = case announced, id, name {
+      None, Some(id), Some(name) -> {
+        let id = unique_id(tools, id, index)
+        #(Some(id), [types.CallStarted(index, id, name)])
+      }
+      _, _, _ -> #(announced, [])
+    }
+    let delta = case fragment.arguments, fragment.name {
+      None, None -> []
+      fragment_arguments, _ -> [
+        types.ArgumentsDelta(
+          index,
+          option.unwrap(name, ""),
+          option.unwrap(fragment_arguments, ""),
+        ),
+      ]
+    }
     let arguments = case arguments {
       Some(fragment) -> [fragment, ..old_arguments]
       None -> old_arguments
     }
-    Ok(dict.insert(tools, index, ToolBuilder(id, name, arguments)))
+    Ok(#(
+      dict.insert(tools, index, ToolBuilder(id, name, arguments, announced)),
+      list.flatten([events, started, delta]),
+    ))
   })
+}
+
+/// `id`, or `id_<index>` when another call already took it.
+fn unique_id(tools: Dict(Int, ToolBuilder), id: String, index: Int) -> String {
+  let taken =
+    dict.values(tools)
+    |> list.any(fn(builder) { builder.announced == Some(id) })
+  case taken {
+    True -> id <> "_" <> int.to_string(index)
+    False -> id
+  }
 }
 
 fn merge_identity(
@@ -562,30 +585,23 @@ fn complete_tools(
   builders
   |> dict.to_list
   |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
-  |> list.try_fold(#([], [], []), fn(acc, entry) {
-    let #(seen, calls, call_indices) = acc
-    let ToolBuilder(id, name, arguments) = entry.1
-    case id, name {
-      Some(id), Some(name) if id != "" && name != "" -> {
-        let unique_id = case list.contains(seen, id) {
-          True -> id <> "_" <> int.to_string(entry.0)
-          False -> id
-        }
+  |> list.try_fold(#([], []), fn(acc, entry) {
+    let #(calls, call_indices) = acc
+    case entry.1 {
+      ToolBuilder(announced: Some(id), name: Some(name), arguments:, ..) ->
         Ok(
-          #(
-            [id, ..seen],
-            [types.ToolCall(unique_id, name, flatten(arguments)), ..calls],
-            [#(unique_id, entry.0), ..call_indices],
-          ),
+          #([types.ToolCall(id, name, flatten(arguments)), ..calls], [
+            #(id, entry.0),
+            ..call_indices
+          ]),
         )
-      }
-      _, _ ->
+      _ ->
         Error(types.InvalidEvent(
           "incomplete tool call at index " <> int.to_string(entry.0),
         ))
     }
   })
-  |> result.map(fn(acc) { #(list.reverse(acc.1), list.reverse(acc.2)) })
+  |> result.map(fn(acc) { #(list.reverse(acc.0), list.reverse(acc.1)) })
 }
 
 fn assistant_message(

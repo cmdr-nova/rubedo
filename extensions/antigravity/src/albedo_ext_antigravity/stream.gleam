@@ -173,8 +173,10 @@ fn add(blocks: List(Block), part: Part) -> #(List(Block), List(types.Event)) {
       }
       let args = types.encode_value(args)
       let arguments = json.to_string(args)
+      let index = list.length(calls)
       #([Call(types.ToolCall(id, name, arguments), args, signature), ..blocks], [
-        types.ArgumentsDelta(list.length(calls), name, arguments),
+        types.CallStarted(index, id, name),
+        types.ArgumentsDelta(index, name, arguments),
       ])
     }
     Part(text: "", signature: Some(signature), ..) -> #(

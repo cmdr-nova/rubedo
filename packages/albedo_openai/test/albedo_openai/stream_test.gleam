@@ -63,7 +63,7 @@ pub fn responses_argument_deltas_name_the_tool_their_item_opened_with_test() -> 
 ) {
   let added =
     "{\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"web_search\",\"arguments\":\"\"}}"
-  let assert Ok(#(state, [], None)) =
+  let assert Ok(#(state, [types.CallStarted(1, "c", "web_search")], None)) =
     send(stream.new(types.Responses), "response.output_item.added", added)
   let delta =
     "{\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{\\\"q\"}"
@@ -89,7 +89,9 @@ pub fn chat_accumulates_interleaved_tools_usage_and_native_replay_test() -> Nil 
   let assert Ok(#(
     state,
     [
+      types.CallStarted(1, "call_b", "beta"),
       types.ArgumentsDelta(1, "beta", "{\"b\":"),
+      types.CallStarted(0, "call_a", "alpha"),
       types.ArgumentsDelta(0, "alpha", "{\"a\":"),
     ],
     None,
@@ -486,7 +488,7 @@ pub fn responses_numbers_items_added_without_an_index_in_order_test() -> Nil {
     #("name", json.string("get_weather")),
     #("call_id", json.string("c")),
   ]
-  let assert Ok(#(state, [], None)) =
+  let assert Ok(#(state, [types.CallStarted(1, "c", "get_weather")], None)) =
     send(
       state,
       "",

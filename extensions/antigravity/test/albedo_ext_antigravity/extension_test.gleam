@@ -414,6 +414,7 @@ pub fn stream_reduces_thoughts_text_and_calls_test() -> Nil {
     types.ThinkingDelta("weigh"),
     types.ThinkingDelta("ing"),
     types.TextDelta(0, 0, "looking"),
+    types.CallStarted(0, announced, "bash"),
     types.ArgumentsDelta(0, "bash", arguments),
     types.Metered(metered, None),
   ] = events
@@ -426,6 +427,7 @@ pub fn stream_reduces_thoughts_text_and_calls_test() -> Nil {
   let assert [types.ToolCall(id, "bash", "{\"command\":\"ls\"}")] =
     turn.tool_calls
   assert string.starts_with(id, "call_")
+  assert announced == id
   assert turn.call_indices == [#(id, 0)]
   let assert [item] = turn.output
   assert types.inspect_item(item, decode.at(["content"], decode.string))
@@ -496,12 +498,14 @@ pub fn stream_maps_multiple_calls_to_their_emitted_output_indices_test() -> Nil 
   assert turn.call_indices == [#(first.id, 0), #(second.id, 1)]
   assert list.filter(events, fn(event) {
       case event {
-        types.ArgumentsDelta(..) -> True
+        types.CallStarted(..) | types.ArgumentsDelta(..) -> True
         _ -> False
       }
     })
     == [
+      types.CallStarted(0, first.id, "bash"),
       types.ArgumentsDelta(0, "bash", "{\"command\":\"ls\"}"),
+      types.CallStarted(1, second.id, "bash"),
       types.ArgumentsDelta(1, "bash", "{\"command\":\"pwd\"}"),
     ]
 }
