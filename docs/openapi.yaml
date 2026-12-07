@@ -5372,6 +5372,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '406':
           $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
         '503':
           $ref: '#/components/responses/Problem503'
       description:

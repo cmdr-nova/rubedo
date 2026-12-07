@@ -339,7 +339,7 @@ class OpenAPIContractFuzzTest(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 400)
 
-            with self.subTest(regression="models_unknown_provider_profile_400"):
+            with self.subTest(regression="models_unknown_provider_profile_409"):
                 op = schema["/models"]["GET"]
                 case = op.Case(query={"provider_profile": "unknown-profile"})
                 response = case.call_and_validate(
@@ -348,7 +348,7 @@ class OpenAPIContractFuzzTest(unittest.TestCase):
                     headers=auth_headers,
                     excluded_checks=EXCLUDED_CHECKS,
                 )
-                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.status_code, 409)
 
             # 3. Verify unauthenticated requests return schema-valid 401 on
             # DaemonBearer routes.
