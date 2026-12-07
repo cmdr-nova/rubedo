@@ -21,6 +21,7 @@ _: {
           go_1_27
           (gopls.override {buildGoLatestModule = buildGo127Module;})
           uv
+          python315
           (python3Packages.buildPythonApplication {
             pname = "acp-tck";
             version = "0.5.0";
