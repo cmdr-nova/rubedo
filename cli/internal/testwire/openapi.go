@@ -16,6 +16,7 @@ import (
 // openapi_encodings contract checks the daemon's encoders with it directly.
 type Contract struct {
 	Document map[string]any
+	defs     map[string]any
 	mu       sync.Mutex
 	schemas  map[string]*jsonschema.Resolved
 }
@@ -30,7 +31,13 @@ func LoadContract(root string) (*Contract, error) {
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return nil, err
 	}
-	return &Contract{Document: document, schemas: make(map[string]*jsonschema.Resolved)}, nil
+	var defs map[string]any
+	if components, ok := document["components"].(map[string]any); ok {
+		if schemas, ok := components["schemas"].(map[string]any); ok {
+			defs, _ = schemaReferences(schemas).(map[string]any)
+		}
+	}
+	return &Contract{Document: document, defs: defs, schemas: make(map[string]*jsonschema.Resolved)}, nil
 }
 
 // Dereference follows a local `$ref`, or answers the value itself.
@@ -68,6 +75,40 @@ func schemaReferences(value any) any {
 	}
 }
 
+func (contract *Contract) reachableDefs(root any) map[string]any {
+	needed := map[string]any{}
+	var visit func(any)
+	visit = func(node any) {
+		switch node := node.(type) {
+		case map[string]any:
+			for key, child := range node {
+				if key == "$ref" {
+					ref, ok := child.(string)
+					if !ok || !strings.HasPrefix(ref, "#/$defs/") {
+						continue
+					}
+					name, _, _ := strings.Cut(strings.TrimPrefix(ref, "#/$defs/"), "/")
+					if _, seen := needed[name]; seen {
+						continue
+					}
+					if def, exists := contract.defs[name]; exists {
+						needed[name] = def
+						visit(def)
+					}
+				} else {
+					visit(child)
+				}
+			}
+		case []any:
+			for _, child := range node {
+				visit(child)
+			}
+		}
+	}
+	visit(root)
+	return needed
+}
+
 // Validate checks value, decoded from JSON, against schema, which may refer
 // to any component schema.
 func (contract *Contract) Validate(schema map[string]any, value any) error {
@@ -80,7 +121,9 @@ func (contract *Contract) Validate(schema map[string]any, value any) error {
 	resolved := contract.schemas[key]
 	if resolved == nil {
 		root := schemaReferences(schema).(map[string]any)
-		root["$defs"] = schemaReferences(contract.Document["components"].(map[string]any)["schemas"])
+		if needed := contract.reachableDefs(root); len(needed) > 0 {
+			root["$defs"] = needed
+		}
 		root["$schema"] = "https://json-schema.org/draft/2020-12/schema"
 		encoded, err = json.Marshal(root)
 		var parsed jsonschema.Schema
