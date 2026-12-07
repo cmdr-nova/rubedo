@@ -136,17 +136,17 @@
   {#if fold.folded.length}
     <details class="more" open={hotFolded}>
       <summary>
-        <span class="more-name"
-          >{fold.folded.length} more {fold.folded.length === 1
+        <span class="more-name">
+          {fold.folded.length} more {fold.folded.length === 1
             ? 'account'
-            : 'accounts'}</span
-        >
-        <span class="caps"
-          >highest cap: {#each fold.folded as group, index (group.id)}{index
+            : 'accounts'}
+        </span>
+        <span class="caps">
+          highest cap: {#each fold.folded as group, index (group.id)}{index
               ? '; '
               : ''}{group.name}
-            {accountCap(group, now)}{/each}</span
-        >
+            {accountCap(group, now)}{/each}
+        </span>
       </summary>
       {#each fold.folded as group (group.id)}
         {@render account(group)}

@@ -675,8 +675,10 @@
       onclick={() =>
         void forgetPairing(saved).catch(
           () => (problem = 'couldn’t forget this browser’s pairing.'),
-        )}>forget pairing</button
+        )}
     >
+      forget pairing
+    </button>
   </details>
 {/snippet}
 
@@ -688,9 +690,9 @@
       openPasted();
     }}
   >
-    <label class="visually-hidden" for="pasted-invitation"
-      >invitation link</label
-    >
+    <label class="visually-hidden" for="pasted-invitation">
+      invitation link
+    </label>
     <input
       id="pasted-invitation"
       bind:value={pasted}
@@ -720,8 +722,10 @@
               void navigator.clipboard
                 ?.writeText('albedo pair')
                 .then(() => (copiedCommand = true))
-                .catch(() => {})}>{copiedCommand ? 'copied' : 'copy'}</button
+                .catch(() => {})}
           >
+            {copiedCommand ? 'copied' : 'copy'}
+          </button>
         </div>
         <p class="hint">
           or open <strong>settings → pairing</strong> in albedo there
@@ -764,9 +768,9 @@
         reload this page. if this stays, update albedo on your computer.
       </p>
       <div class="notice-actions">
-        <button class="quiet" type="button" onclick={dismissVersions}
-          >dismiss</button
-        >
+        <button class="quiet" type="button" onclick={dismissVersions}>
+          dismiss
+        </button>
         <button type="button" onclick={() => location.reload()}>reload</button>
       </div>
     </aside>
@@ -783,8 +787,10 @@
       <p class="face kaomoji" aria-hidden="true">
         {#each faceFrames as frame, index (frame + index)}<span
             class="frame"
-            class:now={index === tick % faceFrames.length}>{frame}</span
-          >{/each}
+            class:now={index === tick % faceFrames.length}
+          >
+            {frame}
+          </span>{/each}
       </p>
       {#key step}
         <h1 id="pairing-heading" tabindex="-1" bind:this={heading}>{lead}</h1>
@@ -806,9 +812,9 @@
             <li>start work that runs commands there as you</li>
             <li>change settings, accounts, and paired apps</li>
             <li>
-              stay paired until you remove it in <strong
-                >settings → pairing</strong
-              >
+              stay paired until you remove it in <strong>
+                settings → pairing
+              </strong>
               or with <code>albedo pair revoke</code>
             </li>
           </ul>
@@ -831,16 +837,17 @@
         </section>
         <div class="actions">
           <button class="quiet" onclick={resume}>cancel</button>
-          <button onclick={pair}
-            >{problem ? 'try again' : 'pair this browser'}</button
-          >
+          <button onclick={pair}>
+            {problem ? 'try again' : 'pair this browser'}
+          </button>
         </div>
         {#if target.expiresAt}
           <p class="fine">
             expires at <time
               datetime={new Date(target.expiresAt * 1000).toISOString()}
-              >{expiryTime(target.expiresAt)}</time
             >
+              {expiryTime(target.expiresAt)}
+            </time>
           </p>
         {/if}
       {:else if step === 'storage'}
@@ -860,9 +867,9 @@
         </p>
         <div class="actions">
           <button class="quiet" onclick={resume}>cancel</button>
-          <button onclick={() => invitation !== null && inspect(invitation)}
-            >try again</button
-          >
+          <button onclick={() => invitation !== null && inspect(invitation)}>
+            try again
+          </button>
         </div>
       {:else if step === 'pairing'}
         <p class="line" role="status">
@@ -897,9 +904,9 @@
         </p>
         <section class="sheet">{@render steps()}</section>
         <div class="actions">
-          <button class="quiet" onclick={resume}
-            >{saved ? 'keep current pairing' : 'back'}</button
-          >
+          <button class="quiet" onclick={resume}>
+            {saved ? 'keep current pairing' : 'back'}
+          </button>
         </div>
       {:else if step === 'revoked'}
         <p class="line">

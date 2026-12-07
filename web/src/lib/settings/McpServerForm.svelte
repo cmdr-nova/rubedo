@@ -147,8 +147,9 @@
 </script>
 
 {#snippet issue(key: keyof Draft)}
-  {#if shown(key)}<span class="error" id={at(`${key}-error`)}>{shown(key)}</span
-    >{/if}
+  {#if shown(key)}<span class="error" id={at(`${key}-error`)}>
+      {shown(key)}
+    </span>{/if}
 {/snippet}
 
 {#snippet sourceRows(rows: SourceRow[], kind: 'header' | 'variable')}
@@ -177,8 +178,10 @@
               <button
                 type="button"
                 class="link"
-                onclick={() => replaceStored(row)}>replace</button
+                onclick={() => replaceStored(row)}
               >
+                replace
+              </button>
             </span>
           {:else if row.kept === 'secret'}
             <input
@@ -222,8 +225,10 @@
               removeRow(
                 kind === 'header' ? draft.headers : draft.environment,
                 index,
-              )}>✕</button
+              )}
           >
+            ✕
+          </button>
         </div>
       {/each}
     </div>
@@ -321,10 +326,10 @@
               ? at('command-error')
               : ''}"
           />
-          <span class="hint" id={at('command-hint')}
-            >Split like a shell, but no shell runs it. A bare name is looked up
-            on the daemon's PATH.</span
-          >
+          <span class="hint" id={at('command-hint')}>
+            Split like a shell, but no shell runs it. A bare name is looked up
+            on the daemon's PATH.
+          </span>
           {@render issue('command')}
         </div>
       </div>
@@ -359,9 +364,9 @@
               ? at('socket-error')
               : ''}"
           />
-          <span class="hint" id={at('socket-hint')}
-            >An absolute unix socket path, under 104 bytes.</span
-          >
+          <span class="hint" id={at('socket-hint')}>
+            An absolute unix socket path, under 104 bytes.
+          </span>
           {@render issue('socket')}
         </div>
       </div>
@@ -380,10 +385,9 @@
             aria-invalid={!!shown('name')}
             aria-describedby={at('name-hint')}
           />
-          <span class="hint" id={at('name-hint')}
-            >Letters, digits, - and _. Filled in for you; can't be changed
-            later.</span
-          >
+          <span class="hint" id={at('name-hint')}>
+            Letters, digits, - and _. Filled in for you; can't be changed later.
+          </span>
           {@render issue('name')}
         </div>
       </div>
@@ -396,10 +400,10 @@
           <input type="checkbox" bind:checked={draft.channel} />
           <span>let sessions listen to this server</span>
         </label>
-        <span class="hint"
-          >For a server that pushes messages of its own. A session hears them
-          once it subscribes.</span
-        >
+        <span class="hint">
+          For a server that pushes messages of its own. A session hears them
+          once it subscribes.
+        </span>
       </div>
     </div>
 
@@ -450,10 +454,10 @@
             </label>
           </div>
           {#if draft.signIn === 'none'}
-            <span class="hint"
-              >albedo never signs in to this server. If it asks for
-              authorization, it fails to connect.</span
-            >
+            <span class="hint">
+              albedo never signs in to this server. If it asks for
+              authorization, it fails to connect.
+            </span>
           {:else if draft.signIn === 'oauth'}
             <span class="hint">
               {authHeader
@@ -478,11 +482,14 @@
                 onclick={() => {
                   draft.removeToken = true;
                   draft.tokenStored = false;
-                }}>remove saved token</button
+                }}
               >
+                remove saved token
+              </button>
             {:else if draft.removeToken}
-              <span class="hint">The saved token is removed when you save.</span
-              >
+              <span class="hint">
+                The saved token is removed when you save.
+              </span>
             {/if}
             {@render issue('token')}
           {:else}
@@ -495,9 +502,9 @@
               aria-label="environment variable holding the token"
               aria-invalid={!!shown('envVariable')}
             />
-            <span class="hint"
-              >Read on the daemon's machine when a session connects.</span
-            >
+            <span class="hint">
+              Read on the daemon's machine when a session connects.
+            </span>
             {@render issue('envVariable')}
           {/if}
         </div>
@@ -506,25 +513,29 @@
 
     {#if draft.transport !== 'socket'}
       <div class="field">
-        <span class="label"
-          >{draft.transport === 'http' ? 'headers' : 'environment'}</span
-        >
+        <span class="label">
+          {draft.transport === 'http' ? 'headers' : 'environment'}
+        </span>
         <div class="control">
           {#if draft.transport === 'http'}
             {@render sourceRows(draft.headers, 'header')}
             <button
               type="button"
               class="link"
-              onclick={() => addRow(draft.headers)}>+ add a header</button
+              onclick={() => addRow(draft.headers)}
             >
+              + add a header
+            </button>
             {@render issue('headers')}
           {:else}
             {@render sourceRows(draft.environment, 'variable')}
             <button
               type="button"
               class="link"
-              onclick={() => addRow(draft.environment)}>+ add a variable</button
+              onclick={() => addRow(draft.environment)}
             >
+              + add a variable
+            </button>
             {@render issue('environment')}
           {/if}
         </div>
@@ -538,16 +549,16 @@
     aria-expanded={draft.more}
     onclick={() => (draft.more = !draft.more)}
   >
-    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-      ><path
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <path
         d="m6 4 4 4-4 4"
         fill="none"
         stroke="currentColor"
         stroke-width="1.6"
         stroke-linecap="round"
         stroke-linejoin="round"
-      /></svg
-    >
+      />
+    </svg>
     tools, timeouts{draft.transport === 'http' && draft.signIn === 'oauth'
       ? ' and sign-in client'
       : ''}
@@ -638,22 +649,25 @@
           <span class="label">sign-in client <em>optional</em></span>
           <div class="control">
             {#if draft.clientStored === 'configured' && !draft.forgetClient}
-              <span class="hint"
-                >A client id is saved. <button
+              <span class="hint">
+                A client id is saved. <button
                   class="link"
                   type="button"
                   onclick={() => (draft.forgetClient = true)}
-                  >remove saved client ID</button
-                ></span
-              >
+                >
+                  remove saved client ID
+                </button>
+              </span>
             {:else if draft.forgetClient}
-              <span class="hint"
-                >The saved client id is forgotten when you save. <button
+              <span class="hint">
+                The saved client id is forgotten when you save. <button
                   class="link"
                   type="button"
-                  onclick={() => (draft.forgetClient = false)}>undo</button
-                ></span
-              >
+                  onclick={() => (draft.forgetClient = false)}
+                >
+                  undo
+                </button>
+              </span>
             {/if}
             {#if !draft.forgetClient}
               <div class="pair">
@@ -672,11 +686,11 @@
                   aria-label="client secret"
                 />
               </div>
-              <span class="hint"
-                >Only if the server won't let albedo register itself. Register
+              <span class="hint">
+                Only if the server won't let albedo register itself. Register
                 this redirect address with it:
-                <code>http://127.0.0.1:33418/callback</code></span
-              >
+                <code>http://127.0.0.1:33418/callback</code>
+              </span>
             {/if}
           </div>
         </div>
@@ -700,9 +714,9 @@
       </button>
     {/if}
     <span class="spacer"></span>
-    <button type="button" class="ghost" onclick={close} disabled={saving}
-      >cancel</button
-    >
+    <button type="button" class="ghost" onclick={close} disabled={saving}>
+      cancel
+    </button>
     <button type="submit" class="primary" disabled={saving}>
       {#if saving}<span class="spinner" aria-hidden="true"></span>checking and
         saving…{:else}{mode === 'add' ? 'add server' : 'save changes'}{/if}

@@ -140,8 +140,8 @@
     >
       <span class="glyph" data-tone={t} aria-hidden="true">
         {#if server.transport === 'http'}
-          <svg viewBox="0 0 16 16" width="15" height="15"
-            ><circle
+          <svg viewBox="0 0 16 16" width="15" height="15">
+            <circle
               cx="8"
               cy="8"
               r="6.2"
@@ -153,28 +153,28 @@
               fill="none"
               stroke="currentColor"
               stroke-width="1.3"
-            /></svg
-          >
+            />
+          </svg>
         {:else}
-          <svg viewBox="0 0 16 16" width="15" height="15"
-            ><path
+          <svg viewBox="0 0 16 16" width="15" height="15">
+            <path
               d="M3 4.5 6.5 8 3 11.5M8.5 11.5H13"
               fill="none"
               stroke="currentColor"
               stroke-width="1.5"
               stroke-linecap="round"
               stroke-linejoin="round"
-            /></svg
-          >
+            />
+          </svg>
         {/if}
         <span class="dot"></span>
       </span>
       <span class="who">
         <span class="title">
           <strong>{server.name}</strong>
-          {#if status}<span class="chip" data-tone={signing ? 'busy' : t}
-              >{status}</span
-            >{/if}
+          {#if status}<span class="chip" data-tone={signing ? 'busy' : t}>
+              {status}
+            </span>{/if}
         </span>
         <span class="address" title={summary(server)}>{address(server)}</span>
       </span>
@@ -184,15 +184,16 @@
         width="14"
         height="14"
         aria-hidden="true"
-        ><path
+      >
+        <path
           d="m4.5 6.5 3.5 3.5 3.5-3.5"
           fill="none"
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
       <span class="visually-hidden">details for {server.name}</span>
     </button>
     <div class="controls">
@@ -310,10 +311,10 @@
       </dl>
       {#if removing}
         <div class="bar confirm" role="group" aria-label="Remove {server.name}">
-          <span
-            >Remove <strong>{server.name}</strong>? Its saved credentials and
-            sign-in go too.</span
-          >
+          <span>
+            Remove <strong>{server.name}</strong>? Its saved credentials and
+            sign-in go too.
+          </span>
           <span class="spacer"></span>
           <button class="ghost" onclick={() => (removing = false)}>keep</button>
           <button
@@ -322,8 +323,10 @@
             onclick={() => {
               removing = false;
               void mcp.remove(server.name);
-            }}>remove</button
+            }}
           >
+            remove
+          </button>
         </div>
       {:else}
         <div class="bar">
@@ -332,18 +335,22 @@
               bind:this={signInButton}
               disabled={busy || !!otherSigning || signing}
               title={signInTitle}
-              onclick={() => mcp.signIn(server.name)}>sign in again</button
+              onclick={() => mcp.signIn(server.name)}
             >
-            <button disabled={busy} onclick={() => mcp.signOut(server.name)}
-              >sign out</button
-            >
+              sign in again
+            </button>
+            <button disabled={busy} onclick={() => mcp.signOut(server.name)}>
+              sign out
+            </button>
           {:else if oauth && !pinned}
             <button
               bind:this={signInButton}
               disabled={busy || !!otherSigning || signing}
               title={signInTitle}
-              onclick={() => mcp.signIn(server.name)}>sign in</button
+              onclick={() => mcp.signIn(server.name)}
             >
+              sign in
+            </button>
           {/if}
           {#if server.enabled}
             <button
@@ -352,16 +359,19 @@
                 ? "Starts the command once on the daemon's machine to check it"
                 : undefined}
               onclick={() => mcp.check(server.name)}
-              >{checking ? 'checking…' : 'check connection'}</button
             >
+              {checking ? 'checking…' : 'check connection'}
+            </button>
           {/if}
           <button disabled={busy} onclick={onedit}>edit</button>
           <span class="spacer"></span>
           <button
             class="ghost danger-text"
             disabled={busy}
-            onclick={() => (removing = true)}>remove…</button
+            onclick={() => (removing = true)}
           >
+            remove…
+          </button>
         </div>
       {/if}
     {/if}

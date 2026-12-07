@@ -1456,16 +1456,16 @@
         onclick={closeAgents}
         aria-label="back to chat"
       >
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path
             d="M10 3 5 8l5 5"
             fill="none"
             stroke="currentColor"
             stroke-width="1.5"
             stroke-linecap="round"
             stroke-linejoin="round"
-          /></svg
-        >
+          />
+        </svg>
       </button>
       <h1>agents</h1>
     </header>
@@ -1484,14 +1484,14 @@
         onclick={closeExtensions}
         aria-label="back to chat"
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path
             d="m10 3-5 5 5 5"
             fill="none"
             stroke="currentColor"
             stroke-width="1.5"
-          /></svg
-        >back
+          />
+        </svg>back
       </button>
       <h1>extensions</h1>
     </header>
@@ -1509,26 +1509,26 @@
   style:--dock={inline ? `${dockHeight}px` : undefined}
 >
   <div class="file-drop" aria-hidden="true">
-    <span>drop files here</span><small
-      >{session?.location?.host
+    <span>drop files here</span><small>
+      {session?.location?.host
         ? 'images join your next message; files need a local workspace'
-        : 'images and files join your next message'}</small
-    >
+        : 'images and files join your next message'}
+    </small>
   </div>
   {#if inline && !full}
     <header class="bar">
       {#if onback}
         <button class="back" aria-label="back to sessions" onclick={onback}>
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
-            ><path
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path
               d="M10 3 5 8l5 5"
               fill="none"
               stroke="currentColor"
               stroke-width="1.5"
               stroke-linecap="round"
               stroke-linejoin="round"
-            /></svg
-          >
+            />
+          </svg>
         </button>
       {/if}
       <h1>{session?.name || 'untitled session'}</h1>
@@ -1538,13 +1538,14 @@
             width="15"
             height="15"
             aria-hidden="true"
-            ><circle cx="3" cy="8" r="1" fill="currentColor" /><circle
+          >
+            <circle cx="3" cy="8" r="1" fill="currentColor" /><circle
               cx="8"
               cy="8"
               r="1"
               fill="currentColor"
-            /><circle cx="13" cy="8" r="1" fill="currentColor" /></svg
-          >{/snippet}
+            /><circle cx="13" cy="8" r="1" fill="currentColor" />
+          </svg>{/snippet}
         {#if session?.parent_id}
           <li><button onclick={openAgentsTree}>agent tree</button></li>
         {/if}
@@ -1554,8 +1555,10 @@
             onclick={() => {
               sessionMenu = false;
               copyText(sessionId);
-            }}>copy session id</button
+            }}
           >
+            copy session id
+          </button>
         </li>
       </MenuButton>
       <span class="top-tools">
@@ -1669,13 +1672,15 @@
                     title={agentRole
                       ? `${agentRole} · ${senderLabel}`
                       : undefined}
-                    >{#if agentRole === 'subagent'}<svg
+                  >
+                    {#if agentRole === 'subagent'}<svg
                         class="subagent"
                         viewBox="0 0 16 16"
                         width="12"
                         height="12"
                         aria-hidden="true"
-                        ><path
+                      >
+                        <path
                           d="M3.5 8h3m0 0c2 0 1-4 3.5-4H12.5M6.5 8c2 0 1 4 3.5 4h2.5"
                           fill="none"
                           stroke="currentColor"
@@ -1692,20 +1697,17 @@
                           cy="4"
                           r="1.4"
                           fill="currentColor"
-                        /><circle
-                          cx="13"
-                          cy="12"
-                          r="1.4"
-                          fill="currentColor"
-                        /></svg
-                      >{/if}<span
+                        /><circle cx="13" cy="12" r="1.4" fill="currentColor" />
+                      </svg>{/if}<span
                       class:you={!senderLabel}
                       class:subagent={agentRole === 'subagent'}
                       class:other-agent={agentRole === 'agent'}
-                      >{senderLabel ?? 'you'}</span
-                    >{#if group.gap}<span class="meta">{' · '}{group.gap}</span
-                      >{/if}</span
-                  >
+                    >
+                      {senderLabel ?? 'you'}
+                    </span>{#if group.gap}<span class="meta">
+                        {' · '}{group.gap}
+                      </span>{/if}
+                  </span>
                 {/if}
                 {#if pictures.length}
                   <div class="pictures" class:unseen>
@@ -1768,32 +1770,30 @@
                           width="14"
                           height="14"
                           aria-hidden="true"
-                          ><path
+                        >
+                          <path
                             d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2Zm0 0v4h4"
                             fill="none"
                             stroke="currentColor"
                             stroke-width="1.2"
                             stroke-linejoin="round"
-                          /></svg
-                        >
-                        <span class="attachment-name"
-                          ><span>{name.stem}</span><span>{name.extension}</span
-                          ></span
-                        >
-                        <span class="attachment-size"
-                          >{formatSize(file.size)}</span
-                        >
+                          />
+                        </svg>
+                        <span class="attachment-name">
+                          <span>{name.stem}</span><span>{name.extension}</span>
+                        </span>
+                        <span class="attachment-size">
+                          {formatSize(file.size)}
+                        </span>
                       </li>
                     {/each}
                   </ul>
                 {/if}
                 {#if group.text.trim()}
                   <div class="bubble" class:unseen>
-                    {#each pieces(group.text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote
-                        >
+                    {#each pieces(group.text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote>
                           {piece.text}
-                        </blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p
-                        >
+                        </blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p>
                           {piece.text}
                         </p>{/if}{/each}
                   </div>
@@ -1803,14 +1803,17 @@
                     {#if group.skill}<span
                         class="skill"
                         title="loaded the {group.skill} skill"
-                        >skill · {group.skill}</span
-                      >{/if}
+                      >
+                        skill · {group.skill}
+                      </span>{/if}
                     {#if group.at}
                       <time
                         class="stamp"
                         datetime={new Date(group.at).toISOString()}
-                        title={fullStamp(group.at)}>{stamp(group.at)}</time
+                        title={fullStamp(group.at)}
                       >
+                        {stamp(group.at)}
+                      </time>
                     {/if}
                     {#if transcript.receipt === group.key && group.state !== 'failed'}
                       <Receipt state={group.state} />
@@ -1823,13 +1826,15 @@
                     <button
                       onclick={() =>
                         transcript.retry(group.key.slice('pending:'.length))}
-                      >retry</button
                     >
+                      retry
+                    </button>
                     <button
                       onclick={() =>
                         transcript.discard(group.key.slice('pending:'.length))}
-                      >discard</button
                     >
+                      discard
+                    </button>
                   </span>
                 {/if}
               </div>
@@ -1839,13 +1844,13 @@
                 data-entry={group.key}
                 data-block={group.key}
               >
-                {#if group.plate}<span class="plate agent"
-                    >{group.speaker === 'albedo'
+                {#if group.plate}<span class="plate agent">
+                    {group.speaker === 'albedo'
                       ? chatName.name.trim() || 'albedo'
                       : (group.speaker ??
                         session?.assistant_name ??
-                        (chatName.name.trim() || 'albedo'))}</span
-                  >{/if}
+                        (chatName.name.trim() || 'albedo'))}
+                  </span>{/if}
                 <Markdown
                   text={group.text}
                   streaming={group.key.startsWith('live:')}
@@ -1895,9 +1900,9 @@
                 data-end={group.key}
                 data-block={group.key}
               >
-                <span class="face kaomoji" title={group.mood}
-                  >{face(group.mood, group.seed)}</span
-                >
+                <span class="face kaomoji" title={group.mood}>
+                  {face(group.mood, group.seed)}
+                </span>
                 {#if metaText}
                   <span class="meta">{metaText}</span>
                 {/if}
@@ -1911,8 +1916,10 @@
                     review {group.changed.files}
                     {group.changed.files === 1 ? 'file' : 'files'}
                     {#if group.changed.added || group.changed.removed}<span
-                        class="added">+{group.changed.added}</span
+                        class="added"
                       >
+                        +{group.changed.added}
+                      </span>
                       <span class="removed">−{group.changed.removed}</span>{/if}
                   </button>
                 {/if}
@@ -1921,10 +1928,11 @@
                     class="stamp"
                     datetime={new Date(group.seed).toISOString()}
                     title={fullStamp(group.seed)}
-                    >{metaText && !hasReview
-                      ? `· ${stamp(group.seed)}`
-                      : stamp(group.seed)}</time
                   >
+                    {metaText && !hasReview
+                      ? `· ${stamp(group.seed)}`
+                      : stamp(group.seed)}
+                  </time>
                 {/if}
                 {#if group.turnId && group.tools && !inline}
                   <button
@@ -1939,14 +1947,15 @@
                       width="14"
                       height="14"
                       aria-hidden="true"
-                      ><path
+                    >
+                      <path
                         d="M2 4h6M5 8h8M3 12h5"
                         fill="none"
                         stroke="currentColor"
                         stroke-width="1.6"
                         stroke-linecap="round"
-                      /></svg
-                    >
+                      />
+                    </svg>
                   </button>
                 {/if}
                 {#if group.text}
@@ -1962,22 +1971,24 @@
                         width="14"
                         height="14"
                         aria-hidden="true"
-                        ><path
+                      >
+                        <path
                           d="M3.5 8.5l3 3 6-7"
                           fill="none"
                           stroke="currentColor"
                           stroke-width="1.7"
                           stroke-linecap="round"
                           stroke-linejoin="round"
-                        /></svg
-                      >
+                        />
+                      </svg>
                     {:else}
                       <svg
                         viewBox="0 0 16 16"
                         width="14"
                         height="14"
                         aria-hidden="true"
-                        ><rect
+                      >
+                        <rect
                           x="5.5"
                           y="5.5"
                           width="8"
@@ -1992,8 +2003,8 @@
                           stroke="currentColor"
                           stroke-width="1.5"
                           stroke-linecap="round"
-                        /></svg
-                      >
+                        />
+                      </svg>
                     {/if}
                   </button>
                 {/if}
@@ -2024,11 +2035,11 @@
                 onclick={() => (unfolded = open ? null : group.key)}
               >
                 <span class="kaomoji">(｡•︿•｡)</span>
-                <span class="why"
-                  >this turn failed: {group.text}{#if open && group.detail !== group.text}<code
-                      >{group.detail}</code
-                    >{/if}</span
-                >
+                <span class="why">
+                  this turn failed: {group.text}{#if open && group.detail !== group.text}<code>
+                      {group.detail}
+                    </code>{/if}
+                </span>
               </button>
             {:else if group.kind === 'compaction'}
               <p class="note" data-block={group.key}>
@@ -2048,11 +2059,13 @@
           {#if ownFace}<LiveFace
               session={view}
               label={!compactionLabel}
-            />{#if compactionLabel}<span class="activity"
-                >{compactionLabel}</span
-              >{:else if !transcript.streaming && activity}<span
-                class="activity">{activity}</span
-              >{/if}{:else if !running}<LiveFace
+            />{#if compactionLabel}<span class="activity">
+                {compactionLabel}
+              </span>{:else if !transcript.streaming && activity}<span
+                class="activity"
+              >
+                {activity}
+              </span>{/if}{:else if !running}<LiveFace
               session={working[0]}
             />{/if}{#if working.length}<button
               class="agents-working"
@@ -2060,11 +2073,12 @@
                 .map((agent) => agent.name || 'untitled session')
                 .join('\n')}
               onclick={openAgentsTree}
-              >{running ? '' : 'waiting on '}{working.length}
+            >
+              {running ? '' : 'waiting on '}{working.length}
               {working.length === 1 ? 'agent' : 'agents'}{running
                 ? ' working'
-                : ''}</button
-            >{/if}
+                : ''}
+            </button>{/if}
         </p>
       {/if}
     </div>
@@ -2073,16 +2087,16 @@
   <div class="dock" bind:offsetHeight={dockHeight}>
     {#if settled && !pinned}
       <button class="latest" onclick={latest}>
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <path
             d="M8 3v10M3.5 8.5 8 13l4.5-4.5"
             fill="none"
             stroke="currentColor"
             stroke-width="1.5"
             stroke-linecap="round"
             stroke-linejoin="round"
-          /></svg
-        >
+          />
+        </svg>
         {unseen ? 'see new messages' : 'back to latest'}
       </button>
     {/if}
@@ -2092,8 +2106,10 @@
         <header>
           <span>{answer.name}</span><button
             aria-label="dismiss side question answer"
-            onclick={() => (answer = null)}>×</button
+            onclick={() => (answer = null)}
           >
+            ×
+          </button>
         </header>
         <pre class="nowheel holds-wheel">{answer.text}</pre>
       </section>
@@ -2105,8 +2121,10 @@
             <span title={artifact.title}>{artifact.title}</span>
             <button
               onclick={() => (artifact = null)}
-              aria-label="close the artifact">close</button
+              aria-label="close the artifact"
             >
+              close
+            </button>
           </header>
           {#key artifact.id}
             {#await artifactView() then ArtifactView}<ArtifactView
@@ -2124,8 +2142,10 @@
             <span title={displayed.title}>{displayed.title}</span>
             <button
               onclick={() => (displayed = null)}
-              aria-label="close the display">close</button
+              aria-label="close the display"
             >
+              close
+            </button>
           </header>
           {#key `${displayed.entryId}:${displayed.index}`}
             {#await displayView() then DisplayView}<DisplayView
@@ -2145,8 +2165,10 @@
           <header>
             <span>shell command output</span><button
               onclick={() => (commandPanel = null)}
-              aria-label="Close command output">close</button
+              aria-label="Close command output"
             >
+              close
+            </button>
           </header>
           {#key commandPanel}{#await shellCommandView() then ShellCommandView}<ShellCommandView
                 {sessionId}
@@ -2157,15 +2179,17 @@
       {#if terminal}
         <section class="inline-terminal" aria-label="terminal">
           <header>
-            <span title={terminal.command}
-              >{terminal.command
+            <span title={terminal.command}>
+              {terminal.command
                 ? headline(terminal.command, terminal.kind)
-                : 'terminal'}</span
-            >
+                : 'terminal'}
+            </span>
             <button
               onclick={() => (terminal = null)}
-              aria-label="close the terminal">close</button
+              aria-label="close the terminal"
             >
+              close
+            </button>
           </header>
           {#key terminal.job}
             {#await terminalView() then TerminalView}<TerminalView
@@ -2195,18 +2219,18 @@
       </section>
     {:else if pendingHost && (!question || question.hidden)}
       <section class="moving" role="status">
-        <span
-          >moving to {pendingHost} · checklist pending
-          <span class="faint">· this copy stays live here</span></span
-        >
+        <span>
+          moving to {pendingHost} · checklist pending
+          <span class="faint">· this copy stays live here</span>
+        </span>
         <button onclick={reviewChecklist}>review</button>
       </section>
     {:else if question?.hidden}
       <section class="moving" role="status">
         <span>moving to {question.host} · {question.progress}</span>
-        <button onclick={() => question && (question.hidden = false)}
-          >show</button
-        >
+        <button onclick={() => question && (question.hidden = false)}>
+          show
+        </button>
       </section>
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
@@ -2220,12 +2244,16 @@
       <div class="quick" role="group" aria-label="quick answers">
         <button
           disabled={checkingReply}
-          onclick={() => void sendQuick('yes', answerId)}>yes</button
+          onclick={() => void sendQuick('yes', answerId)}
         >
+          yes
+        </button>
         <button
           disabled={checkingReply}
-          onclick={() => void sendQuick('no', answerId)}>no</button
+          onclick={() => void sendQuick('no', answerId)}
         >
+          no
+        </button>
       </div>
     {/if}
     {#key composerDraft}
@@ -2268,9 +2296,9 @@
     <section class="review-sheet" aria-label="changes">
       <header>
         <span>changes</span>
-        <button onclick={closeSheet} aria-label="close the changes"
-          >close</button
-        >
+        <button onclick={closeSheet} aria-label="close the changes">
+          close
+        </button>
       </header>
       {#await diffClient() then DiffClient}
         <DiffClient
@@ -2345,16 +2373,16 @@
     title="open a terminal{session ? ` in ${session.workspace}` : ''}"
     onclick={() => onopen?.({ kind: 'terminal' })}
   >
-    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-      ><path
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <path
         d="M3 4.5l3.5 3.5L3 11.5M8 12h5"
         fill="none"
         stroke="currentColor"
         stroke-width="1.5"
         stroke-linecap="round"
         stroke-linejoin="round"
-      /></svg
-    >
+      />
+    </svg>
   </button>
 {/snippet}
 

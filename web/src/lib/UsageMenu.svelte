@@ -100,8 +100,9 @@
             {#if today.errors}<span
                 class="sub"
                 class:bad={troubled(today.errors, today.calls)}
-                >{failedText(today.errors)} failed</span
-              >{/if}
+              >
+                {failedText(today.errors)} failed
+              </span>{/if}
           </div>
           <div
             class="tile"
@@ -159,8 +160,11 @@
     </section>
   </div>
   <footer>
-    <button class="details" onclick={details}>{USAGE_COPY.details}</button
-    ><button class="refresh" onclick={pokeUsage}>{USAGE_COPY.refresh}</button>
+    <button class="details" onclick={details}>
+      {USAGE_COPY.details}
+    </button><button class="refresh" onclick={pokeUsage}>
+      {USAGE_COPY.refresh}
+    </button>
   </footer>
 </div>
 

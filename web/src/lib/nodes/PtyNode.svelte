@@ -21,9 +21,9 @@
 <WindowFrame {id} selected={!!selected} {title}>
   {#snippet meta()}
     {#if cwd}
-      <span class="place" title={cwd}
-        ><span class="place-text">{place(cwd)}</span></span
-      >
+      <span class="place" title={cwd}>
+        <span class="place-text">{place(cwd)}</span>
+      </span>
     {/if}
     <span
       class="status-badge"

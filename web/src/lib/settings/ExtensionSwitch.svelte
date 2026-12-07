@@ -86,10 +86,11 @@
 {#if item}
   <div class="extension-switch">
     <div class="row">
-      <span class="label"
-        >enabled{#if provider}<small>this supplies the model provider</small
-          >{/if}</span
-      >
+      <span class="label">
+        enabled{#if provider}<small>
+            this supplies the model provider
+          </small>{/if}
+      </span>
       <button
         class="switch"
         class:on
@@ -97,18 +98,20 @@
         aria-checked={on}
         aria-label="enabled"
         disabled={saving || locked || !!pending}
-        onclick={ask}><span></span></button
+        onclick={ask}
       >
+        <span></span>
+      </button>
     </div>
     {#if pending}
       <div class="confirm" role="alertdialog" aria-label="confirm change">
         <p>{pending.question}</p>
         <div class="actions">
-          <button class="primary" disabled={saving} onclick={save}
-            >{saving ? 'saving…' : 'confirm'}</button
-          ><button disabled={saving} onclick={() => (pending = null)}
-            >cancel</button
-          >
+          <button class="primary" disabled={saving} onclick={save}>
+            {saving ? 'saving…' : 'confirm'}
+          </button><button disabled={saving} onclick={() => (pending = null)}>
+            cancel
+          </button>
         </div>
       </div>
     {/if}

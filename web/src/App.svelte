@@ -1129,8 +1129,8 @@
           title="{railOpen ? 'Hide' : 'Show'} sessions ([)"
           onclick={() => setRailOpen(!railOpen)}
         >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
-            ><rect
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <rect
               x="2"
               y="3"
               width="12"
@@ -1139,18 +1139,14 @@
               fill="none"
               stroke="currentColor"
               stroke-width="1.3"
-            /><path
-              d="M6.25 3v10"
-              stroke="currentColor"
-              stroke-width="1.3"
-            /></svg
-          >
+            /><path d="M6.25 3v10" stroke="currentColor" stroke-width="1.3" />
+          </svg>
           <kbd>[</kbd>
         </button>
-        <span class="brand"
-          ><span class="spark" aria-hidden="true">✦</span>
-          <span class="brand-ink">albedo</span></span
-        >
+        <span class="brand">
+          <span class="spark" aria-hidden="true">✦</span>
+          <span class="brand-ink">albedo</span>
+        </span>
       </div>
       <Tabs />
       {#if sessions.link !== 'online'}
@@ -1166,15 +1162,15 @@
           title="Usage and limits"
           onclick={() => (usageOpen = !usageOpen)}
         >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
-            ><path
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path
               d="M3 13V8.5M8 13V3.5M13 13V6"
               fill="none"
               stroke="currentColor"
               stroke-width="1.6"
               stroke-linecap="round"
-            /></svg
-          >
+            />
+          </svg>
         </button>
         <button class="command" onclick={() => (paletteOpen = true)}>
           <span>search</span>
@@ -1188,8 +1184,8 @@
           title="about albedo"
           onclick={() => (help = help === 'about' ? null : 'about')}
         >
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-            ><circle
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <circle
               cx="8"
               cy="8"
               r="6"
@@ -1202,8 +1198,8 @@
               stroke="currentColor"
               stroke-width="1.3"
               stroke-linecap="round"
-            /><circle cx="8" cy="11.4" r="0.8" fill="currentColor" /></svg
-          >
+            /><circle cx="8" cy="11.4" r="0.8" fill="currentColor" />
+          </svg>
         </button>
         <button
           class="icon"
@@ -1218,8 +1214,8 @@
             : `Settings (${shortcut(',')})`}
           onclick={() => openSettings()}
         >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
-            ><path
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path
               d="M6.6 3.2L6.9 1.5A6.6 6.6 0 0 1 9.1 1.5L9.4 3.2A5 5 0 0 1 10.4 3.6L11.8 2.6A6.6 6.6 0 0 1 13.4 4.2L12.4 5.6A5 5 0 0 1 12.8 6.6L14.5 6.9A6.6 6.6 0 0 1 14.5 9.1L12.8 9.4A5 5 0 0 1 12.4 10.4L13.4 11.8A6.6 6.6 0 0 1 11.8 13.4L10.4 12.4A5 5 0 0 1 9.4 12.8L9.1 14.5A6.6 6.6 0 0 1 6.9 14.5L6.6 12.8A5 5 0 0 1 5.6 12.4L4.2 13.4A6.6 6.6 0 0 1 2.6 11.8L3.6 10.4A5 5 0 0 1 3.2 9.4L1.5 9.1A6.6 6.6 0 0 1 1.5 6.9L3.2 6.6A5 5 0 0 1 3.6 5.6L2.6 4.2A6.6 6.6 0 0 1 4.2 2.6L5.6 3.6A5 5 0 0 1 6.6 3.2Z"
               fill="none"
               stroke="currentColor"
@@ -1232,8 +1228,8 @@
               fill="none"
               stroke="currentColor"
               stroke-width="1.3"
-            /></svg
-          >
+            />
+          </svg>
           {#if mcp.attention.length}
             <span class="attention" aria-hidden="true"></span>
           {/if}

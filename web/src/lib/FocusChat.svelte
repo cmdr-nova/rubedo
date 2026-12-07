@@ -257,25 +257,25 @@
       title="back to the board (Esc)"
       onclick={() => layout.unfocus()}
     >
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <path
           d="M10 3 5 8l5 5"
           fill="none"
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
     <h1>{session?.name || 'untitled session'}</h1>
-    {#if session}<span class="where" title={homePath(session.workspace)}
-        >{place(session.workspace)}</span
-      >{/if}
+    {#if session}<span class="where" title={homePath(session.workspace)}>
+        {place(session.workspace)}
+      </span>{/if}
     <span class="spacer"></span>
-    {#if session && busy(session)}<span class="face" aria-label="working"
-        ><LiveFace {session} /></span
-      >{/if}
+    {#if session && busy(session)}<span class="face" aria-label="working">
+        <LiveFace {session} />
+      </span>{/if}
     {#if tabs.length}
       <button
         class="icon desk-toggle"
@@ -285,8 +285,8 @@
         title="{shown ? 'hide' : 'show'} the desk ({shortcut('\\')})"
         onclick={() => (shown = !shown)}
       >
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-          ><rect
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+          <rect
             x="2"
             y="3"
             width="12"
@@ -295,8 +295,8 @@
             fill="none"
             stroke="currentColor"
             stroke-width="1.3"
-          /><path d="M7 3v10" stroke="currentColor" stroke-width="1.3" /></svg
-        >
+          /><path d="M7 3v10" stroke="currentColor" stroke-width="1.3" />
+        </svg>
         <span class="count">{tabs.length}</span>
       </button>
     {/if}
@@ -321,9 +321,9 @@
                 onclick={() => (current = key)}
               >
                 {@render glyph(tab.kind)}
-                <span class="name" class:mono={tab.kind === 'job'}
-                  >{label(tab)}</span
-                >
+                <span class="name" class:mono={tab.kind === 'job'}>
+                  {label(tab)}
+                </span>
               </button>
               <button
                 class="drop"
@@ -336,13 +336,14 @@
                   width="10"
                   height="10"
                   aria-hidden="true"
-                  ><path
+                >
+                  <path
                     d="m4.5 4.5 7 7M11.5 4.5l-7 7"
                     stroke="currentColor"
                     stroke-width="1.7"
                     stroke-linecap="round"
-                  /></svg
-                >
+                  />
+                </svg>
               </button>
             </span>
           {/each}

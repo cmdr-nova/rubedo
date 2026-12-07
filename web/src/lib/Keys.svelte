@@ -88,9 +88,9 @@
         {#each group.keys as [keys, does] (does)}
           <dt>
             {#each keys as key, at (at)}
-              <kbd
-                >{#if drawn(key)}<Gesture kind={key} />{:else}{key}{/if}</kbd
-              >
+              <kbd>
+                {#if drawn(key)}<Gesture kind={key} />{:else}{key}{/if}
+              </kbd>
             {/each}
           </dt>
           <dd>{does}</dd>

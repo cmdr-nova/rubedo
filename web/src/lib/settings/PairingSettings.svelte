@@ -193,12 +193,12 @@
 
 {#snippet confirmation(action: string)}
   <div class="actions">
-    <button disabled={settings.busy} onclick={() => (confirming = undefined)}
-      >cancel</button
-    >
-    <button class="danger" disabled={settings.busy} onclick={confirm}
-      >{action}</button
-    >
+    <button disabled={settings.busy} onclick={() => (confirming = undefined)}>
+      cancel
+    </button>
+    <button class="danger" disabled={settings.busy} onclick={confirm}>
+      {action}
+    </button>
   </div>
 {/snippet}
 
@@ -212,10 +212,10 @@
       <span class="dot"></span>pairing is off
     </p>
     <p class="sub">
-      this browser disconnected with it. to turn pairing back on, run <code
-        >albedo pair</code
-      > on your computer, or create an invitation in its settings. this browser then
-      reconnects on its own.
+      this browser disconnected with it. to turn pairing back on, run <code>
+        albedo pair
+      </code> on your computer, or create an invitation in its settings. this browser
+      then reconnects on its own.
     </p>
   </div>
 {:else if settings.phase === 'unknown'}
@@ -299,16 +299,19 @@
         <p class="state" data-pairing={listing.enabled ? 'on' : 'off'}>
           <span class="dot" class:on={listing.enabled}></span>
           {listing.enabled ? 'pairing is on' : 'pairing is off'}
-          <span class="sub"
-            >· {listing.enabled
+          <span class="sub">
+            · {listing.enabled
               ? 'paired apps can connect to this computer'
-              : 'paired apps can’t connect until you create an invitation'}</span
-          >
+              : 'paired apps can’t connect until you create an invitation'}
+          </span>
         </p>
         {#if listing.enabled && confirming !== 'stop'}
-          <button disabled={settings.busy} onclick={() => (confirming = 'stop')}
-            >disable</button
+          <button
+            disabled={settings.busy}
+            onclick={() => (confirming = 'stop')}
           >
+            disable
+          </button>
         {/if}
       </div>
       {#if confirming === 'stop'}
@@ -327,22 +330,22 @@
         }}
       >
         <h4>invite an app</h4>
-        <label
-          ><span>name <em>(optional)</em></span><input
+        <label>
+          <span>name <em>(optional)</em></span><input
             id="invitation-name"
             bind:value={inviteName}
             disabled={settings.busy}
             maxlength={80}
             placeholder="work laptop"
             aria-invalid={!nameFits(inviteName)}
-          /></label
-        >
+          />
+        </label>
         {#if !nameFits(inviteName)}
           <p class="warn">name is too long</p>
         {/if}
         <div class="addresses">
-          <label
-            ><span>web address</span><input
+          <label>
+            <span>web address</span><input
               id="pairing-web-url"
               type="url"
               maxlength={512}
@@ -350,19 +353,20 @@
               value={webUrl ?? listing.web_url}
               disabled={settings.busy}
               oninput={(event) => edit('web', event.currentTarget.value)}
-            /></label
-          >
-          <label
-            ><span
-              >relay {#if listing.measures_relay}<em>(chosen when you pair)</em
-                >{:else if listing.relay_source === 'automatic'}<em
-                  >(automatic)</em
-                >{:else if listing.relay_source === 'environment'}<em
-                  >(from ALBEDO_IROH_RELAY)</em
-                >{:else if listing.relay_source === 'unchosen'}<em
-                  >(built-in)</em
-                >{/if}</span
-            ><input
+            />
+          </label>
+          <label>
+            <span>
+              relay {#if listing.measures_relay}<em>
+                  (chosen when you pair)
+                </em>{:else if listing.relay_source === 'automatic'}<em>
+                  (automatic)
+                </em>{:else if listing.relay_source === 'environment'}<em>
+                  (from ALBEDO_IROH_RELAY)
+                </em>{:else if listing.relay_source === 'unchosen'}<em>
+                  (built-in)
+                </em>{/if}
+            </span><input
               id="pairing-relay"
               type="url"
               maxlength={512}
@@ -372,8 +376,8 @@
               disabled={settings.busy}
               data-source={listing.relay_source}
               oninput={(event) => edit('relay', event.currentTarget.value)}
-            /></label
-          >
+            />
+          </label>
         </div>
         {#if change === 'move'}
           <p class="warn" id="relay-note" data-change="move">
@@ -396,11 +400,12 @@
           <button
             class="primary"
             disabled={settings.busy || !nameFits(inviteName)}
-            >create invitation</button
           >
-          <span class="sub"
-            >pairs one app · lasts five minutes · replaces the last invitation</span
-          >
+            create invitation
+          </button>
+          <span class="sub">
+            pairs one app · lasts five minutes · replaces the last invitation
+          </span>
         </div>
       </form>
       {#if settings.invitation}
@@ -408,9 +413,9 @@
           <div class="head">
             <strong>invitation ready</strong>
             {#if settings.invitation.expires}
-              <span class="tag"
-                >expires {time(settings.invitation.expires)}</span
-              >
+              <span class="tag">
+                expires {time(settings.invitation.expires)}
+              </span>
             {/if}
           </div>
           <div class="inline">
@@ -425,14 +430,17 @@
             <button
               onclick={() =>
                 settings.invitation && void copy(settings.invitation.link)}
-              >{copied ? 'copied' : 'copy link'}</button
             >
+              {copied ? 'copied' : 'copy link'}
+            </button>
             <a
               class="button"
               href={settings.invitation.link}
               target="_blank"
-              rel="noopener noreferrer">open link</a
+              rel="noopener noreferrer"
             >
+              open link
+            </a>
           </div>
           {#if qr}
             <svg
@@ -460,9 +468,9 @@
     <SettingsPanel label="paired apps">
       <div class="group-head">
         <h4>paired apps</h4>
-        <button disabled={settings.busy} onclick={() => settings.apply()}
-          >refresh</button
-        >
+        <button disabled={settings.busy} onclick={() => settings.apply()}>
+          refresh
+        </button>
       </div>
       <ul class="cards">
         {#each listing.browsers as browser (browser.id)}
@@ -475,13 +483,17 @@
                   onclick={() => {
                     editing = browser.id;
                     editedName = browser.name;
-                  }}>rename</button
+                  }}
                 >
+                  rename
+                </button>
                 <button
                   class="danger"
                   disabled={settings.busy}
-                  onclick={() => (confirming = { browser })}>remove</button
+                  onclick={() => (confirming = { browser })}
                 >
+                  remove
+                </button>
               </div>
             </div>
             <p class="sub">
@@ -490,9 +502,9 @@
               )}
             </p>
             <p class="sub faint">
-              <span class="visually-hidden">pairing ID</span><code
-                >{browser.id}</code
-              >
+              <span class="visually-hidden">pairing ID</span><code>
+                {browser.id}
+              </code>
             </p>
             {#if confirming !== undefined && confirming !== 'stop' && confirming.browser.id === browser.id}
               <p class="muted">
@@ -521,11 +533,13 @@
                 <button
                   disabled={settings.busy ||
                     !trimName(editedName) ||
-                    !nameFits(editedName)}>save</button
+                    !nameFits(editedName)}
                 >
-                <button type="button" onclick={() => (editing = '')}
-                  >cancel</button
-                >
+                  save
+                </button>
+                <button type="button" onclick={() => (editing = '')}>
+                  cancel
+                </button>
               </form>
               {#if !nameFits(editedName)}
                 <p class="warn">name is too long</p>
@@ -545,8 +559,10 @@
     onclick={() => {
       settings.error = '';
       void settings.refresh();
-    }}>try again</button
+    }}
   >
+    try again
+  </button>
 {/if}
 
 <style>

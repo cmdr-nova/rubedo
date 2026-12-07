@@ -133,15 +133,15 @@
     <ul class="options">
       {#each options as item (item.id)}
         <li>
-          <button class="option" onclick={() => flow.choose(item)}
-            ><ProviderIcon
+          <button class="option" onclick={() => flow.choose(item)}>
+            <ProviderIcon
               name={iconFor({ option: item.id, extension: item.extension })}
               label={item.label}
               size={16}
-            /><span class="text"
-              ><strong>{item.label}</strong><span>{item.detail}</span></span
-            ></button
-          >
+            /><span class="text">
+              <strong>{item.label}</strong><span>{item.detail}</span>
+            </span>
+          </button>
         </li>
       {/each}
     </ul>
@@ -160,49 +160,51 @@
           flow.credentials();
         }}
       >
-        {#if flow.option.endpoint !== undefined}<label
-            ><span>endpoint</span><input
+        {#if flow.option.endpoint !== undefined}<label>
+            <span>endpoint</span><input
               bind:value={flow.form.endpoint}
               spellcheck="false"
               required
-            /></label
-          >{/if}
-        {#if !flow.option.protocol}<label
-            ><span>protocol</span><select bind:value={flow.form.protocol}
-              ><option value="chat_completions">Chat Completions</option><option
-                value="responses">Responses</option
-              ></select
-            ></label
-          >{/if}
+            />
+          </label>{/if}
+        {#if !flow.option.protocol}<label>
+            <span>protocol</span><select bind:value={flow.form.protocol}>
+              <option value="chat_completions">Chat Completions</option><option
+                value="responses"
+              >
+                Responses
+              </option>
+            </select>
+          </label>{/if}
         {#if flow.option.scoped}
-          <label
-            ><span>Google Cloud project</span><input
+          <label>
+            <span>Google Cloud project</span><input
               bind:value={flow.form.project}
               spellcheck="false"
-            /></label
-          >
-          <label
-            ><span>location</span><input
+            />
+          </label>
+          <label>
+            <span>location</span><input
               bind:value={flow.form.location}
               spellcheck="false"
               placeholder="e.g. us-central1"
-            /></label
-          >
+            />
+          </label>
         {:else}
-          <label
-            ><span
-              >{flow.option.extension === 'anthropic-api'
+          <label>
+            <span>
+              {flow.option.extension === 'anthropic-api'
                 ? 'Bearer token'
                 : 'API key'}{flow.option.optional
                 ? " (optional: the daemon host's environment can supply one)"
-                : ''}</span
-            ><input
+                : ''}
+            </span><input
               type="password"
               bind:value={flow.form.key}
               autocomplete="off"
               spellcheck="false"
-            /></label
-          >
+            />
+          </label>
         {/if}
         <div class="actions">
           <button
@@ -212,8 +214,9 @@
               (keyNeeded && !flow.form.key.trim()) ||
               (flow.option.endpoint !== undefined &&
                 !flow.form.endpoint.trim())}
-            >{flow.busy ? 'saving…' : 'continue'}</button
           >
+            {flow.busy ? 'saving…' : 'continue'}
+          </button>
           <button type="button" onclick={() => flow.back()}>back</button>
         </div>
       </form>
@@ -227,27 +230,28 @@
       }}
     >
       <div class="row">
-        <label class="grow"
-          ><span>model new sessions start with</span>
-          {#if flow.list === undefined}<select disabled
-              ><option>Loading {flow.option.label}'s models…</option></select
-            >
+        <label class="grow">
+          <span>model new sessions start with</span>
+          {#if flow.list === undefined}<select disabled>
+              <option>Loading {flow.option.label}'s models…</option>
+            </select>
           {:else if flow.list && flow.list.length}
             <select
               value={flow.pick.model}
               onchange={(event) => flow.chooseModel(event.currentTarget.value)}
-              >{#each flow.list as model (model.id)}<option value={model.id}
-                  >{modelName(model)}</option
-                >{/each}</select
             >
+              {#each flow.list as model (model.id)}<option value={model.id}>
+                  {modelName(model)}
+                </option>{/each}
+            </select>
           {:else}<input
               bind:value={flow.pick.model}
               spellcheck="false"
               placeholder="model id"
             />{/if}
         </label>
-        <label
-          ><span>reasoning</span>
+        <label>
+          <span>reasoning</span>
           <select
             value={flow.pick.effort || modelDefault || 'inherit'}
             onchange={(event) => {
@@ -257,28 +261,28 @@
             }}
           >
             {#each effortChoices(efforts, flow.pick.effort || 'default', modelDefault) as level (level)}
-              <option value={level}
-                >{level === 'inherit'
+              <option value={level}>
+                {level === 'inherit'
                   ? 'Provider default (level not reported)'
-                  : `${effortName(level)}${level === modelDefault ? ' · Default' : ''}`}</option
-              >
+                  : `${effortName(level)}${level === modelDefault ? ' · Default' : ''}`}
+              </option>
             {/each}
           </select>
         </label>
       </div>
-      <label
-        ><span
-          >name <em>(shown when a provider has more than one setup)</em></span
-        ><input
+      <label>
+        <span>
+          name <em>(shown when a provider has more than one setup)</em>
+        </span><input
           bind:value={flow.pick.name}
           maxlength="64"
           spellcheck="false"
-        /></label
-      >
-      <label class="check"
-        ><input type="checkbox" bind:checked={flow.pick.start} /> start new sessions
-        with it</label
-      >
+        />
+      </label>
+      <label class="check">
+        <input type="checkbox" bind:checked={flow.pick.start} /> start new sessions
+        with it
+      </label>
       <div class="actions">
         <button
           class="primary"
@@ -287,11 +291,14 @@
             !flow.pick.model.trim() ||
             !validName(flow.pick.name) ||
             Object.hasOwn(settings.profiles, flow.pick.name)}
-          >{flow.busy ? 'saving…' : `connect ${flow.option.label}`}</button
         >
+          {flow.busy ? 'saving…' : `connect ${flow.option.label}`}
+        </button>
         {#if Object.hasOwn(settings.profiles, flow.pick.name)}<span
-            class="bad small">{flow.pick.name} is taken</span
-          >{/if}
+            class="bad small"
+          >
+            {flow.pick.name} is taken
+          </span>{/if}
       </div>
     </form>
   {/if}

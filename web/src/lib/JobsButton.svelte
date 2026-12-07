@@ -72,16 +72,16 @@
     bind:open={listed}
   >
     {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <path
           d="M1.5 8.5h2.8l1.9-4.5 3.2 8 1.9-4.5h3.2"
           fill="none"
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
     {/snippet}
     {#each groups as { root, runningChildren, exitedChildren } (root.id)}
       {@render jobRow(root)}
@@ -100,13 +100,13 @@
                   aria-expanded={isOpen}
                   onclick={() => (expanded[root.id] = !expanded[root.id])}
                 >
-                  <span class="command"
-                    >{isOpen ? '▾' : '▸'}
+                  <span class="command">
+                    {isOpen ? '▾' : '▸'}
                     {exitedChildren.length} finished command{exitedChildren.length ===
                     1
                       ? ''
-                      : 's'}</span
-                  >
+                      : 's'}
+                  </span>
                 </button>
                 {#if isOpen}
                   <ul class="children">
@@ -127,15 +127,21 @@
 {#snippet jobRow(job: Job)}
   <li data-chip-target="terminal:{sessionId}:{job.id}">
     <button onclick={() => ((listed = false), onopen(job.id))}>
-      <span class="command" class:cell={job.kind === 'cell'} title={job.command}
-        >{headline(job.command, job.kind)}</span
+      <span
+        class="command"
+        class:cell={job.kind === 'cell'}
+        title={job.command}
       >
+        {headline(job.command, job.kind)}
+      </span>
       <span
         class="outcome"
         class:running={job.state === 'running'}
         class:failed={job.state === 'exited' &&
-          (job.exit_code !== 0 || job.timed_out)}>{outcome(job)}</span
+          (job.exit_code !== 0 || job.timed_out)}
       >
+        {outcome(job)}
+      </span>
       <span class="when">{ago(new Date(lastOutput(job)).toISOString())}</span>
     </button>
   </li>

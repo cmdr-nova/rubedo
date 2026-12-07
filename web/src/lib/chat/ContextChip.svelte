@@ -690,19 +690,18 @@
   {#if percent !== null && size !== null && tokens !== null && segments.length > 0}
     {@const windowShare = Math.min(1, tokens / size)}
     <div class="m2-head">
-      <span class="fill"
-        ><strong>{usage?.size?.estimated ? '~' : ''}{shortCount(tokens)}</strong
-        >
-        / {shortCount(size)} ({percent}%)</span
-      >
+      <span class="fill">
+        <strong>{usage?.size?.estimated ? '~' : ''}{shortCount(tokens)}</strong>
+        / {shortCount(size)} ({percent}%)
+      </span>
       <span class="stats">
         {#if charge}
           <span class="cost" title={chargeTitle}>{charge}</span>
         {/if}
         {#if ttlBadgeText}
-          <span class="ttl-badge" class:warm title={ttlBadgeTitle}
-            >{ttlBadgeText}</span
-          >
+          <span class="ttl-badge" class:warm title={ttlBadgeTitle}>
+            {ttlBadgeText}
+          </span>
         {/if}
       </span>
     </div>
@@ -872,8 +871,10 @@
               onclick={(e) => {
                 e.preventDefault();
                 applyWindow('default');
-              }}>×</button
+              }}
             >
+              ×
+            </button>
           {/if}
         </span>
       </label>

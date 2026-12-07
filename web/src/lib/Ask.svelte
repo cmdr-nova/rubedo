@@ -49,11 +49,13 @@
       <button
         class="yes"
         aria-label="answer yes to {name}"
-        onclick={() => onanswer('yes')}>yes</button
+        onclick={() => onanswer('yes')}
       >
-      <button aria-label="answer no to {name}" onclick={() => onanswer('no')}
-        >no</button
-      >
+        yes
+      </button>
+      <button aria-label="answer no to {name}" onclick={() => onanswer('no')}>
+        no
+      </button>
       <button class="other" onclick={onopen}>reply…</button>
     </div>
   {/if}

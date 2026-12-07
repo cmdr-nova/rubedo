@@ -368,8 +368,10 @@
           <button
             type="button"
             aria-label="close model selector"
-            onclick={() => (open = false)}>×</button
+            onclick={() => (open = false)}
           >
+            ×
+          </button>
         </header>
         <div class="sheet-content">{@render choiceContent()}</div>
       </dialog>
@@ -411,9 +413,9 @@
             {@render providerMark()}
             <span class="mp-name">{modelLabel}</span>
             {@render fastIndicator()}
-            {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator"
-                >Blue</span
-              >{/if}
+            {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator">
+                Blue
+              </span>{/if}
             {#if shownProfile}
               <span class="mp-prof">{shownProfile}</span>
             {/if}
@@ -465,14 +467,14 @@
       {@render providerMark()}
       <span class="name">{modelLabel}</span>
       {@render fastIndicator()}
-      {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator"
-          >Blue</span
-        >{/if}
+      {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator">
+          Blue
+        </span>{/if}
       {#if problem}<span class="error-mark" aria-hidden="true">!</span>{/if}
     </button>
-    <span class="link" aria-hidden="true"
-      >{prefs.modelNames === 'ids' ? ':' : '·'}</span
-    >
+    <span class="link" aria-hidden="true">
+      {prefs.modelNames === 'ids' ? ':' : '·'}
+    </span>
     <EffortBar
       efforts={knownEfforts}
       value={shownEffort}
@@ -484,9 +486,9 @@
       profileName={shownProfile}
       onpick={(opt) => save(shownProfile, shownModel, opt, shownCyber, false)}
     />
-    <span class="sr" role="status"
-      >{queued ? (problem ? 'not saved' : 'applies after this turn') : ''}</span
-    >
+    <span class="sr" role="status">
+      {queued ? (problem ? 'not saved' : 'applies after this turn') : ''}
+    </span>
     {#if !open && (queued || problem || session.fast || shownCyber === 'daybreak_blue')}
       <div class="tip" class:down bind:this={tipEl} role="tooltip">
         {#if queued && !problem}<div>Applies after this turn</div>{/if}

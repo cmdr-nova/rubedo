@@ -41,11 +41,9 @@
 <WindowFrame {id} selected={!!selected} title={detail?.title ?? 'artifact'}>
   {#snippet meta()}
     {#if failures.length}
-      <span class="failed" title={failures.join('\n')}
-        >{failures.length === 1
-          ? 'an error'
-          : `${failures.length} errors`}</span
-      >
+      <span class="failed" title={failures.join('\n')}>
+        {failures.length === 1 ? 'an error' : `${failures.length} errors`}
+      </span>
     {/if}
     {#if detail && shown}
       <span class="page nodrag">
@@ -57,14 +55,16 @@
         >
           {#snippet icon()}
             v{shown}{#if detail.versions > 1 && data.version !== null}<span
-                class="how">pinned</span
-              >{/if}
+                class="how"
+              >
+                pinned
+              </span>{/if}
           {/snippet}
           <li>
             <button class:on={data.version === null} onclick={() => pin(null)}>
-              <span>follow the newest</span><span class="when"
-                >v{detail.version}</span
-              ><span class="check">✓</span>
+              <span>follow the newest</span><span class="when">
+                v{detail.version}
+              </span><span class="check">✓</span>
             </button>
           </li>
           {#each detail.history as item (item.version)}
@@ -73,9 +73,9 @@
                 class:on={data.version === item.version}
                 onclick={() => pin(item.version)}
               >
-                <span>v{item.version}</span><span class="when"
-                  >{ago(new Date(item.created_at).toISOString())}</span
-                ><span class="check">✓</span>
+                <span>v{item.version}</span><span class="when">
+                  {ago(new Date(item.created_at).toISOString())}
+                </span><span class="check">✓</span>
               </button>
             </li>
           {/each}
@@ -91,16 +91,16 @@
               ? 'Open in a browser tab, following new versions'
               : `Open v${shown} in a browser tab`}
           >
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-              ><path
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path
                 d="M9 3h4v4M13 3L7.5 8.5M11 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.5"
                 fill="none"
                 stroke="currentColor"
                 stroke-width="1.5"
                 stroke-linecap="round"
                 stroke-linejoin="round"
-              /></svg
-            >
+              />
+            </svg>
           </a>
         {/if}
       </span>
@@ -110,16 +110,16 @@
   {#snippet menu()}
     {#if tab}
       <button class="item" role="menuitem" onclick={() => reloads++}>
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <path
             d="M13 8a5 5 0 1 1-1.46-3.54M13 3v3h-3"
             fill="none"
             stroke="currentColor"
             stroke-width="1.5"
             stroke-linecap="round"
             stroke-linejoin="round"
-          /></svg
-        >reload the page
+          />
+        </svg>reload the page
       </button>
     {/if}
   {/snippet}

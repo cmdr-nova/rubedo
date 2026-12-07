@@ -171,8 +171,8 @@
     and reasoning stay as they are unless you opt in to available persona
     defaults.
   </p>
-  <label
-    ><span>Persona</span>
+  <label>
+    <span>Persona</span>
     <select
       bind:value
       onchange={(event) =>
@@ -184,9 +184,9 @@
         <option {value}>{value} · unavailable in catalog</option>
       {/if}
       {#each choices as persona (`${persona.workspace}/${persona.id}`)}
-        <option value={persona.id}
-          >{persona.name} · {persona.workspace || 'global'} · r{persona.revision}</option
-        >
+        <option value={persona.id}>
+          {persona.name} · {persona.workspace || 'global'} · r{persona.revision}
+        </option>
       {/each}
     </select>
   </label>
@@ -199,13 +199,13 @@
         : 'Currently using standard instructions.'}
     {/if}
   </p>
-  <label class="check"
-    ><input
+  <label class="check">
+    <input
       type="checkbox"
       bind:checked={applyDefaults}
       disabled={saving || busy(session) || !value}
-    /> Apply available persona model and effort defaults</label
-  >
+    /> Apply available persona model and effort defaults
+  </label>
   <button
     class="primary"
     onclick={() => void apply()}

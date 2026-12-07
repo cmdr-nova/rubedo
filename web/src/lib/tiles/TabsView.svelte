@@ -106,14 +106,14 @@
             title="close"
             onclick={() => board.remove(window)}
           >
-            <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"
-              ><path
+            <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
+              <path
                 d="m4.5 4.5 7 7M11.5 4.5l-7 7"
                 stroke="currentColor"
                 stroke-width="1.7"
                 stroke-linecap="round"
-              /></svg
-            >
+              />
+            </svg>
           </button>
         {/if}
       </span>

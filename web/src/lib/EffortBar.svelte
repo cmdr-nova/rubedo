@@ -101,16 +101,16 @@
         onclick={() => pick(level)}
       >
         {level === 'inherit' ? nameCase('Provider default') : effortName(level)}
-        <span class="note"
-          >{level === 'inherit'
+        <span class="note">
+          {level === 'inherit'
             ? 'Level not reported'
             : !efforts.includes(level) &&
                 !(level === defaultLevel && usesAdapterDefault)
               ? 'Unsupported'
               : level === defaultLevel
                 ? `Default from ${source}`
-                : ''}</span
-        >
+                : ''}
+        </span>
       </button>
     {/each}
   </Menu>

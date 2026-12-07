@@ -178,9 +178,9 @@
           animate:glide
           onkeydown={(event) => keydown(event, provider.name)}
         >
-          <span class="rank" aria-hidden="true"
-            >{provider.enabled ? ranks.get(provider.name) : '–'}</span
-          >
+          <span class="rank" aria-hidden="true">
+            {provider.enabled ? ranks.get(provider.name) : '–'}
+          </span>
           <div class="who">
             <strong title={provider.name}>{provider.label}</strong>
           </div>
@@ -190,15 +190,19 @@
               aria-label={`Move ${provider.label} up`}
               title="Move up (Alt+↑)"
               disabled={index === 0}
-              onclick={() => change(provider.name, 'up', 'up')}>↑</button
+              onclick={() => change(provider.name, 'up', 'up')}
             >
+              ↑
+            </button>
             <button
               data-control="down"
               aria-label={`Move ${provider.label} down`}
               title="Move down (Alt+↓)"
               disabled={index === providers.length - 1}
-              onclick={() => change(provider.name, 'down', 'down')}>↓</button
+              onclick={() => change(provider.name, 'down', 'down')}
             >
+              ↓
+            </button>
           </div>
           <button
             data-control="toggle"
@@ -207,16 +211,19 @@
             aria-pressed={provider.enabled}
             aria-label={`${provider.enabled ? 'Turn off' : 'Turn on'} ${provider.label}`}
             onclick={() => change(provider.name, 'toggle')}
-            >{provider.enabled ? 'on' : 'off'}</button
           >
+            {provider.enabled ? 'on' : 'off'}
+          </button>
         </li>
       {/each}
     </ol>
     <p class="hint">
       Use Alt+↑ or Alt+↓ to reorder. Choose search models in {#if onopen}<button
           class="link"
-          onclick={() => onopen('configuration')}>extension settings</button
-        >{:else}extension settings{/if}.
+          onclick={() => onopen('configuration')}
+        >
+          extension settings
+        </button>{:else}extension settings{/if}.
     </p>
   {/if}
 </SettingsPane>

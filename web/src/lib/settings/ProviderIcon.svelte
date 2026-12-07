@@ -100,9 +100,11 @@
 </script>
 
 <span class="icon" class:bare style:--size={`${size}px`} aria-hidden="true">
-  {#if svg}<span class="mark" use:mark={svg}></span>{:else}<span class="initial"
-      >{label.trim().charAt(0).toUpperCase()}</span
-    >{/if}
+  {#if svg}<span class="mark" use:mark={svg}></span>{:else}<span
+      class="initial"
+    >
+      {label.trim().charAt(0).toUpperCase()}
+    </span>{/if}
 </span>
 
 <style>

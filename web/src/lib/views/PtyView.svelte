@@ -327,9 +327,9 @@
 
   {#if !running && exitCode !== null}
     <div class="exit-banner">
-      <span
-        ><span aria-hidden="true">(・_・ )</span> process exited (code {exitCode})</span
-      >
+      <span>
+        <span aria-hidden="true">(・_・ )</span> process exited (code {exitCode})
+      </span>
       <button class="restart-btn" onclick={restart}>restart shell</button>
     </div>
   {/if}
@@ -341,14 +341,20 @@
       <button
         class="action-btn"
         title="Send Ctrl+C to running process"
-        onclick={interrupt}>^C</button
+        onclick={interrupt}
       >
-      <button class="action-btn" title="Clear terminal screen" onclick={clear}
-        >clear</button
+        ^C
+      </button>
+      <button class="action-btn" title="Clear terminal screen" onclick={clear}>
+        clear
+      </button>
+      <button
+        class="action-btn"
+        title="Restart shell session"
+        onclick={restart}
       >
-      <button class="action-btn" title="Restart shell session" onclick={restart}
-        >restart</button
-      >
+        restart
+      </button>
     </div>
   </footer>
 </div>

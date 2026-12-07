@@ -375,9 +375,9 @@
             <span class="fold-sub">{shortModel(fold.model)}</span>
           {:else if compact}
             <span class="name">{session.name || 'untitled session'}</span>
-            {#if !node.parentId?.startsWith('fold:')}<span class="meta-tag"
-                >{stateOf(session)}</span
-              >{/if}
+            {#if !node.parentId?.startsWith('fold:')}<span class="meta-tag">
+                {stateOf(session)}
+              </span>{/if}
           {:else}
             {@const topShowsModel = !isLead && working.has(session.id)}
             <span class="top-row">
@@ -385,16 +385,14 @@
               {#if isLead && working.has(session.id)}
                 <span class="face-inline"><LiveFace {session} /></span>
               {:else}
-                <span class="meta-tag"
-                  >{topShowsModel
-                    ? shortModel(session.model)
-                    : stateOf(session)}</span
-                >
+                <span class="meta-tag">
+                  {topShowsModel ? shortModel(session.model) : stateOf(session)}
+                </span>
               {/if}
             </span>
-            <span class="activity-snip"
-              >{snippetOf(session, topShowsModel)}</span
-            >
+            <span class="activity-snip">
+              {snippetOf(session, topShowsModel)}
+            </span>
           {/if}
         </button>
       {/each}
@@ -417,25 +415,31 @@
       <button
         aria-label="Zoom out"
         title="zoom out"
-        onclick={() => zoomBy(1 / 1.25)}>−</button
+        onclick={() => zoomBy(1 / 1.25)}
       >
-      <button aria-label="Zoom in" title="zoom in" onclick={() => zoomBy(1.25)}
-        >+</button
-      >
+        −
+      </button>
+      <button aria-label="Zoom in" title="zoom in" onclick={() => zoomBy(1.25)}>
+        +
+      </button>
       <button
         class="toggle"
         aria-pressed={auto}
         title={auto
           ? 'stop fitting the tree again as agents come and go'
           : 'fit the tree again whenever agents come or go'}
-        onclick={toggleAuto}>auto-fit</button
+        onclick={toggleAuto}
       >
+        auto-fit
+      </button>
       <button
         class="fit"
         aria-label="Fit the tree"
         title="fit the tree"
-        onclick={fit}>fit</button
+        onclick={fit}
       >
+        fit
+      </button>
     </div>
   {:else}
     <p class="quiet" class:error={failed}>

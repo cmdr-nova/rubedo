@@ -79,15 +79,18 @@
             class="chip"
             aria-pressed={prefs.wrapCode}
             title="wrap long lines"
-            onclick={() => (prefs.wrapCode = !prefs.wrapCode)}>wrap</button
+            onclick={() => (prefs.wrapCode = !prefs.wrapCode)}
           >
+            wrap
+          </button>
         {/if}
         <button
           class="chip"
           onclick={copy}
           title={copied ? 'copied' : 'copy content'}
-          >{copied ? 'copied' : 'copy'}</button
         >
+          {copied ? 'copied' : 'copy'}
+        </button>
       </span>
     {/snippet}
 

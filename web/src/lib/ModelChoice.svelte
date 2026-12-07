@@ -381,9 +381,9 @@
             <span class="ctx">{shortCount(ctx)}</span>
           {/if}
           {#if !item.blue && item.model.cyber_access?.status === 'unknown'}
-            <span class="availability"
-              >Blue access unverified · standard available</span
-            >
+            <span class="availability">
+              Blue access unverified · standard available
+            </span>
           {/if}
         </button>
       {/each}

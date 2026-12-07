@@ -328,17 +328,19 @@
           <div class="head">
             <strong>{bot.name}</strong>
             {#if bot.user}<span class="faint">@{bot.user.username}</span>{/if}
-            <span class="state" data-state={bot.state}
-              >{stateLabel[bot.state]}</span
-            >
+            <span class="state" data-state={bot.state}>
+              {stateLabel[bot.state]}
+            </span>
             <button
               class="toggle"
               class:enabled={bot.enabled}
               aria-pressed={bot.enabled}
               aria-label={`${bot.enabled ? 'Turn off' : 'Turn on'} ${bot.name}`}
               disabled={writing(bot)}
-              onclick={() => toggle(bot)}>{bot.enabled ? 'on' : 'off'}</button
+              onclick={() => toggle(bot)}
             >
+              {bot.enabled ? 'on' : 'off'}
+            </button>
           </div>
           <p class="sub">
             in {sessionName(bot.session_id)} · {bot.channels} channel{bot.channels ===
@@ -354,8 +356,9 @@
           {#if bot.invite_url}<div class="inline">
               <code class="grow url">{bot.invite_url}</code><button
                 onclick={() => copy(bot.invite_url!, bot.id)}
-                >{copied === bot.id ? 'copied' : 'copy invite'}</button
               >
+                {copied === bot.id ? 'copied' : 'copy invite'}
+              </button>
             </div>{/if}
 
           {#if editing?.id === bot.id}
@@ -372,77 +375,84 @@
                 editing = null;
               }}
             >
-              <label
-                ><span
-                  >name{#if editing.conflicts.includes('name')}{' '}<em
-                      >(also changed elsewhere)</em
-                    >{/if}</span
-                ><input bind:value={editing.name} maxlength="64" /></label
-              >
-              <label
-                ><span
-                  >your Discord user ID{#if editing.conflicts.includes('owner')}{' '}<em
-                      >(also changed elsewhere)</em
-                    >{/if}</span
-                ><input
+              <label>
+                <span>
+                  name{#if editing.conflicts.includes('name')}{' '}<em>
+                      (also changed elsewhere)
+                    </em>{/if}
+                </span><input bind:value={editing.name} maxlength="64" />
+              </label>
+              <label>
+                <span>
+                  your Discord user ID{#if editing.conflicts.includes('owner')}{' '}<em>
+                      (also changed elsewhere)
+                    </em>{/if}
+                </span><input
                   bind:value={editing.owner}
                   inputmode="numeric"
                   spellcheck="false"
-                /></label
-              >
-              <label
-                ><span
-                  >new token <em>(leave empty to keep the current one)</em
-                  ></span
-                ><input
+                />
+              </label>
+              <label>
+                <span>
+                  new token <em>(leave empty to keep the current one)</em>
+                </span><input
                   type="password"
                   bind:value={editing.token}
                   autocomplete="off"
                   spellcheck="false"
-                /></label
-              >
+                />
+              </label>
               <div class="actions">
                 <button
                   class="primary"
                   type="submit"
                   disabled={writing(bot) ||
                     !editing.name.trim() ||
-                    !discordId(editing.owner)}>save</button
-                ><button type="button" onclick={() => (editing = null)}
-                  >cancel</button
+                    !discordId(editing.owner)}
                 >
+                  save
+                </button><button type="button" onclick={() => (editing = null)}>
+                  cancel
+                </button>
               </div>
             </form>
           {:else if removing === bot.id}
             <div class="confirm" role="group" aria-label="Confirm deletion">
-              <span>delete {bot.name} and its channel and DM settings?</span
-              ><button
+              <span>
+                delete {bot.name} and its channel and DM settings?
+              </span><button
                 class="danger"
                 disabled={writing(bot)}
-                onclick={() => remove(bot)}>delete</button
-              ><button onclick={() => (removing = null)}>keep</button>
+                onclick={() => remove(bot)}
+              >
+                delete
+              </button><button onclick={() => (removing = null)}>keep</button>
             </div>
           {:else}
             <div class="actions">
               <button
                 onclick={() => expand(bot)}
                 aria-expanded={open === bot.id}
-                >{open === bot.id
-                  ? 'hide channels and DMs'
-                  : 'Channels and DMs'}</button
               >
+                {open === bot.id ? 'hide channels and DMs' : 'Channels and DMs'}
+              </button>
               <button
                 onclick={() => {
                   editing = openEdit(bot);
                   removing = null;
-                }}>edit</button
+                }}
               >
+                edit
+              </button>
               <button
                 onclick={() => {
                   removing = bot.id;
                   editing = null;
-                }}>delete</button
+                }}
               >
+                delete
+              </button>
             </div>
           {/if}
 
@@ -479,11 +489,13 @@
                               )}
                           >
                             {#each deliveries as option (option.value)}<option
-                                value={option.value}>{option.label}</option
-                              >{/each}
+                                value={option.value}
+                              >
+                                {option.label}
+                              </option>{/each}
                           </select>
-                          <label class="switch"
-                            ><input
+                          <label class="switch">
+                            <input
                               type="checkbox"
                               checked={item.mentions_only}
                               disabled={item.delivery === 'off' ||
@@ -496,8 +508,8 @@
                                   item.delivery,
                                   event.currentTarget.checked,
                                 )}
-                            /> mentions only</label
-                          >
+                            /> mentions only
+                          </label>
                         </li>
                       {/each}
                     </ul>
@@ -518,15 +530,15 @@
                   <ul class="people">
                     {#each list.requests as request (request.user_id)}
                       <li>
-                        <span
-                          ><strong>{request.username}</strong> asked {request.count >
+                        <span>
+                          <strong>{request.username}</strong> asked {request.count >
                           1
                             ? `${request.count} times`
                             : 'once'}:
-                          <span class="faint">“{request.preview}”</span></span
-                        >
-                        <span class="actions"
-                          ><button
+                          <span class="faint">“{request.preview}”</span>
+                        </span>
+                        <span class="actions">
+                          <button
                             disabled={busy === `dm:${bot.id}`}
                             onclick={() =>
                               dm(bot, () =>
@@ -535,15 +547,19 @@
                                   request.user_id,
                                   request.username,
                                 ),
-                              )}>allow</button
-                          ><button
+                              )}
+                          >
+                            allow
+                          </button><button
                             disabled={busy === `dm:${bot.id}`}
                             onclick={() =>
                               dm(bot, () =>
                                 dismissDiscordRequest(bot.id, request.user_id),
-                              )}>dismiss</button
-                          ></span
-                        >
+                              )}
+                          >
+                            dismiss
+                          </button>
+                        </span>
                       </li>
                     {/each}
                   </ul>
@@ -552,17 +568,21 @@
                   <ul class="people">
                     {#each list.allowed as person (person.user_id)}
                       <li>
-                        <span
-                          >{person.name ?? person.user_id}{#if person.name}<span
-                              class="faint">{` · ${person.user_id}`}</span
-                            >{/if}</span
-                        ><button
+                        <span>
+                          {person.name ?? person.user_id}{#if person.name}<span
+                              class="faint"
+                            >
+                              {` · ${person.user_id}`}
+                            </span>{/if}
+                        </span><button
                           disabled={busy === `dm:${bot.id}`}
                           onclick={() =>
                             dm(bot, () =>
                               removeDiscordUser(bot.id, person.user_id),
-                            )}>remove</button
+                            )}
                         >
+                          remove
+                        </button>
                       </li>
                     {/each}
                   </ul>
@@ -582,25 +602,27 @@
                     });
                   }}
                 >
-                  <label class="grow"
-                    ><span>allow someone by user ID</span><input
+                  <label class="grow">
+                    <span>allow someone by user ID</span><input
                       bind:value={adding.user}
                       inputmode="numeric"
                       spellcheck="false"
                       placeholder="e.g. 123456789012345678"
-                    /></label
-                  >
-                  <label class="grow"
-                    ><span>name <em>(optional)</em></span><input
+                    />
+                  </label>
+                  <label class="grow">
+                    <span>name <em>(optional)</em></span><input
                       bind:value={adding.name}
                       maxlength="64"
-                    /></label
-                  >
+                    />
+                  </label>
                   <button
                     type="submit"
                     disabled={!discordId(adding.user) ||
-                      busy === `dm:${bot.id}`}>allow</button
+                      busy === `dm:${bot.id}`}
                   >
+                    allow
+                  </button>
                 </form>
               {/if}
             </div>
@@ -620,40 +642,40 @@
           create();
         }}
       >
-        <label
-          ><span>name</span><input
+        <label>
+          <span>name</span><input
             bind:value={creating.name}
             maxlength="64"
             placeholder="e.g. albedo"
-          /></label
-        >
-        <label
-          ><span>session it belongs to <em>(one bot per session)</em></span>
-          <select bind:value={creating.session}
-            >{#each free as session (session.id)}<option value={session.id}
-                >{session.name || session.id.slice(0, 8)}</option
-              >{/each}</select
-          >
+          />
         </label>
-        <label
-          ><span>bot token</span><input
+        <label>
+          <span>session it belongs to <em>(one bot per session)</em></span>
+          <select bind:value={creating.session}>
+            {#each free as session (session.id)}<option value={session.id}>
+                {session.name || session.id.slice(0, 8)}
+              </option>{/each}
+          </select>
+        </label>
+        <label>
+          <span>bot token</span><input
             type="password"
             bind:value={creating.token}
             autocomplete="off"
             spellcheck="false"
-          /></label
-        >
-        <label
-          ><span
-            >your Discord user ID <em
-              >(Developer Mode, then right-click yourself → Copy User ID)</em
-            ></span
-          ><input
+          />
+        </label>
+        <label>
+          <span>
+            your Discord user ID <em>
+              (Developer Mode, then right-click yourself → Copy User ID)
+            </em>
+          </span><input
             bind:value={creating.owner}
             inputmode="numeric"
             spellcheck="false"
-          /></label
-        >
+          />
+        </label>
         <div class="actions">
           <button
             class="primary"
@@ -663,10 +685,11 @@
               !creating.session ||
               !creating.token.trim() ||
               !discordId(creating.owner)}
-            >{busy === 'new' ? 'adding…' : 'add bot'}</button
-          ><button type="button" onclick={() => (creating = null)}
-            >cancel</button
           >
+            {busy === 'new' ? 'adding…' : 'add bot'}
+          </button><button type="button" onclick={() => (creating = null)}>
+            cancel
+          </button>
         </div>
       </form>
     {:else}
@@ -681,10 +704,12 @@
             };
             problem = '';
           }}
-          disabled={!free.length}>new bot</button
-        >{#if !free.length && sessions.length}<span class="sub"
-            >Every session already has a bot.</span
-          >{/if}
+          disabled={!free.length}
+        >
+          new bot
+        </button>{#if !free.length && sessions.length}<span class="sub">
+            Every session already has a bot.
+          </span>{/if}
       </div>
     {/if}
   {/if}

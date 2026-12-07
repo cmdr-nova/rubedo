@@ -46,8 +46,9 @@
           href={flow.url}
           target="_blank"
           rel="noopener noreferrer"
-          >open sign-in page <span aria-hidden="true">↗</span></a
-        >{/if}
+        >
+          open sign-in page <span aria-hidden="true">↗</span>
+        </a>{/if}
       <button class="ghost" onclick={oncancel}>cancel</button>
     </div>
     {#if flow.id}

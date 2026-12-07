@@ -467,16 +467,16 @@
         disabled={locked}
         onclick={() => history(-1)}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path
             d="M10 3 5 8l5 5"
             fill="none"
             stroke="currentColor"
             stroke-width="1.5"
             stroke-linecap="round"
             stroke-linejoin="round"
-          /></svg
-        >
+          />
+        </svg>
       </button>
       <button
         class="icon"
@@ -485,16 +485,16 @@
         disabled={locked}
         onclick={() => history(1)}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path
             d="M6 3l5 5-5 5"
             fill="none"
             stroke="currentColor"
             stroke-width="1.5"
             stroke-linecap="round"
             stroke-linejoin="round"
-          /></svg
-        >
+          />
+        </svg>
       </button>
       <button
         class="icon"
@@ -503,16 +503,16 @@
         disabled={locked}
         onclick={reload}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path
             d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5V5h-2.5"
             fill="none"
             stroke="currentColor"
             stroke-width="1.4"
             stroke-linecap="round"
             stroke-linejoin="round"
-          /></svg
-        >
+          />
+        </svg>
       </button>
     </span>
 
@@ -616,8 +616,10 @@
             onclick={() => {
               tries += 1;
               void refresh();
-            }}>look again</button
+            }}
           >
+            look again
+          </button>
         {/if}
       </div>
     {/if}

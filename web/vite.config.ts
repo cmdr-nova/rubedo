@@ -121,7 +121,7 @@ const UNUSED = [
 const DIFFS = /[/\\]node_modules[/\\]@pierre[/\\]diffs[/\\]/;
 
 const UNAVAILABLE = `const fail = () => { throw new Error('not in this build: see web/vite.config.ts'); };
-export const LiveTokenizer = fail, codeToTokens = fail, isSupportedLanguage = fail, createOnigurumaEngine = fail, themes = {};
+export const LiveTokenizer = fail, codeToTokens = fail, isSupportedLanguage = fail, registerLanguages = fail, createOnigurumaEngine = fail, themes = {};
 export default fail;`;
 const PIERRE_THEMES = `import { createThemeCollection } from '@pierre/theming';
 const theme = (name, colorScheme, load) => ({
@@ -263,9 +263,8 @@ function sitePolicy(): Plugin {
     configResolved(config) {
       directory = resolve(config.root, config.build.outDir);
     },
-    async closeBundle(error) {
-      // A failed build wrote no page to add the policy to.
-      if (!error) await writeSitePolicy(directory);
+    async writeBundle() {
+      await writeSitePolicy(directory);
     },
   };
 }

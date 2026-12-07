@@ -165,16 +165,16 @@
           parent: id,
         })}
     >
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <path
           d="M3 4.5l3.5 3.5L3 11.5M8 12h5"
           fill="none"
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
   {/if}
 {/snippet}
@@ -195,11 +195,13 @@
   <button
     class="item"
     role="menuitem"
-    onclick={() => board?.openExtensions(data.sessionId, id)}>extensions</button
+    onclick={() => board?.openExtensions(data.sessionId, id)}
   >
-  <button class="item" role="menuitem" onclick={() => copyText(data.sessionId)}
-    >copy session id</button
-  >
+    extensions
+  </button>
+  <button class="item" role="menuitem" onclick={() => copyText(data.sessionId)}>
+    copy session id
+  </button>
 {/snippet}
 {#snippet below()}{@render chips(true)}{/snippet}
 {#snippet resting()}{@render context(true)}{/snippet}

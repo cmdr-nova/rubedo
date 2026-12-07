@@ -81,34 +81,36 @@
       title="Zoom out (−)"
       onclick={() => board.stepZoom(-1, canvas.id)}
     >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path
           d="M4 8h8"
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
     <button
       class="level"
       title="Zoom to 100% (⇧0)"
-      onclick={() => board.zoomTo(1, canvas.id)}>{zoom}%</button
+      onclick={() => board.zoomTo(1, canvas.id)}
     >
+      {zoom}%
+    </button>
     <button
       class="step"
       aria-label="Zoom in"
       title="Zoom in (+)"
       onclick={() => board.stepZoom(1, canvas.id)}
     >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path
           d="M4 8h8M8 4v8"
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
     <button
       class="fit"
@@ -116,15 +118,15 @@
       title="Fit all windows (⇧1)"
       onclick={() => board.fit(canvas.id)}
     >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path
           d="M2.5 6V3.5a1 1 0 011-1H6M10 2.5h2.5a1 1 0 011 1V6M13.5 10v2.5a1 1 0 01-1 1H10M6 13.5H3.5a1 1 0 01-1-1V10"
           fill="none"
           stroke="currentColor"
           stroke-width="1.4"
           stroke-linecap="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
     <button
       class="map"
@@ -134,8 +136,8 @@
       class:on={canvas.map}
       onclick={() => board.toggleMap(canvas.id)}
     >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-        ><rect
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <rect
           x="2"
           y="3"
           width="12"
@@ -151,8 +153,8 @@
           height="3"
           rx="0.75"
           fill="currentColor"
-        /></svg
-      >
+        />
+      </svg>
     </button>
     {#if nested}
       {@const expanded = board.expanded === canvas.id}
@@ -188,30 +190,30 @@
         title="Ungroup: its windows are tiled in its place"
         onclick={() => board.ungroup(canvas.id)}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path
             d="M6.5 8H2m0 0 2-2M2 8l2 2M9.5 8H14m0 0-2-2m2 2-2 2"
             fill="none"
             stroke="currentColor"
             stroke-width="1.4"
             stroke-linecap="round"
             stroke-linejoin="round"
-          /></svg
-        >
+          />
+        </svg>
       </button>
       <button
         aria-label="Close canvas"
         title="Close canvas and the windows in it"
         onclick={() => board.closeTile(canvas.id)}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path
             d="M4.5 4.5l7 7M11.5 4.5l-7 7"
             stroke="currentColor"
             stroke-width="1.5"
             stroke-linecap="round"
-          /></svg
-        >
+          />
+        </svg>
       </button>
     {/if}
   </div>

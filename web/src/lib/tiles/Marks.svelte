@@ -66,8 +66,10 @@
         : mark.rect.left + mark.rect.width / 2 - 17}px"
       style:top="{mark.tab
         ? mark.rect.top + mark.rect.height / 2 - 10
-        : mark.rect.top + mark.rect.height / 2 - 17}px">{mark.letter}</span
+        : mark.rect.top + mark.rect.height / 2 - 17}px"
     >
+      {mark.letter}
+    </span>
   {/each}
 </div>
 {#if hint}

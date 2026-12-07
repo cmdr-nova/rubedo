@@ -31,16 +31,16 @@
     title="open in a browser tab, following new versions"
     {onclick}
   >
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-      ><path
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path
         d="M9 3h4v4M13 3L7.5 8.5M11 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.5"
         fill="none"
         stroke="currentColor"
         stroke-width="1.5"
         stroke-linecap="round"
         stroke-linejoin="round"
-      /></svg
-    >
+      />
+    </svg>
   </a>
 {/if}
 

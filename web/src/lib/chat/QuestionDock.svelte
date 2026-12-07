@@ -115,8 +115,10 @@
           aria-label="collapse questions"
           aria-expanded="true"
           title="Collapse (Esc)"
-          onclick={() => (questions.collapsed = true)}>▾</button
+          onclick={() => (questions.collapsed = true)}
         >
+          ▾
+        </button>
       </header>
 
       {#if total > 1}
@@ -219,15 +221,18 @@
             class="btn subtle"
             disabled={questions.submitting}
             onclick={() => questions.clearQuestion(set.id, current.id)}
-            >clear</button
           >
+            clear
+          </button>
         {/if}
         <button
           type="button"
           class="btn subtle"
           disabled={questions.submitting}
-          onclick={() => void questions.dismiss(set)}>dismiss</button
+          onclick={() => void questions.dismiss(set)}
         >
+          dismiss
+        </button>
         <span class="spacer"></span>
         {#if !isLast}
           <button

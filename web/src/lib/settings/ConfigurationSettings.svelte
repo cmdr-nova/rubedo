@@ -297,9 +297,9 @@
           These settings changed elsewhere since you read them. Your edits are
           kept but not saved.
         </p>
-        <button onclick={load} disabled={loading}
-          >discard my edits and reload</button
-        >
+        <button onclick={load} disabled={loading}>
+          discard my edits and reload
+        </button>
       </div>
     {/if}
     {#if saveError}<div class="banner bad" role="alert">
@@ -358,8 +358,10 @@
                         class="reset"
                         onclick={() => (booleanDrafts[key] = null)}
                         aria-label={`Reset ${field.label} to its default`}
-                        title="Use the default">reset</button
+                        title="Use the default"
                       >
+                        reset
+                      </button>
                     {/if}
                     <p
                       class="hint"
@@ -405,8 +407,10 @@
                           onclick={() =>
                             editPairs(key, field, (rows) =>
                               rows.toSpliced(index, 1),
-                            )}>✕</button
+                            )}
                         >
+                          ✕
+                        </button>
                       </div>
                     {:else}
                       <p class="muted">None set.</p>
@@ -417,8 +421,10 @@
                         editPairs(key, field, (rows) => [
                           ...rows,
                           { name: '', value: '' },
-                        ])}>+ add an entry</button
+                        ])}
                     >
+                      + add an entry
+                    </button>
                   </div>
                   <p class="hint">
                     {field.description}{problem ? ` — ${problem.text}` : ''}
@@ -484,8 +490,10 @@
                           class="reset"
                           onclick={() => (drafts[key] = '')}
                           aria-label={`Reset ${field.label} to its default`}
-                          title="Use the default">reset</button
-                        >{/if}
+                          title="Use the default"
+                        >
+                          reset
+                        </button>{/if}
                     </div>
                     <p
                       class="hint"
@@ -508,9 +516,9 @@
         {#if filter.trim()}
           <p class="muted">
             No settings match “{filter.trim()}”.
-            <button type="button" onclick={() => (filter = '')}
-              >clear filter</button
-            >
+            <button type="button" onclick={() => (filter = '')}>
+              clear filter
+            </button>
           </p>
         {:else}
           <p class="muted">No settings to show.</p>
@@ -523,12 +531,9 @@
           class="primary"
           onclick={save}
           disabled={!dirty || invalid || saving || loading || stale}
-          >{saving
-            ? 'saving…'
-            : otherEdits
-              ? 'save all changes'
-              : 'save'}</button
         >
+          {saving ? 'saving…' : otherEdits ? 'save all changes' : 'save'}
+        </button>
         <button
           onclick={() => {
             drafts = {};
@@ -537,8 +542,9 @@
             notice = [];
           }}
           disabled={!dirty || saving || loading}
-          >{otherEdits ? 'revert all changes' : 'revert'}</button
         >
+          {otherEdits ? 'revert all changes' : 'revert'}
+        </button>
       </div>
     {:else if savedOnce && !saveError && !stale}
       <span class="ok" role="status" aria-label="Settings saved">saved</span>

@@ -8,8 +8,9 @@
 
 {#if command.status !== 'running' && (pending || command.delivery === 'delivered')}
   <span class="delivery" role="status" aria-label={label} title={label}>
-    <span aria-hidden="true"><Receipt state={pending ? 'sent' : 'seen'} /></span
-    >
+    <span aria-hidden="true">
+      <Receipt state={pending ? 'sent' : 'seen'} />
+    </span>
   </span>
 {/if}
 

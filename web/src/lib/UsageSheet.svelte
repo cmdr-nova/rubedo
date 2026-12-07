@@ -11,9 +11,9 @@
 <dialog bind:this={dialog} aria-labelledby="usage-sheet-title" {onclose}>
   <header>
     <h2 id="usage-sheet-title">usage &amp; limits</h2>
-    <button aria-label="close usage details" onclick={() => dialog.close()}
-      >×</button
-    >
+    <button aria-label="close usage details" onclick={() => dialog.close()}>
+      ×
+    </button>
   </header>
   <UsageView />
 </dialog>

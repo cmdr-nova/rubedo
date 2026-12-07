@@ -164,12 +164,16 @@
     <span
       class="status"
       class:failed={tail.job?.state === 'exited' &&
-        (tail.job.exit_code !== 0 || tail.job.timed_out)}>{statusText}</span
+        (tail.job.exit_code !== 0 || tail.job.timed_out)}
     >
+      {statusText}
+    </span>
     {#if tail.problem || problem}<span
         class="problem"
-        title={tail.problem || problem}>{tail.problem || problem}</span
-      >{/if}
+        title={tail.problem || problem}
+      >
+        {tail.problem || problem}
+      </span>{/if}
     <div class="actions">
       {#if hasSource && !autoCode}
         <button
@@ -177,8 +181,9 @@
           class="toggle"
           aria-pressed={showCode}
           onclick={() => (showCode = !showCode)}
-          >{showCode ? 'output' : 'code'}</button
         >
+          {showCode ? 'output' : 'code'}
+        </button>
       {/if}
       {#if tail.job?.state === 'running'}
         <button
@@ -186,12 +191,13 @@
           class="stop"
           disabled={stopping === 'stopping'}
           onclick={stop}
-          >{stopping === 'asking'
+        >
+          {stopping === 'asking'
             ? 'stop it?'
             : stopping === 'stopping'
               ? 'stopping…'
-              : 'stop'}</button
-        >
+              : 'stop'}
+        </button>
       {/if}
     </div>
   </footer>

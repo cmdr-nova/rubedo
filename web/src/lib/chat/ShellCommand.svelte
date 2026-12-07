@@ -175,10 +175,9 @@
       stroke="currentColor"
       stroke-width="1.2"
       aria-hidden="true"
-      ><circle cx="8" cy="5" r="2.5" /><path
-        d="M3 14v-1a5 5 0 0 1 10 0v1"
-      /></svg
-    >you
+    >
+      <circle cx="8" cy="5" r="2.5" /><path d="M3 14v-1a5 5 0 0 1 10 0v1" />
+    </svg>you
   </div>
   <div class="rail">
     <div class="command-head">
@@ -199,8 +198,11 @@
               fill="none"
               stroke="currentColor"
               stroke-width="1.5"
-              aria-hidden="true"><path d="m3 8 3 3 7-7" /></svg
-            >{:else if command.status === 'running'}<span class="running-dot"
+              aria-hidden="true"
+            >
+              <path d="m3 8 3 3 7-7" />
+            </svg>{:else if command.status === 'running'}<span
+              class="running-dot"
             ></span>{/if}{status}
         </span>
         <ShellDelivery {command} />
@@ -209,7 +211,8 @@
             aria-label={openLabel}
             title={openLabel}
             onclick={onopen}
-            ><svg
+          >
+            <svg
               viewBox="0 0 16 16"
               width="13"
               height="13"
@@ -219,18 +222,20 @@
               stroke-linecap="round"
               stroke-linejoin="round"
               aria-hidden="true"
-              ><path
+            >
+              <path
                 d="M9 3h4v4M13 3L7 9M11 10v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2"
-              /></svg
-            ></button
-          >{/if}
+              />
+            </svg>
+          </button>{/if}
         <button
           class="copy-command"
           aria-label="Copy command"
           title={copied === 'command' ? 'Copied' : 'Copy command'}
           onclick={() => copy('command')}
-          >{@render copyIcon(copied === 'command')}</button
         >
+          {@render copyIcon(copied === 'command')}
+        </button>
       </div>
     </div>
     {#if output}
@@ -257,7 +262,8 @@
             class="expand"
             aria-expanded={expanded}
             onclick={() => (expanded = !expanded)}
-            ><svg
+          >
+            <svg
               class:up={expanded}
               viewBox="0 0 16 16"
               width="12"
@@ -265,27 +271,34 @@
               fill="none"
               stroke="currentColor"
               stroke-width="1.3"
-              aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg
-            >{expanded ? 'Collapse' : 'Expand output'}</button
-          >{/if}
-        {#if expanded && next !== null}<button disabled={loading} onclick={more}
-            >{loading ? 'Loading…' : 'Load more output'}</button
-          >{/if}
+              aria-hidden="true"
+            >
+              <path d="m4 6 4 4 4-4" />
+            </svg>{expanded ? 'Collapse' : 'Expand output'}
+          </button>{/if}
+        {#if expanded && next !== null}<button
+            disabled={loading}
+            onclick={more}
+          >
+            {loading ? 'Loading…' : 'Load more output'}
+          </button>{/if}
         {#if output}<button
             title={partial ? 'Copy loaded output' : 'Copy output'}
             aria-label={partial ? 'Copy loaded output' : 'Copy output'}
             onclick={() => copy('output')}
-            >{@render copyIcon(copied === 'output')}{copied === 'output'
+          >
+            {@render copyIcon(copied === 'output')}{copied === 'output'
               ? 'Copied'
               : partial
                 ? 'Copy loaded'
-                : 'Copy'}</button
-          >{/if}
+                : 'Copy'}
+          </button>{/if}
         {#if command.status === 'running'}<button
             class="stop"
             disabled={stopping}
             onclick={stop}
-            ><svg
+          >
+            <svg
               viewBox="0 0 16 16"
               width="10"
               height="10"
@@ -293,14 +306,13 @@
               stroke="currentColor"
               stroke-width="1.5"
               aria-hidden="true"
-              ><rect x="3" y="3" width="10" height="10" rx="1" /></svg
-            >{stopping ? 'Stopping…' : 'Stop'}</button
-          >{/if}
-        {#if command.output_bytes > 0}<span class="bytes"
-            >{partial ? `${size(captured)} of ` : ''}{size(
-              command.output_bytes,
-            )}</span
-          >{/if}
+            >
+              <rect x="3" y="3" width="10" height="10" rx="1" />
+            </svg>{stopping ? 'Stopping…' : 'Stop'}
+          </button>{/if}
+        {#if command.output_bytes > 0}<span class="bytes">
+            {partial ? `${size(captured)} of ` : ''}{size(command.output_bytes)}
+          </span>{/if}
       </div>
     {/if}
   </div>

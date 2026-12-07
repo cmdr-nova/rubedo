@@ -833,11 +833,11 @@
               clip-path="url(#{uid}-clear)"
               onclick={() => reach(path.ids, path.passages)}
             >
-              <title
-                >{path.ids.length > 1
+              <title>
+                {path.ids.length > 1
                   ? `show the ${path.ids.length} notes`
-                  : 'show the note'}</title
-              >
+                  : 'show the note'}
+              </title>
               <path d={path.d} />
               {#if path.count}
                 <circle
@@ -862,8 +862,10 @@
           <title>scroll to the nearest of {pile.away.length}</title>
           <circle class="count" cx={pile.x} cy={pile.y} r="8" /><text
             x={pile.x}
-            y={pile.y}>{pile.away.length}</text
+            y={pile.y}
           >
+            {pile.away.length}
+          </text>
         </g>
       {/each}
     </ConnectorClip>
@@ -887,15 +889,15 @@
     title="leave a note on the selected text"
     onpointerdown={noteSelection}
   >
-    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-      ><path
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <path
         d="M3 3.5h10v7H7l-3 2.5v-2.5H3z"
         fill="none"
         stroke="currentColor"
         stroke-width="1.4"
         stroke-linejoin="round"
-      /></svg
-    >
+      />
+    </svg>
     note
   </button>
 {/if}

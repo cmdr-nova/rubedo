@@ -85,14 +85,14 @@
           title="Close tab (⇧W · the board is kept)"
           onclick={(event) => (event.stopPropagation(), boards.close(tab.id))}
         >
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-            ><path
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <path
               d="M4.5 4.5l7 7M11.5 4.5l-7 7"
               stroke="currentColor"
               stroke-width="1.5"
               stroke-linecap="round"
-            /></svg
-          >
+            />
+          </svg>
         </button>
       {/if}
     </div>
@@ -103,14 +103,14 @@
     title="New board (B)"
     onclick={() => boards.create()}
   >
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-      ><path
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path
         d="M8 3.5v9M3.5 8h9"
         stroke="currentColor"
         stroke-width="1.5"
         stroke-linecap="round"
-      /></svg
-    >
+      />
+    </svg>
   </button>
 </div>
 

@@ -55,12 +55,12 @@
   </p>
   {#if problem}<p role="alert">{problem}</p>{/if}
   <footer>
-    <button disabled={busy} onclick={close}
-      >{problem ? 'close' : 'keep artifact'}</button
-    >
-    <button disabled={busy} class:danger={!problem} onclick={submit}
-      >{problem ? 'refresh artifact list' : 'delete artifact'}</button
-    >
+    <button disabled={busy} onclick={close}>
+      {problem ? 'close' : 'keep artifact'}
+    </button>
+    <button disabled={busy} class:danger={!problem} onclick={submit}>
+      {problem ? 'refresh artifact list' : 'delete artifact'}
+    </button>
   </footer>
 </dialog>
 

@@ -885,27 +885,27 @@
         title="remove"
         onclick={() => remove(hovered!.n)}
       >
-        <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
+          <path
             d="M4.5 4.5l7 7M11.5 4.5l-7 7"
             stroke="currentColor"
             stroke-width="1.8"
             stroke-linecap="round"
-          /></svg
-        >
+          />
+        </svg>
       </button>
     </div>
   {/if}
 
   {#if attachmentCount}
     <div class="attachment-summary" aria-live="polite">
-      <span
-        >{attachmentCount}
-        {attachmentCount === 1 ? 'attachment' : 'attachments'}</span
-      >
-      <span class:over={attachmentBytes > MAX_BYTES}
-        >{formatSize(attachmentBytes)} / {formatSize(MAX_BYTES)}</span
-      >
+      <span>
+        {attachmentCount}
+        {attachmentCount === 1 ? 'attachment' : 'attachments'}
+      </span>
+      <span class:over={attachmentBytes > MAX_BYTES}>
+        {formatSize(attachmentBytes)} / {formatSize(MAX_BYTES)}
+      </span>
     </div>
   {/if}
   {#if markedFiles.length}
@@ -916,9 +916,9 @@
         <li class="file-card">
           <span class="file-number" aria-hidden="true">#{index + 1}</span>
           <span class="file-info">
-            <span class="file-name" title={file.name}
-              ><span>{name.stem}</span><span>{name.extension}</span></span
-            >
+            <span class="file-name" title={file.name}>
+              <span>{name.stem}</span><span>{name.extension}</span>
+            </span>
             <span class="file-size">{formatSize(file.size)}</span>
           </span>
           <button
@@ -929,14 +929,14 @@
             title="remove file"
             onclick={() => removeFile(n)}
           >
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-              ><path
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+              <path
                 d="M4.5 4.5l7 7M11.5 4.5l-7 7"
                 stroke="currentColor"
                 stroke-width="1.6"
                 stroke-linecap="round"
-              /></svg
-            >
+              />
+            </svg>
           </button>
         </li>
       {/each}
@@ -944,8 +944,8 @@
   {/if}
   {#if editing || editPending}
     <div class="editing" role="status">
-      <span
-        >{editPending === 'holding'
+      <span>
+        {editPending === 'holding'
           ? 'holding a waiting message…'
           : editPending === 'saving'
             ? 'saving the edit…'
@@ -953,20 +953,22 @@
               ? 'finishing the edit…'
               : text.trim() || attachmentCount
                 ? 'enter saves this edit'
-                : 'enter removes this message from the queue'}</span
-      >
+                : 'enter removes this message from the queue'}
+      </span>
       {#if editing}
         <button
           type="button"
           disabled={!!editPending || reading > 0}
-          onclick={() => oncanceledit?.()}>cancel edit</button
+          onclick={() => oncanceledit?.()}
         >
+          cancel edit
+        </button>
       {/if}
     </div>
   {/if}
-  {#if feedback}<span class="hint" class:reading={reading > 0} role="status"
-      >{feedback}</span
-    >{/if}
+  {#if feedback}<span class="hint" class:reading={reading > 0} role="status">
+      {feedback}
+    </span>{/if}
 
   <div
     bind:this={editor}
@@ -1006,10 +1008,9 @@
 
   <div class="actions">
     {#if glance}<span class="glance">{@render glance()}</span>{/if}
-    {#if tools}<span class="tools" bind:clientWidth={toolsWidth}
-        ><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold
-        ></span
-      >{/if}
+    {#if tools}<span class="tools" bind:clientWidth={toolsWidth}>
+        <Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold>
+      </span>{/if}
     <button
       type="button"
       class="tool"
@@ -1020,8 +1021,8 @@
         : 'attach files (or paste, or drop into this chat)'}
       onclick={() => picker?.click()}
     >
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-        ><rect
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <rect
           x="2"
           y="3"
           width="12"
@@ -1036,8 +1037,8 @@
           stroke="currentColor"
           stroke-width="1.3"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
     {#if onpopout}
       <button
@@ -1056,16 +1057,16 @@
           setText(moved.text, false, destination);
         }}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path
             d="M9 3h4v4M13 3 8 8M11.5 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h2.5"
             fill="none"
             stroke="currentColor"
             stroke-width="1.3"
             stroke-linecap="round"
             stroke-linejoin="round"
-          /></svg
-        >
+          />
+        </svg>
       </button>
     {/if}
     {#if busy && onstop}
@@ -1077,16 +1078,16 @@
         title="stop this turn (Esc)"
         onclick={stop}
       >
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-          ><rect
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <rect
             x="3.5"
             y="3.5"
             width="9"
             height="9"
             rx="2"
             fill="currentColor"
-          /></svg
-        >
+          />
+        </svg>
       </button>
     {/if}
     <button
@@ -1110,24 +1111,25 @@
           width="12"
           height="12"
           aria-hidden="true"
-          ><path
+        >
+          <path
             d="M3 3.5h10v7H7l-3 2.5v-2.5H3z"
             fill="none"
             stroke="currentColor"
             stroke-width="1.4"
             stroke-linejoin="round"
-          /></svg
-        ><span>{attached}</span>{/if}
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-        ><path
+          />
+        </svg><span>{attached}</span>{/if}
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path
           d="M8 13V3.5M3.5 8 8 3.5 12.5 8"
           fill="none"
           stroke="currentColor"
           stroke-width="1.7"
           stroke-linecap="round"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
   </div>
 </form>

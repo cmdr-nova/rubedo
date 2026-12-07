@@ -93,9 +93,9 @@
         height={line.box.height + 2}
         rx="5"
       />{/if}
-    <ConnectorClip holes={line.holes} lifted={line.lifted}
-      ><path d={line.d} /></ConnectorClip
-    >
+    <ConnectorClip holes={line.holes} lifted={line.lifted}>
+      <path d={line.d} />
+    </ConnectorClip>
   {/if}
 </svg>
 

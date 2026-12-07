@@ -24,7 +24,7 @@ buildNpmPackage {
       ../../web/scripts/site-policy.mjs
     ];
   };
-  npmDepsHash = "sha256-BaZoTbPaDe7pfToBnOnm0ouAehyYQ+dJuXv7G+Nl+7Y=";
+  npmDepsHash = "sha256-swkpyrza0lVcdktPT74154jG+gJi05qCzB+qgaAZwkc=";
   env = {ALBEDO_IROH_WEB = toString irohWeb;};
   installPhase = ''
     runHook preInstall

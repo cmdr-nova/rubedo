@@ -92,8 +92,8 @@
 {#if browserPresence.has(sessionId)}
   <MenuButton label="the agent's browser" {up} bind:open>
     {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-        ><circle
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <circle
           cx="8"
           cy="8"
           r="6"
@@ -113,8 +113,8 @@
           stroke="currentColor"
           stroke-width="1.4"
           stroke-linecap="round"
-        /></svg
-      >
+        />
+      </svg>
     {/snippet}
     {#if problem}
       <li class="note">{problem}</li>
@@ -128,9 +128,9 @@
           <li>
             <button onclick={() => pick(browser.id, null)}>
               <span class="name">{label(browser)}</span>
-              <span class="detail"
-                >{targets.length} tab{targets.length === 1 ? '' : 's'}</span
-              >
+              <span class="detail">
+                {targets.length} tab{targets.length === 1 ? '' : 's'}
+              </span>
               <span class="when">{when(browser)}</span>
             </button>
           </li>
@@ -144,13 +144,13 @@
                     class:current={target.id === active}
                     onclick={() => pick(browser.id, target.id)}
                   >
-                    <span class="name" title={target.url}
-                      >{targetLabel(target)}</span
-                    >
+                    <span class="name" title={target.url}>
+                      {targetLabel(target)}
+                    </span>
                     <span class="detail">{host(target)}</span>
-                    <span class="when"
-                      >{target.id === active ? 'showing' : ''}</span
-                    >
+                    <span class="when">
+                      {target.id === active ? 'showing' : ''}
+                    </span>
                   </button>
                 </li>
               {/each}

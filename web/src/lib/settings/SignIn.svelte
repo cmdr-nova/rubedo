@@ -70,8 +70,10 @@
       <p class="bad" role="alert">{signIn.problem}</p>
       <div class="actions">
         <button onclick={() => signIn.start()}>try again</button><button
-          onclick={cancel}>cancel</button
+          onclick={cancel}
         >
+          cancel
+        </button>
       </div>
     {:else}
       {#if signIn.instructions}<p class="instructions">
@@ -87,8 +89,10 @@
             class="button"
             href={signIn.url}
             target="_blank"
-            rel="noopener noreferrer">open the sign-in page</a
-          >{/if}
+            rel="noopener noreferrer"
+          >
+            open the sign-in page
+          </a>{/if}
         <button onclick={cancel}>cancel</button>
       </div>
       {#if signIn.id && provider.flows.includes('manual')}
@@ -99,18 +103,18 @@
             paste();
           }}
         >
-          <label class="grow"
-            ><span
-              >{paired
+          <label class="grow">
+            <span>
+              {paired
                 ? 'After you sign in, paste the code, or the address the page ended on'
-                : 'Signing in on another machine? Paste the code or the address the page ended on'}</span
-            ><input
+                : 'Signing in on another machine? Paste the code or the address the page ended on'}
+            </span><input
               bind:value={code}
               placeholder="code, or the full address"
               spellcheck="false"
               autocomplete="off"
-            /></label
-          >
+            />
+          </label>
           <button type="submit" disabled={!code.trim()}>send</button>
         </form>
       {/if}

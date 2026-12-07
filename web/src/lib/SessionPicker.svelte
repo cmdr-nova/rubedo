@@ -168,8 +168,10 @@
               <span class="foot">
                 <span class="where">{sessionPlace(session)}</span>
                 {#if busy(session)}<LiveFace {session} />{:else}<span
-                    class="when">{ago(session.activity_at)}</span
-                  >{/if}
+                    class="when"
+                  >
+                    {ago(session.activity_at)}
+                  </span>{/if}
               </span>
             </button>
           {/each}
@@ -203,8 +205,8 @@
 
   <div class="bottom">
     <div class="search">
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-        ><circle
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <circle
           cx="7"
           cy="7"
           r="4.5"
@@ -216,8 +218,8 @@
           stroke="currentColor"
           stroke-width="1.4"
           stroke-linecap="round"
-        /></svg
-      >
+        />
+      </svg>
       <input
         bind:this={input}
         bind:value={query}
@@ -241,14 +243,14 @@
     </div>
     {#if onnew}
       <button class="new" aria-label="new session" onclick={onnew}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path
             d="M8 3.5v9M3.5 8h9"
             stroke="currentColor"
             stroke-width="1.6"
             stroke-linecap="round"
-          /></svg
-        >
+          />
+        </svg>
       </button>
     {/if}
   </div>
@@ -261,15 +263,18 @@
     onclick={() => select(session)}
   >
     <span class="name">{session.name || 'untitled session'}</span>
-    {#if session.moved}<span class="when" title={sessionPlace(session)}
-        >↗ {session.moved.host}</span
-      >{:else if session.move_pending}<span
+    {#if session.moved}<span class="when" title={sessionPlace(session)}>
+        ↗ {session.moved.host}
+      </span>{:else if session.move_pending}<span
         class="when"
         title={sessionPlace(session)}
-        >moving to {session.move_pending.host} · checklist pending</span
-      >{:else if busy(session)}<LiveFace {session} />{:else}<span class="when"
-        >{ago(session.activity_at)}</span
-      >{/if}
+      >
+        moving to {session.move_pending.host} · checklist pending
+      </span>{:else if busy(session)}<LiveFace {session} />{:else}<span
+        class="when"
+      >
+        {ago(session.activity_at)}
+      </span>{/if}
   </button>
 {/snippet}
 

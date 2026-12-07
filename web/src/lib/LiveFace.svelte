@@ -47,8 +47,10 @@
       {#each set as frame, index (index)}<span
           class="frame"
           class:now={index === now}
-          aria-hidden={index !== now}>{frame}</span
-        >{/each}
+          aria-hidden={index !== now}
+        >
+          {frame}
+        </span>{/each}
     </span>
   </span>
 {/if}

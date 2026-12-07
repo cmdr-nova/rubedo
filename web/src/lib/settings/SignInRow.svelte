@@ -84,8 +84,9 @@
 {:else}
   <div class="pending" role="group" aria-label={title}>
     <div class="line">
-      {#if signIn.problem}<span class="mark bad" aria-hidden="true">!</span
-        >{:else}<span class="spinner" aria-hidden="true"></span>{/if}
+      {#if signIn.problem}<span class="mark bad" aria-hidden="true">
+          !
+        </span>{:else}<span class="spinner" aria-hidden="true"></span>{/if}
       <div class="grow">
         {#if signIn.problem}
           <strong>sign-in didn't finish</strong>
@@ -97,25 +98,29 @@
             {hint}
             {#if !paired && (signIn.url || (manual && signIn.id))}Different
               computer?{/if}
-            {#if signIn.url}<button class="link" onclick={copy}
-                >{copied ? 'link copied' : 'copy link'}</button
-              >{/if}{#if signIn.url && manual && signIn.id}{' · '}{/if}{#if manual && signIn.id}<button
+            {#if signIn.url}<button class="link" onclick={copy}>
+                {copied ? 'link copied' : 'copy link'}
+              </button>{/if}{#if signIn.url && manual && signIn.id}{' · '}{/if}{#if manual && signIn.id}<button
                 class="link"
                 aria-expanded={pasting}
-                onclick={() => (pasting = !pasting)}>paste code</button
-              >{/if}
+                onclick={() => (pasting = !pasting)}
+              >
+                paste code
+              </button>{/if}
           </p>
         {/if}
       </div>
       <div class="actions">
-        {#if signIn.problem}<button onclick={() => signIn.start()}
-            >try again</button
-          >{:else if signIn.url}<a
+        {#if signIn.problem}<button onclick={() => signIn.start()}>
+            try again
+          </button>{:else if signIn.url}<a
             class="button"
             href={signIn.url}
             target="_blank"
-            rel="noopener noreferrer">open page</a
-          >{/if}
+            rel="noopener noreferrer"
+          >
+            open page
+          </a>{/if}
         <button onclick={cancel}>cancel</button>
       </div>
     </div>
@@ -127,22 +132,22 @@
           paste();
         }}
       >
-        <label class="grow"
-          ><span
-            >{paired
+        <label class="grow">
+          <span>
+            {paired
               ? 'After you sign in, paste the code, or the address the page ended on'
-              : 'The code, or the address the sign-in page ended on'}</span
-          ><input
+              : 'The code, or the address the sign-in page ended on'}
+          </span><input
             bind:value={code}
             placeholder="code, or the full address"
             spellcheck="false"
             autocomplete="off"
             {@attach (node) => node.focus()}
-          /></label
-        >
-        <button class="primary" type="submit" disabled={!code.trim()}
-          >send</button
-        >
+          />
+        </label>
+        <button class="primary" type="submit" disabled={!code.trim()}>
+          send
+        </button>
       </form>
     {/if}
   </div>

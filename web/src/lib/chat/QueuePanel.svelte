@@ -110,13 +110,16 @@
           class="fold"
           aria-expanded={unfolded}
           onclick={() => (unfolded = !unfolded)}
-          >{unfolded ? 'show fewer ▾' : `${folded} more ▴`}</button
-        >{/if}
+        >
+          {unfolded ? 'show fewer ▾' : `${folded} more ▴`}
+        </button>{/if}
       {#if total > 1}<button
           class="clear"
           disabled={busy !== null}
-          onclick={clear}>clear all</button
-        >{/if}
+          onclick={clear}
+        >
+          clear all
+        </button>{/if}
     </header>
     {#if blocker}
       <p class="error" role="status">can't start a turn · {blocker}</p>
@@ -146,19 +149,20 @@
                   transcript.editing !== null ||
                   transcript.editPending !== null}
                 onclick={() => transcript.beginEdit(item.id)}
-                >{preview(item)}{#if item.text_truncated}…{/if}</button
-              >{:else}<span class="preview" title={item.text}
-                >{preview(item)}{#if item.text_truncated}…{/if}</span
-              >{/if}
+              >
+                {preview(item)}{#if item.text_truncated}…{/if}
+              </button>{:else}<span class="preview" title={item.text}>
+                {preview(item)}{#if item.text_truncated}…{/if}
+              </span>{/if}
             {#if item.images.length || item.files.length}<span
                 class="attached"
-                title={attached(item)}>{attached(item)}</span
-              >{/if}
-            <span class="delivery"
-              >{transcript.editing?.id === item.id
-                ? 'editing'
-                : delivery(item)}</span
-            >
+                title={attached(item)}
+              >
+                {attached(item)}
+              </span>{/if}
+            <span class="delivery">
+              {transcript.editing?.id === item.id ? 'editing' : delivery(item)}
+            </span>
             <span class="actions">
               {#if transcript.own(item.id)}<button
                   aria-label="edit waiting message"
@@ -167,20 +171,22 @@
                     transcript.editing !== null ||
                     transcript.editPending !== null}
                   onclick={() => transcript.beginEdit(item.id)}
-                  ><svg
+                >
+                  <svg
                     viewBox="0 0 16 16"
                     width="12"
                     height="12"
                     aria-hidden="true"
-                    ><path
+                  >
+                    <path
                       d="M10.6 3.4a1.5 1.5 0 0 1 2.1 2.1l-6.9 6.9-2.8.7.7-2.8z"
                       stroke="currentColor"
                       stroke-width="1.5"
                       fill="none"
                       stroke-linejoin="round"
-                    /></svg
-                  ></button
-                >{/if}
+                    />
+                  </svg>
+                </button>{/if}
               <button
                 class:first={index === 0}
                 aria-label="move to the front"
@@ -188,21 +194,23 @@
                 disabled={busy !== null || index === 0}
                 onclick={() =>
                   act(item.id, () => moveQueuedFirst(sessionId, item.id))}
-                ><svg
+              >
+                <svg
                   viewBox="0 0 16 16"
                   width="12"
                   height="12"
                   aria-hidden="true"
-                  ><path
+                >
+                  <path
                     d="M8 13V3.5M4 7l4-4 4 4"
                     stroke="currentColor"
                     stroke-width="1.6"
                     fill="none"
                     stroke-linecap="round"
                     stroke-linejoin="round"
-                  /></svg
-                ></button
-              ><button
+                  />
+                </svg>
+              </button><button
                 class="drop"
                 aria-label={transcript.own(item.id)
                   ? 'take back into the composer'
@@ -217,23 +225,25 @@
                     : act(item.id, () => dropQueued(sessionId, item.id), [
                         item.id,
                       ])}
-                ><svg
+              >
+                <svg
                   viewBox="0 0 16 16"
                   width="11"
                   height="11"
                   aria-hidden="true"
-                  ><path
+                >
+                  <path
                     d="M4.5 4.5l7 7M11.5 4.5l-7 7"
                     stroke="currentColor"
                     stroke-width="1.7"
                     stroke-linecap="round"
-                  /></svg
-                ></button
-              >
+                  />
+                </svg>
+              </button>
             </span>
-            {#if item.last_error}<span class="failure"
-                >couldn't deliver: {item.last_error}</span
-              >{/if}
+            {#if item.last_error}<span class="failure">
+                couldn't deliver: {item.last_error}
+              </span>{/if}
           </li>
         {/each}
       </ol>

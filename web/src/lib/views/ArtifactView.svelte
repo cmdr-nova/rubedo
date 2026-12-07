@@ -257,12 +257,12 @@
     <aside class="failures" aria-live="polite">
       <span class="what" title={host.failures.join('\n')}>
         {host.failures.at(-1)}{#if host.failures.length > 1}<span class="more">
-            and {host.failures.length - 1} more</span
-          >{/if}
+            and {host.failures.length - 1} more
+          </span>{/if}
       </span>
-      {#if session}<button onclick={askToFix} disabled={asked}
-          >{asked ? 'asked' : 'ask albedo to fix it'}</button
-        >{/if}
+      {#if session}<button onclick={askToFix} disabled={asked}>
+          {asked ? 'asked' : 'ask albedo to fix it'}
+        </button>{/if}
     </aside>
   {/if}
 
@@ -274,9 +274,9 @@
           : `${host.held.length} messages`} by itself
       </span>
       <button class="quiet" onclick={() => host.discard()}>discard</button>
-      <button onclick={() => host.release()}
-        >send {host.held.length === 1 ? 'it' : 'them'}</button
-      >
+      <button onclick={() => host.release()}>
+        send {host.held.length === 1 ? 'it' : 'them'}
+      </button>
     </aside>
   {/if}
 </div>

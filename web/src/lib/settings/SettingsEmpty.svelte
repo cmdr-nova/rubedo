@@ -23,8 +23,10 @@
       {#if secondary}<button
           class="secondary"
           type="button"
-          onclick={secondary.onclick}>{secondary.label}</button
-        >{/if}
+          onclick={secondary.onclick}
+        >
+          {secondary.label}
+        </button>{/if}
     </div>{/if}
 </SettingsPanel>
 

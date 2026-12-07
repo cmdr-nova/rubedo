@@ -215,15 +215,18 @@
           class="tool-btn"
           aria-pressed={prefs.wrapCode}
           title="wrap long lines"
-          onclick={() => (prefs.wrapCode = !prefs.wrapCode)}>wrap</button
+          onclick={() => (prefs.wrapCode = !prefs.wrapCode)}
         >
+          wrap
+        </button>
       {/if}
       <button
         class="tool-btn"
         onclick={copy}
         title={copied ? 'copied' : 'copy content'}
-        >{copied ? 'copied' : 'copy'}</button
       >
+        {copied ? 'copied' : 'copy'}
+      </button>
     </div>
   {/if}
 
@@ -246,17 +249,17 @@
         <section class="diff-card">
           {#if parsed.files.length > 1}
             <header class="file-head">
-              <span class="fname" title={file.path}
-                >{file.path.split('/').pop()}</span
-              >
-              <span class="fdir"
-                >{file.path.split('/').slice(0, -1).join('/')}</span
-              >
+              <span class="fname" title={file.path}>
+                {file.path.split('/').pop()}
+              </span>
+              <span class="fdir">
+                {file.path.split('/').slice(0, -1).join('/')}
+              </span>
               <span class="grow"></span>
-              <span class="counts"
-                ><span class="added">+{file.added}</span>
-                <span class="removed">−{file.removed}</span></span
-              >
+              <span class="counts">
+                <span class="added">+{file.added}</span>
+                <span class="removed">−{file.removed}</span>
+              </span>
             </header>
           {/if}
           <DiffView

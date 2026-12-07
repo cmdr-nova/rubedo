@@ -102,10 +102,10 @@
   {#if mcp.servers !== null}
     {#if mcp.extensionOn === false && (servers.length || adding)}
       <div class="banner">
-        <span
-          ><strong>the MCP extension is off.</strong> your servers are still saved.
-          turn on the extension to let sessions connect to them.</span
-        >
+        <span>
+          <strong>the MCP extension is off.</strong> your servers are still saved.
+          turn on the extension to let sessions connect to them.
+        </span>
         <button onclick={() => onopen?.('extensions')}>open extensions</button>
       </div>
     {/if}
@@ -115,9 +115,13 @@
     {#if mcp.notice}
       <div class="banner note" role="status">
         <span>{mcp.notice}</span>
-        <button class="ghost" aria-label="Dismiss" onclick={() => mcp.dismiss()}
-          >✕</button
+        <button
+          class="ghost"
+          aria-label="Dismiss"
+          onclick={() => mcp.dismiss()}
         >
+          ✕
+        </button>
       </div>
     {/if}
 

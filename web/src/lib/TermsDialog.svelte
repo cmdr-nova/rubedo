@@ -70,15 +70,17 @@
     {/each}
     {#if once}<p class="once">albedo shows this once per provider.</p>{/if}
     <footer>
-      <button type="button" class="quiet" onclick={onback}
-        >{back}<kbd>esc</kbd></button
-      >
+      <button type="button" class="quiet" onclick={onback}>
+        {back}<kbd>esc</kbd>
+      </button>
       <button
         type="button"
         class="primary"
         bind:this={primary}
-        onclick={onproceed}>{proceed}<kbd>↵</kbd></button
+        onclick={onproceed}
       >
+        {proceed}<kbd>↵</kbd>
+      </button>
     </footer>
   </div>
 </dialog>

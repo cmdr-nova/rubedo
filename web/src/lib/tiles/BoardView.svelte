@@ -521,9 +521,9 @@
               class:flip={sizing.snapX.at > viewWidth / 2}
               style:left="clamp(0px, {sizing.snapX.at - 1}px, calc(100% - 2px))"
             >
-              <span
-                >{sizing.snapX.kind === 'half' ? '½ width' : 'board edge'}</span
-              >
+              <span>
+                {sizing.snapX.kind === 'half' ? '½ width' : 'board edge'}
+              </span>
             </div>
           {/if}
           {#if sizing?.snapY !== undefined}
@@ -561,15 +561,17 @@
         <p>
           open a session to start. windows can sit anywhere; pinch to zoom out
           and see them all. <span class="mouse">double-click</span><span
-            class="touch">double-tap</span
-          > to leave a note.
+            class="touch"
+          >
+            double-tap
+          </span> to leave a note.
         </p>
       {/if}
       {#if onpalette && onnew}
         <div class="empty-actions">
-          <button onclick={onpalette}
-            >open a session <kbd>{shortcut('K')}</kbd></button
-          >
+          <button onclick={onpalette}>
+            open a session <kbd>{shortcut('K')}</kbd>
+          </button>
           <button onclick={onnew}>new session <kbd>S</kbd></button>
         </div>
       {/if}
@@ -607,13 +609,16 @@
         ? closed.y + shown.y + closed.cy * shown.zoom
         : closed.y}px"
     >
-      <span class="close-text">{closed.text}</span><kbd>{shortcut('Z')}</kbd
-      ><button
+      <span class="close-text">{closed.text}</span><kbd>
+        {shortcut('Z')}
+      </kbd><button
         onpointerenter={hold}
         onpointermove={hold}
         onpointerleave={() => fade(1200)}
-        onclick={() => (board.undo(), (closed = null))}>undo</button
+        onclick={() => (board.undo(), (closed = null))}
       >
+        undo
+      </button>
     </div>
   {/if}
 </div>
@@ -673,16 +678,16 @@
           style:width="{rect.width}px"
           style:height="{rect.height}px"
         >
-          <svg viewBox="0 0 16 16" width="14" height="14"
-            ><path
+          <svg viewBox="0 0 16 16" width="14" height="14">
+            <path
               d={arrows[where as Where]}
               fill="none"
               stroke="currentColor"
               stroke-width="1.5"
               stroke-linecap="round"
               stroke-linejoin="round"
-            /></svg
-          >
+            />
+          </svg>
         </div>
       {/each}
     {/if}

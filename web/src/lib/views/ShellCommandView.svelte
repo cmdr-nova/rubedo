@@ -108,8 +108,10 @@
   {#if output.problem || problem}
     <div class="failure" role="alert">
       <span>{output.problem || problem}</span><button
-        onclick={() => output.refresh()}>Retry</button
+        onclick={() => output.refresh()}
       >
+        Retry
+      </button>
     </div>
   {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (the output region must be keyboard-scrollable) -->
@@ -136,46 +138,58 @@
       role="status"
       title={command
         ? `${command.status}${command.exit_code !== null ? ` · exit ${command.exit_code}` : ''}`
-        : undefined}>{status}</span
+        : undefined}
     >
-    <span class="range" title="UTF-8 bytes currently shown"
-      >{output.start.toLocaleString()}–{output.end.toLocaleString()} of {(
+      {status}
+    </span>
+    <span class="range" title="UTF-8 bytes currently shown">
+      {output.start.toLocaleString()}–{output.end.toLocaleString()} of {(
         command?.output_bytes ?? 0
-      ).toLocaleString()} B</span
-    >
+      ).toLocaleString()} B
+    </span>
     {#if output.text}<button
         onclick={copy}
         title={partial ? 'Copy loaded output' : 'Copy output'}
-        >{copied ? 'Copied' : partial ? 'Copy loaded' : 'Copy'}</button
-      >{/if}
+      >
+        {copied ? 'Copied' : partial ? 'Copy loaded' : 'Copy'}
+      </button>{/if}
     {#if command?.status === 'running'}<button
         class="stop"
         disabled={stopping}
-        onclick={stop}>{stopping ? 'Stopping…' : 'Stop'}</button
-      >{/if}
+        onclick={stop}
+      >
+        {stopping ? 'Stopping…' : 'Stop'}
+      </button>{/if}
   </footer>
   <nav aria-label="Command output pages">
     <button
       disabled={output.loading || !command?.output_bytes}
-      onclick={() => output.first()}>Read from start</button
+      onclick={() => output.first()}
     >
+      Read from start
+    </button>
     {#if !output.following}
       <button
         disabled={output.loading || output.start === 0}
-        onclick={() => output.previous()}>Previous</button
+        onclick={() => output.previous()}
       >
+        Previous
+      </button>
       <button
         disabled={output.loading || output.end >= (command?.output_bytes ?? 0)}
-        onclick={() => output.next()}>Next</button
+        onclick={() => output.next()}
       >
+        Next
+      </button>
     {/if}
     <button
       class="follow"
       aria-pressed={output.following}
       disabled={output.loading}
       onclick={latest}
-      >{output.following ? 'Following latest' : 'Follow latest'}</button
     >
+      {output.following ? 'Following latest' : 'Follow latest'}
+    </button>
   </nav>
 </div>
 

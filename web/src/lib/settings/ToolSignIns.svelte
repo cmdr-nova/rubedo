@@ -74,21 +74,23 @@
         {#if account.source !== 'env' && confirming?.id !== account.id}
           <button
             disabled={!!signingIn || removing}
-            onclick={() => (confirming = account)}>sign out</button
+            onclick={() => (confirming = account)}
           >
+            sign out
+          </button>
         {/if}
       </div>
       {#if confirming?.id === account.id}
         <div class="confirmation">
-          <span
-            >sign out of {providerLabel(owner, provider?.label)} as {account.label}?</span
-          >
-          <button disabled={removing} onclick={() => signOut(account)}
-            >sign out</button
-          >
-          <button disabled={removing} onclick={() => (confirming = null)}
-            >cancel</button
-          >
+          <span>
+            sign out of {providerLabel(owner, provider?.label)} as {account.label}?
+          </span>
+          <button disabled={removing} onclick={() => signOut(account)}>
+            sign out
+          </button>
+          <button disabled={removing} onclick={() => (confirming = null)}>
+            cancel
+          </button>
         </div>
       {/if}
     {/each}

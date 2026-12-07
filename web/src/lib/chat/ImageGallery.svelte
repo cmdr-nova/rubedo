@@ -388,9 +388,9 @@
           disabled={index === 0}
           onclick={() => page(-1)}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true"
-            ><path d="M19 12H5m0 0 6-6m-6 6 6 6" /></svg
-          >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M19 12H5m0 0 6-6m-6 6 6 6" />
+          </svg>
         </button>
         <button
           type="button"
@@ -400,9 +400,9 @@
           disabled={index === pictures.length - 1}
           onclick={() => page(1)}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true"
-            ><path d="M5 12h14m0 0-6-6m6 6-6 6" /></svg
-          >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12h14m0 0-6-6m6 6-6 6" />
+          </svg>
         </button>
         <div class="corner left" bind:this={corner}>
           <button
@@ -413,13 +413,13 @@
             aria-expanded={menu}
             onclick={() => (menu = !menu)}
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true"
-              ><circle cx="12" cy="5.5" r="1.4" /><circle
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="5.5" r="1.4" /><circle
                 cx="12"
                 cy="12"
                 r="1.4"
-              /><circle cx="12" cy="18.5" r="1.4" /></svg
-            >
+              /><circle cx="12" cy="18.5" r="1.4" />
+            </svg>
           </button>
           <Menu bind:open={menu} host={corner} label="Image options" start>
             {#if !pairedMedia(picture.src)}
@@ -430,33 +430,41 @@
                 target="_blank"
                 rel="noopener noreferrer"
                 onclick={() => (menu = false)}
-                >Open original<svg viewBox="0 0 24 24" aria-hidden="true"
-                  ><path
-                    d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"
-                  /></svg
-                ></a
               >
-              <button type="button" class="item" role="menuitem" onclick={share}
-                >{canShare ? 'Share image' : 'Copy image link'}<svg
+                Open original<svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"
+                  />
+                </svg>
+              </a>
+              <button
+                type="button"
+                class="item"
+                role="menuitem"
+                onclick={share}
+              >
+                {canShare ? 'Share image' : 'Copy image link'}<svg
                   viewBox="0 0 24 24"
                   aria-hidden="true"
-                  ><path
+                >
+                  <path
                     d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
-                  /></svg
-                ></button
-              >
+                  />
+                </svg>
+              </button>
             {/if}
             <button
               type="button"
               class="item"
               role="menuitem"
               onclick={download}
-              >Download image<svg viewBox="0 0 24 24" aria-hidden="true"
-                ><path
-                  d="M12 4v11m0 0-4-4m4 4 4-4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
-                /></svg
-              ></button
             >
+              Download image<svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M12 4v11m0 0-4-4m4 4 4-4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
+                />
+              </svg>
+            </button>
           </Menu>
         </div>
         <button
@@ -465,9 +473,9 @@
           aria-label="Close image viewer"
           onclick={close}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true"
-            ><path d="M6 6l12 12M18 6 6 18" /></svg
-          >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
         </button>
         {#if pictures.length > 1}
           <div class="pager" aria-hidden="true">

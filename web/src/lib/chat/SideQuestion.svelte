@@ -26,14 +26,16 @@
   <section class="side-question" aria-label="side question" onkeydown={keydown}>
     <header>
       <span class="label">side question</span>
-      <span class="status" class:failed={exchange.status === 'failed'}
-        >{statusText}</span
-      >
+      <span class="status" class:failed={exchange.status === 'failed'}>
+        {statusText}
+      </span>
       <button
         class="close"
         aria-label="dismiss side question"
-        onclick={() => void questions.dismiss()}>×</button
+        onclick={() => void questions.dismiss()}
       >
+        ×
+      </button>
     </header>
     <p class="question">{exchange.question}</p>
     {#if exchange.status === 'running'}

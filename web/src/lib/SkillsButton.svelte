@@ -42,23 +42,23 @@
     bind:open={listed}
   >
     {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <path
           d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3"
           fill="none"
           stroke="currentColor"
           stroke-width="1.4"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
     {/snippet}
     {#each loaded as skill (skill.name)}
       <li class="skill" title={skill.source}>
         <span class="name">{skill.name}</span>
         <span class="when">{skill.scope}</span>
-        <span class="when"
-          >{ago(new Date(skill.last_loaded_at * 1000).toISOString())}</span
-        >
+        <span class="when">
+          {ago(new Date(skill.last_loaded_at * 1000).toISOString())}
+        </span>
       </li>
     {/each}
   </MenuButton>

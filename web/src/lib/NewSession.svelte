@@ -828,11 +828,11 @@
               disabled={choiceLocked}
               onclick={() => goto(0)}
             >
-              <span class="u"
-                >{nameOf(folder)}{folderHost
+              <span class="u">
+                {nameOf(folder)}{folderHost
                   ? ` on ${bareHost(folderHost)}`
-                  : ''}</span
-              >
+                  : ''}
+              </span>
             </button>
           {:else}
             <span class="now">in …</span>
@@ -848,12 +848,12 @@
                 disabled={choiceLocked}
                 onclick={() => goto(1)}
               >
-                <span class="u"
-                  >{modelName({
+                <span class="u">
+                  {modelName({
                     id: picked.model,
                     label: picked.label,
-                  })}{picked.cyberAccess ? ' · Daybreak Blue' : ''}</span
-                >
+                  })}{picked.cyberAccess ? ' · Daybreak Blue' : ''}
+                </span>
               </button>
               <span inert={choiceLocked}>
                 <EffortBar
@@ -873,9 +873,9 @@
         {/if}
         {#if step >= 2}
           <span class="bit fixed end">
-            ,<button type="button" class="start" onclick={() => start()}
-              ><span class="u">start!</span><kbd>↵</kbd></button
-            >
+            ,<button type="button" class="start" onclick={() => start()}>
+              <span class="u">start!</span><kbd>↵</kbd>
+            </button>
           </span>
         {/if}
       </div>
@@ -906,20 +906,22 @@
               class="aside"
               onpointerdown={(event) => event.preventDefault()}
               onclick={() => setQuery('~/')}
-              ><svg
+            >
+              <svg
                 viewBox="0 0 16 16"
                 width="13"
                 height="13"
                 aria-hidden="true"
-                ><path
+              >
+                <path
                   d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"
                   fill="none"
                   stroke="currentColor"
                   stroke-width="1.4"
                   stroke-linejoin="round"
-                /></svg
-              >browse</button
-            >
+                />
+              </svg>browse
+            </button>
           {:else if listing && !(listing instanceof Error) && listing.parent}
             <button
               type="button"
@@ -928,12 +930,14 @@
               onclick={() => setQuery(`${typedOf(listing.parent!)}/`)}
               aria-label="up a folder"
               title="up a folder (⌫)"
-              ><svg
+            >
+              <svg
                 viewBox="0 0 16 16"
                 width="15"
                 height="13"
                 aria-hidden="true"
-                ><path
+              >
+                <path
                   d="M5.5 3.5h7.5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5L1.75 8z"
                   fill="none"
                   stroke="currentColor"
@@ -945,9 +949,9 @@
                   stroke="currentColor"
                   stroke-width="1.4"
                   stroke-linecap="round"
-                /></svg
-              >up</button
-            >
+                />
+              </svg>up
+            </button>
           {/if}
         </span>
       </label>
@@ -956,8 +960,10 @@
           type="button"
           class="chip"
           class:active={!activeHost && !hostOpen}
-          onclick={() => pickHost(null)}>local</button
+          onclick={() => pickHost(null)}
         >
+          local
+        </button>
         {#each chipHosts as host (host)}
           <button
             type="button"
@@ -983,8 +989,10 @@
               hostOpen = !hostOpen;
               hostQuery = '';
               hostHi = 0;
-            }}>…</button
+            }}
           >
+            …
+          </button>
           {#if hostOpen}
             <div
               class="host-menu nowheel holds-wheel"
@@ -1085,8 +1093,10 @@
                 onpointerdown={(event) => event.preventDefault()}
                 onclick={() => setQuery(`${row.complete}/`)}
                 aria-label="open {row.name}"
-                title="open (tab)">›</button
+                title="open (tab)"
               >
+                ›
+              </button>
             {:else if row.inside === false}
               <span class="into"></span>
             {/if}
@@ -1119,11 +1129,11 @@
           >
             <option value="">No persona</option>
             {#each personaRows as persona (`${persona.workspace}/${persona.id}`)}
-              <option value={persona.id}
-                >{persona.name} · {persona.workspace || 'global'}{persona.model
+              <option value={persona.id}>
+                {persona.name} · {persona.workspace || 'global'}{persona.model
                   ? ` · ${persona.model}`
-                  : ''}</option
-              >
+                  : ''}
+              </option>
             {/each}
           </select>
         </label>
@@ -1168,17 +1178,17 @@
               onpointermove={() => (highlighted = row.key)}
               onclick={() => lockModel(row)}
             >
-              <span class="name"
-                >{modelName({
+              <span class="name">
+                {modelName({
                   id: row.model,
                   label: row.label,
-                })}{row.cyberAccess ? ' · Daybreak Blue' : ''}</span
-              >
+                })}{row.cyberAccess ? ' · Daybreak Blue' : ''}
+              </span>
               <span class="note">{row.profile}</span>
-              {#if row.blueReason}<span class="availability"
-                  >couldn't verify Daybreak Blue access. you can still choose
-                  Standard. {row.blueReason}</span
-                >{/if}
+              {#if row.blueReason}<span class="availability">
+                  couldn't verify Daybreak Blue access. you can still choose
+                  Standard. {row.blueReason}
+                </span>{/if}
             </button>
           {:else}
             <p class="empty">no models match</p>

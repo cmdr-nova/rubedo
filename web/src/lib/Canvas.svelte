@@ -616,7 +616,7 @@
       }
       edges={connectors.edges}
       {nodeTypes}
-      colorMode={prefs.resolved}
+      forceColorMode={prefs.resolved}
       initialViewport={untrack(() => drawn)}
       minZoom={ZOOM.min * scale}
       maxZoom={ZOOM.max * scale}

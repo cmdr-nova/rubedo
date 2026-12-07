@@ -39,9 +39,9 @@
         ></audio>
       {/if}
       {#if mediaUrl(clip.src)}
-        <a href={clip.src} target="_blank" rel="noopener noreferrer"
-          >{clip.mime}</a
-        >
+        <a href={clip.src} target="_blank" rel="noopener noreferrer">
+          {clip.mime}
+        </a>
       {/if}
     </li>
   {/each}

@@ -127,16 +127,16 @@
       aria-label="tie this note to something"
       onpointerdown={tie}
     >
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-        ><circle cx="4" cy="12" r="2" fill="currentColor" /><path
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+        <circle cx="4" cy="12" r="2" fill="currentColor" /><path
           d="M5.5 10.5 12 4M8.5 4H12v3.5"
           fill="none"
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
     {#if data.target}
       <button
@@ -144,8 +144,10 @@
         title={data.target.kind === 'window' ? about : data.target.quote}
         onpointerdown={(event) =>
           (press = { x: event.clientX, y: event.clientY })}
-        onclick={visit}>{about}</button
+        onclick={visit}
       >
+        {about}
+      </button>
     {:else}
       <span class="about">{about}</span>
     {/if}
@@ -155,14 +157,14 @@
       aria-label="dismiss note"
       onclick={() => board?.remove(id)}
     >
-      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+        <path
           d="M4.5 4.5l7 7M11.5 4.5l-7 7"
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
   </header>
   <textarea
@@ -199,8 +201,10 @@
         class="send nodrag"
         disabled={!ready || sending}
         onclick={send}
-        title="send it to albedo now, on its own (⌘↵)">send</button
+        title="send it to albedo now, on its own (⌘↵)"
       >
+        send
+      </button>
     </footer>
   {/if}
 </article>

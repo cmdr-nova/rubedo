@@ -135,9 +135,9 @@
 >
   <div class="box">
     <header>
-      <span class="title">/cd</span><span class="target" title={q.target}
-        >{q.target}</span
-      >
+      <span class="title">/cd</span><span class="target" title={q.target}>
+        {q.target}
+      </span>
     </header>
     {#if listing || q.phase === 'moved'}
       <p class="question">{q.host} runs this session now</p>
@@ -169,9 +169,9 @@
           <span class="mark" aria-hidden="true">{q.yes ? '›' : ''}</span>
           <span class="label">yes</span>
           {#if q.checking}
-            <span class="aside"
-              >checking {q.host} <span class="face">{face}</span></span
-            >
+            <span class="aside">
+              checking {q.host} <span class="face">{face}</span>
+            </span>
           {:else if !q.canMove}
             <span class="aside">unavailable</span>
           {/if}
@@ -180,9 +180,9 @@
           {:else if q.canMove}
             <span class="detail">{q.facts}</span>
           {:else}
-            <span class="detail reason" class:read={!!q.words}
-              >{q.unavailable}</span
-            >
+            <span class="detail reason" class:read={!!q.words}>
+              {q.unavailable}
+            </span>
             {#if q.words}<span class="detail words">{q.words}</span>{/if}
           {/if}
         </button>
@@ -210,14 +210,14 @@
                 aria-checked={picked}
                 onclick={() => q.pick(run.session_id, profile)}
               >
-                <span class="mark" aria-hidden="true"
-                  >{q.option === n ? '›' : ''}</span
-                >
-                <span class="label"
-                  ><span class="dot" aria-hidden="true"
-                    >{picked ? '●' : '○'}</span
-                  >{profile}</span
-                >
+                <span class="mark" aria-hidden="true">
+                  {q.option === n ? '›' : ''}
+                </span>
+                <span class="label">
+                  <span class="dot" aria-hidden="true">
+                    {picked ? '●' : '○'}
+                  </span>{profile}
+                </span>
               </button>
             {/each}
           </div>
@@ -234,9 +234,9 @@
               ? act()
               : ((q.touched = true), (q.yes = false), (q.option = 0))}
         >
-          <span class="mark" aria-hidden="true"
-            >{q.yes || q.option ? '' : '›'}</span
-          >
+          <span class="mark" aria-hidden="true">
+            {q.yes || q.option ? '' : '›'}
+          </span>
           <span class="label">no</span>
         </button>
       </div>
@@ -268,31 +268,32 @@
                 <span class="label">{binding.label}</span>
                 {#if binding.status !== 'pending'}<span
                     class="status {binding.status}"
-                    >{binding.status === 'disarmed'
-                      ? '✓ disarmed'
-                      : '✗ failed'}</span
-                  >{/if}
-                {#if binding.detail}<span class="detail">{binding.detail}</span
-                  >{/if}
-                {#if binding.old_url}<span class="url"
-                    ><span class="tag">was</span><code>{binding.old_url}</code
-                    ></span
-                  >{/if}
+                  >
+                    {binding.status === 'disarmed' ? '✓ disarmed' : '✗ failed'}
+                  </span>{/if}
+                {#if binding.detail}<span class="detail">
+                    {binding.detail}
+                  </span>{/if}
+                {#if binding.old_url}<span class="url">
+                    <span class="tag">was</span><code>{binding.old_url}</code>
+                  </span>{/if}
                 {#if binding.new_url}
                   {@const url = binding.new_url}
-                  <span class="url"
-                    ><span class="tag">re-point to</span><code>{url}</code
-                    ><button
+                  <span class="url">
+                    <span class="tag">re-point to</span><code>
+                      {url}
+                    </code><button
                       type="button"
                       class="copy"
                       onclick={() => copy(url)}
-                      >{copied === url ? 'copied' : 'copy'}</button
-                    ></span
-                  >
+                    >
+                      {copied === url ? 'copied' : 'copy'}
+                    </button>
+                  </span>
                 {/if}
-                {#if binding.error}<span class="detail reason"
-                    >{binding.error}</span
-                  >{/if}
+                {#if binding.error}<span class="detail reason">
+                    {binding.error}
+                  </span>{/if}
               </li>
             {/each}
           </ul>
@@ -341,28 +342,30 @@
 
     <footer>
       {#if q.phase === 'moving'}
-        <button type="button" class="quiet" onclick={dismiss}
-          >hide<span class="why">· the move goes on</span><kbd>esc</kbd></button
-        >
+        <button type="button" class="quiet" onclick={dismiss}>
+          hide<span class="why">· the move goes on</span><kbd>esc</kbd>
+        </button>
       {:else if listing}
-        <button type="button" class="quiet" onclick={dismiss}
-          >{q.phase === 'finishing' ? 'hide' : 'later'}<kbd>esc</kbd></button
-        >
+        <button type="button" class="quiet" onclick={dismiss}>
+          {q.phase === 'finishing' ? 'hide' : 'later'}<kbd>esc</kbd>
+        </button>
         <button
           type="button"
           class="primary"
           disabled={q.phase === 'finishing'}
-          onclick={act}>{verb}<kbd>↵</kbd></button
+          onclick={act}
         >
+          {verb}<kbd>↵</kbd>
+        </button>
       {:else}
         {#if q.phase !== 'moved'}
-          <button type="button" class="quiet" onclick={dismiss}
-            >{q.phase === 'failed' ? 'close' : 'cancel'}<kbd>esc</kbd></button
-          >
+          <button type="button" class="quiet" onclick={dismiss}>
+            {q.phase === 'failed' ? 'close' : 'cancel'}<kbd>esc</kbd>
+          </button>
         {/if}
-        <button type="button" class="primary" onclick={act}
-          >{verb}<kbd>↵</kbd></button
-        >
+        <button type="button" class="primary" onclick={act}>
+          {verb}<kbd>↵</kbd>
+        </button>
       {/if}
     </footer>
   </div>

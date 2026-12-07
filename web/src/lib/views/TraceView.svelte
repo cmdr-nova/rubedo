@@ -978,18 +978,19 @@
   <header class="top">
     <div class="title">
       {#if trace?.live}<span class="live" title="still running"></span>{/if}
-      <span class="what" title={trace?.title}
-        >{trace?.title || (failure ? 'trace' : 'reading the trace…')}</span
-      >
+      <span class="what" title={trace?.title}>
+        {trace?.title || (failure ? 'trace' : 'reading the trace…')}
+      </span>
       {#if trace?.follows}<span
           class="follows"
           title="each new turn of this chat is added as it starts"
-          >and every turn after</span
-        >{/if}
+        >
+          and every turn after
+        </span>{/if}
     </div>
     <label class="search">
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-        ><circle
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <circle
           cx="7"
           cy="7"
           r="4.5"
@@ -1001,8 +1002,8 @@
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
-        /></svg
-      >
+        />
+      </svg>
       <input
         bind:value={query}
         placeholder="find a call"
@@ -1014,9 +1015,9 @@
           if (event.key === 'Escape') query = '';
         }}
       />
-      {#if needle}<span class="found"
-          >{matches.length ? `${match + 1} of ${matches.length}` : 'none'}</span
-        >{/if}
+      {#if needle}<span class="found">
+          {matches.length ? `${match + 1} of ${matches.length}` : 'none'}
+        </span>{/if}
     </label>
   </header>
 
@@ -1033,9 +1034,9 @@
       </div>
       <div class="key">
         {#each named as part (part.kind)}
-          <span class="item {part.kind}"
-            >{part.label} <b>{span(part.ms)}</b></span
-          >
+          <span class="item {part.kind}">
+            {part.label} <b>{span(part.ms)}</b>
+          </span>
         {/each}
         {#if sums}
           <span class="sums">
@@ -1080,21 +1081,31 @@
             title={playing ? 'pause' : 'replay'}
           >
             {#if playing}
-              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-                ><path
+              <svg
+                viewBox="0 0 16 16"
+                width="12"
+                height="12"
+                aria-hidden="true"
+              >
+                <path
                   d="M5 3.5v9M11 3.5v9"
                   stroke="currentColor"
                   stroke-width="2.2"
                   stroke-linecap="round"
-                /></svg
-              >
+                />
+              </svg>
             {:else}
-              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-                ><path
+              <svg
+                viewBox="0 0 16 16"
+                width="12"
+                height="12"
+                aria-hidden="true"
+              >
+                <path
                   d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5Z"
                   fill="currentColor"
-                /></svg
-              >
+                />
+              </svg>
             {/if}
           </button>
           {#if !oldest && onearlier}
@@ -1104,16 +1115,21 @@
               title="add the turn before this one"
               onclick={() => onearlier(earlier + 1)}
             >
-              <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"
-                ><path
+              <svg
+                viewBox="0 0 16 16"
+                width="11"
+                height="11"
+                aria-hidden="true"
+              >
+                <path
                   d="M10 3.5 5.5 8l4.5 4.5"
                   fill="none"
                   stroke="currentColor"
                   stroke-width="1.7"
                   stroke-linecap="round"
                   stroke-linejoin="round"
-                /></svg
-              >
+                />
+              </svg>
               earlier turn
             </button>
           {/if}
@@ -1139,8 +1155,9 @@
                 class="idle"
                 style:--x={gap.at + gap.width / 2}
                 title="{span(gap.idle)} with nothing running"
-                >{span(gap.idle)} idle</span
               >
+                {span(gap.idle)} idle
+              </span>
             {/if}
           {/each}
           {#each trace.marks as mark, index (index)}
@@ -1154,8 +1171,10 @@
               style:--x={fraction(mark.at)}
               title="you{waited
                 ? `, after ${span(waited.idle)} idle`
-                : ''}: {mark.text}">you</span
+                : ''}: {mark.text}"
             >
+              you
+            </span>
           {/each}
           <span class="knob" class:active={playhead !== null}></span>
           {#if zoom > 1.01}
@@ -1163,8 +1182,10 @@
               class="fit"
               onpointerdown={(event) => event.stopPropagation()}
               onclick={fit}
-              title="show the whole task">fit</button
+              title="show the whole task"
             >
+              fit
+            </button>
           {/if}
         </div>
       </div>
@@ -1179,12 +1200,14 @@
             style:--depth={lane.depth}
           >
             <div class="who">
-              <span class="name"
-                ><i class="dot" class:busy={lane.busy}></i><span
+              <span class="name">
+                <i class="dot" class:busy={lane.busy}></i><span
                   class="text"
-                  title={lane.name}>{lane.name}</span
-                ></span
-              >
+                  title={lane.name}
+                >
+                  {lane.name}
+                </span>
+              </span>
               <span class="model">{lane.model}</span>
               {#if context}
                 <span
@@ -1278,11 +1301,11 @@
                       }}
                     >
                       {#if cluster.chip}
-                        {@render glyph(cluster.chip.kind)}<span class="label"
-                          >{cluster.chip.text}</span
-                        >{#if cluster.chip.more}<span class="more"
-                            >+{cluster.chip.more}</span
-                          >{/if}
+                        {@render glyph(cluster.chip.kind)}<span class="label">
+                          {cluster.chip.text}
+                        </span>{#if cluster.chip.more}<span class="more">
+                            +{cluster.chip.more}
+                          </span>{/if}
                       {:else}
                         {#each cluster.kinds as [kind, n] (kind)}
                           <span class="tally">{@render glyph(kind)}{n}</span>
@@ -1336,9 +1359,9 @@
                           : ` · exit ${job.exit}`}"
                       onclick={() => onjob?.(lane.id, job.id)}
                     >
-                      {@render glyph('run')}<span class="label"
-                        >{oneLine(job.command)}</span
-                      >
+                      {@render glyph('run')}<span class="label">
+                        {oneLine(job.command)}
+                      </span>
                     </button>
                   {/each}
                 </div>
@@ -1356,11 +1379,11 @@
               style:--hue={hue.get(lane.id)}
             >
               <div class="drawer-head">
-                <strong class="kind-{chosen.kind}" class:failed={chosen.failed}
-                  >{chosen.kind === 'waiting'
+                <strong class="kind-{chosen.kind}" class:failed={chosen.failed}>
+                  {chosen.kind === 'waiting'
                     ? `waiting for ${nameOf(trace.lanes.find((other) => other.parent === lane.id)?.id ?? '')}`
-                    : chosen.name}</strong
-                >
+                    : chosen.name}
+                </strong>
                 <span class="facts">
                   {chosen.open ? 'running for' : 'took'}
                   {span(chosen.end - chosen.start)} · at {label(
@@ -1379,15 +1402,16 @@
                       width="12"
                       height="12"
                       aria-hidden="true"
-                      ><path
+                    >
+                      <path
                         d="M10 3.5 5.5 8l4.5 4.5"
                         fill="none"
                         stroke="currentColor"
                         stroke-width="1.7"
                         stroke-linecap="round"
                         stroke-linejoin="round"
-                      /></svg
-                    >
+                      />
+                    </svg>
                   </button>
                   <button
                     onclick={() => move(1)}
@@ -1399,15 +1423,16 @@
                       width="12"
                       height="12"
                       aria-hidden="true"
-                      ><path
+                    >
+                      <path
                         d="M6 3.5 10.5 8 6 12.5"
                         fill="none"
                         stroke="currentColor"
                         stroke-width="1.7"
                         stroke-linecap="round"
                         stroke-linejoin="round"
-                      /></svg
-                    >
+                      />
+                    </svg>
                   </button>
                   <button
                     onclick={() => choose(null)}
@@ -1419,13 +1444,14 @@
                       width="12"
                       height="12"
                       aria-hidden="true"
-                      ><path
+                    >
+                      <path
                         d="M4 4l8 8M12 4l-8 8"
                         stroke="currentColor"
                         stroke-width="1.6"
                         stroke-linecap="round"
-                      /></svg
-                    >
+                      />
+                    </svg>
                   </button>
                 </span>
               </div>
@@ -1488,15 +1514,16 @@
                               width="11"
                               height="11"
                               aria-hidden="true"
-                              ><path
+                            >
+                              <path
                                 d="M6 3.5 10.5 8 6 12.5"
                                 fill="none"
                                 stroke="currentColor"
                                 stroke-width="1.7"
                                 stroke-linecap="round"
                                 stroke-linejoin="round"
-                              /></svg
-                            >
+                              />
+                            </svg>
                           </button>
                         {:else if chip.display && chosen.result && ondisplay}
                           <button
@@ -1520,25 +1547,26 @@
                               width="11"
                               height="11"
                               aria-hidden="true"
-                              ><path
+                            >
+                              <path
                                 d="M6 3.5 10.5 8 6 12.5"
                                 fill="none"
                                 stroke="currentColor"
                                 stroke-width="1.7"
                                 stroke-linecap="round"
                                 stroke-linejoin="round"
-                              /></svg
-                            >
+                              />
+                            </svg>
                           </button>
                         {:else}
                           {@render glyph(chip.kind)}
                           <span class="verb">{chip.verb}</span>
-                          <span class="target" title={chip.target}
-                            >{chip.target}</span
-                          >
-                          {#if chip.ms !== undefined}<span class="ms"
-                              >{span(chip.ms)}</span
-                            >{/if}
+                          <span class="target" title={chip.target}>
+                            {chip.target}
+                          </span>
+                          {#if chip.ms !== undefined}<span class="ms">
+                              {span(chip.ms)}
+                            </span>{/if}
                         {/if}
                       </li>
                     {/each}
@@ -1584,15 +1612,16 @@
                 markerWidth="7"
                 markerHeight="7"
                 orient="auto"
-                ><path
+              >
+                <path
                   d="M1 1l6 3-6 3"
                   fill="none"
                   stroke="context-stroke"
                   stroke-width="1.4"
                   stroke-linecap="round"
                   stroke-linejoin="round"
-                /></marker
-              >
+                />
+              </marker>
             </defs>
             {#each links as link (link.id)}
               <path
@@ -1623,17 +1652,18 @@
       style:top="{hovered.y}px"
       role="tooltip"
     >
-      <strong
-        >{step.kind === 'waiting' ? 'waiting for an agent' : step.name}</strong
-      >
-      <span
-        >{span(
+      <strong>
+        {step.kind === 'waiting' ? 'waiting for an agent' : step.name}
+      </strong>
+      <span>
+        {span(
           step.end - step.start,
         )}{#if step.kind === 'model' && tokensOf(step)}
-          · {tokensOf(step)}{/if}</span
-      >
-      {#if step.kind === 'tool' && detailOf(step)}<code>{detailOf(step)}</code
-        >{/if}
+          · {tokensOf(step)}{/if}
+      </span>
+      {#if step.kind === 'tool' && detailOf(step)}<code>
+          {detailOf(step)}
+        </code>{/if}
       {#if step.error}<span class="error">{step.error}</span>{/if}
     </div>
   {/if}

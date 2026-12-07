@@ -117,10 +117,10 @@
     {#snippet meta()}
       {#if files}
         <span>{files.length} {files.length === 1 ? 'file' : 'files'}</span>
-        <span class="counts"
-          ><span class="added">+{added}</span>
-          <span class="removed">−{removed}</span></span
-        >
+        <span class="counts">
+          <span class="added">+{added}</span>
+          <span class="removed">−{removed}</span>
+        </span>
       {/if}
     {/snippet}
 

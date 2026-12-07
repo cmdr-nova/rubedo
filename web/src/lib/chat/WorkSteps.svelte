@@ -254,29 +254,32 @@
         width="12"
         height="12"
         aria-hidden="true"
-        ><path
+      >
+        <path
           d="M6 4l4 4-4 4"
           fill="none"
           stroke="currentColor"
           stroke-width="1.6"
           stroke-linecap="round"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
       {#if live && prefs.collapseTraces}<LiveFace {session} />{/if}
       {#if live && !open}<span class="line">{current}</span>
       {:else}<span class="line">{summary.text || 'worked'}</span>{/if}
-      {#if summary.failed}<span class="failed">{summary.failed} failed</span
-        >{/if}
+      {#if summary.failed}<span class="failed">
+          {summary.failed} failed
+        </span>{/if}
     </button>
     {#if summary.added || summary.removed}
       <button
         class="counts"
         onclick={review}
         title="show these changes in the review"
-        ><span class="added">+{summary.added}</span>
-        <span class="removed">−{summary.removed}</span></button
       >
+        <span class="added">+{summary.added}</span>
+        <span class="removed">−{summary.removed}</span>
+      </button>
     {/if}
   </div>
   {#each made as item (item.id)}
@@ -286,8 +289,8 @@
         onclick={() => onartifact(item)}
         title="open {item.title}"
       >
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-          ><rect
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <rect
             x="2"
             y="3"
             width="12"
@@ -296,8 +299,8 @@
             fill="none"
             stroke="currentColor"
             stroke-width="1.4"
-          /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" /></svg
-        >
+          /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" />
+        </svg>
         <span class="verb">{item.version === 1 ? 'made' : 'updated'}</span>
         <span class="title">{item.title}</span>
         {#if item.version > 1}<span class="version">v{item.version}</span>{/if}
@@ -312,8 +315,8 @@
         onclick={() => ondisplay?.(item)}
         title="open {item.title}"
       >
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-          ><path
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <path
             d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"
             fill="none"
             stroke="currentColor"
@@ -325,8 +328,8 @@
             fill="none"
             stroke="currentColor"
             stroke-width="1.4"
-          /></svg
-        >
+          />
+        </svg>
         <span class="verb">displayed</span>
         <span class="title">{item.title}</span>
       </button>
@@ -341,11 +344,12 @@
             data-entry={step.key}
             class:whole={whole.has(thought)}
             onclick={() => toggle(thought)}
-            ><Markdown
+          >
+            <Markdown
               text={step.text}
               streaming={step.key.startsWith('live:')}
-            /></button
-          >
+            />
+          </button>
         {:else if step.kind === 'assistant'}
           <div data-entry={step.key}>
             <Markdown
@@ -362,9 +366,11 @@
           />
         {:else if step.kind === 'progress'}
           <p class="running">
-            <span class="spinner" aria-label="running"></span><span class="name"
-              >{step.name}</span
-            ><span class="preview">{progressLabel(step)}</span>
+            <span class="spinner" aria-label="running"></span><span
+              class="name"
+            >
+              {step.name}
+            </span><span class="preview">{progressLabel(step)}</span>
           </p>
         {/if}
       {/each}

@@ -333,8 +333,8 @@
 
 <section class="card" class:open aria-label={`Provider ${label}`}>
   <button class="summary" aria-expanded={open} onclick={ontoggle}>
-    <span class="logo"
-      ><ProviderIcon
+    <span class="logo">
+      <ProviderIcon
         name={iconFor({
           extension,
           endpoint:
@@ -343,31 +343,33 @@
               : null,
         })}
         {label}
-      /></span
-    >
+      />
+    </span>
     <span class="title">{label}</span>
     {#if !named && setups.length === 1}
       {@const name = setups[0]}
       <span class="line">{accountText(name)}</span>
-      <span class="chips"
-        ><span class="chip"
-          >{profile(name).model}{profile(name).effort
+      <span class="chips">
+        <span class="chip">
+          {profile(name).model}{profile(name).effort
             ? ` · ${profile(name).effort}`
-            : ''}</span
-        >{#if settings.default_profile === name}<span
+            : ''}
+        </span>{#if settings.default_profile === name}<span
             class="star"
-            title="New sessions start here">★ new sessions</span
-          >{/if}</span
-      >
+            title="New sessions start here"
+          >
+            ★ new sessions
+          </span>{/if}
+      </span>
       {#if warning(name)}<span class="warn">{warning(name)}</span>{/if}
     {:else if setups.length}
-      <span class="line"
-        >{setups.length} setup{setups.length === 1 ? '' : 's'}{setups.includes(
+      <span class="line">
+        {setups.length} setup{setups.length === 1 ? '' : 's'}{setups.includes(
           settings.default_profile ?? '',
         )
           ? ' · ★ new sessions'
-          : ''}</span
-      >
+          : ''}
+      </span>
     {:else}
       <span class="line">signed in, not used yet</span>
     {/if}
@@ -382,8 +384,9 @@
           {#if own[0]}<button
               class="primary"
               onclick={() => onsetup(own[0].id, own[0].endpoint)}
-              >choose a model for it</button
-            >{/if}
+            >
+              choose a model for it
+            </button>{/if}
         </div>
       {/if}
       {#each setups as name (name)}
@@ -403,23 +406,24 @@
                     rename();
                   }}
                 >
-                  <label
-                    ><span class="sr">new name for {name}</span><input
+                  <label>
+                    <span class="sr">new name for {name}</span><input
                       bind:value={renaming.value}
                       maxlength="64"
                       spellcheck="false"
-                    /></label
-                  >
+                    />
+                  </label>
                   <button
                     class="primary"
                     type="submit"
                     disabled={!validName(renaming.value) ||
                       Object.hasOwn(settings.profiles, renaming.value)}
-                    >rename</button
                   >
-                  <button type="button" onclick={() => (renaming = null)}
-                    >cancel</button
-                  >
+                    rename
+                  </button>
+                  <button type="button" onclick={() => (renaming = null)}>
+                    cancel
+                  </button>
                 </form>
               {:else}
                 {#if generic(extension)}<ProviderIcon
@@ -427,19 +431,21 @@
                     label={name}
                     size={14}
                   />{/if}<strong>{name}</strong>{#if p.endpoint}<span
-                    class="faint">{new URL(p.endpoint).host}</span
-                  >{/if}
-                {#if settings.default_profile === name}<span class="star"
-                    >★ new sessions</span
-                  >{/if}
+                    class="faint"
+                  >
+                    {new URL(p.endpoint).host}
+                  </span>{/if}
+                {#if settings.default_profile === name}<span class="star">
+                    ★ new sessions
+                  </span>{/if}
               {/if}
             </div>
           {/if}
           {#if warning(name)}<p class="warn">{warning(name)}</p>{/if}
 
           <div class="row">
-            <label class="grow"
-              ><span>default model</span>
+            <label class="grow">
+              <span>default model</span>
               {#if list && list.length}
                 <select
                   value={p.model}
@@ -447,15 +453,17 @@
                     chooseModel(name, event.currentTarget.value)}
                 >
                   {#if !list.some((model) => model.id === p.model)}<option
-                      value={p.model}>{p.model}</option
-                    >{/if}
-                  {#each list as model (model.id)}<option value={model.id}
-                      >{modelName(model)}</option
-                    >{/each}
+                      value={p.model}
+                    >
+                      {p.model}
+                    </option>{/if}
+                  {#each list as model (model.id)}<option value={model.id}>
+                      {modelName(model)}
+                    </option>{/each}
                 </select>
-              {:else if list === undefined}<select disabled
-                  ><option>{p.model} (loading the list…)</option></select
-                >
+              {:else if list === undefined}<select disabled>
+                  <option>{p.model} (loading the list…)</option>
+                </select>
               {:else}<input
                   value={p.model}
                   spellcheck="false"
@@ -468,8 +476,8 @@
                     })}
                 />{/if}
             </label>
-            <label
-              ><span>reasoning</span>
+            <label>
+              <span>reasoning</span>
               <select
                 value={profileOverride(p.effort) ??
                   modelDefaultFor(name, p.model) ??
@@ -489,11 +497,11 @@
                   })}
               >
                 {#each effortChoices(choices ?? [], profileOverride(p.effort) ?? 'default', modelDefaultFor(name, p.model)) as level (level)}
-                  <option value={level}
-                    >{level === 'inherit'
+                  <option value={level}>
+                    {level === 'inherit'
                       ? 'Provider default (level not reported)'
-                      : `${effortName(level)}${level === modelDefaultFor(name, p.model) ? ' · Default' : ''}`}</option
-                  >
+                      : `${effortName(level)}${level === modelDefaultFor(name, p.model) ? ' · Default' : ''}`}
+                  </option>
                 {/each}
               </select>
             </label>
@@ -505,17 +513,17 @@
 
           {#if use.kind === 'rotate'}
             <div class="field">
-              <span class="field-label"
-                >accounts, in the order they're used</span
-              >
+              <span class="field-label">
+                accounts, in the order they're used
+              </span>
               <ul class="rotation">
                 {#each [...use.ids, ...usable
                     .map((account) => account.id)
                     .filter((id) => !use.ids.includes(id))] as id (id)}
                   {@const included = use.ids.includes(id)}
                   <li class:out={!included}>
-                    <label class="check"
-                      ><input
+                    <label class="check">
+                      <input
                         type="checkbox"
                         checked={included}
                         onchange={(event) =>
@@ -526,56 +534,62 @@
                               : use.ids.filter((other) => other !== id),
                           )}
                       />
-                      {accountLabel(id)}</label
-                    >
-                    {#if included}<span class="moves"
-                        ><button
+                      {accountLabel(id)}
+                    </label>
+                    {#if included}<span class="moves">
+                        <button
                           aria-label={`Use ${accountLabel(id)} earlier`}
                           disabled={use.ids.indexOf(id) === 0}
                           onclick={() => rotate(name, move(use.ids, id, -1))}
-                          >↑</button
-                        ><button
+                        >
+                          ↑
+                        </button><button
                           aria-label={`Use ${accountLabel(id)} later`}
                           disabled={use.ids.indexOf(id) === use.ids.length - 1}
                           onclick={() => rotate(name, move(use.ids, id, 1))}
-                          >↓</button
-                        ></span
-                      >{/if}
+                        >
+                          ↓
+                        </button>
+                      </span>{/if}
                   </li>
                 {/each}
               </ul>
             </div>
           {:else}
-            <label class="field"
-              ><span>account</span>
+            <label class="field">
+              <span>account</span>
               <select
                 value={use.kind === 'pin' ? use.id : 'auto'}
                 onchange={(event) =>
                   chooseAccount(name, event.currentTarget.value)}
               >
-                <option value="auto"
-                  >Automatic ({automatic(p, accounts)})</option
-                >
+                <option value="auto">
+                  Automatic ({automatic(p, accounts)})
+                </option>
                 {#if use.kind === 'pin' && !usable.some((account) => account.id === use.id)}<option
-                    value={use.id}>{accountLabel(use.id)}</option
-                  >{/if}
-                {#each usable as account (account.id)}<option value={account.id}
-                    >{account.label}{limited(account)
+                    value={use.id}
+                  >
+                    {accountLabel(use.id)}
+                  </option>{/if}
+                {#each usable as account (account.id)}<option
+                    value={account.id}
+                  >
+                    {account.label}{limited(account)
                       ? ` — ${limited(account)}`
-                      : ''}</option
-                  >{/each}
+                      : ''}
+                  </option>{/each}
               </select>
             </label>
           {/if}
           {#if usable.length > 1 || use.kind === 'rotate'}
-            <label class="check"
-              ><input
+            <label class="check">
+              <input
                 type="checkbox"
                 checked={use.kind === 'rotate'}
                 onchange={(event) =>
                   setRotation(name, event.currentTarget.checked)}
-              /> When an account hits its limit, switch to the next one</label
-            >
+              /> When an account hits its limit, switch to the next one
+            </label>
           {/if}
 
           <details
@@ -592,43 +606,45 @@
                   saveAdvanced(name);
                 }}
               >
-                {#if p.endpoint !== null || generic(extension)}<label
-                    ><span>endpoint</span><input
+                {#if p.endpoint !== null || generic(extension)}<label>
+                    <span>endpoint</span><input
                       bind:value={advanced[name].endpoint}
                       spellcheck="false"
                       placeholder="the extension's own"
-                    /></label
-                  >{/if}
-                {#if extension === 'openai'}<label
-                    ><span>protocol</span><select
+                    />
+                  </label>{/if}
+                {#if extension === 'openai'}<label>
+                    <span>protocol</span><select
                       bind:value={advanced[name].protocol}
-                      ><option value="chat_completions">Chat Completions</option
-                      ><option value="responses">Responses</option></select
-                    ></label
-                  >{/if}
-                {#if extension === 'vertex'}<label
-                    ><span>project</span><input
+                    >
+                      <option value="chat_completions">
+                        Chat Completions
+                      </option><option value="responses">Responses</option>
+                    </select>
+                  </label>{/if}
+                {#if extension === 'vertex'}<label>
+                    <span>project</span><input
                       bind:value={advanced[name].project}
                       spellcheck="false"
-                    /></label
-                  ><label
-                    ><span>location</span><input
+                    />
+                  </label><label>
+                    <span>location</span><input
                       bind:value={advanced[name].location}
                       spellcheck="false"
-                    /></label
-                  >{/if}
-                {#if !keyAccountExtensions.has(extension) && extension !== 'vertex' && (p.has_key || !login)}<label
-                    ><span
-                      >{p.has_key
+                    />
+                  </label>{/if}
+                {#if !keyAccountExtensions.has(extension) && extension !== 'vertex' && (p.has_key || !login)}<label>
+                    <span>
+                      {p.has_key
                         ? 'replace the API key saved on this setup'
-                        : 'API key for this setup'}</span
-                    ><input
+                        : 'API key for this setup'}
+                    </span><input
                       type="password"
                       bind:value={advanced[name].key}
                       autocomplete="off"
                       spellcheck="false"
-                    /></label
-                  >{/if}
+                    />
+                  </label>{/if}
                 <div class="actions"><button type="submit">save</button></div>
               </form>
             {/if}
@@ -641,20 +657,25 @@
                 will need another provider. its accounts stay.
               </p>
               {#if settings.default_profile === name}
-                <label
-                  ><span>new sessions will start with</span>
-                  <select bind:value={removing.next}
-                    ><option value={null}>nothing chosen</option
-                    >{#each others as other (other)}<option value={other}
-                        >{other}</option
-                      >{/each}</select
-                  >
+                <label>
+                  <span>new sessions will start with</span>
+                  <select bind:value={removing.next}>
+                    <option value={null}>
+                      nothing chosen
+                    </option>{#each others as other (other)}<option
+                        value={other}
+                      >
+                        {other}
+                      </option>{/each}
+                  </select>
                 </label>
               {/if}
               <div class="actions">
                 <button class="danger" onclick={remove}>remove</button><button
-                  onclick={() => (removing = null)}>keep</button
+                  onclick={() => (removing = null)}
                 >
+                  keep
+                </button>
               </div>
             </div>
           {:else if copying?.from === name}
@@ -665,26 +686,27 @@
                 copy();
               }}
             >
-              <label class="grow"
-                ><span
-                  >name the new {label} setup
-                  <em>(it starts as a copy of this one)</em></span
-                ><input
+              <label class="grow">
+                <span>
+                  name the new {label} setup
+                  <em>(it starts as a copy of this one)</em>
+                </span><input
                   bind:value={copying.value}
                   maxlength="64"
                   spellcheck="false"
-                /></label
-              >
+                />
+              </label>
               <button
                 class="primary"
                 type="submit"
                 disabled={!validName(copying.value) ||
                   Object.hasOwn(settings.profiles, copying.value)}
-                >add setup</button
               >
-              <button type="button" onclick={() => (copying = null)}
-                >cancel</button
-              >
+                add setup
+              </button>
+              <button type="button" onclick={() => (copying = null)}>
+                cancel
+              </button>
             </form>
             {#if p.has_key && !p.account_id}<p class="hint">
                 The key saved on this setup isn't copied; give the new one its
@@ -694,12 +716,14 @@
             <div class="actions">
               {#if settings.default_profile !== name}<button
                   onclick={() => save({ default_profile: name })}
-                  >start new sessions here</button
-                >{/if}
+                >
+                  start new sessions here
+                </button>{/if}
               {#if named}<button
                   onclick={() => (renaming = { name, value: name })}
-                  >rename</button
-                >{/if}
+                >
+                  rename
+                </button>{/if}
               <button
                 onclick={() =>
                   (copying = {
@@ -708,15 +732,19 @@
                       named ? name : extension,
                       Object.keys(settings.profiles),
                     ),
-                  })}>add another {label} setup…</button
+                  })}
               >
+                add another {label} setup…
+              </button>
               <button
                 onclick={() =>
                   (removing = {
                     name,
                     next: others.find((other) => other !== name) ?? null,
-                  })}>remove</button
+                  })}
               >
+                remove
+              </button>
             </div>
           {/if}
         </div>
@@ -739,42 +767,52 @@
                     });
                 }}
               >
-                <label class="grow"
-                  ><span class="sr">new name for {account.label}</span><input
+                <label class="grow">
+                  <span class="sr">new name for {account.label}</span><input
                     bind:value={accountRename.value}
                     maxlength="120"
-                  /></label
-                >
+                  />
+                </label>
                 <button
                   class="primary"
                   type="submit"
-                  disabled={busy || !accountRename.value.trim()}>save</button
-                ><button type="button" onclick={() => (accountRename = null)}
-                  >cancel</button
+                  disabled={busy || !accountRename.value.trim()}
                 >
+                  save
+                </button><button
+                  type="button"
+                  onclick={() => (accountRename = null)}
+                >
+                  cancel
+                </button>
               </form>
             {:else}
               <div class="account-line">
-                <span
-                  ><strong>{account.label}</strong>
-                  <span class="tag"
-                    >{account.kind === 'key' ? 'API key' : 'sign-in'}</span
-                  >{#if account.source === 'env'}
-                    <span class="tag">from environment</span
-                    >{/if}{#if limited(account)}
-                    <span class="tag warn">{limited(account)}</span>{/if}</span
-                >
-                {#if account.source !== 'env'}<span class="actions"
-                    ><button
+                <span>
+                  <strong>{account.label}</strong>
+                  <span class="tag">
+                    {account.kind === 'key' ? 'API key' : 'sign-in'}
+                  </span>{#if account.source === 'env'}
+                    <span class="tag">
+                      from environment
+                    </span>{/if}{#if limited(account)}
+                    <span class="tag warn">{limited(account)}</span>{/if}
+                </span>
+                {#if account.source !== 'env'}<span class="actions">
+                    <button
                       onclick={() =>
                         (accountRename = {
                           id: account.id,
                           value: account.label,
-                        })}>rename</button
-                    ><button onclick={() => (accountRemove = account.id)}
-                      >remove</button
-                    ></span
-                  >{/if}
+                        })}
+                    >
+                      rename
+                    </button><button
+                      onclick={() => (accountRemove = account.id)}
+                    >
+                      remove
+                    </button>
+                  </span>{/if}
               </div>
               <p class="faint small">
                 {[
@@ -805,9 +843,12 @@
                         accountAction(async () => {
                           await removeAccount(account.id);
                           accountRemove = null;
-                        })}>remove</button
-                    ><button onclick={() => (accountRemove = null)}>keep</button
+                        })}
                     >
+                      remove
+                    </button><button onclick={() => (accountRemove = null)}>
+                      keep
+                    </button>
                   </div>
                 </div>
               {/if}
@@ -837,52 +878,55 @@
               addKey();
             }}
           >
-            <label
-              ><span>endpoint</span><input
+            <label>
+              <span>endpoint</span><input
                 bind:value={addingKey.endpoint}
                 spellcheck="false"
-              /></label
-            >
-            <label
-              ><span>API key</span><input
+              />
+            </label>
+            <label>
+              <span>API key</span><input
                 type="password"
                 bind:value={addingKey.key}
                 autocomplete="off"
                 spellcheck="false"
-              /></label
-            >
-            <label
-              ><span>name <em>(optional)</em></span><input
+              />
+            </label>
+            <label>
+              <span>name <em>(optional)</em></span><input
                 bind:value={addingKey.label}
                 maxlength="120"
                 placeholder="e.g. work key"
-              /></label
-            >
+              />
+            </label>
             <div class="actions">
               <button
                 class="primary"
                 type="submit"
                 disabled={busy ||
                   !addingKey.key.trim() ||
-                  !addingKey.endpoint.trim()}>save key</button
-              ><button type="button" onclick={() => (addingKey = null)}
-                >cancel</button
+                  !addingKey.endpoint.trim()}
               >
+                save key
+              </button><button type="button" onclick={() => (addingKey = null)}>
+                cancel
+              </button>
             </div>
           </form>
         {:else}
           <div class="actions">
-            {#if login}<button onclick={() => (signingIn = true)}
-                >sign in with {own.length ? 'another' : 'a'}
-                {label} account</button
-              >{/if}
+            {#if login}<button onclick={() => (signingIn = true)}>
+                sign in with {own.length ? 'another' : 'a'}
+                {label} account
+              </button>{/if}
             {#if keyAccountExtensions.has(extension)}<button
                 onclick={() =>
                   (addingKey = { endpoint: keyEndpoint, key: '', label: '' })}
-                >add {own.some((account) => account.kind === 'key')
+              >
+                add {own.some((account) => account.kind === 'key')
                   ? 'another'
-                  : 'an'} API key</button
-              >{/if}
+                  : 'an'} API key
+              </button>{/if}
           </div>
         {/if}
       </div>

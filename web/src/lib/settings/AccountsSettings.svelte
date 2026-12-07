@@ -332,10 +332,11 @@
     stroke-linecap="round"
     stroke-linejoin="round"
     aria-hidden="true"
-    ><circle cx="8" cy="15" r="4" /><path
+  >
+    <circle cx="8" cy="15" r="4" /><path
       d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"
-    /></svg
-  >{/snippet}
+    />
+  </svg>{/snippet}
 
 {#snippet dots()}<span aria-hidden="true">•••</span>{/snippet}
 
@@ -358,24 +359,28 @@
           rename();
         }}
       >
-        <label class="grow"
-          ><span class="sr">new name for {account.label}</span><input
+        <label class="grow">
+          <span class="sr">new name for {account.label}</span><input
             bind:value={renaming.value}
             maxlength="120"
             {@attach (node) => node.select()}
-          /></label
-        >
+          />
+        </label>
         <button
           class="primary"
           type="submit"
-          disabled={busy || !renaming.value.trim()}>save</button
-        ><button type="button" onclick={() => (renaming = null)}>cancel</button>
+          disabled={busy || !renaming.value.trim()}
+        >
+          save
+        </button><button type="button" onclick={() => (renaming = null)}>
+          cancel
+        </button>
       </form>
     {:else}
       <div class="line">
-        {#if rotating}<span class="rank" aria-label={`number ${position + 1}`}
-            >{position + 1}</span
-          >{/if}
+        {#if rotating}<span class="rank" aria-label={`number ${position + 1}`}>
+            {position + 1}
+          </span>{/if}
         {#if account.kind === 'key'}<ProviderIcon
             name={iconFor({
               extension: account.provider,
@@ -384,25 +389,30 @@
             label={keyName(account)}
             size={14}
           />{/if}
-        <span class="who"
-          ><strong>{account.label}</strong>{#if account.plan}<span class="tag"
-              >{account.plan}</span
-            >{:else if account.kind === 'key' && keyName(account).toLowerCase() !== account.label.toLowerCase()}<span
-              class="tag">{keyName(account)}</span
-            >{/if}{#if env}<span class="tag">from environment</span>{/if}</span
-        >
+        <span class="who">
+          <strong>{account.label}</strong>{#if account.plan}<span class="tag">
+              {account.plan}
+            </span>{:else if account.kind === 'key' && keyName(account).toLowerCase() !== account.label.toLowerCase()}<span
+              class="tag"
+            >
+              {keyName(account)}
+            </span>{/if}{#if env}<span class="tag">from environment</span>{/if}
+        </span>
         {#if state.kind === 'sign-in' && login && adding?.again !== account.id}<button
             class="primary small"
             onclick={() =>
               (adding = { extension: account.provider, again: account.id })}
-            >sign in again</button
-          >{/if}
+          >
+            sign in again
+          </button>{/if}
         <span
           class="state {state.kind}"
           class:fixable={state.kind === 'sign-in' &&
             !!login &&
-            adding?.again !== account.id}>{state.text}</span
+            adding?.again !== account.id}
         >
+          {state.text}
+        </span>
         {#if !env}
           <MenuButton
             label={`Actions for ${account.label}`}
@@ -421,8 +431,10 @@
                         moved(order, account.id, -1),
                         mode,
                       ),
-                    )}>move up</button
+                    )}
                 >
+                  move up
+                </button>
               </li>{/if}
             {#if rotating && position < order.length - 1}<li>
                 <button
@@ -433,8 +445,10 @@
                         moved(order, account.id, 1),
                         mode,
                       ),
-                    )}>move down</button
+                    )}
                 >
+                  move down
+                </button>
               </li>{/if}
             <li>
               <button
@@ -442,8 +456,10 @@
                   act(
                     account,
                     () => (renaming = { id: account.id, value: account.label }),
-                  )}>rename</button
+                  )}
               >
+                rename
+              </button>
             </li>
             {#if login}<li>
                 <button
@@ -455,15 +471,18 @@
                           extension: account.provider,
                           again: account.id,
                         }),
-                    )}>sign in again</button
+                    )}
                 >
+                  sign in again
+                </button>
               </li>{/if}
             <li>
               <button
                 class="danger"
                 onclick={() => act(account, () => (confirming = account.id))}
-                >sign out…</button
               >
+                sign out…
+              </button>
             </li>
           </MenuButton>
         {/if}
@@ -479,8 +498,10 @@
           <button
             class="danger-fill"
             disabled={busy}
-            onclick={() => signOut(account)}>sign out</button
-          ><button onclick={() => (confirming = null)}>keep</button>
+            onclick={() => signOut(account)}
+          >
+            sign out
+          </button><button onclick={() => (confirming = null)}>keep</button>
         </div>
       </div>
     {/if}
@@ -524,8 +545,9 @@
       <button
         class="link"
         onclick={() => (connecting = { where: 'keys', preset: null })}
-        >add an API key or endpoint</button
       >
+        add an API key or endpoint
+      </button>
     </div>
   {:else}
     {#each groups as extension (extension)}
@@ -565,8 +587,10 @@
                     : 'Every setup of this service picks its own account; change it under Advanced'}
                   onclick={() =>
                     rotation.mode !== mode.id &&
-                    setRotation(extension, order, mode.id)}>{mode.label}</button
-                >{/each}
+                    setRotation(extension, order, mode.id)}
+                >
+                  {mode.label}
+                </button>{/each}
             </div>
           {/if}
         </header>
@@ -605,8 +629,9 @@
             class="add"
             disabled={!!adding}
             onclick={() => (adding = { extension })}
-            >+ add another {label} account</button
           >
+            + add another {label} account
+          </button>
         {/if}
       </section>
     {/each}
@@ -638,14 +663,14 @@
                   label={name}
                   size={14}
                 />
-                <span class="who"
-                  ><strong>{name}</strong><span class="tag"
-                    >{providerLabel(profile.extension)}</span
-                  ><span class="faint">key saved on this setup</span></span
-                >
-                <button class="small" onclick={() => editSetup(name)}
-                  >edit</button
-                >
+                <span class="who">
+                  <strong>{name}</strong><span class="tag">
+                    {providerLabel(profile.extension)}
+                  </span><span class="faint">key saved on this setup</span>
+                </span>
+                <button class="small" onclick={() => editSetup(name)}>
+                  edit
+                </button>
               </div>
             </li>
           {/each}
@@ -664,8 +689,9 @@
           <button
             class="add"
             onclick={() => (connecting = { where: 'keys', preset: null })}
-            >+ add a key</button
           >
+            + add a key
+          </button>
         {/if}
       </section>
     {/if}
@@ -678,39 +704,43 @@
               disabled={!!adding}
               aria-label={`sign in to ${serviceLabel(extension)}`}
               onclick={() => (adding = { extension })}
-              ><ProviderIcon
+            >
+              <ProviderIcon
                 name={iconFor({ extension })}
                 label={serviceLabel(extension)}
                 size={14}
                 bare
               />
-              {serviceLabel(extension)}</button
-            >{/each}
+              {serviceLabel(extension)}
+            </button>{/each}
           {#if !showKeys}<button
               onclick={() => (connecting = { where: 'keys', preset: null })}
-              >{@render keyMark()} API key</button
-            >{/if}
+            >
+              {@render keyMark()} API key
+            </button>{/if}
         </div>
       </section>
     {/if}
 
     {#if Object.keys(profiles).length}
       <div class="start">
-        <label
-          ><span>new sessions start on</span>
+        <label>
+          <span>new sessions start on</span>
           <select
             value={base.value.default_profile ?? ''}
             onchange={(event) =>
               save({ default_profile: event.currentTarget.value || null })}
           >
-            {#if !base.value.default_profile}<option value=""
-                >nothing chosen</option
-              >{/if}
+            {#if !base.value.default_profile}<option value="">
+                nothing chosen
+              </option>{/if}
             {#each Object.keys(profiles).sort() as name (name)}<option
-                value={name}>{optionLabel(name)}</option
-              >{/each}
-          </select></label
-        >
+                value={name}
+              >
+                {optionLabel(name)}
+              </option>{/each}
+          </select>
+        </label>
         <p class="hint">
           Any session can switch with <code>/model</code>.
         </p>
@@ -720,10 +750,9 @@
 
   {#if base && auth}
     <details class="advanced" bind:open={advancedOpen}>
-      <summary
-        >advanced <span class="faint">endpoints, protocols, named setups</span
-        ></summary
-      >
+      <summary>
+        advanced <span class="faint">endpoints, protocols, named setups</span>
+      </summary>
       <div class="advanced-body">
         <p class="hint">
           Each setup is a named way to reach a provider: its endpoint, protocol,
@@ -768,8 +797,9 @@
         {#if connecting?.where !== 'advanced'}<div class="actions">
             <button
               onclick={() => (connecting = { where: 'advanced', preset: null })}
-              >connect a provider</button
             >
+              connect a provider
+            </button>
           </div>{/if}
       </div>
     </details>

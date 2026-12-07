@@ -374,8 +374,8 @@
     Personas are saved in the catalog, not written back to source files. Project
     scope shadows global entries with the same ID.
   </p>
-  <label
-    ><span>Workspace scope</span>
+  <label>
+    <span>Workspace scope</span>
     <input
       bind:value={workspace}
       placeholder="/path/to/project (blank for global)"
@@ -391,11 +391,13 @@
     <button
       class="primary"
       onclick={() => beginNew()}
-      disabled={busy || editing || loading}>New persona</button
+      disabled={busy || editing || loading}
     >
-    <button onclick={() => reload()} disabled={busy || editing}
-      >Reload files…</button
-    >
+      New persona
+    </button>
+    <button onclick={() => reload()} disabled={busy || editing}>
+      Reload files…
+    </button>
   </div>
   <form
     onsubmit={(event) => {
@@ -403,17 +405,17 @@
       void importFile();
     }}
   >
-    <label
-      ><span>Import a file path</span>
+    <label>
+      <span>Import a file path</span>
       <input
         bind:value={path}
         placeholder="/home/you/.albedo/personas/researcher.md"
         disabled={busy || loading || inspecting || editing}
       />
     </label>
-    <button disabled={busy || loading || inspecting || editing || !path.trim()}
-      >Import</button
-    >
+    <button disabled={busy || loading || inspecting || editing || !path.trim()}>
+      Import
+    </button>
   </form>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if reloadReport.length}<aside aria-label="Reload results">
@@ -433,26 +435,31 @@
         <button
           class="name"
           disabled={busy || editing}
-          onclick={() => void inspect(item)}>{item.name}</button
+          onclick={() => void inspect(item)}
         >
+          {item.name}
+        </button>
         <span>{item.workspace || 'global'} · {item.id} · r{item.revision}</span>
-        <button onclick={() => void download(item)} disabled={busy}
-          >Export</button
-        >
+        <button onclick={() => void download(item)} disabled={busy}>
+          Export
+        </button>
         <button
           onclick={() => void duplicate(item)}
           disabled={busy || editing}
           title="Create a standalone copy of the saved instructions"
-          >Duplicate</button
         >
+          Duplicate
+        </button>
         <button
           class="danger"
           onclick={() => void archive(item)}
           disabled={busy ||
             editing ||
             selected?.id !== item.id ||
-            selected?.workspace !== item.workspace}>Archive</button
+            selected?.workspace !== item.workspace}
         >
+          Archive
+        </button>
       </li>
     {/each}
   </ul>
@@ -468,8 +475,10 @@
       <button
         onclick={async () => {
           if (selected && (await inspect(selected))) editing = true;
-        }}>Edit</button
+        }}
       >
+        Edit
+      </button>
     </article>
   {/if}
   {#if editing}
@@ -482,27 +491,28 @@
             : 'New persona'}
       </h3>
       <p class="muted">Saving in {editorWorkspace || 'global'} scope</p>
-      <label
-        ><span>ID</span><input
+      <label>
+        <span>ID</span><input
           bind:value={id}
           disabled={busy || !!selectedEtag}
           placeholder="researcher"
-        /></label
-      >
-      <label><span>Name</span><input bind:value={name} disabled={busy} /></label
-      >
-      <label
-        ><span>Description</span><input
+        />
+      </label>
+      <label>
+        <span>Name</span><input bind:value={name} disabled={busy} />
+      </label>
+      <label>
+        <span>Description</span><input
           bind:value={description}
           disabled={busy}
-        /></label
-      >
-      <label
-        ><span>Main agent instructions</span><textarea
+        />
+      </label>
+      <label>
+        <span>Main agent instructions</span><textarea
           bind:value={body}
           rows="9"
-          disabled={busy}></textarea></label
-      >
+          disabled={busy}></textarea>
+      </label>
       <h4>Compaction policy</h4>
       <p class="muted">
         This is separate from the main agent instructions and only applies when
@@ -542,11 +552,12 @@
           </p>
         {/if}
       {/if}
-      <label
-        ><span>Include files (relative Markdown paths, one per line)</span
-        ><textarea bind:value={includes} rows="3" disabled={busy}
-        ></textarea></label
-      >
+      <label>
+        <span>
+          Include files (relative Markdown paths, one per line)
+        </span><textarea bind:value={includes} rows="3" disabled={busy}
+        ></textarea>
+      </label>
       <h4>Default model and reasoning</h4>
       <label class="check">
         <input type="checkbox" bind:checked={choosingModel} disabled={busy} />
@@ -596,15 +607,17 @@
         Saving changes the catalog only. Source files are never edited.
       </p>
       <div class="actions">
-        <button class="primary" onclick={() => void save()} disabled={busy}
-          >Save revision</button
-        >
+        <button class="primary" onclick={() => void save()} disabled={busy}>
+          Save revision
+        </button>
         <button
           disabled={busy}
           onclick={() => {
             editing = false;
-          }}>Cancel</button
+          }}
         >
+          Cancel
+        </button>
       </div>
     </article>
   {/if}

@@ -68,8 +68,9 @@
   >
     <header class="row">
       <h2>keys</h2>
-      <button class="link" onclick={() => (view = 'about')}>about albedo</button
-      >
+      <button class="link" onclick={() => (view = 'about')}>
+        about albedo
+      </button>
     </header>
     <Keys />
   </div>
@@ -88,8 +89,10 @@
         <a
           href="https://www.gnu.org/licenses/agpl-3.0.html"
           target="_blank"
-          rel="noopener noreferrer">GNU Affero General Public License v3.0</a
-        >, with the classpath exception.
+          rel="noopener noreferrer"
+        >
+          GNU Affero General Public License v3.0
+        </a>, with the classpath exception.
       </p>
     </header>
 
@@ -102,17 +105,19 @@
             <a
               href="https://bsky.app/profile/{person.handle}"
               target="_blank"
-              rel="noopener noreferrer">@{person.handle}</a
+              rel="noopener noreferrer"
             >
+              @{person.handle}
+            </a>
           </li>
         {/each}
       </ul>
       <p class="note">
         and with thanks to everyone else whose care, fixes and ideas are in it
         too:
-        <a href="{REPO}/commits/main" target="_blank" rel="noopener noreferrer"
-          >see every contributor on tangled</a
-        >.
+        <a href="{REPO}/commits/main" target="_blank" rel="noopener noreferrer">
+          see every contributor on tangled
+        </a>.
       </p>
     </section>
 
@@ -121,9 +126,9 @@
       <ul class="notices">
         {#each notices as notice (notice.name)}
           <li>
-            <a href={notice.url} target="_blank" rel="noopener noreferrer"
-              >{notice.name}</a
-            >
+            <a href={notice.url} target="_blank" rel="noopener noreferrer">
+              {notice.name}
+            </a>
             <span class="license">{notice.license}</span>
           </li>
         {/each}
@@ -132,8 +137,10 @@
         <a
           href="{REPO}/blob/main/THIRD_PARTY_NOTICES.md"
           target="_blank"
-          rel="noopener noreferrer">all third party notices</a
+          rel="noopener noreferrer"
         >
+          all third party notices
+        </a>
         · <a href={REPO} target="_blank" rel="noopener noreferrer">source</a>
       </p>
     </section>

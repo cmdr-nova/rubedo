@@ -117,17 +117,18 @@
     <h2 title={place ? `${title} in ${place}` : title}>
       {title}{#if place}<span class="in">in {place}</span>{/if}
     </h2>
-    {#if meta && !folded}<span class="meta"
-        ><span class="row" bind:clientWidth={shown}>{@render meta()}</span
-        ></span
-      >{/if}
+    {#if meta && !folded}<span class="meta">
+        <span class="row" bind:clientWidth={shown}>{@render meta()}</span>
+      </span>{/if}
     {#if percent !== 100}
       <button
         class="level nodrag"
         aria-label={`Window at ${percent}%, back to 100%`}
         title="Back to 100% (⌥0)"
-        onclick={() => board?.zoomWindow(id, 1)}>{percent}%</button
+        onclick={() => board?.zoomWindow(id, 1)}
       >
+        {percent}%
+      </button>
     {/if}
     <button
       class="bare nodrag"
@@ -138,14 +139,14 @@
       title="Window menu"
       onclick={() => (open = !open)}
     >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-        ><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle
           cx="8"
           cy="8"
           r="1.2"
           fill="currentColor"
-        /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg
-      >
+        /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" />
+      </svg>
     </button>
     <Menu
       bind:open
@@ -158,8 +159,8 @@
       {#if meta && folded}<div class="meta folded">{@render meta()}</div>{/if}
       <div class="zoom" role="group" aria-label="Window zoom">
         <span class="label">
-          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-            ><circle
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+            <circle
               cx="7"
               cy="7"
               r="4.25"
@@ -171,8 +172,8 @@
               stroke="currentColor"
               stroke-width="1.4"
               stroke-linecap="round"
-            /></svg
-          >zoom
+            />
+          </svg>zoom
         </span>
         <span class="stepper">
           <button
@@ -182,22 +183,24 @@
             disabled={zoom <= WINDOW_ZOOM.min}
             onclick={() => board?.stepWindowZoom(id, -1)}
           >
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-              ><path
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path
                 d="M4 8h8"
                 stroke="currentColor"
                 stroke-width="1.4"
                 stroke-linecap="round"
-              /></svg
-            >
+              />
+            </svg>
           </button>
           <button
             class="percent"
             aria-label={`Window at ${percent}%, back to 100%`}
             title="Back to 100% (⌥0)"
             disabled={percent === 100}
-            onclick={() => board?.zoomWindow(id, 1)}>{percent}%</button
+            onclick={() => board?.zoomWindow(id, 1)}
           >
+            {percent}%
+          </button>
           <button
             class="step"
             aria-label="Zoom window in"
@@ -205,30 +208,30 @@
             disabled={zoom >= WINDOW_ZOOM.max}
             onclick={() => board?.stepWindowZoom(id, 1)}
           >
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-              ><path
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path
                 d="M4 8h8M8 4v8"
                 stroke="currentColor"
                 stroke-width="1.4"
                 stroke-linecap="round"
-              /></svg
-            >
+              />
+            </svg>
           </button>
         </span>
       </div>
       {#if menu}{@render menu()}{/if}
       {#if canPopOut && !popup && !layout.phone && !paired}
         <button class="item" role="menuitem" onclick={() => popOut(id)}>
-          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-            ><path
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+            <path
               d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"
               fill="none"
               stroke="currentColor"
               stroke-width="1.4"
               stroke-linecap="round"
               stroke-linejoin="round"
-            /></svg
-          >pop out into a window
+            />
+          </svg>pop out into a window
         </button>
       {/if}
     </Menu>
@@ -252,14 +255,14 @@
       title={popup ? 'Back to the board' : 'Close window (W)'}
       onclick={() => (popup ? close() : board?.remove(id))}
     >
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+        <path
           d="M4 4l8 8M12 4l-8 8"
           stroke="currentColor"
           stroke-width="1.4"
           stroke-linecap="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
   </header>
   <div class="body nodrag" style:--window-zoom={zoom}>

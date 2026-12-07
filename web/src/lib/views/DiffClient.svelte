@@ -407,15 +407,17 @@
           aria-selected={side === 'changes'}
           class:on={side === 'changes'}
           onclick={() => (side = 'changes')}
-          >changes {#if files}<span class="num">{shown.length}</span
-            >{/if}</button
         >
+          changes {#if files}<span class="num">{shown.length}</span>{/if}
+        </button>
         <button
           role="tab"
           aria-selected={side === 'files'}
           class:on={side === 'files'}
-          onclick={() => (side = 'files')}>files</button
+          onclick={() => (side = 'files')}
         >
+          files
+        </button>
       </div>
     </div>
     <div class="side-list">
@@ -430,22 +432,20 @@
             title={file.path}
             onclick={() => goto(file.path)}
           >
-            <span class="badge s-{file.status}"
-              >{read.has(file.path) ? '✓' : LETTER[file.status]}</span
-            >
+            <span class="badge s-{file.status}">
+              {read.has(file.path) ? '✓' : LETTER[file.status]}
+            </span>
             <span class="fname">{file.path.split('/').pop()}</span>
-            <span class="fdir"
-              >{name(absolute(file.path))
-                .split('/')
-                .slice(0, -1)
-                .join('/')}</span
-            >
-            {#if count(file.path)}<span class="said">{count(file.path)} ✎</span
-              >{/if}
-            <span class="counts"
-              ><span class="added">+{file.added}</span>
-              <span class="removed">−{file.removed}</span></span
-            >
+            <span class="fdir">
+              {name(absolute(file.path)).split('/').slice(0, -1).join('/')}
+            </span>
+            {#if count(file.path)}<span class="said">
+                {count(file.path)} ✎
+              </span>{/if}
+            <span class="counts">
+              <span class="added">+{file.added}</span>
+              <span class="removed">−{file.removed}</span>
+            </span>
           </button>
         {/each}
       {/if}
@@ -458,24 +458,29 @@
         class="rail-toggle"
         aria-label="files"
         aria-expanded={rail}
-        onclick={() => (rail = !rail)}>☰</button
+        onclick={() => (rail = !rail)}
       >
+        ☰
+      </button>
       <button
         class="tab"
         class:on={active === null}
         onclick={() => (active = null)}
-        >changes {#if files}<span class="num">{shown.length}</span>{/if}</button
       >
+        changes {#if files}<span class="num">{shown.length}</span>{/if}
+      </button>
       {#each tabs as tab (tab)}
         <div class="tab" class:on={active === tab}>
-          <button class="tab-name" title={tab} onclick={() => (active = tab)}
-            >{tab.split('/').pop()}</button
-          >
+          <button class="tab-name" title={tab} onclick={() => (active = tab)}>
+            {tab.split('/').pop()}
+          </button>
           <button
             class="tab-close"
             aria-label="close {tab.split('/').pop()}"
-            onclick={() => close(tab)}>×</button
+            onclick={() => close(tab)}
           >
+            ×
+          </button>
         </div>
       {/each}
       <span class="grow"></span>
@@ -483,8 +488,10 @@
         class="wrap"
         aria-pressed={prefs.wrapCode}
         title="wrap long lines (w)"
-        onclick={() => (prefs.wrapCode = !prefs.wrapCode)}>wrap</button
+        onclick={() => (prefs.wrapCode = !prefs.wrapCode)}
       >
+        wrap
+      </button>
     </nav>
 
     {#if active === null}
@@ -496,18 +503,20 @@
               role="radio"
               aria-checked={scope === item.scope}
               class:on={scope === item.scope}
-              onclick={() => setScope(item.scope)}>{item.label}</button
+              onclick={() => setScope(item.scope)}
             >
+              {item.label}
+            </button>
           {/each}
         </div>
         <span class="grow"></span>
-        {#if checkout}<span class="quiet-label" title={checkout.checkout.root}
-            >{checkout.checkout.branch ?? checkout.checkout.head ?? ''} · against
-            {checkout.base.label}</span
-          >{/if}
-        {#if files?.length}<span class="quiet-label num"
-            >{shown.length - unread} of {shown.length} read</span
-          >{/if}
+        {#if checkout}<span class="quiet-label" title={checkout.checkout.root}>
+            {checkout.checkout.branch ?? checkout.checkout.head ?? ''} · against
+            {checkout.base.label}
+          </span>{/if}
+        {#if files?.length}<span class="quiet-label num">
+            {shown.length - unread} of {shown.length} read
+          </span>{/if}
       </div>
       <div class="stream nowheel" bind:this={stream} onscroll={follow}>
         {#if problem}
@@ -533,39 +542,41 @@
             >
               <header>
                 <span class="badge s-{file.status}">{LETTER[file.status]}</span>
-                <span class="fname" title={file.path}
-                  >{file.path.split('/').pop()}</span
-                >
-                <span class="fdir"
-                  >{file.oldPath
+                <span class="fname" title={file.path}>
+                  {file.path.split('/').pop()}
+                </span>
+                <span class="fdir">
+                  {file.oldPath
                     ? `from ${name(absolute(file.oldPath))}`
                     : name(absolute(file.path))
                         .split('/')
                         .slice(0, -1)
-                        .join('/')}</span
-                >
+                        .join('/')}
+                </span>
                 <span class="grow"></span>
-                {#if count(file.path)}<span class="said"
-                    >{count(file.path)} ✎</span
-                  >{/if}
-                <span class="counts"
-                  ><span class="added">+{file.added}</span>
-                  <span class="removed">−{file.removed}</span></span
-                >
+                {#if count(file.path)}<span class="said">
+                    {count(file.path)} ✎
+                  </span>{/if}
+                <span class="counts">
+                  <span class="added">+{file.added}</span>
+                  <span class="removed">−{file.removed}</span>
+                </span>
                 {#if file.status !== 'deleted'}<button
                     class="small"
-                    onclick={() => open(absolute(file.path))}>open ↗</button
-                  >{/if}
-                <label class="check"
-                  ><input
+                    onclick={() => open(absolute(file.path))}
+                  >
+                    open ↗
+                  </button>{/if}
+                <label class="check">
+                  <input
                     type="checkbox"
                     checked={read.has(file.path)}
                     onchange={(event) =>
                       event.currentTarget.checked
                         ? read.add(file.path)
                         : read.delete(file.path)}
-                  />read</label
-                >
+                  />read
+                </label>
               </header>
               {#if !read.has(file.path)}
                 {#each file.parts as part, index (index)}
@@ -608,17 +619,21 @@
           <div class="seg">
             <button
               class:on={rendered.get(active)}
-              onclick={() => rendered.set(active!, true)}>rendered</button
+              onclick={() => rendered.set(active!, true)}
             >
+              rendered
+            </button>
             <button
               class:on={!rendered.get(active)}
-              onclick={() => rendered.set(active!, false)}>source</button
+              onclick={() => rendered.set(active!, false)}
             >
+              source
+            </button>
           </div>
         {/if}
-        {#if file}<button class="small" onclick={() => goto(file.path)}
-            >its diff</button
-          >{/if}
+        {#if file}<button class="small" onclick={() => goto(file.path)}>
+            its diff
+          </button>{/if}
       </div>
       <div class="stream nowheel">
         {#key active}

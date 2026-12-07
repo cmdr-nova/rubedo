@@ -300,8 +300,9 @@
           {#if totals.errors}<span
               class="sub"
               class:bad={troubled(totals.errors, totals.calls)}
-              >{failedText(totals.errors)} failed</span
-            >{/if}
+            >
+              {failedText(totals.errors)} failed
+            </span>{/if}
         </div>
         <div
           class="tile"
@@ -325,9 +326,9 @@
         >
           <b>{countText(totals.output_tokens)}</b>
           <span>output tokens</span>
-          {#if totals.reasoning_tokens}<span class="sub"
-              >{countText(totals.reasoning_tokens)} reasoning</span
-            >{/if}
+          {#if totals.reasoning_tokens}<span class="sub">
+              {countText(totals.reasoning_tokens)} reasoning
+            </span>{/if}
         </div>
       </div>
     </section>
@@ -358,15 +359,15 @@
                     onkeydown={move}
                     onclick={() => pick(entry)}
                   >
-                    <span class="bar"
-                      ><span
+                    <span class="bar">
+                      <span
                         class="fill"
                         style:height="{fillPercent(sizeOf(entry), busiest)}%"
-                      ></span></span
-                    >
-                    <span class="tick" aria-hidden="true"
-                      >{tick(start, index, daysData.length)}</span
-                    >
+                      ></span>
+                    </span>
+                    <span class="tick" aria-hidden="true">
+                      {tick(start, index, daysData.length)}
+                    </span>
                   </button>
                 </li>
               {/each}
@@ -440,54 +441,55 @@
             )}
             <li title={lineTitle(line)}>
               <span class="who">
-                <span class="model"
-                  ><UsageIcon model={lineName(line)} /><span
-                    >{lineName(line)}</span
-                  ></span
-                >
+                <span class="model">
+                  <UsageIcon model={lineName(line)} /><span>
+                    {lineName(line)}
+                  </span>
+                </span>
                 <span class="by">{lineWho(line, lines)}</span>
               </span>
               <span class="figures">
-                <span class="fig"
-                  ><span class="k">calls</span><span class="v"
-                    >{exact(line.calls)}</span
-                  ></span
-                >
-                <span class="fig"
-                  ><span class="k">input</span><span class="v"
-                    >{exact(line.input_tokens)}</span
-                  ></span
-                >
-                <span class="fig"
-                  ><span class="k">output</span><span class="v"
-                    >{exact(line.output_tokens)}</span
-                  ></span
-                >
+                <span class="fig">
+                  <span class="k">calls</span><span class="v">
+                    {exact(line.calls)}
+                  </span>
+                </span>
+                <span class="fig">
+                  <span class="k">input</span><span class="v">
+                    {exact(line.input_tokens)}
+                  </span>
+                </span>
+                <span class="fig">
+                  <span class="k">output</span><span class="v">
+                    {exact(line.output_tokens)}
+                  </span>
+                </span>
                 {#if cached !== null}
-                  <span class="fig"
-                    ><span class="k">cached</span><span class="v"
-                      >{cached}%</span
-                    ></span
-                  >
+                  <span class="fig">
+                    <span class="k">cached</span><span class="v">
+                      {cached}%
+                    </span>
+                  </span>
                 {:else if line.cached_input_tokens}
-                  <span class="fig"
-                    ><span class="k">cached</span><span class="v"
-                      >{exact(line.cached_input_tokens)}</span
-                    ></span
-                  >
+                  <span class="fig">
+                    <span class="k">cached</span><span class="v">
+                      {exact(line.cached_input_tokens)}
+                    </span>
+                  </span>
                 {/if}
-                {#if line.reasoning_tokens}<span class="fig"
-                    ><span class="k">reasoning</span><span class="v"
-                      >{exact(line.reasoning_tokens)}</span
-                    ></span
-                  >{/if}
+                {#if line.reasoning_tokens}<span class="fig">
+                    <span class="k">reasoning</span><span class="v">
+                      {exact(line.reasoning_tokens)}
+                    </span>
+                  </span>{/if}
                 {#if line.errors}<span
                     class="fig"
                     class:bad={troubled(line.errors, line.calls)}
-                    ><span class="k">failed</span><span class="v"
-                      >{exact(line.errors)}</span
-                    ></span
-                  >{/if}
+                  >
+                    <span class="k">failed</span><span class="v">
+                      {exact(line.errors)}
+                    </span>
+                  </span>{/if}
               </span>
             </li>
           {/each}

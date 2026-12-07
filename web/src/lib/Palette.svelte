@@ -236,9 +236,10 @@
         onpointermove={() => (active = index)}
         onclick={() => choose(item)}
       >
-        <span class="label"
-          ><span class="category">{item.category}:</span> {item.label}</span
-        >
+        <span class="label">
+          <span class="category">{item.category}:</span>
+          {item.label}
+        </span>
         {#if item.detail}<span class="detail">{item.detail}</span>{/if}
         {#if item.hint}<kbd>{item.hint}</kbd>{/if}
       </button>

@@ -51,8 +51,10 @@
       class:unnamed={!name}
       title="Double-click to rename"
       role="presentation"
-      ondblclick={() => (renaming = true)}>{name || placeholder}</span
+      ondblclick={() => (renaming = true)}
     >
+      {name || placeholder}
+    </span>
   {/if}
   {#if onexpand}
     <button
@@ -74,16 +76,16 @@
       title="Ungroup: the windows stay where they are"
       onclick={onungroup}
     >
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+        <path
           d="M6.5 8H2m0 0 2-2M2 8l2 2M9.5 8H14m0 0-2-2m2 2-2 2"
           fill="none"
           stroke="currentColor"
           stroke-width="1.4"
           stroke-linecap="round"
           stroke-linejoin="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
   {/if}
   {#if onclose}
@@ -93,14 +95,14 @@
       title="Close {placeholder} and the windows in it"
       onclick={onclose}
     >
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-        ><path
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+        <path
           d="M4.5 4.5l7 7M11.5 4.5l-7 7"
           stroke="currentColor"
           stroke-width="1.5"
           stroke-linecap="round"
-        /></svg
-      >
+        />
+      </svg>
     </button>
   {/if}
 </header>

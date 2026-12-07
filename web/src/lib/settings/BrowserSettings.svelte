@@ -193,11 +193,11 @@
       <label class="toggle">
         <span>
           <span class="label">notify me when work finishes</span>
-          <span class="note" id="notification-help"
-            >while this tab is hidden, get system notifications for work that
+          <span class="note" id="notification-help">
+            while this tab is hidden, get system notifications for work that
             finishes in pinned sessions or sessions on open boards. agent mail
-            alerts its recipient.</span
-          >
+            alerts its recipient.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -254,10 +254,9 @@
                   style:--tint={prefs.palettes[mode].accent}
                   data-mode={mode}
                 >
-                  <span class="window"
-                    ><span class="line"></span><span class="line short"
-                    ></span></span
-                  >
+                  <span class="window">
+                    <span class="line"></span><span class="line short"></span>
+                  </span>
                 </span>
               {/each}
             </span>
@@ -291,8 +290,10 @@
               role="radio"
               aria-checked={editing === mode}
               tabindex={editing === mode ? 0 : -1}
-              onclick={() => (editing = mode)}>{mode}</button
+              onclick={() => (editing = mode)}
             >
+              {mode}
+            </button>
           {/each}
         </div>
       </div>
@@ -395,8 +396,10 @@
           <button
             onclick={() => prefs.reset(editing)}
             disabled={JSON.stringify(palette) ===
-              JSON.stringify(DEFAULTS[editing])}>reset {editing}</button
+              JSON.stringify(DEFAULTS[editing])}
           >
+            reset {editing}
+          </button>
           <button onclick={copyTheme}>copy theme</button>
           <button onclick={pasteTheme}>paste theme</button>
         </div>
@@ -425,9 +428,9 @@
       <label class="toggle">
         <span>
           <span class="label">canvas text at its own size</span>
-          <span class="note"
-            >set a separate size for text inside canvas windows.</span
-          >
+          <span class="note">
+            set a separate size for text inside canvas windows.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -458,8 +461,10 @@
         <button
           onclick={() => (prefs.text = { ...TEXT_DEFAULTS })}
           disabled={JSON.stringify(prefs.text) ===
-            JSON.stringify(TEXT_DEFAULTS)}>default sizes</button
+            JSON.stringify(TEXT_DEFAULTS)}
         >
+          default sizes
+        </button>
       </div>
       <details class="advanced">
         <summary>font families</summary>
@@ -499,14 +504,16 @@
             <button
               onclick={findFonts}
               disabled={installed.length > COMMON_FONTS.length}
-              >suggest installed fonts</button
             >
+              suggest installed fonts
+            </button>
           {/if}
           <button
             onclick={() => (prefs.fonts = { ui: '', code: '' })}
             disabled={!prefs.fonts.ui && !prefs.fonts.code}
-            >default fonts</button
           >
+            default fonts
+          </button>
         </div>
         <p class="note">
           any font installed on this computer, by name; a comma adds fallbacks.
@@ -564,8 +571,9 @@
           {chatName.error}
           <button
             onclick={draftName === null ? () => chatName.refresh() : saveName}
-            >retry</button
           >
+            retry
+          </button>
         </p>{/if}
     </SettingsPanel>
   {/if}
@@ -586,10 +594,10 @@
       <div class="toggle choice">
         <span>
           <span class="label" id="kept-boards-label">boards kept ready</span>
-          <span class="note"
-            >boards kept ready open faster and use memory while you're on
-            another board.</span
-          >
+          <span class="note">
+            boards kept ready open faster and use memory while you're on another
+            board.
+          </span>
         </span>
         <div
           class="modes"
@@ -609,18 +617,20 @@
               role="radio"
               aria-checked={prefs.keptBoards === count}
               tabindex={prefs.keptBoards === count ? 0 : -1}
-              onclick={() => (prefs.keptBoards = count)}>{count}</button
+              onclick={() => (prefs.keptBoards = count)}
             >
+              {count}
+            </button>
           {/each}
         </div>
       </div>
       <label class="toggle">
         <span>
           <span class="label">new boards as tiles</span>
-          <span class="note"
-            >open new boards tiled. change an existing board from the command
-            palette.</span
-          >
+          <span class="note">
+            open new boards tiled. change an existing board from the command
+            palette.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -632,10 +642,10 @@
       <label class="toggle">
         <span>
           <span class="label">focus on hover</span>
-          <span class="note"
-            >select a tiled window under the pointer. typing focus stays where
-            it is.</span
-          >
+          <span class="note">
+            select a tiled window under the pointer. typing focus stays where it
+            is.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -647,10 +657,10 @@
       <label class="toggle">
         <span>
           <span class="label">canvas on small screens</span>
-          <span class="note"
-            >on a phone, albedo shows one chat at a time and opens changes
-            inside it. turn this on for the canvas instead.</span
-          >
+          <span class="note">
+            on a phone, albedo shows one chat at a time and opens changes inside
+            it. turn this on for the canvas instead.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -664,10 +674,10 @@
       <label class="toggle">
         <span>
           <span class="label">sessions on the right</span>
-          <span class="note"
-            >the sidebar sits on the right, and search and settings move to the
-            left of the top bar.</span
-          >
+          <span class="note">
+            the sidebar sits on the right, and search and settings move to the
+            left of the top bar.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -678,15 +688,15 @@
       </label>
       <div class="toggle choice">
         <span>
-          <label class="label" for="session-filter"
-            >default session filter</label
-          >
-          <span class="note"
-            >the tokens a session list starts from while its search is empty.
+          <label class="label" for="session-filter">
+            default session filter
+          </label>
+          <span class="note">
+            the tokens a session list starts from while its search is empty.
             typing a search uses only the tokens you type, and is:children drops
             the default too, so it never hides what you look for. try
-            -is:worktree -is:empty or -is:archived, or leave it empty.</span
-          >
+            -is:worktree -is:empty or -is:archived, or leave it empty.
+          </span>
         </span>
         <input
           id="session-filter"
@@ -701,10 +711,10 @@
       <label class="toggle">
         <span>
           <span class="label">zen desk on the left</span>
-          <span class="note"
-            >a session full screen keeps the chat on the left and what it makes
-            on a desk to its right. turn this on to swap them.</span
-          >
+          <span class="note">
+            a session full screen keeps the chat on the left and what it makes
+            on a desk to its right. turn this on to swap them.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -717,10 +727,10 @@
       <label class="toggle">
         <span>
           <span class="label">collapse traces</span>
-          <span class="note"
-            >thinking, reads, edits and the progress of a running turn stay
-            folded into one line. click a line to open it.</span
-          >
+          <span class="note">
+            thinking, reads, edits and the progress of a running turn stay
+            folded into one line. click a line to open it.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -731,9 +741,9 @@
       <label class="toggle">
         <span>
           <span class="label">Honcho observations</span>
-          <span class="note"
-            >show the memories Honcho supplied for each reply.</span
-          >
+          <span class="note">
+            show the memories Honcho supplied for each reply.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -744,10 +754,10 @@
       <label class="toggle">
         <span>
           <span class="label">compact title bars</span>
-          <span class="note"
-            >windows and tabs get a thin bar. a chat's artifacts, jobs and the
-            rest move into its composer.</span
-          >
+          <span class="note">
+            windows and tabs get a thin bar. a chat's artifacts, jobs and the
+            rest move into its composer.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -759,11 +769,11 @@
       <label class="toggle">
         <span>
           <span class="label">compact composer</span>
-          <span class="note"
-            >a chat's model and context move up to its title bar. with compact
+          <span class="note">
+            a chat's model and context move up to its title bar. with compact
             title bars too, the composer stays on one line until you click into
-            it.</span
-          >
+            it.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -775,9 +785,9 @@
       <div class="toggle choice">
         <span>
           <span class="label" id="model-names-label">model names</span>
-          <span class="note"
-            >how models and reasoning levels read: by id, or by catalog name.</span
-          >
+          <span class="note">
+            how models and reasoning levels read: by id, or by catalog name.
+          </span>
         </span>
         <div
           class="modes"
@@ -798,18 +808,19 @@
               aria-checked={prefs.modelNames === names}
               tabindex={prefs.modelNames === names ? 0 : -1}
               onclick={() => (prefs.modelNames = names)}
-              >{namesExample[names]}</button
             >
+              {namesExample[names]}
+            </button>
           {/each}
         </div>
       </div>
       <label class="toggle">
         <span>
           <span class="label">close notes on send</span>
-          <span class="note"
-            >sent notes close right away instead of staying on the canvas until
-            dismissed.</span
-          >
+          <span class="note">
+            sent notes close right away instead of staying on the canvas until
+            dismissed.
+          </span>
         </span>
         <input
           type="checkbox"
@@ -826,14 +837,18 @@
       colours from <a
         href="https://madoromi.moonwit.ch/"
         target="_blank"
-        rel="noopener noreferrer">madoromi 微睡</a
+        rel="noopener noreferrer"
       >
+        madoromi 微睡
+      </a>
       by
       <a
         href="https://bsky.app/profile/personhood.removal.surgery"
         target="_blank"
-        rel="noopener noreferrer">samhain</a
-      >, inks of pilot iroshizuku
+        rel="noopener noreferrer"
+      >
+        samhain
+      </a>, inks of pilot iroshizuku
     </p>
   {/if}
 </SettingsPane>

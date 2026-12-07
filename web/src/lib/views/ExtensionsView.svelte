@@ -238,18 +238,19 @@
         height="13"
         aria-hidden="true"
         class:open
-        ><path
+      >
+        <path
           d="m6 3 5 5-5 5"
           fill="none"
           stroke="currentColor"
           stroke-width="1.5"
-        /></svg
-      >
+        />
+      </svg>
       <strong>{shelf.id}</strong><span class="count">{all.length}</span>
     </button>
-    <span class="column">all sessions</span>{#if scoped}<span class="column"
-        >this session</span
-      >{/if}
+    <span class="column">all sessions</span>{#if scoped}<span class="column">
+        this session
+      </span>{/if}
   </div>
 {/snippet}
 
@@ -265,17 +266,19 @@
       placeholder="search extensions"
       bind:value={query}
     />
-    {#if scoped && own}<span class="own-count"
-        >{own} own {own === 1 ? 'choice' : 'choices'} here</span
-      >{/if}
+    {#if scoped && own}<span class="own-count">
+        {own} own {own === 1 ? 'choice' : 'choices'} here
+      </span>{/if}
     <button
       disabled={busy}
       onclick={() => {
         error = '';
         notice = '';
         void refresh();
-      }}>refresh</button
+      }}
     >
+      refresh
+    </button>
   </div>
   {#if below}<div class="below">{@render below()}</div>{/if}
   <div class="feedback" aria-live="polite">
@@ -287,10 +290,11 @@
     {#if pending}
       <div class="confirm">
         <p>{pending.question}</p>
-        <button class="primary" disabled={busy} onclick={save}
-          >{saving ? 'saving…' : 'confirm'}</button
-        ><button disabled={busy} onclick={() => (pending = null)}>cancel</button
-        >
+        <button class="primary" disabled={busy} onclick={save}>
+          {saving ? 'saving…' : 'confirm'}
+        </button><button disabled={busy} onclick={() => (pending = null)}>
+          cancel
+        </button>
       </div>
     {/if}
   </div>
@@ -334,23 +338,26 @@
           </div>
           {#if !open}
             <div class="fold-summary grid">
-              <span></span><span>{count(all)}</span>{#if scoped}<span
-                  >{ownCount(all)}</span
-                >{/if}
+              <span></span><span>{count(all)}</span>{#if scoped}<span>
+                  {ownCount(all)}
+                </span>{/if}
             </div>
           {:else}
             {#if shelf.id === 'builtins'}<p class="warning">
                 turning a builtin off also turns off what needs it.
               </p>{/if}
             {#if shelf.id === 'memory'}<div class="memory-follow">
-                <span>one memory strategy, with notes as a layer</span
-                >{#if scoped}<button
+                <span>
+                  one memory strategy, with notes as a layer
+                </span>{#if scoped}<button
                     disabled={busy ||
                       !strategies.some(
                         (item) => item.session_override !== null,
                       )}
-                    onclick={followMemory}>follow all sessions</button
-                  >{/if}
+                    onclick={followMemory}
+                  >
+                    follow all sessions
+                  </button>{/if}
               </div>{/if}
             {#each rows as item (item.id)}
               {@const memory = strategy(item)}
@@ -359,13 +366,15 @@
                   class="identity"
                   aria-expanded={detail === item.id}
                   onclick={() => (detail = detail === item.id ? null : item.id)}
-                  ><strong
-                    >{item.id === 'notes'
-                      ? `+ ${displayName(item)}`
-                      : displayName(item)}</strong
-                  ><span>{item.extension?.summary ?? item.description}</span
-                  ></button
                 >
+                  <strong>
+                    {item.id === 'notes'
+                      ? `+ ${displayName(item)}`
+                      : displayName(item)}
+                  </strong><span>
+                    {item.extension?.summary ?? item.description}
+                  </span>
+                </button>
                 <div class="control">
                   <span class="phone-label">all sessions</span>
                   {#if memory}<input
@@ -387,8 +396,9 @@
                       aria-label="{displayName(item)} for all sessions"
                       disabled={busy}
                       onclick={() => ask(item, 'global', !globalOn(item))}
-                      ><span></span></button
-                    >{/if}
+                    >
+                      <span></span>
+                    </button>{/if}
                 </div>
                 {#if scoped}<div class="control">
                     <span class="phone-label">this session</span>
@@ -417,8 +427,9 @@
                               choice.value}
                             disabled={busy}
                             onclick={() => ask(item, 'session', choice.value)}
-                            >{choice.label}</button
                           >
+                            {choice.label}
+                          </button>
                         {/each}
                       </div>
                       <select
@@ -444,10 +455,13 @@
                             value === 'follow' ? null : value === 'on',
                           );
                         }}
-                        ><option value="follow">follow</option><option
-                          value="on">on</option
-                        ><option value="off">off</option></select
-                      >{/if}
+                      >
+                        <option value="follow">follow</option><option
+                          value="on"
+                        >
+                          on
+                        </option><option value="off">off</option>
+                      </select>{/if}
                   </div>{/if}
               </div>
               {#if selected?.id === item.id}
@@ -456,8 +470,10 @@
                   <p>{selected.description}</p>
                   {#if openSettings}<button
                       class="configure"
-                      onclick={openSettings}>open settings</button
-                    >{/if}
+                      onclick={openSettings}
+                    >
+                      open settings
+                    </button>{/if}
                   <dl>
                     {#if scoped}<dt>this session</dt>
                       <dd>
@@ -473,8 +489,7 @@
                           .map((id) => titles.get(id) ?? id)
                           .join(', ')}
                       </dd>{/if}
-                    {#if selected.extension?.tools.length || selected.extension?.python_modules.length}<dt
-                      >
+                    {#if selected.extension?.tools.length || selected.extension?.python_modules.length}<dt>
                         provides
                       </dt>
                       <dd>

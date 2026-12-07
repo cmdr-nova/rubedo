@@ -242,19 +242,20 @@
   {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
   {#if secret}
     <div class="banner secret" role="status">
-      <strong
-        >Secret for {hooks.find((hook) => config(hook).id === secret?.hook)
+      <strong>
+        Secret for {hooks.find((hook) => config(hook).id === secret?.hook)
           ? config(hooks.find((hook) => config(hook).id === secret?.hook)!).name
-          : 'the hook'}</strong
-      >
+          : 'the hook'}
+      </strong>
       <p class="muted">
         Shown once. Give it to the sender, which signs each event with it.
       </p>
       <div class="inline">
         <code class="grow">{secret.value}</code><button
           onclick={() => secret && copy(secret.value, 'secret')}
-          >{copied === 'secret' ? 'copied' : 'copy'}</button
-        ><button onclick={() => (secret = null)}>done</button>
+        >
+          {copied === 'secret' ? 'copied' : 'copy'}
+        </button><button onclick={() => (secret = null)}>done</button>
       </div>
     </div>
   {/if}
@@ -276,15 +277,15 @@
         <div class="group-head">
           <h4>wakes {sessionName(session)}</h4>
           {#if permissions[session]}
-            <label class="switch"
-              ><input
+            <label class="switch">
+              <input
                 type="checkbox"
                 checked={permissions[session].agent_manage}
                 disabled={busy === `permission:${session}`}
                 onchange={(event) =>
                   setPermission(session, event.currentTarget.checked)}
-              /> its agent may manage hooks</label
-            >
+              /> its agent may manage hooks
+            </label>
           {/if}
         </div>
         <ul class="cards">
@@ -297,9 +298,9 @@
             >
               <div class="head">
                 <strong>{value.name}</strong>
-                {#if hook.pending_count}<span class="tag"
-                    >{hook.pending_count} waiting</span
-                  >{/if}
+                {#if hook.pending_count}<span class="tag">
+                    {hook.pending_count} waiting
+                  </span>{/if}
                 <button
                   class="toggle"
                   class:enabled={value.enabled}
@@ -307,15 +308,17 @@
                   aria-label={`${value.enabled ? 'Turn off' : 'Turn on'} ${value.name}`}
                   disabled={busy === value.id}
                   onclick={() => toggle(hook)}
-                  >{value.enabled ? 'on' : 'off'}</button
                 >
+                  {value.enabled ? 'on' : 'off'}
+                </button>
               </div>
               {#if hook.delivery_url}
                 <div class="inline">
                   <code class="grow url">{hook.delivery_url}</code><button
                     onclick={() => copy(hook.delivery_url!, value.id)}
-                    >{copied === value.id ? 'copied' : 'copy URL'}</button
                   >
+                    {copied === value.id ? 'copied' : 'copy URL'}
+                  </button>
                 </div>
               {/if}
               {#if hook.deferral_reason}<p class="sub warn">
@@ -329,62 +332,73 @@
                     saveEdit(hook);
                   }}
                 >
-                  <label
-                    ><span>name</span><input
+                  <label>
+                    <span>name</span><input
                       bind:value={editing.name}
                       maxlength="64"
                       spellcheck="false"
-                    /></label
-                  >
-                  <label
-                    ><span>signature header</span><input
+                    />
+                  </label>
+                  <label>
+                    <span>signature header</span><input
                       bind:value={editing.header}
                       maxlength="64"
                       spellcheck="false"
-                    /></label
-                  >
-                  <label
-                    ><span>signature prefix</span><input
+                    />
+                  </label>
+                  <label>
+                    <span>signature prefix</span><input
                       bind:value={editing.prefix}
                       maxlength="32"
                       spellcheck="false"
-                    /></label
-                  >
+                    />
+                  </label>
                   <div class="actions">
                     <button
                       class="primary"
                       type="submit"
                       disabled={busy === value.id || !validName(editing.name)}
-                      >save</button
-                    ><button type="button" onclick={() => (editing = null)}
-                      >cancel</button
                     >
+                      save
+                    </button><button
+                      type="button"
+                      onclick={() => (editing = null)}
+                    >
+                      cancel
+                    </button>
                   </div>
                 </form>
               {:else}
                 <p class="sub faint">
-                  signed in <code>{value.signature_header}</code
-                  >{value.signature_prefix
+                  signed in <code>
+                    {value.signature_header}
+                  </code>{value.signature_prefix
                     ? ` as ${value.signature_prefix}…`
                     : ''}
                 </p>
               {/if}
               {#if removing === value.id}
                 <div class="confirm" role="group" aria-label="Confirm deletion">
-                  <span
-                    >delete {value.name}? Events already accepted are kept.</span
-                  ><button
+                  <span>
+                    delete {value.name}? Events already accepted are kept.
+                  </span><button
                     class="danger"
                     disabled={busy === value.id}
-                    onclick={() => remove(hook)}>delete</button
-                  ><button onclick={() => (removing = null)}>keep</button>
+                    onclick={() => remove(hook)}
+                  >
+                    delete
+                  </button><button onclick={() => (removing = null)}>
+                    keep
+                  </button>
                 </div>
               {:else if editing?.id !== value.id}
                 <div class="actions">
                   <button
                     onclick={() => deliveries(hook)}
-                    aria-expanded={!!opened[value.id]}>recent events</button
+                    aria-expanded={!!opened[value.id]}
                   >
+                    recent events
+                  </button>
                   <button
                     onclick={() => {
                       editing = {
@@ -394,18 +408,24 @@
                         prefix: value.signature_prefix,
                       };
                       removing = null;
-                    }}>edit</button
+                    }}
                   >
+                    edit
+                  </button>
                   <button
                     disabled={busy === value.id}
-                    onclick={() => rotate(hook)}>new secret</button
+                    onclick={() => rotate(hook)}
                   >
+                    new secret
+                  </button>
                   <button
                     onclick={() => {
                       removing = value.id;
                       editing = null;
-                    }}>delete</button
+                    }}
                   >
+                    delete
+                  </button>
                 </div>
               {/if}
               {#if opened[value.id]}
@@ -420,14 +440,15 @@
                     {#each shown as delivery (delivery.id)}<li>
                         <span>{when(delivery.received_at)}</span><span
                           class="faint"
-                          >{delivery.delivered_at
+                        >
+                          {delivery.delivered_at
                             ? `delivered ${when(delivery.delivered_at)}`
                             : delivery.deferral_reason
                               ? delivery.deferral_reason.detail
                               : 'waiting'}{delivery.attempts > 1
                             ? ` · ${delivery.attempts} tries`
-                            : ''}</span
-                        >
+                            : ''}
+                        </span>
                       </li>{/each}
                   </ul>
                 {/if}
@@ -449,54 +470,55 @@
           create();
         }}
       >
-        <label
-          ><span>name <em>(letters, digits, - and _)</em></span><input
+        <label>
+          <span>name <em>(letters, digits, - and _)</em></span><input
             bind:value={creating.name}
             maxlength="64"
             spellcheck="false"
             placeholder="e.g. github"
-          /></label
-        >
-        <label
-          ><span>session it wakes</span>
-          <select bind:value={creating.session}
-            >{#each sessions as session (session.id)}<option value={session.id}
-                >{session.name || session.id.slice(0, 8)}</option
-              >{/each}</select
-          >
+          />
         </label>
-        <label
-          ><span>secret <em>(leave empty to generate one)</em></span><input
+        <label>
+          <span>session it wakes</span>
+          <select bind:value={creating.session}>
+            {#each sessions as session (session.id)}<option value={session.id}>
+                {session.name || session.id.slice(0, 8)}
+              </option>{/each}
+          </select>
+        </label>
+        <label>
+          <span>secret <em>(leave empty to generate one)</em></span><input
             type="password"
             bind:value={creating.secret}
             autocomplete="off"
             spellcheck="false"
             minlength="16"
-          /></label
-        >
+          />
+        </label>
         {#if creating.advanced}
-          <label
-            ><span>signature header</span><input
+          <label>
+            <span>signature header</span><input
               bind:value={creating.header}
               maxlength="64"
               spellcheck="false"
               placeholder="the extension's default"
-            /></label
-          >
-          <label
-            ><span>signature prefix</span><input
+            />
+          </label>
+          <label>
+            <span>signature prefix</span><input
               bind:value={creating.prefix}
               maxlength="32"
               spellcheck="false"
               placeholder="e.g. sha256="
-            /></label
-          >
+            />
+          </label>
         {:else}<button
             type="button"
             class="link"
             onclick={() => creating && (creating.advanced = true)}
-            >signature header and prefix…</button
-          >{/if}
+          >
+            signature header and prefix…
+          </button>{/if}
         <div class="actions">
           <button
             class="primary"
@@ -504,10 +526,11 @@
             disabled={busy === 'new' ||
               !validName(creating.name) ||
               !creating.session}
-            >{busy === 'new' ? 'creating…' : 'create hook'}</button
-          ><button type="button" onclick={() => (creating = null)}
-            >cancel</button
           >
+            {busy === 'new' ? 'creating…' : 'create hook'}
+          </button><button type="button" onclick={() => (creating = null)}>
+            cancel
+          </button>
         </div>
       </form>
     {:else}
@@ -524,8 +547,10 @@
             };
             problem = '';
           }}
-          disabled={!sessions.length}>new hook</button
+          disabled={!sessions.length}
         >
+          new hook
+        </button>
       </div>
     {/if}
   {/if}

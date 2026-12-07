@@ -51,14 +51,14 @@
       title={label}
       onclick={() => (open = !open)}
     >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-        ><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle
           cx="8"
           cy="8"
           r="1.2"
           fill="currentColor"
-        /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg
-      >
+        /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" />
+      </svg>
     </button>
     {#if open}<div class="fold-pane" class:up {@attach fitted(up)}>
         {@render children()}

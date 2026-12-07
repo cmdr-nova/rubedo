@@ -286,9 +286,9 @@
     <span>session</span>
     <select bind:value={extensionsSession} disabled={extensionsSaving}>
       <option value="">none</option>
-      {#each sessions.list as session (session.id)}<option value={session.id}
-          >{session.name || 'untitled session'}</option
-        >{/each}
+      {#each sessions.list as session (session.id)}<option value={session.id}>
+          {session.name || 'untitled session'}
+        </option>{/each}
     </select>
   </label>
 {/snippet}
@@ -301,15 +301,18 @@
           <span class="spark" aria-hidden="true">✦</span>
           <h1 id="settings-title">settings</h1>
         </div>
-        {#if saving}<span class="saving" role="status">saving settings…</span
-          >{/if}
+        {#if saving}<span class="saving" role="status">
+            saving settings…
+          </span>{/if}
         <button
           class="close"
           disabled={saving}
           onclick={requestClose}
           aria-label="Close settings"
-          title="Close settings (Esc)">×</button
+          title="Close settings (Esc)"
         >
+          ×
+        </button>
       </header>{/if}
     <nav class="nowheel holds-wheel" aria-label="Settings sections">
       {#each groups as group (group.label)}
@@ -319,13 +322,15 @@
               aria-current={navId === section.id ? 'page' : undefined}
               onclick={() => choose(section.id)}
             >
-              <span class="item"
-                ><SettingsIcon name={section.id} />{section.label}</span
-              >
+              <span class="item">
+                <SettingsIcon name={section.id} />{section.label}
+              </span>
               {#if section.id === 'extension-directory' && configurationDirty}<span
                   class="draft"
-                  aria-label="unsaved changes">●</span
-                >{/if}
+                  aria-label="unsaved changes"
+                >
+                  ●
+                </span>{/if}
             </button>
           {/each}
         </div>
@@ -339,12 +344,12 @@
         {#each groups as group (group.label)}
           <optgroup label={group.label}>
             {#each group.sections as section (section.id)}
-              <option value={section.id}
-                >{section.label}{section.id === 'extension-directory' &&
+              <option value={section.id}>
+                {section.label}{section.id === 'extension-directory' &&
                 configurationDirty
                   ? ' · unsaved changes'
-                  : ''}</option
-              >
+                  : ''}
+              </option>
             {/each}
           </optgroup>
         {/each}
@@ -357,16 +362,16 @@
     >
       {#if navId === 'extension-directory' && selected !== navId}
         <button class="back" onclick={() => choose('extension-directory')}>
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-            ><path
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path
               d="M10 3.5 5.5 8l4.5 4.5"
               fill="none"
               stroke="currentColor"
               stroke-width="1.6"
               stroke-linecap="round"
               stroke-linejoin="round"
-            /></svg
-          >
+            />
+          </svg>
           extensions
         </button>
       {/if}
@@ -393,9 +398,9 @@
           </p>
           <div class="confirmation-actions">
             <button onclick={() => (confirming = false)}>keep editing</button>
-            <button class="discard" onclick={onclose}
-              >discard changes and close</button
-            >
+            <button class="discard" onclick={onclose}>
+              discard changes and close
+            </button>
           </div>
         </div>
       {/if}
@@ -413,9 +418,9 @@
           <button onclick={disconnectBrowser}>forget pairing</button>
           <button onclick={() => (confirmDisconnect = false)}>cancel</button>
         {:else}
-          <button onclick={() => (confirmDisconnect = true)}
-            >forget this pairing</button
-          >
+          <button onclick={() => (confirmDisconnect = true)}>
+            forget this pairing
+          </button>
         {/if}
         {#if disconnectError}<p role="alert">
             Couldn’t forget this browser’s pairing.
@@ -442,12 +447,9 @@
           <div class="destinations">
             {#each matches as pane (pane.id)}
               <button class:off={pane.off} onclick={() => choose(pane.id)}>
-                <span class="ext-icon"
-                  ><ExtensionIcon
-                    owner={pane.owner ?? ''}
-                    label={pane.label}
-                  /></span
-                >
+                <span class="ext-icon">
+                  <ExtensionIcon owner={pane.owner ?? ''} label={pane.label} />
+                </span>
                 <span class="label">{pane.label}</span>
                 {#if pane.off}<span class="off-tag">off</span>{/if}
                 <span class="chevron" aria-hidden="true">›</span>
@@ -485,9 +487,9 @@
             <select bind:value={personaSession}>
               <option value="">choose a session…</option>
               {#each sessions.list as session (session.id)}
-                <option value={session.id}
-                  >{session.name || 'untitled session'}</option
-                >
+                <option value={session.id}>
+                  {session.name || 'untitled session'}
+                </option>
               {/each}
             </select>
           </label>
