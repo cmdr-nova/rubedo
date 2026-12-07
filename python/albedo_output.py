@@ -89,7 +89,7 @@ def continuation_bytes(data: bytes) -> int:
 
 
 def read_window(
-    capture: OutputCapture, offset: int | None, limit: int, finished: bool
+    capture: OutputCapture, offset: int | None, limit: int, *, finished: bool
 ) -> tuple[int, int, str]:
     """A page of at most `limit` bytes as text, with the bytes it starts and ends
     at, cut on characters so a reader that continues from its end loses none.

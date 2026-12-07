@@ -1209,7 +1209,7 @@ class Bot:
                 raise ValueError(f"unknown op: {req.get('op')}")
             result = await handler(req)
             emit({"type": "reply", "id": request_id, "ok": True, "result": result})
-        except Exception as error:  # every failure becomes an error reply
+        except Exception as error:  # noqa: BLE001  # every failure becomes an error reply
             emit({"type": "reply", "id": request_id, "ok": False, "error": str(error)})
 
 

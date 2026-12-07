@@ -1,6 +1,10 @@
 """Tests for Albedo's Python AST convention linter (AL000-AL019)."""
 
+import sys
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import lint_types
 from lint_types import check

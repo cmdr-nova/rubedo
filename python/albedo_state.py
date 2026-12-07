@@ -508,7 +508,7 @@ def _codec_fallback(
                 f"{type(error).__name__}: {error}"
             )
             log(message[:400])
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
 
 
@@ -518,6 +518,7 @@ def save_state(
     definitions: dict[str, str],
     injected: set[str],
     kernel: object = None,
+    *,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, object]:
     """Serialise values and readable top-level definitions within fixed caps.
@@ -575,7 +576,7 @@ def save_state(
                     and namespace.saving is not None
                 ):
                     namespace.saving.active = False
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             reason = (
                 f"over the {STATE_MAX_VALUE}-byte per-variable cap"
                 if isinstance(error, TooLarge)
@@ -646,7 +647,7 @@ def save_state(
                 }
                 try:
                     _StreamingPickler(file).dump(snapshot)
-                except BaseException as error:
+                except BaseException as error:  # noqa: BLE001
                     _codec_fallback(log, "streamed save", error)
                     snapshot["names"] = {
                         name: value.read() if isinstance(value, _Slice) else value
@@ -743,6 +744,7 @@ def load_state(
     namespace: dict[str, object],
     definitions: dict[str, str],
     restore_kernel: Callable[[object], list[str]] | None = None,
+    *,
     archive: str | None = None,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, object]:
@@ -759,7 +761,7 @@ def load_state(
                         saved = cast(
                             "dict[str, object]", _IndexedUnpickler(file).load()
                         )
-                    except BaseException as error:
+                    except BaseException as error:  # noqa: BLE001
                         _codec_fallback(log, "indexed restore", error)
                         file.seek(0)
                         saved = cast("dict[str, object]", pickle.load(file))
@@ -771,7 +773,7 @@ def load_state(
                 saved = cast("dict[str, object]", _load_portable(file))
     except FileNotFoundError:
         return {"restored": [], "defs": [], "failed": [], "error": "no saved state"}
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001
         return {
             "restored": [],
             "defs": [],
@@ -791,7 +793,7 @@ def load_state(
     ).items():
         try:
             namespace[name] = importlib.import_module(module)
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
             )
@@ -803,17 +805,17 @@ def load_state(
     if restore_kernel is not None and saved.get("kernel") is not None:
         try:
             output_lost = restore_kernel(saved["kernel"])
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
     if isinstance(namespace, LazyNamespace) and compatible:
         return _restore_lazy(
             saved,
             namespace,
             definitions,
-            serialiser,
-            kind,
-            original,
-            output_lost,
+            serialiser=serialiser,
+            kind=kind,
+            original=original,
+            output_lost=output_lost,
         )
     incompatible: dict[str, str] = {}
     deferred: list[tuple[str, bytes]] = []
@@ -841,7 +843,7 @@ def load_state(
                     deferred.append((name, blob))
                 else:
                     failed.append({"name": name, "reason": str(error)[:200]})
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001
                 failed.append(
                     {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
                 )
@@ -870,7 +872,7 @@ def load_state(
         name, source = item["name"], item["source"]
         try:
             exec(compile(source, "<albedo:state>", "exec"), namespace)
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
             )
@@ -892,7 +894,7 @@ def load_state(
     for name, blob in deferred:
         try:
             namespace[name] = loads_shared(serialiser, blob, namespace)
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
             )
@@ -927,6 +929,7 @@ def _restore_lazy(
     saved: dict[str, object],
     namespace: LazyNamespace,
     definitions: dict[str, str],
+    *,
     serialiser: _Serialiser,
     kind: str,
     original: str | None,
@@ -988,7 +991,7 @@ def _restore_lazy(
                 dict.__delitem__(namespace, statement.name)
                 namespace.pending[statement.name] = pending_class
             dict.update(namespace, loaded_classes)
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
             )

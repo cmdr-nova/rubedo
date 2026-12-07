@@ -318,7 +318,7 @@ class Daemon:
         failures: list[Exception] = []
         try:
             sh(self.cli, "daemon", "--stop", env=self.env, timeout=60)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             failures.append(error)
         try:
             remaining = reap(self.home)
@@ -326,7 +326,7 @@ class Daemon:
                 failures.append(
                     RuntimeError(f"home-matching processes remain: {remaining}")
                 )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             failures.append(error)
         if failures:
             raise ExceptionGroup("seed daemon cleanup incomplete", failures)

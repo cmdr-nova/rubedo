@@ -665,7 +665,7 @@ class Builder:
     def run(self, plan: Plan) -> tuple[bool, str]:
         try:
             return self.attempt(plan)
-        except Exception as error:  # reported as this package's failure
+        except Exception as error:  # noqa: BLE001  # reported as this package's failure
             return False, f"{type(error).__name__}: {error}\n"
 
     def attempt(self, plan: Plan) -> tuple[bool, str]:

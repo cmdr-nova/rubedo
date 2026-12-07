@@ -71,7 +71,7 @@ class Sanitizer:
             "text", "esc", "esc_intermediate", "csi", "string", "string_esc"
         ] = "text"
 
-    def feed(self, data: bytes, final: bool = False) -> str:
+    def feed(self, data: bytes, *, final: bool = False) -> str:
         text = self.decoder.decode(data, final)
         kept = []
         at, end = 0, len(text)
@@ -246,9 +246,9 @@ def main() -> None:
                 data.extend(chunk)
             return bytes(data), False
 
-        def capture(data: bytes, final: bool = False) -> None:
+        def capture(data: bytes, *, final: bool = False) -> None:
             nonlocal captured, truncated, pending_bytes, dirty
-            text = sanitizer.feed(data, final)
+            text = sanitizer.feed(data, final=final)
             encoded = text.encode()
             kept = (
                 ""
@@ -264,7 +264,7 @@ def main() -> None:
                 pending.append(kept)
                 pending_bytes += size
 
-        def flush(wait: bool) -> None:
+        def flush(*, wait: bool) -> None:
             """Send waiting output when no frame is in flight, or once it is
             acknowledged if waiting."""
             nonlocal pending_bytes, dirty
@@ -280,7 +280,7 @@ def main() -> None:
         while True:
             if cleanup_error is not None:
                 raise RuntimeError(cleanup_error)
-            flush(pending_bytes >= FRAME)
+            flush(wait=pending_bytes >= FRAME)
             if child.poll() is not None:
                 # A shell may exit while a background descendant holds stdout.
                 # End all descendants before bounded final draining.
@@ -291,7 +291,7 @@ def main() -> None:
                     data, ended = drain()
                     if data:
                         capture(data)
-                    flush(pending_bytes >= FRAME)
+                    flush(wait=pending_bytes >= FRAME)
                     if ended or not data:
                         break
                 break
@@ -307,7 +307,7 @@ def main() -> None:
                 # output descriptors and keep running. Keep control alive.
                 output_eof = ended
         capture(b"", final=True)
-        flush(True)
+        flush(wait=True)
         end_group()
         if cleanup_error is not None:
             raise RuntimeError(cleanup_error)
@@ -322,7 +322,7 @@ def main() -> None:
         )
     except BrokenPipeError:
         pass
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         if child is None:
             threading.Thread(target=controls, daemon=True).start()
         with contextlib.suppress(BrokenPipeError):

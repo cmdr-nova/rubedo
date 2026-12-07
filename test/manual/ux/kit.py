@@ -86,29 +86,28 @@ class _StandaloneJob:
             self._line_event.set()
         self._line_event.set()
 
-    async def wait_for(self, needle: str, *, timeout: float = 60) -> str:
+    async def wait_for(self, needle: str) -> str:
         await self._started
         assert self._proc is not None
         seen = 0
-        async with asyncio.timeout(timeout):
-            while True:
-                while seen < len(self._lines):
-                    line = self._lines[seen]
-                    seen += 1
-                    if needle in line:
-                        return line
-                if self._proc.returncode is not None and (
-                    self._reader_task is None or self._reader_task.done()
-                ):
-                    tail = "".join(self._lines[-10:])
-                    raise RuntimeError(
-                        f"{self.argv[0]} exited {self._proc.returncode}"
-                        f" before {needle!r}: {tail}"
-                    )
-                self._line_event.clear()
-                if seen < len(self._lines):
-                    continue
-                await self._line_event.wait()
+        while True:
+            while seen < len(self._lines):
+                line = self._lines[seen]
+                seen += 1
+                if needle in line:
+                    return line
+            if self._proc.returncode is not None and (
+                self._reader_task is None or self._reader_task.done()
+            ):
+                tail = "".join(self._lines[-10:])
+                raise RuntimeError(
+                    f"{self.argv[0]} exited {self._proc.returncode}"
+                    f" before {needle!r}: {tail}"
+                )
+            self._line_event.clear()
+            if seen < len(self._lines):
+                continue
+            await self._line_event.wait()
 
     async def text(self, *, check: bool = True) -> str:
         await self._started
@@ -499,17 +498,25 @@ class Review:
         """The localStorage a scenario builds, cached per seed, web build
         and scenario source."""
         _, build = SCENARIOS[scenario]
-        stamp = hashlib.sha256()
-        stamp.update(
-            str((self.base / "seed/albedo.sqlite").stat().st_mtime_ns).encode()
-        )
-        stamp.update(Path(self.env["ALBEDO_WEB_DIST"], "index.html").read_bytes())
-        stamp.update(inspect.getsource(build).encode())
         cache = self.base / "cache" / f"{scenario}.json"
-        if cache.exists():
-            saved = json.loads(cache.read_text())
-            if saved["stamp"] == stamp.hexdigest():
-                return saved["storage"]
+
+        def read_cache() -> tuple[str, dict[str, str] | None]:
+            stamp = hashlib.sha256()
+            stamp.update(
+                str((self.base / "seed/albedo.sqlite").stat().st_mtime_ns).encode()
+            )
+            stamp.update(Path(self.env["ALBEDO_WEB_DIST"], "index.html").read_bytes())
+            stamp.update(inspect.getsource(build).encode())
+            digest = stamp.hexdigest()
+            if cache.exists():
+                saved = json.loads(cache.read_text())
+                if saved["stamp"] == digest:
+                    return digest, saved["storage"]
+            return digest, None
+
+        digest, cached = await asyncio.to_thread(read_cache)
+        if cached is not None:
+            return cached
         viewport = await self.page.evaluate("() => [innerWidth, innerHeight]")
         await self.size(1440, 900)
         await build(self)
@@ -530,8 +537,12 @@ class Review:
             raise AssertionError(
                 f"{scenario}: scenario tiles below the {LEAST}px minimum: {cramped}"
             )
-        cache.parent.mkdir(exist_ok=True)
-        cache.write_text(json.dumps({"stamp": stamp.hexdigest(), "storage": saved}))
+
+        def write_cache() -> None:
+            cache.parent.mkdir(exist_ok=True)
+            cache.write_text(json.dumps({"stamp": digest, "storage": saved}))
+
+        await asyncio.to_thread(write_cache)
         return saved
 
     # reading the board
@@ -930,23 +941,23 @@ class Review:
         if self.browser is not None:
             try:
                 await self.browser.close()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 failures.append(error)
         stop_cli = self.cli or CLI
-        if self._web_started and Path(stop_cli).is_file():
+        if self._web_started and await asyncio.to_thread(Path(stop_cli).is_file):
             for command in ("web", "daemon"):
                 try:
                     await tools.run(
                         stop_cli, command, "--stop", env=self.env, timeout=60
                     ).text(check=True)
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001
                     failures.append(error)
         for job in self.jobs:
             try:
                 ending = await job.stop()
                 if not ending.gone:
                     failures.append(RuntimeError(ending.report()))
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 failures.append(error)
         remaining: list[str] = []
         try:
@@ -955,7 +966,7 @@ class Review:
                 failures.append(
                     RuntimeError(f"home-matching processes remain: {remaining}")
                 )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             failures.append(error)
         if failures:
             raise ExceptionGroup(f"review cleanup incomplete: {self.run}", failures)
@@ -1095,7 +1106,9 @@ async def start(
         argv, extra = fake_model_argv()
         fake = tools.run("python3", *argv, env={**env, **extra}, timeout=86400)
         ui.jobs.append(fake)
-        url = re.search(r"http://\S+", await fake.wait_for("http://", timeout=30))
+        async with asyncio.timeout(30):
+            line = await fake.wait_for("http://")
+        url = re.search(r"http://\S+", line)
         assert url
         # the seed's fake model is gone; point the home at this run's
         config = json.loads((seed / "config.json").read_text())
@@ -1125,7 +1138,7 @@ async def start(
     except BaseException as error:
         try:
             await ui.stop()
-        except Exception as cleanup_error:
+        except Exception as cleanup_error:  # noqa: BLE001
             error.add_note(f"Cleanup also failed for {run}: {cleanup_error}")
         raise
 

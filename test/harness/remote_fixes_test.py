@@ -234,7 +234,7 @@ class WriteTimeoutScalingTest(unittest.IsolatedAsyncioTestCase):
             target: str,
             script: str,
             *,
-            timeout: float | None = None,
+            timeout: float | None = None,  # noqa: ASYNC109
             stdin: bytes | None = None,
         ) -> tuple[int | None, bytes, str]:
             effective = (

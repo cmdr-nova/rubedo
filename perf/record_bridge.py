@@ -43,7 +43,7 @@ async def serve(path, command):
         lambda r, w: bridge(r, w, lambda: asyncio.open_connection("127.0.0.1", 8899)),
         path,
     )
-    Path(path).chmod(0o666)
+    await asyncio.to_thread(Path(path).chmod, 0o666)
     async with server:
         await server.serve_forever()
 

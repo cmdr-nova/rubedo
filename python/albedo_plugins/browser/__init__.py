@@ -140,7 +140,7 @@ async def _cleanup() -> None:
     launch = _loaded_launch()
     try:  # noqa: SIM105
         await hooks.unregister_all()
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     if launch is not None:
         await launch.cleanup_all()

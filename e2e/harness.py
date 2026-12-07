@@ -1042,7 +1042,7 @@ def finish_test():
             for fixture in _current.fixtures:
                 try:
                     fixture.cleanup()
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001
                     failures.append(error)
         elif daemon.serial and daemon.booted and not daemon.spent:
             daemon.reuse()
@@ -1050,18 +1050,18 @@ def finish_test():
                 shutil.rmtree(fixture.workspace, ignore_errors=True)
         else:
             daemon.discard()
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         failures.append(error)
     finally:
         for peer in _current.peers:
             try:
                 peer.discard()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 failures.append(error)
         for provider in _current.providers:
             try:
                 provider.release()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 failures.append(error)
     if failures:
         raise ExceptionGroup("fixture teardown failed", failures)
@@ -1351,14 +1351,14 @@ class Albedo:
                     outcome = self.delete_tree(session)
                     if outcome and outcome["state"] != "complete":
                         raise AssertionError(f"fixture deletion incomplete: {outcome}")
-                except Exception as failure:
+                except Exception as failure:  # noqa: BLE001
                     failures.append(failure)
 
         delete(self._sessions)
         # Peers its sessions started are roots of their own in its workspace.
         try:
             delete(self._workspace_roots())
-        except Exception as failure:
+        except Exception as failure:  # noqa: BLE001
             failures.append(failure)
         if failures:
             raise ExceptionGroup("session teardown failed", failures)

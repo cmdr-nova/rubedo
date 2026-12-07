@@ -151,7 +151,7 @@ def judge(
                 raise ValueError("invalid hook JSON") from None
             output = {"hookSpecificOutput": {"additionalContext": stdout.strip()}}
         return answer(event, output)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         return verdict(
             notes=[f"{event} hook {definition.get('command')!r} failed open: {error}"]
         )
@@ -209,7 +209,7 @@ def main() -> None:
             if matches(group.get("matcher", ""), request["subject"])
             for definition in group["hooks"]
         ]
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         result["notes"].append(f"{request['config']} failed open: {error!r}")
         definitions = []
     with ThreadPoolExecutor(max_workers=8) as pool:

@@ -441,7 +441,7 @@ class OwnedChrome:
                     self._signal(kill=True)
                     self.process.wait(timeout=1)
             self._release()
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
 
 
@@ -460,7 +460,7 @@ async def spawn(
     profile: str | os.PathLike[str] | None = None,
     args: Sequence[str] = (),
     sandbox: bool = True,
-    timeout: float = 20,
+    timeout: float = 20,  # noqa: ASYNC109
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
 ) -> Browser:
     """Start a dedicated Chrome/Chromium and return a connected, process-owning Browser.
@@ -535,7 +535,7 @@ async def spawn(
             await _finish_cleanup(cleanup())
         except asyncio.CancelledError:
             raise
-        except Exception as cleanup_error:
+        except Exception as cleanup_error:  # noqa: BLE001
             exc.add_note(
                 f"Cleanup also failed: {cleanup_error}; profile={owner.profile}"
             )

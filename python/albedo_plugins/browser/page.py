@@ -298,7 +298,7 @@ class Page:
     async def reattach(
         self,
         *,
-        timeout: float = 15,
+        timeout: float = 15,  # noqa: ASYNC109
         restore_settings: bool = True,
         max_message_bytes: int | None = None,
     ) -> Page:
@@ -408,7 +408,7 @@ class Page:
                     )
             try:
                 new_sid, tab = await self.browser._attach_target(
-                    self.target_id, self._tab is not None
+                    self.target_id, prerender=self._tab is not None
                 )
             except ProtocolError as exc:
                 # A protocol rejection acknowledges that no attachment succeeded.
@@ -803,7 +803,7 @@ class Page:
         expression: str,
         *,
         frame_id: str | None = None,
-        timeout: float | None = None,
+        timeout: float | None = None,  # noqa: ASYNC109
     ) -> Any:
         """Evaluate an expression, function, or statement body; await promises;
         return data.
@@ -845,7 +845,11 @@ class Page:
 
     @reported("browser.goto", {"url": "url"})
     async def goto(
-        self, url: str, *, wait: str = "domcontentloaded", timeout: float = 30
+        self,
+        url: str,
+        *,
+        wait: str = "domcontentloaded",
+        timeout: float = 30,  # noqa: ASYNC109
     ) -> JSON:
         if wait not in {"commit", "domcontentloaded", "load"}:
             raise ValueError("wait must be commit, domcontentloaded, or load")
@@ -890,7 +894,7 @@ class Page:
     async def wait_for(
         self,
         *,
-        timeout: float = 10,
+        timeout: float = 10,  # noqa: ASYNC109
         interval: float = 0.15,
         state: str = "present",
         **query: Any,
@@ -944,7 +948,7 @@ class Page:
         region: tuple[float, float, float, float] | None = None,
         *,
         min_change: float = 0.02,
-        timeout: float = 30,
+        timeout: float = 30,  # noqa: ASYNC109
         interval: float = 0.5,
         tolerance: float = 24,
     ) -> JSON:
@@ -1580,7 +1584,7 @@ class Page:
         if hooks.attach_media is not None:
             try:
                 hooks.attach_media(raw)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 warnings.warn(f"screenshot not attached: {error}", stacklevel=2)
 
         def write() -> None:

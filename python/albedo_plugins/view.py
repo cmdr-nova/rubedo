@@ -5,6 +5,7 @@ Rendering is albedo-render (native/render), run as a supervised `run` job
 like the files plugin's searches; its pages attach to the running cell.
 """
 
+import asyncio
 import os
 import shlex
 import shutil
@@ -61,11 +62,11 @@ def setup(api: PythonApi) -> dict[str, object]:
                 attach,
                 target,
                 os.fspath(path),
-                start_line,
-                end_line,
-                columns,
-                [],
-                resume,
+                start_line=start_line,
+                end_line=end_line,
+                columns=columns,
+                options=[],
+                resume=resume,
                 start_row=start_row,
             )
 
@@ -151,11 +152,11 @@ def setup(api: PythonApi) -> dict[str, object]:
                     attach,
                     diff,
                     label,
-                    start_line,
-                    None,
-                    columns,
-                    ["--language", "diff", "--no-line-numbers"],
-                    resume,
+                    start_line=start_line,
+                    end_line=None,
+                    columns=columns,
+                    options=["--language", "diff", "--no-line-numbers"],
+                    resume=resume,
                     start_row=start_row,
                 )
 
@@ -217,22 +218,23 @@ async def _render(
     attach: Callable[[bytes], str],
     file: Path,
     label: str,
+    *,
     start_line: int,
     end_line: int | None,
     columns: int,
     options: list[str],
     resume: Callable[[int, int], str],
-    *,
     start_row: int,
 ) -> Text:
     """Render `file` and attach its pages to the cell. `resume` names the call
     that continues from a display row within a source line."""
+    resolved = await asyncio.to_thread(file.resolve)
     with tempfile.TemporaryDirectory(prefix="albedo-view-") as out:
         command = " ".join(
             shlex.quote(part)
             for part in [
                 renderer,
-                str(file.resolve()),
+                str(resolved),
                 "--out",
                 out,
                 "--start",

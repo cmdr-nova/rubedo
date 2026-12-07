@@ -78,7 +78,7 @@ async def _announce(arguments: dict[str, object]) -> bool:
         await asyncio.wait_for(call("browser.register", arguments), CALL_TIMEOUT)
     except asyncio.CancelledError:
         raise
-    except BaseException:
+    except BaseException:  # noqa: BLE001
         return False
     return True
 
@@ -113,7 +113,7 @@ async def unregister(browser: Browser) -> None:
         )
     except asyncio.CancelledError:
         raise
-    except BaseException:
+    except BaseException:  # noqa: BLE001
         return
 
 

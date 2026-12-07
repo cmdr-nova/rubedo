@@ -39,7 +39,7 @@ async def drive(space, label: str) -> None:
     )
     shot = await space.screenshot()
     path = Path(f"/tmp/cua-spaces-live-{label}.png")
-    path.write_bytes(shot)
+    await asyncio.to_thread(path.write_bytes, shot)
     print(label, "screenshot", repr(shot), path)
 
 

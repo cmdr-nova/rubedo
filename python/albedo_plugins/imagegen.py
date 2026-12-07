@@ -61,6 +61,7 @@ def _reference_path(value: str | os.PathLike[str]) -> str:
 
 def _check_generate(
     prompt: str,
+    *,
     references: list[str | os.PathLike[str]] | None,
     transparent_background: bool,
     output: str | os.PathLike[str] | None,
@@ -131,6 +132,14 @@ def _destination(output: str | os.PathLike[str] | None) -> Path:
     return path
 
 
+def _matches_output(temporary: str, expected: bytes) -> bool:
+    try:
+        with Path(temporary).open("rb") as source:
+            return source.read(_OUTPUT_BYTES + 1) == expected
+    except OSError:
+        return False
+
+
 class _ReferencePage(TypedDict):
     images: list[dict[str, object]]
     next_after: int
@@ -179,7 +188,13 @@ class Imagegen:
         """Generate one image; references are up to five paths or transcript IDs."""
         # Bound all reported arguments before hooks can send a host frame. The
         # implementation validates again because hooks may rewrite arguments.
-        _check_generate(prompt, references, transparent_background, output, provider)
+        _check_generate(
+            prompt,
+            references=references,
+            transparent_background=transparent_background,
+            output=output,
+            provider=provider,
+        )
         return await self._generate(
             prompt,
             references=references,
@@ -212,7 +227,13 @@ class Imagegen:
         References are local files or imagegen.references() identifiers, at most
         five, in the order the prompt names them. Inspect with show_image(r.path).
         """
-        _check_generate(prompt, references, transparent_background, output, provider)
+        _check_generate(
+            prompt,
+            references=references,
+            transparent_background=transparent_background,
+            output=output,
+            provider=provider,
+        )
         encoded = [_reference(value) for value in references or []]
         # The kernel link accepts 8 MiB frames. Bound local inline input as a
         # group before encoding the host frame; transcript refs resolve daemon-side.
@@ -291,7 +312,7 @@ class Imagegen:
                 await asyncio.wait_for(
                     self._host("imagegen.cancel", {"call_id": call_id}), timeout=5
                 )
-            except Exception, asyncio.CancelledError:
+            except Exception, asyncio.CancelledError:  # noqa: BLE001, S110
                 pass  # Preserve the original cancellation even if the host is gone.
             print(
                 "Image generation cancelled; upstream outcome may be unknown. "
@@ -302,11 +323,7 @@ class Imagegen:
             # Closing can finish a buffered write even when write/flush failed.
             # Compare with the validated response before retaining any output.
             if data is not None:
-                try:
-                    with Path(temporary).open("rb") as source:
-                        retained = source.read(_OUTPUT_BYTES + 1) == data
-                except OSError:
-                    retained = False
+                retained = await asyncio.to_thread(_matches_output, temporary, data)
             if retained:
                 raise OSError(
                     f"complete generated image retained at {temporary}; could not "
@@ -320,7 +337,7 @@ class Imagegen:
             ) from error
         finally:
             if not retained:
-                Path(temporary).unlink(missing_ok=True)
+                await asyncio.to_thread(Path(temporary).unlink, missing_ok=True)
 
 
 class ImagegenError(HostError):

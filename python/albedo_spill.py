@@ -36,7 +36,7 @@ def size_of(value: object) -> int:
     (an `nbytes` or `__sizeof__` of its own) counts as 0 and stays in memory."""
     try:
         return _measure(value)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return 0
 
 
@@ -245,7 +245,7 @@ def move(name: str, value: object) -> Paged | None:
             else:
                 cast("_SpillCodec", albedo_state.engine()[0]).dump(value, file)
         return Paged(path, kind, os.path.getsize(path), length, container)
-    except BaseException:
+    except BaseException:  # noqa: BLE001
         with contextlib.suppress(OSError):
             os.unlink(path)
         return None

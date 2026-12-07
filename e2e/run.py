@@ -61,7 +61,7 @@ def execute(test, daemon):
             setattr(result, "daemon_log", harness.failure_log(daemon, offset))  # noqa: B010
         try:
             harness.finish_test()
-        except Exception:
+        except Exception:  # noqa: BLE001
             result.addError(test, sys.exc_info())
     return test.id(), result, time.monotonic() - started
 

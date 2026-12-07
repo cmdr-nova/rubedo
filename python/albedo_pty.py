@@ -254,7 +254,7 @@ def main() -> int:
         return 1
     try:
         spec = json.loads(init_raw.decode("utf-8"))
-    except Exception:
+    except ValueError:
         return 1
     if not isinstance(spec, dict):
         return 1
@@ -283,7 +283,7 @@ def main() -> int:
             preexec_fn=child_setup,
             close_fds=True,
         )
-    except Exception:
+    except OSError, ValueError, subprocess.SubprocessError:
         os.close(master_fd)
         return 1
     finally:

@@ -328,7 +328,7 @@ async def _request(
     *,
     query: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
-    timeout: float = API_TIMEOUT,
+    timeout: float = API_TIMEOUT,  # noqa: ASYNC109
 ) -> Any:
     url = f"{API_BASE}{path}?{urllib.parse.urlencode(query or {})}"
     status, body = await asyncio.to_thread(
@@ -452,7 +452,7 @@ async def launch(
     variant: str | None = None,
     tpu: str | None = None,
     name: str | None = None,
-    timeout: float = CONNECT_TIMEOUT,
+    timeout: float = CONNECT_TIMEOUT,  # noqa: ASYNC109
 ) -> ColabInstance:
     """Launch a Colab runtime, or return the one already assigned."""
     chosen = shape if shape is not None else mem
@@ -563,7 +563,7 @@ async def connect(
     remote_cwd: str | None = None,
     python: str | None = None,
     modules: list[str] | None = None,
-    timeout: float = CONNECT_TIMEOUT,
+    timeout: float = CONNECT_TIMEOUT,  # noqa: ASYNC109
     ssh_key: str | None = None,
 ) -> Any:
     """Connect `remote` to a Colab runtime and return the RemoteConnection.
@@ -741,8 +741,12 @@ async def read(instance: str | ColabInstance, path: str) -> str:
 
 
 def _pull(
-    url: str, local: Path, resume: bool, route: albedo_proxy.Route | None
+    url: str,
+    local: Path,
+    resume: bool,  # noqa: FBT001
+    route: albedo_proxy.Route | None,
 ) -> Path:
+    local = local.expanduser()
     have = local.stat().st_size if resume and local.exists() else 0
     headers = {"Range": f"bytes={have}-"} if have else {}
     with _runtime_open(url, route, headers) as response:
@@ -791,9 +795,7 @@ async def pull(
     """
     route = "/files/" + urllib.parse.quote(remote.lstrip("/"), safe="/")
     url = await _runtime_url(instance, route)
-    return await asyncio.to_thread(
-        _pull, url, Path(local).expanduser(), resume, await _route()
-    )
+    return await asyncio.to_thread(_pull, url, Path(local), resume, await _route())
 
 
 class Colab:

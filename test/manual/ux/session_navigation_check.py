@@ -18,7 +18,7 @@ SECOND = ("markdown, code and tables", "think about where this goes")
 
 async def _wait(ui: kit.Review, condition: str, *args: str) -> None:
     async with asyncio.timeout(10):
-        while not await ui.js(condition, *args):
+        while not await ui.js(condition, *args):  # noqa: ASYNC110  # polling browser DOM
             await asyncio.sleep(0.05)
 
 

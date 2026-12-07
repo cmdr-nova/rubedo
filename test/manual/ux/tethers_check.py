@@ -178,7 +178,7 @@ async def check(ui: kit.Review, boards: dict[str, tuple[str, str]] = BOARDS) -> 
             label = f"{scenario}: {name}"
             try:
                 await flow()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 failed.append(
                     f"{label}: could not run\n{traceback.format_exc(limit=3)}"
                 )

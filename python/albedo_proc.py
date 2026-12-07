@@ -721,7 +721,7 @@ async def terminate(
     return endings
 
 
-async def end(group: Group, leave_adopted: bool = False) -> Termination:
+async def end(group: Group, *, leave_adopted: bool = False) -> Termination:
     """End a job's group. Once its command has exited on its own
     (`leave_adopted`), members a process that left the group still parents
     are that process's (`adopted`) and stay; the rest are ended one by one."""

@@ -447,13 +447,13 @@ class Files:
                 self._find(
                     pattern,
                     path,
-                    glob,
-                    context,
-                    max_results,
-                    literal,
-                    case_sensitive,
-                    hidden,
-                    ignored,
+                    glob=glob,
+                    context=context,
+                    max_results=max_results,
+                    literal=literal,
+                    case_sensitive=case_sensitive,
+                    hidden=hidden,
+                    ignored=ignored,
                 ),
             ),
         )
@@ -462,6 +462,7 @@ class Files:
         self,
         pattern: str,
         path: str | os.PathLike[str] | Sequence[str | os.PathLike[str]],
+        *,
         glob: str | Sequence[str] | None,
         context: int,
         max_results: int,
@@ -477,13 +478,13 @@ class Files:
             return _fallback_find(
                 pattern,
                 targets,
-                glob,
-                context,
-                max_results,
-                literal,
-                case_sensitive,
-                hidden,
-                ignored,
+                glob=glob,
+                context=context,
+                max_results=max_results,
+                literal=literal,
+                case_sensitive=case_sensitive,
+                hidden=hidden,
+                ignored=ignored,
             )
         flags = []
         if literal:
@@ -543,7 +544,9 @@ class Files:
         if skipped:
             _, listing, _ = await _run(search("-l", "--hidden", "--no-ignore"))
             withheld = listing.splitlines()[:WITHHELD]
-        note = _empty_note(pattern, targets, searched, skipped, glob, withheld)
+        note = _empty_note(
+            pattern, targets, searched, skipped=skipped, glob=glob, withheld=withheld
+        )
         if partial:
             note += "; some files could not be searched"
         return Rows(truncated=clipped or partial, note=note)
@@ -562,13 +565,17 @@ class Files:
         root when it has a /; other text matches anywhere in the path.
         `path` may be one path or a list. Await it: `await files.paths(pattern)`."""
         return Search(
-            "files.paths", lambda: self._paths(pattern, path, glob, max_results, hidden)
+            "files.paths",
+            lambda: self._paths(
+                pattern, path, glob=glob, max_results=max_results, hidden=hidden
+            ),
         )
 
     async def _paths(
         self,
         pattern: str | None,
         path: str | os.PathLike[str] | Sequence[str | os.PathLike[str]],
+        *,
         glob: str | Sequence[str] | None,
         max_results: int,
         hidden: bool,
@@ -719,6 +726,7 @@ def _empty_note(
     pattern: str,
     targets: list[Path],
     searched: int,
+    *,
     skipped: list[str],
     glob: str | Sequence[str] | None,
     withheld: list[str],
@@ -741,6 +749,7 @@ def _empty_note(
 def _fallback_find(
     pattern,
     targets: list[Path],
+    *,
     glob,
     context,
     max_results,
@@ -765,17 +774,29 @@ def _fallback_find(
     withheld = []
     if not (hidden and ignored):
         everything, _ = _fallback_scan(
-            pattern, targets, glob, 0, WITHHELD, literal, case_sensitive, True, True
+            pattern,
+            targets,
+            glob,
+            0,
+            WITHHELD,
+            literal,
+            case_sensitive,
+            hidden=True,
+            ignored=True,
         )
         withheld = [match.path for match in everything]
     skipped = [
         *([] if hidden else ["hidden files"]),
         *([] if ignored else [".gitignore/.ignore rules"]),
     ]
-    return Rows(note=_empty_note(pattern, targets, searched, skipped, glob, withheld))
+    return Rows(
+        note=_empty_note(
+            pattern, targets, searched, skipped=skipped, glob=glob, withheld=withheld
+        )
+    )
 
 
-def _fallback_scan(
+def _fallback_scan(  # noqa: PLR0917  # called positionally by tests
     pattern,
     targets: list[Path],
     glob,
@@ -791,7 +812,7 @@ def _fallback_scan(
     globs = _globs(glob)
     results, matched, searched = [], 0, 0
     for target in targets:
-        for file in _walk(target, hidden, ignored):
+        for file in _walk(target, hidden=hidden, ignored=ignored):
             if not _globbed(file, globs) or _secret(file):
                 continue
             try:
@@ -886,13 +907,13 @@ def _fallback_paths(
     found = [
         str(file)
         for target in targets
-        for file in _walk(target, hidden, ignored=False)
+        for file in _walk(target, hidden=hidden, ignored=False)
         if _globbed(file, globs) and matches(str(file))
     ]
     return Rows(found[:max_results], truncated=len(found) > max_results)
 
 
-def _walk(path: Path, hidden: bool, ignored: bool) -> Iterator[Path]:
+def _walk(path: Path, *, hidden: bool, ignored: bool) -> Iterator[Path]:
     """Files under `path` as ripgrep would search them without ripgrep: hidden
     names and, unless `ignored`, what each directory's .gitignore and .ignore
     leave out (plain patterns; negations are not supported)."""
@@ -917,12 +938,12 @@ def _walk(path: Path, hidden: bool, ignored: bool) -> Iterator[Path]:
             directories[:] = [
                 name
                 for name in directories
-                if not _ignores(rules[root], os.path.join(root, name), True)
+                if not _ignores(rules[root], os.path.join(root, name), directory=True)
             ]
             kept = [
                 name
                 for name in kept
-                if not _ignores(rules[root], os.path.join(root, name), False)
+                if not _ignores(rules[root], os.path.join(root, name), directory=False)
             ]
         for name in sorted(kept):
             yield Path(root) / name
@@ -945,7 +966,7 @@ def _ignore_rules(directory: str) -> list[tuple[str, str, bool]]:
     return found
 
 
-def _ignores(rules: list[tuple[str, str, bool]], path: str, directory: bool) -> bool:
+def _ignores(rules: list[tuple[str, str, bool]], path: str, *, directory: bool) -> bool:
     for base, pattern, directories_only in rules:
         if directories_only and not directory:
             continue

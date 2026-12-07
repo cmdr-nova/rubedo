@@ -125,7 +125,7 @@ class Window(Record):
         max_image_dimension: int | None = None,
         since: str | None = None,
         screenshot_out_file: str | os.PathLike[str] | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Observation:
         return await cua.observe(
             self,
@@ -148,14 +148,22 @@ class Window(Record):
         x2: float,
         y2: float,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         return await cua.zoom(self, x1, y1, x2, y2, timeout=timeout)
 
-    async def focus(self, *, timeout: float = CALL_TIMEOUT) -> Record:
+    async def focus(
+        self,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         return await cua.focus(self, timeout=timeout)
 
-    async def kill(self, *, timeout: float = CALL_TIMEOUT) -> Record:
+    async def kill(
+        self,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         return await cua.kill(self, timeout=timeout)
 
     async def click(
@@ -167,7 +175,7 @@ class Window(Record):
         button: str | None = None,
         count: int | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         return await cua.click(
@@ -189,7 +197,7 @@ class Window(Record):
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         return await cua.double_click(
@@ -209,7 +217,7 @@ class Window(Record):
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         return await cua.right_click(
@@ -227,7 +235,7 @@ class Window(Record):
         x: float,
         y: float,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         return await cua.move(self, x, y, timeout=timeout, **options)
@@ -243,7 +251,7 @@ class Window(Record):
         duration_ms: int | None = None,
         steps: int | None = None,
         button: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         return await cua.drag(
@@ -269,7 +277,7 @@ class Window(Record):
         amount: int | None = None,
         by: str | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         return await cua.scroll(
@@ -294,7 +302,7 @@ class Window(Record):
         x: float | None = None,
         y: float | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         if text is not None and element is None and element_token is None:
@@ -322,7 +330,7 @@ class Window(Record):
         *,
         element: Any = None,
         element_token: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         if value is not None and element is None and element_token is None:
@@ -346,7 +354,7 @@ class Window(Record):
         *,
         modifiers: list[str] | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         return await cua.press_key(
@@ -362,7 +370,7 @@ class Window(Record):
         self,
         *keys: str | list[str] | tuple[str, ...],
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         return await cua.hotkey(
@@ -376,7 +384,7 @@ class Window(Record):
     async def menu(
         self,
         *path: str | list[str] | tuple[str, ...],
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         return await cua.menu(self, *path, timeout=timeout)
 
@@ -387,7 +395,7 @@ class Window(Record):
         width: float,
         height: float,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         return await cua.frame(self, x, y, width, height, timeout=timeout)
 
@@ -398,7 +406,7 @@ class Window(Record):
         timeout_ms: int | None = None,
         stable_samples: int | None = None,
         include_screenshot: bool = False,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         return await cua.verify(
             self,
@@ -736,9 +744,30 @@ def _attach_from_result(
     if raw and attach_media is not None:
         try:
             attach_media(raw)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             warnings.warn(f"screenshot not attached: {error}", stacklevel=2)
     return raw
+
+
+def _resolve_path(path: str | os.PathLike[str]) -> str:
+    return str(Path(path).expanduser().resolve())
+
+
+def _prepare_screenshot_path(
+    screenshot_out_file: str | os.PathLike[str] | None,
+    scratch_dir: str,
+    default_name: str,
+    *,
+    create_parent: bool,
+) -> Path:
+    path = (
+        Path(screenshot_out_file).expanduser().resolve()
+        if screenshot_out_file is not None
+        else Path(scratch_dir) / default_name
+    )
+    if create_parent:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 class _DriverClient:
@@ -759,17 +788,15 @@ class _DriverClient:
         return self._process is not None and self._process.returncode is None
 
     async def _drain_stderr(self, stream: asyncio.StreamReader) -> None:
-        try:
+        with contextlib.suppress(OSError):
             while chunk := await stream.read(4096):
                 self._stderr_tail.extend(chunk)
                 del self._stderr_tail[:-STDERR_TAIL]
-        except Exception:
-            pass
 
     def _stderr_text(self) -> str:
         return bytes(self._stderr_tail).decode("utf-8", errors="replace").strip()
 
-    async def _ensure_started(self, timeout: float) -> None:
+    async def _ensure_started(self, timeout: float) -> None:  # noqa: ASYNC109
         executable, socket = _resolve_config()
         if (
             self._running()
@@ -839,7 +866,11 @@ class _DriverClient:
             raise
 
     async def _rpc(
-        self, method: str, params: dict[str, Any], *, timeout: float
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        timeout: float,  # noqa: ASYNC109
     ) -> dict[str, Any]:
         assert self._process is not None
         assert self._process.stdin is not None
@@ -910,7 +941,11 @@ class _DriverClient:
             ) from None
 
     async def request(
-        self, method: str, params: dict[str, Any], *, timeout: float = CALL_TIMEOUT
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> dict[str, Any]:
         check_timeout(timeout)
         async with self._lock:
@@ -922,7 +957,7 @@ class _DriverClient:
         tool: str,
         arguments: dict[str, Any] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         session_scoped: bool = True,
     ) -> tuple[dict[str, Any], Record]:
         args = dict(arguments or {})
@@ -965,13 +1000,14 @@ class _DriverClient:
             if text:
                 try:
                     parsed = json.loads(text)
+                except json.JSONDecodeError:
+                    record = Record({"text": text})
+                else:
                     record = (
                         cast("Record", _record(parsed))
                         if isinstance(parsed, dict)
                         else Record({"text": text, "value": _record(parsed)})
                     )
-                except Exception:
-                    record = Record({"text": text})
             else:
                 record = Record({})
         return envelope, record
@@ -1187,7 +1223,11 @@ class Cua:
             configured["socket"] = resolved_socket
         return Record({"executable": resolved_exec, "socket": resolved_socket})
 
-    async def tools(self, *, timeout: float = CALL_TIMEOUT) -> list[Record]:
+    async def tools(
+        self,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> list[Record]:
         """List the tools advertised by the running `cua-driver` MCP server."""
         result = await _CLIENT.request("tools/list", {}, timeout=timeout)
         tools = result.get("tools")
@@ -1210,7 +1250,7 @@ class Cua:
         tool: str,
         arguments: dict[str, Any] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **kwargs: Any,
     ) -> Record:
         """Call any `cua-driver` tool by name; keyword arguments merge into
@@ -1225,7 +1265,11 @@ class Cua:
         _attach_from_result(envelope)
         return record
 
-    async def apps(self, *, timeout: float = CALL_TIMEOUT) -> list[Record]:
+    async def apps(
+        self,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> list[Record]:
         """List running and launchable desktop applications (`list_apps`)."""
         _, result = await _CLIENT.call_tool(
             "list_apps", {}, timeout=timeout, session_scoped=False
@@ -1238,7 +1282,7 @@ class Cua:
         pid: int | dict[str, Any] | None = None,
         *,
         on_screen_only: bool | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> list[Window]:
         """List desktop windows as bound `Window` handles, optionally filtered
         to one `pid`."""
@@ -1268,7 +1312,7 @@ class Cua:
         pid: int | None = None,
         on_screen_only: bool | None = None,
         exact: bool = False,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Window:
         """Return a bound `Window` handle from a record, `(pid, window_id)`,
         or a window search."""
@@ -1338,7 +1382,7 @@ class Cua:
         urls: list[str] | None = None,
         creates_new_application_instance: bool | None = None,
         additional_arguments: list[str] | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Launch an application in the background without stealing focus
@@ -1397,7 +1441,7 @@ class Cua:
         max_image_dimension: int | None = None,
         since: str | None = None,
         screenshot_out_file: str | os.PathLike[str] | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Observation:
         """Snapshot one window (`get_window_state`) and attach its screenshot
         to the cell."""
@@ -1423,13 +1467,14 @@ class Cua:
             scratch_dir = tempfile.TemporaryDirectory(prefix="albedo-cua-")
         try:
             with albedo_trace.unobserved():
-                out_path = (
-                    Path(screenshot_out_file).expanduser().resolve()
-                    if screenshot_out_file is not None
-                    else Path(scratch_dir.name) / "window.png"
+                out_path = await asyncio.to_thread(
+                    _prepare_screenshot_path,
+                    screenshot_out_file,
+                    scratch_dir.name,
+                    "window.png",
+                    create_parent=bool(include_screenshot),
                 )
                 if include_screenshot:
-                    out_path.parent.mkdir(parents=True, exist_ok=True)
                     args["screenshot_out_file"] = str(out_path)
             envelope, result = await _CLIENT.call_tool(
                 "get_window_state", args, timeout=timeout
@@ -1450,7 +1495,7 @@ class Cua:
         *,
         max_image_dimension: int | None = None,
         screenshot_out_file: str | os.PathLike[str] | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Observation:
         """Capture the primary desktop (`get_desktop_state`) and attach its
         screenshot."""
@@ -1461,12 +1506,13 @@ class Cua:
             scratch_dir = tempfile.TemporaryDirectory(prefix="albedo-cua-")
         try:
             with albedo_trace.unobserved():
-                out_path = (
-                    Path(screenshot_out_file).expanduser().resolve()
-                    if screenshot_out_file is not None
-                    else Path(scratch_dir.name) / "desktop.png"
+                out_path = await asyncio.to_thread(
+                    _prepare_screenshot_path,
+                    screenshot_out_file,
+                    scratch_dir.name,
+                    "desktop.png",
+                    create_parent=True,
                 )
-                out_path.parent.mkdir(parents=True, exist_ok=True)
                 args["screenshot_out_file"] = str(out_path)
             envelope, result = await _CLIENT.call_tool(
                 "get_desktop_state", args, timeout=timeout
@@ -1490,7 +1536,7 @@ class Cua:
         y2: float,
         *,
         window_id: int | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Crop `[x1, y1, x2, y2]` of a window at native retina resolution
         (`zoom`) and attach it."""
@@ -1515,7 +1561,7 @@ class Cua:
         target: Any,
         *,
         window_id: int | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Bring an application or window to the foreground (`bring_to_front`)."""
         pid, wid = _pid_and_optional_wid(target, window_id)
@@ -1529,7 +1575,7 @@ class Cua:
         self,
         target: Any,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Terminate an application process by `pid` or window/app record
         (`kill_app`)."""
@@ -1548,7 +1594,7 @@ class Cua:
         include_text: bool = True,
         file_path: str | os.PathLike[str] | None = None,
         image_path: str | os.PathLike[str] | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Read the system clipboard (`clipboard_read`), or write `text` /
         `file_path` / `image_path` (`clipboard_write`)."""
@@ -1565,9 +1611,9 @@ class Cua:
         if text is not None:
             args["text"] = str(text)
         if file_path is not None:
-            args["file_path"] = str(Path(file_path).expanduser().resolve())
+            args["file_path"] = await asyncio.to_thread(_resolve_path, file_path)
         if image_path is not None:
-            args["image_path"] = str(Path(image_path).expanduser().resolve())
+            args["image_path"] = await asyncio.to_thread(_resolve_path, image_path)
         _, result = await _CLIENT.call_tool("clipboard_write", args, timeout=timeout)
         return result
 
@@ -1576,7 +1622,7 @@ class Cua:
         *,
         prompt: bool = False,
         probe_direct_capture: bool | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Inspect Accessibility and Screen Recording grants (`check_permissions`)."""
         args: dict[str, Any] = {
@@ -1592,7 +1638,7 @@ class Cua:
         *,
         include: list[str] | None = None,
         skip: list[str] | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Run `cua-driver` health checks (`health_report`)."""
         args: dict[str, Any] = {}
@@ -1610,11 +1656,11 @@ class Cua:
         record_video: bool = False,
         include_accessibility_tree: bool = True,
         state_timeout_ms: int | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Start per-turn trajectory and optional ScreenCaptureKit MP4
         recording (`start_recording`)."""
-        resolved_dir = str(Path(output_dir).expanduser().resolve())
+        resolved_dir = await asyncio.to_thread(_resolve_path, output_dir)
         args: dict[str, Any] = {
             "output_dir": resolved_dir,
             "record_video": bool(record_video),
@@ -1625,7 +1671,11 @@ class Cua:
         _, result = await _CLIENT.call_tool("start_recording", args, timeout=timeout)
         return result
 
-    async def stop_recording(self, *, timeout: float = CALL_TIMEOUT) -> Record:
+    async def stop_recording(
+        self,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         """Stop active trajectory/video recording and flush artifacts
         (`stop_recording`)."""
         _, result = await _CLIENT.call_tool(
@@ -1635,7 +1685,11 @@ class Cua:
         )
         return result
 
-    async def recording_state(self, *, timeout: float = CALL_TIMEOUT) -> Record:
+    async def recording_state(
+        self,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         """Inspect current trajectory/video recording status (`get_recording_state`)."""
         _, result = await _CLIENT.call_tool(
             "get_recording_state",
@@ -1667,7 +1721,7 @@ class Cua:
         button: str | None = None,
         count: int | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Click an `element_token` (or element record) or `(x, y)` on `target`."""
@@ -1709,7 +1763,7 @@ class Cua:
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         spec = _target_spec(target)
@@ -1759,7 +1813,7 @@ class Cua:
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Double-click an element or `(x, y)` on `target` (`double_click`)."""
@@ -1782,7 +1836,7 @@ class Cua:
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Right-click an element or `(x, y)` on `target` (`right_click`)."""
@@ -1803,7 +1857,7 @@ class Cua:
         x: float,
         y: float,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Move the agent cursor to `(x, y)` on `target` (`move_cursor`)."""
@@ -1829,7 +1883,7 @@ class Cua:
         duration_ms: int | None = None,
         steps: int | None = None,
         button: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Drag from `(from_x, from_y)` to `(to_x, to_y)` on `target` (`drag`)."""
@@ -1863,7 +1917,7 @@ class Cua:
         amount: int | None = None,
         by: str | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Scroll `up`, `down`, `left`, or `right` at `(x, y)` on `target`
@@ -1895,7 +1949,7 @@ class Cua:
         x: float | None = None,
         y: float | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Insert `text` into `target` (optionally addressing `element` or `(x, y)`)."""
@@ -1923,7 +1977,7 @@ class Cua:
         *,
         element: Any = None,
         element_token: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Set a native control's value by `element_token` (`set_value`)."""
@@ -1955,7 +2009,7 @@ class Cua:
         *,
         modifiers: list[str] | None = None,
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Send one key press to `target` (`press_key`)."""
@@ -1977,7 +2031,7 @@ class Cua:
         target: Any,
         *keys: str | list[str] | tuple[str, ...],
         delivery_mode: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **options: Any,
     ) -> Record:
         """Send a multi-key chord (at least 2 keys, e.g. `'cmd', 's'`) to
@@ -2006,7 +2060,7 @@ class Cua:
         target: Any,
         *path: str | list[str] | tuple[str, ...],
         window_id: int | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Invoke an application menu path such as `'File', 'Save'` (`invoke_menu`)."""
         pid, wid = _window_ids(target, window_id)
@@ -2038,7 +2092,7 @@ class Cua:
         height: float,
         *,
         window_id: int | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Set a top-level window's geometry (`set_window_frame`)."""
         pid, wid = _window_ids(target, window_id)
@@ -2065,7 +2119,7 @@ class Cua:
         timeout_ms: int | None = None,
         stable_samples: int | None = None,
         include_screenshot: bool = False,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Check 1..8 postcondition predicates against a window (`verify_state`)."""
         pid, wid = _window_ids(target, window_id)

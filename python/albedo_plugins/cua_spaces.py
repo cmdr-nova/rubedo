@@ -417,18 +417,18 @@ def _bootstrap() -> _Schema:
         g + "FileDescriptorProto",
         F("name", 1, STRING),
         F("package", 2, STRING),
-        F("dependency", 3, STRING, True),
-        F("message_type", 4, MESSAGE, True, g + "DescriptorProto"),
-        F("enum_type", 5, MESSAGE, True, g + "EnumDescriptorProto"),
-        F("service", 6, MESSAGE, True, g + "ServiceDescriptorProto"),
+        F("dependency", 3, STRING, repeated=True),
+        F("message_type", 4, MESSAGE, repeated=True, type_name=g + "DescriptorProto"),
+        F("enum_type", 5, MESSAGE, repeated=True, type_name=g + "EnumDescriptorProto"),
+        F("service", 6, MESSAGE, repeated=True, type_name=g + "ServiceDescriptorProto"),
     )
     schema.define(
         g + "DescriptorProto",
         F("name", 1, STRING),
-        F("field", 2, MESSAGE, True, g + "FieldDescriptorProto"),
-        F("nested_type", 3, MESSAGE, True, g + "DescriptorProto"),
-        F("enum_type", 4, MESSAGE, True, g + "EnumDescriptorProto"),
-        F("options", 7, MESSAGE, False, g + "MessageOptions"),
+        F("field", 2, MESSAGE, repeated=True, type_name=g + "FieldDescriptorProto"),
+        F("nested_type", 3, MESSAGE, repeated=True, type_name=g + "DescriptorProto"),
+        F("enum_type", 4, MESSAGE, repeated=True, type_name=g + "EnumDescriptorProto"),
+        F("options", 7, MESSAGE, type_name=g + "MessageOptions"),
     )
     schema.define(g + "MessageOptions", F("map_entry", 7, BOOL))
     schema.define(
@@ -443,7 +443,7 @@ def _bootstrap() -> _Schema:
     schema.define(
         g + "EnumDescriptorProto",
         F("name", 1, STRING),
-        F("value", 2, MESSAGE, True, g + "EnumValueDescriptorProto"),
+        F("value", 2, MESSAGE, repeated=True, type_name=g + "EnumValueDescriptorProto"),
     )
     schema.define(
         g + "EnumValueDescriptorProto", F("name", 1, STRING), F("number", 2, INT32)
@@ -451,7 +451,7 @@ def _bootstrap() -> _Schema:
     schema.define(
         g + "ServiceDescriptorProto",
         F("name", 1, STRING),
-        F("method", 2, MESSAGE, True, g + "MethodDescriptorProto"),
+        F("method", 2, MESSAGE, repeated=True, type_name=g + "MethodDescriptorProto"),
     )
     schema.define(
         g + "MethodDescriptorProto",
@@ -467,15 +467,22 @@ def _bootstrap() -> _Schema:
     )
     schema.define(
         r + "ServerReflectionResponse",
-        F("file_descriptor_response", 4, MESSAGE, False, r + "FileDescriptorResponse"),
-        F("list_services_response", 6, MESSAGE, False, r + "ListServiceResponse"),
-        F("error_response", 7, MESSAGE, False, r + "ErrorResponse"),
+        F(
+            "file_descriptor_response",
+            4,
+            MESSAGE,
+            type_name=r + "FileDescriptorResponse",
+        ),
+        F("list_services_response", 6, MESSAGE, type_name=r + "ListServiceResponse"),
+        F("error_response", 7, MESSAGE, type_name=r + "ErrorResponse"),
     )
     schema.define(
-        r + "FileDescriptorResponse", F("file_descriptor_proto", 1, BYTES, True)
+        r + "FileDescriptorResponse",
+        F("file_descriptor_proto", 1, BYTES, repeated=True),
     )
     schema.define(
-        r + "ListServiceResponse", F("service", 1, MESSAGE, True, r + "ServiceResponse")
+        r + "ListServiceResponse",
+        F("service", 1, MESSAGE, repeated=True, type_name=r + "ServiceResponse"),
     )
     schema.define(r + "ServiceResponse", F("name", 1, STRING))
     schema.define(
@@ -485,7 +492,7 @@ def _bootstrap() -> _Schema:
         ".google.rpc.Status",
         F("code", 1, INT32),
         F("message", 2, STRING),
-        F("details", 3, MESSAGE, True, g + "Any"),
+        F("details", 3, MESSAGE, repeated=True, type_name=g + "Any"),
     )
     schema.define(g + "Any", F("type_url", 1, STRING), F("value", 2, BYTES))
     return schema
@@ -728,7 +735,7 @@ class Endpoint:
         while self._idle:
             await self._idle.pop()[0].close()
 
-    async def _open(self, timeout: float) -> _Channel:
+    async def _open(self, timeout: float) -> _Channel:  # noqa: ASYNC109
         if self.via is None:
             parts = urllib.parse.urlsplit(self.url)
             reader, writer = await asyncio.wait_for(
@@ -764,7 +771,7 @@ class Endpoint:
             raise
         return _TunnelChannel(ws)
 
-    async def _checkout(self, timeout: float) -> _Connection:
+    async def _checkout(self, timeout: float) -> _Connection:  # noqa: ASYNC109
         """An idle connection the peer has not closed, or a new one."""
         while self._idle:
             connection, since = self._idle.pop()
@@ -782,7 +789,7 @@ class Endpoint:
         headers: Mapping[str, str] | None = None,
         *,
         read_only: bool = False,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> tuple[int, dict[str, str], bytes]:
         """One HTTP/1.1 exchange with this spacesd, on a kept-alive connection
         when one is idle.
@@ -846,7 +853,12 @@ class Endpoint:
     def _auth(self) -> dict[str, str]:
         return {"authorization": f"Bearer {self.token}"} if self.token else {}
 
-    async def _grpc(self, path: str, payload: bytes, timeout: float) -> list[bytes]:
+    async def _grpc(
+        self,
+        path: str,
+        payload: bytes,
+        timeout: float,  # noqa: ASYNC109
+    ) -> list[bytes]:
         status, headers, body = await self.request(
             "POST",
             "/" + path,
@@ -874,7 +886,11 @@ class Endpoint:
             raise failure
         return messages
 
-    async def _reflect(self, request: dict[str, str], timeout: float) -> None:
+    async def _reflect(
+        self,
+        request: dict[str, str],
+        timeout: float,  # noqa: ASYNC109
+    ) -> None:
         pending: list[dict[str, str]] = [request]
         while pending:
             payload = BOOTSTRAP.encode(
@@ -900,7 +916,12 @@ class Endpoint:
                     if imported not in self.schema.files:
                         pending.append({"file_by_filename": imported})
 
-    async def method(self, name: str, *, timeout: float = CALL_TIMEOUT) -> _Method:
+    async def method(
+        self,
+        name: str,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> _Method:
         """The method `Service/Method` (package cua.env.v1 unless given),
         described by reflection."""
         path = name.lstrip("/")
@@ -927,7 +948,7 @@ class Endpoint:
         name: str,
         request: Mapping[str, Any] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> list[dict[str, Any]]:
         """Every response message of one call; a unary call answers with one."""
         method = await self.method(name, timeout=timeout)
@@ -939,7 +960,7 @@ class Endpoint:
             for raw in await self._grpc(method.path, payload, timeout)
         ]
 
-    async def _check_protocol(self, timeout: float) -> None:
+    async def _check_protocol(self, timeout: float) -> None:  # noqa: ASYNC109
         """Read the server's protocol once; raise on every call while it is
         incompatible."""
         if self.protocol is None:
@@ -1123,7 +1144,7 @@ class Space(Record):
         method: str,
         request: Mapping[str, Any] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **fields: Any,
     ) -> Any:
         """Call any cua.env.v1 RPC (`'ComputerService/Screenshot'`) with proto
@@ -1135,7 +1156,11 @@ class Space(Record):
             _record(answers[0]) if len(answers) == 1 else [_record(a) for a in answers]
         )
 
-    async def caps(self, *, timeout: float = CALL_TIMEOUT) -> Record:
+    async def caps(
+        self,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         """SystemService.GetCapabilities: version, OS, displays and features."""
         return await self.call("SystemService/GetCapabilities", timeout=timeout)
 
@@ -1146,7 +1171,7 @@ class Space(Record):
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         user: str | None = None,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Run program with args (no shell) and wait; returns exit_code,
         stdout, stderr, timed_out, signal."""
@@ -1190,7 +1215,7 @@ class Space(Record):
         *,
         max_dimension: int | None = None,
         attach: bool = True,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Screenshot:
         """Capture the primary display as PNG and attach it; later input uses
         its pixel coordinates."""
@@ -1210,7 +1235,7 @@ class Space(Record):
         if attach and shot and attach_media is not None:
             try:
                 attach_media(bytes(shot))
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 warnings.warn(f"screenshot not attached: {error}", stacklevel=2)
         return shot
 
@@ -1220,7 +1245,10 @@ class Space(Record):
         return {"space": "screen"}
 
     async def _pointer(
-        self, action: str, body: dict[str, Any], timeout: float
+        self,
+        action: str,
+        body: dict[str, Any],
+        timeout: float,  # noqa: ASYNC109
     ) -> Record:
         return await self.call(
             "ComputerService/Pointer",
@@ -1229,7 +1257,10 @@ class Space(Record):
         )
 
     async def _keyboard(
-        self, action: str, body: dict[str, Any], timeout: float
+        self,
+        action: str,
+        body: dict[str, Any],
+        timeout: float,  # noqa: ASYNC109
     ) -> Record:
         return await self.call(
             "ComputerService/Keyboard", {"target": {}, action: body}, timeout=timeout
@@ -1242,7 +1273,7 @@ class Space(Record):
         *,
         button: str = "left",
         count: int = 1,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Click at x, y: pixels of this handle's latest screenshot, else
         screen points."""
@@ -1250,17 +1281,29 @@ class Space(Record):
         return await self._pointer("click", body, timeout)
 
     async def double_click(
-        self, x: float, y: float, *, timeout: float = CALL_TIMEOUT
+        self,
+        x: float,
+        y: float,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         return await self.click(x, y, count=2, timeout=timeout)
 
     async def right_click(
-        self, x: float, y: float, *, timeout: float = CALL_TIMEOUT
+        self,
+        x: float,
+        y: float,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         return await self.click(x, y, button="right", timeout=timeout)
 
     async def move(
-        self, x: float, y: float, *, timeout: float = CALL_TIMEOUT
+        self,
+        x: float,
+        y: float,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         return await self._pointer("move", {"position": _point(x, y)}, timeout)
 
@@ -1271,7 +1314,7 @@ class Space(Record):
         to_x: float,
         to_y: float,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         body = {"from": _point(from_x, from_y), "to": _point(to_x, to_y)}
         return await self._pointer("drag", body, timeout)
@@ -1283,7 +1326,7 @@ class Space(Record):
         *,
         direction: str = "down",
         amount: int = 3,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Scroll `amount` lines at x, y; direction is down, up, left or right."""
         if direction not in SCROLL:
@@ -1300,22 +1343,41 @@ class Space(Record):
         }
         return await self._pointer("scroll", body, timeout)
 
-    async def type_text(self, text: str, *, timeout: float = CALL_TIMEOUT) -> Record:
+    async def type_text(
+        self,
+        text: str,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         """Type text into the focused window; newlines are typed as Enter."""
         return await self._keyboard("type", {"text": text}, timeout)
 
-    async def press_key(self, key: str, *, timeout: float = CALL_TIMEOUT) -> Record:
+    async def press_key(
+        self,
+        key: str,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         """Press one key: a name (enter, escape, tab, f5, arrow_up, ...) or a
         single character."""
         return await self._keyboard("press", {"key": _key(key)}, timeout)
 
-    async def hotkey(self, *keys: str, timeout: float = CALL_TIMEOUT) -> Record:
+    async def hotkey(
+        self,
+        *keys: str,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         """Press a chord such as hotkey("ctrl", "shift", "t")."""
         return await self._keyboard(
             "hotkey", {"keys": [_key(k) for k in keys]}, timeout
         )
 
-    async def _signed(self, path: str, method: str, timeout: float) -> str:
+    async def _signed(
+        self,
+        path: str,
+        method: str,
+        timeout: float,  # noqa: ASYNC109
+    ) -> str:
         request = {
             "path": path,
             "method": method,
@@ -1333,15 +1395,18 @@ class Space(Record):
         source: str | os.PathLike[str] | bytes,
         path: str,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Copy a local file (or bytes) to `path` in the Space; returns path,
         size and sha256."""
-        data = (
-            bytes(source)
-            if isinstance(source, (bytes, bytearray, memoryview))
-            else Path(source).expanduser().read_bytes()
-        )
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            data = bytes(source)
+        else:
+
+            def _read() -> bytes:
+                return Path(source).expanduser().read_bytes()
+
+            data = await asyncio.to_thread(_read)
         url = await self._signed(path, "PUT", timeout)
         status, _, body = await self._reach().request(
             "PUT",
@@ -1367,7 +1432,7 @@ class Space(Record):
         path: str,
         dest: str | os.PathLike[str] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> bytes | Path:
         """The bytes of `path` in the Space, or the local file written when
         `dest` is given."""
@@ -1383,9 +1448,13 @@ class Space(Record):
             )
         if dest is None:
             return body
-        target = Path(dest).expanduser()
-        target.write_bytes(body)
-        return target.resolve()
+
+        def _write() -> Path:
+            target = Path(dest).expanduser()
+            target.write_bytes(body)
+            return target.resolve()
+
+        return await asyncio.to_thread(_write)
 
     def _owner(self) -> Computer:
         if self._computer is None:
@@ -1395,13 +1464,25 @@ class Space(Record):
             )
         return self._computer
 
-    async def start(self, *, timeout: float = CREATE_TIMEOUT) -> Record:
+    async def start(
+        self,
+        *,
+        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         return await self._owner().start(self, timeout=timeout)
 
-    async def stop(self, *, timeout: float = CREATE_TIMEOUT) -> Record:
+    async def stop(
+        self,
+        *,
+        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         return await self._owner().stop(self, timeout=timeout)
 
-    async def remove(self, *, timeout: float = CREATE_TIMEOUT) -> Record:
+    async def remove(
+        self,
+        *,
+        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         return await self._owner().remove(self, timeout=timeout)
 
 
@@ -1425,7 +1506,7 @@ class Computer(Record):
         method: str,
         request: Mapping[str, Any] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **fields: Any,
     ) -> Any:
         """Call any cua.env.v1 RPC on the computer itself (its own desktop,
@@ -1437,7 +1518,11 @@ class Computer(Record):
             _record(answers[0]) if len(answers) == 1 else [_record(a) for a in answers]
         )
 
-    async def caps(self, *, timeout: float = CALL_TIMEOUT) -> Record:
+    async def caps(
+        self,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> Record:
         return await self.call("SystemService/GetCapabilities", timeout=timeout)
 
     def _space(self, info: Mapping[str, Any]) -> Space:
@@ -1451,7 +1536,11 @@ class Computer(Record):
             computer=self,
         )
 
-    async def spaces(self, *, timeout: float = CALL_TIMEOUT) -> list[Space]:
+    async def spaces(
+        self,
+        *,
+        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+    ) -> list[Space]:
         """The Spaces this computer provides (HostSpacesService.GetHostSpaces)."""
         answer = (
             await self._endpoint.call(
@@ -1481,7 +1570,7 @@ class Computer(Record):
         disk_gb: int | None = None,
         headless: bool | None = None,
         env: Mapping[str, str] | None = None,
-        timeout: float = CREATE_TIMEOUT,
+        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
     ) -> Space:
         """Create a Space on this computer, reached through its tunnel;
         returns its handle when ready."""
@@ -1507,28 +1596,43 @@ class Computer(Record):
             self._route(made["name"], made["direct_port"], made.get("direct_token", ""))
         return self._space(made)
 
-    async def _power(self, space: Space | str, on: bool, timeout: float) -> Record:
+    async def _power(
+        self,
+        space: Space | str,
+        *,
+        on: bool,
+        timeout: float,  # noqa: ASYNC109
+    ) -> Record:
         request = {"space": _space_ref(space), "on": on}
         return await self.call(
             "HostSpacesService/SetHostSpacePower", request, timeout=timeout
         )
 
     async def start(
-        self, space: Space | str, *, timeout: float = CREATE_TIMEOUT
+        self,
+        space: Space | str,
+        *,
+        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Boot or resume a Space; returns its state, how it powers off, and
         a message."""
-        return await self._power(space, True, timeout)
+        return await self._power(space, on=True, timeout=timeout)
 
     async def stop(
-        self, space: Space | str, *, timeout: float = CREATE_TIMEOUT
+        self,
+        space: Space | str,
+        *,
+        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Turn a Space off, keeping its disk; returns its state, power mode
         and a message."""
-        return await self._power(space, False, timeout)
+        return await self._power(space, on=False, timeout=timeout)
 
     async def remove(
-        self, space: Space | str, *, timeout: float = CREATE_TIMEOUT
+        self,
+        space: Space | str,
+        *,
+        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Delete a Space and its sandbox (HostSpacesService.DeleteHostSpace)."""
         ref = _space_ref(space)
@@ -1560,7 +1664,11 @@ class Spaces:
         )
         return Computer(name, url, found)
 
-    async def computers(self, *, timeout: float = 10.0) -> list[Computer]:
+    async def computers(
+        self,
+        *,
+        timeout: float = 10.0,  # noqa: ASYNC109
+    ) -> list[Computer]:
         """The configured computers, each with online, hostname, os and
         version, or its error."""
 
@@ -1568,7 +1676,7 @@ class Spaces:
             computer = self.computer(name)
             try:
                 caps = await computer.caps(timeout=timeout)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 computer.update(online=False, error=str(error))
             else:
                 os_info = caps.get("os", {})

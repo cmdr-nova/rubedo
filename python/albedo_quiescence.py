@@ -92,5 +92,5 @@ class Quiescence:
             ):
                 return False
             return not any(check() for check in self.owns)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False

@@ -58,7 +58,7 @@ class TCPProxy:
                 except ConnectionResetError, BrokenPipeError:
                     # SSE readers close after their first complete page.
                     pass
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001
                     owner.errors.append(str(error))
 
         class Server(socketserver.ThreadingTCPServer):
@@ -253,7 +253,7 @@ class Recordings:
                     for offset in range(0, len(body), 1024):
                         self.wfile.write(body[offset : offset + 1024])
                         self.wfile.flush()
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001
                     owner.errors.append(str(error))
                     # A non-retryable status stops the product transport from
                     # repeating an unavailable or quota-limited measurement.
@@ -288,7 +288,7 @@ class Recordings:
         finally:
             connection.close()
 
-    def close(self, complete=True):
+    def close(self, *, complete=True):
         """Stop serving. Only a scenario that completed is checked for unused
         responses and recorded; a failed one keeps its own error."""
         self.proxy.close()

@@ -533,7 +533,7 @@ class SocketLink:
             if self.attached_hook is not None:
                 try:  # noqa: SIM105
                     self.attached_hook()
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass  # a hook's fault never ends the link
             while True:
                 message = read_frame(connection.recv)

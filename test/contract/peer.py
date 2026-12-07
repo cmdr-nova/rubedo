@@ -31,7 +31,7 @@ def main() -> int:
             module = importlib.import_module(request["contract"])
             op = module.PYTHON_OPS[request["op"]]
             answer: object = {"results": op(request["cases"])}
-        except Exception:
+        except Exception:  # noqa: BLE001
             answer = {"error": traceback.format_exc()}
         write_message(answers, answer)
 

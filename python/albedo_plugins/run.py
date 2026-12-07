@@ -232,6 +232,7 @@ Data = str | bytes | os.PathLike[str]
 async def spawn(
     argv: list[str],
     capture: OutputCapture,
+    *,
     cwd: str | None,
     env: dict[str, str] | None,
     stdin: Data | None,
@@ -245,7 +246,7 @@ async def spawn(
         argv = [TASKPOLICY, "-c", "utility", *argv]
     with contextlib.ExitStack() as stack:
         file = (
-            stack.enter_context(Path(stdin).open("rb"))
+            stack.enter_context(await asyncio.to_thread(Path(stdin).open, "rb"))
             if isinstance(stdin, os.PathLike)
             else None
         )
@@ -430,7 +431,15 @@ class Job(JobOutput):
         feed: Feed | None,
     ) -> Command:
         self._starting = True
-        return await spawn(self.argv, self.capture, cwd, env, stdin, self.outlet, feed)
+        return await spawn(
+            self.argv,
+            self.capture,
+            cwd=cwd,
+            env=env,
+            stdin=stdin,
+            outlet=self.outlet,
+            feed=feed,
+        )
 
     def _reader(self) -> Feed:
         """A feed of this job's output for another job's stdin: what it wrote
@@ -550,7 +559,7 @@ class Job(JobOutput):
         self.claim()
         return process
 
-    async def _run(self, timeout: float) -> Job:
+    async def _run(self, timeout: float) -> Job:  # noqa: ASYNC109
         try:
             process = self.process = await self._spawn()
             await asyncio.wait_for(asyncio.shield(process.exited), timeout)
@@ -559,7 +568,7 @@ class Job(JobOutput):
             self.timed_out = True
         except asyncio.CancelledError:
             pass
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001  # record spawn/runtime failure in capture
             self.capture.write(f"{type(error).__name__}: {error}\n")
         finally:
             self.outlet.close()
@@ -648,15 +657,15 @@ class Job(JobOutput):
             self._read = True
         return self.exit_code
 
-    def text(self, check: bool = True) -> PendingText:
+    def text(self, *, check: bool = True) -> PendingText:
         """Wait for the job and return its whole output as plain text: escape
         codes dropped, a redrawn line at its last draw. A job that exits
         nonzero or times out raises JobFailed with its last lines, unless
         check=False. A slice taken before the await applies to the text, so
         `await job.text()[-2000:]` is its last 2000 characters."""
-        return PendingText(lambda: self._text(check))
+        return PendingText(lambda: self._text(check=check))
 
-    async def _text(self, check: bool) -> Text:
+    async def _text(self, *, check: bool) -> Text:
         await self
         output = plain(self.read())
         if check and (self.exit_code != 0 or self.timed_out):
@@ -664,7 +673,9 @@ class Job(JobOutput):
         return Text(output)
 
     async def wait_for(
-        self, pattern: str | re.Pattern[str], timeout: float = 60
+        self,
+        pattern: str | re.Pattern[str],
+        timeout: float = 60,  # noqa: ASYNC109
     ) -> Text:
         """Wait until a line of output contains `pattern` (text, or a compiled
         regex) and return that line; output already written counts. Raises
@@ -683,7 +694,7 @@ class Job(JobOutput):
             finished = self.task.done()
             try:
                 _, scanned, chunk = read_window(
-                    self.capture, scanned, OUTPUT_PREVIEW, finished
+                    self.capture, scanned, OUTPUT_PREVIEW, finished=finished
                 )
             except LookupError:
                 # Past retention: carry on from what is still kept.
@@ -774,7 +785,7 @@ class Job(JobOutput):
                 await asyncio.shield(self.task)
         return ending
 
-    async def _stop(self, exited: bool = False) -> albedo_proc.Termination:
+    async def _stop(self, *, exited: bool = False) -> albedo_proc.Termination:
         """End the group; once the command `exited` on its own, what a process
         that left the group still parents stays with that process."""
         if self.termination is not None and self.termination.gone:
@@ -782,24 +793,26 @@ class Job(JobOutput):
         if self.ending is None or self.ending.done():
             if self.process is None and not self._starting:
                 self.spawning.cancel()
-            self.ending = supervising(self._end_process_group(exited))
+            self.ending = supervising(self._end_process_group(exited=exited))
         return await asyncio.shield(self.ending)
 
-    async def _end_process_group(self, exited: bool) -> albedo_proc.Termination:
+    async def _end_process_group(self, *, exited: bool) -> albedo_proc.Termination:
         process = self.process
         try:
             if process is None:
                 process = await self._spawn()
-        except (Exception, asyncio.CancelledError) as error:
+        except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001
             ending = albedo_proc.Termination(
-                None, (), True, (f"spawn failed: {error}",)
+                None, (), gone=True, failures=(f"spawn failed: {error}",)
             )
         else:
             group = self.claim()
             ending = (
-                await albedo_proc.end(group, exited)
+                await albedo_proc.end(group, leave_adopted=exited)
                 if group is not None
-                else albedo_proc.Termination(None, (), True, ("process never started",))
+                else albedo_proc.Termination(
+                    None, (), gone=True, failures=("process never started",)
+                )
             )
         self.termination = ending
         release(self)
@@ -869,7 +882,7 @@ class Job(JobOutput):
         job.timed_out = bool(saved["timed_out"])
         job.duration = float(saved["duration"])
         job.started = loop.time() - (time.time() - float(saved["started"]))
-        job.termination = albedo_proc.Termination(None, (), True)
+        job.termination = albedo_proc.Termination(None, (), gone=True)
         job.ending, job._done, job._remote = None, None, None
         job._awaited, job._waiters, job._starting = True, 0, False
         job._read = bool(saved["read"])
@@ -899,14 +912,14 @@ def _revive(
     id: str,
     command: str,
     exit_code: int | None,
-    timed_out: bool,
+    timed_out: bool,  # noqa: FBT001  # pickle __reduce__ passes args positionally
     duration: float | None,
 ) -> Job | EndedJob:
     job = jobs.get(id)
     return (
         job
         if job is not None
-        else EndedJob(id, command, exit_code, timed_out, duration)
+        else EndedJob(id, command, exit_code, timed_out=timed_out, duration=duration)
     )
 
 
@@ -919,6 +932,7 @@ class EndedJob:
         id: str,
         command: str,
         exit_code: int | None,
+        *,
         timed_out: bool,
         duration: float | None,
     ) -> None:
@@ -957,7 +971,7 @@ def supervising[Result](
     """A task of the job's own supervision. The cell's context reaches it, but
     the cell's interrupt does not: it would end the job instead of the await."""
     context = contextvars.copy_context()
-    context.run(albedo_proc.SUPERVISING.set, True)
+    context.run(albedo_proc.SUPERVISING.set, True)  # noqa: FBT003  # ContextVar.set is positional-only
     return loop.create_task(coroutine, context=context)
 
 
@@ -1080,7 +1094,10 @@ async def view_jobs(request: dict[str, object]) -> dict[str, object] | None:
         return None
     offset, limit = request.get("offset"), cast("int", request["limit"])
     start, end, text = read_window(
-        job.capture, cast("int | None", offset), limit, job.duration is not None
+        job.capture,
+        cast("int | None", offset),
+        limit,
+        finished=job.duration is not None,
     )
     return {
         "ok": True,
@@ -1137,7 +1154,7 @@ async def _announce() -> None:
                     {"key": posted, **notice([job._facts() for job in batch])},
                 )
                 break
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001  # notice delivery boundary
                 # The daemon may have stored it before the call broke off; the
                 # same key stores it once.
                 if getattr(error, "code", "") in ("not_found", "unknown"):

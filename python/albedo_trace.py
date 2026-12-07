@@ -67,15 +67,15 @@ def command(args: object) -> str:
 # Records how a noted call ended: whether it worked, and what the person
 # watching sees of its result.
 class Done(Protocol):
-    def __call__(self, ok: bool = True, detail: str = "") -> None: ...
+    def __call__(self, *, ok: bool = True, detail: str = "") -> None: ...
 
 
-def _ignored(ok: bool = True, detail: str = "") -> None:
+def _ignored(*, ok: bool = True, detail: str = "") -> None:
     return None
 
 
 class Trace:
-    def __init__(self, snapshots: bool = False) -> None:
+    def __init__(self, *, snapshots: bool = False) -> None:
         self.snapshots = snapshots
         self.activities: dict[tuple[str, str], dict[str, object]] = {}
         self.before: dict[str, str | SnapshotState] = {}
@@ -92,7 +92,7 @@ class Trace:
         entry: dict[str, object] = {"kind": kind, "target": target}
         started = time.monotonic()
 
-        def done(ok: bool = True, detail: str = "") -> None:
+        def done(*, ok: bool = True, detail: str = "") -> None:
             if self.sealed:
                 return
             entry["ms"] = round((time.monotonic() - started) * 1000)
@@ -209,8 +209,8 @@ class Trace:
 
                 lines = list(
                     difflib.unified_diff(
-                        (old_text or "").splitlines(True),
-                        after.splitlines(True),
+                        (old_text or "").splitlines(keepends=True),
+                        after.splitlines(keepends=True),
                         fromfile=path,
                         tofile=path,
                     )
@@ -361,7 +361,8 @@ async def noted[Result](
     if not judge:
         done()
     else:
-        done(*judge(result))
+        ok, judged_detail = judge(result)
+        done(ok=ok, detail=judged_detail)
     return result
 
 
@@ -401,7 +402,7 @@ def install(get_capture: Callable[[], TracedCapture | None]) -> None:
                     capture.trace.activity("list", path)
             elif event == "subprocess.Popen":
                 capture.trace.activity("run", command(args[1]))
-        except Exception:
+        except Exception:  # noqa: BLE001
             if not capture.trace.sealed:
                 capture.trace.truncated = True
         finally:

@@ -266,7 +266,7 @@ class PublicationTests(unittest.TestCase):
             with patch.object(imagegen_module, "os", storage):
                 try:
                     outcome = run(host, generate)
-                except (Exception, asyncio.CancelledError) as error:
+                except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001
                     outcome = error
             after = files(root)
             added = {name: data for name, data in after.items() if name not in before}

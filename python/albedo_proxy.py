@@ -112,7 +112,7 @@ async def open_connection(
     route: Route | None,
     *,
     tls: bool = False,
-    timeout: float = 15,
+    timeout: float = 15,  # noqa: ASYNC109
     limit: int = 65536,
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     async with asyncio.timeout(timeout):
@@ -121,7 +121,7 @@ async def open_connection(
                 host, port, ssl=tls or None, limit=limit
             )
         sock = await asyncio.to_thread(open_socket, host, port, route, timeout)
-        sock.setblocking(False)
+        sock.setblocking(False)  # noqa: FBT003
         return await asyncio.open_connection(
             sock=sock,
             ssl=tls or None,

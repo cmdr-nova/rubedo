@@ -189,7 +189,7 @@ class View:
             reply = await self.send(method, params, session)
         except ConnectionLost:
             return None
-        except Exception as exc:  # a closed socket, or a refused send
+        except Exception as exc:  # noqa: BLE001  # a closed socket, or a refused send
             await self.error(f"{method} failed: {exc}")
             return None
         error = reply.get("error")
@@ -232,7 +232,7 @@ class View:
         except ConnectionClosed as exc:
             detail = f"the browser closed: {exc}"
             self.gone = True
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             detail = f"the browser connection failed: {exc}"
             self.gone = True
         finally:
@@ -750,7 +750,7 @@ async def run(arguments: list[str]) -> int:
         ws = await SimpleWebSocketClient.connect(
             endpoint, timeout=10, max_message_bytes=MAX_FRAME
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         await out.packet(FRAME_GONE, f"could not reach the browser: {exc}".encode())
         return 0
     view = View(ws, out)
@@ -766,7 +766,7 @@ async def run(arguments: list[str]) -> int:
         await view.report_closed("the browser view ended")
         try:  # noqa: SIM105
             await ws.close()
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
     return 0
 

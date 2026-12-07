@@ -261,7 +261,7 @@ async def cleanup() -> None:
             result = close()
             if inspect.isawaitable(result):
                 await result
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             # a disconnected owner must not prevent other cleanup callbacks
             with contextlib.suppress(OSError, ValueError):
                 send(
@@ -311,7 +311,7 @@ def die() -> None:
         # cleanup() catches each callback's own errors, so this is the
         # deadline: a callback ran long, or a cell held the loop throughout.
         failure = f"plugin cleanup did not finish within {CLEANUP_DEADLINE} s"
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001
         failure = f"{type(error).__name__}: {error}"
     if failure is not None:
         # the owner disconnected; it independently tracks our groups
@@ -390,7 +390,7 @@ def claim_reply(message: albedo_api.CellClaim) -> dict[str, object]:
 def reader() -> None:
     try:  # noqa: SIM105
         LINK.serve(receive)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     die()
 
@@ -458,7 +458,7 @@ def guard_memory() -> None:
                     if isinstance(LINK, albedo_link.SocketLink)
                     else (),
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001, S112
             continue  # an allocation failed at the limit: sample again
 
 
@@ -904,7 +904,7 @@ class Output:
         if notify is not None:
             try:  # noqa: SIM105
                 notify()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass  # a plugin's bookkeeping must not fail the read
         return result
 
@@ -1027,7 +1027,7 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
             raise KeyboardInterrupt()
 
 
-async def bounded[T](call: Callable[[], Awaitable[T]], timeout: float) -> T:
+async def bounded[T](call: Callable[[], Awaitable[T]], timeout: float) -> T:  # noqa: ASYNC109
     """`await call()`, ended with TimeoutError after `timeout` seconds even
     while it holds the loop. The deadline fires on the alarm thread that ends
     cells: an awaiting call is cancelled, and synchronous code is interrupted
@@ -1148,7 +1148,7 @@ def _raise_syntax(source: str, filename: str, node: ast.AST, message: str) -> No
 
 
 def _raise_tool(
-    source: str, filename: str, node: ast.AST, name: str, deleting: bool = False
+    source: str, filename: str, node: ast.AST, name: str, *, deleting: bool = False
 ) -> None:
     message = _cannot_delete_tool(name) if deleting else _cannot_assign_tool(name)
     _raise_syntax(source, filename, node, message)
@@ -1442,7 +1442,11 @@ def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             if node.id in protected:
                 _raise_tool(
-                    source, filename, node, node.id, isinstance(node.ctx, ast.Del)
+                    source,
+                    filename,
+                    node,
+                    node.id,
+                    deleting=isinstance(node.ctx, ast.Del),
                 )
         elif isinstance(node, ast.ExceptHandler):
             if node.name in protected:
@@ -1488,7 +1492,12 @@ def remember_source(source: str, filename: str) -> None:
     """Lets inspect.getsource read what a cell defined, as for a file: a filter
     or a callback saves its own source that way. linecache keeps an entry with
     no mtime through checkcache; the oldest cells' entries are dropped."""
-    linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
+    linecache.cache[filename] = (
+        len(source),
+        None,
+        source.splitlines(keepends=True),
+        filename,
+    )
     CELL_SOURCES.pop(filename, None)
     CELL_SOURCES[filename] = None
     while len(CELL_SOURCES) > CELL_SOURCES_LIMIT:
@@ -1656,6 +1665,7 @@ def capture_definitions(
 async def evaluate(
     source: str,
     cell_id: str,
+    *,
     durable: bool = False,
     on_started: Callable[[], None] | None = None,
 ) -> object:
@@ -1834,9 +1844,9 @@ class Cells:
         error: BaseException | None = None
         status = "ok"
         try:
-            value = await evaluate(cell["source"], cell["id"], True)
+            value = await evaluate(cell["source"], cell["id"], durable=True)
             text = "" if value is None else show(value)
-        except BaseException as failure:
+        except BaseException as failure:  # noqa: BLE001
             error = failure
             status = (
                 "interrupted"
@@ -1951,7 +1961,7 @@ def save_kernel(path: str) -> dict[str, object]:
         except albedo_api.PartialSave as partial:
             plugins[name] = partial.state
             lost.extend(f"{name}: {part}" for part in partial.lost)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             # Lost like before it could be saved; the reason reaches the daemon.
             lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
     return {
@@ -1995,7 +2005,7 @@ def restore_kernel(saved: object) -> list[str]:
         if name in plugins:
             try:
                 restore(plugins[name], captures)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
     return lost
 
@@ -2014,7 +2024,7 @@ def snapshot(path: str) -> dict[str, object]:
     changes = CHANGES
     kernel = save_kernel(path)
     state = albedo_state.save_state(
-        path, NAMESPACE, DEFINITIONS, INJECTED, kernel, record_death
+        path, NAMESPACE, DEFINITIONS, INJECTED, kernel, log=record_death
     )
     state["output_lost"] = kernel["lost"]
     written = file_id(path)
@@ -2048,8 +2058,8 @@ def state_reply(
                 NAMESPACE,
                 DEFINITIONS,
                 restore_kernel,
-                message.get("originals"),
-                record_death,
+                archive=message.get("originals"),
+                log=record_death,
             )
         )
         if message["type"] != "snapshot":
@@ -2349,14 +2359,16 @@ def _make_chain(
                 if not callable(call):
                     raise TypeError(f"owner invoke {name!r} is not callable")
                 value = call(*args, **kwargs)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 ok, value = False, error
         made[call_id] = (ok, value)
         outcomes.append((call_id, ok, value, base))
     return outcomes
 
 
-async def _finish_chained(call_id: str, ok: bool, value: object, base: object) -> None:
+async def _finish_chained(
+    call_id: str, *, ok: bool, value: object, base: object
+) -> None:
     """Settle and answer one chained call, the way serve_invoke answers its own."""
     future = PENDING_OBJECTS.get(call_id)
     failure: BaseException | None = None
@@ -2374,7 +2386,7 @@ async def _finish_chained(call_id: str, ok: bool, value: object, base: object) -
             else None
         )
         reply = _invoke_reply(call_id, result, state)
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001
         failure = error
         reply = _failed_reply(call_id, error)
     finally:
@@ -2467,7 +2479,7 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
                 chained = _make_chain(call_id, (True, result), chain)
             if isinstance(getattr(result, "capture", None), Capture):
                 state = _mirror_state(result)
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001
         failure = error
         reply = _failed_reply(call_id, error)
     else:
@@ -2484,7 +2496,7 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
         # with it, since what it was to be made on never existed.
         chained = [(entry["id"], False, failure, None) for entry in entries]
     for chained_id, ok, value, base in chained:
-        _ = LOOP.create_task(_finish_chained(chained_id, ok, value, base))
+        _ = LOOP.create_task(_finish_chained(chained_id, ok=ok, value=value, base=base))
 
 
 def cancel_cell(id: str, *, quiet: bool = False) -> bool:
@@ -2532,7 +2544,7 @@ async def serve_job_stop(job_id: str) -> None:
             if res is not None:
                 answer = {"type": "job_stop", "id": job_id, **res}
                 break
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             answer = {
                 "type": "job_stop",
                 "id": job_id,
@@ -2610,7 +2622,7 @@ async def view_background_cells(msg: dict[str, object]) -> dict[str, object] | N
         cast("Capture", e["capture"]),
         cast("int | None", msg.get("offset")),
         cast("int", msg["limit"]),
-        e["state"] != "running",
+        finished=e["state"] != "running",
     )
     return {
         "ok": True,
@@ -2686,7 +2698,7 @@ async def serve_job_view(message: dict[str, object]) -> None:
         except LookupError as error:
             answer = {"ok": False, "code": "lost", "error": str(error)}
             break
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             answer = {"ok": False, "code": "failed", "error": str(error).lower()}
             break
         if res is None:
@@ -2724,7 +2736,7 @@ async def serve_event_handler(
     other handlers, which keeps an event frame's mistake from ending a cell."""
     try:
         await handler(message)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         name = getattr(handler, "__qualname__", repr(handler))
         print(
             f"[event {message.get('name')!r} handler {name} failed: "
@@ -2821,7 +2833,7 @@ async def announce_cells() -> None:
                     {"key": posted, "display": display, "text": text},
                 )
                 break
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 # The daemon may have stored it before the call broke off; the
                 # same key stores it once.
                 if getattr(error, "code", "") == "unknown":
@@ -2933,7 +2945,7 @@ async def save_for_restart() -> str:
             state = snapshot(path)
         if "error" in state:
             raise RuntimeError(str(state["error"]))
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         return (
             "the variables last saved to disk (saving them now failed:"
             f" {fault_description(error)})"
@@ -2970,7 +2982,10 @@ async def execute_cell(
         if capture.interruption:
             raise asyncio.CancelledError()
         result = await evaluate(
-            message["code"], capture.id, message.get("durable", False), on_started
+            message["code"],
+            capture.id,
+            durable=message.get("durable", False),
+            on_started=on_started,
         )
         if result is not None:
             value = show(result)
@@ -2989,7 +3004,7 @@ async def execute_cell(
                 "del large variables, gc.collect(), or work in smaller pieces.]\n"
             )
             capture.write(unblocked_note())
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001
         status = "error"
         failed = getattr(error, "_albedo_cell_id", capture.id)
         if isinstance(error, MemoryError):
@@ -3018,7 +3033,7 @@ async def execute_cell(
         # cell's status or end the kernel.
         try:
             moved = albedo_spill.relieve(NAMESPACE, INJECTED)
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             moved = (
                 f"[large values were not moved to disk: {fault_description(error)}]\n"
             )
@@ -3035,7 +3050,7 @@ async def execute_cell(
             HELD_PAST_CAP.add(capture.id)
         try:
             deliver_trace(capture, message["code"])
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             capture.write(
                 f"\n[file-change trace not delivered: {fault_description(error)}]\n"
             )
@@ -3054,7 +3069,7 @@ async def execute_cell(
         }
         tail.close()
         return result
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001
         return failed_outcome(capture, error)
 
 
@@ -3073,7 +3088,7 @@ async def finish_background(
             HELD_PAST_CAP.discard(message["id"])
             capture.write(held_note(STAYING))
             reread_output(done, capture)
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001
         done["output"] = str(done.get("output", "")) + (
             "\n[background result formatting failed: "
             + fault_description(error)
@@ -3093,7 +3108,7 @@ async def finish_background(
             try:
                 capture.write(warning)
                 reread_output(done, capture)
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001
                 done["output"] = str(done.get("output", "")) + (
                     "\n[background result formatting failed: "
                     + fault_description(error)
@@ -3133,7 +3148,7 @@ async def journal_result(id: str, done: dict[str, object]) -> str | None:
                 return str(error)
             retried = True
             resend_clips(done)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             return str(error)
 
 
@@ -3201,14 +3216,14 @@ def cell_outcome(
     clears and the kernel goes on serving."""
     try:
         return task.result()
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001
         return failed_outcome(capture, error)
 
 
 def fault_description(error: BaseException) -> str:
     try:
         return repr(error)
-    except BaseException:
+    except BaseException:  # noqa: BLE001
         return "unprintable finalization error"
 
 
@@ -3645,7 +3660,7 @@ def main() -> None:
     )
     try:
         LOOP.run_until_complete(albedo_api.load_plugins(modules, api, NAMESPACE))
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         send({"type": "startup_error", "message": str(error)})
         flush(5.0)
         die()

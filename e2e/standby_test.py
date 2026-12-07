@@ -109,7 +109,7 @@ class StandbyTests(unittest.TestCase):
         def boot(daemon):
             try:
                 daemon.boot()
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001
                 failures.append(error)
 
         threads = [threading.Thread(target=boot, args=(daemon,)) for daemon in racers]

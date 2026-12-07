@@ -308,35 +308,39 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
     async def test_workspace_python_sees_host_packages_after_locked_packages(
         self,
     ) -> None:
-        workspace = Path(self.workspace, "working directory")
-        workspace.mkdir()
-        host_env = workspace / "host venv"
-        subprocess.run(
-            ["uv", "venv", "--python", sys.executable, str(host_env)],
-            check=True,
-            capture_output=True,
-        )
-        host_python = host_env / "bin/python"
-        site = Path(
-            subprocess.check_output(
-                [
-                    host_python,
-                    "-c",
-                    "import sysconfig; print(sysconfig.get_path('purelib'))",
-                ],
-                text=True,
-            ).strip()
-        )
-        (site / "host_only.py").write_text("value = 'from selected venv'\n")
-        (site / "dill.py").write_text("raise RuntimeError('unlocked host dill')\n")
-        extra_site = workspace / "nix packages" / "site-packages"
-        extra_site.mkdir(parents=True)
-        (extra_site / "nix_only.py").write_text(
-            "value = 'from another site directory'\n"
-        )
-        (site / "nix_paths.pth").write_text(
-            f"import site; site.addsitedir({str(extra_site)!r})\n"
-        )
+        def prepare_workspace() -> tuple[Path, Path]:
+            workspace = Path(self.workspace, "working directory")
+            workspace.mkdir()
+            host_env = workspace / "host venv"
+            subprocess.run(
+                ["uv", "venv", "--python", sys.executable, str(host_env)],
+                check=True,
+                capture_output=True,
+            )
+            host_python = host_env / "bin/python"
+            site = Path(
+                subprocess.check_output(
+                    [
+                        host_python,
+                        "-c",
+                        "import sysconfig; print(sysconfig.get_path('purelib'))",
+                    ],
+                    text=True,
+                ).strip()
+            )
+            (site / "host_only.py").write_text("value = 'from selected venv'\n")
+            (site / "dill.py").write_text("raise RuntimeError('unlocked host dill')\n")
+            extra_site = workspace / "nix packages" / "site-packages"
+            extra_site.mkdir(parents=True)
+            (extra_site / "nix_only.py").write_text(
+                "value = 'from another site directory'\n"
+            )
+            (site / "nix_paths.pth").write_text(
+                f"import site; site.addsitedir({str(extra_site)!r})\n"
+            )
+            return workspace, workspace.resolve()
+
+        workspace, resolved_workspace = await asyncio.to_thread(prepare_workspace)
         candidate = "./host venv/bin/python"
         rem = await self.remote.connect(python=candidate, remote_cwd=str(workspace))
         self.addAsyncCleanup(rem.close)
@@ -354,7 +358,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         )
         await job
         cwd, host_value, extra_value, dill_file = job.tail().splitlines()
-        self.assertEqual(Path(cwd), workspace.resolve())
+        self.assertEqual(Path(cwd), resolved_workspace)
         self.assertEqual(host_value, "from selected venv")
         self.assertEqual(extra_value, "from another site directory")
         env = Path(str(result["executable"])).parents[1]
@@ -390,7 +394,8 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         workspace = Path(self.workspace)
         venvs = [workspace / name for name in ("first", "second")]
         for venv in venvs:
-            subprocess.run(
+            await asyncio.to_thread(
+                subprocess.run,
                 ["uv", "venv", "--python", sys.executable, str(venv)],
                 check=True,
                 capture_output=True,
@@ -603,7 +608,10 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         # text must travel on stdin rather than in the remote command.
         content = "".join(f"line {index} ü\n" for index in range(150_000))
         await rem.write("big.lock", content)
-        self.assertEqual(Path(self.workspace, "big.lock").read_text(), content)
+        self.assertEqual(
+            await asyncio.to_thread(Path(self.workspace, "big.lock").read_text),
+            content,
+        )
         self.assertEqual(await rem.read("big.lock"), content)
 
     async def test_binary_stdin_and_bytes_writes_cross_intact(self):
@@ -627,10 +635,16 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         count, digest = job.tail().split()
         self.assertEqual(int(count), len(payload))
         self.assertEqual(digest, hashlib.sha256(payload).hexdigest())
-        self.assertEqual(Path(self.workspace, "sink.bin").read_bytes(), payload)
+        self.assertEqual(
+            await asyncio.to_thread(Path(self.workspace, "sink.bin").read_bytes),
+            payload,
+        )
         blob = b"\x00\xff\xfe" + bytes(range(256))
         await rem.write("blob.bin", blob)
-        self.assertEqual(Path(self.workspace, "blob.bin").read_bytes(), blob)
+        self.assertEqual(
+            await asyncio.to_thread(Path(self.workspace, "blob.bin").read_bytes),
+            blob,
+        )
         # A binary read decoded with errors="replace", so a PNG came back as
         # U+FFFD text and the model fell back to base64 through a capped read.
         self.assertEqual(await rem.read("blob.bin"), blob)
@@ -674,8 +688,12 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
     async def test_remote_jobs_pipe_and_read_lines_like_local_ones(self):
         rem = await self.connect()
         self.addCleanup(rem.close)
-        Path(self.workspace, "sub").mkdir()
-        Path(self.workspace, "sub", "notes.txt").write_text("b\na\nb\n")
+
+        def write_notes() -> None:
+            Path(self.workspace, "sub").mkdir()
+            Path(self.workspace, "sub", "notes.txt").write_text("b\na\nb\n")
+
+        await asyncio.to_thread(write_notes)
         job = (
             await rem.run("cat", "notes.txt", cwd="sub").pipe("sort").pipe("uniq", "-c")
         )
@@ -729,7 +747,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             "for pipes or shell syntax use rem.shell('git log --oneline | rg fix')",
             warning.getvalue(),
         )
-        Path(self.workspace, "sub").mkdir()
+        await asyncio.to_thread(Path(self.workspace, "sub").mkdir)
         parity = rem.run(
             sys.executable,
             "-c",
@@ -937,7 +955,7 @@ async def outcome(call, *args, **kwargs) -> tuple[str, object]:
         value = call(*args, **kwargs)
         if inspect.isawaitable(value):
             value = await value
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         # A remote refusal arrives as RemoteExecutionError naming the
         # remote one.
         return ("refused", getattr(error, "ename", type(error).__name__))
@@ -1095,7 +1113,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         saved = Path(await job.save(str(self.workspace / f"saved-{label}")))
         observed = {
             "exit": (job.exit_code, job.timed_out),
-            "saved": saved.read_bytes() == data,
+            "saved": (await asyncio.to_thread(saved.read_bytes)) == data,
             "whole": await outcome(job.read),
         }
         for offset, limit in reads:
@@ -1188,7 +1206,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
             await over
             try:
                 await over.pipe(sys.executable, "-c", count)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 return piped.strip(), str(error)
             raise AssertionError("a late pipe past the replay limit was accepted")
 
@@ -1316,7 +1334,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
                 value = call(*args, **kwargs)
                 if inspect.isawaitable(value):
                     await value
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 self.assertIn(message, str(error))
             else:
                 self.fail("accepted incomplete output")
@@ -1334,14 +1352,16 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
 
         async def live_spill():
             live = local_run.run(sys.executable, "-c", program)
-            while live.capture.seen < 2097152:
+            while live.capture.seen < 2097152:  # noqa: ASYNC110  # polling subprocess output bytes
                 await asyncio.sleep(0.01)
             self.assertIsNone(live.duration)
             self.assertEqual(live.read(offset=1048576 - 2, limit=10), "x" * 10)
             await refuses(live.save, protected, message="await job")
             spill = captured(live).spill
             assert spill is not None
-            self.assertEqual(Path(spill).stat().st_mode & 0o077, 0)
+            self.assertEqual(
+                (await asyncio.to_thread(Path(spill).stat)).st_mode & 0o077, 0
+            )
             # The disk fails after a whole prefix reached the spill.
             with patch.object(
                 captured(live)._spill_file, "write", side_effect=OSError("disk full")
@@ -1380,9 +1400,9 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
             assert path is not None
             spill = Path(path)
             if damage == "shorten":
-                spill.write_bytes(b"short")
+                await asyncio.to_thread(spill.write_bytes, b"short")
             else:
-                spill.unlink()
+                await asyncio.to_thread(spill.unlink)
             message = "incomplete" if damage == "shorten" else "No such file"
             before = set(self.workspace.iterdir())
             await refuses(job.read, offset=1048576, limit=10, message=message)

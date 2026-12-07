@@ -14,7 +14,11 @@ class Rows(ReadyList[Any]):
     Like Text, it may be awaited or used directly."""
 
     def __init__(
-        self, items: Iterable[object] = (), truncated: bool = False, note: str = ""
+        self,
+        items: Iterable[object] = (),
+        *,
+        truncated: bool = False,
+        note: str = "",
     ) -> None:
         super().__init__(items)
         self.truncated = truncated

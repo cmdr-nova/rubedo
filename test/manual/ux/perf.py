@@ -35,7 +35,7 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 PERFORMANCE = (
     "TaskDuration",
@@ -304,7 +304,7 @@ async def profile(ui: Any, seconds: float, path: str | Path) -> list[tuple[str, 
     await cdp.send("Profiler.start", {})
     await asyncio.sleep(seconds)
     found = (await cdp.send("Profiler.stop", {}))["profile"]
-    Path(path).write_text(json.dumps(found))
+    await asyncio.to_thread(Path(path).write_text, json.dumps(found))
     return hot(found)
 
 
@@ -319,6 +319,14 @@ def hot(found: dict[str, Any], count: int = 20) -> list[tuple[str, float]]:
     return [(k, round(v / 1000, 1)) for k, v in spent.most_common(count)]
 
 
+_PY_DIR = str(Path(__file__).resolve().parents[3] / "python")
+
+
+def _open_write(target: Path) -> TextIO:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target.open("w")
+
+
 async def snapshot(ui: Any, path: str | Path) -> Path:
     """Write a heap snapshot to path after a forced collection. The chunks go
     straight to the file, so the kernel never holds the whole snapshot.
@@ -327,13 +335,12 @@ async def snapshot(ui: Any, path: str | Path) -> Path:
     renderer malloc for the rest of this page's life. Take snapshots last, or
     call `await perf.fresh_browser(ui)` before measuring native memory again.
     """
-    py_dir = str(Path(__file__).resolve().parents[3] / "python")
-    if py_dir not in sys.path:
-        sys.path.insert(0, py_dir)
+    if _PY_DIR not in sys.path:
+        sys.path.insert(0, _PY_DIR)
     from albedo_plugins.browser.errors import WaitTimeout
 
     cdp, path = ui.page.cdp, Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+
     await cdp.send("HeapProfiler.enable", {})
     await cdp.send("HeapProfiler.collectGarbage", {})
     chunks = cdp.connection.subscribe(
@@ -343,16 +350,20 @@ async def snapshot(ui: Any, path: str | Path) -> Path:
         max_bytes=1 << 30,
     )
     try:
-        with path.open("w") as out:
+        out = await asyncio.to_thread(_open_write, path)
+        try:
             taking = asyncio.create_task(
                 cdp.send("HeapProfiler.takeHeapSnapshot", {"reportProgress": False})
             )
             while not taking.done() or not chunks._queue.empty():
                 try:
-                    out.write((await chunks.next(timeout=1))["chunk"])
+                    chunk = (await chunks.next(timeout=1))["chunk"]
+                    await asyncio.to_thread(out.write, chunk)
                 except WaitTimeout:
                     continue
             await taking
+        finally:
+            await asyncio.to_thread(out.close)
     finally:
         chunks.close()
     return path
@@ -386,7 +397,7 @@ async def _capture_trace(
         target = temporary = Path(raw_name)
     else:
         target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
     done = cdp.connection.subscribe(
         "Tracing.tracingComplete", cdp.session_id, capacity=4, max_bytes=1 << 16
     )
@@ -404,19 +415,22 @@ async def _capture_trace(
         await action(cdp)
         await cdp.send("Tracing.end", {})
         stream = (await done.next(timeout=120))["stream"]
-        with target.open("w") as out:
+        out = await asyncio.to_thread(_open_write, target)
+        try:
             while True:
                 chunk = await cdp.send("IO.read", {"handle": stream, "size": 1 << 20})
-                out.write(chunk["data"])
+                await asyncio.to_thread(out.write, chunk["data"])
                 if chunk.get("eof"):
                     break
+        finally:
+            await asyncio.to_thread(out.close)
         await cdp.send("IO.close", {"handle": stream})
-        parsed = json.loads(target.read_text())
+        parsed = json.loads(await asyncio.to_thread(target.read_text))
         return parsed["traceEvents"] if isinstance(parsed, dict) else parsed
     finally:
         done.close()
         if temporary is not None:
-            temporary.unlink(missing_ok=True)
+            await asyncio.to_thread(temporary.unlink, missing_ok=True)
 
 
 async def breakdown(

@@ -82,6 +82,7 @@ class Capture:
         self,
         id: str,
         kind: str = "cell",
+        *,
         text_only: bool = False,
         media: tuple[str, ...] = (),
         max_fps: float | None = None,

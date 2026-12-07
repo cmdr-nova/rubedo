@@ -9,6 +9,7 @@ tokens, which a command line would show to every process on the host.
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -82,7 +83,7 @@ class SimpleWebSocketClient:
         url: str,
         *,
         headers: dict[str, str] | None = None,
-        timeout: float = 15,
+        timeout: float = 15,  # noqa: ASYNC109
         max_message_bytes: int = 16 * 1024 * 1024,
         proxy: albedo_proxy.Route | None = None,
     ) -> SimpleWebSocketClient:
@@ -234,13 +235,11 @@ class SimpleWebSocketClient:
                 self.close_reason = reason
                 self._closed = True
                 if not self._close_sent:
-                    try:
+                    with contextlib.suppress(OSError, RuntimeError):
                         self._close_sent = True
                         self.writer.write(frame(CLOSE, b""))
                         await self.writer.drain()
                         self.writer.close()
-                    except Exception:
-                        pass
                 raise ConnectionClosed(code, reason)
             elif opcode == PING:
                 self.writer.write(frame(PONG, payload))
@@ -272,14 +271,12 @@ class SimpleWebSocketClient:
         self._closed = True
         if not self._close_sent:
             self._close_sent = True
-            try:
+            with contextlib.suppress(OSError, RuntimeError, struct.error):
                 payload = struct.pack("!H", code) + reason.encode("utf-8")[:123]
                 self.writer.write(frame(CLOSE, payload))
                 await self.writer.drain()
                 self.writer.close()
                 await self.writer.wait_closed()
-            except Exception:
-                pass
 
 
 async def bridge(

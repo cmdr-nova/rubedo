@@ -22,7 +22,7 @@ from inspect_support import Inspection, inspection_node  # noqa: E402
 from manual.agent_density import linux_home, processes  # noqa: E402
 
 
-def tree(app, others=False):
+def tree(app, *, others=False):
     items = processes(app, others)
     items.extend(
         {"pid": command.pid, "kind": "cli"}
@@ -424,7 +424,7 @@ class Measurement:
         while not self.done.wait(0.5):
             try:
                 self.writes.sample()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 self.errors.append(str(error))
                 return
 
@@ -445,7 +445,7 @@ class Measurement:
                     for kind, value in kinds.items():
                         self.peak_kinds[kind] = max(self.peak_kinds.get(kind, 0), value)
                     self.samples += 1
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 self.errors.append(str(error))
                 return
             self.done.wait(max(0, 0.05 - (time.monotonic() - started)))

@@ -23,7 +23,7 @@ import albedo_proc
 POLL_SECONDS = 5
 
 
-def main(pgid: int, leader: str, profile: Path, lock: Path, temporary: bool) -> None:
+def main(pgid: int, leader: str, profile: Path, lock: Path, *, temporary: bool) -> None:
     group = albedo_proc.Group(pgid, leader or None)
     while True:
         ready, _, _ = select.select([0], [], [], POLL_SECONDS)
@@ -46,5 +46,5 @@ if __name__ == "__main__":
         sys.argv[2],
         Path(sys.argv[3]),
         Path(sys.argv[4]),
-        sys.argv[5] == "temporary",
+        temporary=sys.argv[5] == "temporary",
     )

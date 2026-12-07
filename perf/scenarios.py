@@ -342,7 +342,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
         if meter:
             checkpoints.append({"label": label, "count": count, **meter.retained()})
 
-    def turn(session, prompt, ordinal, measure=True, timeout=180, replies=None):
+    def turn(session, prompt, ordinal, *, measure=True, timeout=180, replies=None):
         """One prompt to idle. Wire bytes are counted for every turn; memory
         (a full GC before and after, and the peak between) only when measured.
         With `replies`, the turn waits until the replay has sent that many
@@ -470,7 +470,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             releases = ReleaseLog(app.home / "daemon.log")
             for i, prompt in enumerate(prompts, 1):
                 measured = measured_turn(name, i)
-                turn(session, prompt, i, measured)
+                turn(session, prompt, i, measure=measured)
                 if name == "kernel" and meter and i == 1:
                     # Releases count from before the read that saw this
                     # kernel: one already under way is logged after it.

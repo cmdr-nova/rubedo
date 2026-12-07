@@ -111,7 +111,7 @@ async def serve() -> None:
                 "ok": True,
                 **await supervise_async(message["request"]),
             }
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
         print(json.dumps({"id": identity, "answer": reply}), flush=True)
 
@@ -128,7 +128,7 @@ def main(request: str) -> int:
     try:
         answer: dict[str, object] = {"ok": True, **supervise(json.loads(request))}
         status = 0
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         answer = {"ok": False, "error": f"{type(error).__name__}: {error}"}
         status = 2
     print(json.dumps(answer))

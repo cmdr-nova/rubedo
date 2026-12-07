@@ -91,7 +91,7 @@ class Browser:
             return await self._attach_new(target_id, owned=owned, prerender=prerender)
 
     async def _attach_target(
-        self, target_id: str, prerender: bool
+        self, target_id: str, *, prerender: bool
     ) -> tuple[str, str | None]:
         """Attach to a page, through its tab when it should be allowed to prerender.
 
@@ -142,7 +142,7 @@ class Browser:
     async def _attach_new(
         self, target_id: str, *, owned: bool = False, prerender: bool = False
     ) -> Page:
-        sid, tab = await self._attach_target(target_id, prerender)
+        sid, tab = await self._attach_target(target_id, prerender=prerender)
         page = Page(self, target_id, sid, owned=owned, tab=tab)
         self._pages[target_id] = page
         self._routes[sid] = page
@@ -160,7 +160,7 @@ class Browser:
                     {"sessionId": tab or sid},
                     timeout=2,
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
             raise
         return page
@@ -322,7 +322,7 @@ class Browser:
 async def connect(
     endpoint: str | None = None,
     *,
-    timeout: float = 15,
+    timeout: float = 15,  # noqa: ASYNC109
     headers: dict[str, str] | None = None,
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
     _view: bool = True,

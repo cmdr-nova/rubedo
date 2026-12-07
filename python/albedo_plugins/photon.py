@@ -17,7 +17,7 @@ class Photon:
             args["key"] = key
         return cast("str", await host("photon.send", args))
 
-    async def reply(self, message_ref: str, text: str, thread: bool = False) -> str:
+    async def reply(self, message_ref: str, text: str, *, thread: bool = False) -> str:
         """Reply to an incoming iMessage in the paired chat; return the sent GUID.
 
         thread=True shows the reply under the message it answers.

@@ -4,6 +4,7 @@ Daemon scenarios use an already isolated environment and cannot exercise the
 manual kit's environment selection or expose its captured subprocess errors.
 """
 
+import asyncio
 import importlib
 import json
 import os
@@ -287,8 +288,12 @@ class PerfHelpersTest(unittest.IsolatedAsyncioTestCase):
         async def fake_build(target: Path | str | None = None) -> Path:
             assert target is not None
             path = Path(target)
-            path.mkdir(parents=True, exist_ok=True)
-            (path / "index.html").write_text("<!doctype html>")
+
+            def write_dist() -> None:
+                path.mkdir(parents=True, exist_ok=True)
+                (path / "index.html").write_text("<!doctype html>")
+
+            await asyncio.to_thread(write_dist)
             built_paths.append(path)
             return path
 

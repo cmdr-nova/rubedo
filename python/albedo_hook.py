@@ -83,7 +83,7 @@ class Call:
         }
 
 
-def said(answer: dict[str, object], after: bool = False) -> list[str]:
+def said(answer: dict[str, object], *, after: bool = False) -> list[str]:
     lines = [
         str(text)
         for key in ("notes", "context")
@@ -99,7 +99,7 @@ def ask_now(method: str, args: dict[str, object]) -> dict[str, object]:
         return {}
     try:
         answer = host_now(method, args)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         return {"notes": [f"hooks failed open: {error}"]}
     return answer if isinstance(answer, dict) else {}
 
@@ -109,7 +109,7 @@ async def ask(method: str, args: dict[str, object]) -> dict[str, object]:
         return {}
     try:
         answer = await host(method, args)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         return {"notes": [f"hooks failed open: {error}"]}
     return answer if isinstance(answer, dict) else {}
 
@@ -130,7 +130,7 @@ async def after_async(call: Call, output: str) -> list[str]:
     return said(await ask("hook.called", call.outcome(output)), after=True)
 
 
-async def job_ended(call: Call, exit_code: int | None, timed_out: bool) -> str:
+async def job_ended(call: Call, exit_code: int | None, timed_out: bool) -> str:  # noqa: FBT001
     """Reports a finished job; answers what the hooks said, for its output."""
     outcome = as_json({"exit_code": exit_code, "timed_out": timed_out})
     return "".join(f"{line}\n" for line in await after_async(call, outcome))

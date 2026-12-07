@@ -110,12 +110,13 @@ class SavedJobWindowTest(unittest.TestCase):
         expected = []
         for offset, limit in requests:
             try:
-                start, end, text = read_window(revived, offset, limit, True)
+                start, end, text = read_window(revived, offset, limit, finished=True)
                 expected.append([start, end, text])
                 # A capture still in memory pages identically where it kept the bytes.
                 with contextlib.suppress(LookupError):
                     self.assertEqual(
-                        read_window(live, offset, limit, True), (start, end, text)
+                        read_window(live, offset, limit, finished=True),
+                        (start, end, text),
                     )
             except LookupError:
                 expected.append("lost")

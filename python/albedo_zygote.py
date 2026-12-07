@@ -94,7 +94,7 @@ def main(path: str, modules: list[str]) -> None:
                     listener.close()
                     try:
                         child(connection, bundle)
-                    except BaseException:
+                    except BaseException:  # noqa: BLE001
                         traceback.print_exc()
                         os._exit(1)
                     os._exit(0)

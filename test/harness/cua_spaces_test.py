@@ -350,7 +350,7 @@ class _Scripted(spaces.Endpoint):
         super().__init__("http://127.0.0.1:9", None)
         self.channels, self.opened = channels, 0
 
-    async def _open(self, timeout: float):
+    async def _open(self, timeout: float):  # noqa: ASYNC109
         self.opened += 1
         return self.channels.pop(0)
 

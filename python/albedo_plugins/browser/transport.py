@@ -95,7 +95,7 @@ class Subscription:
         self,
         *,
         where: Callable[[JSON], bool] | None = None,
-        timeout: float = 10,
+        timeout: float = 10,  # noqa: ASYNC109
     ) -> JSON:
         """Return one payload. A predicate consumes unmatched events on this stream."""
         positive(timeout, "timeout")
@@ -159,7 +159,7 @@ class Connection:
         cls,
         url: str,
         *,
-        timeout: float = 15,
+        timeout: float = 15,  # noqa: ASYNC109
         headers: dict[str, str] | None = None,
         max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
     ) -> Connection:
@@ -210,7 +210,7 @@ class Connection:
         params: JSON | None = None,
         *,
         session_id: str | None = None,
-        timeout: float | None = None,
+        timeout: float | None = None,  # noqa: ASYNC109
     ) -> JSON:
         duration = positive(self.timeout if timeout is None else timeout, "timeout")
         if self._closed is not None:
@@ -311,7 +311,7 @@ class Connection:
                         sub._push(params, len(raw))
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             details: JSON = {
                 "cause": type(exc).__name__,
                 "max_message_bytes": self.max_message_bytes,
@@ -366,7 +366,7 @@ class CDPSession:
         method: str,
         params: JSON | None = None,
         *,
-        timeout: float | None = None,
+        timeout: float | None = None,  # noqa: ASYNC109
     ) -> JSON:
         return await self.connection.send(
             method, params, session_id=self.session_id, timeout=timeout

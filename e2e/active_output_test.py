@@ -143,7 +143,7 @@ class PausedOutput:
                                     self.observed.set()
                             if event["type"] == "turn_completed":
                                 return
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 self.errors.append(error)
                 self.ready.set()
                 self.observed.set()

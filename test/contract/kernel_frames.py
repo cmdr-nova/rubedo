@@ -59,7 +59,7 @@ def read_daemon_packet(case: dict[str, object]) -> dict[str, object]:
         frame = albedo_protocol.parse_incoming(message.get("frame"))
     except (OSError, EOFError, ValueError) as error:
         return {"outcome": "rejected", "error": f"{type(error).__name__}: {error}"}
-    except Exception as error:  # the session thread would die on these
+    except Exception as error:  # noqa: BLE001  # the session thread would die on these
         return {"outcome": "crashed", "error": f"{type(error).__name__}: {error}"}
     acked = ack if isinstance(ack, int) and not isinstance(ack, bool) else 0
     echo = albedo_link.packet(seq, acked, albedo_link.encode(frame), None)

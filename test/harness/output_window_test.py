@@ -185,7 +185,9 @@ class ReadWindowModelTest(unittest.TestCase):
                 stop = min(start + limit, seen)
                 lost = start < kept and stop > readable_to and readable_to < kept
                 try:
-                    begin, end, text = read_window(capture, offset, limit, finished)
+                    begin, end, text = read_window(
+                        capture, offset, limit, finished=finished
+                    )
                 except LookupError:
                     self.assertTrue(lost, (offset, limit, seen, kept))
                     return
@@ -218,7 +220,7 @@ class ReadWindowModelTest(unittest.TestCase):
         albedo_capture.SPILL_DIR = None
         capture, whole = written([b"h" * RETAIN, b"t" * PREVIEW])
         self.assertEqual(
-            read_window(capture, RETAIN - 2, 4, False),
+            read_window(capture, RETAIN - 2, 4, finished=False),
             (RETAIN - 2, RETAIN + 2, "hhtt"),
         )
 
@@ -226,7 +228,7 @@ class ReadWindowModelTest(unittest.TestCase):
         capture, _ = written([b"abc"])
         for offset, limit in ((-1, 10), (0, 3), (0, PREVIEW + 1)):
             with self.assertRaises(ValueError):
-                read_window(capture, offset, limit, False)
+                read_window(capture, offset, limit, finished=False)
 
 
 class SnapshotBoundTest(unittest.TestCase):

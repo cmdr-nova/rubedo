@@ -29,7 +29,7 @@ from kernel_owner_support import OwnerChannel  # noqa: E402
 class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):
     """End-to-end integration tests using local Chromium if present."""
 
-    async def asyncSetUp(self):
+    def setUp(self):
         self.has_chrome = (
             shutil.which("chrome-headless-shell") is not None
             or shutil.which("chromium") is not None

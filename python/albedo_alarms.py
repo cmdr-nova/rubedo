@@ -64,7 +64,7 @@ class Alarms:
                 action = self._next().action
                 if action is not None:
                     action()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 # An allocation failed at the limit: the thread must outlive it.
                 time.sleep(0.01)
             finally:

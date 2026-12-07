@@ -188,7 +188,7 @@ def decode(value: object, depth: int = 0) -> object:
                         for key, item in value["fields"].items()
                     }
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return {
                     key: decode(item, depth + 1)
                     for key, item in value["fields"].items()
@@ -201,7 +201,7 @@ def decode(value: object, depth: int = 0) -> object:
             }
             try:
                 return _load_class(value["__record__"])(fields)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return fields
         if set(value) == {"__list__", "items"} and isinstance(
             value.get("__list__"), str
@@ -209,7 +209,7 @@ def decode(value: object, depth: int = 0) -> object:
             items = [decode(item, depth + 1) for item in value["items"]]
             try:
                 return _load_class(value["__list__"])(items)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return items
         return {key: decode(item, depth + 1) for key, item in value.items()}
     if isinstance(value, list):

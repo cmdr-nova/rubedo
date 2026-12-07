@@ -40,10 +40,20 @@ select = [
   "PLW2901",
   "TC006",
   "PTH123",
+  "ASYNC",
+  "FBT",
+  "PLR0917",
   "TID251",
   "TID252",
+  "BLE001",
+  "S110",
+  "S112",
 ]
 external = ["AL"]
+
+[tool.ruff.lint.per-file-ignores]
+"test/**" = ["FBT", "PLR0917"]
+"e2e/**" = ["FBT", "PLR0917"]
 
 [tool.ruff.lint.flake8-builtins]
 builtins-ignorelist = ["id"]
