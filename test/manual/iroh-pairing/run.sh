@@ -14,7 +14,8 @@ export ALBEDO_PAIRING_EVIDENCE="${ALBEDO_PAIRING_EVIDENCE:-$(mktemp -d)}"
 ALBEDO_HOME="$(mktemp -d)"
 export ALBEDO_HOME
 export ALBEDO_PARENT_PID=$$ ALBEDO_STANDBY=0 ALBEDO_NO_BROWSER=1
-gateway= probe=
+gateway=''
+probe=''
 
 # Processes started with this run's ALBEDO_HOME: the daemon, its companion,
 # the gateway, the probe, and its browsers. Other daemons are left alone.
@@ -31,7 +32,8 @@ own_processes() {
 }
 
 cleanup() {
-  local status=$? left pid
+  local status=$? pid
+  local -a left=()
   trap - EXIT INT TERM
   for pid in $probe $gateway; do
     kill "$pid" 2>/dev/null || true
@@ -39,16 +41,16 @@ cleanup() {
   done
   "$ALBEDO_CLI" daemon --stop >/dev/null 2>&1 || true
   for _ in $(seq 1 50); do
-    left=$(own_processes)
-    [[ -z $left ]] && break
+    mapfile -t left < <(own_processes)
+    ((${#left[@]} == 0)) && break
     sleep .1
   done
-  if [[ -n $left ]]; then
-    printf 'Stopping leftover probe processes: %s\n' "$(echo $left)" >&2
-    kill $left 2>/dev/null || true
+  if ((${#left[@]} > 0)); then
+    printf 'Stopping leftover probe processes: %s\n' "${left[*]}" >&2
+    kill "${left[@]}" 2>/dev/null || true
     sleep 1
-    left=$(own_processes)
-    [[ -n $left ]] && kill -9 $left 2>/dev/null || true
+    mapfile -t left < <(own_processes)
+    ((${#left[@]} > 0)) && kill -9 "${left[@]}" 2>/dev/null || true
   fi
   rm -rf -- "$ALBEDO_HOME"
   exit "$status"

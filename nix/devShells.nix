@@ -22,6 +22,8 @@ _: {
       packages =
         (with pkgs; [
           go_1_27
+          golangci-lint
+          gotools
           (gopls.override {buildGoLatestModule = buildGo127Module;})
           uv
           python315

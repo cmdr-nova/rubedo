@@ -12,6 +12,7 @@ engine="${CONTAINER_ENGINE:-$(command -v podman || command -v docker)}"
 name="$(basename "$artifact")"
 fuse=(-e APPIMAGE_EXTRACT_AND_RUN=1) # no /dev/fuse: the runtime extracts instead
 if [ -e /dev/fuse ]; then fuse=(--device /dev/fuse --cap-add SYS_ADMIN); fi
+# shellcheck disable=SC2016 # Variables expand inside the container shell, not on the host.
 "$engine" run --rm "${fuse[@]}" -v "$artifact:/in/$name:ro" -e NAME="$name" "$image" bash -euo pipefail -c '
     quiet() { "$@" >/tmp/install.log 2>&1 || { tail -n 30 /tmp/install.log; exit 1; }; }
     case "$NAME" in

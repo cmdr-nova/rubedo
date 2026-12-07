@@ -1,4 +1,8 @@
+# shellcheck shell=bash
+# shellcheck disable=SC1090,SC1091,SC2154
 # Exercise only Albedo's generated entries, not a live home-manager activation.
+# The test derivation supplies $homeManagerHelper and generates ./preflight,
+# ./entry, ./settings-preflight, and ./settings-entry at check time.
 source "$homeManagerHelper"
 source ./preflight
 (

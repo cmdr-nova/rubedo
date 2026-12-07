@@ -11,7 +11,7 @@
 # `nix develop`. Turn each confirmed failure into a named regression test and a
 # fix, as robot-docs/writing-tests.md describes.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit
 budget="${1:-3600}"
 cases="${2:-2000}"
 out="${ALBEDO_DISCOVERY_DIR:-/tmp/albedo-discovery}/$(date +%Y%m%d-%H%M%S)"
