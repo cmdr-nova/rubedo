@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
 	"math"
@@ -10,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -88,7 +89,8 @@ func (m *FolderPicker) PageWithFooter(render chrome.FooterRenderer) terminalui.P
 	} else {
 		clear(m.sessionHits)
 	}
-	frame := terminalui.Page{ListBounds: &m.listBounds, DetailBounds: &m.detailBounds,
+	frame := terminalui.Page{
+		ListBounds: &m.listBounds, DetailBounds: &m.detailBounds,
 		Title:       chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render(heading),
 		Meta:        title,
 		Filter:      chrome.PromptLead() + m.input.View(),

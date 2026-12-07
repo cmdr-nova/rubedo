@@ -4,9 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/property"
 	"github.com/charmbracelet/x/ansi"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
 )
 
 // At every width the key under the pointer must be the one actually printed,
@@ -17,10 +18,12 @@ func TestShortcutAtPaintedBinding(t *testing.T) {
 		height := rapid.IntRange(11, 32).Draw(t, "height")
 		cursor := rapid.IntRange(0, 4).Draw(t, "action")
 		menu := NewShortcutMenu(ShortcutHints([]Hint{
-			{Key: "enter", Does: "apply"}, {Key: VerticalKeys, Does: "select"},
+			{Key: "enter", Does: "apply"},
+			{Key: VerticalKeys, Does: "select"},
 			{Key: TabKeys, Does: "select", AliasFor: VerticalKeys},
 			{Key: NextPreviousKeys, Does: "select", AliasFor: VerticalKeys},
-			{Key: "ctrl+o", Label: "open", Does: "select"}, {Key: "esc", Does: "close"},
+			{Key: "ctrl+o", Label: "open", Does: "select"},
+			{Key: "esc", Does: "close"},
 		}), cursor, rapid.IntRange(0, 10).Draw(t, "offset"), width, height)
 		want := []string{"enter", VerticalKeys, "ctrl+o", "F1", "esc"}[cursor]
 		if got := menu.PrimaryKey(); got != want {
@@ -54,8 +57,10 @@ func TestShortcutAtPaintedBinding(t *testing.T) {
 // A clipped binding, a separator, and status text must never trigger a key.
 func TestFooterTargetsOnlyCompleteBindings(t *testing.T) {
 	hints := []Hint{
-		{Key: "enter", Label: "↵", Does: "open"}, {Key: VerticalKeys, Does: "select"},
-		{Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"},
+		{Key: "enter", Label: "↵", Does: "open"},
+		{Key: VerticalKeys, Does: "select"},
+		{Key: "ctrl+r", Does: "refresh"},
+		{Key: "esc", Does: "back"},
 	}
 	property.Check(t, func(t *rapid.T) {
 		width := rapid.IntRange(3, 90).Draw(t, "width")

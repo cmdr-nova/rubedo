@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -10,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -27,13 +28,17 @@ const (
 	ToneMuted   = daemon.ToneMuted
 )
 
-type PageRow = daemon.PageRow
-type PageAction = daemon.PageAction
-type PageGlance = daemon.PageGlance
-type PageDocument = daemon.PageDocument
+type (
+	PageRow      = daemon.PageRow
+	PageAction   = daemon.PageAction
+	PageGlance   = daemon.PageGlance
+	PageDocument = daemon.PageDocument
+)
 
-type PageCancelMsg struct{}
-type PageViewChangedMsg struct{}
+type (
+	PageCancelMsg      struct{}
+	PageViewChangedMsg struct{}
+)
 
 const pageRefreshInterval = time.Minute
 

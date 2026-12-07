@@ -38,6 +38,7 @@ func (b *setupBackend) Observer(id string, cursor protocol.Cursor) *daemon.ChatC
 	client.SeedCursor(cursor)
 	return client
 }
+
 func (b *setupBackend) Resume(_ context.Context, id, cwd string, _ []protocol.ACPMCPServer) (protocol.ACPAttachment, error) {
 	b.calls <- cwd
 	cutoff := int64(0)
@@ -46,15 +47,19 @@ func (b *setupBackend) Resume(_ context.Context, id, cwd string, _ []protocol.AC
 	}
 	return protocol.ACPAttachment{SessionID: id, HistoryCutoff: cutoff}, nil
 }
+
 func (b *setupBackend) New(ctx context.Context, cwd string, servers []protocol.ACPMCPServer) (protocol.ACPAttachment, error) {
 	return b.Resume(ctx, "00000000-0000-0000-0000-000000000002", cwd, servers)
 }
+
 func (b *setupBackend) Release(context.Context, string) error {
 	panic("replacement released the daemon lease")
 }
+
 func (b *setupBackend) List(context.Context, *string, *string) (protocol.SessionPage, error) {
 	return protocol.SessionPage{}, nil
 }
+
 func (b *setupBackend) History(ctx context.Context, _ string, _ daemon.ACPHistoryCursor, _ int64) ([]daemon.StreamEvent, daemon.ACPHistoryCursor, error) {
 	close(b.entered)
 	select {
@@ -64,6 +69,7 @@ func (b *setupBackend) History(ctx context.Context, _ string, _ daemon.ACPHistor
 		return nil, daemon.ACPHistoryCursor{}, ctx.Err()
 	}
 }
+
 func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	s, wire := testSession(t)
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -181,9 +187,11 @@ func (b refusedResumeBackend) Resume(context.Context, string, string, []protocol
 	}
 	return protocol.ACPAttachment{}, &daemon.APIError{StatusCode: 409, Code: "workspace_mismatch"}
 }
+
 func (b refusedResumeBackend) Release(context.Context, string) error {
 	panic("a rejected replacement released its lease")
 }
+
 func TestPauseAndResumeKeepUncertainObservation(t *testing.T) {
 	s, _ := testSession(t)
 	s.mu.Lock()

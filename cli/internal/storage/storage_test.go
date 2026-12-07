@@ -3,7 +3,6 @@
 package storage
 
 import (
-	"albedo/cli/internal/daemon"
 	"context"
 	"errors"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/daemon"
 )
 
 func TestStoragePreviewAndOfflinePrune(t *testing.T) {
@@ -38,10 +39,10 @@ c.close()`
 	if out, err := exec.CommandContext(t.Context(), "python3", "-c", setup, filepath.Join(home, "albedo.sqlite")).CombinedOutput(); err != nil { //nolint:gosec // test creates fixture SQLite database via python3
 		t.Fatalf("setup SQLite: %v %s", err, out)
 	}
-	if err := os.Mkdir(filepath.Join(home, "kernels"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(home, "kernels"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(home, "backups"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(home, "backups"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	live := filepath.Join(home, "kernels", "live.state")
@@ -56,7 +57,7 @@ c.close()`
 	recentBreaking := filepath.Join(home, "backups", "albedo-before-breaking-2.sqlite")
 	partial := filepath.Join(home, "backups", "albedo-before-breaking-3.sqlite.partial")
 	for _, path := range []string{live, orphan, recent, backup, protected, unrelated, breaking, recentBreaking, partial} {
-		if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
+		if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -151,14 +152,14 @@ func TestCleanupRevalidatesBeforeAnyDeletion(t *testing.T) {
 			t.Parallel()
 			home := t.TempDir()
 			backups := filepath.Join(home, "backups")
-			if err := os.Mkdir(backups, 0700); err != nil {
+			if err := os.Mkdir(backups, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			approved := filepath.Join(backups, "albedo-before-image-store-1.sqlite")
 			untouched := filepath.Join(backups, "albedo-before-image-store-2.sqlite")
 			old := time.Now().Add(-31 * 24 * time.Hour)
 			for _, file := range []string{approved, untouched} {
-				if err := os.WriteFile(file, []byte("data"), 0600); err != nil {
+				if err := os.WriteFile(file, []byte("data"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Chtimes(file, old, old); err != nil {
@@ -175,7 +176,7 @@ func TestCleanupRevalidatesBeforeAnyDeletion(t *testing.T) {
 				service.Running = func() (bool, error) { return true, nil }
 			case "candidate added":
 				file := filepath.Join(backups, "albedo-before-image-store-3.sqlite")
-				if err := os.WriteFile(file, []byte("data"), 0600); err != nil {
+				if err := os.WriteFile(file, []byte("data"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Chtimes(file, old, old); err != nil {
@@ -183,7 +184,7 @@ func TestCleanupRevalidatesBeforeAnyDeletion(t *testing.T) {
 				}
 			case "same-size replacement":
 				replacement := filepath.Join(home, "replacement")
-				if err := os.WriteFile(replacement, []byte("data"), 0600); err != nil {
+				if err := os.WriteFile(replacement, []byte("data"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Chtimes(replacement, old, old); err != nil {
@@ -222,7 +223,7 @@ func TestSessionDeletionPlanNeverInspectsDaemonReportedPaths(t *testing.T) {
 	t.Parallel()
 	id := strings.Repeat("a", 32)
 	home := filepath.Join(t.TempDir(), "not-local-storage")
-	if err := os.WriteFile(home, []byte("cannot inspect as a home"), 0600); err != nil {
+	if err := os.WriteFile(home, []byte("cannot inspect as a home"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	deleted := false
@@ -265,11 +266,11 @@ with sqlite3.connect(sys.argv[1]) as db:
 		t.Fatalf("setup database: %v %s", err, out)
 	}
 	kernels := filepath.Join(home, "kernels")
-	if err := os.Mkdir(kernels, 0700); err != nil {
+	if err := os.Mkdir(kernels, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	candidate := filepath.Join(kernels, "orphan.state")
-	if err := os.WriteFile(candidate, []byte("retain"), 0600); err != nil {
+	if err := os.WriteFile(candidate, []byte("retain"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-31 * 24 * time.Hour)

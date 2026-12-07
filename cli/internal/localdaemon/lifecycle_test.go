@@ -3,7 +3,6 @@
 package localdaemon
 
 import (
-	"albedo/cli/internal/daemon"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/daemon"
 )
 
 const readyServer = `{"instance_id":"instance-a","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"verified-build","digest":"verified-digest","extensions":[],"quota":[],"notices":[]}`
@@ -28,7 +29,7 @@ func writeDiscovery(t *testing.T, home string, snapshot daemon.ConnectionSnapsho
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "daemon.json"), data, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "daemon.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -88,7 +89,7 @@ func TestDiscoveryPreservesUnsafeRecordAndLiveHealthFailures(t *testing.T) {
 		})
 	}
 	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "daemon.json"), []byte(`{`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "daemon.json"), []byte(`{`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Discover(t.Context(), home)
@@ -111,8 +112,10 @@ func TestDiscoveryChecksReportedPidAgainstTheRecord(t *testing.T) {
 			}))
 			defer server.Close()
 			home := t.TempDir()
-			snapshot := daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port,
-				Pid: os.Getpid(), Token: "token", Version: daemon.ProtocolVersion, Build: "verified-build", Digest: "verified-digest"}
+			snapshot := daemon.ConnectionSnapshot{
+				Port: server.Listener.Addr().(*net.TCPAddr).Port,
+				Pid:  os.Getpid(), Token: "token", Version: daemon.ProtocolVersion, Build: "verified-build", Digest: "verified-digest",
+			}
 			writeDiscovery(t, home, snapshot)
 			path := filepath.Join(home, "daemon.json")
 			//nolint:gosec // G304: reads daemon.json inside t.TempDir()
@@ -213,7 +216,7 @@ func TestDiscoveryAndLauncherWaitHonorCancellation(t *testing.T) {
 					t.Skip("advisory locking requires Unix")
 				}
 				executable := filepath.Join(t.TempDir(), "unused-daemon")
-				if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil { //nolint:gosec // G306: test daemon wrapper script must be executable
+				if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 99\n"), 0o700); err != nil { //nolint:gosec // G306: test daemon wrapper script must be executable
 					t.Fatal(err)
 				}
 				t.Setenv("ALBEDO_DAEMON", executable)

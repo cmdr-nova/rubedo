@@ -13,6 +13,7 @@ func stateForTest(t *testing.T) *searchState {
 	t.Cleanup(s.stop)
 	return s
 }
+
 func TestOldResultDuringNewDebounceIsRejected(t *testing.T) {
 	s := stateForTest(t)
 	a := s.change("a")
@@ -33,6 +34,7 @@ func TestOldResultDuringNewDebounceIsRejected(t *testing.T) {
 		t.Fatal("wrong rows")
 	}
 }
+
 func TestStaleFailureCannotStopNewLoading(t *testing.T) {
 	s := stateForTest(t)
 	a := s.change("a")
@@ -43,6 +45,7 @@ func TestStaleFailureCannotStopNewLoading(t *testing.T) {
 		t.Fatal("stale error changed active state")
 	}
 }
+
 func TestDuplicateAndStaleDebouncesDoNotStartWork(t *testing.T) {
 	s := stateForTest(t)
 	a := s.change("a")
@@ -51,6 +54,7 @@ func TestDuplicateAndStaleDebouncesDoNotStartWork(t *testing.T) {
 		t.Fatal("invalid request admission")
 	}
 }
+
 func TestCompletionOwnsRowsAndRejectsDuplicate(t *testing.T) {
 	s := stateForTest(t)
 	a := s.change("a")
@@ -65,6 +69,7 @@ func TestCompletionOwnsRowsAndRejectsDuplicate(t *testing.T) {
 		t.Fatal("completion leaked cancel resources")
 	}
 }
+
 func TestRetryGetsNewIdentityAndStopRejectsResults(t *testing.T) {
 	s := stateForTest(t)
 	a := s.change("same")
@@ -83,6 +88,7 @@ func TestRetryGetsNewIdentityAndStopRejectsResults(t *testing.T) {
 		t.Fatal("stopped request resumed")
 	}
 }
+
 func TestCancelledDebounceReturnsWithoutWaiting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -97,6 +103,7 @@ func TestCancelledDebounceReturnsWithoutWaiting(t *testing.T) {
 		t.Fatal("cancelled timer still waiting")
 	}
 }
+
 func TestDemoBackendCancellationAndResponses(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

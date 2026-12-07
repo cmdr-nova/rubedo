@@ -4,10 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/property"
-	"albedo/cli/internal/tui/chrome"
 	tea "charm.land/bubbletea/v2"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
+	"albedo/cli/internal/tui/chrome"
 )
 
 func TestPersonaPickerUsesClientFooter(t *testing.T) {

@@ -1,13 +1,14 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/daemon/protocol"
 	"cmp"
 	"context"
 	"errors"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -73,8 +74,10 @@ type webhooksSavedMsg struct {
 	Gen    int
 }
 
-type WebhooksPageDoneMsg struct{}
-type ChatOpenWebhooksPageMsg struct{}
+type (
+	WebhooksPageDoneMsg     struct{}
+	ChatOpenWebhooksPageMsg struct{}
+)
 
 const (
 	defaultSignatureHeader = "x-albedo-signature"

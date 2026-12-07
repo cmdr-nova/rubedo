@@ -4,11 +4,12 @@
 package daemon
 
 import (
-	"albedo/cli/internal/daemon/protocol"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/daemon/protocol"
 )
 
 const discordBotJSON = `{"id":"b1","session_id":"s","name":"albedo","owner_id":"80351110224678912","enabled":true,"etag":"\"discord_bot-b1-4\"","state":"online","detail":null,"user":{"id":"1100","username":"albedo-infra"},"application_id":"1100","invite_url":"https://discord.com/oauth2/authorize?client_id=1100","channels":2,"allowed":1,"requests":0}`

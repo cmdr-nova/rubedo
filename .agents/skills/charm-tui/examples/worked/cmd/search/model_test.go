@@ -1,9 +1,10 @@
 package main
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestModelRejectsResultDuringDebounce(t *testing.T) {

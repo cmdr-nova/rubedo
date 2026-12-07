@@ -10,10 +10,11 @@ import (
 	"syscall"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/component"
 	"albedo/cli/internal/tui"
-	tea "charm.land/bubbletea/v2"
 )
 
 // A wakeup carries no session data. Resolve it on the event loop so a slow

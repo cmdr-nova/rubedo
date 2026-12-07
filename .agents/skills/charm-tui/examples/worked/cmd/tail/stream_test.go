@@ -17,6 +17,7 @@ func TestClosedChannelAndBufferedRecord(t *testing.T) {
 		t.Fatal("closed stream looked live")
 	}
 }
+
 func TestReceiveCancellationUnblocks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan string)
@@ -32,6 +33,7 @@ func TestReceiveCancellationUnblocks(t *testing.T) {
 		t.Fatal("receive leaked")
 	}
 }
+
 func TestProducerCancellationClosesStream(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := produce(ctx, 1_000, time.Hour)

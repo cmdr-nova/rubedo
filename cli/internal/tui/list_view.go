@@ -1,9 +1,10 @@
 package tui
 
 import (
-	"albedo/cli/internal/terminalui"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/pickersearch"
 	"albedo/cli/internal/tui/chrome"

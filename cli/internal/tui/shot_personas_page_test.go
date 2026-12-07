@@ -15,6 +15,7 @@ func personaPageShot(width, height int) PersonasPageModel {
 	})
 	return m
 }
+
 func personaDraftShot(width, height int) PersonasPageModel {
 	m := personaPageShot(width, height)
 	m.Draft = &personaDraft{
@@ -25,6 +26,7 @@ func personaDraftShot(width, height int) PersonasPageModel {
 	}
 	return m
 }
+
 func init() {
 	tuishots.Register("personas-page",
 		tuishots.State{Name: "catalog", View: func(w, h int) string { m := personaPageShot(w, h); return m.View() }},

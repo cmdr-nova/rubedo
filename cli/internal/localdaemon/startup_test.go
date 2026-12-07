@@ -106,7 +106,7 @@ func exitWithOwner() {
 
 // serveOnRecordedPort is a daemon that binds the port a dead daemon's
 // daemon.json names before it publishes its own record.
-func serveOnRecordedPort(home string, mode string) {
+func serveOnRecordedPort(home, mode string) {
 	sameToken := mode == "reused-port-same-token"
 	webhook := mode == "reused-port-webhook"
 	data, err := os.ReadFile(filepath.Join(home, "daemon.json")) //nolint:gosec // G304: test helper home from test env

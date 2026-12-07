@@ -1,11 +1,12 @@
 package display
 
 import (
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestRowAndPanelStayWithinCellBudget(t *testing.T) {

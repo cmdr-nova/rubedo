@@ -1,10 +1,11 @@
 package tui
 
 import (
-	"albedo/cli/internal/tui/chrome"
 	"math"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/tui/chrome"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"

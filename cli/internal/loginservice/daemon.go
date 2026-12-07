@@ -555,7 +555,7 @@ func (s DaemonUnit) Publish(data []byte) (os.FileInfo, error) {
 
 func publishServiceFile(path string, data []byte) (os.FileInfo, error) {
 	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0700); err != nil {
+	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return nil, err
 	}
 	file, err := os.CreateTemp(directory, ".albedo-unit-*")
@@ -563,7 +563,7 @@ func publishServiceFile(path string, data []byte) (os.FileInfo, error) {
 		return nil, err
 	}
 	defer func() { _ = os.Remove(file.Name()) }()
-	if err = file.Chmod(0600); err == nil {
+	if err = file.Chmod(0o600); err == nil {
 		_, err = file.Write(data)
 	}
 	if err == nil {

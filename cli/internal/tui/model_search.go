@@ -1,11 +1,12 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/pickersearch"
 	"slices"
 	"strings"
 	"unicode"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/pickersearch"
 )
 
 // mergeModels lists seeds first, then the rest of listed, each id once. A

@@ -3,12 +3,13 @@
 package daemon
 
 import (
-	"albedo/cli/internal/daemon/protocol"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"testing"
+
+	"albedo/cli/internal/daemon/protocol"
 )
 
 func TestAgentEventsValidateNullableSendersAndBooleanFields(t *testing.T) {

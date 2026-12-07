@@ -21,9 +21,11 @@ type SessionReloadResult struct {
 	protocol.ReloadResult
 	Personas *PersonaReloadResult
 }
-type KernelUpgradeResult protocol.KernelUpgradeResult
-type KernelRestartResult protocol.KernelRestartResult
-type CompactionResult protocol.CompactionResult
+type (
+	KernelUpgradeResult protocol.KernelUpgradeResult
+	KernelRestartResult protocol.KernelRestartResult
+	CompactionResult    protocol.CompactionResult
+)
 
 func ReloadSession(ctx context.Context, conn *Connection, id string, request ReloadRequest) (SessionReloadResult, error) {
 	var w protocol.ReloadResult
@@ -80,6 +82,7 @@ func (r SessionReloadResult) Message() string {
 	}
 	return message
 }
+
 func UpgradeKernel(ctx context.Context, conn *Connection, id string) (KernelUpgradeResult, error) {
 	var w protocol.KernelUpgradeResult
 	err := executeMutation(ctx, conn, operation{Name: "upgrade kernel", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
@@ -103,6 +106,7 @@ func (r KernelUpgradeResult) Message() string {
 	}
 	return message.String()
 }
+
 func RestartKernel(ctx context.Context, conn *Connection, id string) (KernelRestartResult, error) {
 	var w protocol.KernelRestartResult
 	err := executeMutation(ctx, conn, operation{Name: "restart kernel", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {

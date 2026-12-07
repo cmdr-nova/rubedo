@@ -10,8 +10,10 @@ import (
 	sdk "github.com/coder/acp-go-sdk"
 )
 
-const toolDisplayLimit = 256 * 1024
-const toolTruncationMarker = "[albedo: tool output truncated to fit 256 KiB]"
+const (
+	toolDisplayLimit     = 256 * 1024
+	toolTruncationMarker = "[albedo: tool output truncated to fit 256 KiB]"
+)
 
 func toolDisplay(event daemon.StreamEvent) toolCall {
 	title := event.ToolTitle

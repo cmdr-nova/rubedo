@@ -1,12 +1,13 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"cmp"
 	"path"
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/pickersearch"
 	"albedo/cli/internal/tui/chrome"

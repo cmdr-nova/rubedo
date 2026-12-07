@@ -3,13 +3,14 @@
 package cli
 
 import (
-	"albedo/cli/internal/app"
-	"albedo/cli/internal/daemon"
 	"context"
 	"errors"
 	"io"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/app"
+	"albedo/cli/internal/daemon"
 )
 
 func TestCyberAccessFlagsRejectBeforeConnection(t *testing.T) {

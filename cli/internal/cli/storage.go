@@ -7,9 +7,10 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/storage"
-	"github.com/spf13/cobra"
 )
 
 func newStorage(deps Dependencies) *cobra.Command {
@@ -45,6 +46,7 @@ func newStorage(deps Dependencies) *cobra.Command {
 	command.AddCommand(newPrune(deps))
 	return command
 }
+
 func newPrune(deps Dependencies) *cobra.Command {
 	var options storage.CleanupOptions
 	var yes bool
@@ -95,6 +97,7 @@ temporary disk space equal to the database size. Session sizes exclude shared im
 	command.Flags().BoolVar(&yes, "yes", false, "approve the preview without a terminal")
 	return command
 }
+
 func renderCleanup(cmd *cobra.Command, plan storage.CleanupPlan) error {
 	preview, options := plan.Preview(), plan.Options()
 	if err := storagePrint(cmd.OutOrStdout(), preview, false); err != nil {

@@ -53,6 +53,7 @@ func (f *fakeFolders) Repo(_ context.Context, _ string) (*daemon.Repo, error) { 
 func (f *fakeFolders) Preview(_ context.Context, p string) (daemon.FolderPreview, error) {
 	return daemon.FolderPreview{Path: p}, nil
 }
+
 func (f *fakeFolders) Sessions(_ context.Context) ([]daemon.Session, error) {
 	label := "chernobog"
 	return []daemon.Session{
@@ -60,6 +61,7 @@ func (f *fakeFolders) Sessions(_ context.Context) ([]daemon.Session, error) {
 		{ID: "b", Workspace: "mayer@chernobog:/home/mayer/proj/albedo", Location: &daemon.Location{Label: &label}},
 	}, nil
 }
+
 func (f *fakeFolders) Move(_ context.Context, id, workspace string) (daemon.Session, error) {
 	return daemon.Session{ID: id, Workspace: workspace}, nil
 }
@@ -67,6 +69,7 @@ func (f *fakeFolders) Hosts(_ context.Context) ([]daemon.KnownHost, error) { ret
 func (f *fakeFolders) Host(_ context.Context, _ string) (daemon.HostStatus, error) {
 	return f.probe, nil
 }
+
 func (f *fakeFolders) Warm(_ context.Context, h string) (daemon.HostStatus, error) {
 	f.warmed = append(f.warmed, h)
 	return f.probe, nil

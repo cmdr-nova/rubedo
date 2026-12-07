@@ -52,8 +52,10 @@ func newWizardDaemon(t *testing.T, models ...string) (*wizardDaemon, *daemon.Con
 			fake.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "saved-key", "provider": body["provider"], "label": "", "detail": "", "kind": "key", "source": "saved",
-				"endpoint": body["endpoint"], "limited_until": nil, "email": nil, "plan": nil, "needs_sign_in": false, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{}})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "saved-key", "provider": body["provider"], "label": "", "detail": "", "kind": "key", "source": "saved",
+				"endpoint": body["endpoint"], "limited_until": nil, "email": nil, "plan": nil, "needs_sign_in": false, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{},
+			})
 		case r.Method == http.MethodGet && r.URL.Path == "/models":
 			items := []any{}
 			for _, id := range fake.models {

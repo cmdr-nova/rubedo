@@ -2,8 +2,6 @@ package app
 
 // Controlled streams verify turn membership, retries, and cleanup after cancellation.
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,11 +11,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testwire"
 )
 
 func promptTestConnection(server *httptest.Server) *daemon.Connection {
 	return daemon.NewConnection(daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil)
 }
+
 func TestPromptPersonaCannotSwitchAnExistingSession(t *testing.T) {
 	_, err := (&Service{}).RunPrompt(t.Context(), PromptOptions{SessionID: "existing", Persona: "reviewer"})
 	if err == nil || !strings.Contains(err.Error(), "only when creating a new session") {
@@ -44,9 +46,11 @@ func TestPromptRequiresDurableInputCapabilityBeforeCreatingASession(t *testing.T
 		t.Fatalf("missing capability dispatched a submission: %v", err)
 	}
 }
+
 func promptEntry(id, text, run string, position int64) map[string]any {
 	return map[string]any{"id": id, "position": position, "kind": "assistant", "created_at": nil, "input_id": nil, "turn_id": run, "checkpoint_id": nil, "phase": "final", "content_complete": true, "content": []any{map[string]any{"kind": "text", "text": text}}, "tool": nil}
 }
+
 func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) {
 	submitted := make(chan string, 1)
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +89,7 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 		t.Fatalf("combined reply: %q %v", answer, err)
 	}
 }
+
 func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 	submitted, cancelled := make(chan string, 1), make(chan struct{})
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +130,7 @@ func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 	}
 	<-cancelled
 }
+
 func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 	for _, fixture := range []struct {
 		name, outcome, want string

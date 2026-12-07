@@ -243,7 +243,7 @@ func fakeLaunchctl(t *testing.T, status int, stdout, stderr string) {
 	t.Helper()
 	directory := t.TempDir()
 	for name, content := range map[string]string{"stdout": stdout, "stderr": stderr} {
-		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -280,7 +280,7 @@ func TestLaunchdPrintFailuresProveAbsenceOnlyExactly(t *testing.T) {
 			unit := fixtureUnit
 			unit.path = filepath.Join(t.TempDir(), "agent.plist")
 			if test.file {
-				if err := os.WriteFile(unit.path, []byte("foreign"), 0600); err != nil {
+				if err := os.WriteFile(unit.path, []byte("foreign"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -304,7 +304,7 @@ func TestLaunchdMissingManagerPreservesOnlyFileFreeStandalone(t *testing.T) {
 	if observation, err := unit.observeLaunchd(context.Background()); err != nil || observation.Available || observation.Launchd.Loaded {
 		t.Fatalf("missing manager without file: %+v %v", observation, err)
 	}
-	if err := os.WriteFile(unit.path, nil, 0600); err != nil {
+	if err := os.WriteFile(unit.path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := unit.observeLaunchd(context.Background()); err == nil {
@@ -345,7 +345,7 @@ func TestLaunchdFileOwnership(t *testing.T) {
 	}
 	fakeLaunchctl(t, 113, "", fmt.Sprintf("Could not find service %q in domain for user gui: %d\n", unit.name, os.Getuid()))
 	target := filepath.Join(t.TempDir(), "target.plist")
-	if err = os.WriteFile(target, data, 0600); err != nil {
+	if err = os.WriteFile(target, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.Symlink(target, unit.path); err != nil {

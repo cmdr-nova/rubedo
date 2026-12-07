@@ -29,6 +29,10 @@
       };
       includes = ["go.mod" "**/go.mod"];
     };
+    treefmt.config.settings.formatter.goimports.options = [
+      "-local"
+      "albedo/cli"
+    ];
     treefmt.config.programs = {
       alejandra.enable = true;
       clang-format.enable = true;
@@ -38,7 +42,17 @@
         enable = true;
         package = gleam;
       };
-      gofmt.enable = true;
+      gofumpt = {
+        enable = true;
+        extra = true;
+        excludes = ["*.gen.go"];
+        priority = 2;
+      };
+      goimports = {
+        enable = true;
+        excludes = ["*.gen.go"];
+        priority = 1;
+      };
       prettier = {
         enable = true;
         package = pkgs.callPackage ./packages/format.nix {

@@ -201,7 +201,8 @@ func readInvitation(t interface {
 	Helper()
 	Fatal(...any)
 	Fatalf(string, ...any)
-}, text string) map[string]any {
+}, text string,
+) map[string]any {
 	t.Helper()
 	data, err := base64.RawURLEncoding.Strict().DecodeString(text)
 	if err != nil {

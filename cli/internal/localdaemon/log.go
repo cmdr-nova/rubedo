@@ -10,10 +10,12 @@ import (
 )
 
 // Rotate only between daemon lifetimes, so offsets taken during a run stay valid.
-const daemonLogLimit = 32 << 20
-const daemonLogArchive = 8 << 20
-const daemonLogSeed = 1 << 20
-const logBoundary = "\n--- daemon.log rotated: previous tail above; new daemon below ---\n"
+const (
+	daemonLogLimit   = 32 << 20
+	daemonLogArchive = 8 << 20
+	daemonLogSeed    = 1 << 20
+	logBoundary      = "\n--- daemon.log rotated: previous tail above; new daemon below ---\n"
+)
 
 func openDaemonLog(home string) (*os.File, error) {
 	lock, err := lockDaemonLog(home)

@@ -1,16 +1,16 @@
 package cli
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/presentation"
 	"fmt"
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/presentation"
 )
 
 func sessionListing(sessions []daemon.Session, now time.Time) string {
-
 	var listing strings.Builder
 	writer := tabwriter.NewWriter(&listing, 0, 4, 2, ' ', 0)
 	visible := false

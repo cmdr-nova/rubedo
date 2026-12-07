@@ -23,8 +23,10 @@ func init() {
 	older := daemon.TransferPreflight{Reason: lacks, Code: daemon.TransferTargetOlder, Host: "vassago", Home: "/home/ana/.albedo", Sessions: []string{"a"}}
 	pickOne := cdShotPicks(bytes, 1)
 	pickTwo := cdShotPicks(bytes, 2)
-	noProfile := daemon.TransferPreflight{Reason: "vassago has no claude profile: sign in there first", Host: "vassago", Sessions: []string{"a"},
-		RunsThere: []daemon.RunsThere{{SessionID: "a", Name: "fleet rollout", Profile: "claude", Model: "claude-opus-5-5", Reason: "vassago has no claude profile: sign in there first"}}}
+	noProfile := daemon.TransferPreflight{
+		Reason: "vassago has no claude profile: sign in there first", Host: "vassago", Sessions: []string{"a"},
+		RunsThere: []daemon.RunsThere{{SessionID: "a", Name: "fleet rollout", Profile: "claude", Model: "claude-opus-5-5", Reason: "vassago has no claude profile: sign in there first"}},
+	}
 	tuishots.Register("cd",
 		tuishots.State{Name: "checking", View: cdShot(func(q *cdQuestion) {})},
 		tuishots.State{Name: "available", View: cdShot(func(q *cdQuestion) { q.checked(ready, nil) })},

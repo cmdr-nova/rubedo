@@ -1,11 +1,12 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/tui/chrome"
 	"fmt"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -171,7 +172,7 @@ func (d *questionDock) buildPayload(set daemon.QuestionSet) map[string]any {
 
 // applySets merges fresh open sets from the daemon, preserving local drafts
 // for sets still open and deciding whether to open or stow newly arrived sets.
-func (d *questionDock) applySets(sets []daemon.QuestionSet, composerBusy bool, forceOpen bool) {
+func (d *questionDock) applySets(sets []daemon.QuestionSet, composerBusy, forceOpen bool) {
 	hadOpen := len(d.sets) > 0
 	var activeID string
 	if cur := d.activeSet(); cur != nil {

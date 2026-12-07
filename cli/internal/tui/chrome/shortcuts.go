@@ -4,8 +4,9 @@ import (
 	"slices"
 	"strings"
 
-	"albedo/cli/internal/terminalui"
 	"github.com/charmbracelet/x/ansi"
+
+	"albedo/cli/internal/terminalui"
 )
 
 type shortcutAction struct {
@@ -99,6 +100,7 @@ func (m ShortcutMenu) PageSize() int {
 	}
 	return m.lines[m.first+m.visible-1].action - m.lines[m.first].action + 1
 }
+
 func (m ShortcutMenu) PrimaryKey() string {
 	if m.selected < 0 || len(m.actions) == 0 {
 		return ""
@@ -120,8 +122,10 @@ func (m ShortcutMenu) IndexOf(h Hint) int {
 	})
 }
 
-const runHint = "enter run"
-const closeHint = "esc close"
+const (
+	runHint   = "enter run"
+	closeHint = "esc close"
+)
 
 func (m ShortcutMenu) actionHint() string {
 	if m.selected < 0 {

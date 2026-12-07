@@ -1,12 +1,13 @@
 package cli
 
 import (
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/loginservice"
 	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/loginservice"
 )
 
 type loginService = loginservice.Service

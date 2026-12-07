@@ -1,13 +1,14 @@
 package main
 
 import (
-	"charm.land/bubbles/v2/textinput"
-	tea "charm.land/bubbletea/v2"
 	"context"
-	"example.com/charm-tui-worked/internal/display"
 	"fmt"
 	"strings"
 	"time"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"example.com/charm-tui-worked/internal/display"
 )
 
 type debounceMsg struct {
@@ -23,6 +24,7 @@ type loadedMsg struct {
 func debounceCmd(t ticket) tea.Cmd {
 	return func() tea.Msg { return debounceMsg{ticket: t, err: await(t.ctx, 150*time.Millisecond)} }
 }
+
 func loadCmd(t ticket, search searchFunc) tea.Cmd {
 	// The closure captures values and a service, never the live model.
 	return func() tea.Msg {

@@ -9,9 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"pgregory.net/rapid"
+
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/property"
-	"pgregory.net/rapid"
 )
 
 func TestSmallLogsKeepTheirBytesAndInode(t *testing.T) {

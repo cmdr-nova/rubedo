@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -12,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"albedo/cli/internal/daemon"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"

@@ -2,10 +2,11 @@
 package terminalui
 
 import (
-	"charm.land/lipgloss/v2"
 	"cmp"
 	"image"
 	"strings"
+
+	"charm.land/lipgloss/v2"
 
 	"bloomfx.dev/bloom/flex"
 	"github.com/charmbracelet/x/ansi"
@@ -72,8 +73,10 @@ type Chrome struct {
 	Divider string
 }
 
-const SideWidth = 96
-const SideHeight = 14
+const (
+	SideWidth  = 96
+	SideHeight = 14
+)
 
 func (p Page) Render(width, height int, chrome Chrome) string {
 	width, height = max(1, cmp.Or(width, 80)), max(1, cmp.Or(height, 24))

@@ -29,9 +29,11 @@ type WebhookPermission struct {
 	SessionID, ETag string
 	AgentManagement bool
 }
-type WebhookCreateRequest = protocol.HookCreate
-type WebhookPatch = protocol.HookPatch
-type WebhookAction string
+type (
+	WebhookCreateRequest = protocol.HookCreate
+	WebhookPatch         = protocol.HookPatch
+	WebhookAction        string
+)
 
 const (
 	WebhookCreate       WebhookAction = "create"
@@ -56,6 +58,7 @@ func hookValue(w protocol.HookConfigurationResource, deliveryURL string) Webhook
 	c := w.Value
 	return Webhook{ID: c.ID, Session: c.SessionID, Name: c.Name, URL: deliveryURL, Address: deliveryURL, Header: c.SignatureHeader, Prefix: c.SignaturePrefix, Revision: c.Revision, ETag: w.ETag, Enabled: c.Enabled}
 }
+
 func ListWebhooks(ctx context.Context, conn *Connection, sessionID string) ([]WebhookEntry, error) {
 	r := []WebhookEntry{}
 	params := protocol.ListHooksParams{Limit: new(int64(200))}
@@ -118,6 +121,7 @@ func hookChange(ctx context.Context, conn *Connection, op operation, status int,
 	}
 	return r, nil
 }
+
 func CreateWebhook(ctx context.Context, conn *Connection, request WebhookCreateRequest) (*WebhookResult, error) {
 	if !webhookNamePattern.MatchString(request.Name) || request.SessionID == "" {
 		return nil, errors.New("webhook creation requires a session and a valid name")
@@ -126,6 +130,7 @@ func CreateWebhook(ctx context.Context, conn *Connection, request WebhookCreateR
 		return protocol.NewCreateHookRequest(base, request)
 	}, Body: request, Policy: noRecovery}, 201, true)
 }
+
 func EditWebhook(ctx context.Context, conn *Connection, id, etag string, patch WebhookPatch) (*WebhookResult, error) {
 	headers, err := observedHeaders(etag)
 	if err != nil {
@@ -135,6 +140,7 @@ func EditWebhook(ctx context.Context, conn *Connection, id, etag string, patch W
 		return protocol.NewPatchHookRequestWithApplicationMergePatchPlusJSONBody(base, id, &protocol.PatchHookParams{View: "configuration", IfMatch: etag}, patch)
 	}, Headers: headers, Body: patch, Policy: noRecovery}, 200, false)
 }
+
 func RotateWebhookSecret(ctx context.Context, conn *Connection, id, etag, secret string) (*WebhookResult, error) {
 	headers, err := observedHeaders(etag)
 	if err != nil {
@@ -145,6 +151,7 @@ func RotateWebhookSecret(ctx context.Context, conn *Connection, id, etag, secret
 		return protocol.NewRotateHookSecretRequestWithBody(base, id, &protocol.RotateHookSecretParams{IfMatch: etag}, "application/json", body)
 	}, Headers: headers, Body: protocol.HookSecretRequest{Secret: optionalText(secret)}, Policy: noRecovery}, 200, true)
 }
+
 func DeleteWebhook(ctx context.Context, conn *Connection, id, etag string) (*WebhookResult, error) {
 	headers, err := observedHeaders(etag)
 	if err != nil {
@@ -168,6 +175,7 @@ func DeleteWebhook(ctx context.Context, conn *Connection, id, etag string) (*Web
 	}
 	return r, err
 }
+
 func GetWebhookPermission(ctx context.Context, conn *Connection, id string) (WebhookPermission, error) {
 	r := WebhookPermission{SessionID: id}
 	var w protocol.HookPermission
@@ -185,6 +193,7 @@ func GetWebhookPermission(ctx context.Context, conn *Connection, id string) (Web
 	})
 	return r, err
 }
+
 func SetWebhookPermission(ctx context.Context, conn *Connection, id, etag string, enabled bool) (*WebhookResult, error) {
 	headers, err := observedHeaders(etag)
 	if err != nil {

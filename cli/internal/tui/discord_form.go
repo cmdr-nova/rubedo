@@ -1,13 +1,14 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/daemon/protocol"
-	"albedo/cli/internal/terminalui"
 	"errors"
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 

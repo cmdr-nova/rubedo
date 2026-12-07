@@ -88,8 +88,10 @@ func (fake *ackFakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 
 func (fake *ackFakeDaemon) session(w http.ResponseWriter, r *http.Request, id string, body []byte) {
 	decision := func(status int) map[string]any {
-		return map[string]any{"type": "about:blank", "title": "Rejected", "status": status, "code": "unknown_provider", "detail": "unknown provider",
-			"decision": map[string]any{"kind": "creation", "session_id": id, "admission": "rejected", "http_status": status, "creation": nil, "decided_at": "2026-10-03T00:00:00Z", "deleted_at": nil}}
+		return map[string]any{
+			"type": "about:blank", "title": "Rejected", "status": status, "code": "unknown_provider", "detail": "unknown provider",
+			"decision": map[string]any{"kind": "creation", "session_id": id, "admission": "rejected", "http_status": status, "creation": nil, "decided_at": "2026-10-03T00:00:00Z", "deleted_at": nil},
+		}
 	}
 	if fake.rejected[id] {
 		w.Header().Set("Content-Type", "application/problem+json")

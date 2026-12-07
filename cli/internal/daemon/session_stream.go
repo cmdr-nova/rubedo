@@ -29,9 +29,11 @@ func (c *ChatClient) ResetStream() {
 	c.afterSeq = -1
 	c.afterGeneration = ""
 }
+
 func streamFailure(kind StreamFailureKind, cause error) error {
 	return &StreamError{Kind: kind, Cause: cause}
 }
+
 func classifyStreamFailure(err error) error {
 	if err == nil {
 		return nil
@@ -57,9 +59,11 @@ func classifyStreamFailure(err error) error {
 	}
 	return streamFailure(StreamTerminal, err)
 }
+
 func (c *ChatClient) Stream(ctx context.Context, tail int, onEvent func(StreamEvent) error) error {
 	return c.StreamWithProgress(ctx, tail, onEvent, nil)
 }
+
 func (c *ChatClient) StreamWithProgress(ctx context.Context, tail int, onEvent func(StreamEvent) error, onBatchConsumed func()) error {
 	return c.streamSubscribed(ctx, tail, onEvent, onBatchConsumed, nil)
 }
@@ -139,6 +143,7 @@ func scanSSEFrames(ctx context.Context, scanner *bufio.Scanner, consume func([]b
 	}
 	return nil
 }
+
 func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onBatchConsumed func(), onEvent func(StreamEvent) error) error {
 	return scanSSEFrames(ctx, scanner, func(payload []byte) error {
 		return c.handleStreamBatch(ctx, payload, onBatchConsumed, onEvent)

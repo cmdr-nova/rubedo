@@ -5,10 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
 	tea "charm.land/bubbletea/v2"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/property"
 )
 
 // The top visible message stays put across a prepend, including when the
@@ -23,7 +24,7 @@ func TestPreviewWheelPagesWithoutMovingTheReader(t *testing.T) {
 		}
 		m := sessionsModel(120, 36, nil)
 		m.ForgetPreview("live")
-		m.Fetch = func(_ string, older string) (*daemon.HistoryPage, error) {
+		m.Fetch = func(_, older string) (*daemon.HistoryPage, error) {
 			if older == "" {
 				return &daemon.HistoryPage{Events: events[24-newest:], More: true, Before: 1, Older: "earlier parts"}, nil
 			}

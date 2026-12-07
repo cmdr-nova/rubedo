@@ -1,9 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/presentation"
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
 	"image"
@@ -11,6 +8,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/presentation"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -712,11 +713,15 @@ func (m SessionViewer) actionPreview(item PickerItem, inner, height int) []strin
 	case "settings":
 		lines = []string{"", chrome.DefaultStyles.Bold.Render(item.Label), "", chrome.DefaultStyles.Muted.Render("connections and preferences")}
 	case "archive":
-		lines = []string{"", "", chrome.DefaultStyles.Muted.Bold(true).Render("▤ " + item.Label), "",
-			chrome.DefaultStyles.Muted.Render("Sessions kept out of the main list.")}
+		lines = []string{
+			"", "", chrome.DefaultStyles.Muted.Bold(true).Render("▤ " + item.Label), "",
+			chrome.DefaultStyles.Muted.Render("Sessions kept out of the main list."),
+		}
 	default:
-		lines = []string{"", "", chrome.DefaultStyles.Muted.Bold(true).Render("◇ " + item.Label), "",
-			chrome.DefaultStyles.Muted.Render(item.Detail)}
+		lines = []string{
+			"", "", chrome.DefaultStyles.Muted.Bold(true).Render("◇ " + item.Label), "",
+			chrome.DefaultStyles.Muted.Render(item.Detail),
+		}
 	}
 	for i, l := range lines {
 		lines[i] = strings.Repeat(" ", max(0, (inner-ansi.StringWidth(l))/2)) + l

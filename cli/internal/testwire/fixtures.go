@@ -8,8 +8,10 @@ import (
 	"net/http"
 )
 
-const GenerationA = "J6kYj6IGcXyP3eMIp-WL3A"
-const GenerationB = "N73vTuOSKGHtrN6EsYnLbQ"
+const (
+	GenerationA = "J6kYj6IGcXyP3eMIp-WL3A"
+	GenerationB = "N73vTuOSKGHtrN6EsYnLbQ"
+)
 
 func Session(id, generation string, sequence int64) map[string]any {
 	selection := map[string]any{"extensions": map[string]bool{}, "skills": map[string]bool{}, "instructions": map[string]bool{}, "mcp": map[string]bool{}}
@@ -26,19 +28,24 @@ func Session(id, generation string, sequence int64) map[string]any {
 		"history": map[string]any{"items": []any{}, "older": nil, "newer": nil, "high_water": 0}, "glances": []any{}, "shell_commands": []any{}, "side_question": nil,
 	}
 }
+
 func Input(session, id, kind, delivery string) map[string]any {
 	return map[string]any{"id": id, "session_id": session, "kind": kind, "admission": "accepted", "http_status": 202, "problem": nil, "accepted_at": "2026-10-03T00:00:00Z", "acceptance_order": 1, "delivery": delivery, "blocking_reason": nil, "transcript_position": nil, "turn": nil, "client_id": nil}
 }
+
 func Event(kind string, sequence int64, data any) map[string]any {
 	return map[string]any{"type": kind, "sequence": sequence, "data": data}
 }
+
 func Text(sequence int64, text string) map[string]any {
 	return Event("text", sequence, map[string]any{"run_id": "run-a", "message_id": "message-a", "text": text})
 }
+
 func WriteBatch(w io.Writer, batch any) {
 	encoded, _ := json.Marshal(batch)
 	_, _ = fmt.Fprintf(w, "data: %s\n\n", encoded)
 }
+
 func InitialStream(w io.Writer, kind string) {
 	if kind == "agents" {
 		WriteBatch(w, map[string]any{"events": []any{map[string]any{"type": "ready", "data": map[string]any{}}, map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
@@ -46,6 +53,7 @@ func InitialStream(w io.Writer, kind string) {
 	}
 	WriteBatch(w, map[string]any{"generation": GenerationA, "cursor": 1, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}, Text(1, "hello")}, "snapshot": Session("test", GenerationA, 0)})
 }
+
 func Progress(id string) map[string]any {
 	return map[string]any{"call_id": id, "tool_call_id": nil, "name": "python", "phase": "running", "intent": "", "preview": map[string]any{"text": "print(1)", "offset_scalars": 0, "complete": true}}
 }
@@ -59,9 +67,11 @@ func Settings() map[string]any {
 	result["group_resources"] = resources
 	return result
 }
+
 func SettingsChange(group string, value any) map[string]any {
 	return map[string]any{"group": group, "resource": map[string]any{"url": "/settings/" + group, "etag": "\"" + group + "-b\"", "value": value}, "application": map[string]any{"desired_revision": "desired-b", "active_service_revision": nil, "composition_changed": false, "validation": "passed", "warnings": []any{}}}
 }
+
 func Model(id string) map[string]any {
 	return map[string]any{"id": id, "label": id, "efforts": []any{map[string]string{"id": "low", "label": "Low"}, map[string]string{"id": "high", "label": "High"}}, "default_context_tokens": nil, "effective_context_tokens": nil, "max_context_tokens": nil, "max_output_tokens": nil, "input_modalities": []any{"text", "pdf"}, "image_edge": nil, "raised": false, "cap_key": "provider/" + id, "cache_policy": map[string]any{"ttl_seconds": nil, "source": nil}, "source": "catalog", "observed_at": nil}
 }

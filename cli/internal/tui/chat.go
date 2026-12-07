@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"cmp"
 	"context"
 	"fmt"
@@ -9,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/tui/chrome"
 

@@ -35,8 +35,10 @@ type settingsIndex struct {
 	inDirectory bool
 }
 
-type openSettingsMsg struct{}
-type closeSettingsMsg struct{}
+type (
+	openSettingsMsg  struct{}
+	closeSettingsMsg struct{}
+)
 
 type refreshSettingsPanesMsg struct{}
 

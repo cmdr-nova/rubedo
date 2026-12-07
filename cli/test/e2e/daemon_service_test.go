@@ -27,7 +27,7 @@ import (
 func TestDaemonServiceLifecycle(t *testing.T) {
 	// The home needs escaping in every unit field that names it.
 	home := filepath.Join(t.TempDir(), "home with % and $", ".albedo")
-	if err := os.MkdirAll(home, 0700); err != nil {
+	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	env := append(slices.Clone(suite.env), "ALBEDO_HOME="+home, "XDG_CONFIG_HOME="+t.TempDir(), "ALBEDO_SYSTEMCTL="+filepath.Join(suite.root, "cli/test/e2e/login_service_stub.py"))

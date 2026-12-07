@@ -5,9 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"pgregory.net/rapid"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/property"
-	"pgregory.net/rapid"
 )
 
 // A turn can straddle any number of HTTP history pages. Its footer must

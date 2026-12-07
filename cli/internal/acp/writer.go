@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
 	"io"
 	"sync"
 
@@ -53,6 +52,7 @@ type writer struct {
 func newWriter(output io.Writer) *writer {
 	return &writer{output: output, wake: make(chan struct{}, 1), done: make(chan struct{})}
 }
+
 func (w *writer) enqueue(value any, barrier bool) (<-chan struct{}, error) {
 	return w.enqueueMessage(value, barrier, nil)
 }

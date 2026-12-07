@@ -12,11 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/proxyserver"
 	"albedo/cli/internal/webui"
-	"github.com/spf13/cobra"
 )
 
 type proxyManifest struct {

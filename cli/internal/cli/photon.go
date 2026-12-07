@@ -2,16 +2,16 @@ package cli
 
 import (
 	"context"
-
 	"errors"
 	"fmt"
 	"os"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
-	"github.com/spf13/cobra"
 )
 
 type photonPairing struct {

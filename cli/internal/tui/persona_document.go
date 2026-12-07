@@ -7,15 +7,18 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"go.yaml.in/yaml/v3"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
-	"go.yaml.in/yaml/v3"
 )
 
 // Allow a full 1 MiB authored body and a separate budget for YAML-escaped
 // metadata and include paths. A catalog draft is not a file-import payload.
-const maxPersonaFrontmatterBytes = 1 << 20
-const maxPersonaDocumentBytes = (1 << 20) + maxPersonaFrontmatterBytes + 10 // Two CRLF delimiter lines.
+const (
+	maxPersonaFrontmatterBytes = 1 << 20
+	maxPersonaDocumentBytes    = (1 << 20) + maxPersonaFrontmatterBytes + 10 // Two CRLF delimiter lines.
+)
 
 type personaFrontmatter struct {
 	Name        string                            `yaml:"name"`

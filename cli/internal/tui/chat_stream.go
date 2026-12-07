@@ -1,12 +1,13 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/daemon"
 )
 
 // clearAction drops the live action row; the next action starts a new one.

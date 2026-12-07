@@ -1,11 +1,12 @@
 package tui
 
 import (
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/daemon"
 	"errors"
 	"slices"
 	"time"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/testutil/tuishots"
 

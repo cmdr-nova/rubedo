@@ -7,9 +7,10 @@ import (
 	"net/http"
 	"slices"
 
+	tea "charm.land/bubbletea/v2"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/tui/chrome"
-	tea "charm.land/bubbletea/v2"
 )
 
 // PersonasPageModel edits catalog definitions, never a session's pinned copy.
@@ -64,6 +65,7 @@ func (m *PersonasPageModel) SetSize(width, height int) {
 	m.pageStatus.SetSize(width, height)
 	m.setSize(width, height)
 }
+
 func (m PersonasPageModel) scope() string {
 	if m.Global {
 		return ""
@@ -78,6 +80,7 @@ func (m PersonasPageModel) loadCmd() tea.Cmd {
 		return personasPageLoadedMsg{Items: items, Err: err, Gen: gen}
 	}
 }
+
 func (m *PersonasPageModel) setItems(items []daemon.Persona) {
 	m.Items = items
 	rows := make([]listEntry, len(items))
@@ -86,6 +89,7 @@ func (m *PersonasPageModel) setItems(items []daemon.Persona) {
 	}
 	m.setRows(rows)
 }
+
 func (m PersonasPageModel) current() (daemon.Persona, bool) {
 	row, ok := m.highlighted()
 	if !ok {

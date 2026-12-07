@@ -1,14 +1,15 @@
 package tui
 
 import (
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/daemon"
 	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -146,8 +147,10 @@ func (m *LoginModel) chooseCredential() tea.Cmd {
 	var items []loginItem
 	ids := m.tickedCredentials()
 	for _, account := range m.credentialAccounts() {
-		item := loginItem{ID: accountRowStart + account.ID, Label: account.Label,
-			Detail: accountDetail(account), lead: accountLead(account), tag: accountTag(account), facts: m.accountFacts(account)}
+		item := loginItem{
+			ID: accountRowStart + account.ID, Label: account.Label,
+			Detail: accountDetail(account), lead: accountLead(account), tag: accountTag(account), facts: m.accountFacts(account),
+		}
 		if m.CredentialTicks[item.ID] {
 			item.lead = chrome.DefaultStyles.Success.Render("✓")
 		}
@@ -165,8 +168,10 @@ func (m *LoginModel) chooseCredential() tea.Cmd {
 	if m.keyAccounts() {
 		label, detail = "another key", "enter an API key for this endpoint"
 	}
-	items = append(items, loginItem{ID: anotherAccount, Label: label, Detail: detail,
-		lead: chrome.DefaultStyles.Muted.Render("+"), note: "enter adds a credential; a rotation asks before adding it"})
+	items = append(items, loginItem{
+		ID: anotherAccount, Label: label, Detail: detail,
+		lead: chrome.DefaultStyles.Muted.Render("+"), note: "enter adds a credential; a rotation asks before adding it",
+	})
 	initial := ""
 	if m.Draft.AccountID != nil {
 		initial = accountRowStart + *m.Draft.AccountID

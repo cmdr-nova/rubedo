@@ -4,8 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/property"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
 )
 
 // TestConfirmedReadsOnlyTheAnswer generates answers to a y/N question with

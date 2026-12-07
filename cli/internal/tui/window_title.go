@@ -1,10 +1,11 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"os"
 	"strings"
 	"unicode"
+
+	"albedo/cli/internal/daemon"
 
 	"github.com/charmbracelet/x/ansi"
 )

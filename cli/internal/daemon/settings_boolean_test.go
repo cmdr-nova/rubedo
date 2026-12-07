@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"albedo/cli/internal/property"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
 )
 
 func TestDeclaredBooleanSettingKeepsFalseDistinctFromUnset(t *testing.T) {

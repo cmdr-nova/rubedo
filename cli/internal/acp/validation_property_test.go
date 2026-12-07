@@ -6,8 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"albedo/cli/internal/property"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
 )
 
 // A valid prompt block of each kind ACP lets an editor send, with every

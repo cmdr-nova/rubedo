@@ -1,11 +1,12 @@
 package tui
 
 import (
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 

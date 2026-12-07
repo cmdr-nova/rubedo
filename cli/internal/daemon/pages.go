@@ -54,6 +54,7 @@ type FormField = protocol.FormField
 func pageRowValue(row protocol.PageRow) PageRow {
 	return PageRow{ID: row.ID, Text: row.Text, Badge: value(row.Badge), Tone: PageTone(row.Tone), Detail: value(row.Detail), wire: row}
 }
+
 func glanceValue(glance protocol.Glance) *PageGlance {
 	result := &PageGlance{Title: glance.Title, URL: glance.URL}
 	for _, row := range glance.Rows {
@@ -61,6 +62,7 @@ func glanceValue(glance protocol.Glance) *PageGlance {
 	}
 	return result
 }
+
 func pageValue(wire protocol.PageDescriptor) (*PageDocument, error) {
 	if wire.Title == "" || wire.Rows == nil || wire.Actions == nil {
 		return nil, fieldError("page descriptor")
@@ -95,6 +97,7 @@ func pageValue(wire protocol.PageDescriptor) (*PageDocument, error) {
 	}
 	return result, nil
 }
+
 func decodePageDocument(data []byte) (*PageDocument, error) {
 	envelope, err := object(data)
 	if err != nil {
@@ -237,6 +240,7 @@ func ResolveFormField(field FormField, row *PageRow, session *Session) (FormFiel
 	field.Default = resolved
 	return field, nil
 }
+
 func validateFormValue(field FormField, raw json.RawMessage) error {
 	switch field.Type {
 	case "hidden":

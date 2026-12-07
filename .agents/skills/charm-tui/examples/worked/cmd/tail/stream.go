@@ -30,6 +30,7 @@ func produce(ctx context.Context, count int, interval time.Duration) <-chan stri
 	}()
 	return ch
 }
+
 func receive(ctx context.Context, ch <-chan string) (string, bool) {
 	select {
 	case <-ctx.Done():

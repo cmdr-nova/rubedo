@@ -1,9 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"errors"
 	"fmt"
@@ -12,6 +9,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 

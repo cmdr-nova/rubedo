@@ -8,9 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
-	"github.com/spf13/cobra"
 )
 
 func newPersonas(deps Dependencies) *cobra.Command {
@@ -142,7 +143,7 @@ func personasExport(deps Dependencies) *cobra.Command {
 				_, err = fmt.Fprint(cmd.OutOrStdout(), data.Content)
 				return err
 			}
-			file, err := os.OpenFile(args[1], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			file, err := os.OpenFile(args[1], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 			if err != nil {
 				return err
 			}

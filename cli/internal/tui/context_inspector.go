@@ -1,14 +1,15 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -161,7 +162,7 @@ func (m ContextInspectorModel) loadSnapshotCmd(gen int) tea.Cmd {
 	}
 }
 
-func (m ContextInspectorModel) loadPageCmd(sectionID string, page int, gen int) tea.Cmd {
+func (m ContextInspectorModel) loadPageCmd(sectionID string, page, gen int) tea.Cmd {
 	return func() tea.Msg {
 		if m.Conn == nil {
 			return contextPageLoadedMsg{SectionID: sectionID, Page: page, Err: errors.New("daemon connection unavailable"), Gen: gen}

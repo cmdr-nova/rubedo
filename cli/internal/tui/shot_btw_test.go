@@ -147,6 +147,7 @@ func TestBtwTerminalEventWinsOverAdmissionResponse(t *testing.T) {
 		t.Fatalf("terminal status overwritten: %s", m.btw.exchange.Status)
 	}
 }
+
 func TestBtwDismissedAdmissionStaysHiddenAndCancels(t *testing.T) {
 	m := newTestChatModel(t, &daemon.Session{ID: "session", Workspace: "/work"})
 	m.btw.pending = &btwAdmission{id: "q1"}

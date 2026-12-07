@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
@@ -11,6 +10,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
+
+	"albedo/cli/internal/daemon"
 )
 
 // What a prompt's pictures may be. The daemon refuses a picture past any of

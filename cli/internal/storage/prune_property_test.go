@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"albedo/cli/internal/daemon"
 	"bytes"
 	"fmt"
 	"os"
@@ -9,6 +8,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/property"
 
@@ -48,7 +49,7 @@ func TestPruneListsExactlyTheEligibleFiles(t *testing.T) {
 			if dir == "backups" {
 				names = backupNames
 			}
-			if err := os.Mkdir(filepath.Join(home, dir), 0700); err != nil {
+			if err := os.Mkdir(filepath.Join(home, dir), 0o700); err != nil {
 				r.Fatal(err)
 			}
 			for _, name := range names {
@@ -68,7 +69,7 @@ func TestPruneListsExactlyTheEligibleFiles(t *testing.T) {
 			path := filepath.Join(home, file.dir, file.name)
 			if file.symlink {
 				target := filepath.Join(home, "target-"+file.name)
-				if err := os.WriteFile(target, []byte("data"), 0600); err != nil {
+				if err := os.WriteFile(target, []byte("data"), 0o600); err != nil {
 					r.Fatal(err)
 				}
 				if err := os.Symlink(target, path); err != nil {
@@ -76,7 +77,7 @@ func TestPruneListsExactlyTheEligibleFiles(t *testing.T) {
 				}
 				continue
 			}
-			if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
+			if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
 				r.Fatal(err)
 			}
 			at := cutoff.Add(time.Minute)

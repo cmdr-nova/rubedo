@@ -1,12 +1,13 @@
 package daemon
 
 import (
-	"albedo/cli/internal/daemon/protocol"
 	"context"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
+
+	"albedo/cli/internal/daemon/protocol"
 )
 
 // HoldQueuedInput holds one of your waiting messages while you edit it and

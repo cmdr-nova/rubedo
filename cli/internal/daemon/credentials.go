@@ -1,9 +1,10 @@
 package daemon
 
 import (
-	"albedo/cli/internal/daemon/protocol"
 	"errors"
 	"time"
+
+	"albedo/cli/internal/daemon/protocol"
 )
 
 // The daemon alone reads and writes creds.json. A client changes a profile's

@@ -24,7 +24,7 @@ func scriptedManager(t *testing.T, script string) (home, log string) {
 	t.Helper()
 	root := t.TempDir()
 	home = filepath.Join(root, "home")
-	if err := os.MkdirAll(home, 0700); err != nil {
+	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", root)
@@ -32,7 +32,7 @@ func scriptedManager(t *testing.T, script string) (home, log string) {
 	log = filepath.Join(root, "calls")
 	manager := filepath.Join(root, "systemctl")
 	body := "#!/bin/sh\nroot='" + root + "'\nshift\necho \"$1\" >> \"$root/calls\"\n" + script
-	if err := os.WriteFile(manager, []byte(body), 0700); err != nil { //nolint:gosec // G306: test helper script must be executable
+	if err := os.WriteFile(manager, []byte(body), 0o700); err != nil { //nolint:gosec // G306: test helper script must be executable
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_SYSTEMCTL", manager)
@@ -67,7 +67,7 @@ func TestUninstallFinishesARemovalWhoseReloadFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	show := "LoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nJob=\nInvocationID=\nFragmentPath=" + unit.Path() + "\nNeedDaemonReload=yes\nUnitFileState=disabled\n"
-	if err = os.WriteFile(filepath.Join(filepath.Dir(log), "show"), []byte(show), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(filepath.Dir(log), "show"), []byte(show), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = testConnector(home).Uninstall(t.Context()); err != nil {
@@ -90,7 +90,7 @@ start) exit 1;;
 esac
 `)
 	launcher := filepath.Join(filepath.Dir(log), "albedo-daemon")
-	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil { //nolint:gosec // G306: test launcher script must be executable
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_DAEMON", launcher)
@@ -127,7 +127,7 @@ esac
 	}, "\n") + "\n"
 	unloaded := "LoadState=not-found\nActiveState=inactive\nSubState=dead\nMainPID=0\nJob=\nInvocationID=\nFragmentPath=\nNeedDaemonReload=no\nUnitFileState=disabled\n"
 	for name, content := range map[string]string{"loaded": loaded, "unloaded": unloaded} {
-		if err = os.WriteFile(filepath.Join(filepath.Dir(log), name), []byte(content), 0600); err != nil {
+		if err = os.WriteFile(filepath.Join(filepath.Dir(log), name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,11 +1,12 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"cmp"
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/daemon"
 )
 
 // transcriptState buffers streamed entries and tracks the turn in progress.

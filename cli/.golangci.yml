@@ -36,3 +36,22 @@ linters:
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      module-path: albedo/cli
+      extra:
+        group-params: true
+        clothe-returns: true
+    goimports:
+      local-prefixes:
+        - albedo/cli
+  exclusions:
+    generated: lax
+    paths:
+      - '.*\.gen\.go$'
+      - '^third_party/'

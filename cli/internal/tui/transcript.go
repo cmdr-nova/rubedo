@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/tui/chrome"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -15,6 +13,9 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/chrome"
 
 	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v2"

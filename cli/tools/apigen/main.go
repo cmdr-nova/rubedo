@@ -117,7 +117,7 @@ func generate(check bool) error {
 			if !bytes.Equal(current, []byte(output.content)) {
 				return fmt.Errorf("generated API is stale (%s); run go generate ./internal/daemon", output.path)
 			}
-		} else if err := os.WriteFile(output.path, []byte(output.content), 0644); err != nil { //nolint:gosec // G306: generated source files are checked into git and must be readable
+		} else if err := os.WriteFile(output.path, []byte(output.content), 0o644); err != nil { //nolint:gosec // G306: generated source files are checked into git and must be readable
 			return err
 		}
 	}

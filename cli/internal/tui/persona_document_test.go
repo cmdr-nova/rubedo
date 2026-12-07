@@ -8,10 +8,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"pgregory.net/rapid"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/property"
-	"pgregory.net/rapid"
 )
 
 func TestPersonaDocumentPreservesAuthoredFields(t *testing.T) {

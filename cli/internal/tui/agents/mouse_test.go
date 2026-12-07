@@ -4,10 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/property"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
 )
 
 // The "you" node belongs to the drawing even though keyboard cycling skips it.

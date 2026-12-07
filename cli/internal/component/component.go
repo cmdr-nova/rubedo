@@ -45,6 +45,7 @@ func ExitCode(err error) int {
 	}
 	return 1
 }
+
 func Path(role string) (string, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -72,6 +73,7 @@ func beside(self, role string) (string, error) {
 	}
 	return path, nil
 }
+
 func Exec(role, displayName string, args []string) error {
 	path, err := Path(role)
 	if err != nil {

@@ -107,8 +107,10 @@ func TestShortcutTargetIsReadInTheSessionWorkspaceWithItsValidator(t *testing.T)
 				return
 			}
 			w.Header().Set("ETag", `"rev-3"`)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": served, "workspace": "/work", "title": "off page", "notes": "kept", "parent_id": nil, "session_id": nil, "run_id": nil,
-				"status": "blocked", "revision": "rev-3", "created_at": "2026-10-03T00:00:00Z", "updated_at": "2026-10-03T00:00:00Z"})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": served, "workspace": "/work", "title": "off page", "notes": "kept", "parent_id": nil, "session_id": nil, "run_id": nil,
+				"status": "blocked", "revision": "rev-3", "created_at": "2026-10-03T00:00:00Z", "updated_at": "2026-10-03T00:00:00Z",
+			})
 		})
 		row, err := shortcutRow(t.Context(), conn, &Session{ID: "s", Workspace: "/work"}, "/work", "77")
 		if served != "77" {

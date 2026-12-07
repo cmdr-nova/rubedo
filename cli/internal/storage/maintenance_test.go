@@ -3,7 +3,6 @@
 package storage
 
 import (
-	"albedo/cli/internal/daemon"
 	"context"
 	"errors"
 	"os"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/daemon"
 )
 
 func TestMaintenanceOwnershipAndRelease(t *testing.T) {
@@ -23,11 +24,11 @@ func TestMaintenanceOwnershipAndRelease(t *testing.T) {
 			}
 			home := t.TempDir()
 			directory := filepath.Join(home, "candidates")
-			if err := os.Mkdir(directory, 0700); err != nil {
+			if err := os.Mkdir(directory, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			path := filepath.Join(directory, "candidate")
-			if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
+			if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
@@ -76,7 +77,7 @@ func TestMaintenanceOwnershipAndRelease(t *testing.T) {
 				helper.waited = true
 			case "replacement":
 				replacement := filepath.Join(home, "replacement")
-				if err = os.WriteFile(replacement, []byte("else"), 0600); err != nil {
+				if err = os.WriteFile(replacement, []byte("else"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err = os.Rename(replacement, path); err != nil {
@@ -131,7 +132,7 @@ func TestCleanupRequiresOwnershipBeforeRevalidation(t *testing.T) {
 	}
 	defer helper.close()
 	// Revalidation would fail on this directory. Contention must win first.
-	if err := os.Mkdir(filepath.Join(home, "albedo.sqlite"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(home, "albedo.sqlite"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.ApplyCleanup(t.Context(), plan); err == nil || !strings.Contains(err.Error(), "storage is in use") {

@@ -144,6 +144,7 @@ func stageActiveOutput(ctx context.Context, conn *Connection, outputs []protocol
 	}
 	return stage, nil
 }
+
 func (stage *activeOutputStage) readReference(ctx context.Context, conn *Connection, output protocol.ActiveOutput) error {
 	reference := output.Reference
 	route, _ := url.Parse(reference.URL)
@@ -182,6 +183,7 @@ func (stage *activeOutputStage) readReference(ctx context.Context, conn *Connect
 		return nil
 	}, "repeated active output page")
 }
+
 func (stage *activeOutputStage) deliver(ctx context.Context, onEvent func(StreamEvent) error) error {
 	if stage == nil {
 		return nil

@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/daemon"
 	"context"
 	"errors"
 	"maps"
@@ -10,6 +8,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/tui/chrome"
 

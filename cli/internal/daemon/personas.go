@@ -10,20 +10,24 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-type Persona = protocol.PersonaMetadata
-type PersonaDefinition = protocol.PersonaDefinition
-type PersonaExport = protocol.PersonaExport
-type PersonaWrite = protocol.PersonaWrite
-type personaList = protocol.PersonaPage
-type personaImport = protocol.PersonaImport
+type (
+	Persona           = protocol.PersonaMetadata
+	PersonaDefinition = protocol.PersonaDefinition
+	PersonaExport     = protocol.PersonaExport
+	PersonaWrite      = protocol.PersonaWrite
+	personaList       = protocol.PersonaPage
+	personaImport     = protocol.PersonaImport
+)
 
 func personaScope(workspace string) string { return "?workspace=" + url.QueryEscape(workspace) }
 func personaPath(workspace string) string {
 	return "/extensions/personas/items" + personaScope(workspace)
 }
+
 func personaItemPath(workspace, id string) string {
 	return personaItemResource(id) + personaScope(workspace)
 }
+
 func personaItemResource(id string) string {
 	return "/extensions/personas/items/" + url.PathEscape(id)
 }
@@ -33,6 +37,7 @@ func ListPersonas(ctx context.Context, conn *Connection, workspace string) ([]Pe
 	err := executeRead(ctx, conn, operation{Name: "list personas", Method: http.MethodGet, Path: personaPath(workspace), Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &result) })
 	return result.Items, err
 }
+
 func GetPersona(ctx context.Context, conn *Connection, workspace, id string) (PersonaDefinition, string, error) {
 	var result PersonaDefinition
 	var etag string
@@ -43,12 +48,14 @@ func GetPersona(ctx context.Context, conn *Connection, workspace, id string) (Pe
 	}
 	return result, etag, err
 }
+
 func ExportPersona(ctx context.Context, conn *Connection, workspace, id string) (PersonaExport, error) {
 	var result PersonaExport
 	op := operation{Name: "export persona", Method: http.MethodGet, Path: personaItemResource(id) + "/export" + personaScope(workspace), Policy: readRecovery}
 	err := executeRead(ctx, conn, op, func(data []byte) error { return decodeRequired(data, &result) })
 	return result, err
 }
+
 func personaWriteHeaders(etag string) http.Header {
 	headers := make(http.Header)
 	if etag == "" {
@@ -88,6 +95,7 @@ func ImportPersona(ctx context.Context, conn *Connection, workspace, path, etag 
 	}
 	return result, nextETag, err
 }
+
 func ArchivePersona(ctx context.Context, conn *Connection, workspace, id, etag string) error {
 	if strings.TrimSpace(etag) == "" {
 		return fmt.Errorf("persona ETag is required")

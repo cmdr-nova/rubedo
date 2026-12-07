@@ -1,10 +1,11 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"albedo/cli/internal/daemon"
 )
 
 const (

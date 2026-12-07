@@ -10,10 +10,14 @@ func init() {
 		return func(width, height int) string {
 			m := NewConfigPageModel(nil)
 			m.SetSize(width, height)
-			section := daemon.ExtensionSettingsSection{Name: "honcho", Label: "Honcho", Category: daemon.SettingContext,
-				Fields: []daemon.ExtensionSetting{{Key: "allowDiscordOwnerMemory", Label: "owner memory on Discord", Kind: daemon.SettingBoolean,
+			section := daemon.ExtensionSettingsSection{
+				Name: "honcho", Label: "Honcho", Category: daemon.SettingContext,
+				Fields: []daemon.ExtensionSetting{{
+					Key: "allowDiscordOwnerMemory", Label: "owner memory on Discord", Kind: daemon.SettingBoolean,
 					Description: "Discord readers may receive private operator memories. Enables owner recall and transcript export for all Honcho-enabled attached sessions. Run /honcho bind after attachment. After re-enabling, a turn or /honcho retry can resume pending export.",
-					Default:     daemon.SettingValue{Boolean: new(false)}, Saved: daemon.SettingValue{Boolean: saved}}}}
+					Default:     daemon.SettingValue{Boolean: new(false)}, Saved: daemon.SettingValue{Boolean: saved},
+				}},
+			}
 			m, _ = m.Update(configLoadedMsg{Gen: m.Generation, Settings: daemon.ExtensionSettings{Sections: []daemon.ExtensionSettingsSection{section}, ETag: `"boolean-settings"`}})
 			if setup != nil {
 				setup(&m)

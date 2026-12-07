@@ -13,6 +13,7 @@ import (
 func chunk(text string) textChunk {
 	return textChunk{SessionID: "s", Chunk: chunkOf(updateAgentChunk, "m", text)}
 }
+
 func TestWriterCoalescingAndBarrier(t *testing.T) {
 	var output bytes.Buffer
 	writer := newWriter(&output)
@@ -34,6 +35,7 @@ func TestWriterCoalescingAndBarrier(t *testing.T) {
 		t.Fatal("coalescing crossed a response boundary: ", output.String())
 	}
 }
+
 func TestWriterOverflowAndFailure(t *testing.T) {
 	writer := newWriter(io.Discard)
 	if _, err := writer.enqueue(strings.Repeat("x", maxUnsent), false); err == nil {

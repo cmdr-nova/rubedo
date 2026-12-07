@@ -322,8 +322,10 @@ func GroupHeading(label string, width int) string {
 }
 
 // PromptMark precedes the focused input.
-const PromptMark = "› "
-const PromptMarkWidth = 2
+const (
+	PromptMark      = "› "
+	PromptMarkWidth = 2
+)
 
 func PromptLead() string { return DefaultStyles.Prompt.Render(PromptMark) }
 

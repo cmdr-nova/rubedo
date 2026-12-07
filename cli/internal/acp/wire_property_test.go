@@ -9,8 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"albedo/cli/internal/property"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
 )
 
 // A wire message and the answer the editor must get: none for a

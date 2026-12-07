@@ -78,6 +78,7 @@ func RefreshPage(ctx context.Context, conn *Connection, session, command string,
 	}
 	return doc, err
 }
+
 func ExecutePageAction(ctx context.Context, conn *Connection, request PageActionRequest) (CommandResult, error) {
 	form := request.Form
 	if form == nil {
@@ -103,6 +104,7 @@ func ExecutePageAction(ctx context.Context, conn *Connection, request PageAction
 	}
 	return extensionResult(payload), nil
 }
+
 func executeBoundOperation(ctx context.Context, conn *Connection, declared protocol.ActionOperation, row *PageRow, form map[string]json.RawMessage, session *Session) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -319,6 +321,7 @@ func executeBoundMutation(ctx context.Context, conn *Connection, op operation, s
 	})
 	return payload, err
 }
+
 func extensionResult(data []byte) CommandResult {
 	result := CommandResult{Result: data, Message: "Saved."}
 	var envelope struct {

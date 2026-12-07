@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"albedo/cli/internal/daemon/protocol"
 	"context"
 	"encoding/json"
 	"net"
@@ -10,6 +9,8 @@ import (
 	"slices"
 	"sync"
 	"testing"
+
+	"albedo/cli/internal/daemon/protocol"
 )
 
 // summary is the least a listing may carry for one session. A generated type

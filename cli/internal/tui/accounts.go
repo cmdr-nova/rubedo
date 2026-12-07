@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"context"
 	"fmt"
@@ -10,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -490,14 +491,16 @@ func (m LoginModel) modelAccountRows(titles map[string]func(int) string) []listE
 		rows = append(rows, more...)
 	}
 	titles[sectionAdvanced] = func(width int) string { return accountsRule(sectionAdvanced, -1, "", width) }
-	rows = append(rows, listEntry{key: rowAdvanced, section: sectionAdvanced, name: "setups", desc: "models, endpoints, protocols, pins",
+	rows = append(rows, listEntry{
+		key: rowAdvanced, section: sectionAdvanced, name: "setups", desc: "models, endpoints, protocols, pins",
 		search: []string{"profiles", "advanced"},
 		draw: func(width int, hits []int) string {
 			lw, _, _ := accountColumns(width)
 			return chrome.DefaultStyles.Muted.Render("⋯") + "  " + markedCell("setups", hits, lw, lipgloss.NewStyle()) + " " +
 				chrome.DefaultStyles.Faint.Render(ansi.Truncate("models, endpoints, protocols, pins", max(1, width-lw-4), "…"))
 		},
-		detail: m.advancedPane})
+		detail: m.advancedPane,
+	})
 
 	return rows
 }
@@ -566,7 +569,8 @@ func (m LoginModel) accountRow(a daemon.Account, section string, g serviceGroup,
 		place = fmt.Sprintf("#%d", index+1)
 	}
 	plan := accountPlan(a)
-	return listEntry{key: rowAccount + a.ID, section: section, name: a.Label, desc: plan, search: []string{a.Email},
+	return listEntry{
+		key: rowAccount + a.ID, section: section, name: a.Label, desc: plan, search: []string{a.Email},
 		draw: func(width int, hits []int) string {
 			lw, pw, sw := accountColumns(width)
 			dot, short, _ := accountState(a)
@@ -574,7 +578,8 @@ func (m LoginModel) accountRow(a daemon.Account, section string, g serviceGroup,
 			return dot + "  " + markedCell(a.Label, hits, lw, lipgloss.NewStyle()) + " " +
 				chrome.DefaultStyles.Muted.Render(chrome.Cell(plan, pw-1, false)) + " " + status + chrome.DefaultStyles.Faint.Render(place)
 		},
-		detail: func(width int) []string { return m.accountPane(a, width) }}
+		detail: func(width int) []string { return m.accountPane(a, width) },
+	}
 }
 
 // addRow closes a section with what adds to it.

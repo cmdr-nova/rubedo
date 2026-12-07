@@ -1,12 +1,13 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
-	"albedo/cli/internal/testutil/tuishots"
 	"errors"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/tuishots"
 
 	tea "charm.land/bubbletea/v2"
 	"pgregory.net/rapid"
@@ -253,7 +254,7 @@ func TestQuestionDockSingleQuestionSubmitsDirectly(t *testing.T) {
 	}
 }
 
-func shotQuestionModel(set daemon.QuestionSet, running, stowed, review bool, pickFirst bool) ChatModel {
+func shotQuestionModel(set daemon.QuestionSet, running, stowed, review, pickFirst bool) ChatModel {
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
 	session := &daemon.Session{ID: "s", Workspace: "/Users/ana/proj/albedo", Model: "claude-opus-4-6", Provider: "claude"}
 	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))

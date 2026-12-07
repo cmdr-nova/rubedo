@@ -65,8 +65,10 @@ func accountsDaemon(t *testing.T, deleteStatus int, listing bool) (LoginModel, *
 			accounts := []any{}
 			for _, a := range accountsFixture() {
 				if !slices.Contains(deleted, a.ID) {
-					accounts = append(accounts, map[string]any{"id": a.ID, "provider": a.Provider, "label": a.Label, "detail": "", "kind": a.Kind, "source": a.Source,
-						"endpoint": nil, "limited_until": nil, "email": a.Email, "plan": a.Plan, "needs_sign_in": false, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{}})
+					accounts = append(accounts, map[string]any{
+						"id": a.ID, "provider": a.Provider, "label": a.Label, "detail": "", "kind": a.Kind, "source": a.Source,
+						"endpoint": nil, "limited_until": nil, "email": a.Email, "plan": a.Plan, "needs_sign_in": false, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{},
+					})
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"providers": []any{}, "accounts": accounts})

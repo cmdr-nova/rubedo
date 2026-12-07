@@ -2,11 +2,12 @@
 package main
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"flag"
 	"fmt"
-	"github.com/charmbracelet/x/term"
 	"os"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/term"
 )
 
 var servers = []item{

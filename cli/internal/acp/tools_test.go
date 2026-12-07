@@ -2,7 +2,6 @@ package acp
 
 import (
 	"encoding/json"
-
 	"strings"
 	"testing"
 

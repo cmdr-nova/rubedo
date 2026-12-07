@@ -1,11 +1,12 @@
 package tui
 
 import (
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -91,7 +92,8 @@ func (m ModelPickerModel) Page() terminalui.Page {
 func (m ModelPickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	pick := &terminalui.RowPick{}
-	f := terminalui.Page{Pick: pick,
+	f := terminalui.Page{
+		Pick:   pick,
 		Title:  chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/model"),
 		Meta:   m.selection(),
 		Filter: chrome.PromptLead() + m.search.View(),

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/terminalui"
 	"fmt"
 	"math"
 	"net/url"
@@ -9,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/daemon"
 

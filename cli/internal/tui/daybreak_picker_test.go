@@ -3,10 +3,11 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"errors"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/daemon"
 )
 
 func TestBluePickerReadBoundaries(t *testing.T) {

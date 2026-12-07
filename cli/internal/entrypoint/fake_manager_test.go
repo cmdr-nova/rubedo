@@ -301,9 +301,11 @@ func (m *fakeManager) show(name string) string {
 // loadedSettings reports the lifecycle settings of a unit as systemctl show
 // does, with systemd's defaults for the settings the file leaves out.
 func loadedSettings(data []byte) map[string]string {
-	values := map[string]string{"Type": "simple", "KillMode": "control-group", "Restart": "no", "RestartPreventExitStatus": "",
+	values := map[string]string{
+		"Type": "simple", "KillMode": "control-group", "Restart": "no", "RestartPreventExitStatus": "",
 		"RestartUSec": "100ms", "TimeoutStopUSec": "1min 30s", "StartLimitIntervalUSec": "10s", "StartLimitBurst": "5",
-		"StandardOutput": "journal", "StandardError": "inherit"}
+		"StandardOutput": "journal", "StandardError": "inherit",
+	}
 	seconds := func(value string) string {
 		if value == "60" {
 			return "1min"
@@ -464,7 +466,7 @@ func startFakeDaemon(checker *testwire.Checker, home, instance string, owner dae
 	d.server = httptest.NewServer(checker.Handler(http.HandlerFunc(d.serve)))
 	record, err := json.Marshal(daemon.ConnectionSnapshot{InstanceID: instance, Token: d.token, Build: "fake-build", Port: d.server.Listener.Addr().(*net.TCPAddr).Port, Pid: d.pid(), Version: daemon.ProtocolVersion})
 	if err == nil {
-		err = os.WriteFile(filepath.Join(home, "daemon.json"), record, 0600)
+		err = os.WriteFile(filepath.Join(home, "daemon.json"), record, 0o600)
 	}
 	if err != nil {
 		d.exit(true)
@@ -498,9 +500,11 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /server":
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"instance_id": d.instance, "pid": d.pid(), "protocol": daemon.ProtocolVersion, "state": state,
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"instance_id": d.instance, "pid": d.pid(), "protocol": daemon.ProtocolVersion, "state": state,
 			"capabilities": map[string]int{"durable_inputs": 1, "session_replay": 2, "collection_invalidation": 1, "tool_progress": 1},
-			"build":        "fake-build", "digest": nil, "extensions": []any{}, "quota": nil, "notices": []any{}})
+			"build":        "fake-build", "digest": nil, "extensions": []any{}, "quota": nil, "notices": []any{},
+		})
 	case "POST /server/shutdown":
 		var request struct {
 			InstanceID string `json:"instance_id"`

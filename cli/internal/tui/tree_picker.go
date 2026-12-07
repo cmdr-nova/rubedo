@@ -1,14 +1,15 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalui"
 	"context"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -128,7 +129,7 @@ func (m TreePickerModel) loadPage(after int) (TreePickerModel, tea.Cmd) {
 	return m, m.loadTreeCmd(after, m.Generation)
 }
 
-func (m TreePickerModel) loadTreeCmd(after int, gen int) tea.Cmd {
+func (m TreePickerModel) loadTreeCmd(after, gen int) tea.Cmd {
 	return func() tea.Msg {
 		if m.Conn == nil {
 			return treeLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}

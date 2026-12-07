@@ -60,7 +60,7 @@ func newServer(t *testing.T, daemonHandler http.HandlerFunc) (*Server, *fakeUpst
 	return server, upstream
 }
 
-func request(method, target string, cookie string) *http.Request {
+func request(method, target, cookie string) *http.Request {
 	r := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:4317"+target, nil)
 	if cookie != "" {
 		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie}) //nolint:gosec // test request cookie sent to httptest handler

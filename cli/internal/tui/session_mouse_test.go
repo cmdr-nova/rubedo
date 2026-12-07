@@ -5,11 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/property"
 )
 
 // A real double-click lands twice on the same terminal cell, even when

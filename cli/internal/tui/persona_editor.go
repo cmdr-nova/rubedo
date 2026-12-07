@@ -45,6 +45,7 @@ func removePersonaDraft(path string) {
 		_ = os.RemoveAll(filepath.Dir(path))
 	}
 }
+
 func discardPersonaDraftCmd(path string) tea.Cmd {
 	return func() tea.Msg { removePersonaDraft(path); return nil }
 }

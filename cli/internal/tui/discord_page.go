@@ -1,14 +1,15 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/daemon/protocol"
 	"cmp"
 	"context"
 	"errors"
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -99,8 +100,10 @@ type discordSavedMsg struct {
 
 type discordTickMsg struct{ ticker int }
 
-type DiscordPageDoneMsg struct{}
-type ChatOpenDiscordPageMsg struct{}
+type (
+	DiscordPageDoneMsg     struct{}
+	ChatOpenDiscordPageMsg struct{}
+)
 
 // discordPoll is how often an open screen refreshes bot state.
 const discordPoll = 3 * time.Second

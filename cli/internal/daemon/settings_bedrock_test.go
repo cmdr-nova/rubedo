@@ -3,21 +3,24 @@
 package daemon
 
 import (
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/testwire"
 	"encoding/json"
 	"io"
 	"net/http"
 	"sync/atomic"
 	"testing"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/testwire"
 )
 
 func TestBedrockAPISettingsRoundTrip(t *testing.T) {
 	for _, api := range []any{nil, "messages", "converse"} {
 		t.Run(stringOrDefault(api), func(t *testing.T) {
-			profile := map[string]any{"extension": "bedrock", "api": api, "endpoint": nil,
+			profile := map[string]any{
+				"extension": "bedrock", "api": api, "endpoint": nil,
 				"protocol": "chat_completions", "model": "amazon.nova-pro-v1:0", "effort": nil,
-				"image_edge": nil, "account_id": nil, "account_ids": []string{"first", "second"}, "project": nil, "location": nil, "has_key": true, "rotation": "spread"}
+				"image_edge": nil, "account_id": nil, "account_ids": []string{"first", "second"}, "project": nil, "location": nil, "has_key": true, "rotation": "spread",
+			}
 			conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.Method == http.MethodGet && r.URL.Path == "/settings" {

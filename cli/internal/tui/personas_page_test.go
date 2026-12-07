@@ -6,11 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+	"pgregory.net/rapid"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/property"
 	"albedo/cli/internal/tui/chrome"
-	tea "charm.land/bubbletea/v2"
-	"pgregory.net/rapid"
 )
 
 // Late reads, editor results and writes must not change a newer screen or draft.

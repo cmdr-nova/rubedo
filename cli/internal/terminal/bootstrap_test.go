@@ -11,11 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/testwire"
 	"albedo/cli/internal/tui"
-	tea "charm.land/bubbletea/v2"
 )
 
 func runInitialCommands(model tea.Model, command tea.Cmd) {

@@ -12,8 +12,10 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-type Activity = protocol.Activity
-type Cursor = protocol.Cursor
+type (
+	Activity = protocol.Activity
+	Cursor   = protocol.Cursor
+)
 
 func validGeneration(generation string) bool {
 	if len(generation) != 22 {
@@ -131,6 +133,7 @@ func StreamAgents(ctx context.Context, conn *Connection, onBatch func([]AgentEve
 	})
 	return classifyStreamFailure(err)
 }
+
 func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, error) {
 	var envelope struct {
 		Type string          `json:"type"`
@@ -228,6 +231,7 @@ func decodeAgentActivityEvent(data json.RawMessage, event *AgentEvent) error {
 	}
 	return nil
 }
+
 func GetAgents(ctx context.Context, conn *Connection, id string) (AgentsSnapshot, error) {
 	selected, err := GetSession(ctx, conn, id)
 	if err != nil {

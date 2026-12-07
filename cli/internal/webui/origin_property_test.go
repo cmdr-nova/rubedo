@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/property"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
 )
 
 // An origin identity and the browser form of its host, with spellings a flag,

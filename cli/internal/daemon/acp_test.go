@@ -3,13 +3,14 @@
 package daemon
 
 import (
-	"albedo/cli/internal/daemon/protocol"
-	"albedo/cli/internal/testwire"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/testwire"
 )
 
 func TestACPSeededCursorNeedsNoSnapshot(t *testing.T) {
@@ -36,6 +37,7 @@ func TestACPSeededCursorNeedsNoSnapshot(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
 func TestACPInputRecoversLostAckWithToken(t *testing.T) {
 	var admissions, lookups atomic.Int32
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {

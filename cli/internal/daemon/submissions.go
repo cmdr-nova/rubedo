@@ -149,6 +149,7 @@ func (c *ChatClient) PrepareCommand(commandID string, arguments map[string]json.
 	}
 	return NewSubmission(c.agentID, SubmissionRequest{ClientID: c.clientID, Type: "command", Name: commandID, CommandArguments: payload})
 }
+
 func (c *ChatClient) InterruptObserved(ctx context.Context, status AgentStatus) (bool, []string, error) {
 	return interruptCaptured(ctx, c.conn, c.agentID, status.RunID, status.InputOrder)
 }

@@ -1,12 +1,13 @@
 package agents
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalui"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -319,6 +320,7 @@ func (m Model) hints() []chrome.Hint {
 	}
 	return hints
 }
+
 func (m Model) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)

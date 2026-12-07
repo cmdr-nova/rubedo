@@ -4,9 +4,10 @@
 package tui
 
 import (
+	"time"
+
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
-	"time"
 
 	"albedo/cli/internal/testutil/tuishots"
 

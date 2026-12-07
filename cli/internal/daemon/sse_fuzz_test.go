@@ -269,7 +269,6 @@ func FuzzHandleStreamBatch(f *testing.F) {
 				return nil
 			},
 		)
-
 		if err != nil {
 			if _, ok := errors.AsType[*StreamError](err); !ok {
 				t.Fatalf("handleStreamBatch returned non-StreamError %T: %v", err, err)
@@ -317,7 +316,7 @@ func FuzzSSEFrameLimitBoundary(f *testing.F) {
 	f.Add(uint16(64), uint16(1024), uint8(1))
 	f.Add(uint16(1024), uint16(1025), uint8(2))
 
-	f.Fuzz(func(t *testing.T, lines uint16, lineLen uint16, ending uint8) {
+	f.Fuzz(func(t *testing.T, lines, lineLen uint16, ending uint8) {
 		nLines := int(lines%2050) + 1
 		width := int(lineLen%1025) + 1
 		if nLines*width > sseFrameLimit+4096 {

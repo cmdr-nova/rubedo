@@ -31,7 +31,7 @@ func TestStorageCommandKeepsOnlineFailuresWithoutLocalFallback(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			home := filepath.Join(t.TempDir(), "unreadable")
-			if err := os.WriteFile(home, []byte("not a directory"), 0600); err != nil {
+			if err := os.WriteFile(home, []byte("not a directory"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			reportCalls := 0
@@ -102,7 +102,7 @@ func TestStorageCommandCancellationDoesNotInspectLocalStorage(t *testing.T) {
 	}
 	defer conn.HTTPClient().CloseIdleConnections()
 	home := filepath.Join(t.TempDir(), "not-a-directory")
-	if err := os.WriteFile(home, []byte("unreadable storage"), 0600); err != nil {
+	if err := os.WriteFile(home, []byte("unreadable storage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	application := &app.Service{Existing: func(ctx context.Context) (*daemon.Connection, error) { return conn, ctx.Err() }}

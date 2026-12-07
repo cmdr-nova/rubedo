@@ -16,15 +16,18 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-type ReloadResult struct{ Message, Warning string }
-type UIPreferencesPatch struct {
-	AssistantName *string `json:"assistant_name,omitempty"`
-	Thinking      *bool   `json:"thinking,omitempty"`
-	Tools         *bool   `json:"tools,omitempty"`
-	Pinned        *bool   `json:"pinned,omitempty"`
-	Archived      *bool   `json:"archived,omitempty"`
-	ETag          string  `json:"-"`
-}
+type (
+	ReloadResult       struct{ Message, Warning string }
+	UIPreferencesPatch struct {
+		AssistantName *string `json:"assistant_name,omitempty"`
+		Thinking      *bool   `json:"thinking,omitempty"`
+		Tools         *bool   `json:"tools,omitempty"`
+		Pinned        *bool   `json:"pinned,omitempty"`
+		Archived      *bool   `json:"archived,omitempty"`
+		ETag          string  `json:"-"`
+	}
+)
+
 type UIPreferences struct {
 	AssistantName    string
 	DismissedNotices []string
@@ -83,6 +86,7 @@ func GetSettings(ctx context.Context, conn *Connection) (Settings, error) {
 	}
 	return result, nil
 }
+
 func sourceValues(values map[string]protocol.ValueSource) map[string]map[string]string {
 	result := map[string]map[string]string{}
 	for name, value := range values {
@@ -90,12 +94,13 @@ func sourceValues(values map[string]protocol.ValueSource) map[string]map[string]
 	}
 	return result
 }
+
 func ProviderProfiles(ctx context.Context, conn *Connection) (config.Profiles, error) {
 	settings, err := GetSettings(ctx, conn)
 	return settings.Profiles, err
 }
 
-func patchSettingsGroup(ctx context.Context, conn *Connection, group, etag string, body any, target any) error {
+func patchSettingsGroup(ctx context.Context, conn *Connection, group, etag string, body, target any) error {
 	headers, err := observedHeaders(etag)
 	if err != nil {
 		return err
@@ -149,12 +154,15 @@ func patchSettingsGroup(ctx context.Context, conn *Connection, group, etag strin
 		return nil
 	})
 }
+
 func SaveProvider(ctx context.Context, conn *Connection, name string, profile config.Settings, etag string) error {
 	return saveProvider(ctx, conn, name, profile, etag, false)
 }
+
 func SaveAndSelectProvider(ctx context.Context, conn *Connection, name string, profile config.Settings, etag string) error {
 	return saveProvider(ctx, conn, name, profile, etag, true)
 }
+
 func saveProvider(ctx context.Context, conn *Connection, name string, profile config.Settings, etag string, selectDefault bool) error {
 	profilePatch := protocol.ProviderProfilePatch{
 		Extension: protocol.SetPatch(profile.Extension), Endpoint: nullablePatch(optionalText(profile.BaseURL)),
@@ -187,6 +195,7 @@ func RenameProvider(ctx context.Context, conn *Connection, from, to, etag string
 	var change protocol.ProviderSettingsChange
 	return patchSettingsGroup(ctx, conn, "providers", etag, protocol.ProviderSettingsPatch{Renames: protocol.SetPatch(map[string]string{from: to})}, &change)
 }
+
 func DeleteProvider(ctx context.Context, conn *Connection, name string, profiles config.Profiles) error {
 	body := protocol.ProviderSettingsPatch{Profiles: protocol.SetPatch(map[string]*protocol.ProviderProfilePatch{name: nil})}
 	if profiles.Active == name {
@@ -205,6 +214,7 @@ type CapabilitySelectionRequest struct {
 func SetCapability(ctx context.Context, conn *Connection, session string, request CapabilitySelectionRequest) (ReloadResult, error) {
 	return setSelection(ctx, conn, session, request.Kind, request.Name, request.Revision, request.Scope, request.ETag, request.Enabled)
 }
+
 func setSelection(ctx context.Context, conn *Connection, session, kind, id, revision, scope, etag string, enabled *bool) (ReloadResult, error) {
 	if scope == "global" {
 		var change protocol.CapabilitySettingsChange
@@ -328,12 +338,14 @@ func mcpValueSources(values map[string]map[string]string) map[string]*protocol.V
 	}
 	return sources
 }
+
 func nonNilMap[K comparable, V any](m map[K]V) map[K]V {
 	if m == nil {
 		return map[K]V{}
 	}
 	return m
 }
+
 func applicationResult(application protocol.SettingsApplication) ReloadResult {
 	result := ReloadResult{Message: "Saved settings."}
 	if application.CompositionChanged {
@@ -347,6 +359,7 @@ func applicationResult(application protocol.SettingsApplication) ReloadResult {
 	}
 	return result
 }
+
 func PatchUI(ctx context.Context, conn *Connection, patch UIPreferencesPatch) (UIPreferences, error) {
 	if patch.Pinned != nil || patch.Archived != nil {
 		return UIPreferences{}, errors.New("pin and archive are session preferences")
@@ -419,6 +432,7 @@ func PatchSessionUI(ctx context.Context, conn *Connection, session string, patch
 	}
 	return prefs, err
 }
+
 func RecordOpen(ctx context.Context, conn *Connection, session string) (UIPreferences, error) {
 	id, err := operationID()
 	if err != nil {
@@ -658,18 +672,21 @@ func patchIfPresent[T any](value *T) protocol.PatchField[T] {
 	}
 	return protocol.SetPatch(*value)
 }
+
 func nullablePatch[T any](value *T) protocol.NullablePatchField[T] {
 	if value == nil {
 		return protocol.ClearPatch[T]()
 	}
 	return protocol.SetNullablePatch(*value)
 }
+
 func nullableSlicePatch[T any](value []T) protocol.NullablePatchField[[]T] {
 	if value == nil {
 		return protocol.ClearPatch[[]T]()
 	}
 	return protocol.SetNullablePatch(value)
 }
+
 func int64Pointer(value *int) *int64 {
 	if value == nil {
 		return nil

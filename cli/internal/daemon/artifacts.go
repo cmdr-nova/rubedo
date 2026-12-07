@@ -1,10 +1,11 @@
 package daemon
 
 import (
-	"albedo/cli/internal/daemon/protocol"
 	"context"
 	"io"
 	"net/http"
+
+	"albedo/cli/internal/daemon/protocol"
 )
 
 // GetArtifact reads an artifact and its version history for opening a page.

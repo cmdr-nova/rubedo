@@ -47,6 +47,7 @@ func (f *fakeBackend) SetCompactionStrategy(context.Context, string, *string) er
 func (f *fakeBackend) Prepare(id string, blocks []json.RawMessage, key string) (*daemon.OperationHandle, error) {
 	return daemon.NewACPInput(id, "token", blocks, key)
 }
+
 func (f *fakeBackend) Submit(ctx context.Context, handle *daemon.OperationHandle) error {
 	f.submitted <- handle.ID()
 	select {
@@ -56,10 +57,12 @@ func (f *fakeBackend) Submit(ctx context.Context, handle *daemon.OperationHandle
 		return ctx.Err()
 	}
 }
-func (f *fakeBackend) Cancel(_ context.Context, _ string, id string) (protocol.InputCancellation, error) {
+
+func (f *fakeBackend) Cancel(_ context.Context, _, id string) (protocol.InputCancellation, error) {
 	f.cancelled <- id
 	return f.receipt, nil
 }
+
 func testSession(t *testing.T) (*session, *fakeBackend) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -72,6 +75,7 @@ func testSession(t *testing.T) (*session, *fakeBackend) {
 	go a.writer.run(ctx)
 	return s, backend
 }
+
 func receive(t *testing.T, ch <-chan string) string {
 	t.Helper()
 	select {
@@ -82,6 +86,7 @@ func receive(t *testing.T, ch <-chan string) string {
 		return ""
 	}
 }
+
 func TestCancelBeforeAckAndSuccessor(t *testing.T) {
 	s, backend := testSession(t)
 	s.prompt(request{ID: json.RawMessage("1")}, []json.RawMessage{})
@@ -102,6 +107,7 @@ func TestCancelBeforeAckAndSuccessor(t *testing.T) {
 		t.Fatal("successor reused identity")
 	}
 }
+
 func TestCancelHeldSuccessorAndReset(t *testing.T) {
 	s, backend := testSession(t)
 	s.prompt(request{ID: json.RawMessage("1")}, []json.RawMessage{})
@@ -238,7 +244,7 @@ type modelBackend struct {
 	set chan string
 }
 
-func (m modelBackend) SetModel(_ context.Context, _ string, model string) error {
+func (m modelBackend) SetModel(_ context.Context, _, model string) error {
 	m.set <- model
 	return nil
 }

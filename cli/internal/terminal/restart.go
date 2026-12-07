@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"albedo/cli/internal/daemon"
 	tea "charm.land/bubbletea/v2"
+
+	"albedo/cli/internal/daemon"
 )
 
 // ConfirmRestart keeps input cancellation owned by Bubble Tea, rather than

@@ -140,7 +140,7 @@ func matchTokenChain(q []rune, rawField string, tokens []searchToken) (rank Rank
 				score, hits, ok = sc, h, true
 			}
 		}
-		return
+		return score, hits, ok
 	}
 	for st, t := range tokens {
 		if t.text[0] == q[0] {

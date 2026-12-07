@@ -144,7 +144,6 @@ func TestCDQuestionWithPicksFitsAShortScreen(t *testing.T) {
 	if len(box) > 16 || !strings.Contains(text, cdShotTarget) || !strings.Contains(text, "› ● opencode-zen") || !strings.Contains(text, "enter pick") {
 		t.Fatalf("the move destination, current profile and keys must fit in 16 rows:\n%s", text)
 	}
-
 }
 
 func TestCDQuestionWithoutAnAlternativeShowsWhyAndOffersOnlyNo(t *testing.T) {

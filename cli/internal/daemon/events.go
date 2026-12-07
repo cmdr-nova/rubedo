@@ -359,6 +359,7 @@ func validateToolProgress(wire protocol.ToolProgress) (*ToolProgress, error) {
 	}
 	return progressValue(wire), nil
 }
+
 func progressValue(wire protocol.ToolProgress) *ToolProgress {
 	progress := &ToolProgress{CallID: wire.CallID, ToolCallID: value(wire.ToolCallID), Name: wire.Name, Phase: wire.Phase, Title: value(wire.Title)}
 	preview := value(wire.Preview)

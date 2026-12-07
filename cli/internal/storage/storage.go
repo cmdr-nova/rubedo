@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"albedo/cli/internal/daemon"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"albedo/cli/internal/daemon"
 )
 
 func (s *Service) command(ctx context.Context, args ...string) (*exec.Cmd, error) {

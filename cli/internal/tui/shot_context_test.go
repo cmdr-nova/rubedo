@@ -1,9 +1,10 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"errors"
 	"fmt"
+
+	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/testutil/tuishots"
 

@@ -2,7 +2,6 @@
 package storage
 
 import (
-	"albedo/cli/internal/daemon"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"time"
+
+	"albedo/cli/internal/daemon"
 )
 
 // Service keeps offline inspection separate from daemon-backed session deletion.
@@ -42,6 +43,7 @@ func (p CleanupPlan) Preview() daemon.StorageReport {
 	result.OldBackups = slices.Clone(result.OldBackups)
 	return result
 }
+
 func (p CleanupPlan) Options() CleanupOptions {
 	options := p.options
 	options.Sessions = slices.Clone(options.Sessions)
@@ -159,6 +161,7 @@ func snapshotCleanupFiles(ctx context.Context, preview daemon.StorageReport) (ma
 	}
 	return files, nil
 }
+
 func (s *Service) ApplyCleanup(ctx context.Context, plan CleanupPlan) (CleanupResult, error) {
 	var result CleanupResult
 	if plan.home != s.Home || plan.files == nil {

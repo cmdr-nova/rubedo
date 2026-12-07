@@ -1,9 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/daemon/protocol"
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -12,6 +9,10 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 

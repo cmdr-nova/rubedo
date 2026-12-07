@@ -1,9 +1,6 @@
 package cli
 
 import (
-	"albedo/cli/internal/app"
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
 	"context"
 	"encoding/json"
 	"io"
@@ -11,6 +8,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/app"
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testwire"
 )
 
 func TestListedIDDistinguishesArchivedRoot(t *testing.T) {

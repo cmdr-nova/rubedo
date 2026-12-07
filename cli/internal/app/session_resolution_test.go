@@ -13,10 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"pgregory.net/rapid"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/property"
 	"albedo/cli/internal/testwire"
-	"pgregory.net/rapid"
 )
 
 // TestSessionIDsResolveLikeALinearScan generates root listings from ids that

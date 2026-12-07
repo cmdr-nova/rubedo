@@ -1,15 +1,18 @@
 package main
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
-	"example.com/charm-tui-worked/internal/display"
 	"fmt"
 	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"example.com/charm-tui-worked/internal/display"
 )
 
-type lineMsg string
-type closedMsg struct{}
+type (
+	lineMsg   string
+	closedMsg struct{}
+)
 
 func waitForLine(ctx context.Context, ch <-chan string) tea.Cmd {
 	return func() tea.Msg {
@@ -62,6 +65,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
 func (m *model) View() tea.View {
 	v := tea.NewView("")
 	v.AltScreen = true

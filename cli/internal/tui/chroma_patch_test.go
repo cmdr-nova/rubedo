@@ -9,12 +9,13 @@
 package tui
 
 import (
-	"albedo/cli/internal/testutil/tuishots"
-	"albedo/cli/internal/tui/chrome"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/testutil/tuishots"
+	"albedo/cli/internal/tui/chrome"
 )
 
 // chromaCase is one thing a client highlights: a fenced code block, or the
@@ -105,7 +106,7 @@ func chromaRender(t *testing.T) []string {
 	before, styles := chrome.CurrentInk, chrome.DefaultStyles
 	t.Cleanup(func() { chrome.UseInk(before); chrome.DefaultStyles = styles })
 	var out []string
-	render := func(section string, text string) {
+	render := func(section, text string) {
 		out = append(out, strconv.Quote(section+"\x00"+text))
 	}
 	for _, palette := range []bool{false, true} {

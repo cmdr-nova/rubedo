@@ -1,13 +1,14 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalui"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -23,8 +24,10 @@ func extensionTitle(ext ExtensionItem) string {
 	return providerName(ext.Name, "")
 }
 
-type ExtensionPickerDoneMsg struct{}
-type ExtensionPickerChangedMsg struct{}
+type (
+	ExtensionPickerDoneMsg    struct{}
+	ExtensionPickerChangedMsg struct{}
+)
 
 type extensionsLoadedMsg struct {
 	Err        error

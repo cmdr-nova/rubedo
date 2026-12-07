@@ -15,10 +15,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/proxyserver"
 	"albedo/cli/internal/webui"
-	"github.com/spf13/cobra"
 )
 
 type proxyRunOptions struct {

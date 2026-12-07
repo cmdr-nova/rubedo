@@ -6,9 +6,10 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/localdaemon"
-	"github.com/spf13/cobra"
 )
 
 var buildRoot string

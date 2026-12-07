@@ -6,8 +6,9 @@ import (
 	"os/exec"
 	"time"
 
-	"albedo/cli/internal/tui"
 	tea "charm.land/bubbletea/v2"
+
+	"albedo/cli/internal/tui"
 )
 
 // herdrModel observes the same workspace the event loop just updated.

@@ -158,6 +158,7 @@ func GetContextPage(ctx context.Context, conn *Connection, id, snapshotID, secti
 	})
 	return result, err
 }
+
 func (c *ChatClient) ContextWindow(ctx context.Context) (*int, error) {
 	snapshot, err := GetContextSnapshot(ctx, c.conn, c.agentID)
 	return snapshot.ContextWindowTokens, err

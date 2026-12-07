@@ -1,11 +1,12 @@
 package tui
 
 import (
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/daemon"
 	"cmp"
 	"context"
 	"slices"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon"
 
 	tea "charm.land/bubbletea/v2"
 )

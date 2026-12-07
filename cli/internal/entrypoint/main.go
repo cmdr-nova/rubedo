@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/cli"
 	"albedo/cli/internal/component"
@@ -19,7 +21,6 @@ import (
 	"albedo/cli/internal/localdaemon"
 	"albedo/cli/internal/storage"
 	"albedo/cli/internal/terminal"
-	"github.com/spf13/cobra"
 )
 
 type Command func(cli.Dependencies) *cobra.Command
@@ -31,6 +32,7 @@ func Main(command Command, checkout string, acpMode bool) {
 		os.Exit(component.ExitCode(err))
 	}
 }
+
 func run(command Command, checkout string, acpMode bool, args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

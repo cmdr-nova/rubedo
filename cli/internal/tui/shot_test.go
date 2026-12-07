@@ -1,8 +1,9 @@
 package tui
 
 import (
-	"albedo/cli/internal/testutil/tuishots"
 	"testing"
+
+	"albedo/cli/internal/testutil/tuishots"
 )
 
 func TestShotGallery(t *testing.T)                   { tuishots.RenderGallery(t) }

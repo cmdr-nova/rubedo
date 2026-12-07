@@ -13,14 +13,19 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-type CachePolicyPage = protocol.CachePolicyPage
-type CachePolicyQuery struct {
-	Extension, Host, Model, Next string
-	Limit                        int
-}
-type RequestRecordPage = protocol.RequestRecordPage
-type QuotaPage = protocol.QuotaPage
-type QuotaObservation = protocol.QuotaObservation
+type (
+	CachePolicyPage  = protocol.CachePolicyPage
+	CachePolicyQuery struct {
+		Extension, Host, Model, Next string
+		Limit                        int
+	}
+)
+
+type (
+	RequestRecordPage = protocol.RequestRecordPage
+	QuotaPage         = protocol.QuotaPage
+	QuotaObservation  = protocol.QuotaObservation
+)
 
 func GetCachePolicy(ctx context.Context, conn *Connection, query CachePolicyQuery) (CachePolicyPage, error) {
 	params := protocol.ListModelsParams{View: new("cache-policy"), Limit: new(int64(min(200, max(1, query.Limit))))}
@@ -42,6 +47,7 @@ func GetCachePolicy(ctx context.Context, conn *Connection, query CachePolicyQuer
 	}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &result) })
 	return result, err
 }
+
 func GetRequestRecords(ctx context.Context, conn *Connection, session, next string, limit int) (RequestRecordPage, error) {
 	params := protocol.GetSessionRequestsParams{Limit: new(int64(min(200, max(1, limit))))}
 	if next != "" {

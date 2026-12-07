@@ -1,11 +1,12 @@
 package tui
 
 import (
-	"albedo/cli/internal/terminalui"
 	"fmt"
 	"math"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/daemon"
 

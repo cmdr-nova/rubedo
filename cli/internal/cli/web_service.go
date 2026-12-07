@@ -8,11 +8,12 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/webui"
-	"github.com/spf13/cobra"
 )
 
 func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebUnit, options webui.Options, save, stop, rotate, noOpen bool) error {

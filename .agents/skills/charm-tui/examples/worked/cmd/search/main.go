@@ -1,11 +1,12 @@
 package main
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
 	"fmt"
-	"github.com/charmbracelet/x/term"
 	"os"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/term"
 )
 
 func run() error {
@@ -19,6 +20,7 @@ func run() error {
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(os.Stdin), tea.WithOutput(os.Stderr)).Run()
 	return err
 }
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

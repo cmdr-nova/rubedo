@@ -4,9 +4,10 @@ import (
 	"strconv"
 	"testing"
 
+	"pgregory.net/rapid"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/property"
-	"pgregory.net/rapid"
 )
 
 func TestConfigBooleanDefaultAndTogglePreserveSavedFalse(t *testing.T) {

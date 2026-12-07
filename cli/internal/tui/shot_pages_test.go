@@ -1,9 +1,10 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"encoding/json"
 	"errors"
+
+	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/testutil/tuishots"
 
@@ -22,8 +23,10 @@ func pagesDoc() *PageDocument {
 			{ID: "12", Text: "fix the webhook retry", Badge: "open", Tone: ToneWarning},
 			{ID: "13", Text: "ship the picker", Badge: "open", Tone: ToneActive},
 			{ID: "7", Text: "stale binary", Badge: "resolved", Tone: ToneMuted},
-			{ID: "3", Text: "ruff not on PATH", Badge: "resolved", Tone: ToneMuted,
-				Detail: "ruff is missing from PATH; the binary lives in pre-commit's env.\n\nsuggestion: document the canonical invocation"},
+			{
+				ID: "3", Text: "ruff not on PATH", Badge: "resolved", Tone: ToneMuted,
+				Detail: "ruff is missing from PATH; the binary lives in pre-commit's env.\n\nsuggestion: document the canonical invocation",
+			},
 		},
 		Actions: []PageAction{
 			{ID: "add", Key: "ctrl+o", Label: "add", Fields: text},

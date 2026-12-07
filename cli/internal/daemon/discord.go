@@ -64,11 +64,15 @@ type DiscordDMs struct {
 	Requests []DiscordRequest
 }
 
-type DiscordBotCreate = protocol.DiscordBotCreate
-type DiscordBotPatch = protocol.DiscordBotPatch
+type (
+	DiscordBotCreate = protocol.DiscordBotCreate
+	DiscordBotPatch  = protocol.DiscordBotPatch
+)
 
-var discordStates = []string{"disabled", "connecting", "online", "reconnecting", "failed"}
-var discordDeliveries = []string{"off", "turn", "tool"}
+var (
+	discordStates     = []string{"disabled", "connecting", "online", "reconnecting", "failed"}
+	discordDeliveries = []string{"off", "turn", "tool"}
+)
 
 func discordBot(w protocol.DiscordBot) (DiscordBot, error) {
 	if w.ID == "" || w.SessionID == "" || w.ETag == "" || !slices.Contains(discordStates, w.State) {

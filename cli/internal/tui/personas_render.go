@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/terminalui"
 	"albedo/cli/internal/tui/chrome"
-	"github.com/charmbracelet/x/ansi"
 )
 
 func personaScopeLabel(workspace string) string {

@@ -1,9 +1,6 @@
 package tui
 
 import (
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"context"
 	"errors"
@@ -11,6 +8,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -66,8 +67,10 @@ type capabilitySavedMsg struct {
 	Warns  bool
 	Gen    int
 }
-type CapabilityPageDoneMsg struct{}
-type CapabilityPageChangedMsg struct{}
+type (
+	CapabilityPageDoneMsg    struct{}
+	CapabilityPageChangedMsg struct{}
+)
 
 type ChatOpenCapabilityPageMsg struct{ Kind string }
 
@@ -81,9 +84,11 @@ const (
 // capabilityNouns names what each page lists, singular; counted pluralizes it.
 var capabilityNouns = map[string]string{"skills": "skill", "instructions": "instruction file", "mcp": "MCP server"}
 
-var mcpHeaderName = regexp.MustCompile(`^[!#$%&'*+.^_` + "`" + `|~0-9A-Za-z-]+$`)
-var mcpEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
-var mcpName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+var (
+	mcpHeaderName = regexp.MustCompile(`^[!#$%&'*+.^_` + "`" + `|~0-9A-Za-z-]+$`)
+	mcpEnvName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
+	mcpName       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+)
 
 func NewCapabilityPageModel(conn *daemon.Connection, sessionID, kind string) CapabilityPageModel {
 	noun := capabilityNouns[kind]

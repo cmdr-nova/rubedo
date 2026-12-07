@@ -41,6 +41,7 @@ func validateSessionStatus(status protocol.SessionStatus) error {
 	}
 	return fieldError("status.phase")
 }
+
 func statusValue(status protocol.SessionStatus, kernel protocol.Kernel) AgentStatus {
 	phase := PhaseIdle
 	switch status.Phase {
@@ -74,6 +75,7 @@ func (status *AgentStatus) ApplyKernel(kernel protocol.Kernel) {
 	status.KernelBuild = kernel.Build
 	status.KernelInstanceID = kernel.InstanceID
 }
+
 func (c *ChatClient) GetStatus(ctx context.Context) (*AgentStatus, error) {
 	session, err := c.GetSession(ctx)
 	if err != nil {

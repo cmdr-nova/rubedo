@@ -55,6 +55,7 @@ func CreateACPSession(ctx context.Context, conn *Connection, token string, reque
 	}
 	return "", err
 }
+
 func AttachACP(ctx context.Context, conn *Connection, id, token string, request protocol.ACPAttachRequest) (protocol.ACPAttachment, error) {
 	var result protocol.ACPAttachment
 	err := executeMutation(ctx, conn, operation{Name: "attach ACP", Body: request, Policy: noRecovery, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
@@ -62,11 +63,13 @@ func AttachACP(ctx context.Context, conn *Connection, id, token string, request 
 	}}, []int{200}, func(data []byte, _ int) error { return decodeRequired(data, &result) })
 	return result, err
 }
+
 func RenewACP(ctx context.Context, conn *Connection, id, token string) error {
 	return executeMutation(ctx, conn, operation{Name: "renew ACP", Body: struct{}{}, Policy: noRecovery, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewRenewACPSessionRequestWithBody(base, id, &protocol.RenewACPSessionParams{AlbedoAttachmentToken: token}, "application/json", body)
 	}}, []int{204}, func(_ []byte, _ int) error { return nil })
 }
+
 func ReleaseACP(ctx context.Context, conn *Connection, id, token string) error {
 	err := executeMutation(ctx, conn, operation{Name: "release ACP", Policy: noRecovery, BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
 		return protocol.NewReleaseACPSessionRequest(base, id, &protocol.ReleaseACPSessionParams{AlbedoAttachmentToken: token})
@@ -83,6 +86,7 @@ func (c *ChatClient) SeedCursor(cursor protocol.Cursor) {
 	c.afterSeq = cursor.Sequence
 	c.afterGeneration = cursor.Generation
 }
+
 func (c *ChatClient) CancelInput(ctx context.Context, id, token string) (protocol.InputCancellation, error) {
 	var result protocol.InputCancellation
 	params := &protocol.CancelInputParams{}

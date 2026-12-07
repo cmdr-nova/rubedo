@@ -219,7 +219,7 @@ func newServiceWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 	home := filepath.Join(userHome, ".albedo")
 	bin := filepath.Join(root, "bin")
 	for _, dir := range []string{home, bin} {
-		if err = os.MkdirAll(dir, 0700); err != nil {
+		if err = os.MkdirAll(dir, 0o700); err != nil {
 			tt.Fatal(err)
 		}
 	}
@@ -227,7 +227,7 @@ func newServiceWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 	script := []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n")
 	launcher, wrapper := filepath.Join(bin, "albedo-daemon"), filepath.Join(bin, "non-exec-launcher")
 	for _, path := range []string{launcher, wrapper} {
-		if err = os.WriteFile(path, script, 0700); err != nil { //nolint:gosec // G306: test launcher script must be executable
+		if err = os.WriteFile(path, script, 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 			tt.Fatal(err)
 		}
 	}
@@ -342,7 +342,7 @@ func (w *serviceWorld) event(kind string) {
 		if w.foreign != nil || readOptional(w.ownedPath) != nil {
 			return
 		}
-		if err := os.MkdirAll(filepath.Dir(w.ownedPath), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(w.ownedPath), 0o700); err != nil {
 			w.t.Fatal(err)
 		}
 		if w.foreignLink = rapid.Bool().Draw(w.rt, "symlink"); w.foreignLink {
@@ -352,7 +352,7 @@ func (w *serviceWorld) event(kind string) {
 			}
 		} else {
 			w.foreign = []byte("[Service]\nExecStart=/usr/bin/other\n")
-			if err := os.WriteFile(w.ownedPath, w.foreign, 0600); err != nil {
+			if err := os.WriteFile(w.ownedPath, w.foreign, 0o600); err != nil {
 				w.t.Fatal(err)
 			}
 		}
@@ -362,10 +362,10 @@ func (w *serviceWorld) event(kind string) {
 			return
 		}
 		data := w.declaration()
-		if err := os.MkdirAll(filepath.Dir(w.declPath), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(w.declPath), 0o700); err != nil {
 			w.t.Fatal(err)
 		}
-		if err := os.WriteFile(w.declTarget, data, 0600); err != nil {
+		if err := os.WriteFile(w.declTarget, data, 0o600); err != nil {
 			w.t.Fatal(err)
 		}
 		if err := os.Symlink(w.declTarget, w.declPath); err != nil {
@@ -423,7 +423,7 @@ func (w *serviceWorld) event(kind string) {
 		// A refresh rewrote the file and stopped before its reload.
 		if file := readOptional(w.ownedPath); owned.loaded != nil && w.foreign == nil && bytes.Equal(file, owned.loaded) {
 			edited := strings.Replace(string(file), "ALBEDO_ROOT=", "ALBEDO_ROOT=/interrupted", 1)
-			if err := os.WriteFile(w.ownedPath, []byte(edited), 0600); err != nil {
+			if err := os.WriteFile(w.ownedPath, []byte(edited), 0o600); err != nil {
 				w.t.Fatal(err)
 			}
 		}
@@ -573,13 +573,13 @@ func (w *serviceWorld) alongside(choice int) (string, func()) {
 	case 1:
 		return "external edit", func() {
 			if data := readOptional(w.ownedPath); data != nil {
-				_ = os.WriteFile(w.ownedPath, append(data, "# external edit\n"...), 0600)
+				_ = os.WriteFile(w.ownedPath, append(data, "# external edit\n"...), 0o600)
 			}
 		}
 	case 2:
 		return "companion", func() {
 			if readOptional(w.declPath) == nil && !w.isDeclared {
-				_ = os.WriteFile(w.declPath, []byte("[Unit]\nDescription=another registration\n"), 0600)
+				_ = os.WriteFile(w.declPath, []byte("[Unit]\nDescription=another registration\n"), 0o600)
 			}
 		}
 	case 3:
@@ -588,7 +588,7 @@ func (w *serviceWorld) alongside(choice int) (string, func()) {
 		// Another install writes its own valid definition.
 		return "concurrent install", func() {
 			if data := readOptional(w.ownedPath); data != nil {
-				_ = os.WriteFile(w.ownedPath, bytes.Replace(data, []byte("ALBEDO_ROOT="), []byte("ALBEDO_ROOT=/concurrent"), 1), 0600)
+				_ = os.WriteFile(w.ownedPath, bytes.Replace(data, []byte("ALBEDO_ROOT="), []byte("ALBEDO_ROOT=/concurrent"), 1), 0o600)
 				w.concurrent = readOptional(w.ownedPath)
 			}
 		}

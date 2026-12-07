@@ -1,14 +1,15 @@
 package main
 
 import (
+	"fmt"
+	"strings"
+
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"example.com/charm-tui-worked/internal/display"
-	"fmt"
-	"strings"
 )
 
 type model struct {
@@ -25,6 +26,7 @@ type keys struct{ up, down, search, accept, back, quit key.Binding }
 func binding(k, label string) key.Binding {
 	return key.NewBinding(key.WithKeys(k), key.WithHelp(k, label))
 }
+
 func (k keys) ShortHelp() []key.Binding {
 	return []key.Binding{k.up, k.down, k.search, k.accept, k.back, k.quit}
 }
@@ -141,6 +143,7 @@ func (m *model) bodyHeight() int {
 	// Header has exactly two clipped lines; status has one, help is measured.
 	return display.BodyRows(m.height, 2, 1+lipgloss.Height(m.help.View(m.keys())))
 }
+
 func (m *model) clampWindow() {
 	m.top, _ = display.Window(len(m.list.visible), m.list.cursor, m.top, m.bodyHeight())
 }

@@ -1,9 +1,10 @@
 package display
 
 import (
+	"strings"
+
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"strings"
 )
 
 // Line clips trusted, possibly application-styled text to display cells.

@@ -3,12 +3,14 @@
 package terminalclient
 
 import (
-	"albedo/cli/internal/terminalui"
-	"albedo/cli/internal/tui/chrome"
-	"github.com/charmbracelet/x/ansi"
 	"image"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"albedo/cli/internal/terminalui"
+	"albedo/cli/internal/tui/chrome"
 
 	"bloomfx.dev/bloom/anim"
 	tea "charm.land/bubbletea/v2"

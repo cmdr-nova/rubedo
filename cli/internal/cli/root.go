@@ -16,13 +16,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/component"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
 	"albedo/cli/internal/storage"
 	"albedo/cli/internal/terminal"
-	"github.com/spf13/cobra"
 )
 
 type DaemonLifecycle interface {
@@ -140,11 +141,13 @@ func WebRoot(deps Dependencies) *cobra.Command {
 	cmd.Use = "albedo-web"
 	return cmd
 }
+
 func ACPRoot(deps Dependencies) *cobra.Command {
 	cmd := acpCommand(deps.Application)
 	cmd.Use = "albedo-acp"
 	return cmd
 }
+
 func TUIRoot(deps Dependencies) *cobra.Command {
 	cmd := &cobra.Command{Use: "albedo-tui", Short: "open the terminal client", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		return open(cmd, deps, app.OpenOptions{Workspace: deps.Workspace})
@@ -152,6 +155,7 @@ func TUIRoot(deps Dependencies) *cobra.Command {
 	cmd.AddCommand(newOpen(deps), newResume(deps), newLogin(deps))
 	return cmd
 }
+
 func NewRoot(deps Dependencies) *cobra.Command {
 	var prompt, session, model, rawWindow, cyberAccess, persona string
 	var timeout time.Duration
@@ -202,12 +206,14 @@ func NewRoot(deps Dependencies) *cobra.Command {
 	root.AddCommand(newPhoton(deps), newSessionCommand(deps), dispatch("resume", "reopen a session"), newSessions(deps), newModels(deps), newSend(deps), newStop(deps), newDaemon(deps), newStorage(deps), dispatch("login", "sign in or add an API key"), newPersonas(deps), newProxy(deps))
 	return root
 }
+
 func dispatch(name, description string) *cobra.Command {
 	return &cobra.Command{Use: name, Short: description, DisableFlagParsing: true, RunE: func(_ *cobra.Command, args []string) error {
 		role, args := companionArgs(name, args)
 		return component.Exec(role, companionDisplayName(name, role), args)
 	}}
 }
+
 func companionDisplayName(command, role string) string {
 	if command == role {
 		return "albedo " + command
@@ -239,6 +245,7 @@ func companionArgs(name string, args []string) (string, []string) {
 	}
 	return name, args
 }
+
 func open(cmd *cobra.Command, deps Dependencies, options app.OpenOptions) error {
 	options.Terminal = deps.Terminal.Capable
 	prepared, err := deps.Application.PrepareOpen(cmd.Context(), options)
@@ -260,6 +267,7 @@ func open(cmd *cobra.Command, deps Dependencies, options app.OpenOptions) error 
 		Sessions []daemon.Session `json:"sessions"`
 	}{id, prepared.Sessions}, false)
 }
+
 func writeJSON(writer io.Writer, value any, indent bool) error {
 	var data []byte
 	var err error
@@ -274,6 +282,7 @@ func writeJSON(writer io.Writer, value any, indent bool) error {
 	_, err = fmt.Fprintln(writer, string(data))
 	return err
 }
+
 func newOpen(deps Dependencies) *cobra.Command {
 	var cyberAccess string
 	command := &cobra.Command{Use: "new [workspace]", Short: "start a fresh session", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
@@ -305,11 +314,13 @@ func parseCyberAccess(cmd *cobra.Command, raw string) (*string, error) {
 		return nil, errors.New("--cyber-access must be daybreak_blue or standard")
 	}
 }
+
 func newResume(deps Dependencies) *cobra.Command {
 	return &cobra.Command{Use: "resume <session>", Short: "reopen a session by ID or prefix", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		return open(cmd, deps, app.OpenOptions{SessionID: args[0], Workspace: deps.Workspace})
 	}}
 }
+
 func newSessions(deps Dependencies) *cobra.Command {
 	var asJSON bool
 	command := &cobra.Command{Use: "sessions", Short: "list sessions, or read and send to one", Long: `List sessions. The ID column is shortened: every command that takes a <session>
@@ -331,6 +342,7 @@ it a message and "sessions read" to see what it said.`, Args: cobra.NoArgs, RunE
 	command.AddCommand(newSessionRead(deps), newSend(deps))
 	return command
 }
+
 func newSessionRead(deps Dependencies) *cobra.Command {
 	var asJSON bool
 	command := &cobra.Command{Use: "read <session> [turns]", Short: "print a session's newest turns (default 1)", Long: `Print the newest turns of a session: each user message, the tools it ran, and the
@@ -391,6 +403,7 @@ func renderTurns(result app.SessionTurns) string {
 	}
 	return out.String()
 }
+
 func newModels(deps Dependencies) *cobra.Command {
 	return &cobra.Command{Use: "models", Short: "list models for configured providers, one provider/model per line", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		models, err := deps.Application.Models(cmd.Context())
@@ -405,6 +418,7 @@ func newModels(deps Dependencies) *cobra.Command {
 		return nil
 	}}
 }
+
 func newSend(deps Dependencies) *cobra.Command {
 	return &cobra.Command{Use: "send <session> <prompt>", Short: "send a message to a session without waiting for the reply", Long: `Send <prompt> to a session and return at once; it does not wait for the reply.
 <session> is a full ID or a unique prefix. A message sent while the session is
@@ -424,6 +438,7 @@ to send and wait in one step.`, Example: `  albedo send fdf9c339 "run the tests"
 		return writeJSON(cmd.OutOrStdout(), result, false)
 	}}
 }
+
 func newStop(deps Dependencies) *cobra.Command {
 	return &cobra.Command{Use: "stop <session>", Short: "interrupt work in a session", Long: "Interrupt the turn a session is running. <session> is a full ID or a unique prefix.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := deps.Application.Stop(cmd.Context(), args[0])
@@ -433,6 +448,7 @@ func newStop(deps Dependencies) *cobra.Command {
 		return writeJSON(cmd.OutOrStdout(), result, false)
 	}}
 }
+
 func newDaemon(deps Dependencies) *cobra.Command {
 	var stop, kernels, serve bool
 	command := &cobra.Command{Use: "daemon", Short: "start the daemon if needed and print its address, stop it, or manage its user service", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {

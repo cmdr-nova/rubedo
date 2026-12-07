@@ -10,8 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/property"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
 )
 
 // This subprocess is an editor that saves text, and may then fail. Running the

@@ -19,8 +19,10 @@ func TestServiceRotationReadsTheLeadProfile(t *testing.T) {
 		mode     string
 		order    []string
 	}{
-		{name: "no profile keeps auth order", profiles: config.Profiles{Providers: map[string]config.Settings{}},
-			order: []string{"a", "b", "c"}, mode: RotationFailover},
+		{
+			name: "no profile keeps auth order", profiles: config.Profiles{Providers: map[string]config.Settings{}},
+			order: []string{"a", "b", "c"}, mode: RotationFailover,
+		},
 		{name: "automatic lead with several accounts reads as first", profiles: config.Profiles{Providers: map[string]config.Settings{
 			"claude": {Extension: "claude"},
 		}}, order: []string{"a", "b", "c"}, mode: RotationFirst},

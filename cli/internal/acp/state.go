@@ -58,6 +58,7 @@ const (
 )
 
 func promptEnded() sdk.PromptResponse { return sdk.PromptResponse{StopReason: sdk.StopReasonEndTurn} }
+
 func promptCancelled() sdk.PromptResponse {
 	return sdk.PromptResponse{StopReason: sdk.StopReasonCancelled}
 }

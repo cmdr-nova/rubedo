@@ -105,14 +105,14 @@ func (b *recordingBackend) Settings(context.Context, string) (app.ACPSettings, e
 	return b.settings, nil
 }
 
-func (b *recordingBackend) SetModel(_ context.Context, _ string, model string) error {
+func (b *recordingBackend) SetModel(_ context.Context, _, model string) error {
 	b.set <- idModel
 	b.written = append(b.written, model)
 	b.settings.Model = model
 	return nil
 }
 
-func (b *recordingBackend) SetEffort(_ context.Context, _ string, effort string) error {
+func (b *recordingBackend) SetEffort(_ context.Context, _, effort string) error {
 	b.set <- idEffort
 	b.written = append(b.written, effort)
 	b.settings.Effort = effort

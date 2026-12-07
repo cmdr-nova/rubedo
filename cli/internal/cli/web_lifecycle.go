@@ -7,10 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/webui"
-	"github.com/spf13/cobra"
 )
 
 func webInstall(deps Dependencies) *cobra.Command {

@@ -2,9 +2,6 @@
 package localdaemon
 
 import (
-	"albedo/cli/internal/component"
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/loginservice"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/component"
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/loginservice"
 )
 
 const (
@@ -172,8 +173,10 @@ func verifyDiscoveredServer(homeDir string, snapshot daemon.ConnectionSnapshot, 
 		if recordedDaemonGone(homeDir, snapshot.Pid) {
 			return Discovery{Kind: Stale, Snapshot: snapshot}, nil
 		}
-		return Discovery{Snapshot: snapshot}, &LocalError{Kind: InvalidDiscovery, HomeDir: homeDir,
-			Cause: fmt.Errorf("daemon.json names pid %d but the daemon answering its port is pid %d", snapshot.Pid, server.Pid)}
+		return Discovery{Snapshot: snapshot}, &LocalError{
+			Kind: InvalidDiscovery, HomeDir: homeDir,
+			Cause: fmt.Errorf("daemon.json names pid %d but the daemon answering its port is pid %d", snapshot.Pid, server.Pid),
+		}
 	}
 	if snapshot.InstanceID != "" && snapshot.InstanceID != server.InstanceID {
 		return fail(InvalidDiscovery, errors.New("server identity does not match daemon.json"))
@@ -436,11 +439,11 @@ func (progress *startupProgress) stalled() bool {
 
 func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 	// The launcher must create its lock directory before the daemon can start.
-	if err := os.MkdirAll(homeDir, 0700); err != nil {
+	if err := os.MkdirAll(homeDir, 0o700); err != nil {
 		return nil, err
 	}
 	//nolint:gosec // G304: opens launcher.lock in configured Albedo home directory
-	file, err := os.OpenFile(filepath.Join(homeDir, "launcher.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	file, err := os.OpenFile(filepath.Join(homeDir, "launcher.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}

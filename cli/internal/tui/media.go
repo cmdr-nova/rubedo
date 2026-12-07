@@ -1,13 +1,14 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"bytes"
 	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+
+	"albedo/cli/internal/daemon"
 )
 
 // MaxClipBytes matches the daemon's max_clip_bytes. A picture is read up to

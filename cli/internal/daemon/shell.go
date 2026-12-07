@@ -13,8 +13,10 @@ import (
 const maxShellOutputBytes = 16 << 20
 
 // ShellCommand and ShellOutputPage use the generated OpenAPI contract types.
-type ShellCommand = protocol.ShellCommand
-type ShellOutputPage = protocol.ShellCommandOutput
+type (
+	ShellCommand    = protocol.ShellCommand
+	ShellOutputPage = protocol.ShellCommandOutput
+)
 
 func ShellCommandErrorText(c ShellCommand) string {
 	if c.Error == nil {

@@ -6,8 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"albedo/cli/internal/property"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/property"
 )
 
 // TestManifestKeepsTheFlatWebJSONShape pins the on-disk contract: the TUI and a

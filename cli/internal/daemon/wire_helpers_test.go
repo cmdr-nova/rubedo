@@ -9,16 +9,20 @@ import (
 	"albedo/cli/internal/testwire"
 )
 
-const generationA = testwire.GenerationA
-const generationB = testwire.GenerationB
+const (
+	generationA = testwire.GenerationA
+	generationB = testwire.GenerationB
+)
 
-var canonicalSession = testwire.Session
-var canonicalInput = testwire.Input
-var canonicalEvent = testwire.Event
-var canonicalText = testwire.Text
-var writeBatch = testwire.WriteBatch
-var writeInitialStream = testwire.InitialStream
-var canonicalProgress = testwire.Progress
+var (
+	canonicalSession   = testwire.Session
+	canonicalInput     = testwire.Input
+	canonicalEvent     = testwire.Event
+	canonicalText      = testwire.Text
+	writeBatch         = testwire.WriteBatch
+	writeInitialStream = testwire.InitialStream
+	canonicalProgress  = testwire.Progress
+)
 
 // controlledConnection attaches to a fake daemon whose exchanges are checked
 // against docs/openapi.yaml, so its fixtures cannot drift from the contract.

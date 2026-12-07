@@ -4,11 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"pgregory.net/rapid"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/property"
 )
 
 func TestClickWrappedComposer(t *testing.T) {

@@ -42,6 +42,7 @@ func (c *Confirm) Key(msg tea.KeyPressMsg) (yes bool) {
 func (c Confirm) Footer(width int, failure string) string {
 	return c.RenderFooter(FooterLine, width, failure)
 }
+
 func (c Confirm) RenderFooter(render FooterRenderer, width int, failure string) string {
 	var rows []string
 	for line := range strings.SplitSeq(ansi.Wrap(c.Prompt, max(1, width-1), " "), "\n") {

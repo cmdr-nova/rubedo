@@ -25,8 +25,10 @@ type photonProject struct {
 	Recipient string  `json:"recipient"`
 }
 
-var internationalNumber = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
-var phonePunctuation = regexp.MustCompile(`[^+0-9]`)
+var (
+	internationalNumber = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
+	phonePunctuation    = regexp.MustCompile(`[^+0-9]`)
+)
 
 func (p photonProject) valid() bool {
 	return p.ID != "" && p.Secret != "" && p.Session != "" && internationalNumber.MatchString(p.Recipient) && (p.Assigned == nil || internationalNumber.MatchString(*p.Assigned))
@@ -39,7 +41,7 @@ func readPhoton(home string) (photonProject, error) {
 	if err != nil {
 		return p, err
 	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || st.Size() > 65536 {
+	if !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 || st.Size() > 65536 {
 		return p, errors.New("invalid Photon pairing file")
 	}
 	f, err := os.Open(path) //nolint:gosec // G304: path is home/photon.json verified via Lstat
@@ -51,7 +53,7 @@ func readPhoton(home string) (photonProject, error) {
 	if err != nil {
 		return p, err
 	}
-	if !os.SameFile(current, st) || current.Mode().Perm()&0077 != 0 {
+	if !os.SameFile(current, st) || current.Mode().Perm()&0o077 != 0 {
 		return p, errors.New("invalid Photon pairing file")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 65537))
@@ -73,7 +75,7 @@ func (p photonProject) save(home string) error {
 	if err != nil || !p.valid() || len(data)+1 > 65536 {
 		return errors.New("invalid Photon pairing")
 	}
-	if err = os.MkdirAll(home, 0700); err != nil {
+	if err = os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(home, ".photon-*.json")

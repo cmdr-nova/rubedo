@@ -31,6 +31,7 @@ func (h *history) append(line string, height int) {
 		h.expired = true
 	}
 }
+
 func (h *history) scroll(delta, height int) {
 	h.top = min(max(h.first, h.top+delta), h.bottom(height))
 	h.follow = h.top == h.bottom(height)
@@ -39,12 +40,14 @@ func (h *history) scroll(delta, height int) {
 		h.expired = false
 	}
 }
+
 func (h *history) latest(height int) {
 	h.follow = true
 	h.top = h.bottom(height)
 	h.unseen = 0
 	h.expired = false
 }
+
 func (h *history) resize(height int) {
 	if h.follow {
 		h.top = h.bottom(height)
@@ -52,6 +55,7 @@ func (h *history) resize(height int) {
 		h.top = min(max(h.first, h.top), h.bottom(height))
 	}
 }
+
 func (h *history) visible(height int) []string {
 	end := min(h.next, h.top+max(0, height))
 	out := make([]string, 0, max(0, end-h.top))

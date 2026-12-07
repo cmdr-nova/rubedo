@@ -15,7 +15,6 @@
 package localdaemon
 
 import (
-	"albedo/cli/internal/loginservice"
 	"context"
 	"errors"
 	"fmt"
@@ -27,19 +26,21 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/loginservice"
 )
 
 func init() {
 	gatedStartup = func(home string) {
 		//nolint:gosec // G304: opens daemon.lock in test temp directory
-		file, err := os.OpenFile(filepath.Join(home, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
+		file, err := os.OpenFile(filepath.Join(home, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
 			panic(err)
 		}
 		lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart, Start: sqliteLockOffset + 2, Len: 510}
 		held := syscall.FcntlFlock(file.Fd(), syscall.F_SETLK, &lock) == nil
 		//nolint:gosec // G304: records startup attempts in test temp directory
-		attempts, err := os.OpenFile(filepath.Join(home, "attempts"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		attempts, err := os.OpenFile(filepath.Join(home, "attempts"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			panic(err)
 		}
@@ -112,7 +113,7 @@ func TestStartersConvergeOnOneDaemonThatOutlivesCancelledWaits(t *testing.T) {
 					waiting++
 				}
 			}
-			if err := os.WriteFile(filepath.Join(home, "release"), nil, 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(home, "release"), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			for range waiting {

@@ -6,7 +6,6 @@
 package localdaemon
 
 import (
-	"albedo/cli/internal/daemon"
 	"bufio"
 	"context"
 	"errors"
@@ -23,6 +22,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/daemon"
 )
 
 func TestEndpointGoneClassifiesClosedProbe(t *testing.T) {
@@ -52,7 +53,7 @@ func TestHomeLockHelperProcess(t *testing.T) {
 		return
 	}
 	//nolint:gosec // G304: opens daemon.lock in test temp directory passed via env
-	file, err := os.OpenFile(filepath.Join(home, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	file, err := os.OpenFile(filepath.Join(home, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		panic(err)
 	}
@@ -195,7 +196,7 @@ func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) 
 	t.Setenv("ALBEDO_SYSTEMCTL", filepath.Join(home, "no-systemctl"))
 	owner := holdHomeLock(t, home)
 	executable := filepath.Join(t.TempDir(), "replacement")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > \"$ALBEDO_HOME/replacement-started\"\n"), 0700); err != nil { //nolint:gosec // G306: test daemon wrapper script must be executable
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > \"$ALBEDO_HOME/replacement-started\"\n"), 0o700); err != nil { //nolint:gosec // G306: test daemon wrapper script must be executable
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_DAEMON", executable)
@@ -271,7 +272,7 @@ func TestALaunchPicksOnlyALiveStandbyOfItsOwnBuild(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
-			if err := os.WriteFile(filepath.Join(base, own[:16]+".json"), []byte(tc.record), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(base, own[:16]+".json"), []byte(tc.record), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if _, alive := liveStandby(base, own); alive != tc.want {

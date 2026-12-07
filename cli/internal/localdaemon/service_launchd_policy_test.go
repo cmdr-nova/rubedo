@@ -3,9 +3,10 @@
 package localdaemon
 
 import (
+	"testing"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/loginservice"
-	"testing"
 )
 
 func TestLaunchdHolderAndRetryPrecedence(t *testing.T) {

@@ -287,13 +287,13 @@ func newLaunchdWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 	home := filepath.Join(userHome, ".albedo")
 	bin := filepath.Join(root, "bin")
 	for _, dir := range []string{home, bin} {
-		if err = os.MkdirAll(dir, 0700); err != nil {
+		if err = os.MkdirAll(dir, 0o700); err != nil {
 			tt.Fatal(err)
 		}
 	}
 	// A direct launch only records that it happened.
 	launcher := filepath.Join(bin, "albedo-daemon")
-	if err = os.WriteFile(launcher, []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n"), 0700); err != nil { //nolint:gosec // G306: test launcher script must be executable
+	if err = os.WriteFile(launcher, []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 		tt.Fatal(err)
 	}
 	setenv(tt, "HOME", userHome)
@@ -410,7 +410,7 @@ func (w *launchdWorld) event(kind string) {
 		if w.foreign != nil || readOptional(w.ownedPath) != nil {
 			return
 		}
-		if err := os.MkdirAll(filepath.Dir(w.ownedPath), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(w.ownedPath), 0o700); err != nil {
 			w.t.Fatal(err)
 		}
 		if w.foreignLink = rapid.Bool().Draw(w.rt, "symlink"); w.foreignLink {
@@ -420,7 +420,7 @@ func (w *launchdWorld) event(kind string) {
 			}
 		} else {
 			w.foreign = []byte("<plist><dict><key>Label</key><string>" + w.owned + "</string></dict></plist>\n")
-			if err := os.WriteFile(w.ownedPath, w.foreign, 0600); err != nil {
+			if err := os.WriteFile(w.ownedPath, w.foreign, 0o600); err != nil {
 				w.t.Fatal(err)
 			}
 		}
@@ -436,10 +436,10 @@ func (w *launchdWorld) event(kind string) {
 			return
 		}
 		data := w.declaration()
-		if err := os.MkdirAll(filepath.Dir(w.declPath), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(w.declPath), 0o700); err != nil {
 			w.t.Fatal(err)
 		}
-		if err := os.WriteFile(w.declTarget, data, 0600); err != nil {
+		if err := os.WriteFile(w.declTarget, data, 0o600); err != nil {
 			w.t.Fatal(err)
 		}
 		if err := os.Symlink(w.declTarget, w.declPath); err != nil {
@@ -741,13 +741,13 @@ func (w *launchdWorld) alongside(change string) func() {
 		case "external edit":
 			if data := readOptional(w.ownedPath); data != nil && w.foreign == nil {
 				w.changedFile = append(slices.Clone(data), "<!-- external edit -->\n"...)
-				applied = os.WriteFile(w.ownedPath, w.changedFile, 0600) == nil
+				applied = os.WriteFile(w.ownedPath, w.changedFile, 0o600) == nil
 			}
 		case "concurrent install":
 			// Another install writes its own valid definition.
 			if data := readOptional(w.ownedPath); data != nil && w.foreign == nil {
 				w.changedFile = bytes.Replace(data, []byte("<key>ALBEDO_ROOT</key><string>"), []byte("<key>ALBEDO_ROOT</key><string>/concurrent"), 1)
-				applied = os.WriteFile(w.ownedPath, w.changedFile, 0600) == nil
+				applied = os.WriteFile(w.ownedPath, w.changedFile, 0o600) == nil
 			}
 		case "loaded change":
 			// A change the command's first print of its label already

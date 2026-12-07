@@ -194,6 +194,7 @@ func (s *catalogPageState) nextToken(catalog protocol.Catalog) (string, bool) {
 	s.pending = s.pending[1:]
 	return token, true
 }
+
 func SetCatalogCapability(ctx context.Context, conn *Connection, session string, request CatalogCapabilityRequest) (ReloadResult, error) {
 	return setSelection(ctx, conn, session, request.Kind, request.ID, request.Revision, request.Scope, request.ETag, request.Enabled)
 }

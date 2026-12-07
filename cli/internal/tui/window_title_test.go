@@ -42,12 +42,16 @@ func TestWindowTitleTracksActiveSession(t *testing.T) {
 	assertTitle("Other renamed", second.ID)
 	snapshot := second
 	snapshot.Title = "Snapshot name"
-	app.Client.Update(ChatStreamEventMsg{SessionID: second.ID, Generation: app.Chat.Generation,
-		Event: daemon.StreamEvent{Type: daemon.EventReset, Snapshot: &snapshot}})
+	app.Client.Update(ChatStreamEventMsg{
+		SessionID: second.ID, Generation: app.Chat.Generation,
+		Event: daemon.StreamEvent{Type: daemon.EventReset, Snapshot: &snapshot},
+	})
 	assertTitle("Snapshot name", second.ID)
 	// A reset from an old stream must not rename the newly selected session.
-	app.Client.Update(ChatStreamEventMsg{SessionID: first.ID, Generation: app.Chat.Generation,
-		Event: daemon.StreamEvent{Type: daemon.EventReset, Snapshot: &first}})
+	app.Client.Update(ChatStreamEventMsg{
+		SessionID: first.ID, Generation: app.Chat.Generation,
+		Event: daemon.StreamEvent{Type: daemon.EventReset, Snapshot: &first},
+	})
 	assertTitle("Snapshot name", second.ID)
 	snapshot.Title = "Listing name"
 	app.Client.Update(sessionsLoadedMsg{Gen: app.SessionGen, Sessions: []daemon.Session{snapshot}})

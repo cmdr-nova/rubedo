@@ -2,14 +2,15 @@
 package tui
 
 import (
-	"albedo/cli/internal/attach"
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalclient"
 	"context"
 	"errors"
 	"maps"
 	"slices"
+
+	"albedo/cli/internal/attach"
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalclient"
 
 	"albedo/cli/internal/tui/agents"
 	"albedo/cli/internal/tui/chrome"
@@ -832,6 +833,7 @@ func (m *Workspace) chatInput(msg tea.Msg) tea.Cmd {
 	}
 	return cmd
 }
+
 func (m *Workspace) mount() {
 	chat := terminalclient.Screen{Keys: func(w int, r chrome.FooterRenderer) string { return m.Chat.Keys(w, r) }, Input: m.chatInput, Draw: m.Chat.ViewWithFooter, Resize: func(w, h int) {
 		if m.ActiveSession != nil && m.Chat.History != nil {

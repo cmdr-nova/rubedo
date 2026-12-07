@@ -29,11 +29,14 @@ type CompactAtResult struct {
 	ContextWindow *int64
 	Message, ETag string
 }
-type ModelSelection struct{ Provider, Model, Protocol, Effort, ETag, DefaultETag, CyberAccess string }
-type ModelSelectionRequest struct {
-	CyberAccess                                    *string // nil leaves mode implicit; empty explicitly selects Standard.
-	Model, Provider, Effort, ETag, AttachmentToken string
-}
+type (
+	ModelSelection        struct{ Provider, Model, Protocol, Effort, ETag, DefaultETag, CyberAccess string }
+	ModelSelectionRequest struct {
+		CyberAccess                                    *string // nil leaves mode implicit; empty explicitly selects Standard.
+		Model, Provider, Effort, ETag, AttachmentToken string
+	}
+)
+
 type ModelChangeRequest struct {
 	CyberAccess                                *string
 	Model, Provider, Effort, ETag, DefaultETag string
@@ -136,6 +139,7 @@ func (c *ChatClient) ModelMetadata(ctx context.Context, profile, id string) (Ses
 	}
 	return SessionModelMetadata{Model: model, ProfileEffort: profileEffort}, nil
 }
+
 func ListModels(ctx context.Context, conn *Connection, provider, endpoint string) ([]Model, error) {
 	params := protocol.ListModelsParams{Provider: &provider}
 	if endpoint != "" {
@@ -143,6 +147,7 @@ func ListModels(ctx context.Context, conn *Connection, provider, endpoint string
 	}
 	return listModels(ctx, conn, params)
 }
+
 func listModels(ctx context.Context, conn *Connection, params protocol.ListModelsParams) ([]Model, error) {
 	result := []Model{}
 	params.Limit = new(int64(200))
@@ -202,6 +207,7 @@ func SelectModel(ctx context.Context, conn *Connection, id string, request Model
 	session, err := patchSessionWithHeaders(ctx, conn, id, headers, body)
 	return ModelSelection{Provider: value(session.Value.ProviderProfile), Model: value(session.Value.Model), Effort: value(session.Value.Effort), CyberAccess: value(session.Value.CyberAccess), ETag: session.ETag}, err
 }
+
 func ChangeModel(ctx context.Context, conn *Connection, id string, request ModelChangeRequest) (ModelSelection, error) {
 	if request.MakeDefault && request.DefaultETag == "" {
 		return ModelSelection{}, fieldError("provider settings validator")
@@ -226,6 +232,7 @@ func ChangeModel(ctx context.Context, conn *Connection, id string, request Model
 	}
 	return selection, nil
 }
+
 func SetModelContextCap(ctx context.Context, conn *Connection, request ModelContextCapRequest) (string, error) {
 	return SetModelCaps(ctx, conn, ModelCapsRequest{CapKey: request.CapKey, ETag: request.ETag, Raise: &request.Enabled})
 }
@@ -254,6 +261,7 @@ func optionalWindow(tokens int) any {
 	}
 	return tokens
 }
+
 func ReadEffort(ctx context.Context, conn *Connection, session Session) (EffortResult, error) {
 	params := protocol.ListModelsParams{Model: &session.Model}
 	if session.Provider != "" {

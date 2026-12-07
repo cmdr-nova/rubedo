@@ -135,6 +135,7 @@ func ListFolders(ctx context.Context, conn *Connection, path string) (FolderList
 	}
 	return result, err
 }
+
 func previewValue(w protocol.WorkspacePreview, path string) (FolderPreview, error) {
 	result := FolderPreview{Path: path, More: int(w.More), Languages: []LanguageShare{}, Tree: []FolderNode{}}
 	if len(w.Repository) > 0 && string(w.Repository) != "null" {
@@ -176,6 +177,7 @@ func previewValue(w protocol.WorkspacePreview, path string) (FolderPreview, erro
 	}
 	return result, nil
 }
+
 func PreviewFolder(ctx context.Context, conn *Connection, path string) (FolderPreview, error) {
 	w, err := workspaceDirectory(ctx, conn, path, true)
 	if err != nil {
@@ -186,10 +188,12 @@ func PreviewFolder(ctx context.Context, conn *Connection, path string) (FolderPr
 	}
 	return previewValue(*w.Preview, w.Directory)
 }
+
 func FolderRepo(ctx context.Context, conn *Connection, path string) (*Repo, error) {
 	preview, err := PreviewFolder(ctx, conn, path)
 	return preview.Repo, err
 }
+
 func MoveSession(ctx context.Context, conn *Connection, id, workspace string, condition SessionCondition) (Session, error) {
 	var result Session
 	headers, err := observedHeaders(condition.ETag)
@@ -212,6 +216,7 @@ func MoveSession(ctx context.Context, conn *Connection, id, workspace string, co
 	})
 	return result, err
 }
+
 func hostValue(w protocol.Host) HostStatus {
 	r := HostStatus{Host: w.Target, State: w.State, Step: value(w.Step), OS: value(w.Os), Arch: value(w.Architecture), Home: value(w.Home)}
 	if w.Detail != nil {
@@ -222,6 +227,7 @@ func hostValue(w protocol.Host) HostStatus {
 	}
 	return r
 }
+
 func hosts(ctx context.Context, conn *Connection, target *string) ([]protocol.Host, error) {
 	result := []protocol.Host{}
 	params := protocol.ListHostsParams{Limit: new(int64(200)), Target: target}
@@ -250,6 +256,7 @@ func ListHosts(ctx context.Context, conn *Connection) ([]KnownHost, error) {
 	}
 	return result, err
 }
+
 func GetHost(ctx context.Context, conn *Connection, host string) (HostStatus, error) {
 	rows, err := hosts(ctx, conn, &host)
 	if err != nil {
@@ -262,6 +269,7 @@ func GetHost(ctx context.Context, conn *Connection, host string) (HostStatus, er
 	}
 	return HostStatus{Host: host, State: "unknown"}, nil
 }
+
 func WarmHost(ctx context.Context, conn *Connection, host string) (HostStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -298,9 +306,11 @@ func WarmHost(ctx context.Context, conn *Connection, host string) (HostStatus, e
 	}
 	return status, nil
 }
+
 func (c *ChatClient) WarmHost(ctx context.Context, host string) (HostStatus, error) {
 	return WarmHost(ctx, c.conn, host)
 }
+
 func (c *ChatClient) Host(ctx context.Context, host string) (HostStatus, error) {
 	return GetHost(ctx, c.conn, host)
 }

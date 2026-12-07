@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"albedo/cli/internal/testwire"
 	"fmt"
 	"net"
 	"net/http"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"albedo/cli/internal/testwire"
 )
 
 // referenceHistory serves the shape the audit measured: a history page whose

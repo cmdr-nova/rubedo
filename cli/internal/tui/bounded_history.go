@@ -1,10 +1,11 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"albedo/cli/internal/daemon"
 )
 
 type EntryKind string

@@ -3,7 +3,6 @@ package acp
 import (
 	"bytes"
 	"crypto/sha256"
-
 	"hash"
 	"strings"
 	"unicode/utf8"
@@ -31,8 +30,10 @@ func newReconciler() reconciler {
 	}
 }
 
-const maxReconciliationEntries = 4096
-const maxReconciliationIDBytes = 1024
+const (
+	maxReconciliationEntries = 4096
+	maxReconciliationIDBytes = 1024
+)
 
 type streamedPrefix struct {
 	digest hash.Hash

@@ -43,15 +43,18 @@ type SignIns struct {
 	Logins   []SignIn
 	Accounts []Account
 }
-type StartedSignIn struct{ ID, URL, ETag string }
-type SignInStatus struct {
-	State, Message, ETag, Instructions, URL, Provider string
-	Accounts                                          []Account
-}
+type (
+	StartedSignIn struct{ ID, URL, ETag string }
+	SignInStatus  struct {
+		State, Message, ETag, Instructions, URL, Provider string
+		Accounts                                          []Account
+	}
+)
 
 func accountValue(w protocol.Account) Account {
 	return Account{Provider: string(w.Provider), ID: string(w.ID), Label: w.Label, Detail: w.Detail, Kind: w.Kind, Source: w.Source, Endpoint: w.Endpoint, LimitedUntil: value(w.LimitedUntil), Email: value(w.Email), Plan: value(w.Plan), NeedsSignIn: w.NeedsSignIn, RotatedByProfiles: idsToStrings(w.RotatedByProfiles), Selected: len(w.SelectedByProfiles) > 0, SelectedByProfiles: idsToStrings(w.SelectedByProfiles)}
 }
+
 func idsToStrings(ids []protocol.ID) []string {
 	if len(ids) == 0 {
 		return nil
@@ -125,6 +128,7 @@ func SignInList(ctx context.Context, conn *Connection) (SignIns, error) {
 	})
 	return result, err
 }
+
 func loginValue(w protocol.Login, etag string) (SignInStatus, error) {
 	if w.ID == "" || etag == "" || w.Accounts == nil {
 		return SignInStatus{}, fieldError("login")
@@ -207,6 +211,7 @@ func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow
 	}
 	panic("unreachable login retry budget")
 }
+
 func PollSignIn(ctx context.Context, conn *Connection, id string) (SignInStatus, error) {
 	var result SignInStatus
 	var etag string
@@ -224,6 +229,7 @@ func PollSignIn(ctx context.Context, conn *Connection, id string) (SignInStatus,
 	})
 	return result, err
 }
+
 func SignInInput(ctx context.Context, conn *Connection, id, input, etag string) error {
 	headers, err := observedHeaders(etag)
 	if err != nil {
@@ -241,11 +247,13 @@ func SignInInput(ctx context.Context, conn *Connection, id, input, etag string) 
 		return err
 	})
 }
+
 func CancelSignIn(ctx context.Context, conn *Connection, id string) error {
 	return executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "cancel provider login", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewCancelLoginRequest(base, id)
 	}, Policy: noRecovery, Timeout: signInTimeout}, []int{204}, func([]byte, int) error { return nil })
 }
+
 func SelectProfileAccount(ctx context.Context, conn *Connection, profile string, account Account, profiles config.Profiles) error {
 	saved, ok := profiles.Providers[profile]
 	if !ok || saved.Extension != account.Provider {
@@ -255,6 +263,7 @@ func SelectProfileAccount(ctx context.Context, conn *Connection, profile string,
 	saved.AccountIDs = nil
 	return SaveProvider(ctx, conn, profile, saved, profiles.ETag)
 }
+
 func RemoveAccount(ctx context.Context, conn *Connection, id string) error {
 	return executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "remove provider account", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewDeleteAccountRequest(base, id)

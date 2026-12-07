@@ -51,6 +51,7 @@ func bindingText(raw json.RawMessage) (string, error) {
 	}
 	return "", errors.New("path, query, and header bindings require scalar values")
 }
+
 func resolveBinding(raw, row, form, session json.RawMessage) (json.RawMessage, error) {
 	var binding struct {
 		Source  string          `json:"source"`
@@ -113,6 +114,7 @@ func resolveBinding(raw, row, form, session json.RawMessage) (json.RawMessage, e
 	}
 	return raw, nil
 }
+
 func setBodyPointer(root map[string]any, pointer string, value any) error {
 	if !strings.HasPrefix(pointer, "/") {
 		return errors.New("body binding keys must be JSON pointers")

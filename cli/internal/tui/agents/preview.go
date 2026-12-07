@@ -1,12 +1,13 @@
 package agents
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/tui/chrome"
 	"iter"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/chrome"
 )
 
 const (

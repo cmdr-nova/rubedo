@@ -1,9 +1,10 @@
 package cli
 
 import (
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/acp"
 	"albedo/cli/internal/app"
-	"github.com/spf13/cobra"
 )
 
 func acpCommand(service *app.Service) *cobra.Command {

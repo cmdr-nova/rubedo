@@ -224,6 +224,7 @@ func GetInput(ctx context.Context, conn *Connection, session, id string) (InputR
 	}
 	return InputReceipt(input), nil
 }
+
 func validInput(input protocol.Input) error {
 	if input.ID == "" || input.SessionID == "" {
 		return fieldError("input identity")
@@ -246,6 +247,7 @@ func validInput(input protocol.Input) error {
 	}
 	return fieldError("input admission")
 }
+
 func ResolveOperation(ctx context.Context, conn *Connection, handle *OperationHandle) (InputReceipt, error) {
 	return GetInput(ctx, conn, handle.sessionID, handle.id)
 }
@@ -302,6 +304,7 @@ func executeReceipt[T any](ctx context.Context, conn *Connection, handle *Operat
 	}
 	panic("unreachable admission retry budget")
 }
+
 func ResolveCreation(ctx context.Context, conn *Connection, handle *OperationHandle) (Session, error) {
 	session, err := GetSession(ctx, conn, handle.id)
 	if err != nil {
@@ -328,6 +331,7 @@ func ResolveCreation(ctx context.Context, conn *Connection, handle *OperationHan
 
 	return session, nil
 }
+
 func IsOperationExpired(err error) bool {
 	api, ok := errors.AsType[*APIError](err)
 	return ok && (api.StatusCode == http.StatusGone || api.Code == "identity_expired")

@@ -35,7 +35,6 @@ func decodeServer(body []byte) (ServerInfo, error) {
 	var server protocol.Server
 	if err := decodeRequired(body, &server); err != nil {
 		return ServerInfo{}, &ProtocolError{Code: "invalid_server", Operation: "read server", Cause: err}
-
 	}
 	if server.InstanceID == "" || server.Protocol <= 0 || server.Capabilities == nil || (server.State != "ready" && server.State != "draining") {
 		return ServerInfo{}, &ProtocolError{Code: "invalid_server", Operation: "read server", Cause: errors.New("missing daemon identity, protocol, state, or capabilities")}
@@ -48,7 +47,6 @@ func decodeServer(body []byte) (ServerInfo, error) {
 		pid = int(*server.Pid)
 	}
 	return ServerInfo{Pid: pid, State: server.State, Protocol: int(server.Protocol), InstanceID: server.InstanceID, Capabilities: server.Capabilities, Build: value(server.Build), Digest: value(server.Digest), APIDigest: value(server.APIDigest), Notices: noticeValues(server.Notices)}, nil
-
 }
 
 type GlobalExtension = protocol.GlobalExtension
@@ -211,13 +209,15 @@ func noticeValues(rows []struct {
 	ID      string `json:"id"`
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
-}) []ServerNotice {
+},
+) []ServerNotice {
 	result := []ServerNotice{}
 	for _, row := range rows {
 		result = append(result, ServerNotice{ID: row.ID, Kind: row.Kind, Message: row.Message})
 	}
 	return result
 }
+
 func DismissServerNotices(ctx context.Context, conn *Connection, etag string, ids []string) error {
 	var change protocol.UISettingsChange
 	err := patchSettingsGroup(ctx, conn, "ui", etag, protocol.UISettingsPatch{DismissedNotices: protocol.SetPatch(nonNil(ids))}, &change)

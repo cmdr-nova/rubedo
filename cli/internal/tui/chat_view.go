@@ -1,14 +1,15 @@
 package tui
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -382,6 +383,7 @@ func (m ChatModel) reaching() string {
 // reused, and a frame nothing changed in returns the string the last one
 // returned, so Bubble Tea's own comparison can skip parsing and painting it.
 func (m *ChatModel) View() string { return m.ViewWithFooter(chrome.FooterLine) }
+
 func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 	if m.frame == nil {
 		m.frame = &frameCache{}

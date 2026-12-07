@@ -3,8 +3,9 @@ package terminalclient
 import (
 	"strings"
 
-	"albedo/cli/internal/tui/chrome"
 	tea "charm.land/bubbletea/v2"
+
+	"albedo/cli/internal/tui/chrome"
 )
 
 func (c *Client) keys(render chrome.FooterRenderer) string {

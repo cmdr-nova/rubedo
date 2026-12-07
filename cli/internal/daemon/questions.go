@@ -1,11 +1,12 @@
 package daemon
 
 import (
-	"albedo/cli/internal/daemon/protocol"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+
+	"albedo/cli/internal/daemon/protocol"
 )
 
 // questionsVia is how this client names itself when it settles a set, so the

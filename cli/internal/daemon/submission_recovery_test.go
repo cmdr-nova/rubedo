@@ -164,9 +164,11 @@ func TestCompactionRecoversLostAdmissionAndKeepsDomainFailure(t *testing.T) {
 		lookups.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": handle.ID(), "session_id": "s", "state": "completed",
-			"result": map[string]any{"state": "failed", "selection_applied": true,
+			"result": map[string]any{
+				"state": "failed", "selection_applied": true,
 				"effective_strategy": "rolling", "observation": nil,
-				"failure": map[string]any{"code": "compaction_failed", "detail": "provider unavailable"}},
+				"failure": map[string]any{"code": "compaction_failed", "detail": "provider unavailable"},
+			},
 		})
 	})
 	receipt, err := SubmitCompaction(t.Context(), conn, handle)

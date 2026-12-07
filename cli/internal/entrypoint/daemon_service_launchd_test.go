@@ -29,10 +29,10 @@ func fakeLaunchdHome(t *testing.T) (*fakeLaunchd, loginservice.DaemonUnit, strin
 	root := t.TempDir()
 	home := filepath.Join(root, ".albedo")
 	launcher := filepath.Join(root, "albedo-daemon")
-	if err = os.MkdirAll(home, 0700); err != nil {
+	if err = os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil { //nolint:gosec // G306: test launcher script must be executable
+	if err = os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 		t.Fatal(err)
 	}
 	for key, value := range map[string]string{"HOME": root, "ALBEDO_DAEMON": launcher, "ALBEDO_ROOT": "/opt/albedo", "ALBEDO_BUILD": "fake-build", "ALBEDO_STANDBY": "0", "ALBEDO_LAUNCHCTL": "", "ALBEDO_APPIMAGE_DAEMON": "", "APPIMAGE": ""} {
@@ -146,7 +146,7 @@ func TestLaunchdUninstallKeepsADaemonItCouldNotReach(t *testing.T) {
 				t.Fatal(err)
 			}
 			//nolint:gosec // G703: writes daemon.json inside t.TempDir()
-			if err = os.WriteFile(record, bytes.Replace(data, []byte(daemon.token), []byte("other-token"), 1), 0600); err != nil {
+			if err = os.WriteFile(record, bytes.Replace(data, []byte(daemon.token), []byte("other-token"), 1), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if _, err = testConnector(home).Uninstall(context.Background()); err == nil {

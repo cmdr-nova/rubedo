@@ -27,7 +27,7 @@ var helperGate *os.File
 func openHelperGate(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"lock", "stop"} {
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -36,7 +36,7 @@ func openHelperGate(t *testing.T) {
 }
 
 func closeHelperGate(t *testing.T, dir string) {
-	if err := os.WriteFile(filepath.Join(dir, "stop"), []byte("stop"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "stop"), []byte("stop"), 0o600); err != nil {
 		t.Error(err)
 		return
 	}

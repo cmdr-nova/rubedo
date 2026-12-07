@@ -254,7 +254,7 @@ func FuzzSessionResources(f *testing.F) {
 	f.Add([]byte{10, 20, 30, 40, 50, 60}, false, true)
 	f.Add([]byte{0, 8, 16, 24, 32, 40, 48}, true, false)
 
-	f.Fuzz(func(t *testing.T, ops []byte, v2 bool, planUpdates bool) {
+	f.Fuzz(func(t *testing.T, ops []byte, v2, planUpdates bool) {
 		if len(ops) > 128 {
 			ops = ops[:128]
 		}

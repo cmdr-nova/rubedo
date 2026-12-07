@@ -19,6 +19,7 @@ func value[T any](pointer *T) T {
 	var zero T
 	return zero
 }
+
 func timestampMilliseconds(value string) *int64 {
 	parsed, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
@@ -27,6 +28,7 @@ func timestampMilliseconds(value string) *int64 {
 	ms := parsed.UnixMilli()
 	return &ms
 }
+
 func timestampSeconds(value string) *int64 {
 	parsed, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
@@ -43,18 +45,21 @@ func intPointer(value *int64) *int {
 	n := int(*value)
 	return &n
 }
+
 func requireObservedETag(etag string) error {
 	if etag == "" {
 		return errors.New("this change requires the resource's observed ETag; refresh it first")
 	}
 	return nil
 }
+
 func observedHeaders(etag string) (http.Header, error) {
 	if err := requireObservedETag(etag); err != nil {
 		return nil, err
 	}
 	return http.Header{"If-Match": {etag}, "Content-Type": {"application/merge-patch+json"}}, nil
 }
+
 func decodeRequired(data []byte, target any, names ...string) error {
 	data = bytes.TrimSpace(data)
 	if len(data) == 0 || data[0] != '{' {

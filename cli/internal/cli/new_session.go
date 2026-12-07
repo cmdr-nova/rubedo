@@ -7,9 +7,10 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/component"
-	"github.com/spf13/cobra"
 )
 
 func newSessionCommand(deps Dependencies) *cobra.Command {

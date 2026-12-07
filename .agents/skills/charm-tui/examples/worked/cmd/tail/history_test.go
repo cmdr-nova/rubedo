@@ -12,6 +12,7 @@ func seeded(n, capacity, height int) history {
 	}
 	return h
 }
+
 func TestIncomingEventPreservesReadingAnchor(t *testing.T) {
 	h := seeded(8, 20, 3)
 	h.scroll(-2, 3)
@@ -26,6 +27,7 @@ func TestIncomingEventPreservesReadingAnchor(t *testing.T) {
 		t.Fatal("latest did not restore following")
 	}
 }
+
 func TestEvictionMarksLostAnchor(t *testing.T) {
 	h := seeded(5, 5, 2)
 	h.scroll(-99, 2)
@@ -34,12 +36,14 @@ func TestEvictionMarksLostAnchor(t *testing.T) {
 		t.Fatalf("%+v", h)
 	}
 }
+
 func TestRingBoundAndOrder(t *testing.T) {
 	h := seeded(10_000, 32, 8)
 	if len(h.buf) != 32 || h.next-h.first != 32 || h.visible(8)[7] != "9999" {
 		t.Fatal("ring grew or changed order")
 	}
 }
+
 func TestResizeKeepsFollowState(t *testing.T) {
 	h := seeded(8, 20, 3)
 	h.scroll(-1, 3)
@@ -57,6 +61,7 @@ func TestResizeKeepsFollowState(t *testing.T) {
 		t.Fatal("following resize not at tail")
 	}
 }
+
 func TestZeroAndTinyWindows(t *testing.T) {
 	h := newHistory(0)
 	if len(h.visible(0)) != 0 {
@@ -70,6 +75,7 @@ func TestZeroAndTinyWindows(t *testing.T) {
 		t.Fatal("tiny window invalid")
 	}
 }
+
 func TestScrollingBackToBottomFollows(t *testing.T) {
 	h := seeded(8, 20, 3)
 	h.scroll(-2, 3)

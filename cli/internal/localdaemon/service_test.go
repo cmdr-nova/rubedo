@@ -3,8 +3,6 @@
 package localdaemon
 
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/loginservice"
 	"errors"
 	"fmt"
 	"net"
@@ -16,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/loginservice"
 )
 
 func TestServicePolicyDoesNotTurnUncertaintyIntoDirectLaunch(t *testing.T) {

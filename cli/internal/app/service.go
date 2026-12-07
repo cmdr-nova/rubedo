@@ -202,6 +202,7 @@ func (s *Service) Stop(ctx context.Context, id string) (InterruptionResult, erro
 	interrupted, err := daemon.InterruptSession(ctx, conn, id)
 	return InterruptionResult{Interrupted: interrupted}, err
 }
+
 func (s *Service) DeleteSessions(ctx context.Context, ids []string) error {
 	conn, err := s.Connect(ctx)
 	if err != nil {
@@ -222,6 +223,7 @@ func (s *Service) DeleteSessions(ctx context.Context, ids []string) error {
 	}
 	return nil
 }
+
 func (s *Service) StopDaemon(ctx context.Context, stopKernels bool) error {
 	conn, err := s.Existing(ctx)
 	if err != nil || conn == nil {
@@ -232,6 +234,7 @@ func (s *Service) StopDaemon(ctx context.Context, stopKernels bool) error {
 	}
 	return daemon.WaitForExit(ctx, conn.Snapshot().Pid)
 }
+
 func (s *Service) PrepareLogin(ctx context.Context) (PreparedOpen, error) {
 	conn, err := s.Connect(ctx)
 	if err != nil {

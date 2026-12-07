@@ -1,12 +1,13 @@
 package agents
 
 import (
-	"albedo/cli/internal/terminalui"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 

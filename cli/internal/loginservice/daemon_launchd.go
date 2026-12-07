@@ -34,12 +34,15 @@ func (s DaemonUnit) Target() string { return "gui/" + strconv.Itoa(os.Getuid()) 
 func (s DaemonUnit) Bootstrap(ctx context.Context) error {
 	return s.launchdMutation(ctx, "bootstrap", "gui/"+strconv.Itoa(os.Getuid()), s.path)
 }
+
 func (s DaemonUnit) Kickstart(ctx context.Context) error {
 	return s.launchdMutation(ctx, "kickstart", s.Target())
 }
+
 func (s DaemonUnit) Bootout(ctx context.Context) error {
 	return s.launchdMutation(ctx, "bootout", s.Target())
 }
+
 func (s DaemonUnit) launchdMutation(ctx context.Context, args ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -105,6 +108,7 @@ func launchdCommand(ctx context.Context, args ...string) (string, string, error)
 	}
 	return boundedCommand(ctx, name, args...)
 }
+
 func boundedCommand(ctx context.Context, name string, args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -121,6 +125,7 @@ func boundedCommand(ctx context.Context, name string, args ...string) (string, s
 	}
 	return out.String(), diagnostic.String(), err
 }
+
 func launchdAbsent(err error, stdout, stderr, label string, uid int) (bool, bool) {
 	var exit interface{ ExitCode() int }
 	if !errors.As(err, &exit) || strings.TrimSpace(stdout) != "" {
@@ -134,6 +139,7 @@ func launchdAbsent(err error, stdout, stderr, label string, uid int) (bool, bool
 	domain := fmt.Sprintf("Bad request.\nCould not find domain for user gui: %d", uid)
 	return false, exit.ExitCode() == 112 && diagnostic == domain
 }
+
 func ambiguousLaunchd(value string) bool {
 	for _, r := range value {
 		if r < 32 || r == 127 || r == '{' || r == '}' {
@@ -142,6 +148,7 @@ func ambiguousLaunchd(value string) bool {
 	}
 	return false
 }
+
 func (s DaemonUnit) validateLaunchdDefinition(definition Definition) error {
 	if !filepath.IsAbs(definition.Executable) || ambiguousLaunchd(definition.Executable) || ambiguousLaunchd(s.home) || ambiguousLaunchd(s.path) {
 		return errors.New("launchd requires absolute executable and unambiguous paths")
@@ -333,6 +340,7 @@ func parseLaunchdFields(output, target string) (launchdFields, error) {
 	}
 	return fields, nil
 }
+
 func blockAssignments(lines []string, separator string) (map[string]string, error) {
 	result := map[string]string{}
 	for _, line := range lines {
@@ -347,12 +355,14 @@ func blockAssignments(lines []string, separator string) (map[string]string, erro
 	}
 	return result, nil
 }
+
 func decimal(value string, bits int) (uint64, error) {
 	if value == "" || strings.Trim(value, "0123456789") != "" {
 		return 0, errors.New("invalid decimal")
 	}
 	return strconv.ParseUint(value, 10, bits)
 }
+
 func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	fields, err := parseLaunchdFields(output, s.Target())
 	if err != nil {
