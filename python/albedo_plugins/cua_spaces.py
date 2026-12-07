@@ -8,8 +8,6 @@ Spaces. A Space on a computer is reached through the computer's TunnelService,
 which carries one TCP connection to the Space's spacesd per WebSocket.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import contextlib
@@ -70,8 +68,9 @@ _DELIMITED = {STRING, BYTES, MESSAGE}
 
 GRPC_CODES = dict(
     enumerate(
-        "ok cancelled unknown invalid_argument deadline_exceeded not_found already_exists"
-        " permission_denied resource_exhausted failed_precondition aborted out_of_range"
+        "ok cancelled unknown invalid_argument deadline_exceeded not_found "
+        "already_exists permission_denied resource_exhausted "
+        "failed_precondition aborted out_of_range"
         " unimplemented internal unavailable data_loss unauthenticated".split()
     )
 )
@@ -174,7 +173,8 @@ class _Method:
 
 
 class _Schema:
-    """Messages, enums and methods by fully qualified name ('.pkg.Name', 'pkg.Service/Method')."""
+    """Messages, enums and methods by fully qualified name ('.pkg.Name',
+    'pkg.Service/Method')."""
 
     def __init__(self, base: _Schema | None = None) -> None:
         self.messages: dict[str, _Message] = dict(base.messages) if base else {}
@@ -318,7 +318,8 @@ class _Schema:
     # encoding
 
     def encode(self, type_name: str, value: Mapping[str, Any]) -> bytes:
-        """Serialize a dict keyed by proto (or JSON) field names; None values are skipped."""
+        """Serialize a dict keyed by proto (or JSON) field names; None values
+        are skipped."""
         message = self.message(type_name)
         out = bytearray()
         for key, item in value.items():
@@ -365,9 +366,8 @@ class _Schema:
             elif isinstance(value, (bytes, bytearray, memoryview)) and kind == BYTES:
                 payload = bytes(value)
             else:
-                raise TypeError(
-                    f"expected {'bytes' if kind == BYTES else 'str'}, got {type(value).__name__}"
-                )
+                expected = "bytes" if kind == BYTES else "str"
+                raise TypeError(f"expected {expected}, got {type(value).__name__}")
             return _varint(spec.number << 3 | 2) + _varint(len(payload)) + payload
         if kind in _FIXED:
             fmt = _FIXED[kind]
@@ -551,7 +551,8 @@ class _Channel(Protocol):
 
 
 class _Connection:
-    """A channel with the bytes received past the last response, kept between requests."""
+    """A channel with the bytes received past the last response, kept between
+    requests."""
 
     def __init__(self, channel: _Channel) -> None:
         self.channel = channel
@@ -581,7 +582,8 @@ class _Connection:
         return out
 
     async def closed_while_idle(self) -> bool:
-        """Whether the peer closed the connection, or wrote to it, since the last response."""
+        """Whether the peer closed the connection, or wrote to it, since the
+        last response."""
         try:
             async with asyncio.timeout(0):
                 await self._fill()
@@ -590,7 +592,8 @@ class _Connection:
         return True
 
     async def response(self) -> tuple[int, dict[str, str], bytes, bool]:
-        """The next response: status, headers, body, and whether the connection stays usable."""
+        """The next response: status, headers, body, and whether the connection
+        stays usable."""
         status, headers = _head(await self.until(b"\r\n\r\n"))
         reusable = "close" not in headers.get("connection", "").lower()
         if "chunked" in headers.get("transfer-encoding", "").lower():
@@ -690,14 +693,16 @@ def _status_error(
 
 
 def protocol_verdict(server: tuple[int, int]) -> str:
-    """ "ok" for PROTOCOL, "newer" for a later revision of its version, else "incompatible"."""
+    """ "ok" for PROTOCOL, "newer" for a later revision of its version,
+    else "incompatible"."""
     if server[0] != PROTOCOL[0] or server[1] < PROTOCOL[1]:
         return "incompatible"
     return "newer" if server[1] > PROTOCOL[1] else "ok"
 
 
 class Endpoint:
-    """One cua-spacesd: a base URL, or a port on a computer's loopback reached through its tunnel."""
+    """One cua-spacesd: a base URL, or a port on a computer's loopback
+    reached through its tunnel."""
 
     def __init__(
         self,
@@ -779,7 +784,8 @@ class Endpoint:
         read_only: bool = False,
         timeout: float = CALL_TIMEOUT,
     ) -> tuple[int, dict[str, str], bytes]:
-        """One HTTP/1.1 exchange with this spacesd, on a kept-alive connection when one is idle.
+        """One HTTP/1.1 exchange with this spacesd, on a kept-alive connection
+        when one is idle.
 
         A connection the peer closed while idle is never used. After a lost
         connection the request is sent once more, at most, and only if no byte of
@@ -895,7 +901,8 @@ class Endpoint:
                         pending.append({"file_by_filename": imported})
 
     async def method(self, name: str, *, timeout: float = CALL_TIMEOUT) -> _Method:
-        """The method `Service/Method` (package cua.env.v1 unless given), described by reflection."""
+        """The method `Service/Method` (package cua.env.v1 unless given),
+        described by reflection."""
         path = name.lstrip("/")
         if "." not in path.split("/", 1)[0]:
             path = f"{DEFAULT_PACKAGE}.{path}"
@@ -933,7 +940,8 @@ class Endpoint:
         ]
 
     async def _check_protocol(self, timeout: float) -> None:
-        """Read the server's protocol once; raise on every call while it is incompatible."""
+        """Read the server's protocol once; raise on every call while it is
+        incompatible."""
         if self.protocol is None:
             caps = (await self.call(CAPABILITIES, timeout=timeout))[0]
             self.protocol = (
@@ -951,9 +959,12 @@ class Endpoint:
                 )
         if protocol_verdict(self.protocol) == "incompatible":
             raise _error(
-                f"spacesd at {self.describe()} speaks cua.env.v1 "
-                f"{_dotted(self.protocol)}; this binding is built against "
-                f"{_dotted(PROTOCOL)} and needs that version at that revision or later.",
+                (
+                    f"spacesd at {self.describe()} speaks cua.env.v1 "
+                    f"{_dotted(self.protocol)}; this binding is built against "
+                    f"{_dotted(PROTOCOL)} and needs that version at that "
+                    "revision or later."
+                ),
                 code="protocol_mismatch",
                 built_against=_dotted(PROTOCOL),
                 server=_dotted(self.protocol),
@@ -1005,7 +1016,8 @@ async def close_all() -> None:
 
 
 def normalize_url(target: str) -> str:
-    """`http://host:port` for a host, `host:port` or URL; spacesd's port 3211 by default."""
+    """`http://host:port` for a host, `host:port` or URL; spacesd's port 3211
+    by default."""
     text = target.strip()
     parts = urllib.parse.urlsplit(text if "://" in text else "http://" + text)
     if (
@@ -1070,7 +1082,8 @@ class Screenshot(bytes):
 
 
 class Space(Record):
-    """One Space: run commands, read the screen, send input and copy files over its cua-spacesd."""
+    """One Space: run commands, read the screen, send input and copy files
+    over its cua-spacesd."""
 
     def __init__(
         self,
@@ -1091,10 +1104,17 @@ class Space(Record):
     def _reach(self) -> Endpoint:
         if self._endpoint is None:
             raise _error(
-                f"no route to Space {self.get('name')}: its spacesd port and token are unknown",
+                (
+                    f"no route to Space {self.get('name')}: "
+                    "its spacesd port and token are unknown"
+                ),
                 code="endpoint_unknown",
-                recovery="Spaces created with computer.create() in this kernel are reachable; for another, "
-                "pass computer.space(name, port=..., token=...) with its spacesd port on the host.",
+                recovery=(
+                    "Spaces created with computer.create() in this kernel are "
+                    "reachable; for another, pass "
+                    "computer.space(name, port=..., token=...) with its "
+                    "spacesd port on the host."
+                ),
             )
         return self._endpoint
 
@@ -1106,7 +1126,8 @@ class Space(Record):
         timeout: float = CALL_TIMEOUT,
         **fields: Any,
     ) -> Any:
-        """Call any cua.env.v1 RPC (`'ComputerService/Screenshot'`) with proto field names."""
+        """Call any cua.env.v1 RPC (`'ComputerService/Screenshot'`) with proto
+        field names."""
         answers = await self._reach().call(
             method, {**(request or {}), **fields}, timeout=timeout
         )
@@ -1127,7 +1148,8 @@ class Space(Record):
         user: str | None = None,
         timeout: float = CALL_TIMEOUT,
     ) -> Record:
-        """Run program with args (no shell) and wait; returns exit_code, stdout, stderr, timed_out, signal."""
+        """Run program with args (no shell) and wait; returns exit_code,
+        stdout, stderr, timed_out, signal."""
         check_timeout(timeout)
         config = {
             "command": program,
@@ -1170,7 +1192,8 @@ class Space(Record):
         attach: bool = True,
         timeout: float = CALL_TIMEOUT,
     ) -> Screenshot:
-        """Capture the primary display as PNG and attach it; later input uses its pixel coordinates."""
+        """Capture the primary display as PNG and attach it; later input uses
+        its pixel coordinates."""
         answer = (
             await self._reach().call(
                 "ComputerService/Screenshot",
@@ -1221,7 +1244,8 @@ class Space(Record):
         count: int = 1,
         timeout: float = CALL_TIMEOUT,
     ) -> Record:
-        """Click at x, y: pixels of this handle's latest screenshot, else screen points."""
+        """Click at x, y: pixels of this handle's latest screenshot, else
+        screen points."""
         body = {"position": _point(x, y), "button": button, "count": count}
         return await self._pointer("click", body, timeout)
 
@@ -1281,7 +1305,8 @@ class Space(Record):
         return await self._keyboard("type", {"text": text}, timeout)
 
     async def press_key(self, key: str, *, timeout: float = CALL_TIMEOUT) -> Record:
-        """Press one key: a name (enter, escape, tab, f5, arrow_up, ...) or a single character."""
+        """Press one key: a name (enter, escape, tab, f5, arrow_up, ...) or a
+        single character."""
         return await self._keyboard("press", {"key": _key(key)}, timeout)
 
     async def hotkey(self, *keys: str, timeout: float = CALL_TIMEOUT) -> Record:
@@ -1310,7 +1335,8 @@ class Space(Record):
         *,
         timeout: float = CALL_TIMEOUT,
     ) -> Record:
-        """Copy a local file (or bytes) to `path` in the Space; returns path, size and sha256."""
+        """Copy a local file (or bytes) to `path` in the Space; returns path,
+        size and sha256."""
         data = (
             bytes(source)
             if isinstance(source, (bytes, bytearray, memoryview))
@@ -1343,7 +1369,8 @@ class Space(Record):
         *,
         timeout: float = CALL_TIMEOUT,
     ) -> bytes | Path:
-        """The bytes of `path` in the Space, or the local file written when `dest` is given."""
+        """The bytes of `path` in the Space, or the local file written when
+        `dest` is given."""
         url = await self._signed(path, "GET", timeout)
         status, _, body = await self._reach().request(
             "GET", url, read_only=True, timeout=timeout
@@ -1379,7 +1406,8 @@ class Space(Record):
 
 
 class Computer(Record):
-    """A computer's cua-spacesd: lists, creates, powers and deletes the Spaces it provides."""
+    """A computer's cua-spacesd: lists, creates, powers and deletes the
+    Spaces it provides."""
 
     def __init__(self, name: str, url: str, token: str | None) -> None:
         super().__init__({"name": name, "url": url})
@@ -1400,7 +1428,8 @@ class Computer(Record):
         timeout: float = CALL_TIMEOUT,
         **fields: Any,
     ) -> Any:
-        """Call any cua.env.v1 RPC on the computer itself (its own desktop, shell and host services)."""
+        """Call any cua.env.v1 RPC on the computer itself (its own desktop,
+        shell and host services)."""
         answers = await self._endpoint.call(
             method, {**(request or {}), **fields}, timeout=timeout
         )
@@ -1434,7 +1463,8 @@ class Computer(Record):
     def space(
         self, name: str, *, port: int | None = None, token: str | None = None
     ) -> Space:
-        """A handle on Space `name`; port and token name its spacesd on this computer's loopback."""
+        """A handle on Space `name`; port and token name its spacesd on this
+        computer's loopback."""
         if port is not None:
             self._route(name, port, token or "")
         return self._space({"name": name, "local_space": f"local:{name}"})
@@ -1453,7 +1483,8 @@ class Computer(Record):
         env: Mapping[str, str] | None = None,
         timeout: float = CREATE_TIMEOUT,
     ) -> Space:
-        """Create a Space on this computer, reached through its tunnel; returns its handle when ready."""
+        """Create a Space on this computer, reached through its tunnel;
+        returns its handle when ready."""
         request = {
             "name": name,
             "image": image,
@@ -1485,13 +1516,15 @@ class Computer(Record):
     async def start(
         self, space: Space | str, *, timeout: float = CREATE_TIMEOUT
     ) -> Record:
-        """Boot or resume a Space; returns its state, how it powers off, and a message."""
+        """Boot or resume a Space; returns its state, how it powers off, and
+        a message."""
         return await self._power(space, True, timeout)
 
     async def stop(
         self, space: Space | str, *, timeout: float = CREATE_TIMEOUT
     ) -> Record:
-        """Turn a Space off, keeping its disk; returns its state, power mode and a message."""
+        """Turn a Space off, keeping its disk; returns its state, power mode
+        and a message."""
         return await self._power(space, False, timeout)
 
     async def remove(
@@ -1528,7 +1561,8 @@ class Spaces:
         return Computer(name, url, found)
 
     async def computers(self, *, timeout: float = 10.0) -> list[Computer]:
-        """The configured computers, each with online, hostname, os and version, or its error."""
+        """The configured computers, each with online, hostname, os and
+        version, or its error."""
 
         async def probe(name: str) -> Computer:
             computer = self.computer(name)
@@ -1549,7 +1583,8 @@ class Spaces:
         return list(await asyncio.gather(*(probe(name) for name in _configured())))
 
     def connect(self, url: str, *, token: str | None = None) -> Space:
-        """A Space reached directly at its spacesd URL (a direct Space, or a computer's own desktop)."""
+        """A Space reached directly at its spacesd URL (a direct Space, or a
+        computer's own desktop)."""
         address = normalize_url(url)
         endpoint = _host(address, token or os.environ.get("CUA_ENV_TOKEN"))
         return Space(

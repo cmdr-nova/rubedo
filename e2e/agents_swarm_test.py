@@ -75,13 +75,13 @@ class AgentsSwarmTests(unittest.TestCase):
                     slowest = max(slowest, time.monotonic() - tick)
                     if all(
                         set(senders) == set(children_by_root[root])
-                        for root, senders in zip(roots, answers)
+                        for root, senders in zip(roots, answers, strict=True)
                     ):
                         break
                     time.sleep(0.5)
                 for session in children + roots:
                     app.idle(session)
-                for root, senders in zip(roots, self.answers(app, roots)):
+                for root, senders in zip(roots, self.answers(app, roots), strict=True):
                     with self.subTest(root=root):
                         self.assertCountEqual(senders, children_by_root[root])
                 self.assertLess(

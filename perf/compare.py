@@ -1,14 +1,13 @@
 """Apply committed absolute budgets and last-main regression limits to results."""
 
-from __future__ import annotations
-
 import argparse
 import json
-from pathlib import Path
 import tomllib
+from pathlib import Path
 from typing import Any
-from urllib.request import urlopen
 from urllib.error import HTTPError
+from urllib.request import urlopen
+
 from safety import SecretScanner
 
 
@@ -131,7 +130,10 @@ def print_summary(result: dict[str, Any]) -> None:
             print(f"  baseline skipped: {metric['baseline_skipped']}", flush=True)
         if metric["verdict"] == "over_budget":
             print(
-                "  review the ceiling in perf/budgets.toml; baseline acceptance cannot clear it",
+                (
+                    "  review the ceiling in perf/budgets.toml; baseline acceptance "
+                    "cannot clear it"
+                ),
                 flush=True,
             )
         elif "accept" in metric:

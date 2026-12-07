@@ -6,21 +6,22 @@ read_window cuts: a viewer switching between the two may neither lose nor
 repeat a byte. E2E reads one job; this pages every boundary through both.
 """
 
+import contextlib
 import json
-from pathlib import Path
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any
 import unittest
+from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(ROOT / "test"))
-import beams  # noqa: E402
 import albedo_capture  # noqa: E402
+import beams  # noqa: E402
 from albedo_capture import PREVIEW, RETAIN, Capture  # noqa: E402
 from albedo_output import JobOutput, read_window  # noqa: E402
 
@@ -37,7 +38,8 @@ def erlang_windows(cases: list[dict[str, Any]]) -> list[object]:
         f'{{ok, B}} = file:read_file("{file.name}"), '
         "Opt = fun(null) -> none; (V) -> {some, V} end, "
         "Out = [case 'albedo@kernel@job_window':read("
-        'Opt(maps:get(<<"spill">>, C)), maps:get(<<"spilled">>, C), maps:get(<<"seen">>, C), '
+        'Opt(maps:get(<<"spill">>, C)), maps:get(<<"spilled">>, C), '
+        'maps:get(<<"seen">>, C), '
         'Opt(case maps:get(<<"tail">>, C) of null -> null; T -> base64:decode(T) end), '
         'Opt(maps:get(<<"offset">>, C)), maps:get(<<"limit">>, C)) of '
         '{ok, {S, E, Text}} -> [S, E, Text]; {error, _} -> <<"lost">> end '
@@ -110,13 +112,11 @@ class SavedJobWindowTest(unittest.TestCase):
             try:
                 start, end, text = read_window(revived, offset, limit, True)
                 expected.append([start, end, text])
-                # A capture that never left memory pages the same where it kept the bytes.
-                try:
+                # A capture still in memory pages identically where it kept the bytes.
+                with contextlib.suppress(LookupError):
                     self.assertEqual(
                         read_window(live, offset, limit, True), (start, end, text)
                     )
-                except LookupError:
-                    pass
             except LookupError:
                 expected.append("lost")
         tail = saved["tail"]
@@ -136,10 +136,10 @@ class SavedJobWindowTest(unittest.TestCase):
         self.assertEqual(erlang_windows(cases), expected)
         for n in (1, 3, 100):
             for read in (
-                lambda job: job.tail(n),
-                lambda job: job.tail(lines=n),
-                lambda job: job.head(n),
-                lambda job: job.head(lines=n),
+                lambda job, n=n: job.tail(n),
+                lambda job, n=n: job.tail(lines=n),
+                lambda job, n=n: job.head(n),
+                lambda job, n=n: job.head(lines=n),
             ):
                 self.assertEqual(outcome(read, revived), outcome(read, live))
 
@@ -155,7 +155,8 @@ class SavedJobWindowTest(unittest.TestCase):
 
     def test_invalid_utf8_is_replaced_the_same_way(self):
         self.compare(
-            b"ok \xff\xfe a\xe0\x80b \xed\xa0\x80 c\xf0\x90\x80d \xf4\x90 e\xc0\xafz\xe6\xbc"
+            b"ok \xff\xfe a\xe0\x80b \xed\xa0\x80 c\xf0\x90\x80d "
+            b"\xf4\x90 e\xc0\xafz\xe6\xbc"
         )
 
     def test_empty_output(self):

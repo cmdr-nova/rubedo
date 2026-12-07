@@ -71,7 +71,7 @@ class McpEventsTests(unittest.TestCase):
         return cell_output(outputs[-1])
 
     def emit(self, id, severity):
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.UTC)
         self.server.emit_event(
             {
                 "eventId": id,

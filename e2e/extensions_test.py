@@ -7,28 +7,30 @@ compaction_turn_test, prompt_pin_test, and model_loop/binding_call_test.
 
 import json
 import sqlite3
-from pathlib import Path
 import threading
 import time
 import unittest
 import urllib.error
 import urllib.parse
+from pathlib import Path
 
 from harness import (
     Albedo,
+    Provider,
     cell_output,
+    conversation,
     exclusive,
     latest_user,
     operation_id,
-    Provider,
     python,
-    text,
     system_prompt,
-    conversation,
+    text,
 )
 
-
-SKILL = "---\nname: demo\ndescription: catalog-only fixture description\n---\nBODY_MUST_NOT_AUTOLOAD\n"
+SKILL = (
+    "---\nname: demo\ndescription: catalog-only fixture description\n---\n"
+    "BODY_MUST_NOT_AUTOLOAD\n"
+)
 
 
 def scripted(request):
@@ -468,14 +470,20 @@ class ExtensionTests(unittest.TestCase):
             return [
                 seq
                 for (seq,) in db.execute(
-                    "SELECT seq FROM transcript WHERE session=? AND seq>? ORDER BY seq LIMIT 2",
+                    (
+                        "SELECT seq FROM transcript WHERE session=? AND seq>? ORDER BY "
+                        "seq LIMIT 2"
+                    ),
                     (self.sid, call),
                 )
             ]
 
         # A transcript saved before this fix keeps the note between them.
         def unsettle(app):
-            columns = "payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,summary_indexed"
+            columns = (
+                "payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,"
+                "summary_indexed"
+            )
             with sqlite3.connect(app.home / "albedo.sqlite") as db:
                 result, note = follows_call(db)
                 saved = {
@@ -542,7 +550,10 @@ class ExtensionTests(unittest.TestCase):
             path.write_text(json.dumps(settings))
             with sqlite3.connect(app.home / "albedo.sqlite") as db:
                 db.executemany(
-                    "INSERT INTO session_extensions(session,name,enabled) VALUES(?,?,?)",
+                    (
+                        "INSERT INTO session_extensions(session,name,enabled) "
+                        "VALUES(?,?,?)"
+                    ),
                     [(omits, "python", 0), (lists, "python", 1)],
                 )
 
@@ -765,7 +776,14 @@ class ExtensionTests(unittest.TestCase):
                     barrier = threading.Barrier(3)
                     outcomes = []
 
-                    def edit(value):
+                    def edit(
+                        value,
+                        barrier=barrier,
+                        route=route,
+                        field=field,
+                        observed=observed,
+                        outcomes=outcomes,
+                    ):
                         barrier.wait()
                         try:
                             with self.app.api(

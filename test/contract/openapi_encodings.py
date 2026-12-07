@@ -8,14 +8,12 @@ same schema resolution as the Go end-to-end contract, and answers each
 case's validation error, or "" when it matches.
 """
 
-from __future__ import annotations
-
-from collections.abc import Callable
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from collections.abc import Callable
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 _checker: subprocess.Popen[str] | None = None

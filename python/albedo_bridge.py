@@ -13,8 +13,9 @@ The daemon talks to this process as it once talked to the kernel itself, over
 4-byte-length-framed stdio, and writes the attach frame first. `start` reads
 that frame to learn the kernel's token, starts the albedo_kernel.py beside this
 file in its own session (the token travels over the kernel's stdin, never
-argv), and waits for its socket; `attach` connects to a kernel that is already running. Either way this
-process announces the bundle it runs from, then copies bytes both ways until
+argv), and waits for its socket; `attach` connects to a kernel that is already
+running. Either way this process announces the bundle it runs from, then copies
+bytes both ways until
 one side closes. Killing it never touches the kernel.
 
 A local daemon starts the kernel itself and connects to its socket, so no
@@ -23,8 +24,6 @@ bridge runs beside a local kernel.
 Exit status 3 means no kernel is there to attach to, so the daemon can tell a
 kernel that is gone from a connection that merely dropped.
 """
-
-from __future__ import annotations
 
 import contextlib
 import errno
@@ -35,6 +34,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 import albedo_bundle
 import albedo_link
@@ -76,8 +76,8 @@ def start(
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as launch:
             launch.write(f"{sys.executable}\n{os.path.dirname(KERNEL)}\n")
-    log_path = os.path.join(run_dir, "kernel.log")
-    with open(log_path, "ab") as log:
+    log_path = Path(run_dir) / "kernel.log"
+    with log_path.open("ab") as log:
         kernel = subprocess.Popen(
             [
                 albedo_proc.named_python(
@@ -108,7 +108,7 @@ def start(
         status = kernel.poll()
         if status is not None:
             try:
-                with open(log_path, encoding="utf-8", errors="replace") as log:
+                with log_path.open(encoding="utf-8", errors="replace") as log:
                     detail = log.read().strip()
             except OSError:
                 detail = "no kernel log"

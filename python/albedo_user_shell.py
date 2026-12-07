@@ -4,14 +4,11 @@ The BEAM port owns our stdin. EOF ends the entire command group, including on
 an unclean daemon death. One acknowledged frame at a time bounds pipe/mailboxes.
 """
 
-from __future__ import annotations
-
 import asyncio
 import codecs
+import contextlib
 import json
 import os
-from pathlib import Path
-from typing import Literal
 import pwd
 import re
 import select
@@ -19,6 +16,8 @@ import struct
 import subprocess
 import sys
 import threading
+from pathlib import Path
+from typing import Literal
 
 import albedo_proc
 
@@ -182,10 +181,8 @@ def main() -> None:
 
     def acknowledged() -> None:
         ack.set()
-        try:
+        with contextlib.suppress(BlockingIOError):
             os.write(wake_write, b"\0")
-        except BlockingIOError:
-            pass
 
     def send(value: dict[str, object]) -> None:
         ack.wait()
@@ -328,7 +325,7 @@ def main() -> None:
     except Exception as error:
         if child is None:
             threading.Thread(target=controls, daemon=True).start()
-        try:
+        with contextlib.suppress(BrokenPipeError):
             emit(
                 {
                     "type": "ended",
@@ -340,17 +337,13 @@ def main() -> None:
                     .decode("utf-8", "ignore"),
                 }
             )
-        except BrokenPipeError:
-            pass
     finally:
         end_group()
         if child is not None:
-            try:
+            # The checked cleanup failure is explicit in the terminal frame;
+            # never keep a supervisor stuck forever on an unsignalable child.
+            with contextlib.suppress(subprocess.TimeoutExpired):
                 child.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                # The checked cleanup failure is explicit in the terminal frame;
-                # never keep a supervisor stuck forever on an unsignalable child.
-                pass
             if child.stdout is not None:
                 child.stdout.close()
 

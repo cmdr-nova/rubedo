@@ -3,14 +3,13 @@ archived session, cuts the live one back before a user message, and the next
 turn sees only what is left. E2E because the cut spans the transcript, its
 indexes, the registry and the actor lifecycle."""
 
-from contextlib import closing
 import json
 import sqlite3
 import urllib.error
 import urllib.parse
+from contextlib import closing
 
-from harness import Albedo, Provider, operation_id, text, system_prompt
-
+from harness import Albedo, Provider, operation_id, system_prompt, text
 from integration_support import IntegrationScenario, contents, script
 
 
@@ -272,20 +271,24 @@ class RewindStoredStateTest(IntegrationScenario):
     """
 
     # Tables whose `seq` is a transcript position, and what the cut does to them.
-    TRIMMED = {
-        "transcript",
-        "transcript_calls",
-        "transcript_quarantine",
-        "submission_events",
-        "continuation_markers",
-        "provider_requests",
-        "honcho_outbox",
-        "session_personas",
-    }
+    TRIMMED = frozenset(
+        {
+            "transcript",
+            "transcript_calls",
+            "transcript_quarantine",
+            "submission_events",
+            "continuation_markers",
+            "provider_requests",
+            "honcho_outbox",
+            "session_personas",
+        }
+    )
     # Remote acknowledgements survive a local rewind.
-    RETAINED = {"honcho_receipts"}
+    RETAINED = frozenset({"honcho_receipts"})
     # `seq` there counts something else, such as a kernel link's frames.
-    UNRELATED = {"kernel_calls", "kernel_stages", "kernel_outbox", "pending_inputs"}
+    UNRELATED = frozenset(
+        {"kernel_calls", "kernel_stages", "kernel_outbox", "pending_inputs"}
+    )
 
     def setUp(self):
         self.provider = Provider(lambda _: text("older conversation summary"))
@@ -352,7 +355,10 @@ class RewindStoredStateTest(IntegrationScenario):
             )
             for table in self.TRIMMED & positioned:
                 stale = db.execute(
-                    f"SELECT count(*) FROM {table} WHERE session=? AND seq>=? AND seq<=?",
+                    (
+                        f"SELECT count(*) FROM {table} WHERE session=? AND seq>=? AND "
+                        "seq<=?"
+                    ),
                     (session, cut, highest),
                 ).fetchone()[0]
                 self.assertEqual(stale, 0, table)
@@ -372,7 +378,10 @@ class RewindStoredStateTest(IntegrationScenario):
             ).fetchone()[0]
             self.assertEqual(
                 db.execute(
-                    "SELECT count(*) FROM lcm_compaction_node WHERE session=? AND last_seq>?",
+                    (
+                        "SELECT count(*) FROM lcm_compaction_node WHERE session=? AND "
+                        "last_seq>?"
+                    ),
                     (session, kept),
                 ).fetchone()[0],
                 0,

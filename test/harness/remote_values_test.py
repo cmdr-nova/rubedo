@@ -6,22 +6,25 @@ locally. A value that cannot cross stays a live reference (Unencodable), and
 whatever a peer sends decodes or raises InvalidValue, never anything else.
 """
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+import contextlib
 import json
 import math
-from pathlib import Path
 import sys
-from typing import cast
 import unittest
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import albedo_link  # noqa: E402
-from albedo_api import Record  # noqa: E402
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
-from albedo_values import InvalidValue, Unencodable, decode, encode  # noqa: E402
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import albedo_link
+import hypothesis_profiles
+from albedo_api import Record
+from albedo_values import InvalidValue, Unencodable, decode, encode
 
 # Keys and text that look like the codec's own markers, and lone surrogates.
 MARKERS = ["__bytes__", "__class__", "__record__", "__list__", "__float__"]
@@ -63,15 +66,15 @@ def same(a: object, b: object) -> bool:
     if type(a) is not type(b):
         return False
     if isinstance(a, float):
-        return a == b or (math.isnan(a) and math.isnan(cast(float, b)))
+        return a == b or (math.isnan(a) and math.isnan(cast("float", b)))
     if isinstance(a, (list, tuple)):
-        other = cast(Sequence[object], b)
-        return len(a) == len(other) and all(map(same, a, other))
+        other = cast("Sequence[object]", b)
+        return len(a) == len(other) and all(map(same, a, other, strict=True))
     if isinstance(a, dict):
-        other = cast(dict[object, object], b)
+        other = cast("dict[object, object]", b)
         return list(a) == list(other) and all(same(a[k], other[k]) for k in a)
     if isinstance(a, Row):
-        return same(a.count, cast(Row, b).count)
+        return same(a.count, cast("Row", b).count)
     return a == b
 
 
@@ -104,10 +107,8 @@ class RemoteValuePropertyTests(unittest.TestCase):
         )
     )
     def test_whatever_a_peer_sends_decodes_or_is_invalid(self, wire):
-        try:
+        with contextlib.suppress(InvalidValue):
             decode(wire)
-        except InvalidValue:
-            pass
 
 
 class RemoteValueTests(unittest.TestCase):

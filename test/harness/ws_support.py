@@ -2,8 +2,6 @@
 handshake and unmasked server frames, read and written by hand so a test
 controls exactly which bytes arrive together."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import hashlib

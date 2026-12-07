@@ -6,18 +6,18 @@ when every retained channel came back. E2E restores real kernels; this
 removes a spill file between save and restore, which E2E cannot time.
 """
 
-from pathlib import Path
 import os
 import pickle
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-import albedo_api  # noqa: E402
-import albedo_capture  # noqa: E402
-import albedo_cells  # noqa: E402
-import albedo_state  # noqa: E402
+import albedo_api
+import albedo_capture
+import albedo_cells
+import albedo_state
 
 
 class RestoreLossTest(unittest.TestCase):

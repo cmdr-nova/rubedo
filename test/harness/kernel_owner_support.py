@@ -8,9 +8,6 @@ daemon cannot be made to send) starts one here instead of a daemon, a fake
 provider and a model turn. Use `e2e/` only for what crosses the daemon.
 """
 
-from __future__ import annotations
-
-from collections.abc import Callable, Mapping
 import json
 import os
 import select
@@ -19,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 

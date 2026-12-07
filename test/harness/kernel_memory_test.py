@@ -15,8 +15,9 @@ e2e/cell_limits_test.py.
 """
 
 import sys
-from typing import Any
 import unittest
+from pathlib import Path
+from typing import Any
 
 from kernel_owner_support import Kernel
 
@@ -41,7 +42,11 @@ import os, tempfile
 path = os.path.join(tempfile.mkdtemp(), "big.log")
 with open(path, "wb") as f:
     f.truncate({2 * CAP})
-for read in (lambda: open(path).read(), lambda: open(path, "rb").read(), lambda: open(path).readlines()):
+for read in (
+    lambda: open(path).read(),
+    lambda: open(path, "rb").read(),
+    lambda: open(path).readlines(),
+):
     try:
         read()
     except MemoryError as error:
@@ -54,15 +59,22 @@ with open(small, "w") as f:
 print("small", open(small).read())
 """
 
-# A job and a library subprocess a cell starts are not the kernel: the limit is not theirs.
+# A job and a library subprocess a cell starts are not the kernel:
+# the limit is not theirs.
 CHILDREN = f"""
 import pathlib, sys
 pathlib.Path("_lib_spawn.py").write_text(
     "import subprocess, sys\\n"
-    "def spawn(code): return subprocess.run([sys.executable, '-c', code], capture_output=True, text=True).stdout.strip()\\n"
+    "def spawn(code):\\n"
+    "    args = [sys.executable, '-c', code]\\n"
+    "    return subprocess.run(args, capture_output=True, text=True).stdout.strip()\\n"
 )
 import _lib_spawn
-code = "x = bytearray({4 * CAP}); x[::4096] = bytes(len(x[::4096])); print('child', len(x))"
+code = (
+    "x = bytearray({4 * CAP}); "
+    "x[::4096] = bytes(len(x[::4096])); "
+    "print('child', len(x))"
+)
 print(_lib_spawn.spawn(code))
 job = await run(sys.executable, "-c", code)
 print(job.tail().strip())
@@ -311,7 +323,7 @@ class KernelMemoryTest(unittest.TestCase):
         self.assertNotIn("the last line", result["output"].split("[output was")[0])
         note = result["output"].rsplit("[output was", 1)[1]
         spill = note.split(" in ", 1)[1].split(":")[0]
-        with open(spill, "rb") as spilled:
+        with Path(spill).open("rb") as spilled:
             content = spilled.read()
         self.assertTrue(content.startswith(b"line 00000 xxx"), content[:40])
         self.assertTrue(content.endswith(b"the last line\n"), content[-40:])

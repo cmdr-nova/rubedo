@@ -5,17 +5,20 @@ no native provider request or real credential helper is needed for metadata.
 """
 
 import json
-from pathlib import Path
 import sys
 import unittest
 import urllib.error
 import urllib.parse
+from pathlib import Path
 
 from harness import Albedo, Provider, exclusive_class, operation_id, text
 
 KNOWN = "anthropic.claude-opus-4-6-v1"
 UNKNOWN = "unknown-thinking-model"
-OPAQUE = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/anthropic.claude-opus-4-6-v1"
+OPAQUE = (
+    "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/"
+    "anthropic.claude-opus-4-6-v1"
+)
 ENDPOINT = "https://bedrock-runtime.us-east-1.amazonaws.com"
 GENERIC = ["minimal", "high", "invented"]
 # The catalog leaves out a level albedo has no effort for.

@@ -7,8 +7,6 @@ daemon. No end-to-end run installs and fills every owner's schema, so this
 reads the schema from the production Marmot snapshot, without a build or daemon.
 """
 
-from __future__ import annotations
-
 import re
 import sqlite3
 import unittest
@@ -206,7 +204,8 @@ def declarations() -> tuple[
             )
             if built or _imported(tokens):
                 raise AssertionError(
-                    f"{path.relative_to(ROOT)} declares transfer tables outside a transfer.gleam"
+                    f"{path.relative_to(ROOT)} declares transfer tables "
+                    "outside a transfer.gleam"
                 )
             continue
         reader = _Declarations(path)

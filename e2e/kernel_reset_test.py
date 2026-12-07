@@ -3,8 +3,8 @@ daemon crash leaves a kernel with live work alive, so its next cell is told the
 kernel reattached and the work carried on."""
 
 import json
-import urllib.error
 import unittest
+import urllib.error
 
 from harness import (
     Albedo,

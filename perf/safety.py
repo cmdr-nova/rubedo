@@ -1,14 +1,12 @@
 """Refuse output containing provided secrets or recognizable credential formats."""
 
-from __future__ import annotations
-
 import base64
 import html
 import json
 import os
-from pathlib import Path
 import re
 import tempfile
+from pathlib import Path
 from urllib.parse import unquote
 
 SECRET_NAME = re.compile(

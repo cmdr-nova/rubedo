@@ -4,16 +4,18 @@ Daemon E2E cannot change its host's memory or cgroup layout to cover these rules
 """
 
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import hypothesis_profiles  # noqa: E402, F401  (loads the gate profile)
-import resources  # noqa: E402
-from hypothesis import given, strategies as st  # noqa: E402
+from hypothesis import given
+from hypothesis import strategies as st
+
+import hypothesis_profiles  # noqa: F401  (loads the gate profile)
+import resources
 
 MIB = resources.MIB
 # Below this much available memory one E2E lane does not fit its budget.
@@ -78,7 +80,7 @@ class ResourceTests(unittest.TestCase):
             self.assertGreaterEqual(richer[field], workers[field])
 
     def test_a_frozen_plan_is_not_rediscovered(self):
-        frozen = {name: "1" for name in resources.ENVIRONMENT}
+        frozen = dict.fromkeys(resources.ENVIRONMENT, "1")
         with (
             mock.patch.dict(os.environ, frozen),
             mock.patch.object(resources, "available_memory", return_value=0),

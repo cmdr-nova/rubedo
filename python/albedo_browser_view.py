@@ -26,8 +26,6 @@ until its `ack`; frames that arrive meanwhile replace each other, and the
 newest goes out on the ack, so a slow viewer gets fewer frames, never old ones.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json
@@ -277,7 +275,7 @@ class View:
     def later(self, work: Coroutine[Any, Any, object]) -> None:
         """Run a handler beside the reader: a handler that sends a command
         waits for a reply, and only the reader can deliver one."""
-        task = asyncio.ensure_future(work)
+        task = asyncio.create_task(work)
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
@@ -766,7 +764,7 @@ async def run(arguments: list[str]) -> int:
         for task in (pump, reader, ended, *view.tasks):
             task.cancel()
         await view.report_closed("the browser view ended")
-        try:
+        try:  # noqa: SIM105
             await ws.close()
         except Exception:
             pass

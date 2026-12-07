@@ -10,23 +10,24 @@ Gleam (apps/albedo/test/albedo/contract/kernel_frames.gleam).
 import base64
 import json
 import os
-from pathlib import Path
 import sys
-from typing import Any, cast
 import unittest
+from pathlib import Path
+from typing import Any, cast
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[1] / "python"))
 
-import hypothesis_profiles  # noqa: E402,F401
-from hypothesis import given, settings, strategies as st  # noqa: E402
-
-import albedo_link  # noqa: E402
 import kernel_frames  # noqa: E402
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 from kernel_frames import b64, kernel_packets, near_valid_kernel_packets  # noqa: E402
 from support import GleamPeer  # noqa: E402
+
+import albedo_link  # noqa: E402
+import hypothesis_profiles  # noqa: E402
 
 # What `frame.read` calls each kernel frame type; anything else is `other`.
 KINDS = {
@@ -63,7 +64,7 @@ class KernelFramesTest(unittest.TestCase):
     def read(self, packets: list[bytes]) -> list[dict[str, Any]]:
         cases: list[object] = [{"packet": b64(packet)} for packet in packets]
         results = self.peer.call(kernel_frames.CONTRACT, "kernel_packets", cases)
-        return [cast(dict[str, Any], result) for result in results]
+        return [cast("dict[str, Any]", result) for result in results]
 
     @settings(max_examples=hypothesis_profiles.cases(25))
     @given(st.lists(kernel_packets(), min_size=1, max_size=40))
@@ -71,7 +72,7 @@ class KernelFramesTest(unittest.TestCase):
         self, cases: list[dict[str, Any]]
     ) -> None:
         results = self.read([case["packet"] for case in cases])
-        for case, result in zip(cases, results):
+        for case, result in zip(cases, results, strict=True):
             self.assertEqual(result["outcome"], case["expect"], (case, result))
             if case["expect"] == "framed":
                 frame = case["frame"]
@@ -98,7 +99,7 @@ class KernelFramesTest(unittest.TestCase):
     def test_the_daemon_survives_packets_no_kernel_writes(
         self, packets: list[bytes]
     ) -> None:
-        for packet, result in zip(packets, self.read(packets)):
+        for packet, result in zip(packets, self.read(packets), strict=True):
             self.assertNotEqual(result["outcome"], "crashed", (packet[:200], result))
 
     def assert_sent_or_refused(self, frames: list[dict[str, Any]]) -> None:
@@ -114,7 +115,7 @@ class KernelFramesTest(unittest.TestCase):
                 sent.append(albedo_link.envelope(1, 0, albedo_link.encode(frame)))
             except ValueError:
                 continue
-        for packet, result in zip(sent, self.read(sent)):
+        for packet, result in zip(sent, self.read(sent), strict=True):
             self.assertEqual(result["outcome"], "framed", (packet[:200], result))
 
     @settings(max_examples=hypothesis_profiles.cases(25))

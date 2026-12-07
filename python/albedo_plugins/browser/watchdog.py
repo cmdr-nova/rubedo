@@ -8,18 +8,16 @@ ran: Chrome's process group is ended, and its lock and temporary profile are
 removed, so no headless Chrome outlives the kernel that started it.
 """
 
-from __future__ import annotations
-
 import asyncio
 import os
-from pathlib import Path
 import select
 import shutil
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import albedo_proc  # noqa: E402
+import albedo_proc
 
 # How often a quiet pipe checks whether Chrome ended on its own.
 POLL_SECONDS = 5

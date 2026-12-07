@@ -7,8 +7,6 @@ as port `True` and handed to `http.client` as a host. e2e always writes a
 real port, so the boolean slipped through.
 """
 
-from __future__ import annotations
-
 import json
 import sys
 import tempfile

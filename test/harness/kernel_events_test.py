@@ -8,8 +8,8 @@ test/harness/mcp_events_test.py, and the daemon's posting to the Gleam suites;
 this tier shows that the frame reaches the plugin that registered for it.
 """
 
-from typing import cast
 import unittest
+from typing import cast
 
 from kernel_owner_support import Kernel
 
@@ -72,7 +72,7 @@ class KernelEventsTest(unittest.TestCase):
             frame = self.kernel.wait_for(lambda f: f["type"] == "call", timeout=15)
             self.kernel.answer(frame)
             if frame["method"] == method:
-                return cast(dict[str, object], frame["args"])
+                return cast("dict[str, object]", frame["args"])
 
     def test_the_batch_reaches_the_filter_the_cell_installed(self):
         done = self.kernel.execute(
@@ -96,7 +96,7 @@ class KernelEventsTest(unittest.TestCase):
         self.assertEqual(done["status"], "ok", done)
         [saved] = [a for m, a in self.calls if m == "mcp_events.set_filter"]
         self.assertEqual(
-            cast(dict[str, object], saved)["source"],
+            cast("dict[str, object]", saved)["source"],
             "def specs(event):\n    return event.data.get('folder') == 'specs'\n",
         )
 
@@ -116,7 +116,7 @@ class KernelEventsTest(unittest.TestCase):
         self.saved["filter"] = "print('not a filter')\n"
         self.post()
         reported = self.host_call("mcp_events.filter_lost")
-        self.assertIn("no filter", cast(str, reported["reason"]))
+        self.assertIn("no filter", cast("str", reported["reason"]))
 
     def test_a_batch_whose_filter_is_gone_is_reported_lost(self):
         # A restarted kernel has no filter: the daemon must be told, so it
@@ -124,7 +124,7 @@ class KernelEventsTest(unittest.TestCase):
         self.post()
         reported = self.host_call("mcp_events.filter_lost")
         self.assertEqual(reported["id"], "sub-1")
-        self.assertIn("restart", cast(str, reported["reason"]))
+        self.assertIn("restart", cast("str", reported["reason"]))
 
     def test_a_filter_that_holds_the_loop_is_interrupted_at_its_deadline(self):
         # A synchronous filter never reaches an await, so only the kernel's
@@ -142,7 +142,7 @@ class KernelEventsTest(unittest.TestCase):
         self.post()
         reported = self.host_call("mcp_events.filter_lost")
         self.assertEqual(reported["id"], "sub-1")
-        self.assertIn("timed out", cast(str, reported["reason"]))
+        self.assertIn("timed out", cast("str", reported["reason"]))
         after = self.kernel.execute("print('loop is free')")
         self.assertEqual(after["status"], "ok", after)
         self.assertEqual(after["output"], "loop is free\n")
@@ -166,7 +166,7 @@ class KernelEventsTest(unittest.TestCase):
             args for method, args in self.calls if method == "mcp_events.filter_lost"
         ]
         self.assertIn(
-            "timed out", cast(str, cast(dict[str, object], reported)["reason"])
+            "timed out", cast("str", cast("dict[str, object]", reported)["reason"])
         )
 
     def test_a_late_deadline_cancel_does_not_cancel_the_next_await(self):
@@ -200,7 +200,7 @@ class KernelEventsTest(unittest.TestCase):
         self.assertEqual(done["status"], "ok", done)
         self.post()
         reported = self.host_call("mcp_events.filter_lost")
-        self.assertIn("reinstalling", cast(str, reported["reason"]))
+        self.assertIn("reinstalling", cast("str", reported["reason"]))
 
     def test_an_event_no_plugin_handles_leaves_the_kernel_running(self):
         self.post(name="nobody_listens")

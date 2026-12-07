@@ -4,8 +4,8 @@ import http.client
 import json
 import threading
 import unittest
-import urllib.parse
 import urllib.error
+import urllib.parse
 
 from harness import Albedo, Provider, operation_id, text
 

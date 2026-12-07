@@ -2,12 +2,12 @@
 
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 launcher, destination = sys.argv[1:3]
 records = []

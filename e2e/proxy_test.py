@@ -1,4 +1,5 @@
-"""OpenAI-compatible proxy enablement, model routing, streaming, and state projection."""
+"""OpenAI-compatible proxy enablement, model routing, streaming, and state
+projection."""
 
 import base64
 import io
@@ -10,7 +11,7 @@ import urllib.request
 import wave
 
 from daemon_test import delayed_request, refused_request
-from harness import Albedo, Provider, exclusive, Reply
+from harness import Albedo, Provider, Reply, exclusive
 
 TOOLS = [
     {"type": "function", "function": {"name": "bash", "parameters": {"type": "object"}}}
@@ -317,7 +318,7 @@ class ProxyTests(unittest.TestCase):
                 self.assertEqual(status, 403)
         self.assertFalse(self.provider.requests)
 
-    def test_authentication_precedes_body_and_authenticated_unknown_routes_keep_connection_usable(
+    def test_authentication_precedes_body_and_authenticated_unknown_routes_keep_connection_usable(  # noqa: E501
         self,
     ):
         for method, path, expected_status in (

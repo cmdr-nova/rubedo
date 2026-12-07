@@ -1,14 +1,14 @@
 """Browser discovery through the real kernel, without starting a GUI app."""
 
-import unittest
 import http.server
 import json
 import os
-import signal
-import threading
 import shutil
+import signal
 import textwrap
+import threading
 import time
+import unittest
 from pathlib import Path
 
 from harness import Albedo, Provider, cell_result, exclusive, python, text
@@ -117,7 +117,11 @@ from albedo_plugins.browser import launch
 b = await browser.spawn()
 owner = next(iter(launch._LIVE))
 Path({str(found)!r}).write_text(json.dumps(
-    {{'kernel': os.getpid(), 'chrome': owner.process.pid, 'profile': str(owner.profile)}}
+    {{
+        'kernel': os.getpid(),
+        'chrome': owner.process.pid,
+        'profile': str(owner.profile),
+    }}
 ))
 """
                 )
@@ -165,7 +169,7 @@ class BrowserGestureTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
-            def log_message(self, format, *args):
+            def log_message(self, *args, **kwargs):
                 pass
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -179,7 +183,12 @@ from albedo_plugins.browser import SelectionError, JavaScriptError
 b = await browser.spawn()
 try:
     page = await b.new_page()
-    await page.goto('data:text/html,<button style="position:absolute;left:10px;top:10px;width:90px;height:40px" onclick="window.clicks=(window.clicks||0)+1">Drag handle</button><a href="#">Other link</a><button>Other button</button>')
+    await page.goto(
+        'data:text/html,'
+        '<button style="position:absolute;left:10px;top:10px;width:90px;height:40px"'
+        ' onclick="window.clicks=(window.clicks||0)+1">Drag handle</button>'
+        '<a href="#">Other link</a><button>Other button</button>'
+    )
     assert await page.evaluate('1 + 2') == 3
     assert await page.evaluate('() => 4') == 4
     assert await page.evaluate('window.runs = 0; return 5') == 5
@@ -191,7 +200,9 @@ try:
         raise AssertionError('runtime error was swallowed')
     assert await page.evaluate('window.runs') == 1
     try:
-        await page.evaluate("(() => { window.runs++; throw new SyntaxError('runtime'); })()")
+        await page.evaluate(
+            "(() => { window.runs++; throw new SyntaxError('runtime'); })()"
+        )
     except JavaScriptError:
         pass
     else:
@@ -209,7 +220,9 @@ try:
             raise AssertionError('ambiguous or missing text was clicked')
     await page.evaluate('''
         window.moves = []; window.releases = 0;
-        document.addEventListener('pointermove', e => {if(e.buttons === 1) window.moves.push([e.clientX,e.clientY]);});
+        document.addEventListener('pointermove', e => {
+            if (e.buttons === 1) window.moves.push([e.clientX, e.clientY]);
+        });
         document.addEventListener('pointerup', () => window.releases++);
         return true;
     ''')
@@ -263,7 +276,8 @@ finally:
 # that a click on the canvas focuses.
 CANVAS = """<!doctype html><body style="margin:0;height:2000px">
 <canvas width=400 height=300></canvas>
-<textarea style="position:absolute;left:0;top:0;width:1px;height:1px;opacity:0"></textarea>
+<textarea
+ style="position:absolute;left:0;top:0;width:1px;height:1px;opacity:0"></textarea>
 <input aria-label="Name">
 <button onmouseenter="window.entered = true">Hint</button>
 <script>
@@ -273,7 +287,9 @@ area.oninput = () => { window.drawn = area.value; };
 const pen = document.querySelector('canvas').getContext('2d');
 pen.fillStyle = 'red';
 pen.fillRect(300, 200, 20, 20);
-document.querySelector('canvas').onmousemove = e => { window.pointer = [e.offsetX, e.offsetY]; };
+document.querySelector('canvas').onmousemove = e => {
+    window.pointer = [e.offsetX, e.offsetY];
+};
 </script>"""
 
 
@@ -347,9 +363,10 @@ import struct
 await page.evaluate('scrollTo(0, 100)')
 shot = await page.screenshot(clip=(300, 100, 20, 20), scale=2)
 assert shot.read_bytes()[16:24] == struct.pack('>II', 40, 40)
+encoded = base64.b64encode(shot.read_bytes()).decode()
 centre = await page.evaluate(
     "(async () => { const image = new Image();"
-    f" image.src = 'data:image/png;base64,{base64.b64encode(shot.read_bytes()).decode()}';"
+    f" image.src = 'data:image/png;base64,{encoded}';"
     " await image.decode(); const pen = new OffscreenCanvas(40, 40).getContext('2d');"
     " pen.drawImage(image, 0, 0); return [...pen.getImageData(20, 20, 1, 1).data]; })()"
 )

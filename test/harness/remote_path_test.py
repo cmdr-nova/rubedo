@@ -8,8 +8,6 @@ e2e drives remote commands with real sessions and never names a sibling of
 the workspace, so the prefix/subpath mismatch stays invisible there.
 """
 
-from __future__ import annotations
-
 import sys
 import unittest
 from pathlib import Path

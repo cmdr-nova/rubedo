@@ -203,9 +203,9 @@ class Handler(BaseHTTPRequestHandler):
 
     @property
     def mcp_server(self) -> Server:
-        return cast(Server, self.server)
+        return cast("Server", self.server)
 
-    def log_message(self, format, *args):
+    def log_message(self, *args, **kwargs):
         pass
 
     def record(self, message):
@@ -233,7 +233,10 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def metadata_url(self):
-        return f"{self.mcp_server.url.rsplit('/mcp', 1)[0]}/.well-known/oauth-protected-resource/mcp"
+        return (
+            f"{self.mcp_server.url.rsplit('/mcp', 1)[0]}/.well-known/oauth-protected-"
+            "resource/mcp"
+        )
 
     def refused(self, message=None):
         """Answers 401 or 403 when OAuth is on and the token cannot do
@@ -708,8 +711,8 @@ def now_ms():
 
 def utc_now():
     """RFC 3339 UTC text with millisecond precision."""
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + (
-        ".%03dZ" % (now_ms() % 1000)
+    return (
+        time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{now_ms() % 1000:03d}Z"
     )
 
 

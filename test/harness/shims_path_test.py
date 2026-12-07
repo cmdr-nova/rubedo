@@ -2,17 +2,15 @@
 or launchd start never ran the user's profile, so nix was missing from every
 job and its shim was never put in front of it."""
 
-from __future__ import annotations
-
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-import albedo_shims  # noqa: E402
+import albedo_shims
 
 
 class FallbackPathTest(unittest.TestCase):

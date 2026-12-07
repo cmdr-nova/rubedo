@@ -3,14 +3,13 @@
     albedo_zygote.py <socket-path> [<preload-json>]
 
 Imports what a spare imports, with the plugin modules the daemon lists, freezes
-the heap so children share its pages, prints `{"ready": bundle}`, then forks one child per connection to the unix
-socket. The child serves albedo_spare's stdio protocol over that connection;
+the heap so children share its pages, prints `{"ready": bundle}`, then forks
+one child per connection to the unix socket. The child serves albedo_spare's
+stdio protocol over that connection;
 once the bundle has changed, the connection gets `{"stale": bundle}` instead.
 The zygote stays single-threaded, so forking is safe; it exits on stdin EOF
 (its owner closed the port) or once the bundle changes under it.
 """
-
-from __future__ import annotations
 
 import asyncio
 import contextlib

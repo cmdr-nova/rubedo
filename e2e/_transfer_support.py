@@ -13,6 +13,7 @@ export on the source, stage on the target, send every segment, ready and
 activate. The move helpers ask the source daemon to drive one instead.
 """
 
+import contextlib
 import json
 import os
 import shlex
@@ -48,7 +49,8 @@ if [ -e {down} ]; then
   echo "ssh: connect to host $target port 22: Network is unreachable" >&2
   exit 255
 fi
-exec env -i HOME={home} ALBEDO_HOME="$(cat {hosts}/"$target")" PATH={path} SHELL={login} /bin/sh -c "$*"
+exec env -i HOME={home} ALBEDO_HOME="$(cat {hosts}/"$target")" \
+PATH={path} SHELL={login} /bin/sh -c "$*"
 """
 
 # The host's login shell. It sources no profile: /etc/profile may replace PATH
@@ -132,10 +134,8 @@ def drop_relays(remote_home):
     for line in listing.splitlines():
         pid, _, args = line.strip().partition(" ")
         if "albedo_transfer_relay" in args and home in args:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(int(pid), signal.SIGTERM)
-            except ProcessLookupError:
-                pass
 
 
 def wait_for(predicate, timeout=60, message="condition not met", every=0.1):

@@ -9,12 +9,10 @@ A different uid cannot read the CI processes' /proc/<pid>/environ or memory;
 if it observes readable data.
 """
 
-from __future__ import annotations
-
 import os
-from pathlib import Path
 import subprocess
 import time
+from pathlib import Path
 
 USER = "perf-agent"
 ENV_ALLOWLIST = ("PATH", "TANGLED_REF", "TANGLED_PIPELINE_KIND")

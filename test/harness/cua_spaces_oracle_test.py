@@ -14,8 +14,6 @@ an interpreter that has it (`uv venv /tmp/cua-sdk && uv pip install --python
 /tmp/cua-sdk/bin/python cua`); without it these tests skip.
 """
 
-from __future__ import annotations
-
 import base64
 import datetime
 import json
@@ -32,8 +30,10 @@ from typing import IO, Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(ROOT / "test"))
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
 from albedo_plugins import cua_spaces as spaces  # noqa: E402
 from cua_spaces_support import FakeSpacesd  # noqa: E402
 
@@ -78,7 +78,7 @@ RANGES = {
     spaces.FIXED64: (0, 2**64 - 1),
 }
 DURATION, TIMESTAMP = ".google.protobuf.Duration", ".google.protobuf.Timestamp"
-# StartProcess streams, so the SDK reaches it only through run(); the rest are call_json.
+# StartProcess streams, so the SDK reaches it only via run(); the rest are call_json.
 UNARY = [m for m in FIXTURE["methods"] if m != "ProcessService/StartProcess"]
 
 
@@ -105,7 +105,8 @@ def _scalar(field: list[Any]) -> st.SearchStrategy:
 
 
 def _value(field: list[Any], depth: int) -> st.SearchStrategy | None:
-    """A strategy for one value of field (lists and maps included), or None to leave it out."""
+    """A strategy for one value of field (lists and maps included),
+    or None to leave it out."""
     if field[TYPE] != spaces.MESSAGE:
         single = _scalar(field)
     elif field[TYPE_NAME] == DURATION:
@@ -165,7 +166,7 @@ def _rfc3339(value: dict[str, Any]) -> str:
 
 
 def _timestamp(text: str) -> dict[str, int]:
-    """An RFC 3339 time (any offset, up to nine fraction digits) as seconds and nanos."""
+    """An RFC 3339 time (any offset, up to nine fraction digits) as seconds/nanos."""
     found = re.fullmatch(r"(.{19})(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)", text)
     assert found, text
     stamp, fraction, zone = found.groups()
@@ -297,18 +298,26 @@ import asyncio, base64, json, os, sys, cua
 from cua import _native as n
 async def main():
     home = os.environ["CUA_HOME"]
-    c = cua.embedded(state_dir=home + "/state", spaces_home=home, teleport_home=home + "/teleport")
+    c = cua.embedded(
+        state_dir=home + "/state",
+        spaces_home=home,
+        teleport_home=home + "/teleport",
+    )
     sd = await c.spacesd(os.environ["ORACLE_URL"], "token")
     loop = asyncio.get_running_loop()
     while line := await loop.run_in_executor(None, sys.stdin.readline):
         ask = json.loads(line)
         try:
             if ask["op"] == "call":
-                out = {"json": json.loads(await sd.call_json(ask["method"], json.dumps(ask["request"])))}
+                raw = await sd.call_json(ask["method"], json.dumps(ask["request"]))
+                out = {"json": json.loads(raw)}
             else:
                 done = await sd.run(n.SpacesdCommand(**ask["command"]))
-                out = {"code": done.exit.code, "stdout": base64.b64encode(done.stdout).decode(),
-                       "stderr": base64.b64encode(done.stderr).decode()}
+                out = {
+                    "code": done.exit.code,
+                    "stdout": base64.b64encode(done.stdout).decode(),
+                    "stderr": base64.b64encode(done.stderr).decode(),
+                }
         except Exception as error:
             out = {"error": f"{type(error).__name__}: {error}"}
         print(json.dumps(out), flush=True)

@@ -7,14 +7,14 @@ results. Diagnostics go to stderr, never stdout, which carries the answers.
 """
 
 import importlib
-from pathlib import Path
 import sys
 import traceback
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
-from support import read_message, write_message  # noqa: E402
+from support import read_message, write_message
 
 
 def main() -> int:

@@ -10,16 +10,15 @@ a broken pipe instead of the kernel's reason.
 import contextlib
 import io
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 from pathlib import Path
-
-import sys
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-import albedo_bridge  # noqa: E402
+import albedo_bridge
 
 
 class BridgeStartupTest(unittest.TestCase):
@@ -34,9 +33,11 @@ class BridgeStartupTest(unittest.TestCase):
             error = io.StringIO()
             began = time.monotonic()
             try:
-                with contextlib.redirect_stderr(error):
-                    with self.assertRaises(SystemExit) as raised:
-                        albedo_bridge.start(str(run_dir), "[]", "token")
+                with (
+                    contextlib.redirect_stderr(error),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    albedo_bridge.start(str(run_dir), "[]", "token")
             finally:
                 albedo_bridge.KERNEL, albedo_bridge.START_TIMEOUT = (
                     old_kernel,

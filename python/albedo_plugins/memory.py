@@ -5,8 +5,6 @@ call goes through the memory host route. Reads of a linked workspace's memory
 come back with it; writes always land in this workspace's own.
 """
 
-from __future__ import annotations
-
 import re
 import time
 from collections.abc import Callable
@@ -24,7 +22,7 @@ class Memory:
     def read(self, max_chars: int = 16000) -> Text:
         if not 0 < max_chars <= 200_000:
             raise ValueError("0 < max_chars <= 200000")
-        content = cast(str, self._host("memory.read", {}))
+        content = cast("str", self._host("memory.read", {}))
         suffix = (
             "\n[truncated; raise max_chars to read more]"
             if len(content) > max_chars
@@ -34,21 +32,21 @@ class Memory:
 
     def save(self, text: str) -> Text:
         """Atomically replace curated memory."""
-        return Text(cast(str, self._host("memory.save", {"text": text})))
+        return Text(cast("str", self._host("memory.save", {"text": text})))
 
     def append(self, text: str) -> Text:
-        return Text(cast(str, self._host("memory.append", {"text": text})))
+        return Text(cast("str", self._host("memory.append", {"text": text})))
 
     def journal(self, text: str) -> Text:
         day = time.strftime("%Y-%m-%d")
         return Text(
-            cast(str, self._host("memory.journal", {"date": day, "text": text}))
+            cast("str", self._host("memory.journal", {"date": day, "text": text}))
         )
 
     def _documents(self) -> tuple[list[tuple[str, str]], bool]:
         """(name, text) for every memory and journal file this workspace
         reads; a linked workspace's names lead with it."""
-        answer = cast(dict[str, Any], self._host("memory.documents", {}))
+        answer = cast("dict[str, Any]", self._host("memory.documents", {}))
         named = [
             (
                 document["path"]
@@ -83,7 +81,8 @@ class Memory:
         documents, cut = self._documents()
         with closing(sqlite3.connect(":memory:")) as db, db:
             db.execute(
-                "CREATE VIRTUAL TABLE notes USING fts5(path UNINDEXED, line UNINDEXED, body)"
+                "CREATE VIRTUAL TABLE notes "
+                "USING fts5(path UNINDEXED, line UNINDEXED, body)"
             )
             for name, content in documents:
                 for match in re.finditer(

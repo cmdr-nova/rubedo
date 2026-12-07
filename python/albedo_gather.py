@@ -11,8 +11,9 @@ back in one ssh round trip per question.
 
 Request: `{route, dir, files, plans, tracked, deadline, counted}`, `dir`
 absolute and normalised. `route` is list, repo, preview or project, or exists,
-which answers `directory` alone. A list runs its plans only with `files`. The file route takes `{route, path, limit}` instead
-and answers `{size, modified, data}` (base64, left out past `limit`) or
+which answers `directory` alone. A list runs its plans only with `files`. The
+file route takes `{route, path, limit}` instead and answers `{size, modified,
+data}` (base64, left out past `limit`) or
 `{error}`. The run route takes `{route, root, commands, reads, cap,
 head_limit, head_budget, deadline}`: it runs each command (an argv) at `root`
 side by side and answers `{outputs, heads}`, an output `{status, stdout,
@@ -27,8 +28,6 @@ base64}}`. An output's key is its program and arguments joined by NUL; only
 commands that exit 0 within the deadline answer.
 """
 
-from __future__ import annotations
-
 import base64
 import json
 import os
@@ -36,6 +35,7 @@ import stat
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, TypedDict
 
 PlanCommand = tuple[str, list[str], str]
@@ -177,7 +177,7 @@ def project(directory: str) -> dict[str, str]:
     budget = PROJECT_BYTES
     for relative in picked:
         try:
-            with open(child(directory, relative), "rb") as handle:
+            with Path(child(directory, relative)).open("rb") as handle:
                 data = handle.read(min(FILE_BYTES, budget))
         except OSError:
             continue
@@ -205,7 +205,7 @@ def read(path: str, limit: int) -> dict[str, object]:
     if info.st_size > limit:
         return found
     try:
-        with open(path, "rb") as handle:
+        with Path(path).open("rb") as handle:
             data = handle.read(limit + 1)
     except OSError:
         return {"error": "cannot be read"}
@@ -255,7 +255,7 @@ def head(path: str, limit: int, budget: int) -> tuple[FileHead | None, int]:
     lines, last = 0, b""
     kept = bytearray()
     try:
-        with open(path, "rb") as handle:
+        with Path(path).open("rb") as handle:
             if size > COUNTED:
                 kept.extend(handle.read(want))
             else:

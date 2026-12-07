@@ -1,20 +1,20 @@
 """Automatic compaction must stay visible through helper calls and clear on run end."""
 
-from datetime import datetime
 import json
 import queue
 import threading
 import unittest
+from datetime import datetime
 
 from harness import (
     Albedo,
     Provider,
     Reply,
+    conversation,
     error,
     latest_user,
     text,
     wait_until,
-    conversation,
 )
 from provider_events import responses_events
 

@@ -12,8 +12,6 @@ Usage: test/property_wrappers.py [path ...]. With no paths it checks every
 tracked file. It prints each violation and exits 1 when there is one.
 """
 
-from __future__ import annotations
-
 import fnmatch
 import re
 import subprocess

@@ -8,11 +8,9 @@ the flows that could cause one on two boards and checks errors() after each::
 
     import sys; sys.path.insert(0, "test/manual/ux"); import kit, tethers_check
     ui = await kit.start("tethers", dist=...)
-    await tethers_check.check(ui)       # prints a line per step, raises if any went stale
+    await tethers_check.check(ui)  # prints per step, raises if any went stale
     print(await ui.stop())
 """
-
-from __future__ import annotations
 
 import asyncio
 import traceback
@@ -24,16 +22,33 @@ import kit
 BOARDS = {"notes-long": ("w0", "w1"), "canvas-groups": ("w2", "w4")}
 STALE = "stale tether:"
 
-GRIP = """(id) => { const g = document.querySelector(`.window-slot[data-id="${CSS.escape(id)}"] .grip`).getBoundingClientRect();
-  return [g.x + g.width / 2, g.y + g.height / 2]; }"""
-PASSAGE = """(id, text) => { const sc = document.querySelector(`.window-slot[data-id="${CSS.escape(id)}"] .scroller`);
-  const walk = document.createTreeWalker(sc, NodeFilter.SHOW_TEXT); let n;
-  while ((n = walk.nextNode())) { const i = n.textContent.indexOf(text); if (i < 0) continue;
-    n.parentElement.scrollIntoView({ block: 'center' }); const r = document.createRange();
-    r.setStart(n, i); r.setEnd(n, i + text.length); const b = r.getBoundingClientRect();
-    return [b.x + b.width / 2, b.y + b.height / 2]; } return null; }"""
-PILE = """() => { const c = document.querySelector('.tethers .reach .count')?.getBoundingClientRect();
-  return c ? [c.x + c.width / 2, c.y + c.height / 2] : null; }"""
+GRIP = """(id) => {
+  const sel = `.window-slot[data-id="${CSS.escape(id)}"] .grip`;
+  const g = document.querySelector(sel).getBoundingClientRect();
+  return [g.x + g.width / 2, g.y + g.height / 2];
+}"""
+PASSAGE = """(id, text) => {
+  const sel = `.window-slot[data-id="${CSS.escape(id)}"] .scroller`;
+  const sc = document.querySelector(sel);
+  const walk = document.createTreeWalker(sc, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = walk.nextNode())) {
+    const i = n.textContent.indexOf(text);
+    if (i < 0) continue;
+    n.parentElement.scrollIntoView({ block: 'center' });
+    const r = document.createRange();
+    r.setStart(n, i);
+    r.setEnd(n, i + text.length);
+    const b = r.getBoundingClientRect();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  }
+  return null;
+}"""
+PILE = """() => {
+  const c = document.querySelector('.tethers .reach .count')
+    ?.getBoundingClientRect();
+  return c ? [c.x + c.width / 2, c.y + c.height / 2] : null;
+}"""
 DRAWN = "() => document.querySelectorAll('.tethers path:not(.preview)').length"
 
 
@@ -66,7 +81,8 @@ async def steps(
 
     async def centre() -> tuple[float, float]:
         x, y, w, h = await ui.js(
-            "() => { const r = document.querySelector('.canvas-tile').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }"
+            "() => { const r = document.querySelector('.canvas-tile')"
+            ".getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }"
         )
         return x + w / 2, y + h / 2
 
@@ -87,7 +103,8 @@ async def steps(
 
     async def dismiss_and_undo() -> None:
         await ui.js(
-            '(id) => document.querySelector(`.window-slot[data-id="${CSS.escape(id)}"] .dismiss`).click()',
+            "(id) => document.querySelector("
+            '`.window-slot[data-id="${CSS.escape(id)}"] .dismiss`).click()',
             note_id,
         )
         await asyncio.sleep(0.8)
@@ -148,7 +165,7 @@ async def _loose_then(tie: Callable[[str | None], Awaitable[None]]) -> None:
 
 
 async def check(ui: kit.Review, boards: dict[str, tuple[str, str]] = BOARDS) -> None:
-    """Run every flow on every board; print a line per step; raise listing the steps that went stale or failed."""
+    """Run every flow on every board, printing each step and failing on stale ones."""
     failed: list[str] = []
     for scenario, (chat, note) in boards.items():
         await ui.load(scenario)

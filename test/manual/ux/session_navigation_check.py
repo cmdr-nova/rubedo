@@ -8,8 +8,6 @@ Run with a disposable UI review from README.md::
 The daemon suite cannot observe which chat the browser puts in front.
 """
 
-from __future__ import annotations
-
 import asyncio
 
 import kit

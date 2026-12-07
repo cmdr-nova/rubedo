@@ -6,19 +6,16 @@ that never filters keeps none of it. The installed filters, the batches being
 decided, and the deadline stay in `mcp`, which every kernel loads.
 """
 
-from __future__ import annotations
-
 import ast
 import asyncio
 import inspect
 import textwrap
 from collections.abc import Awaitable, Callable
-from typing import TypeVar, cast
+from typing import cast
 
 from albedo_api import Host, Record
 from albedo_plugins import mcp as binding
 
-_K = TypeVar("_K")
 NO_FILTER = "no filter installed in this kernel (lost after a kernel restart?)"
 
 
@@ -45,14 +42,14 @@ async def _kept(fn: Callable[[object], object], events: list[object]) -> list[st
     """The ids of the occurrences `fn` accepts, in the batch's order."""
     keep: list[str] = []
     for ev in events:
-        occurrence = cast(dict[str, object], ev)
+        occurrence = cast("dict[str, object]", ev)
         result = fn(Record(occurrence))
         if inspect.isawaitable(result):
             result = await result
         if type(result) is not bool:
             raise TypeError(f"filter returned {type(result).__name__}, not bool")
         if result:
-            keep.append(cast(str, occurrence["eventId"]))
+            keep.append(cast("str", occurrence["eventId"]))
     return keep
 
 
@@ -64,7 +61,7 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     namespace = binding._NAMESPACE
     if namespace is None:
         return None
-    subs = cast(list[dict[str, object]], await host("mcp_events.subscriptions", {}))
+    subs = cast("list[dict[str, object]]", await host("mcp_events.subscriptions", {}))
     saved = next((s.get("filter") for s in subs if s.get("id") == id), None)
     if not isinstance(saved, str):
         return None
@@ -83,17 +80,17 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     fn = scratch.get(definition.name)
     if not callable(fn):
         return None
-    binding._FILTERS[id] = cast(Callable[[object], object], fn)
+    binding._FILTERS[id] = cast("Callable[[object], object]", fn)
     return binding._FILTERS[id]
 
 
-async def _within(call: Callable[[], Awaitable[_K]]) -> _K:
+async def _within[K](call: Callable[[], Awaitable[K]]) -> K:
     """`call()` bounded by the filter deadline. The kernel's own bound also
     interrupts a synchronous filter that holds the loop; a host without one
     only cancels at an await."""
     timeout = binding.FILTER_TIMEOUT_S
     if binding._BOUNDED is not None:
-        return cast(_K, await binding._BOUNDED(call, timeout))
+        return cast("K", await binding._BOUNDED(call, timeout))
     return await asyncio.wait_for(call(), timeout)
 
 
@@ -107,9 +104,9 @@ async def decide(host: Host, message: dict[str, object]) -> None:
     subscription and notifies the agent. A batch is known by its nonce, so a
     resend of one still being decided is dropped instead of run twice.
     """
-    payload = cast(dict[str, object], message["payload"])
-    id, nonce = cast(str, payload["id"]), cast(str, payload["nonce"])
-    events = cast(list[object], payload["events"])
+    payload = cast("dict[str, object]", message["payload"])
+    id, nonce = cast("str", payload["id"]), cast("str", payload["nonce"])
+    events = cast("list[object]", payload["events"])
     if nonce in binding._INFLIGHT:
         return
     binding._INFLIGHT.add(nonce)
@@ -119,7 +116,8 @@ async def decide(host: Host, message: dict[str, object]) -> None:
             try:
                 fn = await _within(lambda: _reinstall(host, id))
             except Exception as error:
-                reason = f"reinstalling the saved filter failed: {str(error) or type(error).__name__}"
+                detail = str(error) or type(error).__name__
+                reason = f"reinstalling the saved filter failed: {detail}"
                 await _lost(host, id, reason)
                 return
         if fn is None:

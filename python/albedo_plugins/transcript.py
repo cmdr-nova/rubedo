@@ -1,7 +1,5 @@
 """`transcript`: this session's durable transcript rows, archived ones included."""
 
-from __future__ import annotations
-
 from typing import cast
 
 from albedo_api import Host, PythonApi, Record, nested_record
@@ -23,7 +21,7 @@ class Transcript:
     ) -> Record:
         """Rows containing `pattern`, case-insensitively, oldest first."""
         return cast(
-            Record,
+            "Record",
             nested_record(
                 await self._host(
                     "transcript.grep",
@@ -43,7 +41,7 @@ class Transcript:
     ) -> Record:
         """A page of rows as text from `seq` on, or through row `through`."""
         return cast(
-            Record,
+            "Record",
             nested_record(
                 await self._host(
                     "transcript.read",

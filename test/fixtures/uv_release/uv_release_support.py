@@ -1,14 +1,14 @@
 """Offline Astral release for loopback SSH. Environment sync runs the real uv."""
 
-from email.message import Message
 import io
 import os
-from pathlib import Path
 import re
 import shlex
 import shutil
 import sys
 import tarfile
+from email.message import Message
+from pathlib import Path
 from urllib.request import BaseHandler, Request
 from urllib.response import addinfourl
 
@@ -50,12 +50,14 @@ class UvRelease(BaseHandler):
         # uv sync follows the locked registry URL on a cold cache. Seed the
         # fake host with the wheels supplied by the development shell first.
         wheels = os.getenv("UV_TEST_WHEELS")
+        q_exec = shlex.quote(executable)
         seed = (
             "  sync*) req=$(mktemp); trap 'rm -f \"$req\"' EXIT; "
-            f"{shlex.quote(executable)} export --offline --locked --no-dev --no-emit-project "
+            f"{q_exec} export --offline --locked --no-dev --no-emit-project "
             '--format requirements.txt --output-file "$req" >/dev/null; '
-            f"{shlex.quote(executable)} pip install --offline --no-index --require-hashes "
-            f'--find-links {shlex.quote(wheels)} --python "$UV_PROJECT_ENVIRONMENT/bin/python" '
+            f"{q_exec} pip install --offline --no-index --require-hashes "
+            f"--find-links {shlex.quote(wheels)} "
+            '--python "$UV_PROJECT_ENVIRONMENT/bin/python" '
             '-r "$req" >&2; rm -f "$req";;\n'
             if wheels
             else ""
@@ -63,10 +65,11 @@ class UvRelease(BaseHandler):
         script = (
             '#!/bin/sh\nset -eu\ncase "$*" in\n'
             '  *"python install --no-bin 3.14") touch "$HOME/installed"; exit;;\n'
-            f'  *"python find --managed-python 3.14") test -f "$HOME/installed" && echo {shlex.quote(sys.executable)}; exit;;\n'
+            '  *"python find --managed-python 3.14") '
+            f'test -f "$HOME/installed" && echo {shlex.quote(sys.executable)}; exit;;\n'
             f"{seed}"
             "esac\n"
-            f'UV_OFFLINE=1 exec {shlex.quote(executable)} "$@"\n'
+            f'UV_OFFLINE=1 exec {q_exec} "$@"\n'
         ).encode()
         payload = io.BytesIO()
         with tarfile.open(fileobj=payload, mode="w:gz") as archive:

@@ -11,17 +11,15 @@ to say what was written; their size change is not the bytes written. Linux CI
 measures the same thing from /proc/<pid>/io (robot-docs/perf.md).
 """
 
-from __future__ import annotations
-
 import argparse
 import ctypes
 import json
 import os
-from pathlib import Path
 import struct
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 RUSAGE_INFO_V2 = 2
 # rusage_info_v2: ri_diskio_byteswritten follows 18 uint64 fields and the uuid.

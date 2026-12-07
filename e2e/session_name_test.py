@@ -126,7 +126,8 @@ class GeneratedTitleTests(_NamingCase):
             skill = app.workspace / ".agents/skills/review"
             skill.mkdir(parents=True)
             (skill / "SKILL.md").write_text(
-                "---\nname: review\ndescription: Review code.\n---\nPRIVATE_SKILL_INSTRUCTIONS"
+                "---\nname: review\ndescription: Review code.\n---\n"
+                "PRIVATE_SKILL_INSTRUCTIONS"
             )
             session = app.session()
             self.turn(app, session, "Check the uploader with $review")

@@ -1,7 +1,5 @@
 """Prompt values shared by the agents and persona bindings."""
 
-from __future__ import annotations
-
 import json
 from dataclasses import dataclass
 
@@ -119,7 +117,8 @@ def _validate(value: PromptSet) -> None:
             or len(value.compaction.instructions.encode("utf-8")) > 32768
         ):
             raise ValueError(
-                "compaction instructions must be non-blank and at most 32768 UTF-8 bytes"
+                "compaction instructions must be non-blank "
+                "and at most 32768 UTF-8 bytes"
             )
     if len(value.sources) > 32:
         raise ValueError("prompts have at most 32 sources")
@@ -157,7 +156,8 @@ def _validate(value: PromptSet) -> None:
 
 
 def compose(*values: PromptLike) -> PromptSet:
-    """Combine prompt strings/sets; merged source provenance is descriptive and derived."""
+    """Combine prompt strings/sets; merged source provenance is descriptive
+    and derived."""
     pieces: list[str] = []
     sources: list[PromptSource] = []
     policy: CompactionPolicy | None = None

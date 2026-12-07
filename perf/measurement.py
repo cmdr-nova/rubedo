@@ -1,13 +1,10 @@
 """Retained major-GC BEAM bytes, Linux tree PSS/USS reusing density accounting,
 and bytes the tree writes to storage."""
 
-from __future__ import annotations
-
 import ctypes
 import functools
 import json
 import os
-from pathlib import Path
 import re
 import struct
 import subprocess
@@ -15,13 +12,14 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any
 import uuid
+from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "test"), str(ROOT / "test/manual")]
-from manual.agent_density import linux_home, processes  # noqa: E402
 from inspect_support import Inspection, inspection_node  # noqa: E402
+from manual.agent_density import linux_home, processes  # noqa: E402
 
 
 def tree(app, others=False):
@@ -96,8 +94,8 @@ def split(items):
     """The gated tree, and the daemon's other descendants (helpers, jobs)."""
     other = [item["kind"].startswith("other:") for item in items]
     return (
-        [item for item, flag in zip(items, other) if not flag],
-        [item for item, flag in zip(items, other) if flag],
+        [item for item, flag in zip(items, other, strict=True) if not flag],
+        [item for item, flag in zip(items, other, strict=True) if flag],
     )
 
 
@@ -203,7 +201,7 @@ class Writes:
         self.app = app
         calibration = app.root / "write-calibration"
         before = proc_io("self")
-        with open(calibration, "wb") as handle:
+        with calibration.open("wb") as handle:
             handle.write(os.urandom(1 << 18))
             os.fsync(handle.fileno())
         after = proc_io("self")

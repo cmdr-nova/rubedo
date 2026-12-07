@@ -5,10 +5,10 @@ shutdown guard. Exhausting that VM also tests both watchdog allocations without
 exhausting the test runner or relying on daemon timing.
 """
 
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 

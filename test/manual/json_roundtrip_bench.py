@@ -13,7 +13,8 @@ Or compare builds in one run, interleaved ABBA so a busy machine slows both
 alike (give each build a label):
 
     python3 test/manual/json_roundtrip_bench.py \\
-        --daemon old=/tmp/bench/old/albedo-daemon --daemon new=/tmp/bench/new/albedo-daemon
+        --daemon old=/tmp/bench/old/albedo-daemon \\
+        --daemon new=/tmp/bench/new/albedo-daemon
 
 reductions and gc_words barely move with contention; cpu_ms and wall_s do, so
 read those only on a quiet machine.
@@ -34,9 +35,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 
-import harness  # noqa: E402
-from harness import Albedo, Provider, python, text  # noqa: E402
-from inspect_support import Inspection  # noqa: E402
+import harness
+from harness import Albedo, Provider, python, text
+from inspect_support import Inspection
 
 CALL = "len(await commands.catalog())"
 ANSWER = "a streamed word " * 200
@@ -209,7 +210,8 @@ def spread(rows):
 def format_row(row):
     return (
         f"wall {row['wall_s']:.2f}s  cpu {row['cpu_ms']:.0f}ms  "
-        f"reductions {row['reductions'] / 1e6:.1f}M  gc_words {row['gc_words'] / 1e6:.1f}M  "
+        f"reductions {row['reductions'] / 1e6:.1f}M  "
+        f"gc_words {row['gc_words'] / 1e6:.1f}M  "
         f"peak {row['peak_mb']:.1f}MB"
     )
 

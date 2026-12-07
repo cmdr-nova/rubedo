@@ -5,8 +5,6 @@ then records the version as a manifest of path, hash and size. See
 extensions/artifacts/README.md.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import builtins
@@ -14,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any, TypedDict, cast
 
 import albedo_trace
@@ -85,7 +84,7 @@ def _walk(directory: str) -> dict[str, bytes]:
             total += size
             if total > VERSION_LIMIT:
                 raise ValueError(f"{directory} holds more than 64 MiB")
-            with open(path, "rb") as file:
+            with Path(path).open("rb") as file:
                 found[relative] = file.read()
     if not found:
         raise ValueError(f"{directory} is empty")
@@ -108,7 +107,7 @@ async def _upload(files: dict[str, bytes]) -> builtins.list[_ManifestEntry]:
     ]
     by_hash = {entry["hash"]: files[entry["path"]] for entry in manifest}
     missing = cast(
-        builtins.list[str],
+        "builtins.list[str]",
         await host("artifacts.missing", {"hashes": builtins.list(by_hash)}),
     )
     gate = asyncio.Semaphore(4)
@@ -141,7 +140,7 @@ def _cell() -> str | None:
 
 async def _save(arguments: dict[str, object]) -> Artifact:
     saved = cast(
-        dict[str, Any], await host("artifacts.save", {**arguments, "cell": _cell()})
+        "dict[str, Any]", await host("artifacts.save", {**arguments, "cell": _cell()})
     )
     artifact = Artifact(saved["artifact"])
     albedo_trace.artifact(artifact.id, artifact.version, artifact.title)
@@ -205,7 +204,7 @@ class Artifacts:
             return await _save(
                 {"id": id, "title": title, "entry": entry, "files": manifest}
             )
-        current = cast(_Manifest, await host("artifacts.manifest", {"id": id}))
+        current = cast("_Manifest", await host("artifacts.manifest", {"id": id}))
         kept = {item["path"]: item for item in current["files"]}
         changed: dict[str, bytes] = {}
         if html is not None:
@@ -231,13 +230,15 @@ class Artifacts:
     def _check(self, tree: dict[str, bytes], entry: str | None) -> None:
         if entry is not None and entry not in tree:
             raise ValueError(
-                f"the entry page {entry} is not among the files ({', '.join(sorted(tree)[:8])})"
+                f"the entry page {entry} is not among the files "
+                f"({', '.join(sorted(tree)[:8])})"
             )
         rooted = _rooted(tree)
         if rooted:
             raise ValueError(
-                f'{rooted[0]} loads files from the server root (src="/..."), which an artifact cannot serve;'
-                " use relative paths (vite: build --base ./, or base: './' in vite.config)"
+                f'{rooted[0]} loads files from the server root (src="/..."), '
+                "which an artifact cannot serve; use relative paths "
+                "(vite: build --base ./, or base: './' in vite.config)"
             )
 
     async def list(
@@ -250,14 +251,14 @@ class Artifacts:
             "artifacts.list", {"limit": limit, "current": session == "current"}
         )
         return [
-            Artifact(item) for item in cast(builtins.list[dict[str, object]], items)
+            Artifact(item) for item in cast("builtins.list[dict[str, object]]", items)
         ]
 
     async def get(self, id: str, version: int | None = None) -> Artifact:
         """One version (the latest by default), with files as {path: size}."""
         return Artifact(
             cast(
-                dict[str, object],
+                "dict[str, object]",
                 await host("artifacts.get", {"id": id, "version": version}),
             )
         )
@@ -265,9 +266,10 @@ class Artifacts:
     async def read(
         self, id: str, path: str | None = None, version: int | None = None
     ) -> str | bytes:
-        """One file of a version, the entry page by default: str for text, bytes otherwise."""
+        """One file of a version, the entry page by default: str for text,
+        bytes otherwise."""
         reply = cast(
-            dict[str, Any],
+            "dict[str, Any]",
             await host("artifacts.read", {"id": id, "path": path, "version": version}),
         )
         data = base64.b64decode(reply["data"])
@@ -278,15 +280,15 @@ class Artifacts:
 
     async def state(self, id: str) -> dict[str, str]:
         """What the page saved in its localStorage."""
-        reply = cast(dict[str, Any], await host("artifacts.state", {"id": id}))
-        return cast(dict[str, str], json.loads(reply["state"]))
+        reply = cast("dict[str, Any]", await host("artifacts.state", {"id": id}))
+        return cast("dict[str, str]", json.loads(reply["state"]))
 
     async def errors(self, id: str) -> builtins.list[Record]:
         """What failed in the page, oldest first (the newest 20 are kept)."""
         return [
             Record(item)
             for item in cast(
-                builtins.list[dict[str, object]],
+                "builtins.list[dict[str, object]]",
                 await host("artifacts.errors", {"id": id}),
             )
         ]
@@ -297,17 +299,20 @@ class Artifacts:
         Without a version it is the `latest/` address, which follows updates.
         """
         reply = cast(
-            dict[str, Any],
+            "dict[str, Any]",
             await host("artifacts.frame", {"id": id, "version": version}),
         )
         try:
-            origin = cast(str, await host("artifacts.web_origin", {}))
+            origin = cast("str", await host("artifacts.web_origin", {}))
         except ArtifactError as error:
             if error.code != "unavailable":
                 raise
             raise ArtifactError(
                 error.code,
-                'albedo web is not running; start it with run("albedo", "web", "--no-open", service=True)',
+                (
+                    "albedo web is not running; start it with "
+                    'run("albedo", "web", "--no-open", service=True)'
+                ),
             ) from error
         return origin.rstrip("/") + reply["path"]
 

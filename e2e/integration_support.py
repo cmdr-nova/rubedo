@@ -53,7 +53,11 @@ def script(request):
             if "hang then recover" in user
             else ""
         )
-        + f"await asyncio.sleep({30 if 'hang' in user else 2 if 'first task' in user else 0.4})\nlen(saved)"
+        + (
+            "await asyncio.sleep("
+            f"{30 if 'hang' in user else 2 if 'first task' in user else 0.4})\n"
+            "len(saved)"
+        )
     )
     return (
         text("finished")
@@ -104,7 +108,10 @@ class IntegrationScenario(unittest.TestCase):
         while page["older"]:
             page = self.read(
                 app,
-                f"/sessions/{session}/history?next={urllib.parse.quote(page['older'], safe='')}",
+                (
+                    f"/sessions/{session}/history?next="
+                    f"{urllib.parse.quote(page['older'], safe='')}"
+                ),
             )
             entries = page["items"] + entries
         return entries

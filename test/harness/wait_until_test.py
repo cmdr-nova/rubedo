@@ -1,13 +1,13 @@
 """A wait must see a condition met before its deadline, however late it runs."""
 
-from pathlib import Path
-from types import SimpleNamespace
 import sys
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
-import harness  # noqa: E402
+import harness
 
 
 class WaitUntilTests(unittest.TestCase):
@@ -30,9 +30,11 @@ class WaitUntilTests(unittest.TestCase):
             now[0] += seconds
 
         clock = SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
-        with patch.object(harness, "time", clock):
-            with self.assertRaisesRegex(AssertionError, "never met"):
-                harness.wait_until(lambda: False, 1, "never met")
+        with (
+            patch.object(harness, "time", clock),
+            self.assertRaisesRegex(AssertionError, "never met"),
+        ):
+            harness.wait_until(lambda: False, 1, "never met")
         self.assertLess(now[0], 1.2)
 
 

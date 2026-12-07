@@ -16,24 +16,23 @@ completed name is a mention; both composers must offer completion exactly
 then, with the typed prefix and the mention's span in their own units.
 """
 
-from __future__ import annotations
-
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-import hypothesis_profiles  # noqa: E402,F401
-from hypothesis import given, settings, strategies as st  # noqa: E402
-
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 from support import GleamPeer, LinePeer  # noqa: E402
+
+import hypothesis_profiles  # noqa: E402
 
 # No piece contains these, so a completed name is new to every draft.
 COMPLETION = "QZ"
@@ -121,7 +120,9 @@ class SkillMentionsTest(unittest.TestCase):
         )
         tui = self.tui.call([{"text": t, "cursor": len(t)} for t in texts])
         web = self.web.call([{"text": t, "cursor": utf16(t)} for t in texts])
-        for text, read, offered_tui, offered_web in zip(texts, names, tui, web):
+        for text, read, offered_tui, offered_web in zip(
+            texts, names, tui, web, strict=True
+        ):
             assert isinstance(read, list)
             typed = len(text) - len(text.rstrip("".join(NAME)))
             prefix = text[len(text) - typed :]

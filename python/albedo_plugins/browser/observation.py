@@ -1,11 +1,9 @@
 """Plain-data observation schemas, selection, and rendering. No browser I/O here."""
 
-from __future__ import annotations
-
 import json
 from typing import Any, NotRequired, TypedDict
 
-from .errors import SelectionError
+from albedo_plugins.browser.errors import SelectionError
 
 
 class Node(TypedDict):
@@ -60,7 +58,7 @@ def attributes_from_snapshot(data: dict[str, Any]) -> dict[int, dict[str, str]]:
     for document in data.get("documents", []):
         nodes = document.get("nodes", {})
         for backend_id, attrs in zip(
-            nodes.get("backendNodeId", []), nodes.get("attributes", [])
+            nodes.get("backendNodeId", []), nodes.get("attributes", []), strict=False
         ):
             pairs = {
                 strings[attrs[i]]: strings[attrs[i + 1]]
@@ -74,7 +72,7 @@ def attributes_from_snapshot(data: dict[str, Any]) -> dict[int, dict[str, str]]:
 
 def attributes_from_node(node: dict[str, Any]) -> dict[str, str]:
     flat = node.get("attributes", [])
-    attrs = dict(zip(flat[::2], flat[1::2]))
+    attrs = dict(zip(flat[::2], flat[1::2], strict=False))
     return {k: attrs[k] for k in IDENTITY_ATTRIBUTES if k in attrs}
 
 
@@ -187,7 +185,8 @@ def render(observation: Observation, *, max_chars: int = 8000) -> str:
         if node["role"] == "text" and parent and parent["name"] == node["name"]:
             continue
         label = f"[{node['ref']}]" if node["ref"] else "[-]"
-        line = f"{'  ' * min(node['depth'], 5)}{label} {node['role']} {quote(node['name'])}"
+        indent = "  " * min(node["depth"], 5)
+        line = f"{indent}{label} {node['role']} {quote(node['name'])}"
         for key in (
             "value",
             "href",

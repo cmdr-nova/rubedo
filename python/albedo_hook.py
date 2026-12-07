@@ -3,8 +3,6 @@
 its arguments, and once it has finished. The kernel loads this module only
 while some extension hooks the session."""
 
-from __future__ import annotations
-
 import functools
 import inspect
 import json
@@ -17,7 +15,6 @@ import albedo_trace
 from albedo_api import Host, PythonApi
 
 Method = TypeVar("Method", bound=Callable[..., Any])
-Result = TypeVar("Result")
 
 # The most of a call's output hooks are told; a screenshot need not cross.
 OUTPUT_LIMIT = 65_536
@@ -90,7 +87,7 @@ def said(answer: dict[str, object], after: bool = False) -> list[str]:
     lines = [
         str(text)
         for key in ("notes", "context")
-        for text in cast(list[object], answer.get(key) or [])
+        for text in cast("list[object]", answer.get(key) or [])
     ]
     if after and answer.get("block"):
         lines.append(f"a hook objected: {answer['block']}")
@@ -139,7 +136,7 @@ async def job_ended(call: Call, exit_code: int | None, timed_out: bool) -> str:
     return "".join(f"{line}\n" for line in await after_async(call, outcome))
 
 
-async def around(
+async def around[Result](
     name: str,
     arguments: dict[str, object],
     run: Callable[[dict[str, object]], Awaitable[Result]],
@@ -190,7 +187,7 @@ def reported(name: str, fields: dict[str, str]) -> Callable[[Method], Method]:
 
                 return await around(name, given, run)
 
-            return cast(Method, call_async)
+            return cast("Method", call_async)
 
         @functools.wraps(method)
         def call(*args: object, **kwargs: object) -> object:
@@ -206,6 +203,6 @@ def reported(name: str, fields: dict[str, str]) -> Callable[[Method], Method]:
                 print(line)
             return result
 
-        return cast(Method, call)
+        return cast("Method", call)
 
     return wrap

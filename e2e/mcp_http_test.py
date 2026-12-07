@@ -12,17 +12,17 @@ the client against this module's fake server.
 import json
 import time
 import unittest
-from typing import Any
+from typing import Any, ClassVar
 
 from fake_mcp_http_server import MODERN, SESSION, Server
 from harness import (
     Albedo,
     Provider,
-    python,
     cell_output,
     exclusive,
     mcp_call,
     mcp_operations,
+    python,
     text,
 )
 
@@ -31,7 +31,7 @@ class HttpFixture(unittest.TestCase):
     """One fake server configured as "web" and a session that can call its
     echo tool with ``self.message``."""
 
-    server_options: dict[str, Any] = {}
+    server_options: ClassVar[dict[str, Any]] = {}
 
     def setUp(self):
         self.cell = None

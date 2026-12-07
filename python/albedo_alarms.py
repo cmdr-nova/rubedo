@@ -10,8 +10,6 @@ cell; a background action writes to the daemon, and that write can block while
 an attached daemon is not reading. No deadline may wait behind it.
 """
 
-from __future__ import annotations
-
 import heapq
 import itertools
 import threading

@@ -5,7 +5,7 @@ import os
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, exclusive, text, system_prompt
+from harness import Albedo, Provider, exclusive, system_prompt, text
 
 
 class CatalogTest(unittest.TestCase):
@@ -271,7 +271,8 @@ class CatalogTest(unittest.TestCase):
             "albedo/python-cells.md", instructions(other, "without the built-in")
         )
 
-    # exclusive: GET /settings validates every profile, so it fails while any concurrent test holds an invalid one
+    # exclusive: GET /settings validates every profile, so it fails while any concurrent
+    # test holds an invalid one
     @exclusive
     def test_workspace_move_changes_catalog_without_using_client_workspace(self):
         first = self.write_skill(
@@ -424,7 +425,8 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(settings_file.read_bytes(), preferences)
         self.assertEqual(self.commands(), commands)
 
-    # exclusive: GET /settings validates every profile, so it fails while any concurrent test holds an invalid one
+    # exclusive: GET /settings validates every profile, so it fails while any concurrent
+    # test holds an invalid one
     @exclusive
     def test_instruction_content_change_rejects_stale_save_with_restored_mtime(self):
         instruction = self.app.workspace / "AGENTS.md"

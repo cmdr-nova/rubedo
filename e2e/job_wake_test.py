@@ -52,7 +52,9 @@ class JobWakeCase(unittest.TestCase):
                 if last.get("role") == "user":
                     program = f"open({str(self.job_gate)!r}, 'rb').read(1)"
                     return python(
-                        f"import sys\njob = run(sys.executable, '-c', {program!r})\njob.id"
+                        "import sys\n"
+                        f"job = run(sys.executable, '-c', {program!r})\n"
+                        "job.id"
                     )
                 if not self.holding.is_set():
                     self.holding.set()

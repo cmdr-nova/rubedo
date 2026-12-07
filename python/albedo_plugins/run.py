@@ -18,8 +18,6 @@ a deadline read nothing, so it leaves the wake owed. Jobs that finish together
 share one notice, and notices waiting together start one turn.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import contextlib
@@ -35,7 +33,8 @@ import tempfile
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
-from typing import NoReturn, NotRequired, TypedDict, TypeVar, cast, override
+from pathlib import Path
+from typing import NoReturn, NotRequired, TypedDict, cast, override
 
 import albedo_capture
 import albedo_direnv
@@ -180,10 +179,10 @@ class Command(asyncio.SubprocessProtocol):
 
     @override
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        self.transport = cast(asyncio.SubprocessTransport, transport)
+        self.transport = cast("asyncio.SubprocessTransport", transport)
         self.pid = self.transport.get_pid()
         self.outlet.reading = cast(
-            asyncio.ReadTransport, self.transport.get_pipe_transport(1)
+            "asyncio.ReadTransport", self.transport.get_pipe_transport(1)
         )
 
     @property
@@ -244,10 +243,16 @@ async def spawn(
     joined."""
     if TASKPOLICY is not None:
         argv = [TASKPOLICY, "-c", "utility", *argv]
-    file = open(stdin, "rb") if isinstance(stdin, os.PathLike) else None
-    piped = stdin is not None or feed is not None
-    source = file or (asyncio.subprocess.PIPE if piped else asyncio.subprocess.DEVNULL)
-    try:
+    with contextlib.ExitStack() as stack:
+        file = (
+            stack.enter_context(Path(stdin).open("rb"))
+            if isinstance(stdin, os.PathLike)
+            else None
+        )
+        piped = stdin is not None or feed is not None
+        source = file or (
+            asyncio.subprocess.PIPE if piped else asyncio.subprocess.DEVNULL
+        )
         _, process = await loop.subprocess_exec(
             lambda: Command(capture, outlet, feed),
             *argv,
@@ -259,10 +264,9 @@ async def spawn(
             start_new_session=True,
             preexec_fn=_lower_priority,
         )
-    finally:
-        if file is not None:
-            file.close()
-    pipe = cast(asyncio.WriteTransport | None, process.transport.get_pipe_transport(0))
+    pipe = cast(
+        "asyncio.WriteTransport | None", process.transport.get_pipe_transport(0)
+    )
     if pipe is not None and feed is not None:
         feed.connect(pipe)
     elif pipe is not None and isinstance(stdin, (str, bytes)):
@@ -272,10 +276,8 @@ async def spawn(
 
 
 def _lower_priority() -> None:
-    try:
+    with contextlib.suppress(OSError):
         os.nice(NICENESS)
-    except OSError:
-        pass
 
 
 WAIT_POLL = 0.1  # seconds between looks at a job's output in wait_for
@@ -438,13 +440,19 @@ class Job(JobOutput):
         if self.capture.seen > replayable:
             retained = self.capture.retained
             recovery = (
-                "All output written so far is retained. Once the job finishes, use "
-                "saved_path = await job.save(path), then pass the filename to a program on the same host."
+                (
+                    "All output written so far is retained. Once the job finishes, "
+                    "use saved_path = await job.save(path), then pass the filename "
+                    "to a program on the same host."
+                )
                 if retained == self.capture.seen
-                else f"Only {retained} of {self.capture.seen} output bytes are retained."
+                else (
+                    f"Only {retained} of {self.capture.seen} output bytes are retained."
+                )
             )
             raise ValueError(
-                f"job {self.id} exceeded the pipe replay limit ({replayable} bytes in memory). "
+                f"job {self.id} exceeded the pipe replay limit "
+                f"({replayable} bytes in memory). "
                 f"{recovery} To stream from the start, attach the pipe in the same "
                 "expression: run(...).pipe(...)."
             )
@@ -511,7 +519,8 @@ class Job(JobOutput):
         ]
 
     def claim(self) -> albedo_proc.Group | None:
-        """The group this job owns, derived again when a late spawn beat the assignment."""
+        """The group this job owns, derived again when a late spawn beat the
+        assignment."""
         if self.group is None and self.process is not None:
             self.group = albedo_proc.Group(
                 self.process.pid, albedo_proc.leader_token(self.process.pid)
@@ -546,7 +555,7 @@ class Job(JobOutput):
             process = self.process = await self._spawn()
             await asyncio.wait_for(asyncio.shield(process.exited), timeout)
             self.exit_code = await self._drain(process)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self.timed_out = True
         except asyncio.CancelledError:
             pass
@@ -589,7 +598,8 @@ class Job(JobOutput):
         return self
 
     async def _drain(self, process: Command) -> int:
-        """Read output while the command runs; a descendant holding the pipe does not extend it."""
+        """Read output while the command runs; a descendant holding the pipe
+        does not extend it."""
         code = await asyncio.shield(process.exited)
         await asyncio.wait({process.drained}, timeout=COMPLETION_GRACE)
         return code
@@ -598,7 +608,7 @@ class Job(JobOutput):
         """The command's exit status after its group is gone; bounded, never assumed."""
         try:
             return await asyncio.wait_for(asyncio.shield(process.exited), window)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return process.returncode
 
     def __await__(self) -> Generator[object, None, Job]:
@@ -818,7 +828,7 @@ class Job(JobOutput):
         output cannot be kept."""
         # Older capture implementations may not support snapshotting.
         persist = cast(
-            Callable[[], dict[str, object] | None] | None,
+            "Callable[[], dict[str, object] | None] | None",
             getattr(self.capture, "persist", None),
         )
         output = persist() if persist is not None else None
@@ -941,10 +951,7 @@ class EndedJob:
         )
 
 
-Result = TypeVar("Result")
-
-
-def supervising(
+def supervising[Result](
     coroutine: Coroutine[object, object, Result],
 ) -> asyncio.Task[Result]:
     """A task of the job's own supervision. The cell's context reaches it, but
@@ -1023,7 +1030,7 @@ def save_jobs(path: str) -> list[_SavedJob]:
 
 def restore_jobs(book: object, captures: Mapping[str, OutputCapture]) -> None:
     missing = []
-    for saved in cast(list[_SavedJob], book):
+    for saved in cast("list[_SavedJob]", book):
         id = saved["id"]
         if id in jobs:
             continue
@@ -1068,10 +1075,10 @@ async def view_jobs(request: dict[str, object]) -> dict[str, object] | None:
             reverse=True,
         )
         return {"ok": True, "jobs": [job_record(job) for job in shown[:MAX_LISTED]]}
-    job = jobs.get(cast(str, request["job"]))
+    job = jobs.get(cast("str", request["job"]))
     if job is None or not job.traced:
         return None
-    offset, limit = request.get("offset"), cast(int, request["limit"])
+    offset, limit = request.get("offset"), cast("int", request["limit"])
     start, end, text = read_window(
         job.capture, cast("int | None", offset), limit, job.duration is not None
     )
@@ -1170,7 +1177,10 @@ def notice(facts: list[dict[str, object]]) -> dict[str, object]:
         reading = (
             f" read its output with .tail() or await rem.output.read({job['id']!r})."
             if job["host"]
-            else f" read its output with jobs[{job['id']!r}].tail() or output.read({job['id']!r})."
+            else (
+                f" read its output with jobs[{job['id']!r}].tail() "
+                f"or output.read({job['id']!r})."
+            )
         )
         text = (
             "<system-note>a background job finished"
@@ -1236,7 +1246,8 @@ def run(
     check_timeout(timeout)
     if not (stdin is None or isinstance(stdin, (str, bytes, os.PathLike, Job))):
         raise TypeError(
-            f"stdin is text, bytes, a path, or a job on this kernel, not {type(stdin).__name__}"
+            "stdin is text, bytes, a path, or a job on this kernel, "
+            f"not {type(stdin).__name__}"
         )
     argv = albedo_shell.words((program, *args))
     script = albedo_shell.shell_script(argv)
@@ -1304,7 +1315,7 @@ async def close() -> None:
     endings = await albedo_proc.terminate(
         [group for _, group in live], SHUTDOWN_TERM, SHUTDOWN_KILL
     )
-    for (job, _), ending in zip(live, endings):
+    for (job, _), ending in zip(live, endings, strict=True):
         job.termination = ending
         release(job)
     failures = [ending.report() for ending in endings if not ending.gone]

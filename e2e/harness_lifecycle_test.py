@@ -13,7 +13,14 @@ class HarnessLifecycleTests(unittest.TestCase):
 from pathlib import Path
 import os, sys
 Path('kernel.pid').write_text(str(os.getpid()))
-job = run(sys.executable, '-u', '-c', "import os,time; from pathlib import Path; Path('job.pid').write_text(str(os.getpid())); print('ready', flush=True); time.sleep(60)")
+job = run(
+    sys.executable,
+    '-u',
+    '-c',
+    "import os,time; from pathlib import Path; "
+    "Path('job.pid').write_text(str(os.getpid())); "
+    "print('ready', flush=True); time.sleep(60)",
+)
 await job.wait_for('ready')
 print('started')
 """

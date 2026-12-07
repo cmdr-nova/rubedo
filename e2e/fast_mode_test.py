@@ -6,8 +6,8 @@ state updates, and the account-specific Codex tier cache without live requests.
 
 import hashlib
 import json
-import time
 import threading
+import time
 import unittest
 import urllib.error
 
@@ -584,7 +584,10 @@ class DocumentedProviderFastModeTests(unittest.TestCase):
             for name, prefix in (
                 (
                     "openai",
-                    "could not select an OpenAI API key account to check its endpoint: ",
+                    (
+                        "could not select an OpenAI API key account to check its "
+                        "endpoint: "
+                    ),
                 ),
                 ("perplexity", "could not select a Perplexity API key account: "),
             ):

@@ -10,8 +10,8 @@ for tool_progress_test.py.
 import json
 import unittest
 
+from harness import ROOT, Albedo, Provider, exclusive, text
 from inspect_support import Inspection
-from harness import Albedo, Provider, ROOT, exclusive, text
 
 
 def restart_actor(app, session):

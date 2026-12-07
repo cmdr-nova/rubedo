@@ -140,7 +140,8 @@ class PersonasTest(unittest.TestCase):
         imported, _ = self.import_persona(
             "field-guide",
             "---\nname: Field Guide\ndescription: concise\n"
-            "includes: [../persona-blocks/first.md, ../persona-blocks/second.md]\n---\nPersona body instruction.",
+            "includes: [../persona-blocks/first.md, ../persona-blocks/second.md]\n"
+            "---\nPersona body instruction.",
         )
         self.assertEqual(imported["id"], "field-guide")
         listed = self.api(
@@ -237,7 +238,8 @@ class PersonasTest(unittest.TestCase):
             "assert loaded.system == 'FILE_CALLBACK_PROMPT_MARKER'\n"
             "assert len(loaded.sources) == 1\n"
             f"assert loaded.sources[0].path == {str(file_prompt)!r}\n"
-            "print(json.dumps({'system': loaded.system, 'path': loaded.sources[0].path}))",
+            "print(json.dumps({'system': loaded.system, 'path': "
+            "loaded.sources[0].path}))",
         )
         self.assertEqual(loaded["system"], "FILE_CALLBACK_PROMPT_MARKER")
         self.assertEqual(loaded["path"], str(file_prompt))
@@ -402,7 +404,10 @@ class PersonasTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             self.import_persona(
                 "alias",
-                "---\nname: &persona_name Alias\ndescription: *persona_name\n---\nNo aliases.",
+                (
+                    "---\nname: &persona_name Alias\ndescription: *persona_name\n---\n"
+                    "No aliases."
+                ),
             )
         directory = self.app.workspace / ".albedo" / "personas"
         directory.mkdir(parents=True, exist_ok=True)
@@ -500,7 +505,8 @@ class PersonasTest(unittest.TestCase):
             "from albedo import personas, prompts\n"
             "named = await personas.load('agent-guide')\n"
             "listed = await personas.list()\n"
-            f"loaded_files = await prompts.load_files([{str(first_file)!r}, {str(second_file)!r}])\n"
+            f"loaded_files = await prompts.load_files([{str(first_file)!r}, "
+            f"{str(second_file)!r}])\n"
             "print(json.dumps({'catalog': [dict(item) for item in listed]}))",
         )
         self.import_persona(
@@ -514,9 +520,13 @@ class PersonasTest(unittest.TestCase):
         spawned = self.execute_python(
             root,
             "import json\n"
-            "child = await agents.self.spawn('named prompt task', name='named-child', prompts=named, assistant_name='Named Voice')\n"
-            "peer = await agents.start('file prompt task', 'file-peer', prompts=loaded_files, assistant_name='File Voice')\n"
-            "literal = await agents.self.spawn('literal prompt task', name='literal-child', prompts='LITERAL_PROMPT_VALUE', assistant_name='Literal Voice')\n"
+            "child = await agents.self.spawn('named prompt task', name='named-child', "
+            "prompts=named, assistant_name='Named Voice')\n"
+            "peer = await agents.start('file prompt task', 'file-peer', "
+            "prompts=loaded_files, assistant_name='File Voice')\n"
+            "literal = await agents.self.spawn('literal prompt task', "
+            "name='literal-child', prompts='LITERAL_PROMPT_VALUE', "
+            "assistant_name='Literal Voice')\n"
             "print(json.dumps({'ids': [child.id, peer.id, literal.id]}))",
         )
         ids = spawned["ids"]
@@ -643,7 +653,10 @@ class PersonasTest(unittest.TestCase):
                 snapshot_json = json.dumps(definition)
                 metadata_json = json.dumps(metadata)
                 database.execute(
-                    "UPDATE sessions SET persona_snapshot=?,persona_metadata=? WHERE id=?",
+                    (
+                        "UPDATE sessions SET persona_snapshot=?,persona_metadata=? "
+                        "WHERE id=?"
+                    ),
                     (snapshot_json, metadata_json, session),
                 )
                 changed = database.execute(

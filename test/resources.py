@@ -1,13 +1,11 @@
 """Resource discovery for the test gate and standalone suite runners."""
 
-from __future__ import annotations
-
 import math
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 MIB = 1024 * 1024
 # What each E2E lane (one shared-daemon test, two exclusive daemons, and one Go
@@ -133,12 +131,12 @@ def plan(cpus: int, memory: int, quota_cpus: int) -> dict[str, int]:
 
 
 def limits() -> dict[str, int]:
-    frozen = {f: os.environ.get(n) for f, n in zip(FIELDS, ENVIRONMENT)}
+    frozen = {f: os.environ.get(n) for f, n in zip(FIELDS, ENVIRONMENT, strict=True)}
     if all(frozen.values()):
         return {f: max(1, int(v)) for f, v in frozen.items() if v}
     # Scenarios wait on I/O; the quota limits what computes (see plan).
     values = plan(cpu_count(include_quota=False), available_memory(), cpu_count())
-    for field, name in zip(FIELDS, ENVIRONMENT):
+    for field, name in zip(FIELDS, ENVIRONMENT, strict=True):
         if name in os.environ:
             values[field] = max(1, int(os.environ[name]))
     return values

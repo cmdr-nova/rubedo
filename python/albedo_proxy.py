@@ -1,7 +1,5 @@
 """Per-service outbound routes, without urllib's process-wide proxy settings."""
 
-from __future__ import annotations
-
 import asyncio
 import ipaddress
 import json

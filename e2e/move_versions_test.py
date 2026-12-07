@@ -69,7 +69,8 @@ target=$1
 shift
 [ -n "$query" ] && exit 0
 mkdir -p {root}/remote-"$target"
-exec env -i HOME={root}/remote-"$target" ALBEDO_HOME="$(cat {hosts}/"$target")" PATH={path} SHELL={login} /bin/sh -c "$*"
+exec env -i HOME={root}/remote-"$target" ALBEDO_HOME="$(cat {hosts}/"$target")" \
+PATH={path} SHELL={login} /bin/sh -c "$*"
 """
 
 PROFILE = "versions"

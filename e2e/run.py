@@ -8,15 +8,15 @@ time, so the slowest never start last.
 """
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import io
 import json
-from pathlib import Path
 import resource
 import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import harness
 import scratch
@@ -58,7 +58,7 @@ def execute(test, daemon):
         result = unittest.TextTestRunner(stream=stream, verbosity=2).run(test)
         if not result.wasSuccessful():
             # Capture before private teardown removes the daemon's home.
-            setattr(result, "daemon_log", harness.failure_log(daemon, offset))
+            setattr(result, "daemon_log", harness.failure_log(daemon, offset))  # noqa: B010
         try:
             harness.finish_test()
         except Exception:
@@ -212,7 +212,7 @@ def main():
     if suite.countTestCases() == 0:
         parser.error("no E2E tests collected")
     # Concurrent E2E runs compete for the daemons and kernels on this laptop.
-    with open(scratch.ROOT / "e2e.lock", "w") as lock:
+    with (scratch.ROOT / "e2e.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         started = time.monotonic()
         try:
@@ -223,7 +223,10 @@ def main():
         finally:
             harness.shutdown()
             print(
-                f"daemon boots: {harness.daemon_boots}; boot time: {harness.boot_seconds:.1f}s; restart time: {harness.restart_seconds:.1f}s; wall time: {time.monotonic() - started:.1f}s",
+                f"daemon boots: {harness.daemon_boots};"
+                f" boot time: {harness.boot_seconds:.1f}s;"
+                f" restart time: {harness.restart_seconds:.1f}s;"
+                f" wall time: {time.monotonic() - started:.1f}s",
                 flush=True,
             )
     return 0 if successful else 1

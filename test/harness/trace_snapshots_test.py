@@ -13,20 +13,20 @@ and an unchanged file reported. The end-to-end cases wrote files around these
 limits through a real kernel.
 """
 
-from __future__ import annotations
-
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from dataclasses import dataclass
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
-import albedo_trace  # noqa: E402
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import albedo_trace
+import hypothesis_profiles
 
 LIMIT = 128 * 1024
 BUDGET = 256 * 1024
@@ -91,7 +91,7 @@ class TraceSnapshotsTest(unittest.TestCase):
         expected = []
         spent = False
         used = 0
-        for path, file in zip(paths, files):
+        for path, file in zip(paths, files, strict=True):
             if not (readable(file.before) and readable(file.after)):
                 expected.append((path, "unavailable", None))
                 continue

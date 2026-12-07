@@ -21,7 +21,7 @@ class HostedSearch:
         ).encode()
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, format, *args):
+            def log_message(self, *args, **kwargs):
                 pass
 
             def do_GET(self):

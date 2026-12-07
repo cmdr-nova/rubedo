@@ -1,29 +1,33 @@
-"""Lazy snapshots must behave like eagerly restored names, without decoding cold values."""
-
-from __future__ import annotations
+"""Lazy snapshots must behave like eagerly restored names,
+without decoding cold values."""
 
 import concurrent.futures
 import io
 import os
-from pathlib import Path
 import pickle
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "python")]
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import albedo_state as state  # noqa: E402
+import hypothesis_profiles  # noqa: E402
 from kernel_owner_support import Kernel  # noqa: E402
 
 DEFINITIONS = {
     "earlier": "def earlier():\n    return a",
-    "reflect": "def reflect():\n    return sorted(k for k in globals() if k in ('a', 'b', 'c'))",
+    "reflect": (
+        "def reflect():\n"
+        "    return sorted(k for k in globals() if k in ('a', 'b', 'c'))"
+    ),
     "erase": "def erase():\n    global c\n    del c",
 }
 
@@ -183,22 +187,24 @@ class LazyStateTest(unittest.TestCase):
             writer.framer.file_write(b"stale partial streamed file" * 8192)
             raise AttributeError("changed pickle writer internals")
 
-        with patch.object(state._StreamingPickler, "dump", broken_dump):
-            with patch.object(
+        with (
+            patch.object(state._StreamingPickler, "dump", broken_dump),
+            patch.object(
                 state,
                 "loads_shared",
                 side_effect=AssertionError("unpickled a cold value"),
-            ):
-                report = state.save_state(
-                    self.path, namespace, {}, set(), log=notices.append
-                )
+            ),
+        ):
+            report = state.save_state(
+                self.path, namespace, {}, set(), log=notices.append
+            )
         self.assertNotIn("error", report)
         self.assertEqual(report["saved"], sorted(values))
         self.assertEqual(len(notices), 1)
         self.assertIn("streamed save", notices[0])
         self.assertIn("changed pickle writer internals", notices[0])
         self.assertIsInstance(namespace.pending["cold"], state._Slice)
-        with open(self.path, "rb") as file:
+        with Path(self.path).open("rb") as file:
             pickle.load(file)
             self.assertEqual(file.read(), b"")
         # The old descriptor still works, and a new kernel reads the replacement.
@@ -209,12 +215,12 @@ class LazyStateTest(unittest.TestCase):
             self.assertEqual(restored[name], value)
 
     def test_cpython_private_pickle_contract(self):
-        self.assertIs(state._IndexBase, getattr(pickle, "_Unpickler"))
-        self.assertIs(state._StreamBase, getattr(pickle, "_Pickler"))
+        self.assertIs(state._IndexBase, pickle._Unpickler)
+        self.assertIs(state._StreamBase, pickle._Pickler)
         self.assertIsInstance(getattr(state._IndexBase, "dispatch", None), dict)
         self.assertIsInstance(getattr(state._StreamBase, "dispatch", None), dict)
         self.save({"small": 3, "large": bytes(100000)})
-        with open(self.path, "rb") as file:
+        with Path(self.path).open("rb") as file:
             reader = state._IndexedUnpickler(file)
             indexed = reader.load()
         assert isinstance(indexed, dict)
@@ -241,7 +247,10 @@ class LazyStateTest(unittest.TestCase):
         self.save({"cold": [1, 2, 3]})
         namespace, _, _ = self.load()
         exec(
-            "class Reader:\n    def __getstate__(self):\n        return {'size': len(cold)}\nreader = Reader()",
+            "class Reader:\n"
+            "    def __getstate__(self):\n"
+            "        return {'size': len(cold)}\n"
+            "reader = Reader()",
             namespace,
         )
         self.assertIn("cold", namespace.pending)
@@ -278,9 +287,11 @@ class LazyStateTest(unittest.TestCase):
             barrier.wait(timeout=5)
             return namespace["value"]
 
-        with patch.object(state, "loads_shared", side_effect=slow_load) as loader:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                values = list(pool.map(read, range(8)))
+        with (
+            patch.object(state, "loads_shared", side_effect=slow_load) as loader,
+            concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool,
+        ):
+            values = list(pool.map(read, range(8)))
         self.assertEqual(loader.call_count, 1)
         self.assertTrue(all(value is values[0] for value in values))
 
@@ -334,7 +345,9 @@ class LazyStateTest(unittest.TestCase):
         try:
             self.assertEqual(
                 kernel.execute(
-                    "cold = 4\na = 3\ndef read():\n    return eval('cold')\ndef erase():\n    global a\n    del a"
+                    "cold = 4\na = 3\n"
+                    "def read():\n    return eval('cold')\n"
+                    "def erase():\n    global a\n    del a"
                 )["status"],
                 "ok",
             )
@@ -351,7 +364,13 @@ class LazyStateTest(unittest.TestCase):
                 kernel.wait_for(lambda f: f.get("id") == "r")["status"], "ok"
             )
             result = kernel.execute(
-                "import __main__\nfrom concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(2) as pool:\n    print(list(pool.map(lambda _: read(), range(2))))\nprint(__main__.cold)\nerase()\nprint('a' in globals())"
+                "import __main__\n"
+                "from concurrent.futures import ThreadPoolExecutor\n"
+                "with ThreadPoolExecutor(2) as pool:\n"
+                "    print(list(pool.map(lambda _: read(), range(2))))\n"
+                "print(__main__.cold)\n"
+                "erase()\n"
+                "print('a' in globals())"
             )
             self.assertEqual(result["status"], "ok", result)
             self.assertEqual(result["output"].strip(), "[4, 4]\n4\nFalse")

@@ -11,16 +11,18 @@ repositories is apps/albedo/test/albedo/workspace/worktree_vcs_test.gleam.
 """
 
 import asyncio
-from pathlib import Path
 import sys
-from typing import Any, cast
 import unittest
+from pathlib import Path
+from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
-from albedo_plugins import agents, worktrees  # noqa: E402
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import hypothesis_profiles
+from albedo_plugins import agents, worktrees
 
 WORDS = ["feat", "Feat-One", "fix", "jj", "git", "lab", "Ana"]
 words = st.sampled_from(WORDS)
@@ -96,7 +98,7 @@ class WorktreeQueryTest(unittest.TestCase):
         stub = Stub({"worktrees": items, "sessions": owners})
         worktrees.host = stub
         found = asyncio.run(worktrees.worktrees.query(query, kind=kind, repo=repo))
-        ids = [wt.id for wt in cast(list[Any], found.worktrees)]
+        ids = [wt.id for wt in cast("list[Any]", found.worktrees)]
         self.assertEqual(ids, expected(items, owners, query, kind, repo))
         self.assertEqual(found.count, len(ids))
         listed = asyncio.run(worktrees.worktrees.list(query, kind=kind, repo=repo))

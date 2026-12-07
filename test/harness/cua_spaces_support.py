@@ -1,7 +1,5 @@
 """A fake cua-spacesd for the cua.spaces tests: gRPC-Web over HTTP/1.1 on loopback."""
 
-from __future__ import annotations
-
 import collections
 import sys
 import threading
@@ -10,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-from albedo_plugins import cua_spaces as spaces  # noqa: E402
+from albedo_plugins import cua_spaces as spaces
 
 REFLECTION = spaces.REFLECTION.lstrip("/")
 
@@ -28,7 +26,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             body = self.rfile.read(int(self.headers.get("content-length", 0)))
         messages, _ = spaces.grpc_frames(body)
-        server = cast(FakeSpacesd, self.server)
+        server = cast("FakeSpacesd", self.server)
         path = self.path.strip("/")
         payloads = server.answer(path, messages[0] if messages else b"")
         if payloads is None:
@@ -43,7 +41,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(out)
         self.close_connection = path in server.close_after
 
-    def log_message(self, format: str, *args: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         pass
 
 

@@ -9,19 +9,20 @@ every variable whose value the capture's own environment already held
 (mkShell's env.* among them), so `nix develop -c env` showed no CGO_ENABLED
 and a cgo link failed."""
 
+import contextlib
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-import albedo_nix  # noqa: E402
-import albedo_shims  # noqa: E402
+import albedo_nix
+import albedo_shims
 
 
 @unittest.skipUnless(shutil.which("nix"), "needs nix for its flag table")
@@ -56,7 +57,9 @@ class RewriteTest(unittest.TestCase):
             "build": "build --output-lock-file LOCK REF",
             "-L build .#x": "-L build --output-lock-file LOCK REF#x",
             "run .#x ./arg": "run --output-lock-file LOCK REF#x ./arg",
-            "flake update nixpkgs": "flake update --output-lock-file LOCK --flake REF nixpkgs",
+            "flake update nixpkgs": (
+                "flake update --output-lock-file LOCK --flake REF nixpkgs"
+            ),
             "profile install .#x": "profile install --output-lock-file LOCK REF#x",
             # another flake is locked too: the workspace's lock is left alone
             "build .#a nixpkgs#b": "build --no-write-lock-file REF#a nixpkgs#b",
@@ -64,7 +67,9 @@ class RewriteTest(unittest.TestCase):
                 "shell --no-write-lock-file --inputs-from REF nixpkgs#hello "
                 "-c echo --not-a-nix-flag"
             ),
-            "why-depends .#a nixpkgs#b": "why-depends --no-write-lock-file REF#a nixpkgs#b",
+            "why-depends .#a nixpkgs#b": (
+                "why-depends --no-write-lock-file REF#a nixpkgs#b"
+            ),
         }
         for line, expected in cases.items():
             with self.subTest(line):
@@ -215,8 +220,10 @@ class ShimProcessTest(unittest.TestCase):
             pidfile = Path(temporary) / "pids"
             script = (
                 "import os,subprocess,sys,time; from pathlib import Path; "
-                "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
-                f"Path({str(pidfile)!r}).write_text(str(os.getpid())+' '+str(child.pid)); "
+                "child=subprocess.Popen("
+                "[sys.executable,'-c','import time; time.sleep(60)']); "
+                f"Path({str(pidfile)!r}).write_text("
+                "str(os.getpid())+' '+str(child.pid)); "
                 "time.sleep(60)"
             )
             try:
@@ -225,11 +232,13 @@ class ShimProcessTest(unittest.TestCase):
                 # the helper got that far before it was stopped.
                 pids: list[int] = []
                 for deadline in (0.5, 2, 8, 30):
-                    with mock.patch.object(albedo_nix, "STEP_TIMEOUT", deadline):
-                        with self.assertRaises(albedo_nix.NixError):
-                            albedo_nix._step(
-                                [sys.executable, "-c", script], None, "test helper"
-                            )
+                    with (
+                        mock.patch.object(albedo_nix, "STEP_TIMEOUT", deadline),
+                        self.assertRaises(albedo_nix.NixError),
+                    ):
+                        albedo_nix._step(
+                            [sys.executable, "-c", script], None, "test helper"
+                        )
                     if pidfile.exists():
                         pids = [int(pid) for pid in pidfile.read_text().split()]
                     if len(pids) == 2:
@@ -248,10 +257,8 @@ class ShimProcessTest(unittest.TestCase):
             finally:
                 if pidfile.exists():
                     for pid in map(int, pidfile.read_text().split()):
-                        try:
+                        with contextlib.suppress(ProcessLookupError):
                             os.kill(pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
 
 
 class ExportTest(unittest.TestCase):
@@ -262,7 +269,8 @@ class ExportTest(unittest.TestCase):
             "export PATH\n"
             "CC='clang'\n"
             "export CC\n"
-            "HOME='/homeless-shelter'\n"  # assigned, not exported: the caller keeps theirs
+            # assigned, not exported: the caller keeps theirs
+            "HOME='/homeless-shelter'\n"
             "declare -a outputs=('out')\n"
             "f ()\n"
             "{\n"

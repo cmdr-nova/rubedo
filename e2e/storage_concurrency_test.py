@@ -1,15 +1,15 @@
 """catches global-store read serialization under real concurrent daemon work."""
 
 import json
-from pathlib import Path
 import threading
 import unittest
 import urllib.error
+from pathlib import Path
 
 from harness import (
+    ROOT,
     Albedo,
     Provider,
-    ROOT,
     exclusive_class,
     python,
     text,

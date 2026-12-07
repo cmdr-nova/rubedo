@@ -4,17 +4,15 @@ This is NOT a command log. Navigation, input, JavaScript, permissions, scripts,
 request interception and event subscriptions must never be replayed here.
 """
 
-from __future__ import annotations
-
 import copy
 import json
 from typing import TYPE_CHECKING, TypedDict, override
 
-from .errors import ConnectionLost
-from .transport import CDPSession, JSON
+from albedo_plugins.browser.errors import ConnectionLost
+from albedo_plugins.browser.transport import JSON, CDPSession
 
 if TYPE_CHECKING:
-    from .page import Page
+    from albedo_plugins.browser.page import Page
 
 # A closed list, not "anything beginning with Emulation.set". Each entry has
 # replacement semantics. Clear commands share a key with their matching setter.

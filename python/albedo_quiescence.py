@@ -1,12 +1,10 @@
 """Conservative release eligibility; unknown process resources keep the kernel."""
 
-from __future__ import annotations
-
 import asyncio
-from collections.abc import Callable
 import hashlib
 import os
 import threading
+from collections.abc import Callable
 
 
 def environment_hash() -> bytes:

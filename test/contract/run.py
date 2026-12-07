@@ -8,21 +8,23 @@ against one Python peer (`peer.py`). The Python-driven properties are the
 per case. With no names, every contract runs.
 
 The beams come from `test/beams.py`: the gate's daemon snapshot, or else the
-checkout built first, so a run never loads beams older than its source. See robot-docs/testing.md#cross-language-contracts.
+checkout built first, so a run never loads beams older than its source.
+See robot-docs/testing.md#cross-language-contracts.
 """
 
 import argparse
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-import beams  # noqa: E402
 from support import ROOT  # noqa: E402
+
+import beams  # noqa: E402
 
 
 def main() -> int:

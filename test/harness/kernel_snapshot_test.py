@@ -12,25 +12,24 @@ value is pickled on its own, which once made a restored instance's class a
 different object from its class's name (RestoredIdentityTest).
 """
 
-from __future__ import annotations
-
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 
+import hypothesis_profiles  # noqa: E402
 from kernel_owner_support import Kernel  # noqa: E402
 
 NAMES = ["a", "b", "c", "_d"]
 # Statements whose source the kernel records as a definition.
-DEFINED = {"function", "class", "decorated", "failed"}
+DEFINED = {"function", "class", "decorated", "failed", "import"}
 
 # Helpers the generated statements use; restored like any other name.
 SETUP = """
@@ -104,6 +103,7 @@ def statements(draw: st.DrawFn) -> tuple[str, str, str]:
             ]
         )
     )
+    imported_mod = draw(st.sampled_from(["json", "os.path", "xml.dom"]))
     source = {
         "value": f"{name} = {draw(literals)!r}",
         "function": f"def {name}(v):\n    return v + {k}",
@@ -114,7 +114,7 @@ def statements(draw: st.DrawFn) -> tuple[str, str, str]:
         "instance": f"{name} = Box({k})",
         "lambda": f"{name} = lambda v: v * {k}",
         "decorated": f"@add({k})\n@add(1)\ndef {name}():\n    return {k}",
-        "import": f"import {draw(st.sampled_from(['json', 'os.path', 'xml.dom']))} as {name}",
+        "import": f"import {imported_mod} as {name}",
         "big": f"{name} = bytes(9 * 1024 * 1024)",
         # The definition before the raise still runs.
         "failed": f"def {name}():\n    return {k}\nraise RuntimeError('boom')",
@@ -159,11 +159,11 @@ class SnapshotRoundTripTest(unittest.TestCase):
         skipped = {item["name"] for item in state["skipped"]}
         for name in NAMES:
             kind = last.get(name)
-            if kind == "big":
-                self.assertIn(name, skipped, (program, state))
-                self.assertEqual(after[name], "missing", (program, name))
-            elif name.startswith("_") and kind not in DEFINED:
+            if name.startswith("_") and kind not in DEFINED:
                 # A private name's value is never saved.
+                self.assertEqual(after[name], "missing", (program, name))
+            elif kind == "big":
+                self.assertIn(name, skipped, (program, state))
                 self.assertEqual(after[name], "missing", (program, name))
             else:
                 # Definition source is replayed whatever its name, so a

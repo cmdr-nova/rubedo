@@ -25,20 +25,21 @@ import asyncio
 import subprocess
 import sys
 import unittest
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 PYTHON = Path(__file__).resolve().parents[2] / "python"
 sys.path.insert(0, str(PYTHON))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import hypothesis_profiles  # noqa: E402
 from albedo_api import HostError, PythonApi  # noqa: E402
 from albedo_plugins import mcp as binding  # noqa: E402
 from albedo_plugins import mcp_filters  # noqa: E402
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
 
 
 @dataclass
@@ -69,7 +70,7 @@ class Api:
 
 
 def api(stub: Stub) -> PythonApi:
-    return cast(PythonApi, Api(stub))
+    return cast("PythonApi", Api(stub))
 
 
 SUBSCRIPTION = {
@@ -256,8 +257,8 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(args["id"], "sub-1")
         # The source is dedented, so a filter written inside a cell or a test
         # reinstalls from the text the daemon saved.
-        self.assertTrue(cast(str, args["source"]).startswith("def only_specs("), args)
-        self.assertIn("return isinstance(data", cast(str, args["source"]))
+        self.assertTrue(cast("str", args["source"]).startswith("def only_specs("), args)
+        self.assertIn("return isinstance(data", cast("str", args["source"]))
         self.assertIs(binding._FILTERS["sub-1"], only_specs)
         self.assertEqual(record.id, "sub-1")
 
@@ -320,7 +321,7 @@ class FilterTest(unittest.TestCase):
             self.stub,
             on_event=lambda name, handler: registered.update({name: handler}),
         )
-        run(binding.setup(cast(PythonApi, api)))
+        run(binding.setup(cast("PythonApi", api)))
         self.assertIs(registered["mcp_event_batch"], binding._handle_batch)
         # The handler runs the filter against the host setup() was given.
         binding._FILTERS["sub-1"] = only_specs
@@ -349,7 +350,7 @@ class FilterTest(unittest.TestCase):
         self.stub.answers["mcp.list"] = []
         self.stub.answers["editor_mcp.list"] = []
         api = Api(self.stub, owns_resources=owners.append)
-        run(binding.setup(cast(PythonApi, api)))
+        run(binding.setup(cast("PythonApi", api)))
         [owns] = owners
         binding._FILTERS.clear()
         self.assertFalse(owns())
@@ -399,7 +400,7 @@ class BatchTest(unittest.TestCase):
         [(route, args)] = self.stub.calls
         self.assertEqual(route, "mcp_events.filter_lost")
         self.assertEqual(args["id"], "sub-1")
-        self.assertIn("restart", cast(str, args["reason"]))
+        self.assertIn("restart", cast("str", args["reason"]))
         self.assertEqual(binding._INFLIGHT, set())
 
     def test_a_failing_filter_is_reported_lost(self):
@@ -420,7 +421,7 @@ class BatchTest(unittest.TestCase):
         run(binding._handle_batch(batch()))
         [(route, args)] = self.stub.calls
         self.assertEqual(route, "mcp_events.filter_lost")
-        self.assertIn("int", cast(str, args["reason"]))
+        self.assertIn("int", cast("str", args["reason"]))
         self.assertNotIn("sub-1", binding._FILTERS)
 
     def test_a_filter_slower_than_the_deadline_is_reported_lost(self):
@@ -519,8 +520,8 @@ class MintingTest(unittest.TestCase):
         mcp = exports["mcp"]
         self.assertIsInstance(mcp.events, binding.Events)
         # `events` and `search` are the binding's own names.
-        self.assertNotIsInstance(getattr(mcp, "events"), binding.Server)
-        self.assertNotIsInstance(getattr(mcp, "search"), binding.Server)
+        self.assertNotIsInstance(mcp.events, binding.Server)
+        self.assertNotIsInstance(mcp.search, binding.Server)
         # A mintable server keeps its other tools.
         self.assertIsInstance(mcp.docs, binding.Server)
         self.assertEqual(mcp.docs.get.__name__, "get")

@@ -5,8 +5,6 @@
 - run.save_jobs / restore_jobs preserving Job.cell across restores (ponpuvzl)
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import os
@@ -24,13 +22,16 @@ sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(ROOT / "test"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 
 import albedo_capture  # noqa: E402
-from albedo_plugins import colab, files as files_plugin, run as run_plugin, view  # noqa: E402
-from job_wake_test import Owner  # noqa: E402
+import hypothesis_profiles  # noqa: E402
 import scratch  # noqa: E402
+from albedo_plugins import colab, view  # noqa: E402
+from albedo_plugins import files as files_plugin  # noqa: E402
+from albedo_plugins import run as run_plugin  # noqa: E402
+from job_wake_test import Owner  # noqa: E402
 
 scratch.claim("harness")
 
@@ -220,7 +221,7 @@ class ColabAssignmentEnumTest(unittest.IsolatedAsyncioTestCase):
     async def test_launch_and_instances_accept_int_variant_and_machine_shape(
         self,
     ) -> None:
-        # Exact shape returned by Google Colab /tun/m/assignments and /tun/m/assign (vent 85).
+        # Exact shape from Google Colab /tun/m/assignments and /tun/m/assign (vent 85).
         raw_assignment = {
             "endpoint": "gpu-t4-s-usw4b1-ejyocgenurxd",
             "variant": 1,
@@ -353,7 +354,8 @@ class ViewJjWorkspaceTest(unittest.TestCase):
             )
             self.addCleanup(owner.close)
             owner.wait_for(lambda f: f.get("type") == "ready")
-            # Override bundled RENDERER if present so fake_bin renderer runs without native build dependency.
+            # Override bundled RENDERER so fake_bin renderer runs without a native
+            # build dependency.
             owner.send(
                 {
                     "type": "execute",
@@ -368,7 +370,8 @@ class ViewJjWorkspaceTest(unittest.TestCase):
                         "d_path = await view_diff(Path('sub/deep'))\n"
                         f"os.chdir({str(wt_repo / 'sub')!r})\n"
                         "d_nested = await view_diff('.')\n"
-                        "print('OK', 'diff' in d_root, 'diff' in d_sub, 'diff' in d_file, 'diff' in d_path, 'diff' in d_nested)"
+                        "print('OK', 'diff' in d_root, 'diff' in d_sub, "
+                        "'diff' in d_file, 'diff' in d_path, 'diff' in d_nested)"
                     ),
                 }
             )
@@ -457,7 +460,7 @@ class RestoredJobCellTest(unittest.TestCase):
         self.assertEqual(run_plugin.job_record(j1)["parent_id"], "cell-abc")
         self.assertIsNone(run_plugin.job_record(j2)["parent_id"])
 
-        # Re-saving restored jobs must not raise AttributeError: Job has no attribute cell.
+        # Re-saving restored jobs must not raise AttributeError for missing cell.
         state_path = os.path.join(self.tmpdir.name, "session.state")
         resaved = run_plugin.save_jobs(state_path)
         self.assertEqual([item["cell"] for item in resaved], ["cell-abc", None])

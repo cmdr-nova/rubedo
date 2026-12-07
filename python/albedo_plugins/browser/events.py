@@ -1,12 +1,11 @@
 """Subscriptions are explicit scopes, separate from observation and interaction."""
 
-from __future__ import annotations
 from typing import TypedDict
 
-from .transport import (
-    CDPSession,
+from albedo_plugins.browser.transport import (
     DEFAULT_EVENT_CAPACITY,
     DEFAULT_EVENT_MAX_BYTES,
+    CDPSession,
     Subscription,
 )
 

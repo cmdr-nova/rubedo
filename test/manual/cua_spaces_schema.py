@@ -10,8 +10,6 @@ and response types, with each field's oneof, so the test can generate valid
 messages.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import os

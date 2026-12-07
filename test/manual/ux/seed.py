@@ -12,8 +12,6 @@ Writes <base>/daemon, <base>/dist, <base>/ws and <base>/seed (the home kit.py
 copies for each review run).
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os
@@ -25,8 +23,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from pathlib import Path
 from contextlib import ExitStack
+from pathlib import Path
 from typing import Any
 
 from lifecycle_support import acquire_base, reap
@@ -143,7 +141,7 @@ def daemon_env(home: Path, daemon: str, parent: int) -> dict[str, str]:
 
 
 def fake_model_argv() -> tuple[list[str], dict[str, str]]:
-    """fake_provider.py on replies.py: its argv after the interpreter, and its extra env."""
+    """Return fake_provider.py argv after the interpreter and its extra env."""
     return (
         [str(ROOT / "e2e/fake_provider.py"), str(HERE / "replies.py")],
         {"PYTHONPATH": f"{ROOT / 'e2e'}:{HERE}"},
@@ -210,9 +208,12 @@ def sh(*argv: str | Path, **kwargs) -> str:
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         for label, output in (("stdout", error.stdout), ("stderr", error.stderr)):
             if output:
-                if isinstance(output, bytes):
-                    output = output.decode(errors="replace")
-                error.add_note(f"{label}:\n{output}")
+                text = (
+                    output.decode(errors="replace")
+                    if isinstance(output, bytes)
+                    else output
+                )
+                error.add_note(f"{label}:\n{text}")
         raise
 
 

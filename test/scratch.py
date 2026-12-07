@@ -11,9 +11,9 @@ locks under it hold across shells and unix socket paths below it stay short.
 
 import atexit
 import os
-from pathlib import Path
 import shutil
 import tempfile
+from pathlib import Path
 
 ROOT = Path(os.environ.get("ALBEDO_TEST_TMP", "/tmp/albedo-tests"))
 

@@ -1,21 +1,26 @@
 """Run the replay gate once as perf-agent, publish it, then exit with its status."""
 
 import contextlib
-from datetime import datetime
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from datetime import datetime
+from pathlib import Path
 from urllib.error import URLError
 
 from isolation import IsolationError, Sandbox
-from records import Repo, accepted, baseline as compose, is_main_push
+from records import Repo, accepted, is_main_push
+from records import baseline as compose
 from render import SCANNER, build_site, read_result
+
 from compare import load_budgets, print_summary, required_metrics
 
 SHARED_ROOT = "/dev/shm" if Path("/dev/shm").is_dir() else "/tmp"
-WISP = "github:WaveringAna/wisp.place-monorepo/c85fdc2ff4568018defcb05c08adfc527918144c#wispctl"
+WISP = (
+    "github:WaveringAna/wisp.place-monorepo/"
+    "c85fdc2ff4568018defcb05c08adfc527918144c#wispctl"
+)
 
 
 def git(*argv):
@@ -167,7 +172,10 @@ def main():
             )
         print(f"replay process exit: {measurement}", flush=True)
         print(
-            f"measurement environment: {json.dumps(result.get('runner', {}), sort_keys=True)}",
+            (
+                "measurement environment: "
+                f"{json.dumps(result.get('runner', {}), sort_keys=True)}"
+            ),
             flush=True,
         )
         print_summary(result)
@@ -197,7 +205,10 @@ def main():
                 print(f"publication process exit: {publication}", flush=True)
                 if publication:
                     print(
-                        "performance report publication failed; see publisher output above",
+                        (
+                            "performance report publication failed; see publisher "
+                            "output above"
+                        ),
                         flush=True,
                     )
             else:

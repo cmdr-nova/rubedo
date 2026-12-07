@@ -1,8 +1,7 @@
 """Bounded cell output and image validation, independent of kernel lifetime."""
 
-from __future__ import annotations
-
 import base64
+import contextlib
 import hashlib
 import os
 import re
@@ -11,6 +10,7 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import BinaryIO, cast
 
 import albedo_api
@@ -56,10 +56,8 @@ def prune_spills(directory: str) -> None:
         SPILL_DIR = None
         return
     for path in stale:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(path)
-        except OSError:
-            pass
 
 
 @dataclass(frozen=True)
@@ -202,7 +200,8 @@ class Capture:
         )
         return (
             f"\n[output was {self.seen} bytes; {kept} in {self.spill}:"
-            f" files.read(path, start_line=...) reads it, await files.find(pattern, path) searches it]\n"
+            " files.read(path, start_line=...) reads it, "
+            "await files.find(pattern, path) searches it]\n"
         )
 
     def tail(self, limit: int = PREVIEW) -> bytes:
@@ -250,10 +249,10 @@ class Capture:
     def revive(cls, saved: dict[str, object]) -> Capture:
         """Read cell/job output from disk; rehydrate the writable native channel."""
         capture = cls(str(saved["id"]), str(saved["kind"]))
-        capture.seen = int(cast(int, saved["seen"]))
+        capture.seen = int(cast("int", saved["seen"]))
         capture.finished = capture.kind != "native"
         capture.spill = cast("str | None", saved["spill"])
-        capture.spilled = int(cast(int, saved["spilled"]))
+        capture.spilled = int(cast("int", saved["spilled"]))
         tail = saved.get("tail")
         if isinstance(tail, bytes):
             capture._tail = bytearray(tail)
@@ -275,7 +274,7 @@ class Capture:
             return bytes(self.data[offset:end])
         if self.spill is None or end > self.spilled:
             raise ValueError("requested output was not retained")
-        with open(self.spill, "rb") as file:
+        with Path(self.spill).open("rb") as file:
             file.seek(offset)
             data = file.read(size)
         if len(data) != size:
@@ -422,7 +421,8 @@ class Capture:
             )
         if fps > self.max_fps:
             raise ValueError(
-                f"this model samples a video at {self.max_fps:g} fps at most, not {fps:g}"
+                f"this model samples a video at {self.max_fps:g} fps at most, "
+                f"not {fps:g}"
             )
 
     def _check_picture(self, data: bytes, mime: str) -> None:
@@ -434,8 +434,9 @@ class Capture:
             _, width, height, _ = found
             if not image_complete(data, found):
                 raise ValueError(
-                    f"this {len(data)}-byte {mime} stops before its {IMAGE_ENDS[mime]}: "
-                    "the data was cut short, so read the whole file before showing it"
+                    f"this {len(data)}-byte {mime} stops before its "
+                    f"{IMAGE_ENDS[mime]}: the data was cut short, "
+                    "so read the whole file before showing it"
                 )
             self._check_dimensions(width, height)
 
@@ -451,7 +452,7 @@ class Capture:
 
     def _read(self, data: bytes | os.PathLike[str]) -> bytes:
         if isinstance(data, os.PathLike):
-            with open(data, "rb") as source:
+            with Path(data).open("rb") as source:
                 self._check_bytes(
                     os.fstat(source.fileno()).st_size, "file", MAX_CLIP_BYTES
                 )
@@ -467,8 +468,8 @@ class Capture:
                 else "cut or encode it smaller"
             )
             raise ValueError(
-                f"this {size}-byte {what} exceeds the {limit >> 20} MiB ({limit} bytes) "
-                f"limit; {fix} before showing it"
+                f"this {size}-byte {what} exceeds the {limit >> 20} MiB "
+                f"({limit} bytes) limit; {fix} before showing it"
             )
 
     def _queue(self, item: Attachment) -> str:
@@ -482,7 +483,8 @@ class Capture:
             if isinstance(item.payload, bytes):
                 return self._save(item.payload, item.mime, full)
             raise ValueError(
-                f"this cell is out of room ({full}). show this attachment in another cell"
+                f"this cell is out of room ({full}). "
+                "show this attachment in another cell"
             )
         if isinstance(item.payload, str):
             self._check_room([item])
@@ -518,7 +520,10 @@ class Capture:
         except BaseException:
             os.unlink(path)
             raise
-        return f"not attached, this cell's {full} is full: saved to {path}; show_media({path!r}) in another cell"
+        return (
+            f"not attached, this cell's {full} is full: saved to {path}; "
+            f"show_media({path!r}) in another cell"
+        )
 
     def encoded_images(
         self, ship: Callable[[str, bytes], str] | None = None

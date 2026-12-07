@@ -2,21 +2,23 @@
 
 import asyncio
 import json
-from dataclasses import FrozenInstanceError
-from pathlib import Path
 import subprocess
 import sys
 import textwrap
+import unittest
+from dataclasses import FrozenInstanceError
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(ROOT / "test"))
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
 from albedo_api import PythonApi  # noqa: E402
 from albedo_plugins import personas as persona_module  # noqa: E402
 from albedo_plugins import prompts as prompt_module  # noqa: E402
@@ -53,7 +55,7 @@ class PromptValueTests(unittest.TestCase):
             all(item.id is None and item.revision is None for item in combined.sources)
         )
         with self.assertRaises(FrozenInstanceError):
-            setattr(combined, "system", "changed")
+            setattr(combined, "system", "changed")  # noqa: B010
 
     @settings(max_examples=hypothesis_profiles.cases(40))
     @given(st.text(alphabet=st.characters(blacklist_categories=("Cs",)), max_size=30))
@@ -75,7 +77,7 @@ class PromptValueTests(unittest.TestCase):
             prompt_module.compose(first, second)
         self.assertEqual((first.encode(), second.encode()), before)
         with self.assertRaises(FrozenInstanceError):
-            setattr(first.compaction, "instructions", "changed")
+            setattr(first.compaction, "instructions", "changed")  # noqa: B010
 
     @settings(max_examples=hypothesis_profiles.cases(12))
     @given(st.sampled_from(["x", "é", "\n", "\u0000", "\\", '"']), st.integers(-2, 2))
@@ -131,11 +133,11 @@ class PromptValueTests(unittest.TestCase):
             return expected.encode()
 
         async def journey():
-            api = cast(PythonApi, SimpleNamespace(host=host))
+            api = cast("PythonApi", SimpleNamespace(host=host))
             prompt_exports = await prompt_module.setup(api)
             persona_exports = await persona_module.setup(api)
-            facade = cast(prompt_module.Prompts, prompt_exports["prompts"])
-            library = cast(persona_module.Personas, persona_exports["personas"])
+            facade = cast("prompt_module.Prompts", prompt_exports["prompts"])
+            library = cast("persona_module.Personas", persona_exports["personas"])
             loaded = await library.load("reviewer")
             self.assertIsInstance(loaded, prompt_module.PromptSet)
             self.assertEqual(loaded, expected)

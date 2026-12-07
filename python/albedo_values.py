@@ -1,6 +1,5 @@
-"""Values crossing a kernel connection; process and reference ownership stay with callers."""
-
-from __future__ import annotations
+"""Values crossing a kernel connection; process and reference ownership stay
+with callers."""
 
 import base64
 import dataclasses
@@ -137,7 +136,7 @@ def _load_class(marker: str) -> type[object]:
         raise ModuleNotFoundError(marker)
     # Markers are expected to name classes. Preserve the constructor lookup
     # for existing peers, with the branch-specific fallback on call failure.
-    return cast(type[object], obj)
+    return cast("type[object]", obj)
 
 
 def decode(value: object, depth: int = 0) -> object:

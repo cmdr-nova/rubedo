@@ -10,7 +10,7 @@ import json
 import unittest
 from urllib.parse import urlencode
 
-from harness import Albedo, Provider, cell_output, python, text, conversation
+from harness import Albedo, Provider, cell_output, conversation, python, text
 
 
 class TurnHistoryTests(unittest.TestCase):

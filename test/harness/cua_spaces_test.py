@@ -9,8 +9,6 @@ scalars, back-to-back responses in arbitrary pieces and truncated frames, which 
 live session meets only by chance.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import struct
@@ -24,8 +22,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(ROOT / "test"))
 sys.path.insert(0, str(ROOT / "test" / "harness"))
+from hypothesis import example, given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import hypothesis_profiles  # noqa: E402
-from hypothesis import example, given, settings, strategies as st  # noqa: E402
 from albedo_plugins import cua_spaces as spaces  # noqa: E402
 from albedo_plugins.cua import CuaError  # noqa: E402
 from cua_spaces_support import FakeSpacesd  # noqa: E402
@@ -356,7 +356,7 @@ class _Scripted(spaces.Endpoint):
 
 
 class _Pieces:
-    """A channel that delivers wire in pieces of the given sizes, then the rest, then EOF."""
+    """A channel delivering wire in given piece sizes, then the rest, then EOF."""
 
     def __init__(self, wire: bytes, sizes: list[int]) -> None:
         self.wire, self.sizes = wire, list(sizes)
@@ -397,7 +397,7 @@ class AddressTest(unittest.TestCase):
 
 
 def _capabilities_file() -> bytes:
-    """A reflected file with GetCapabilities and one other RPC, as spacesd serves them."""
+    """A reflected file with GetCapabilities and one other RPC, as spacesd serves."""
     capabilities = [
         {"name": "protocol_version", "number": 2, "label": 1, "type": spaces.UINT32},
         {"name": "protocol_revision", "number": 3, "label": 1, "type": spaces.UINT32},
@@ -499,7 +499,10 @@ class ProtocolTest(unittest.TestCase):
                 self.assertEqual(outcome.code, "protocol_mismatch")
                 self.assertEqual(
                     (outcome.details["built_against"], outcome.details["server"]),
-                    ("%d.%d" % spaces.PROTOCOL, f"{version}.{revision}"),
+                    (
+                        f"{spaces.PROTOCOL[0]}.{spaces.PROTOCOL[1]}",
+                        f"{version}.{revision}",
+                    ),
                 )
 
 
@@ -508,13 +511,19 @@ WRITE = "HostSpacesService/DeleteHostSpace"
 
 
 class RetryTest(unittest.TestCase):
-    """A request lost with its connection is sent again only when that cannot run it twice."""
+    """A request lost with its connection is resent only when it cannot run twice."""
 
     def setUp(self) -> None:
         self.server = FakeSpacesd([_capabilities_file()])
         self.server.answers[spaces.CAPABILITIES] = [
             _encode_caps(
-                dict(zip(("protocol_version", "protocol_revision"), spaces.PROTOCOL))
+                dict(
+                    zip(
+                        ("protocol_version", "protocol_revision"),
+                        spaces.PROTOCOL,
+                        strict=True,
+                    )
+                )
             )
         ]
         self.endpoint = spaces.Endpoint(self.server.url, "token")

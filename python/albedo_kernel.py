@@ -27,6 +27,6 @@ if sys.argv[1:2] == ["--run"]:
         if log != 2:
             os.close(log)
 
-import albedo_cells  # noqa: E402
+import albedo_cells
 
 albedo_cells.main()

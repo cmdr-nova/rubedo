@@ -10,22 +10,22 @@ apps/albedo/test/albedo/session/shell_delivery_test.gleam.
 
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import sys
 import unittest
 import urllib.error
+from pathlib import Path
 
 from harness import (
     Albedo,
     Provider,
+    conversation,
     exclusive,
     operation_id,
     python,
     text,
     wait_until,
-    conversation,
 )
 
 
@@ -171,7 +171,8 @@ class ShellCommandTests(unittest.TestCase):
         command_id = operation_id()
         source = (
             "import os,subprocess,sys,time; from pathlib import Path; "
-            'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(120)"]); '
+            'child=subprocess.Popen([sys.executable,"-c","import '
+            'time;time.sleep(120)"]); '
             + publish_pid_marker("pids", 'f"{os.getpid()} {child.pid}"')
             + 'print("started",flush=True); time.sleep(120)'
         )

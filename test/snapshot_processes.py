@@ -1,11 +1,11 @@
 """Identify processes that execute code from a test daemon snapshot."""
 
-from collections.abc import Sequence
 import ctypes
 import os
-from pathlib import Path
 import struct
 import sys
+from collections.abc import Sequence
+from pathlib import Path
 
 
 def darwin_argv(pid: int) -> list[bytes]:

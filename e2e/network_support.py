@@ -1,5 +1,6 @@
 """A local tunnel proxy for outbound-routing scenarios that never resolves names."""
 
+import contextlib
 import json
 import select
 import socket
@@ -47,10 +48,8 @@ class TunnelProxy:
         class Handler(socketserver.BaseRequestHandler):
             def handle(self):
                 self.request.settimeout(10)
-                try:
+                with contextlib.suppress(OSError, EOFError, ValueError):
                     proxy._handle(self.request)
-                except OSError, EOFError, ValueError:
-                    pass
 
         self._server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True

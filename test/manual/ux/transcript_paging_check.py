@@ -1,12 +1,9 @@
-"""Verify that the visible transcript rows hold while older pages load and replies arrive."""
-
-from __future__ import annotations
+"""Verify visible transcript rows hold while older pages load and replies arrive."""
 
 import asyncio
 
 from kit import Review
 from seed import Daemon
-
 
 PAGE_BACK = r"""
 (async () => {
@@ -19,7 +16,9 @@ PAGE_BACK = r"""
     const history = /^\/api\/sessions\/[^/]+\/history$/.test(url.pathname);
     if (history && url.searchParams.has('before')) await gate;
     const response = await realFetch.call(this, input, init);
-    if (history) sizes.push([url.search, (await response.clone().json()).items?.length]);
+    if (history) {
+      sizes.push([url.search, (await response.clone().json()).items?.length]);
+    }
     return response;
   };
   const frame = () => new Promise(requestAnimationFrame);
@@ -34,7 +33,9 @@ PAGE_BACK = r"""
     .find(row => row.querySelector('.name').textContent.trim() === 'a huge chat')
     .click();
   const view = () => document.querySelector('.scroller');
-  await wait(() => view()?.scrollTop > 500 && view().querySelector('.thread:not(.waiting)'));
+  await wait(
+    () => view()?.scrollTop > 500 && view().querySelector('.thread:not(.waiting)')
+  );
   await frame();
   await frame();
   const read = () => {
@@ -64,7 +65,7 @@ PAGE_BACK = r"""
 
 
 async def check(ui: Review) -> None:
-    """Run on the seeded huge chat at desktop size to expose large height corrections."""
+    """Run on the seeded huge chat at desktop size to expose height corrections."""
     await ui.size(1280, 800)
     await ui.fresh("canvas")
     result = await ui.js(PAGE_BACK)
@@ -87,7 +88,9 @@ SWITCH_CHATS = r"""
   const wait = async (condition) => {
     const deadline = performance.now() + 6500;
     while (!condition()) {
-      if (performance.now() > deadline) throw new Error('browser condition not reached');
+      if (performance.now() > deadline) {
+        throw new Error('browser condition not reached');
+      }
       await frame();
     }
   };
@@ -178,7 +181,10 @@ TORN = (
           const [a, b] = [rows[i - 1], rows[i]];
           if (+b.dataset.index !== +a.dataset.index + 1) continue;
           const room = b.offsetTop - a.offsetTop - a.offsetHeight - gap;
-          if (Math.abs(room) > 100) { window.__torn.push([+b.dataset.index, Math.round(room)]); break; }
+          if (Math.abs(room) > 100) {
+            window.__torn.push([+b.dataset.index, Math.round(room)]);
+            break;
+          }
         }
       }
       own.set.call(this, value);

@@ -9,11 +9,11 @@ already be in sys.modules. Only the cells that drive the browser notice
 otherwise.
 """
 
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = ROOT / "python"

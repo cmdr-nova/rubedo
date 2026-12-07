@@ -6,17 +6,15 @@ These scenarios run the helper itself, so they see the protocol the daemon and
 the web client share (robot-docs/browser-view.md).
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json
-from pathlib import Path
 import shutil
 import struct
 import sys
-from typing import Any
 import unittest
+from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -58,7 +56,7 @@ class Viewer:
         self.errors: list[str] = []
         self._stderr: asyncio.Task[None] | None = None
 
-    async def start(self) -> "Viewer":
+    async def start(self) -> Viewer:
         self.process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-u",

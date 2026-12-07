@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import builtins
 from typing import TypedDict, cast
 
@@ -33,20 +31,21 @@ class Webhooks:
         return [
             Hook(item)
             for item in cast(
-                builtins.list[dict[str, object]], await host("webhooks.list", {})
+                "builtins.list[dict[str, object]]", await host("webhooks.list", {})
             )
         ]
 
     async def delivery(self, id: str) -> Record:
-        """Read one accepted payload for this session, even without management permission."""
+        """Read one accepted payload for this session, even without management
+        permission."""
         return Record(
-            cast(dict[str, object], await host("webhooks.delivery", {"id": id}))
+            cast("dict[str, object]", await host("webhooks.delivery", {"id": id}))
         )
 
     async def create(self, name: str, secret: str | None = None) -> Record:
         """Create a signed endpoint; returns a generated secret when omitted."""
         value = cast(
-            _SecretReply,
+            "_SecretReply",
             await host("webhooks.create", {"name": name, "secret": secret}),
         )
         return Record({"hook": Hook(value["hook"]), "secret": value["secret"]})
@@ -55,7 +54,7 @@ class Webhooks:
         self, id: str, *, revision: int, secret: str | None = None
     ) -> Record:
         value = cast(
-            _SecretReply,
+            "_SecretReply",
             await host(
                 "webhooks.rotate", {"id": id, "revision": revision, "secret": secret}
             ),
@@ -67,7 +66,7 @@ class Webhooks:
     ) -> Hook:
         return Hook(
             cast(
-                dict[str, object],
+                "dict[str, object]",
                 await host(
                     "webhooks.configure",
                     {
@@ -83,7 +82,7 @@ class Webhooks:
     async def enable(self, id: str, *, revision: int) -> Hook:
         return Hook(
             cast(
-                dict[str, object],
+                "dict[str, object]",
                 await host("webhooks.enable", {"id": id, "revision": revision}),
             )
         )
@@ -91,7 +90,7 @@ class Webhooks:
     async def disable(self, id: str, *, revision: int) -> Hook:
         return Hook(
             cast(
-                dict[str, object],
+                "dict[str, object]",
                 await host("webhooks.disable", {"id": id, "revision": revision}),
             )
         )
@@ -99,7 +98,7 @@ class Webhooks:
     async def delete(self, id: str, *, revision: int) -> Hook:
         return Hook(
             cast(
-                dict[str, object],
+                "dict[str, object]",
                 await host("webhooks.delete", {"id": id, "revision": revision}),
             )
         )

@@ -7,7 +7,6 @@ real Anthropic upstream declares.
 import base64
 import hashlib
 import json
-from pathlib import Path
 import sqlite3
 import struct
 import sys
@@ -15,6 +14,7 @@ import unittest
 import urllib.error
 import uuid
 import zlib
+from pathlib import Path
 
 import harness
 from harness import (
@@ -28,9 +28,8 @@ from harness import (
     text,
 )
 
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-from albedo_capture import image_size  # noqa: E402
+from albedo_capture import image_size
 
 
 def png(width, height, metadata=b""):
@@ -328,7 +327,10 @@ print('byte overflow preserved')
                 )
                 self.assertIsNone(
                     db.execute(
-                        "SELECT 1 FROM transcript WHERE session=? AND row_class='image_fit'",
+                        (
+                            "SELECT 1 FROM transcript WHERE session=? AND "
+                            "row_class='image_fit'"
+                        ),
                         (session,),
                     ).fetchone()
                 )

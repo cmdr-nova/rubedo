@@ -15,13 +15,12 @@ frames, ``{"status"}`` (or ``{"error"}`` when the daemon did not answer)
 and the raw response body. stdin closing ends the relay.
 """
 
-from __future__ import annotations
-
 import http.client
 import json
 import os
 import struct
 import sys
+from pathlib import Path
 from typing import BinaryIO
 
 TIMEOUT = 60  # seconds a call to the local daemon may take, unless it says
@@ -47,9 +46,9 @@ def write_json(stream: BinaryIO, value: object) -> None:
 
 def record(home: str) -> tuple[int, str] | str:
     """The port and token of this home's daemon, or why there are none."""
-    path = os.path.join(home, "daemon.json")
+    path = Path(home) / "daemon.json"
     try:
-        with open(path, encoding="utf-8") as handle:
+        with path.open(encoding="utf-8") as handle:
             data = json.load(handle)
     except FileNotFoundError:
         return f"no albedo daemon has run here ({path} is missing)"

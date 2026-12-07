@@ -15,7 +15,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 import albedo_shims  # noqa: E402
-
 from harness import Albedo, Provider, exclusive, python, text  # noqa: E402
 
 
@@ -39,7 +38,8 @@ def cell_results(app, session):
 
 
 FAKE_MBX = """#!/bin/sh
-echo "mbx $* sdk=${SDKROOT-unset} cc=${CC-unset} mode=$MBX_CARGO_SHIM_MODE flags=$HOST_CFLAGS"
+echo "mbx $* sdk=${SDKROOT-unset} cc=${CC-unset} \
+mode=$MBX_CARGO_SHIM_MODE flags=$HOST_CFLAGS"
 """
 
 
@@ -52,23 +52,24 @@ class CargoShimTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
 
     def test_cargo_runs_through_mbx_without_what_keeps_builds_apart(self):
-        bin = self.app.workspace / "bin"
-        bin.mkdir()
+        bin_dir = self.app.workspace / "bin"
+        bin_dir.mkdir()
         for name, script in (
             ("mbx", FAKE_MBX),
             ("cc", "#!/bin/sh\n"),
             ("gcc", "#!/bin/sh\n"),
         ):
-            (bin / name).write_text(script)
-            (bin / name).chmod(0o755)
+            (bin_dir / name).write_text(script)
+            (bin_dir / name).chmod(0o755)
         # the shell's compiler under another name, as clang is cc in a nix shell
-        (bin / "clang").symlink_to("cc")
+        (bin_dir / "clang").symlink_to("cc")
         session = self.app.session()
         self.code = (
-            f"path = {str(bin)!r} + ':' + os.environ['PATH']\n"
+            f"path = {str(bin_dir)!r} + ':' + os.environ['PATH']\n"
             "for cc, extra in (('clang', {}), ('clang', {'ALBEDO_NIX_ENV': 'abc'}),\n"
             "                  ('gcc', {'ALBEDO_NIX_ENV': 'abc'})):\n"
-            "    env = {'PATH': path, 'SDKROOT': '/nix/store/x-sdk', 'CC': cc, **extra}\n"
+            "    env = {'PATH': path, 'SDKROOT': '/nix/store/x-sdk', 'CC': cc, "
+            "**extra}\n"
             "    job = run('cargo', 'build', env=env)\n"
             "    await job\n"
             "    print(job.tail().strip())\n"
@@ -102,7 +103,9 @@ FLAKE = """{
       [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ]
       (system: let pkgs = nixpkgs.legacyPackages.${system}; in {
         default = pkgs.mkShell {
-          packages = [ (pkgs.writeShellScriptBin "albedo-nix-probe" "echo probe:$ALBEDO_NIX_MARK") ];
+          packages = [
+            (pkgs.writeShellScriptBin "albedo-nix-probe" "echo probe:$ALBEDO_NIX_MARK")
+          ];
           shellHook = "export ALBEDO_NIX_MARK=from-hook";
         };
       });
@@ -177,8 +180,10 @@ class NixShellTests(unittest.TestCase):
         (workspace / "build" / "output").write_bytes(b"\0" * 1_000_000)
         session = self.app.session(workspace)
         self.code = (
-            "for name, argv in (('first', ['nix', 'develop', '-c', 'albedo-nix-probe']),\n"
-            "                   ('again', ['nix', 'develop', '-c', 'albedo-nix-probe']),\n"
+            "for name, argv in (('first', ['nix', 'develop', '-c', "
+            "'albedo-nix-probe']),\n"
+            "                   ('again', ['nix', 'develop', '-c', "
+            "'albedo-nix-probe']),\n"
             "                   ('eval', ['nix', 'eval', '--raw', '.#marker'])):\n"
             "    job = run(*argv, timeout=900)\n"
             "    await job\n"

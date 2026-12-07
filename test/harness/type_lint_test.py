@@ -13,8 +13,10 @@ class TypeLintTests(unittest.TestCase):
             ("_MISSING = object()", "AL001", 1),
             ("import builtins as b\nMISSING: object = b.object()", "AL001", 2),
             (
-                "from enum import StrEnum as Codes, auto\n"
-                "class Code(Codes):\n    FAILED = auto()",
+                (
+                    "from enum import StrEnum as Codes, auto\n"
+                    "class Code(Codes):\n    FAILED = auto()"
+                ),
                 "AL003",
                 3,
             ),
@@ -24,8 +26,10 @@ class TypeLintTests(unittest.TestCase):
                 3,
             ),
             (
-                "from enum import StrEnum, auto\nclass Code(StrEnum):\n"
-                "    _FAILED = auto()",
+                (
+                    "from enum import StrEnum, auto\nclass Code(StrEnum):\n"
+                    "    _FAILED = auto()"
+                ),
                 "AL003",
                 3,
             ),
@@ -171,8 +175,10 @@ class TypeLintTests(unittest.TestCase):
             ),
             ("from contextlib import suppress\nwith suppress(OSError):\n    pass", []),
             (
-                "from contextlib import suppress\n"
-                "with suppress(Exception):  # noqa: AL010\n    pass",
+                (
+                    "from contextlib import suppress\n"
+                    "with suppress(Exception):  # noqa: AL010\n    pass"
+                ),
                 [],
             ),
         ]
@@ -200,8 +206,10 @@ class TypeLintTests(unittest.TestCase):
                 ["AL012"],
             ),
             (
-                "from pydantic import BaseModel, ConfigDict\n"
-                "class M(BaseModel):\n    model_config = ConfigDict(frozen=True)",
+                (
+                    "from pydantic import BaseModel, ConfigDict\n"
+                    "class M(BaseModel):\n    model_config = ConfigDict(frozen=True)"
+                ),
                 [],
             ),
             ("class Args(TypedDict, total=False):\n    x: int", []),
@@ -214,14 +222,18 @@ class TypeLintTests(unittest.TestCase):
         cases = [
             ("from typing import Annotated\nPath = Annotated[str, 'abs']", ["AL013"]),
             (
-                "from typing import Literal, TypeAlias\n"
-                "State: TypeAlias = Literal['a', 'b']",
+                (
+                    "from typing import Literal, TypeAlias\n"
+                    "State: TypeAlias = Literal['a', 'b']"
+                ),
                 ["AL013"],
             ),
             ("from typing import Annotated\ntype Path = Annotated[str, 'abs']", []),
             (
-                "from typing import Annotated\n"
-                "Path = Annotated[str, 'abs']  # noqa: AL013",
+                (
+                    "from typing import Annotated\n"
+                    "Path = Annotated[str, 'abs']  # noqa: AL013"
+                ),
                 [],
             ),
         ]
@@ -241,8 +253,10 @@ class TypeLintTests(unittest.TestCase):
                 [],
             ),
             (
-                "_MISSING = sentinel('_MISSING')\n"
-                "def f(_MISSING):\n    return _MISSING == 1",
+                (
+                    "_MISSING = sentinel('_MISSING')\n"
+                    "def f(_MISSING):\n    return _MISSING == 1"
+                ),
                 [],
             ),
         ]
@@ -292,7 +306,10 @@ class TypeLintTests(unittest.TestCase):
                 ["AL016"],
             ),
             (
-                "import logging\ndef f():\n    logging.getLogger('uvicorn').setLevel(logging.INFO)",
+                (
+                    "import logging\ndef f():\n"
+                    "    logging.getLogger('uvicorn').setLevel(logging.INFO)"
+                ),
                 [],
             ),
             ("import logging\n_LOGGER = logging.getLogger(LOGGER_NAME)", []),
@@ -304,27 +321,36 @@ class TypeLintTests(unittest.TestCase):
     def test_frozen_hidden_mutable_al018(self) -> None:
         cases = [
             (
-                "from dataclasses import dataclass, field\n"
-                "@dataclass(frozen=True)\nclass C:\n"
-                "    _items: set[int] = field(default_factory=set, init=False)",
+                (
+                    "from dataclasses import dataclass, field\n"
+                    "@dataclass(frozen=True)\nclass C:\n"
+                    "    _items: set[int] = field(default_factory=set, init=False)"
+                ),
                 ["AL018"],
             ),
             (
-                "from dataclasses import dataclass, field\n"
-                "@dataclass(frozen=True)\nclass C:\n"
-                "    _items: dict[str, int] = field(default_factory=dict, init=False)",
+                (
+                    "from dataclasses import dataclass, field\n"
+                    "@dataclass(frozen=True)\nclass C:\n"
+                    "    _items: dict[str, int] = "
+                    "field(default_factory=dict, init=False)"
+                ),
                 ["AL018"],
             ),
             (
-                "from dataclasses import dataclass, field\n"
-                "@dataclass\nclass C:\n"
-                "    _items: set[int] = field(default_factory=set, init=False)",
+                (
+                    "from dataclasses import dataclass, field\n"
+                    "@dataclass\nclass C:\n"
+                    "    _items: set[int] = field(default_factory=set, init=False)"
+                ),
                 [],
             ),
             (
-                "from dataclasses import dataclass, field\n"
-                "@dataclass(frozen=True)\nclass C:\n"
-                "    items: tuple[int, ...] = field(default_factory=tuple)",
+                (
+                    "from dataclasses import dataclass, field\n"
+                    "@dataclass(frozen=True)\nclass C:\n"
+                    "    items: tuple[int, ...] = field(default_factory=tuple)"
+                ),
                 [],
             ),
         ]

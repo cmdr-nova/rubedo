@@ -1,7 +1,5 @@
 """Semantic observations and deliberately explicit actions, on a live CDP page."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import contextlib
@@ -13,15 +11,20 @@ import warnings
 from collections import OrderedDict
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Never, SupportsIndex, Unpack, override
 
-from . import _reported as reported
-from . import hooks, paths, pixels
-from . import javascript as js
-from .capture import CaptureLimits, FrameSession, Reference, capture_frames
-from .errors import (
+from albedo_plugins.browser import _reported as reported
+from albedo_plugins.browser import hooks, paths, pixels
+from albedo_plugins.browser import javascript as js
+from albedo_plugins.browser.capture import (
+    CaptureLimits,
+    FrameSession,
+    Reference,
+    capture_frames,
+)
+from albedo_plugins.browser.errors import (
     ActionOutcomeUnknown,
     BrowserError,
     ConnectionLost,
@@ -35,20 +38,21 @@ from .errors import (
     UnsupportedOperation,
     WaitTimeout,
 )
-from .events import EventOptions, EventScope
-from .observation import (
+from albedo_plugins.browser.events import EventOptions, EventScope
+from albedo_plugins.browser.observation import (
     Node,
     Observation,
     attributes_from_node,
     find,
 )
-from .recovery import PageCDPSession, RecoverySetting
+from albedo_plugins.browser.recovery import PageCDPSession, RecoverySetting
 
 if TYPE_CHECKING:
-    from .session import Browser
-from .transport import JSON, CDPSession, positive
+    from albedo_plugins.browser.session import Browser
+from albedo_plugins.browser.transport import JSON, CDPSession, positive
 
-# CALIBRATION frames learn how much each block moves on its own, then FLOOR frames measure the noise floor.
+# CALIBRATION frames learn how much each block moves on its own, then FLOOR
+# frames measure the noise floor.
 CALIBRATION = 4
 FLOOR = 3
 CALIBRATION_STEP = 0.2
@@ -83,7 +87,7 @@ def _key_definition(key: str) -> tuple[int, str]:
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class Page:
@@ -282,7 +286,10 @@ class Page:
         if not self.attached:
             failure = self.cdp.connection._closed
             raise ConnectionLost(
-                "This page handle is detached or disconnected; use await page.reattach().",
+                (
+                    "This page handle is detached or disconnected; "
+                    "use await page.reattach()."
+                ),
                 target_id=self.target_id,
                 recovery="await page.reattach()",
                 connection_error=failure.to_dict() if failure else None,
@@ -295,7 +302,8 @@ class Page:
         restore_settings: bool = True,
         max_message_bytes: int | None = None,
     ) -> Page:
-        """Recover this exact target and Python object, without navigating or retrying actions.
+        """Recover this exact target and Python object, without navigating or
+        retrying actions.
 
         Reopens a lost browser socket when needed, retaining headers and process
         ownership. Other tabs on that socket require their own explicit reattach.
@@ -315,13 +323,15 @@ class Page:
             async with asyncio.timeout(timeout):
                 # The browser lock serializes connection replacement, attaching,
                 # disconnecting and closing. Then serialize with actions/settings.
-                async with self.browser._lifecycle_lock:
-                    async with self._lock:
-                        async with self._settings_lock:
-                            return await self._reattach_locked(
-                                restore_settings=restore_settings,
-                                max_message_bytes=max_message_bytes,
-                            )
+                async with (
+                    self.browser._lifecycle_lock,
+                    self._lock,
+                    self._settings_lock,
+                ):
+                    return await self._reattach_locked(
+                        restore_settings=restore_settings,
+                        max_message_bytes=max_message_bytes,
+                    )
         except TimeoutError as exc:
             raise RecoveryError(
                 "Reattachment exceeded its deadline; no action was replayed.",
@@ -348,14 +358,18 @@ class Page:
             and max_message_bytes != connection.max_message_bytes
         ):
             raise ValueError(
-                "Changing max_message_bytes requires a lost or explicitly disconnected browser socket"
+                "Changing max_message_bytes requires a lost or explicitly "
+                "disconnected browser socket"
             )
         if self.attached:
             return self
         other = self.browser._pages.get(self.target_id)
         if other is not None and other is not self:
             raise RecoveryError(
-                "Another page handle now owns this target's attachment; use that handle.",
+                (
+                    "Another page handle now owns this target's attachment; "
+                    "use that handle."
+                ),
                 target_id=self.target_id,
             )
         receipt: JSON = {
@@ -404,7 +418,10 @@ class Page:
                 ):
                     self._destroyed = True
                     raise TargetGone(
-                        "The target closed during reattachment; no replacement was created.",
+                        (
+                            "The target closed during reattachment; "
+                            "no replacement was created."
+                        ),
                         target_id=self.target_id,
                     ) from exc
                 raise
@@ -426,7 +443,10 @@ class Page:
                         )
                     except BrowserError as exc:
                         raise RecoveryError(
-                            "Emulation restoration failed; this handle remains detached.",
+                            (
+                                "Emulation restoration failed; "
+                                "this handle remains detached."
+                            ),
                             target_id=self.target_id,
                             failed_method=item["method"],
                             restored_methods=list(receipt["restored_methods"]),
@@ -460,7 +480,7 @@ class Page:
             )
             self._invalidate()
             # Bounded cleanup survives repeated interruption. Never close the tab.
-            from .launch import _finish_cleanup
+            from albedo_plugins.browser.launch import _finish_cleanup
 
             async def cleanup() -> None:
                 await self._stop_tasks()
@@ -505,7 +525,8 @@ class Page:
             await asyncio.gather(*tasks)
         frames: dict[str, JSON] = {}
         routes: dict[str, str | None] = {}
-        # Root target first; an OOPIF's own session takes precedence over its placeholder.
+        # Root target first; an OOPIF's own session takes precedence over its
+        # placeholder.
         states = sorted(
             self._sessions.values(),
             key=lambda s: s.cdp.session_id != self.cdp.session_id,
@@ -674,7 +695,7 @@ class Page:
     @asynccontextmanager
     async def _resolved(
         self, ref: str | Node
-    ) -> AsyncGenerator[tuple[str, Reference, FrameSession, str, JSON], None]:
+    ) -> AsyncGenerator[tuple[str, Reference, FrameSession, str, JSON]]:
         key, record, state = self._ref(ref)
         object_id: str | None = None
         try:
@@ -737,7 +758,7 @@ class Page:
     @asynccontextmanager
     async def _action(
         self, action: str, ref: str | Node | None = None
-    ) -> AsyncGenerator[JSON, None]:
+    ) -> AsyncGenerator[JSON]:
         async with self._lock:
             self._check()
             receipt: JSON = {
@@ -760,7 +781,10 @@ class Page:
                 receipt["finished_at"] = now()
                 if receipt["may_have_executed"] and isinstance(exc, Exception):
                     raise ActionOutcomeUnknown(
-                        "Action may have happened. Observe application state before retrying.",
+                        (
+                            "Action may have happened. "
+                            "Observe application state before retrying."
+                        ),
                         receipt=copy.deepcopy(receipt),
                         cause=exc.to_dict()
                         if isinstance(exc, BrowserError)
@@ -768,7 +792,8 @@ class Page:
                     ) from exc
                 if receipt["may_have_executed"]:
                     exc.add_note(
-                        "Browser input may have been dispatched; inspect page.last_action and observe before retrying."
+                        "Browser input may have been dispatched; "
+                        "inspect page.last_action and observe before retrying."
                     )
                 raise
 
@@ -780,7 +805,8 @@ class Page:
         frame_id: str | None = None,
         timeout: float | None = None,
     ) -> Any:
-        """Evaluate an expression, function, or statement body; await promises; return data.
+        """Evaluate an expression, function, or statement body; await promises;
+        return data.
 
         This is a raw escape hatch: it may mutate the page and bypasses action locking.
         Explicitly invoke functions taking arguments in the supplied expression.
@@ -788,7 +814,10 @@ class Page:
         self._check()
         cdp = self.cdp
         params: JSON = {
-            "expression": f"(async () => {{ const v = ({expression}\n); return typeof v === 'function' ? await v() : await v; }})()",
+            "expression": (
+                f"(async () => {{ const v = ({expression}\n); "
+                "return typeof v === 'function' ? await v() : await v; })()"
+            ),
             "returnByValue": True,
             "awaitPromise": True,
         }
@@ -866,7 +895,8 @@ class Page:
         state: str = "present",
         **query: Any,
     ) -> Node | None:
-        """Poll semantic state; no input is dispatched. 'absent' requires full coverage."""
+        """Poll semantic state; no input is dispatched. 'absent' requires full
+        coverage."""
         positive(timeout, "timeout")
         positive(interval, "interval")
         if state not in {"present", "absent"}:
@@ -1014,7 +1044,8 @@ class Page:
                 or box[7] <= box[1]
             ):
                 raise UnsupportedOperation(
-                    "Rotated, mirrored or perspective-transformed cross-process frames are not supported."
+                    "Rotated, mirrored or perspective-transformed "
+                    "cross-process frames are not supported."
                 )
             size = self._value(
                 await state.cdp.send(
@@ -1241,7 +1272,10 @@ class Page:
         ]
         if len(matches) != 1:
             raise SelectionError(
-                f"Expected one button or link containing {text!r}, found {len(matches)}.",
+                (
+                    f"Expected one button or link containing {text!r}, "
+                    f"found {len(matches)}."
+                ),
                 matches=matches[:10],
                 observation_complete=observation["coverage"].get("complete", False),
             )
@@ -1276,53 +1310,58 @@ class Page:
     async def fill(self, ref: str | Node, text: str) -> JSON:
         if not isinstance(text, str):
             raise TypeError("text must be a string")
-        async with self._action("fill", ref) as receipt:
-            async with self._resolved(ref) as (key, record, state, obj, status):
-                if status["disabled"] or status["readonly"] or not status["visible"]:
-                    held = [
-                        name
-                        for name, value in (
-                            ("disabled", status["disabled"]),
-                            ("read-only", status["readonly"]),
-                            ("not visible", not status["visible"]),
-                        )
-                        if value
-                    ]
-                    raise NotActionable(
-                        f"Field is {' and '.join(held)}.",
-                        ref=key,
-                        disabled=status["disabled"],
-                        readonly=status["readonly"],
+        async with (
+            self._action("fill", ref) as receipt,
+            self._resolved(ref) as (key, record, state, obj, status),
+        ):
+            if status["disabled"] or status["readonly"] or not status["visible"]:
+                held = [
+                    name
+                    for name, value in (
+                        ("disabled", status["disabled"]),
+                        ("read-only", status["readonly"]),
+                        ("not visible", not status["visible"]),
                     )
-                supported = (
-                    status["tag"] == "textarea"
-                    or status["editable"]
-                    or (
-                        status["tag"] == "input"
-                        and status["type"]
-                        in {"text", "search", "url", "tel", "email", "password"}
-                    )
+                    if value
+                ]
+                raise NotActionable(
+                    f"Field is {' and '.join(held)}.",
+                    ref=key,
+                    disabled=status["disabled"],
+                    readonly=status["readonly"],
                 )
-                if not supported:
-                    raise UnsupportedOperation(
-                        "fill supports text-like inputs, textarea and contenteditable only.",
-                        tag=status["tag"],
-                        type=status["type"],
-                    )
-                receipt["may_have_executed"] = True
-                if not await self._call(state.cdp, obj, js.SELECT_TEXT):
-                    raise NotActionable("Could not focus and select the field.")
-                if text:
-                    await state.cdp.send("Input.insertText", {"text": text})
-                else:
-                    await self._key(state.cdp, "Backspace")
-                actual = await self._call(state.cdp, obj, js.READ_VALUE)
-                if actual != text:
-                    raise BrowserError(
-                        "Field value did not match after input; no retry was attempted.",
-                        expected_length=len(text),
-                        actual_length=len(str(actual)),
-                    )
+            supported = (
+                status["tag"] == "textarea"
+                or status["editable"]
+                or (
+                    status["tag"] == "input"
+                    and status["type"]
+                    in {"text", "search", "url", "tel", "email", "password"}
+                )
+            )
+            if not supported:
+                raise UnsupportedOperation(
+                    (
+                        "fill supports text-like inputs, textarea and "
+                        "contenteditable only."
+                    ),
+                    tag=status["tag"],
+                    type=status["type"],
+                )
+            receipt["may_have_executed"] = True
+            if not await self._call(state.cdp, obj, js.SELECT_TEXT):
+                raise NotActionable("Could not focus and select the field.")
+            if text:
+                await state.cdp.send("Input.insertText", {"text": text})
+            else:
+                await self._key(state.cdp, "Backspace")
+            actual = await self._call(state.cdp, obj, js.READ_VALUE)
+            if actual != text:
+                raise BrowserError(
+                    "Field value did not match after input; no retry was attempted.",
+                    expected_length=len(text),
+                    actual_length=len(str(actual)),
+                )
         return copy.deepcopy(receipt)
 
     @reported("browser.select", {"ref": "ref", "value": "value"})
@@ -1330,28 +1369,30 @@ class Page:
         """Choose the option whose value, or failing that label, is `value`."""
         if not isinstance(value, str):
             raise TypeError("value must be a string")
-        async with self._action("select", ref) as receipt:
-            async with self._resolved(ref) as (key, record, state, obj, status):
-                if status["tag"] != "select":
-                    raise UnsupportedOperation(
-                        "select works on a <select> element only.", tag=status["tag"]
-                    )
-                if status["disabled"] or not status["visible"]:
-                    raise NotActionable(
-                        "Select is disabled."
-                        if status["disabled"]
-                        else "Select is not visible.",
-                        ref=key,
-                    )
-                chosen = await self._call(
-                    state.cdp, obj, js.SELECT_OPTION, arguments=[{"value": value}]
+        async with (
+            self._action("select", ref) as receipt,
+            self._resolved(ref) as (key, record, state, obj, status),
+        ):
+            if status["tag"] != "select":
+                raise UnsupportedOperation(
+                    "select works on a <select> element only.", tag=status["tag"]
                 )
-                if not chosen.get("found"):
-                    raise NotActionable(
-                        "No option has that value or label.", ref=key, **chosen
-                    )
-                receipt["may_have_executed"] = True
-                receipt["selected"] = chosen
+            if status["disabled"] or not status["visible"]:
+                raise NotActionable(
+                    "Select is disabled."
+                    if status["disabled"]
+                    else "Select is not visible.",
+                    ref=key,
+                )
+            chosen = await self._call(
+                state.cdp, obj, js.SELECT_OPTION, arguments=[{"value": value}]
+            )
+            if not chosen.get("found"):
+                raise NotActionable(
+                    "No option has that value or label.", ref=key, **chosen
+                )
+            receipt["may_have_executed"] = True
+            receipt["selected"] = chosen
         return copy.deepcopy(receipt)
 
     async def _key(self, cdp: CDPSession, key: str) -> None:
@@ -1391,7 +1432,9 @@ class Page:
 
     @reported("browser.type", {"text": "text", "ref": "ref"})
     async def type(self, text: str, *, ref: str | Node | None = None) -> JSON:
-        """Unlike fill, nothing is selected or replaced first, and the focused element may be any editable one, such as a canvas app's hidden textarea."""
+        """Unlike fill, nothing is selected or replaced first, and the focused
+        element may be any editable one, such as a canvas app's hidden
+        textarea."""
         if not isinstance(text, str) or not text:
             raise ValueError("text must be a nonempty string")
         return await self._keyboard(
@@ -1484,7 +1527,8 @@ class Page:
         scale: float = 1,
         max_pixels: int = 16_000_000,
     ) -> Path:
-        """A clip is (x, y, width, height) in viewport coordinates, as click takes. scale=3 enlarges small text."""
+        """A clip is (x, y, width, height) in viewport coordinates, as click
+        takes. scale=3 enlarges small text."""
         self._check()
         if max_pixels < 1:
             raise ValueError("max_pixels must be positive")
@@ -1520,7 +1564,8 @@ class Page:
         ratio = await self.evaluate("devicePixelRatio")
         if width * height * ratio * ratio > max_pixels:
             raise UnsupportedOperation(
-                "Screenshot exceeds pixel budget; use a viewport capture or raise max_pixels."
+                "Screenshot exceeds pixel budget; "
+                "use a viewport capture or raise max_pixels."
             )
         data = (await self.cdp.send("Page.captureScreenshot", params))["data"]
         destination = (
@@ -1554,7 +1599,8 @@ class Page:
         self._check()
         if not self.owned and not allow_existing:
             raise UnsupportedOperation(
-                "This tab was not created by this connection; pass allow_existing=True to explicitly close it."
+                "This tab was not created by this connection; "
+                "pass allow_existing=True to explicitly close it."
             )
         await self.browser.cdp.send("Target.closeTarget", {"targetId": self.target_id})
         self._invalidate(destroyed=True)
@@ -1564,5 +1610,6 @@ class Page:
     @override
     def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise TypeError(
-            "Live pages cannot be saved; save page.descriptor() and ordinary observations."
+            "Live pages cannot be saved; "
+            "save page.descriptor() and ordinary observations."
         )

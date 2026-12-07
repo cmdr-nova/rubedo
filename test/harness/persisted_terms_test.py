@@ -10,20 +10,18 @@ compared with what the same build decoded with every module loaded
 (robot-docs/migrations.md, "Persisted terms").
 
 The fixtures under apps/albedo/test/fixtures/persisted-terms were recorded before any
-module moved, by apps/albedo/test/albedo/manual/record_persisted_terms.gleam and this file's
-`--record`. Do not re-record them to make a rename pass: a changed
+module moved, by apps/albedo/test/albedo/manual/record_persisted_terms.gleam and this
+file's `--record`. Do not re-record them to make a rename pass: a changed
 constructor name, field order, or arity must fail here.
 """
 
-from __future__ import annotations
-
 import base64
 import concurrent.futures
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))
@@ -132,8 +130,10 @@ def show(encoded: str) -> str:
             "erl",
             "-noshell",
             "-eval",
-            f'io:format("~p", [binary_to_term(base64:decode(<<"{encoded}">>))]),'
-            " halt().",
+            (
+                f'io:format("~p", [binary_to_term(base64:decode(<<"{encoded}">>))]),'
+                " halt()."
+            ),
         ],
         capture_output=True,
         text=True,
@@ -154,7 +154,7 @@ class PersistedTermsTest(unittest.TestCase):
             decoded = list(
                 pool.map(lambda case: decode(case[0], case[1], load_all=False), cases)
             )
-        for (family, fixture), actual in zip(cases, decoded):
+        for (family, fixture), actual in zip(cases, decoded, strict=True):
             with self.subTest(family=family, fixture=fixture.name):
                 expected = base64.b64encode(
                     expected_path(fixture).read_bytes()
@@ -173,7 +173,7 @@ def record() -> None:
         decoded = list(
             pool.map(lambda case: decode(case[0], case[1], load_all=True), cases)
         )
-    for (_, fixture), encoded in zip(cases, decoded):
+    for (_, fixture), encoded in zip(cases, decoded, strict=True):
         term = show(encoded)
         if term.startswith(("{crashed", "{error", "none")):
             raise SystemExit(f"{fixture}: the decoder refused it: {term}")

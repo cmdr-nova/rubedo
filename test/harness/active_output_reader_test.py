@@ -6,10 +6,10 @@ same-length replacement or a clean EOF cannot satisfy the assertions.
 
 import io
 import json
-from pathlib import Path
 import sys
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))

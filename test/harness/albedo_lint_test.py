@@ -66,7 +66,8 @@ class TextScalarsTests(unittest.TestCase):
                     "pub fn b(t: String) -> String {\n  t |> string.slice(0, 5)\n}"
                 ),
                 "src/albedo/session/c.gleam": module(
-                    "pub fn c(t: List(String)) -> List(Int) {\n  list.map(t, string.length)\n}",
+                    "pub fn c(t: List(String)) -> List(Int) {\n"
+                    "  list.map(t, string.length)\n}",
                     "import gleam/list\nimport gleam/string\n",
                 ),
                 "src/albedo/session/d.gleam": module(
@@ -121,7 +122,8 @@ class TextScalarsTests(unittest.TestCase):
                     "pub fn x(t: String) -> Int {\n  string.length(t)\n}"
                 ),
                 "src/albedo/session/e.gleam": module(
-                    "pub fn e(t: String) -> String {\n  string.trim(t) <> string.uppercase(t)\n}"
+                    "pub fn e(t: String) -> String {\n"
+                    "  string.trim(t) <> string.uppercase(t)\n}"
                 ),
             }
         )
@@ -133,16 +135,23 @@ class ClockTests(unittest.TestCase):
         found = lint(
             {
                 "packages/albedo_clock/gleam.toml": 'name = "albedo_clock"\n',
-                "packages/albedo_clock/src/albedo_clock.gleam": '@external(erlang, "erlang", "system_time")\n'
-                "fn system_time(unit: Int) -> Int\n",
+                "packages/albedo_clock/src/albedo_clock.gleam": (
+                    '@external(erlang, "erlang", "system_time")\n'
+                    "fn system_time(unit: Int) -> Int\n"
+                ),
                 "packages/albedo_ports/gleam.toml": 'name = "albedo_ports"\n',
-                "packages/albedo_ports/src/albedo_ports.gleam": '@external(erlang, "erlang", "monotonic_time")\n'
-                "fn monotonic(unit: Int) -> Int\n",
-                "src/albedo/session/f.gleam": '@external(erlang, "os", "system_time")\n'
-                "fn now(unit: Int) -> Int\n",
+                "packages/albedo_ports/src/albedo_ports.gleam": (
+                    '@external(erlang, "erlang", "monotonic_time")\n'
+                    "fn monotonic(unit: Int) -> Int\n"
+                ),
+                "src/albedo/session/f.gleam": (
+                    '@external(erlang, "os", "system_time")\nfn now(unit: Int) -> Int\n'
+                ),
                 "src/albedo/session/g.gleam": "import gleam/time/timestamp\n\n" + CLEAN,
-                "src/albedo/session/h.gleam": '@external(erlang, "erlang", "binary_to_list")\n'
-                "fn chars(text: String) -> List(Int)\n",
+                "src/albedo/session/h.gleam": (
+                    '@external(erlang, "erlang", "binary_to_list")\n'
+                    "fn chars(text: String) -> List(Int)\n"
+                ),
             }
         )
         self.assertEqual(
@@ -160,17 +169,23 @@ class ClockTests(unittest.TestCase):
 class TableOwnershipTests(unittest.TestCase):
     OWNER = (
         "src/albedo_ext_alpha/ledger.gleam",
-        'pub const tables = ["cells"]\n'
-        'pub const schema = "CREATE TABLE IF NOT EXISTS cells (id TEXT);"\n'
-        'pub const read = "SELECT id FROM cells"\n',
+        (
+            'pub const tables = ["cells"]\n'
+            'pub const schema = "CREATE TABLE IF NOT EXISTS cells (id TEXT);"\n'
+            'pub const read = "SELECT id FROM cells"\n'
+        ),
     )
 
     def test_other_modules_naming_an_extension_table_are_flagged(self):
         found = lint(
             {
                 self.OWNER[0]: self.OWNER[1],
-                "src/albedo/session/storage.gleam": 'pub const q = "SELECT id FROM cells"\n',
-                "src/albedo_ext_mail/ledger.gleam": 'pub const q = "DELETE FROM\n  cells WHERE id = ?"\n',
+                "src/albedo/session/storage.gleam": (
+                    'pub const q = "SELECT id FROM cells"\n'
+                ),
+                "src/albedo_ext_mail/ledger.gleam": (
+                    'pub const q = "DELETE FROM\n  cells WHERE id = ?"\n'
+                ),
             }
         )
         self.assertEqual(
@@ -192,7 +207,9 @@ class TableOwnershipTests(unittest.TestCase):
         found = lint(
             {
                 self.OWNER[0]: self.OWNER[1],
-                "src/albedo/session/other.gleam": 'pub const q = "SELECT id FROM cells_archive JOIN sessions"\n',
+                "src/albedo/session/other.gleam": (
+                    'pub const q = "SELECT id FROM cells_archive JOIN sessions"\n'
+                ),
                 "test/harness/t_test.gleam": 'pub const q = "SELECT id FROM cells"\n',
             }
         )

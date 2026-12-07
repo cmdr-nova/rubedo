@@ -5,14 +5,14 @@ extension adds is forgotten until someone remembers to add it. The check reads
 the schema, so it covers a table nobody has listed yet.
 """
 
-from contextlib import closing
 import json
-from pathlib import Path
 import sqlite3
 import threading
 import unittest
-import urllib.parse
 import urllib.error
+import urllib.parse
+from contextlib import closing
+from pathlib import Path
 
 from harness import (
     Albedo,
@@ -259,7 +259,8 @@ STUBBORN = (
 )
 
 
-# exclusive: cold boots without spares or the zygote, through an interpreter startup hook
+# exclusive: cold boots without spares or the zygote, through an interpreter startup
+# hook
 @exclusive
 class KernelDeleteTests(unittest.TestCase):
     gate: Path

@@ -6,8 +6,6 @@ reads creds.json. A runtime is reached through the ssh-over-websocket proxy
 Colab exposes, run as ssh's ProxyCommand by `albedo_ws` (see `connect`).
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json
@@ -39,7 +37,8 @@ REFUSALS = {
 
 
 class ColabError(RuntimeError):
-    """A Google Colab operation failed; `status` is the HTTP status, if there was one."""
+    """A Google Colab operation failed; `status` is the HTTP status, if there
+    was one."""
 
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
@@ -111,7 +110,8 @@ class ColabStatus(Record):
 
     @override
     def __str__(self) -> str:
-        head = f"Colab Status: {'authenticated' if self.get('authenticated') else 'unauthenticated'}"
+        state = "authenticated" if self.get("authenticated") else "unauthenticated"
+        head = f"Colab Status: {state}"
         if self.get("email"):
             head += f" ({self['email']})"
         lines = [head, f"Active instances: {self.get('active', 0)}"]
@@ -273,14 +273,18 @@ HostErrorType: type[Exception] = Exception
 async def _account() -> dict[str, str]:
     """The signed-in account: `access` token and `email`, refreshed by the daemon."""
     try:
-        return cast(dict[str, str], await cast(Host, host_call)("colab.account", {}))
+        return cast(
+            "dict[str, str]", await cast("Host", host_call)("colab.account", {})
+        )
     except HostErrorType as error:
         raise ColabError(str(error)) from error
 
 
 async def _route() -> albedo_proxy.Route | None:
     try:
-        return albedo_proxy.Route.parse(await cast(Host, host_call)("colab.route", {}))
+        return albedo_proxy.Route.parse(
+            await cast("Host", host_call)("colab.route", {})
+        )
     except (HostErrorType, ValueError) as error:
         raise ColabError(str(error)) from error
 
@@ -305,7 +309,9 @@ def _send(
         with error:
             return error.code, error.read()
     except urllib.error.URLError as error:
-        raise ColabError(f"network error connecting to Colab at {url}: {error.reason}")
+        raise ColabError(
+            f"network error connecting to Colab at {url}: {error.reason}"
+        ) from error
 
 
 def _plain(body: bytes) -> str:
@@ -546,7 +552,8 @@ def _ssh_key(path: str | None) -> tuple[str | None, str]:
                 encoding="utf-8"
             ).strip()
     raise ColabError(
-        "no ssh public key found; create one with `ssh-keygen -t ed25519` or pass ssh_key="
+        "no ssh public key found; create one with `ssh-keygen -t ed25519` "
+        "or pass ssh_key="
     )
 
 
@@ -763,7 +770,8 @@ def _pull(
                 have += len(chunk)
         if total is not None and have != total:
             raise ColabError(
-                f"incomplete Colab download: got {have} of {total} bytes; retry to resume"
+                f"incomplete Colab download: got {have} of {total} bytes; "
+                "retry to resume"
             )
     return local
 

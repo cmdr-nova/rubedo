@@ -94,9 +94,9 @@ class Handler(BaseHTTPRequestHandler):
 
     @property
     def auth_server(self) -> AuthServer:
-        return cast(AuthServer, self.server)
+        return cast("AuthServer", self.server)
 
-    def log_message(self, format, *args):
+    def log_message(self, *args, **kwargs):
         pass
 
     def do_GET(self):

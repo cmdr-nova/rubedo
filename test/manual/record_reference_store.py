@@ -2,9 +2,10 @@
 
 Runs two turns on the reference build that test/reference-daemon.sh pins: one
 that calls Python and one that answers, each reporting usage. It then changes
-AGENTS.md and reloads, so the session pins the prompt its turns used, and leaves three inputs waiting in a
-second session's inbox (the first carrying an image) by refusing their
-transcript rows while they are submitted. Then it stops the daemon and writes
+AGENTS.md and reloads, so the session pins the prompt its turns used, and
+leaves three inputs waiting in a second session's inbox (the first carrying an
+image) by refusing their transcript rows while they are submitted. Then it stops
+the daemon and writes
 a compacted copy of its store, without that refusal, to
 apps/albedo/test/fixtures/reference-store/albedo.sqlite. Tests read that copy
 as a store an older release left behind, so current code is never what wrote
@@ -94,6 +95,7 @@ def main() -> None:
                     {"kind": "message", "text": "second old input"},
                     {"kind": "message", "text": "third old input"},
                 ),
+                strict=True,
             ):
                 path = f"/sessions/{waiting}/inputs/{input_id}"
                 with app.api(path, intent, method="PUT") as response:

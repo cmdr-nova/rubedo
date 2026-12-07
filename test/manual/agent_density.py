@@ -5,16 +5,12 @@ Run with nix develop -c python3 test/manual/agent_density.py --agents 50
 The default keeps kernels resident; --idle-seconds and --settle test reaping.
 """
 
-from __future__ import annotations
-
-import collections
-import os
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+import collections
 import ctypes
 import json
 import math
-from pathlib import Path
+import os
 import platform
 import sqlite3
 import struct
@@ -22,6 +18,8 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
@@ -396,7 +394,9 @@ def main():
                 started = time.perf_counter()
                 app.prompt(sessions[index % len(sessions)], prompt).close()
                 with condition:
-                    if not condition.wait_for(lambda: prompt in finished, timeout=60):
+                    if not condition.wait_for(
+                        lambda p=prompt: p in finished, timeout=60
+                    ):
                         raise AssertionError("first cell result timed out")
                     latencies.append((finished[prompt] - started) * 1000)
                 app.idle(sessions[index % len(sessions)])

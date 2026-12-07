@@ -9,7 +9,6 @@ remapped position, a shell capture found by its history position, a fold's
 expansion, the moved memory note, and a new turn.
 """
 
-from contextlib import closing
 import base64
 import hashlib
 import hmac
@@ -25,6 +24,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 
@@ -45,12 +45,12 @@ from _transfer_support import (
 from harness import (
     Albedo,
     Provider,
+    conversation,
     operation_id,
     peer_daemon,
     python,
     text,
     wait_until,
-    conversation,
 )
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
@@ -611,7 +611,8 @@ class ActivationTests(unittest.TestCase):
             db.execute(
                 "CREATE TRIGGER interrupt_import BEFORE INSERT ON transcript "
                 f"WHEN NEW.session = {session_literal} "
-                "AND (SELECT count(*) FROM transcript WHERE session = NEW.session) >= 1024 "
+                "AND (SELECT count(*) FROM transcript WHERE session = NEW.session) >= "
+                "1024 "
                 f"BEGIN SELECT RAISE(ABORT, '{checkpoint}'); END"
             )
 
@@ -667,7 +668,10 @@ class ActivationTests(unittest.TestCase):
             path = self.target.home / "albedo.sqlite"
             with closing(sqlite3.connect(path)) as db:
                 db.execute(
-                    "UPDATE transfers SET state='installing' WHERE id=? AND role='import'",
+                    (
+                        "UPDATE transfers SET state='installing' WHERE id=? AND "
+                        "role='import'"
+                    ),
                     (transfer,),
                 )
                 db.execute(
@@ -738,7 +742,10 @@ class ActivationTests(unittest.TestCase):
         # before staged secrets reads the secret column as the key.
         index, segment = find_segment(manifest, "webhooks", "webhook_hooks")
         self.assertNotIn(secret.encode(), segments[index])
-        hooks = [dict(zip(segment["columns"], row)) for row in rows(segments[index])]
+        hooks = [
+            dict(zip(segment["columns"], row, strict=True))
+            for row in rows(segments[index])
+        ]
         self.assertEqual([row["enabled"] for row in hooks], [0])
         # What such a daemon exports: the key itself, turned on, with no
         # column marking a reference.

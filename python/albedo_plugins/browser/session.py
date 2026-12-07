@@ -1,23 +1,32 @@
 """Browser ownership, target routing and explicit event scopes."""
 
-from __future__ import annotations
-
 import asyncio
+import contextlib
 import json
 import os
 from pathlib import Path
-from typing import Never, SupportsIndex, TYPE_CHECKING, Unpack, override
+from typing import TYPE_CHECKING, Never, SupportsIndex, Unpack, override
 from urllib.parse import urlsplit, urlunsplit
 
-from . import hooks
-from .errors import BrowserError, ConnectionLost, TargetGone, UnsupportedOperation
-from .events import EventOptions, EventScope
-from .page import Page
-from .transport import CDPSession, Connection, DEFAULT_MAX_MESSAGE_BYTES, JSON, positive
-
+from albedo_plugins.browser import hooks
+from albedo_plugins.browser.errors import (
+    BrowserError,
+    ConnectionLost,
+    TargetGone,
+    UnsupportedOperation,
+)
+from albedo_plugins.browser.events import EventOptions, EventScope
+from albedo_plugins.browser.page import Page
+from albedo_plugins.browser.transport import (
+    DEFAULT_MAX_MESSAGE_BYTES,
+    JSON,
+    CDPSession,
+    Connection,
+    positive,
+)
 
 if TYPE_CHECKING:
-    from .launch import OwnedChrome
+    from albedo_plugins.browser.launch import OwnedChrome
 
 
 class Browser:
@@ -75,11 +84,10 @@ class Browser:
             if page is not None and not page._destroyed:
                 if page.attached:
                     return page
-                async with page._lock:
-                    async with page._settings_lock:
-                        return await page._reattach_locked(
-                            restore_settings=True, max_message_bytes=None
-                        )
+                async with page._lock, page._settings_lock:
+                    return await page._reattach_locked(
+                        restore_settings=True, max_message_bytes=None
+                    )
             return await self._attach_new(target_id, owned=owned, prerender=prerender)
 
     async def _attach_target(
@@ -146,7 +154,7 @@ class Browser:
             self._pages.pop(target_id, None)
             page._invalidate()
             await page._stop_tasks()
-            try:
+            try:  # noqa: SIM105
                 await self.cdp.send(
                     "Target.detachFromTarget",
                     {"sessionId": tab or sid},
@@ -182,7 +190,8 @@ class Browser:
         return page
 
     async def new_context(self) -> str:
-        """Create isolated session storage. Dispose explicitly; disconnect leaves it alive."""
+        """Create isolated session storage. Dispose explicitly; disconnect
+        leaves it alive."""
         context = (await self.cdp.send("Target.createBrowserContext"))[
             "browserContextId"
         ]
@@ -249,7 +258,8 @@ class Browser:
 
     @property
     def pid(self) -> int | None:
-        """Launched PID (retained for diagnostics after close), or None for connect()."""
+        """Launched PID (retained for diagnostics after close), or None for
+        connect()."""
         return self._owner.process.pid if self._owner and self._owner.process else None
 
     @property
@@ -265,10 +275,9 @@ class Browser:
         owner = self._owner
         try:
             if owner is not None and not self._connection.closed:
-                try:
+                # Closing the browser can close the socket before its reply.
+                with contextlib.suppress(BrowserError):
                     await self.cdp.send("Browser.close", timeout=2)
-                except BrowserError:
-                    pass  # Closing the browser can close the socket before its reply.
                 await owner.wait(2)
         finally:
             try:
@@ -283,7 +292,7 @@ class Browser:
         Attached browsers are never terminated. Idempotent, including concurrent
         close calls. Cancellation propagates after bounded cleanup completes.
         """
-        from .launch import _finish_cleanup
+        from albedo_plugins.browser.launch import _finish_cleanup
 
         if self._close_task is None or (
             self._close_task.done()
@@ -339,7 +348,8 @@ async def connect(
         discovery = urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
 
         def _get_discovery() -> str:
-            import urllib.request  # one GET at connect time; not worth every kernel's boot
+            # One GET at connect time; not worth every kernel's boot.
+            import urllib.request
 
             req = urllib.request.Request(discovery, headers=headers or {})
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -351,8 +361,10 @@ async def connect(
             ws_url = await asyncio.to_thread(_get_discovery)
         except Exception as exc:
             raise ConnectionLost(
-                "CDP discovery failed. Start Chrome with a dedicated debugging profile, "
-                "or supply a browser WebSocket URL.",
+                (
+                    "CDP discovery failed. Start Chrome with a dedicated "
+                    "debugging profile, or supply a browser WebSocket URL."
+                ),
                 cause=type(exc).__name__,
             ) from exc
         # Never forward caller-supplied credentials to an arbitrary discovery hostname.
@@ -362,7 +374,8 @@ async def connect(
             or (parsed.scheme == "https" and discovered.scheme != "wss")
         ):
             raise ConnectionLost(
-                "Discovery returned a different host; use its explicit WebSocket URL with appropriate credentials."
+                "Discovery returned a different host; use its explicit "
+                "WebSocket URL with appropriate credentials."
             )
     if "/devtools/page/" in ws_url:
         raise ValueError(

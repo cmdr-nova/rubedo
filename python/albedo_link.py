@@ -22,9 +22,8 @@ owner tells a kernel that native code is holding, or a stopped process, from
 one that is merely busy (robot-docs/kernel.md, "wedges").
 """
 
-from __future__ import annotations
-
 import collections
+import contextlib
 import hashlib
 import hmac
 import json
@@ -34,6 +33,7 @@ import struct
 import threading
 import time
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import BinaryIO
 
 import albedo_identity
@@ -383,7 +383,7 @@ class SocketLink:
         """Send a kept clip's parts again for cell `id`; a clip no longer kept
         reaches the owner as an image error."""
         try:
-            with open(self._kept_path(digest), "rb") as kept:
+            with Path(self._kept_path(digest)).open("rb") as kept:
                 data = kept.read()
         except OSError:
             return
@@ -419,7 +419,7 @@ class SocketLink:
         try:
             os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
             part = f"{path}.{threading.get_ident()}"
-            with open(part, "wb") as kept:
+            with Path(part).open("wb") as kept:
                 kept.write(data)
             os.replace(part, path)
         except OSError:
@@ -428,10 +428,8 @@ class SocketLink:
             self.kept[digest] = len(data)
             while sum(self.kept.values()) > KEPT_CLIP_BYTES and len(self.kept) > 1:
                 old, _ = self.kept.popitem(last=False)
-                try:
+                with contextlib.suppress(OSError):
                     os.unlink(self._kept_path(old))
-                except OSError:
-                    pass
 
     def attached(self) -> bool:
         return self.connection is not None
@@ -480,10 +478,8 @@ class SocketLink:
                 self.connection = None
                 self.inner_hooks = None
                 self.detached_at = time.monotonic()
-        try:
+        with contextlib.suppress(OSError):
             connection.close()
-        except OSError:
-            pass
 
     def _attach(self, connection: socket.socket) -> bool:
         connection.settimeout(ATTACH_TIMEOUT)
@@ -505,10 +501,8 @@ class SocketLink:
             self.epoch += 1
             self.inner_hooks = None
             if previous is not None:
-                try:
+                with contextlib.suppress(OSError):
                     previous.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
             if isinstance(ack, int) and not isinstance(ack, bool):
                 self.outbox.ack(ack)
             hello = {
@@ -537,7 +531,7 @@ class SocketLink:
             if not self._attach(connection):
                 return
             if self.attached_hook is not None:
-                try:
+                try:  # noqa: SIM105
                     self.attached_hook()
                 except Exception:
                     pass  # a hook's fault never ends the link

@@ -1,14 +1,12 @@
 """Host media shares capture limits but only its receipt crosses the link."""
 
-from __future__ import annotations
-
 import base64
-from pathlib import Path
 import struct
 import sys
 import tempfile
-from typing import cast
 import unittest
+from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 from kernel_owner_support import Kernel
@@ -16,11 +14,12 @@ from media_capture_support import IMAGE, PNG
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from albedo_api import HostMedia  # noqa: E402
-from albedo_capture import MAX_CLIP_BYTES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, Capture  # noqa: E402
+import hypothesis_profiles
+from albedo_api import HostMedia
+from albedo_capture import MAX_CLIP_BYTES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, Capture
 
 
 def receipt(name: str, mime: str, size: int, edge: int = 0) -> HostMedia:
@@ -189,7 +188,7 @@ await asyncio.create_task(discord.show_media('discord-ref', fps=2))
                 return receipt("daemon-receipt", "video/mp4", 120)
             if method == "cells.finish":
                 finished_images.append(
-                    cast(dict[str, dict[str, object]], args)["outcome"]["images"]
+                    cast("dict[str, dict[str, object]]", args)["outcome"]["images"]
                 )
                 return None
             self.fail(f"unexpected host call: {method}")
@@ -211,7 +210,7 @@ await asyncio.create_task(discord.show_media('discord-ref', fps=2))
     ) -> None:
         def host(method: str, args: object) -> object:
             if method == "discord.show_media":
-                attachment = cast(dict[str, str], args)
+                attachment = cast("dict[str, str]", args)
                 self.assertEqual(attachment["cell_id"], "running")
                 return receipt(attachment["ref"] + "-receipt", "image/png", 80, 2)
             return None
@@ -223,8 +222,11 @@ await asyncio.create_task(discord.show_media('discord-ref', fps=2))
                 "type": "execute",
                 "id": "running",
                 "durable": True,
-                "code": IMAGE
-                + "await discord.show_media('first')\nawait discord.show_media('second')",
+                "code": (
+                    IMAGE
+                    + "await discord.show_media('first')\n"
+                    + "await discord.show_media('second')"
+                ),
             }
         )
         kernel.answer(

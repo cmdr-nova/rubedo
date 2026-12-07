@@ -5,8 +5,6 @@ Rendering is albedo-render (native/render), run as a supervised `run` job
 like the files plugin's searches; its pages attach to the running cell.
 """
 
-from __future__ import annotations
-
 import os
 import shlex
 import shutil
@@ -142,13 +140,11 @@ def setup(api: PythonApi) -> dict[str, object]:
                 status, output, _ = await _run(command)
                 if status != 0:
                     tool = "jj" if jj_root is not None else "git"
-                    raise RuntimeError(
-                        f"{tool} diff failed: {output.strip()[-400:] or f'exit {status}'}"
-                    )
+                    detail = output.strip()[-400:] or f"exit {status}"
+                    raise RuntimeError(f"{tool} diff failed: {detail}")
                 if diff.stat().st_size == 0:
-                    return Text(
-                        f"no {'staged' if staged else 'uncommitted'} changes under {os.fspath(path)}"
-                    )
+                    kind = "staged" if staged else "uncommitted"
+                    return Text(f"no {kind} changes under {os.fspath(path)}")
                 label = f"diff of {os.fspath(path)}" + (" (staged)" if staged else "")
                 return await _render(
                     renderer,

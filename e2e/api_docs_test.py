@@ -9,10 +9,10 @@ of instruction sources is kept here. An MCP server is configured so the `mcp`
 binding loads, and every shipped binding must have loaded."""
 
 import json
-from pathlib import Path
 import re
 import sys
 import unittest
+from pathlib import Path
 
 from harness import Albedo, Provider, cell_output, exclusive, python, text
 
@@ -52,7 +52,11 @@ for name, value in albedo.bindings.items():
     for attribute in dir(kind) + list(vars(value)):
         owner = f"{kind.__module__.split('.')[-1]}.{kind.__name__}.{attribute}"
         label = f"{name}.{attribute}"
-        if attribute.startswith("_") or owner in INTERNAL or label in CHILD_ONLY | minted:
+        if (
+            attribute.startswith("_")
+            or owner in INTERNAL
+            or label in CHILD_ONLY | minted
+        ):
             continue
         needed.append([label, rf"\b{re.escape(name)}\.{re.escape(attribute)}\b"])
 job = sys.modules["albedo_plugins.run"].Job

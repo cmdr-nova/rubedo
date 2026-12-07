@@ -103,13 +103,21 @@ class DirenvTests(unittest.TestCase):
         elsewhere.mkdir()
         output = self.cell(
             session,
-            f"os.chdir({str(elsewhere)!r})\njob = run({str(probe)!r})\nawait job\nprint(job.tail().strip())",
+            (
+                f"os.chdir({str(elsewhere)!r})\n"
+                f"job = run({str(probe)!r})\n"
+                "await job\nprint(job.tail().strip())"
+            ),
         )
         self.assertEqual(output, "direnv: unloading\nprobe:unset")
 
         self.direnv("deny", str(envrc))
         output = self.cell(
             session,
-            f"os.chdir({str(workspace)!r})\njob = run({str(probe)!r})\nawait job\nprint(job.tail().strip())",
+            (
+                f"os.chdir({str(workspace)!r})\n"
+                f"job = run({str(probe)!r})\n"
+                "await job\nprint(job.tail().strip())"
+            ),
         )
         self.assertEqual(output, "probe:unset")

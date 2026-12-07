@@ -7,8 +7,7 @@ daemon frames, token checks, newest-attach-wins, and resending what the daemon
 never acknowledged, and a clip's raw parts, kept to be sent again.
 """
 
-from collections.abc import Callable
-from pathlib import Path
+import contextlib
 import hashlib
 import io
 import json
@@ -20,14 +19,17 @@ import sys
 import tempfile
 import threading
 import unittest
+from collections.abc import Callable
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import albedo_link  # noqa: E402
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+import albedo_link
+import hypothesis_profiles
 
 # Frames from every coalescing kind, on a few keys so copies replace each
 # other, and must-deliver kinds; padding varies the size against the bound.
@@ -89,9 +91,9 @@ class OutboxTest(unittest.TestCase):
                 )
                 model.append((seq, key, cost))
 
-                def over():
-                    total = sum(entry[2] for entry in model)
-                    return len(model) > frames or total > size
+                def over(current=model):
+                    total = sum(entry[2] for entry in current)
+                    return len(current) > frames or total > size
 
                 while over() and any(entry[1] is not None for entry in model):
                     model.remove(next(e for e in model if e[1] is not None))
@@ -138,12 +140,12 @@ class UnreadableFrameTest(unittest.TestCase):
     whose frame it cannot read. A host call whose arguments hold one, such as a
     path decoded with surrogateescape, must fail that call instead."""
 
-    UNREADABLE = [
+    UNREADABLE = (
         float("nan"),
         float("inf"),
         float("-inf"),
         b"/tmp/\xff".decode("utf-8", "surrogateescape"),
-    ]
+    )
 
     def test_the_encoder_refuses_what_the_daemon_cannot_read(self):
         for value in self.UNREADABLE:
@@ -182,10 +184,8 @@ class SocketLinkTest(unittest.TestCase):
         threading.Thread(target=self.serve, daemon=True).start()
 
     def serve(self):
-        try:
+        with contextlib.suppress(OSError):
             self.link.serve(self.received.append)
-        except OSError:
-            pass  # the listener closed in tearDown
 
     def tearDown(self):
         self.link.listener.close()
@@ -313,10 +313,8 @@ class LivenessProbeTest(unittest.TestCase):
         threading.Thread(target=self.serve, daemon=True).start()
 
     def serve(self):
-        try:
+        with contextlib.suppress(OSError):
             self.link.serve(lambda frame: self.handler(frame))
-        except OSError:
-            pass  # the listener closed in tearDown
 
     def tearDown(self):
         self.link.listener.close()

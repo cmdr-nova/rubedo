@@ -10,7 +10,7 @@ import json
 import time
 import unittest
 
-from harness import Albedo, cell_result, exclusive, latest_user, Provider, python, text
+from harness import Albedo, Provider, cell_result, exclusive, latest_user, python, text
 
 SECRETS = ("fixture-access-secret", "fixture-refresh-secret")
 

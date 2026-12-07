@@ -5,10 +5,10 @@ to the test reader to exercise the coalesced schedule deterministically.
 """
 
 import json
-from pathlib import Path
 import sys
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
@@ -39,6 +39,8 @@ class SessionStreamReaderTests(unittest.TestCase):
         stream = self.stream({"type": "first"}, {"type": "pending"})
         stream.pushed(lambda event: event["type"] == "first", 1)
 
-        with patch("session_status_test.time.monotonic", side_effect=[0, 0, 2]):
-            with self.assertRaisesRegex(AssertionError, "no pushed event"):
-                stream.pushed(lambda _: False, 1)
+        with (
+            patch("session_status_test.time.monotonic", side_effect=[0, 0, 2]),
+            self.assertRaisesRegex(AssertionError, "no pushed event"),
+        ):
+            stream.pushed(lambda _: False, 1)

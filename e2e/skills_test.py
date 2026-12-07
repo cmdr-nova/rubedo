@@ -3,21 +3,21 @@ reloads, and every skill a session loads stays recorded for it."""
 
 import json
 import os
-from pathlib import Path
 import shutil
 import unittest
+from pathlib import Path
 
+from fake_provider import title_input
 from harness import (
     Albedo,
     Provider,
     exclusive,
     operation_id,
     python,
+    system_prompt,
     text,
     wait_until,
-    system_prompt,
 )
-from fake_provider import title_input
 
 
 class SkillSymlinkTests(unittest.TestCase):
@@ -119,7 +119,8 @@ class SkillSymlinkTests(unittest.TestCase):
             "for name in ['absolute', 'relative']:\n"
             "    activation = await commands.invoke('/' + name)\n"
             "    assert 'BODY_' + name in activation['instructions'], activation\n"
-            f"    assert activation['source'] == {str(self.installed)!r} + '/' + name + '/SKILL.md', activation\n"
+            f"    assert activation['source'] == {str(self.installed)!r} + '/' + name "
+            "+ '/SKILL.md', activation\n"
             "    res = await skills.resources(name)\n"
             "    assert 'reference.txt' in res.resources, res\n"
             "    page = await skills.read(name, resource='reference.txt')\n"
@@ -158,7 +159,8 @@ class SkillSymlinkTests(unittest.TestCase):
         )
         self.assertEqual(source.stat().st_ino, original_inode)
         self.probe(
-            "for operation in [lambda: commands.invoke('/metadata'), lambda: skills.resources('metadata'), lambda: skills.read('metadata')]:\n"
+            "for operation in [lambda: commands.invoke('/metadata'), lambda: "
+            "skills.resources('metadata'), lambda: skills.read('metadata')]:\n"
             "    try:\n"
             "        await operation()\n"
             "        assert False, 'changed metadata must require reload'\n"
@@ -195,12 +197,17 @@ class SkillSymlinkTests(unittest.TestCase):
         self.reload()
         self.probe(
             "activation = await commands.invoke('/file-linked')\n"
-            f"assert activation['source'] == {str(directory / 'SKILL.md')!r}, activation\n"
+            f"assert activation['source'] == {str(directory / 'SKILL.md')!r}, "
+            "activation\n"
             "res = await skills.resources('file-linked')\n"
-            "assert set(res.resources) == {'SKILL.md', 'local.txt', 'asset.txt', 'references/reference.txt', 'other-references/reference.txt'}, res\n"
-            "assert (await skills.read('file-linked', resource='local.txt')).content == 'INSTALLED_SIBLING'\n"
-            "assert (await skills.read('file-linked', resource='references/reference.txt')).content == 'LINKED_RESOURCE'\n"
-            "assert (await skills.read('file-linked', resource='asset.txt')).content == 'LINKED_RESOURCE'\n"
+            "assert set(res.resources) == {'SKILL.md', 'local.txt', 'asset.txt', "
+            "'references/reference.txt', 'other-references/reference.txt'}, res\n"
+            "assert (await skills.read('file-linked', resource='local.txt')).content "
+            "== 'INSTALLED_SIBLING'\n"
+            "assert (await skills.read('file-linked', "
+            "resource='references/reference.txt')).content == 'LINKED_RESOURCE'\n"
+            "assert (await skills.read('file-linked', resource='asset.txt')).content "
+            "== 'LINKED_RESOURCE'\n"
             "for path in ['../SKILL.md', '/etc/passwd']:\n"
             "    try:\n"
             "        await skills.read('file-linked', resource=path)\n"
@@ -214,7 +221,8 @@ class SkillSymlinkTests(unittest.TestCase):
         (directory / "asset.txt").unlink()
         (directory / "asset.txt").symlink_to(replacement)
         self.probe(
-            "assert (await skills.read('file-linked', resource='asset.txt')).content == 'UPDATED_RESOURCE'"
+            "assert (await skills.read('file-linked', "
+            "resource='asset.txt')).content == 'UPDATED_RESOURCE'"
         )
 
     def test_changed_selections_require_reload(self):
@@ -255,7 +263,9 @@ class SkillSymlinkTests(unittest.TestCase):
                     self.request(self.route)["discovery"]["revision"],
                 )
                 self.probe(
-                    f"for operation in [lambda: commands.invoke('/' + {name!r}), lambda: skills.resources({name!r}), lambda: skills.read({name!r})]:\n"
+                    f"for operation in [lambda: commands.invoke('/' + {name!r}), "
+                    f"lambda: skills.resources({name!r}), lambda: skills.read({name!r}"
+                    ")]:\n"
                     "    try:\n"
                     "        await operation()\n"
                     "        assert False, 'changed selection must require reload'\n"
@@ -264,14 +274,17 @@ class SkillSymlinkTests(unittest.TestCase):
                 )
                 self.reload()
                 self.probe(
-                    f"assert 'INSTRUCTIONS' in (await commands.invoke('/' + {name!r}))['instructions']\n"
-                    f"assert (await skills.read({name!r}, resource='resource.txt')).content == {expected_resource!r}"
+                    f"assert 'INSTRUCTIONS' in (await commands.invoke('/' + {name!r}"
+                    "))['instructions']\n"
+                    f"assert (await skills.read({name!r}, resource="
+                    f"'resource.txt')).content == {expected_resource!r}"
                 )
                 current.write_text(
                     current.read_text().replace("INSTRUCTIONS", "NEW_BODY")
                 )
                 self.probe(
-                    f"assert 'NEW_BODY' in (await commands.invoke('/' + {name!r}))['instructions']"
+                    f"assert 'NEW_BODY' in (await commands.invoke('/' + {name!r}"
+                    "))['instructions']"
                 )
 
 

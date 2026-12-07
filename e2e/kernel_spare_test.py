@@ -1,7 +1,8 @@
-"""Spare kernels end with their owner, and a spare that cannot be stopped leaks no kernel."""
+"""Spare kernels end with their owner, and a spare that cannot be stopped leaks no
+kernel."""
 
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 from harness import Albedo, exclusive_class
 from inspect_support import Inspection

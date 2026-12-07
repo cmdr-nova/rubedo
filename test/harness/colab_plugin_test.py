@@ -4,8 +4,6 @@ The daemon cannot deterministically reproduce an occupied Colab ssh slot or a
 proxy that ignores Range; these tests exercise those responses locally.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import os
@@ -69,7 +67,7 @@ def runtime_proxy(status, body, headers=None):
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, format, *args):
+        def log_message(self, format, *args):  # noqa: A002
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -113,9 +111,9 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(colab, "_account", REAL_ACCOUNT),
             patch.multiple(colab, host_call=host, HostErrorType=Refused),
+            self.assertRaises(colab.ColabError) as cm,
         ):
-            with self.assertRaises(colab.ColabError) as cm:
-                await colab._account()
+            await colab._account()
         self.assertEqual(calls, ["colab.account"])
         self.assertIn("not authenticated", str(cm.exception))
 
@@ -224,9 +222,11 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(send.call_count, 1)
 
     async def test_launch_capacity_exhausted(self):
-        with patch.object(colab, "_send", return_value=(503, b"Resource exhausted")):
-            with self.assertRaises(colab.ColabError) as cm:
-                await colab.launch(gpu="A100")
+        with (
+            patch.object(colab, "_send", return_value=(503, b"Resource exhausted")),
+            self.assertRaises(colab.ColabError) as cm,
+        ):
+            await colab.launch(gpu="A100")
         self.assertIn("capacity exhausted", str(cm.exception))
         self.assertEqual(cm.exception.status, 503)
 
@@ -300,14 +300,18 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_connect_needs_a_runtime_proxy_and_a_public_key(self):
         waiting = instance()
-        with patch.object(colab, "instances", AsyncMock(return_value=[waiting])):
-            with self.assertRaises(colab.ColabError):
-                await colab.connect("gpu-t4-1")
+        with (
+            patch.object(colab, "instances", AsyncMock(return_value=[waiting])),
+            self.assertRaises(colab.ColabError),
+        ):
+            await colab.connect("gpu-t4-1")
 
         ready = instance(url="https://vm", token="t")
-        with patch.object(colab, "instances", AsyncMock(return_value=[ready])):
-            with self.assertRaises(colab.ColabError):
-                await colab.connect("gpu-t4-1")
+        with (
+            patch.object(colab, "instances", AsyncMock(return_value=[ready])),
+            self.assertRaises(colab.ColabError),
+        ):
+            await colab.connect("gpu-t4-1")
         self.assertEqual(albedo_ssh.ALIASES, {})
 
     def test_importing_the_plugin_does_not_import_pydantic(self):
@@ -319,7 +323,8 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             "from albedo_plugins import colab\n"
             "assert 'pydantic' not in sys.modules, 'colab import loaded pydantic'\n"
             "colab._parse_instance({'endpoint': 'e1'})\n"
-            "assert 'pydantic' in sys.modules, 'assignment parse should build its models'\n"
+            "assert 'pydantic' in sys.modules, "
+            "'assignment parse should build its models'\n"
         )
         result = subprocess.run(
             [sys.executable, "-c", code], capture_output=True, text=True
@@ -413,9 +418,11 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         for payload, field in bodies:
             with self.subTest(field=field):
                 body = b")]}'\n" + json.dumps(payload).encode()
-                with patch.object(colab, "_send", return_value=(200, body)):
-                    with self.assertRaises(colab.ColabError) as cm:
-                        await colab.instances()
+                with (
+                    patch.object(colab, "_send", return_value=(200, body)),
+                    self.assertRaises(colab.ColabError) as cm,
+                ):
+                    await colab.instances()
                 self.assertIn(field, str(cm.exception))
                 self.assertNotIn("test-token", str(cm.exception))
 
@@ -438,9 +445,11 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 }
             }
         ).encode()
-        with patch.object(colab, "_send", return_value=(200, assigned)):
-            with self.assertRaises(colab.ColabError) as cm:
-                await colab.launch(gpu="T4")
+        with (
+            patch.object(colab, "_send", return_value=(200, assigned)),
+            self.assertRaises(colab.ColabError) as cm,
+        ):
+            await colab.launch(gpu="T4")
         self.assertIn("runtimeProxyInfo.tokenExpiresInSeconds", str(cm.exception))
         self.assertNotIn(secret, str(cm.exception))
 
@@ -495,11 +504,11 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                     patch.object(
                         colab.remote, "connect", AsyncMock(side_effect=original)
                     ),
-                ):
-                    with self.assertRaises(
+                    self.assertRaises(
                         colab.ColabSshSessionError if occupied else colab.RemoteError
-                    ) as caught:
-                        await colab.connect(live)
+                    ) as caught,
+                ):
+                    await colab.connect(live)
                 if occupied:
                     assert isinstance(caught.exception, colab.ColabSshSessionError)
                     self.assertEqual(caught.exception.status, 429)
@@ -525,9 +534,9 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(colab, "instances", AsyncMock(return_value=[live])),
             patch.object(colab.remote, "connect", AsyncMock(side_effect=original)),
+            self.assertRaises(colab.RemoteError) as caught,
         ):
-            with self.assertRaises(colab.RemoteError) as caught:
-                await colab.connect(live)
+            await colab.connect(live)
         self.assertIs(caught.exception, original)
 
     async def test_success_does_not_probe(self):

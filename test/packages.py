@@ -40,16 +40,11 @@ dependency's tests are ever copied. Others (Hex, vendor/) are exported from the
 first build that compiled them as dependencies.
 """
 
-from __future__ import annotations
-
 import argparse
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import shutil
@@ -58,6 +53,9 @@ import sys
 import tempfile
 import time
 import tomllib
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -180,7 +178,8 @@ class Project:
                 found.append(Requirement(name, version=spec["version"]))
             else:
                 raise CheckFailed(
-                    f"{rel(self.dir)}/gleam.toml: {name} is neither a Hex nor a path dependency"
+                    f"{rel(self.dir)}/gleam.toml: {name} is neither a Hex"
+                    " nor a path dependency"
                 )
         return found
 
@@ -258,7 +257,8 @@ def closure_of(workspace: Workspace, package: Project, errors: list[str]) -> Clo
             known = closure.paths.setdefault(name, requirement.path)
             if known != requirement.path:
                 errors.append(
-                    f"{where}: {name} is a path dependency at both {rel(known)} and {rel(requirement.path)}"
+                    f"{where}: {name} is a path dependency at both"
+                    f" {rel(known)} and {rel(requirement.path)}"
                 )
                 return
         elif requirement.version is not None:
@@ -278,7 +278,8 @@ def closure_of(workspace: Workspace, package: Project, errors: list[str]) -> Clo
         if requirement.path is not None:
             if entry.get("source") != "local":
                 errors.append(
-                    f"{where}: locks {name} from {entry.get('source')}, but it is a path dependency"
+                    f"{where}: locks {name} from {entry.get('source')},"
+                    " but it is a path dependency"
                 )
                 return
             locked_path = entry.get("path")
@@ -289,7 +290,8 @@ def closure_of(workspace: Workspace, package: Project, errors: list[str]) -> Clo
                 # Gleam builds from the locked path, and keys and the
                 # closure follow the declared one, so they must agree.
                 errors.append(
-                    f"{where}: locks {name} at {locked_path}, but {declarer} declares {rel(requirement.path)}"
+                    f"{where}: locks {name} at {locked_path},"
+                    f" but {declarer} declares {rel(requirement.path)}"
                 )
                 return
             dependency = workspace.project_at(requirement.path)
@@ -300,7 +302,8 @@ def closure_of(workspace: Workspace, package: Project, errors: list[str]) -> Clo
         else:
             if entry.get("source") != "hex":
                 errors.append(
-                    f"{where}: locks {name} from {entry.get('source')}, but it is a Hex dependency"
+                    f"{where}: locks {name} from {entry.get('source')},"
+                    " but it is a Hex dependency"
                 )
                 return
             closure.edges[name] = list(entry.get("requirements", []))
@@ -322,13 +325,12 @@ def normalized_requirements(
 ) -> dict[str, tuple[object, ...]]:
     found = {}
     for name, spec in table.items():
-        if isinstance(spec, str):
-            spec = {"version": spec}
-        if "path" in spec:
-            found[name] = ("path", (project.dir / spec["path"]).resolve())
+        normalized = {"version": spec} if isinstance(spec, str) else spec
+        if "path" in normalized:
+            found[name] = ("path", (project.dir / normalized["path"]).resolve())
         else:
             found[name] = tuple(
-                sorted((k, " ".join(str(v).split())) for k, v in spec.items())
+                sorted((k, " ".join(str(v).split())) for k, v in normalized.items())
             )
     return found
 
@@ -372,7 +374,8 @@ def check_package(
         for declarer, requirement in constraints:
             if not satisfies(entry["version"], requirement):
                 errors.append(
-                    f"{where}/manifest.toml: locks {name} {entry['version']}, but {declarer} requires {requirement}; {hint}"
+                    f"{where}/manifest.toml: locks {name} {entry['version']},"
+                    f" but {declarer} requires {requirement}; {hint}"
                 )
     for name in sorted(closure.everything):
         entry = locked.get(name)
@@ -385,13 +388,15 @@ def check_package(
                     name
                 ):
                     errors.append(
-                        f"{where}: takes {name} from {rel(closure.paths[name])}, albedo from {theirs['path']}"
+                        f"{where}: takes {name} from"
+                        f" {rel(closure.paths[name])}, albedo from {theirs['path']}"
                     )
             continue
         if theirs is None:
             if name in closure.production:
                 errors.append(
-                    f"{where}/manifest.toml: locks {name} {entry['version']}, which albedo does not ship; {hint}"
+                    f"{where}/manifest.toml: locks {name} {entry['version']},"
+                    f" which albedo does not ship; {hint}"
                 )
             continue
         if (theirs["version"], theirs.get("outer_checksum")) != (
@@ -399,7 +404,8 @@ def check_package(
             entry.get("outer_checksum"),
         ):
             errors.append(
-                f"{where}/manifest.toml: locks {name} {entry['version']}, albedo locks {theirs['version']}; {hint}"
+                f"{where}/manifest.toml: locks {name} {entry['version']},"
+                f" albedo locks {theirs['version']}; {hint}"
             )
     return closure if len(errors) == before else None
 
@@ -419,7 +425,8 @@ def check_direction(workspace: Workspace, errors: list[str]) -> None:
                     continue
                 if name.startswith(EXTENSION_PREFIX):
                     errors.append(
-                        f"{where}: depends on the extension package {name}; only albedo may"
+                        f"{where}: depends on the extension package {name};"
+                        " only albedo may"
                     )
                     continue
                 if requirement.path is None:
@@ -429,7 +436,8 @@ def check_direction(workspace: Workspace, errors: list[str]) -> None:
                     and not requirement.path.is_relative_to(VENDOR)
                 ):
                     errors.append(
-                        f"{where}: {name} is a path dependency outside packages/, extensions/, and vendor/"
+                        f"{where}: {name} is a path dependency outside"
+                        " packages/, extensions/, and vendor/"
                     )
     root_paths = {r.name: r.path for r in workspace.root.requirements("dependencies")}
     registry = REGISTRY.read_text() if REGISTRY.exists() else ""
@@ -438,7 +446,8 @@ def check_direction(workspace: Workspace, errors: list[str]) -> None:
             continue
         if root_paths.get(name) != package.dir:
             errors.append(
-                f"gleam.toml: albedo does not depend on the extension package {name} by path"
+                "gleam.toml: albedo does not depend on the extension"
+                f" package {name} by path"
             )
         if not re.search(rf"^import {re.escape(name)}(\s|$)", registry, re.MULTILINE):
             errors.append(
@@ -507,7 +516,10 @@ def toolchain_key() -> str:
             "erl",
             "-noshell",
             "-eval",
-            'io:format("~s ~s", [erlang:system_info(otp_release), erlang:system_info(version)]), halt().',
+            (
+                'io:format("~s ~s", [erlang:system_info(otp_release),'
+                " erlang:system_info(version)]), halt()."
+            ),
         ],
         capture_output=True,
         text=True,
@@ -674,7 +686,7 @@ class Builder:
         # recording and exporting all read or replace it, so one run at a
         # time owns it from staging until its tests finish.
         (plan.project.dir / "build").mkdir(exist_ok=True)
-        with open(plan.project.dir / "build" / ".packages.lock", "w") as lock:
+        with (plan.project.dir / "build" / ".packages.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             return self.locked_attempt(plan, wanted, env, log)
 
@@ -705,7 +717,7 @@ class Builder:
         # locate Hex package contents.tar.gz"), as on a runner whose cache
         # starts empty, so downloads take turns; compiling stays parallel.
         (ROOT / "build").mkdir(exist_ok=True)
-        with open(ROOT / "build" / ".hex-download.lock", "w") as downloads:
+        with (ROOT / "build" / ".hex-download.lock").open("w") as downloads:
             fcntl.flock(downloads, fcntl.LOCK_EX)
             if not gleam("deps", "download"):
                 return False, "".join(log)
@@ -909,7 +921,8 @@ def build_all(
                     finished[name] = False
                     ok = False
                     print(
-                        f"FAILED  {name}: not built, since {', '.join(sorted(failed))} failed"
+                        f"FAILED  {name}: not built, since"
+                        f" {', '.join(sorted(failed))} failed"
                     )
                 elif not waiting and len(running) < jobs:
                     todo.remove(name)
@@ -976,9 +989,9 @@ def sync(workspace: Workspace, names: list[str]) -> None:
         (package.dir / "manifest.toml").write_text(
             re.sub(
                 r'path = "([^"]+)"',
-                lambda match: (
+                lambda match, package_dir=package.dir: (
                     'path = "'
-                    + os.path.relpath(workspace.root.dir / match[1], package.dir)
+                    + os.path.relpath(workspace.root.dir / match[1], package_dir)
                     + '"'
                 ),
                 packages,
@@ -1037,8 +1050,9 @@ def main() -> int:
         if subprocess.run(["gleam", "format", "--check", *dirs]).returncode != 0:
             return 1
     ok = build_all(args.mode, workspace, order, closures, selected)
+    status = "passed" if ok else "FAILED"
     print(
-        f"workspace packages: {args.mode} {'passed' if ok else 'FAILED'} in {time.monotonic() - started:.1f}s"
+        f"workspace packages: {args.mode} {status} in {time.monotonic() - started:.1f}s"
     )
     return 0 if ok else 1
 

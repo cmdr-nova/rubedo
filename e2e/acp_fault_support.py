@@ -1,7 +1,5 @@
 """A daemon proxy for ACP stdio tests that lose individual HTTP responses."""
 
-from __future__ import annotations
-
 import http.client
 import http.server
 import json
@@ -22,7 +20,7 @@ class DaemonProxy:
         proxy = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, format, *args):
+            def log_message(self, *args, **kwargs):
                 pass
 
             def forward(self):

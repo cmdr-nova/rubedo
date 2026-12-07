@@ -6,14 +6,14 @@ parse `exec 1>&3 2>&4`, so a login shell exits 1 with no output at all."""
 
 import os
 import shlex
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-import albedo_ssh  # noqa: E402
+import albedo_ssh
 
 SCRIPT = "cat; echo to-stdout; echo to-stderr >&2; exit 3"
 

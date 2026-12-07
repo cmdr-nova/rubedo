@@ -2,13 +2,13 @@
 
 import base64
 import hashlib
-import re
 import json
-from pathlib import Path
+import re
 import sqlite3
 import time
 import urllib.error
 import urllib.parse
+from pathlib import Path
 
 from harness import (
     LOOPBACK_REMOTE,
@@ -17,9 +17,10 @@ from harness import (
     exclusive,
     operation_id,
     python,
+)
+from harness import (
     text as reply,
 )
-
 from image_limits_test import fit_note, png, wire_pictures
 from integration_support import IntegrationScenario, contents
 from provider_events import chat_events
@@ -74,7 +75,10 @@ class IntegrationTest(IntegrationScenario):
                 "BEGIN SELECT RAISE(FAIL, 'fixture advance failed'); END"
             )
             db.execute(
-                "INSERT INTO schedules(session,kind,prompt,next_at) VALUES(?,'once',?,0)",
+                (
+                    "INSERT INTO schedules(session,kind,prompt,next_at) "
+                    "VALUES(?,'once',?,0)"
+                ),
                 (session, "scheduled fixture"),
             )
         deadline = time.monotonic() + 15
@@ -192,7 +196,8 @@ class IntegrationTest(IntegrationScenario):
 
         app.restart(prepare=legacy_layout)
         probe["code"] = (
-            f"assert await files.image() == {original!r}\nprint('original upload survives schema upgrade')"
+            f"assert await files.image() == {original!r}\n"
+            "print('original upload survives schema upgrade')"
         )
 
         def check_image():
@@ -235,7 +240,8 @@ class IntegrationTest(IntegrationScenario):
             "import struct\n"
             f"assert await files.image() == {originals[0]!r}\n"
             f"assert await files.image(index=1) == {originals[1]!r}\n"
-            "assert struct.unpack('>II', (await files.image(index=1))[16:24]) == (1200, 10)\n"
+            "assert struct.unpack('>II', (await files.image(index=1))[16:24]) == "
+            "(1200, 10)\n"
             "print('original image bytes verified')"
         )
         app.api(
@@ -296,7 +302,8 @@ class IntegrationTest(IntegrationScenario):
             "    except FilesError as error:\n"
             "        assert error.code == 'image_unavailable', str(error)\n"
             "    else:\n"
-            "        raise AssertionError('image outside this selection was returned')\n"
+            "        raise AssertionError('image outside this selection was "
+            "returned')\n"
             "try:\n"
             "    await files.image(index=-1)\n"
             "except ValueError:\n"
@@ -395,7 +402,10 @@ class IntegrationTest(IntegrationScenario):
             )
             observed.extend(pairs)
             checks = "\n".join(
-                f"assert Path({json.loads(path)!r}).read_bytes() == {payloads[json.loads(name)]!r}"
+                (
+                    f"assert Path({json.loads(path)!r}).read_bytes() == "
+                    f"{payloads[json.loads(name)]!r}"
+                )
                 for name, path in pairs
             )
             return python(

@@ -15,14 +15,14 @@ under CPU load shows that, so this runs through an inspected daemon.
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
-from harness import ROOT, Albedo, Provider, exclusive, python, text  # noqa: E402
-from inspect_support import Inspection  # noqa: E402
+from harness import ROOT, Albedo, Provider, exclusive, python, text
+from inspect_support import Inspection
 
 SESSIONS = int(os.environ.get("STOP_LOAD_SESSIONS", "24"))
 BURNERS = int(os.environ.get("STOP_LOAD_BURNERS", str(os.cpu_count() or 4)))

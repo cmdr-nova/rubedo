@@ -8,8 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from harness import alive, latest_user
-from harness import ROOT, Albedo, Provider, exclusive, python, text
+from harness import ROOT, Albedo, Provider, alive, exclusive, latest_user, python, text
 from inspect_support import Inspection
 
 

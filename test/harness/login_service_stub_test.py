@@ -8,11 +8,11 @@ stub must check the recorded start before it signals.
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STUB = ROOT / "cli/test/e2e/login_service_stub.py"

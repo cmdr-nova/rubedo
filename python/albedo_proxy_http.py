@@ -1,7 +1,5 @@
 """HTTP clients that use the selected outbound route."""
 
-from __future__ import annotations
-
 import http.client
 import ssl
 import urllib.request

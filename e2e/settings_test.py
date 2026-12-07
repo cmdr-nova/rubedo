@@ -1,15 +1,15 @@
 """Conditional settings saves, independent writers, and prepared-context recovery."""
 
-from concurrent.futures import ThreadPoolExecutor
 import errno
 import json
 import os
-from pathlib import Path
 import sys
 import threading
 import time
 import unittest
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from harness import Albedo, Provider, exclusive, operation_id, text
 
@@ -375,7 +375,7 @@ class SettingsTest(unittest.TestCase):
 
     # exclusive: malformed preferences cannot be hidden by a session override
     @exclusive
-    def test_failed_reload_keeps_loaded_commands_and_does_not_overwrite_malformed_preferences(
+    def test_failed_reload_keeps_loaded_commands_and_does_not_overwrite_malformed_preferences(  # noqa: E501
         self,
     ):
         skill = self.write_skill("validated-choice", "PREPARED_CHOICE")
@@ -448,7 +448,8 @@ class SettingsTest(unittest.TestCase):
                 self.choice("project:AGENTS.md", global_default=True)
             except urllib.error.HTTPError as error:
                 error.add_note(
-                    f"capability boundary submitted {size} bytes; persisted {path.stat().st_size} bytes"
+                    f"capability boundary submitted {size} bytes; persisted "
+                    f"{path.stat().st_size} bytes"
                 )
                 raise
             self.assertEqual(path.stat().st_size, size)
@@ -524,7 +525,10 @@ class SettingsTest(unittest.TestCase):
         script = (
             "import pathlib; "
             + f"pathlib.Path({str(marker)!r}).touch(); "
-            + f"open({str(gate)!r}, 'rb').read(1) if pathlib.Path({str(gate)!r}).exists() else None; "
+            + (
+                f"open({str(gate)!r}, 'rb').read(1) if pathlib.Path({str(gate)!r}"
+                ").exists() else None; "
+            )
             + f"exec(pathlib.Path({str(SERVER)!r}).read_text())"
         )
         candidate = {

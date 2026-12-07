@@ -12,10 +12,10 @@ Antigravity) are not reached here, and Antigravity's wire is its own.
 The catalogue is daemon-wide, so the class is exclusive.
 """
 
-from collections.abc import Callable
 import json
-from typing import Any
 import unittest
+from collections.abc import Callable
+from typing import Any
 
 from harness import Albedo, Provider, Reply, cell_output, exclusive_class, python, text
 

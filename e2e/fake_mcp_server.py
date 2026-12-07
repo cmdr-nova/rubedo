@@ -175,7 +175,7 @@ def serve(lines, out):
                 time.sleep(0.05)
             params = message.get("params") or {}
             if RECORD:
-                with open(RECORD, "a") as record_file:
+                with Path(RECORD).open("a") as record_file:
                     record_file.write(json.dumps(params) + chr(10))
             result, error = initialized(params)
             reply(id, result, error=error)

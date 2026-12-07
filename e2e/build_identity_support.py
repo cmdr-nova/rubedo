@@ -1,11 +1,11 @@
 """Rebuild one library in a private runtime output owned by the lifecycle harness."""
 
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
+from pathlib import Path
 
-from harness import Albedo, ROOT
+from harness import ROOT, Albedo
 
 
 class PackageBuild:

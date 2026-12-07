@@ -21,11 +21,11 @@ ended after the idle limit instead of being waited for forever.
 """
 
 import ast
-from contextlib import suppress
 import json
 import os
 import signal
 import unittest
+from contextlib import suppress
 
 import harness
 from harness import (
@@ -159,7 +159,7 @@ class KernelWedgeTests(Wedges):
     def setUp(self):
         self.boot()
 
-    def test_a_kernel_asleep_in_native_code_is_reported_then_replaced_at_its_deadline_with_its_saved_variables(
+    def test_a_kernel_asleep_in_native_code_is_reported_then_replaced_at_its_deadline_with_its_saved_variables(  # noqa: E501
         self,
     ):
         first, _ = self.cell("import os\nsurvivor = 41\nos.getpid()")

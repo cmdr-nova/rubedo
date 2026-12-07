@@ -20,21 +20,23 @@ import sys
 import tempfile
 import unittest
 import zlib
+from collections.abc import Awaitable, Callable
 from contextlib import redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable, cast
+from typing import Any, cast
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(ROOT / "test"))
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import albedo_hook as hook  # noqa: E402
 import albedo_plugins.imagegen as imagegen_module  # noqa: E402
 import hypothesis_profiles  # noqa: E402
 from albedo_plugins.imagegen import Imagegen  # noqa: E402
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
 
 
 def png(width: int, height: int) -> bytes:
@@ -107,7 +109,7 @@ class Storage:
             raise OSError(5, "injected link failure")
         os.link(source, destination)
 
-    def fdopen(self, *args: Any, **kwargs: Any) -> "Saving":
+    def fdopen(self, *args: Any, **kwargs: Any) -> Saving:
         opened: Any = os.fdopen
         return Saving(opened(*args, **kwargs), self.failure)
 
@@ -282,7 +284,8 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(list(published.values()), [IMAGE])
                 self.assertEqual(temporary, {})
                 [name] = published
-                self.assertEqual(getattr(outcome, "path"), str(root / name))
+                path = getattr(outcome, "path")  # noqa: B009
+                self.assertEqual(path, str(root / name))
             elif point == "cancelled":
                 self.assertIsInstance(outcome, asyncio.CancelledError)
                 self.assertEqual(added, {})
@@ -418,7 +421,7 @@ class RefusalTests(unittest.TestCase):
             # One of them alone is sent.
             run(host, lambda imagegen: imagegen.generate("x", references=[str(source)]))
             [(_, generate)] = [c for c in host.calls if c[0] == "imagegen.generate"]
-            [reference] = cast(list[dict[str, str]], generate["references"])
+            [reference] = cast("list[dict[str, str]]", generate["references"])
             self.assertEqual(base64.b64decode(reference["data"]), image)
 
     def test_a_generated_png_over_five_mib_is_not_published(self):

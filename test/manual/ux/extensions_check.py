@@ -4,8 +4,6 @@ Run after settings_check has installed its no-credential settings-test profile.
 The HTTP suite cannot catch accidental session controls in the global view.
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import kit
@@ -19,7 +17,8 @@ async def check(ui: kit.Review) -> None:
 
     async def node(role: str, name: str):
         await ui.js(
-            "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            "() => new Promise(done => "
+            "requestAnimationFrame(() => requestAnimationFrame(done)))"
         )
         return await ui.page.wait_for(role=role, name=name, exact=True)
 
@@ -31,8 +30,15 @@ async def check(ui: kit.Review) -> None:
             """async (method, path, body) => {
           const headers = {accept:'application/json'};
           if (body !== null) headers['content-type'] = 'application/merge-patch+json';
-          if (method === 'PATCH') headers['if-match'] = (await fetch('/api'+path)).headers.get('etag');
-          const response = await fetch('/api'+path,{method,headers,...(body === null ? {} : {body:JSON.stringify(body)})});
+          if (method === 'PATCH') {
+            headers['if-match'] = (await fetch('/api' + path)).headers.get('etag');
+          }
+          const opts = {
+            method,
+            headers,
+            ...(body === null ? {} : {body: JSON.stringify(body)}),
+          };
+          const response = await fetch('/api' + path, opts);
           if (!response.ok) throw new Error(await response.text());
           return response.json();
         }""",
@@ -50,7 +56,9 @@ async def check(ui: kit.Review) -> None:
         "!!document.querySelector('[aria-label=\"Extension selection\"] .segments')"
     )
     assert not await ui.js(
-        "[...document.querySelectorAll('[aria-label=\"Extension selection\"] .column')].some(el => el.textContent.includes('this session'))"
+        "[...document.querySelectorAll("
+        "'[aria-label=\"Extension selection\"] .column'"
+        ")].some(el => el.textContent.includes('this session'))"
     )
     assert await api("GET", "/sessions?scope=roots&limit=200") == before
     print("PASS global inventory loads without session columns or sessions")
@@ -66,7 +74,8 @@ async def check(ui: kit.Review) -> None:
     await ui.wheel(wheel[0], wheel[1], 0, 180)
     assert await ui.js("document.querySelector('.extensions .scroll').scrollTop") > 0
     await ui.js(
-        "const c = document.querySelector('.extensions .scroll'); c.scrollTop = c.scrollHeight"
+        "const c = document.querySelector('.extensions .scroll'); "
+        "c.scrollTop = c.scrollHeight"
     )
     await ui.wheel(wheel[0], wheel[1], 0, 180)
     assert (
@@ -81,12 +90,14 @@ async def check(ui: kit.Review) -> None:
     await ui.js("document.activeElement.blur()")
     await ui.key("0", kit.SHIFT)
     print(
-        "PASS the list scrolls without panning the canvas, including at edges; pinch still zooms"
+        "PASS the list scrolls without panning the canvas, "
+        "including at edges; pinch still zooms"
     )
 
     async def feedback(text: str) -> bool:
         return await ui.js(
-            "(text) => [...document.querySelectorAll('.extensions .feedback p')].some(el => el.textContent.includes(text))",
+            "(text) => [...document.querySelectorAll('.extensions .feedback p')]"
+            ".some(el => el.textContent.includes(text))",
             text,
         )
 
@@ -112,7 +123,8 @@ async def check(ui: kit.Review) -> None:
         await click("confirm")
         await node("switch", "commands for all sessions")
         assert await ui.js(
-            "[...document.querySelectorAll('.extensions .error')].some(el => /requir|depend/i.test(el.textContent))"
+            "[...document.querySelectorAll('.extensions .error')]"
+            ".some(el => /requir|depend/i.test(el.textContent))"
         )
         assert "commands" not in (await api("GET", "/settings/extensions"))["defaults"]
         print("PASS dependency refusal leaves the global selection unchanged")

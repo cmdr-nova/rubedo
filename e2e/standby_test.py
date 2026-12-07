@@ -9,15 +9,16 @@ cli/internal/localdaemon/homelock_unix_test.go and the standby's digest check
 in apps/albedo/test/albedo/lifecycle/standby_environment_test.gleam.
 """
 
+import contextlib
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 import harness
 from harness import Albedo, Provider, alive, text, wait_until
@@ -50,10 +51,8 @@ class Standbys:
     def records(self):
         records = []
         for path in self.dir.glob("*.json"):
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 records.append(json.loads(path.read_text()))
-            except OSError, ValueError:
-                pass
         return records
 
     def ready(self, other_than=()):
@@ -78,10 +77,8 @@ class Standbys:
 
     def stop(self):
         for record in self.records():
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(record["pid"], signal.SIGKILL)
-            except ProcessLookupError:
-                pass
         shutil.rmtree(self.dir, ignore_errors=True)
 
 

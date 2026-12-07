@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Select relevant Python E2E files for the local gate."""
 
-from __future__ import annotations
-
 import argparse
 import fnmatch
 import json
@@ -10,8 +8,8 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 import tomllib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 E2E = ROOT / "e2e"
@@ -97,7 +95,7 @@ def durations():
 
 def select(paths):
     rules = tomllib.loads((E2E / "areas.toml").read_text())["areas"]
-    reasons = {name: "required smoke coverage" for name in SMOKE}
+    reasons = dict.fromkeys(SMOKE, "required smoke coverage")
     candidates = {}
     must_keep = set()
     for path in paths:
@@ -147,7 +145,10 @@ def select(paths):
                 budget -= cost
             else:
                 print(
-                    f"dropped {name} ({cost:.1f}s): local E2E budget is {CAP_SECONDS:.0f}s; run --full",
+                    (
+                        f"dropped {name} ({cost:.1f}s): local E2E budget is "
+                        f"{CAP_SECONDS:.0f}s; run --full"
+                    ),
                     file=sys.stderr,
                 )
         selected = kept

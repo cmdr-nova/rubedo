@@ -3,14 +3,13 @@
 
 import json
 import os
-from pathlib import Path
 import plistlib
 import shlex
 import signal
 import subprocess
 import sys
 import time
-
+from pathlib import Path
 
 root = Path(os.environ["ALBEDO_HOME"])
 args = [arg for arg in sys.argv[1:] if arg != "--user"]

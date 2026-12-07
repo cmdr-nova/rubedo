@@ -12,15 +12,15 @@ that bypass the bot's route or accept untrusted destinations.
 import base64
 import json
 import os
-from pathlib import Path
 import queue
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from typing import Any
 import unittest
+from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -379,9 +379,11 @@ class DiscordGatewayTest(unittest.TestCase):
         bot = self.start()
         bot.online()
         bot.ask("guilds")
-        started = self.fake.post("310", "", author=ALICE, type=21, reply_to="1")
-        self.fake.post("300", "a-thread", author=ALICE, type=18)
-        reply = self.fake.post("310", "real", author=ALICE, type=19, reply_to=started)
+        started = self.fake.post("310", "", author=ALICE, message_type=21, reply_to="1")
+        self.fake.post("300", "a-thread", author=ALICE, message_type=18)
+        reply = self.fake.post(
+            "310", "real", author=ALICE, message_type=19, reply_to=started
+        )
         message = bot.message()
         self.assertEqual((message["id"], message["content"]), (reply, "real"))
         history = bot.ask("history", channel_id="310")["result"]
@@ -392,7 +394,7 @@ class DiscordGatewayTest(unittest.TestCase):
     def test_catch_up_pages_past_a_burst_of_system_messages(self):
         old = self.fake.post("300", "old", author=ALICE, guild_id="200")
         for _ in range(60):
-            self.fake.post("300", "", author=ALICE, type=7)
+            self.fake.post("300", "", author=ALICE, message_type=7)
         wanted = [self.fake.post("300", f"real{i}", author=ALICE) for i in range(2)]
         bot = self.start()
         bot.online()

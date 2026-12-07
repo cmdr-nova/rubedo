@@ -2,8 +2,6 @@
 and prints their merged verdict as one JSON line (robot-docs/hooks.md). The
 hooks extension starts one per event, with the request on stdin."""
 
-from __future__ import annotations
-
 import json
 import os
 import re

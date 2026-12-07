@@ -9,8 +9,8 @@ beams older than the source, and a test that loads them checks old code.
 
 import functools
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "apps/albedo/build/dev/erlang"

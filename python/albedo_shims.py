@@ -21,8 +21,6 @@ compiler-wrapper flags, which no mbx key covers: without it a changed shell
 could be served another checkout's stale object.
 """
 
-from __future__ import annotations
-
 import os
 import shutil
 import sys

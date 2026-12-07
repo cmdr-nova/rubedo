@@ -11,8 +11,6 @@ errors load with the kernel; the rest loads on first use, so a kernel that
 never drives a browser does not hold it.
 """
 
-from __future__ import annotations
-
 import importlib
 import sys
 from types import ModuleType
@@ -22,11 +20,8 @@ import albedo_trace
 
 # Lazy submodules use these after the kernel replaces its startup sys.path entry.
 from albedo_hook import reported as _reported  # noqa: F401
-from albedo_ws import ConnectionClosed as _ConnectionClosed  # noqa: F401
-from albedo_ws import SimpleWebSocketClient as _SimpleWebSocketClient  # noqa: F401
-
-from . import hooks
-from .errors import (
+from albedo_plugins.browser import hooks
+from albedo_plugins.browser.errors import (
     ActionOutcomeUnknown,
     BrowserError,
     CommandTimeout,
@@ -44,16 +39,17 @@ from .errors import (
     UnsupportedOperation,
     WaitTimeout,
 )
+from albedo_ws import ConnectionClosed as _ConnectionClosed  # noqa: F401
+from albedo_ws import SimpleWebSocketClient as _SimpleWebSocketClient  # noqa: F401
 
 if TYPE_CHECKING:
     from albedo_api import PythonApi
-
-    from .events import EventScope
-    from .launch import spawn
-    from .observation import Node, Observation, find, one, render
-    from .page import Page
-    from .session import Browser, connect
-    from .transport import CDPSession, Subscription
+    from albedo_plugins.browser.events import EventScope
+    from albedo_plugins.browser.launch import spawn
+    from albedo_plugins.browser.observation import Node, Observation, find, one, render
+    from albedo_plugins.browser.page import Page
+    from albedo_plugins.browser.session import Browser, connect
+    from albedo_plugins.browser.transport import CDPSession, Subscription
 
 # Where each name that loads on first use lives.
 _LAZY = {
@@ -142,7 +138,7 @@ def _loaded_launch() -> ModuleType | None:
 async def _cleanup() -> None:
     """End the browsers this kernel launched, if it ever launched one."""
     launch = _loaded_launch()
-    try:
+    try:  # noqa: SIM105
         await hooks.unregister_all()
     except Exception:
         pass

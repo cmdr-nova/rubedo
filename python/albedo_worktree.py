@@ -1,7 +1,5 @@
 """Worktree handles shared by the worktrees and agents bindings."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import cast
 

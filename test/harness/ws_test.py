@@ -1,6 +1,7 @@
-"""WebSocket masking and the ssh bridge need a controlled peer that daemon E2E cannot expose."""
+"""WebSocket masking and the ssh bridge need a controlled peer.
 
-from __future__ import annotations
+Daemon E2E cannot expose that peer directly.
+"""
 
 import asyncio
 import json
@@ -26,9 +27,11 @@ class BrowserPreloadTest(unittest.TestCase):
                 sys.executable,
                 "-I",
                 "-c",
-                "import sys; sys.path.insert(0, sys.argv[1]); "
-                "import albedo_plugins.browser; "
-                "assert 'urllib.request' not in sys.modules",
+                (
+                    "import sys; sys.path.insert(0, sys.argv[1]); "
+                    "import albedo_plugins.browser; "
+                    "assert 'urllib.request' not in sys.modules"
+                ),
                 str(PRIV),
             ],
             check=True,

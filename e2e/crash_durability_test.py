@@ -11,7 +11,7 @@ import json
 import time
 import unittest
 
-from harness import Albedo, Provider, ROOT, alive, exclusive_class, python, text
+from harness import ROOT, Albedo, Provider, alive, exclusive_class, python, text
 from inspect_support import Inspection
 
 CONVERSATION = "'albedo@history@conversation'"

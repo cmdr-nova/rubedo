@@ -38,7 +38,7 @@ def refuse_listing(content: str) -> None:
     ]
     lines = content.count("\n") + (not content.endswith("\n"))
     if len(numbers) * 2 <= lines or any(
-        after <= before for before, after in zip(numbers, numbers[1:])
+        after <= before for before, after in zip(numbers, numbers[1:], strict=False)
     ):
         return
     raise ValueError(

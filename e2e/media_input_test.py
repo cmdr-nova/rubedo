@@ -374,7 +374,9 @@ class MediaInputTests(unittest.TestCase):
         for mime, data in (("audio/wav", WAV[:-1]), ("video/webm", WAV)):
             self.assertEqual(
                 self.refusal(
-                    lambda: self.upload(app, session, operation_id(), mime, data)
+                    lambda mime=mime, data=data: self.upload(
+                        app, session, operation_id(), mime, data
+                    )
                 ),
                 (400, "image_invalid"),
             )
@@ -395,7 +397,7 @@ class MediaInputTests(unittest.TestCase):
         )
         for name in (upload, operation_id()):
             self.assertEqual(
-                self.refusal(lambda: self.send(app, session, "again", name)),
+                self.refusal(lambda name=name: self.send(app, session, "again", name)),
                 (409, "upload_unknown"),
             )
 
@@ -422,7 +424,8 @@ class MediaInputTests(unittest.TestCase):
     def test_a_cell_shows_clips_to_a_model_that_reads_them(self) -> None:
         code = (
             "import base64\n"
-            f"print(show_image(base64.b64decode({WAV_DATA!r}), base64.b64decode({WEBM_DATA!r})))"
+            f"print(show_image(base64.b64decode({WAV_DATA!r}), base64.b64decode("
+            f"{WEBM_DATA!r})))"
         )
 
         app, provider = self.start(
@@ -535,7 +538,10 @@ class MediaInputTests(unittest.TestCase):
         failed = cell_result(result["content"][0]["text"])
         self.assertEqual(failed["status"], "error")
         self.assertIn(
-            "ValueError: this model does not read audio/wav; it reads no audio or video",
+            (
+                "ValueError: this model does not read audio/wav; it reads no audio or "
+                "video"
+            ),
             failed["output"],
         )
 
@@ -821,7 +827,7 @@ class MediaInputTests(unittest.TestCase):
             ("video/mp4", movie),
         ]
         uploads = [operation_id() for _ in media]
-        for upload, (mime, data) in zip(uploads, media):
+        for upload, (mime, data) in zip(uploads, media, strict=True):
             self.upload(app, session, upload, mime, data).close()
         self.send_all(app, session, "look and listen", uploads).close()
         app.idle(session)
@@ -886,7 +892,10 @@ class MediaInputTests(unittest.TestCase):
 
     def test_a_video_shown_at_an_fps_keeps_it_across_a_restart(self) -> None:
         video = long_webm(300_000)
-        code = f"{inspect.getsource(long_webm)}\nprint(show_media(long_webm(300_000), fps=5))"
+        code = (
+            f"{inspect.getsource(long_webm)}\n"
+            "print(show_media(long_webm(300_000), fps=5))"
+        )
         app, provider = self.start(
             GEMINI,
             lambda request: text("seen") if answered(request) else python(code),
@@ -1082,8 +1091,10 @@ class MediaInputTests(unittest.TestCase):
                 "over this model samples a video at 24 fps at most, not 25",
                 "zero fps must be a number above 0, not 0",
                 "mixed fps is for a video, not audio/wav; show it without fps",
-                "again this video is already attached at 30 fps in this cell; "
-                "show it once per cell",
+                (
+                    "again this video is already attached at 30 fps in this cell; "
+                    "show it once per cell"
+                ),
             ],
         )
 
@@ -1243,7 +1254,7 @@ class MediaInputTests(unittest.TestCase):
         session = app.session()
         clips = [mp3(FULL_FRAMES + index) for index in range(3)]
         uploads = [operation_id() for _ in clips]
-        for upload, clip in zip(uploads, clips):
+        for upload, clip in zip(uploads, clips, strict=True):
             self.upload(app, session, upload, "audio/mpeg", clip).close()
         for index in range(2):
             self.send(app, session, f"clip {index}", uploads[index]).close()
@@ -1335,7 +1346,8 @@ class MediaInputTests(unittest.TestCase):
         picture = png(2, 2)
         show = (
             "import base64\n"
-            f"show_media(base64.b64decode({WEBM_DATA!r}), base64.b64decode({WAV_DATA!r}))"
+            f"show_media(base64.b64decode({WEBM_DATA!r}), base64.b64decode("
+            f"{WAV_DATA!r}))"
         )
         app, provider = self.start(
             GEMINI,

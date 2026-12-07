@@ -1,7 +1,5 @@
 """Read-only access to the selected workspace persona catalog."""
 
-from __future__ import annotations
-
 import builtins
 from typing import Any, cast
 
@@ -13,14 +11,15 @@ host: Host
 
 class Personas:
     async def list(self, *, workspace: str | None = None) -> builtins.list[Record]:
-        """List bounded metadata for personas visible in a workspace (default caller)."""
+        """List bounded metadata for personas visible in a workspace (default
+        caller)."""
         arguments: dict[str, object] = (
             {} if workspace is None else {"workspace": workspace}
         )
         return [
             Record(item)
             for item in cast(
-                list[dict[str, object]], await host("personas.list", arguments)
+                "list[dict[str, object]]", await host("personas.list", arguments)
             )
         ]
 
@@ -31,16 +30,16 @@ class Personas:
         arguments: dict[str, object] = {"id": id.strip()}
         if workspace is not None:
             arguments["workspace"] = workspace
-        prompts = cast(dict[str, object], await host("personas.load", arguments))
+        prompts = cast("dict[str, object]", await host("personas.load", arguments))
         sources = tuple(
-            PromptSource(**cast(dict[str, Any], item))
-            for item in cast(list[object], prompts.get("sources", []))
+            PromptSource(**cast("dict[str, Any]", item))
+            for item in cast("list[object]", prompts.get("sources", []))
         )
         return normalize(
             PromptSet(
-                system=cast(str | None, prompts.get("system")),
+                system=cast("str | None", prompts.get("system")),
                 compaction=(
-                    CompactionPolicy(**cast(dict[str, Any], prompts["compaction"]))
+                    CompactionPolicy(**cast("dict[str, Any]", prompts["compaction"]))
                     if prompts.get("compaction")
                     else None
                 ),

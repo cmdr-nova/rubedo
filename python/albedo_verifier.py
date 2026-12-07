@@ -1,8 +1,6 @@
 """Runs a child agent's verifier command in its own process group and exits 0
 when the command passes, or 1 with bounded failure detail on stdout."""
 
-from __future__ import annotations
-
 import json
 import os
 import subprocess

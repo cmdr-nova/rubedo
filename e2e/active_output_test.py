@@ -13,10 +13,10 @@ import urllib.error
 import urllib.parse
 
 from harness import (
+    ROOT,
     Albedo,
     Provider,
     Reply,
-    ROOT,
     exclusive,
     operation_id,
     python,
@@ -134,7 +134,8 @@ class PausedOutput:
                                 part = event["data"]["text"]
                                 if not self.prefix.startswith(part, text_chars):
                                     raise AssertionError(
-                                        f"streamed prefix differs at offset {text_chars}"
+                                        "streamed prefix differs at offset "
+                                        f"{text_chars}"
                                     )
                                 text_chars += len(part)
                                 if text_chars == len(self.prefix):

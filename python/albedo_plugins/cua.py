@@ -7,8 +7,6 @@ alive across cells and are reaped automatically when the kernel exits or calls
 `cua_spaces` and appear as `cua.spaces`.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import binascii
@@ -48,7 +46,8 @@ configured: dict[str, str | None] = {}
 
 
 class CuaError(RuntimeError):
-    """A cua-driver operation failed; `code` and `details` carry structured refusal facts."""
+    """A cua-driver operation failed; `code` and `details` carry structured
+    refusal facts."""
 
     def __init__(
         self,
@@ -66,7 +65,8 @@ class CuaError(RuntimeError):
 
 
 class Observation(Record):
-    """A window or desktop snapshot record with `.render()`, `.find()`, and `.one()` helpers."""
+    """A window or desktop snapshot record with `.render()`, `.find()`, and
+    `.one()` helpers."""
 
     def render(self, *, max_chars: int = 8000) -> str:
         return render(self, max_chars=max_chars)
@@ -102,7 +102,8 @@ class Observation(Record):
 
 
 class Window(Record):
-    """A desktop window handle (`pid` + `window_id`) with bound observation and action methods."""
+    """A desktop window handle (`pid` + `window_id`) with bound observation
+    and action methods."""
 
     @property
     def pid(self) -> int:
@@ -427,7 +428,7 @@ def _section() -> dict[str, Any]:
     if _settings_call is None:
         return {}
     try:
-        return cast(dict[str, Any], _settings_call("cua.settings", {}))
+        return cast("dict[str, Any]", _settings_call("cua.settings", {}))
     except HostError as error:
         raise CuaError(str(error), code="invalid_settings") from error
 
@@ -537,7 +538,8 @@ def _resolve_config(
         code="executable_not_found",
         recovery=(
             'Install cua-driver, set $ALBEDO_CUA_DRIVER or the "cua" section '
-            'of extensions.json, or call cua.configure(executable="/path/to/cua-driver").'
+            "of extensions.json, or call "
+            'cua.configure(executable="/path/to/cua-driver").'
         ),
     )
 
@@ -558,7 +560,8 @@ def _target_spec(
             display = target.partition(":")[2].strip() or "primary"
             return {"kind": "desktop", "display_id": display}
         raise ValueError(
-            f"invalid target string {target!r}; use 'desktop', a (pid, window_id) pair, or a window/snapshot record"
+            f"invalid target string {target!r}; use 'desktop', "
+            "a (pid, window_id) pair, or a window/snapshot record"
         )
     if isinstance(target, (tuple, list)) and len(target) == 2:
         if window_id is not None:
@@ -602,7 +605,8 @@ def _target_spec(
             )
         return {"kind": "window", "pid": int(target), "window_id": int(window_id)}
     raise TypeError(
-        f"unsupported target {target!r}; pass a window/observation record, (pid, window_id), or 'desktop'"
+        f"unsupported target {target!r}; pass a window/observation record, "
+        "(pid, window_id), or 'desktop'"
     )
 
 
@@ -705,7 +709,8 @@ def _extract_error(tool: str, result: dict[str, Any]) -> CuaError:
 def _attach_from_result(
     result: dict[str, Any], out_file: Path | None = None
 ) -> bytes | None:
-    """Read PNG/JPEG bytes from `out_file` or inline MCP image content and attach to the cell."""
+    """Read PNG/JPEG bytes from `out_file` or inline MCP image content and
+    attach to the cell."""
     raw: bytes | None = None
     with albedo_trace.unobserved():
         if out_file is not None and out_file.is_file():
@@ -897,7 +902,7 @@ class _DriverClient:
                     )
                 result = message.get("result")
                 return result if isinstance(result, dict) else {"value": result}
-        except asyncio.TimeoutError:
+        except TimeoutError:
             await self._stop_process()
             raise CuaError(
                 f"cua-driver {method} timed out after {timeout:g}s",
@@ -949,7 +954,7 @@ class _DriverClient:
         if isinstance(structured, dict):
             payload = dict(structured)
             payload.pop("screenshot_png_b64", None)
-            record = cast(Record, _record(payload))
+            record = cast("Record", _record(payload))
         else:
             texts = [
                 item.get("text", "")
@@ -961,7 +966,7 @@ class _DriverClient:
                 try:
                     parsed = json.loads(text)
                     record = (
-                        cast(Record, _record(parsed))
+                        cast("Record", _record(parsed))
                         if isinstance(parsed, dict)
                         else Record({"text": text, "value": _record(parsed)})
                     )
@@ -984,7 +989,7 @@ class _DriverClient:
             if process.returncode is None:
                 try:
                     await asyncio.wait_for(process.wait(), timeout=5.0)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     with contextlib.suppress(ProcessLookupError, OSError):
                         process.kill()
                     with contextlib.suppress(TimeoutError, OSError):
@@ -1024,7 +1029,8 @@ def find(
     exact: bool = True,
     **fields: Any,
 ) -> list[Record]:
-    """Filter `observation.elements` by role, label/name, text substring, value, or state."""
+    """Filter `observation.elements` by role, label/name, text substring,
+    value, or state."""
     elements = observation.get("elements")
     if not isinstance(elements, list):
         raise ValueError(
@@ -1035,7 +1041,7 @@ def find(
     for raw in elements:
         if not isinstance(raw, dict):
             continue
-        node = raw if isinstance(raw, Record) else cast(Record, _record(raw))
+        node = raw if isinstance(raw, Record) else cast("Record", _record(raw))
         if role is not None and node.get("role") != role:
             continue
         node_label = str(node.get("label") or "")
@@ -1110,9 +1116,12 @@ def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
     if observation.get("degraded"):
         lines.append(f"DEGRADED: {observation.get('degraded_reason') or 'unknown'}")
     if observation.get("truncated"):
-        lines.append(
-            f"TRUNCATED: {observation.get('truncation_hint') or observation.get('truncation_reason') or 'true'}"
+        truncation = (
+            observation.get("truncation_hint")
+            or observation.get("truncation_reason")
+            or "true"
         )
+        lines.append(f"TRUNCATED: {truncation}")
     for key in ("dialogs", "popups"):
         items = observation.get(key)
         if isinstance(items, list) and items:
@@ -1151,7 +1160,8 @@ def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
 
 
 class Cua:
-    """Native desktop GUI control backed by `cua-driver`, and Cua Spaces as `cua.spaces`."""
+    """Native desktop GUI control backed by `cua-driver`, and Cua Spaces as
+    `cua.spaces`."""
 
     @functools.cached_property
     def spaces(self) -> cua_spaces.Spaces:
@@ -1203,7 +1213,8 @@ class Cua:
         timeout: float = CALL_TIMEOUT,
         **kwargs: Any,
     ) -> Record:
-        """Call any `cua-driver` tool by name; keyword arguments merge into `arguments`."""
+        """Call any `cua-driver` tool by name; keyword arguments merge into
+        `arguments`."""
         merged = {**(arguments or {}), **kwargs}
         envelope, record = await _CLIENT.call_tool(
             tool,
@@ -1229,7 +1240,8 @@ class Cua:
         on_screen_only: bool | None = None,
         timeout: float = CALL_TIMEOUT,
     ) -> list[Window]:
-        """List desktop windows as bound `Window` handles, optionally filtered to one `pid`."""
+        """List desktop windows as bound `Window` handles, optionally filtered
+        to one `pid`."""
         args: dict[str, Any] = {}
         if isinstance(pid, dict):
             if "pid" in pid and pid["pid"] is not None:
@@ -1258,7 +1270,8 @@ class Cua:
         exact: bool = False,
         timeout: float = CALL_TIMEOUT,
     ) -> Window:
-        """Return a bound `Window` handle from a record, `(pid, window_id)`, or a window search."""
+        """Return a bound `Window` handle from a record, `(pid, window_id)`,
+        or a window search."""
         if (
             target is not None
             and not isinstance(target, str)
@@ -1328,7 +1341,8 @@ class Cua:
         timeout: float = CALL_TIMEOUT,
         **options: Any,
     ) -> Record:
-        """Launch an application in the background without stealing focus (`launch_app`)."""
+        """Launch an application in the background without stealing focus
+        (`launch_app`)."""
         args: dict[str, Any] = dict(options)
         if name_or_bundle_id is not None:
             if (
@@ -1385,7 +1399,8 @@ class Cua:
         screenshot_out_file: str | os.PathLike[str] | None = None,
         timeout: float = CALL_TIMEOUT,
     ) -> Observation:
-        """Snapshot one window (`get_window_state`) and attach its screenshot to the cell."""
+        """Snapshot one window (`get_window_state`) and attach its screenshot
+        to the cell."""
         pid, wid = _window_ids(window_or_pid, window_id)
         args: dict[str, Any] = {
             "pid": pid,
@@ -1437,7 +1452,8 @@ class Cua:
         screenshot_out_file: str | os.PathLike[str] | None = None,
         timeout: float = CALL_TIMEOUT,
     ) -> Observation:
-        """Capture the primary desktop (`get_desktop_state`) and attach its screenshot."""
+        """Capture the primary desktop (`get_desktop_state`) and attach its
+        screenshot."""
         args: dict[str, Any] = {}
         if max_image_dimension is not None:
             args["max_image_dimension"] = int(max_image_dimension)
@@ -1476,7 +1492,8 @@ class Cua:
         window_id: int | None = None,
         timeout: float = CALL_TIMEOUT,
     ) -> Record:
-        """Crop `[x1, y1, x2, y2]` of a window at native retina resolution (`zoom`) and attach it."""
+        """Crop `[x1, y1, x2, y2]` of a window at native retina resolution
+        (`zoom`) and attach it."""
         pid, wid = _window_ids(target, window_id)
         envelope, result = await _CLIENT.call_tool(
             "zoom",
@@ -1514,7 +1531,8 @@ class Cua:
         *,
         timeout: float = CALL_TIMEOUT,
     ) -> Record:
-        """Terminate an application process by `pid` or window/app record (`kill_app`)."""
+        """Terminate an application process by `pid` or window/app record
+        (`kill_app`)."""
         pid, _ = _pid_and_optional_wid(target)
         _, result = await _CLIENT.call_tool(
             "kill_app",
@@ -1532,7 +1550,8 @@ class Cua:
         image_path: str | os.PathLike[str] | None = None,
         timeout: float = CALL_TIMEOUT,
     ) -> Record:
-        """Read the system clipboard (`clipboard_read`), or write `text` / `file_path` / `image_path` (`clipboard_write`)."""
+        """Read the system clipboard (`clipboard_read`), or write `text` /
+        `file_path` / `image_path` (`clipboard_write`)."""
         if text is None and file_path is None and image_path is None:
             _, result = await _CLIENT.call_tool(
                 "clipboard_read",
@@ -1593,7 +1612,8 @@ class Cua:
         state_timeout_ms: int | None = None,
         timeout: float = CALL_TIMEOUT,
     ) -> Record:
-        """Start per-turn trajectory and optional ScreenCaptureKit MP4 recording (`start_recording`)."""
+        """Start per-turn trajectory and optional ScreenCaptureKit MP4
+        recording (`start_recording`)."""
         resolved_dir = str(Path(output_dir).expanduser().resolve())
         args: dict[str, Any] = {
             "output_dir": resolved_dir,
@@ -1606,7 +1626,8 @@ class Cua:
         return result
 
     async def stop_recording(self, *, timeout: float = CALL_TIMEOUT) -> Record:
-        """Stop active trajectory/video recording and flush artifacts (`stop_recording`)."""
+        """Stop active trajectory/video recording and flush artifacts
+        (`stop_recording`)."""
         _, result = await _CLIENT.call_tool(
             "stop_recording",
             {},
@@ -1632,7 +1653,8 @@ class Cua:
         return find(observation, **query)
 
     def one(self, observation: dict[str, Any], **query: Any) -> Record:
-        """Require exactly one matching accessibility element in a window observation."""
+        """Require exactly one matching accessibility element in a window
+        observation."""
         return one(observation, **query)
 
     async def click(
@@ -1668,7 +1690,8 @@ class Cua:
             args["y"] = float(args["y"])
         else:
             raise ValueError(
-                "click requires an element_token (or element record) or x and y coordinates"
+                "click requires an element_token (or element record) "
+                "or x and y coordinates"
             )
         if button is not None:
             args["button"] = button
@@ -1722,7 +1745,8 @@ class Cua:
             args["y"] = float(args["y"])
         else:
             raise ValueError(
-                f"{tool} requires an element_token (or element record) or x and y coordinates"
+                f"{tool} requires an element_token (or element record) "
+                "or x and y coordinates"
             )
         _, result = await _CLIENT.call_tool(tool, args, timeout=timeout)
         return result
@@ -1842,7 +1866,8 @@ class Cua:
         timeout: float = CALL_TIMEOUT,
         **options: Any,
     ) -> Record:
-        """Scroll `up`, `down`, `left`, or `right` at `(x, y)` on `target` (`scroll`)."""
+        """Scroll `up`, `down`, `left`, or `right` at `(x, y)` on `target`
+        (`scroll`)."""
         spec = _target_spec(target)
         args: dict[str, Any] = {
             **options,
@@ -1917,7 +1942,8 @@ class Cua:
                 args["pid"] = int(target["pid"])
         else:
             raise ValueError(
-                "set_value requires an element record or element_token= from cua.observe()"
+                "set_value requires an element record or element_token= "
+                "from cua.observe()"
             )
         _, result = await _CLIENT.call_tool("set_value", args, timeout=timeout)
         return result
@@ -1954,7 +1980,8 @@ class Cua:
         timeout: float = CALL_TIMEOUT,
         **options: Any,
     ) -> Record:
-        """Send a multi-key chord (at least 2 keys, e.g. `'cmd', 's'`) to `target` (`hotkey`)."""
+        """Send a multi-key chord (at least 2 keys, e.g. `'cmd', 's'`) to
+        `target` (`hotkey`)."""
         flat: list[str] = []
         for item in keys:
             if isinstance(item, (list, tuple)):
@@ -2074,7 +2101,8 @@ class Cua:
             "start_recording(), stop_recording(), recording_state(), "
             "render(), find(), one(), click(), double_click(), right_click(), "
             "move(), drag(), scroll(), type_text(), set_value(), press_key(), "
-            "hotkey(), menu(), frame(), verify(), tools(), call(), configure(), close(), spaces>"
+            "hotkey(), menu(), frame(), verify(), tools(), call(), "
+            "configure(), close(), spaces>"
         )
 
 

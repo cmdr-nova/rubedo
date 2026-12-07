@@ -9,11 +9,11 @@ The order and the Exa key are global settings, so each scenario has its own
 daemon."""
 
 import ast
-from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
 import unittest
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from _claude_search_support import HostedSearch
@@ -73,7 +73,7 @@ class FakeExa:
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, format, *args):
+            def log_message(self, *args, **kwargs):
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -224,7 +224,7 @@ class WebSearchTests(unittest.TestCase):
             for _ in range(16):
                 ready = threading.Barrier(2)
 
-                def toggle():
+                def toggle(ready=ready):
                     ready.wait(timeout=5)
                     return self.change(app, "exa", "toggle")["enabled"]
 

@@ -6,13 +6,13 @@ DiscordError.
 """
 
 import base64
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from kernel_owner_support import HostError, Kernel  # noqa: E402
+from kernel_owner_support import HostError, Kernel
 
 PAGE = 128
 REF = "discord-media.one"
@@ -30,9 +30,9 @@ class DiscordMediaTest(unittest.TestCase):
 
         def host(method: str, args: object) -> object:
             self.assertEqual(method, "discord.fetch_media")
-            fields = cast(dict[str, object], args)
+            fields = cast("dict[str, object]", args)
             self.assertEqual(fields["ref"], REF)
-            offset = cast(int, fields["offset"])
+            offset = cast("int", fields["offset"])
             asked.append(offset)
             page = payload[offset : offset + PAGE]
             reply: dict[str, object] = {"data": base64.b64encode(page).decode()}

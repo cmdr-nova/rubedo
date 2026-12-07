@@ -6,12 +6,12 @@ import unittest
 
 from harness import (
     Albedo,
+    Provider,
     cell_result,
     exclusive_class,
     has_note,
     is_note,
     latest_user,
-    Provider,
     python,
     text,
     wait_until,
@@ -69,13 +69,17 @@ class CellBackgroundTests(unittest.TestCase):
             if "release cell" in user:
                 code = "print('other cell output')\ncell_gate.set()"
                 if self.read_before_idle:
-                    code += f"\nawait cell_done.wait()\nprint(output.read({self.cell_id!r}))"
+                    code += (
+                        "\nawait cell_done.wait()\n"
+                        f"print(output.read({self.cell_id!r}))"
+                    )
                 return python(code)
             if "cancel cell" in user:
                 return python(f"print(await cells.cancel({self.cell_id!r}))")
             if "inspect cell" in user:
                 return python(
-                    f"print(await cells.info({self.cell_id!r}))\nprint(output.read({self.cell_id!r}))"
+                    f"print(await cells.info({self.cell_id!r}))\n"
+                    f"print(output.read({self.cell_id!r}))"
                 )
             return text("done")
 

@@ -1,10 +1,10 @@
 """The v3 endpoints used by the Honcho extension, served over loopback."""
 
-from datetime import datetime, timezone
 import json
 import re
 import threading
 import time
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -43,7 +43,7 @@ class Honcho:
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, format, *args):
+            def log_message(self, *args, **kwargs):
                 pass
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -74,7 +74,7 @@ class Honcho:
             self._joined[body["id"]] = {
                 peer: datetime.fromisoformat(membership["joined_at"])
                 if membership.get("joined_at")
-                else datetime.now(timezone.utc)
+                else datetime.now(UTC)
                 for peer, membership in body["peers"].items()
             }
             self._rows.setdefault(body["id"], [])

@@ -5,12 +5,12 @@ Both configured servers and editor overlays use the native MCP client.
 """
 
 import json
-from pathlib import Path
 import secrets
 import subprocess
 import sys
 import unittest
 import urllib.error
+from pathlib import Path
 
 from harness import (
     Albedo,

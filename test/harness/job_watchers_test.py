@@ -1,12 +1,15 @@
-"""Watcher ownership and completion/read races need GC and busy-host control that daemon E2E cannot reliably provide."""
+"""Watcher ownership and completion/read races need GC and busy-host control.
 
-from pathlib import Path
+Daemon E2E cannot reliably provide that control.
+"""
+
 import sys
 import textwrap
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from job_wake_test import Owner  # noqa: E402
+from job_wake_test import Owner
 
 
 class JobWatchersTest(unittest.TestCase):

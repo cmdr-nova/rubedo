@@ -11,15 +11,14 @@ its snapshot fails, and its process group ends either way.
 
 import json
 import os
-from pathlib import Path
 import sqlite3
 import time
 import unittest
 import urllib.error
+from pathlib import Path
 
 import harness
-from harness import alive
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, alive, exclusive, python, text
 from kernel_support import MARKER, ModelCells, editable_daemon, linked_daemon
 
 
@@ -98,7 +97,8 @@ class KernelUpgradeTests(Swaps):
 
     def probe(self):
         return self.cell(
-            "import albedo_bundle, os\n(survivor, getattr(albedo_bundle, 'MARKER', None), os.getpid())"
+            "import albedo_bundle, os\n"
+            "(survivor, getattr(albedo_bundle, 'MARKER', None), os.getpid())"
         )
 
     @exclusive
@@ -155,9 +155,11 @@ class KernelUpgradeTests(Swaps):
         base = f"/extensions/run/sessions/{self.session}/jobs"
         with self.app.api(f"{base}/recent") as response:
             self.assertEqual(json.load(response)["items"], [])
-        with self.assertRaises(urllib.error.HTTPError) as refused:
-            with self.app.api(f"{base}/anything/output"):
-                pass
+        with (
+            self.assertRaises(urllib.error.HTTPError) as refused,
+            self.app.api(f"{base}/anything/output"),
+        ):
+            pass
         self.assertEqual(refused.exception.code, 503)
         again, _ = self.probe()
         self.assertTrue(again["value"].startswith("(41,"), again)
@@ -244,7 +246,10 @@ class ProtocolSkewTests(Swaps):
         def prepare(app):
             with sqlite3.connect(app.home / "albedo.sqlite") as db:
                 kernel, run_dir, seq = db.execute(
-                    "SELECT kernel, run_dir, out_seq + 1 FROM kernel_links WHERE session=?",
+                    (
+                        "SELECT kernel, run_dir, out_seq + 1 FROM kernel_links WHERE "
+                        "session=?"
+                    ),
                     (self.session,),
                 ).fetchone()
                 frame = {
@@ -255,7 +260,10 @@ class ProtocolSkewTests(Swaps):
                     "max_edge": 0,
                 }
                 db.execute(
-                    "INSERT INTO kernel_outbox (session, kernel, seq, frame) VALUES (?,?,?,?)",
+                    (
+                        "INSERT INTO kernel_outbox (session, kernel, seq, frame) "
+                        "VALUES (?,?,?,?)"
+                    ),
                     (self.session, kernel, seq, json.dumps(frame)),
                 )
                 db.execute(

@@ -4,8 +4,6 @@ Decodes 8-bit, non-interlaced gray, gray+alpha, RGB and RGBA PNGs, which is
 what Chrome captures; palette, 16-bit and interlaced images raise ValueError.
 """
 
-from __future__ import annotations
-
 import math
 import struct
 import zlib
@@ -102,7 +100,10 @@ def blocks(png: bytes) -> list[tuple[float, ...]]:
 
 def difference(a: list[tuple[float, ...]], b: list[tuple[float, ...]]) -> list[float]:
     """How far each block's colour moved, in 0-255 channel units."""
-    return [max(abs(x - y) for x, y in zip(p, q)) for p, q in zip(a, b)]
+    return [
+        max(abs(x - y) for x, y in zip(p, q, strict=True))
+        for p, q in zip(a, b, strict=True)
+    ]
 
 
 class ChangeDetector:
@@ -142,7 +143,9 @@ class ChangeDetector:
     def changed(self, frame: list[tuple[float, ...]]) -> float:
         """The fraction of blocks that moved past their limits."""
         moved = difference(self.first, frame)
-        return sum(m > limit for m, limit in zip(moved, self.limits)) / len(moved)
+        return sum(
+            m > limit for m, limit in zip(moved, self.limits, strict=True)
+        ) / len(moved)
 
     def feed(self, frame: list[tuple[float, ...]]) -> float | None:
         """Take the next frame. Returns the changed fraction once a frame
@@ -152,7 +155,9 @@ class ChangeDetector:
             self.first = frame
             self.noise = [0.0] * len(frame)
         elif self.fed <= 1 + self.calibration:
-            self.noise = list(map(max, self.noise, difference(self.first, frame)))
+            self.noise = list(
+                map(max, self.noise, difference(self.first, frame), strict=True)
+            )
         if self.fed == 1 + self.calibration:
             self.limits = [n + self.tolerance for n in self.noise]
             self.floor = 0.0

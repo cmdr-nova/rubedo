@@ -13,14 +13,13 @@ import shutil
 import signal
 import sqlite3
 import subprocess
-from contextlib import closing, suppress
-from pathlib import Path
 import time
 import unittest
+from contextlib import closing, suppress
+from pathlib import Path
 
 import harness
-from harness import alive
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, alive, exclusive, python, text
 
 
 def bridges(home):
@@ -405,9 +404,11 @@ class KernelDetachTests(unittest.TestCase):
         self.cell_timeout_ms = 300_000
         result = self.cell(
             "import sys\n"
-            f"workers = [run(sys.executable, '-c', {program!r}, timeout=7) for _ in range(3)]\n"
+            f"workers = [run(sys.executable, '-c', {program!r}, timeout=7) for _ in "
+            "range(3)]\n"
             "for worker in workers:\n    await worker\n"
-            "[(worker.timed_out, worker.duration, worker.tail().startswith('progress')) for worker in workers]"
+            "[(worker.timed_out, worker.duration, "
+            "worker.tail().startswith('progress')) for worker in workers]"
         )
         self.assertEqual(result["status"], "ok", result)
         outcomes = ast.literal_eval(result["value"])
@@ -436,7 +437,8 @@ class KernelDetachTests(unittest.TestCase):
 
     def test_a_kernel_killed_while_the_daemon_was_down_has_its_jobs_ended(self):
         started = self.cell(
-            "import asyncio, os\nj = run('sleep', '300')\nawait asyncio.sleep(0.5)\n(os.getpid(), j.process.pid, j.id)"
+            "import asyncio, os\nj = run('sleep', '300')\n"
+            "await asyncio.sleep(0.5)\n(os.getpid(), j.process.pid, j.id)"
         )
         kernel, job, handle = ast.literal_eval(started["value"])
 

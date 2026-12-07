@@ -2,7 +2,8 @@
 
     fake = FakeDiscord()
     fake.add_guild("200", "Guild", channels=[{"id": "300", "name": "general"}])
-    env["ALBEDO_DISCORD_API"] = fake.api_url      # and ALBEDO_DISCORD_TOKEN = fake.token
+    env["ALBEDO_DISCORD_API"] = fake.api_url
+    env["ALBEDO_DISCORD_TOKEN"] = fake.token
     ...
     fake.post("300", "hi", guild_id="200", mentions=[fake.bot["id"]])
     fake.wait_for_sent(1, timeout=10)
@@ -14,8 +15,6 @@ Events posted while no socket is live are kept and replayed to a RESUME, as
 Discord does; a fresh IDENTIFY starts from the current state.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import hashlib
@@ -25,7 +24,8 @@ import struct
 import threading
 import time
 import urllib.parse
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SNOWFLAKE_BASE = 110_000_000_000_000_000
@@ -352,11 +352,13 @@ class FakeDiscord:
         attachments: list[dict[str, Any]] | None = None,
         sticker_items: list[dict[str, Any]] | None = None,
         nick: str | None = None,
-        type: int | None = None,
+        message_type: int | None = None,
     ) -> str:
-        """Store a message in the channel's history and push MESSAGE_CREATE; returns its id.
+        """Store a message in the channel's history and push MESSAGE_CREATE;
+        returns its id.
 
-        `type` sets Discord's message type (18 and 21 are thread system messages).
+        `message_type` sets Discord's message type (18 and 21 are thread
+        system messages).
         """
         author = author or {"id": "100000000000000001", "username": "alice"}
 
@@ -378,7 +380,7 @@ class FakeDiscord:
                 attachments,
                 nick,
                 {
-                    **({} if type is None else {"type": type}),
+                    **({} if message_type is None else {"type": message_type}),
                     "sticker_items": sticker_items or [],
                 },
             )
@@ -508,7 +510,8 @@ class FakeDiscord:
             self._gateway.send({"op": 0, "t": name, "s": self._seq, "d": data})
 
     def close_socket(self, code: int = 4000, reason: str = "") -> None:
-        """Close the live gateway socket with a close frame (a resumable code by default)."""
+        """Close the live gateway socket with a close frame (a resumable code by
+        default)."""
         self._call(lambda: self._gateway and self._gateway.close(code, reason))
 
     def drop_connection(self) -> None:

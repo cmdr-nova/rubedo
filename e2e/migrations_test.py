@@ -12,7 +12,6 @@ import unittest
 
 from harness import Albedo, Provider, exclusive, python, text
 
-
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAA0AAAAD"
 # term_to_binary({1, {user_image, <<"legacy image">>, Image}}), where Image
 # is the legacy {image, <<"image/png">>, Base64, 13, 3, 24} tuple.
@@ -50,10 +49,12 @@ class MigrationsTest(unittest.TestCase):
                     "assert not items\n"
                     "item = await work.create('new scoped item')\n"
                     "assert (await work.get(item.id)).title == 'new scoped item'\n"
-                    "legacy = [v for v in await paperclips.list(200) if v['message'] == 'legacy vent']\n"
+                    "legacy = [v for v in await paperclips.list(200) if v['message'] "
+                    "== 'legacy vent']\n"
                     "assert len(legacy) == 1 and legacy[0]['title'] == ''\n"
                     "await paperclips.vent('bug', 'new vent', title='new title')\n"
-                    "assert any(v['title'] == 'new title' for v in await paperclips.list())\n"
+                    "assert any(v['title'] == 'new title' for v in await "
+                    "paperclips.list())\n"
                     "print('upgraded extension routes usable')"
                 )
                 if request["messages"][-1].get("role") == "user"
@@ -82,7 +83,10 @@ class MigrationsTest(unittest.TestCase):
                         "INSERT INTO work(title) VALUES('legacy isolated item')"
                     ).lastrowid
                     db.execute(
-                        "INSERT INTO paperclips(topic,message,cwd) VALUES('bug','legacy vent',?)",
+                        (
+                            "INSERT INTO paperclips(topic,message,cwd) "
+                            "VALUES('bug','legacy vent',?)"
+                        ),
                         (str(app.workspace),),
                     )
                     # the cwd-scoped era's index, which the scope migration drops
@@ -117,12 +121,14 @@ class MigrationsTest(unittest.TestCase):
                     )
                     self.assertIsNotNone(
                         db.execute(
-                            "SELECT name FROM sqlite_master WHERE name='work_cwd_id' AND type='index'"
+                            "SELECT name FROM sqlite_master WHERE "
+                            "name='work_cwd_id' AND type='index'"
                         ).fetchone()
                     )
                     self.assertIsNone(
                         db.execute(
-                            "SELECT name FROM sqlite_master WHERE name='paperclips_cwd' AND type='index'"
+                            "SELECT name FROM sqlite_master WHERE "
+                            "name='paperclips_cwd' AND type='index'"
                         ).fetchone()
                     )
                 with app.api(f"/sessions/{session}/configuration") as response:
@@ -175,7 +181,8 @@ class MigrationsTest(unittest.TestCase):
             def prepare(_app):
                 with sqlite3.connect(database) as db:
                     db.execute(
-                        "DELETE FROM migrations WHERE name IN ('image_store','cell_images')"
+                        "DELETE FROM migrations WHERE name IN "
+                        "('image_store','cell_images')"
                     )
                     db.execute(
                         "INSERT INTO images(hash,data) VALUES(?,?) "
@@ -190,7 +197,8 @@ class MigrationsTest(unittest.TestCase):
                         seqs.append(row.lastrowid)
                     for cell_id in cell_ids:
                         db.execute(
-                            "INSERT INTO cells(id,session,source,status,started,payload) "
+                            "INSERT INTO cells(id,session,source,status,started,"
+                            "payload) "
                             "VALUES(?,?,'legacy source','finished',1,?)",
                             (cell_id, session, legacy_cell(cell_id)),
                         )
@@ -212,14 +220,20 @@ class MigrationsTest(unittest.TestCase):
                 )
                 self.assertEqual(
                     backup.execute(
-                        "SELECT seq,payload FROM transcript WHERE session=? ORDER BY seq",
+                        (
+                            "SELECT seq,payload FROM transcript WHERE session=? ORDER "
+                            "BY seq"
+                        ),
                         (session,),
                     ).fetchall(),
                     [(seq, LEGACY_TRANSCRIPT) for seq in seqs],
                 )
                 self.assertEqual(
                     backup.execute(
-                        "SELECT id,source,payload FROM cells WHERE session=? ORDER BY id",
+                        (
+                            "SELECT id,source,payload FROM cells WHERE session=? ORDER "
+                            "BY id"
+                        ),
                         (session,),
                     ).fetchall(),
                     [
@@ -244,12 +258,18 @@ class MigrationsTest(unittest.TestCase):
                         (base64.b64decode(PNG), "blob"),
                     )
                     transcript = db.execute(
-                        "SELECT seq,payload FROM transcript WHERE session=? ORDER BY seq",
+                        (
+                            "SELECT seq,payload FROM transcript WHERE session=? ORDER "
+                            "BY seq"
+                        ),
                         (session,),
                     ).fetchall()
                     self.assertEqual([row[0] for row in transcript], seqs)
                     cells = db.execute(
-                        "SELECT id,source,payload FROM cells WHERE session=? ORDER BY id",
+                        (
+                            "SELECT id,source,payload FROM cells WHERE session=? ORDER "
+                            "BY id"
+                        ),
                         (session,),
                     ).fetchall()
                     self.assertEqual([row[0] for row in cells], sorted(cell_ids))

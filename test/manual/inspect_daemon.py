@@ -1,25 +1,29 @@
 """Run albedo_inspect against the live daemon.
 
 Start the daemon with ALBEDO_INSPECT=1 first. Then:
-  python3 test/manual/inspect_daemon.py cpu [seconds]    where the VM's work goes (default 30)
-  python3 test/manual/inspect_daemon.py report           memory by process, binary and session
-  python3 test/manual/inspect_daemon.py stacks          where every albedo process is waiting now
-  python3 test/manual/inspect_daemon.py peak [ms]        memory high-water mark (default 5000)
-  python3 test/manual/inspect_daemon.py eval EXPRESSION  any expression run on the daemon; it is
-                                                  printed with ~p unless it is iodata
+  python3 test/manual/inspect_daemon.py cpu [seconds]
+      where the VM's work goes (default 30)
+  python3 test/manual/inspect_daemon.py report
+      memory by process, binary and session
+  python3 test/manual/inspect_daemon.py stacks
+      where every albedo process is waiting now
+  python3 test/manual/inspect_daemon.py peak [ms]
+      memory high-water mark (default 5000)
+  python3 test/manual/inspect_daemon.py eval EXPRESSION
+      any expression run on the daemon; printed with ~p unless iodata
 
 $ALBEDO_HOME (default ~/.albedo) says which daemon.
 """
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import uuid
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
-from inspect_support import inspection_node  # noqa: E402
+from inspect_support import inspection_node
 
 HOME = Path(os.environ.get("ALBEDO_HOME", Path.home() / ".albedo"))
 
@@ -56,9 +60,11 @@ def main() -> None:
     cookie = (HOME / "inspect.cookie").read_text().strip()
     program = (
         f"Value = case rpc:call('{target}', erlang, apply, [fun() -> {call} end, []], "
-        f'{timeout * 1000}) of {{badrpc, Reason}} -> io_lib:format("badrpc ~p~n", [Reason]); '
+        f"{timeout * 1000}) of "
+        '{badrpc, Reason} -> io_lib:format("badrpc ~p~n", [Reason]); '
         "V -> V end, "
-        'io:put_chars(try iolist_to_binary(Value) catch _:_ -> io_lib:format("~p~n", [Value]) end), '
+        "io:put_chars(try iolist_to_binary(Value) "
+        'catch _:_ -> io_lib:format("~p~n", [Value]) end), '
         "halt()."
     )
     result = subprocess.run(

@@ -15,8 +15,6 @@ both desktop and mobile viewports. Requires a real browser; daemon-only E2E
 cannot exercise native iframe gestures.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 
@@ -93,7 +91,8 @@ async def check(ui: kit.Review) -> None:
             saved[key] = json.dumps(board)
             # The preference cookie wins over localStorage; give both the fixture.
             await ui.js(
-                "(p) => { document.cookie = 'albedo_prefs=' + encodeURIComponent(p) + '; path=/'; }",
+                "(p) => { document.cookie = 'albedo_prefs=' "
+                "+ encodeURIComponent(p) + '; path=/'; }",
                 saved["albedo.prefs.v4"],
             )
             await ui.restore(saved)
@@ -109,7 +108,7 @@ async def check(ui: kit.Review) -> None:
                 {"frameId": frame["id"], "worldName": "scroll-check"},
             )
 
-            async def evaluate(expression: str):
+            async def evaluate(expression: str, cdp=cdp, world=world):
                 response = await cdp.send(
                     "Runtime.evaluate",
                     {
@@ -121,12 +120,16 @@ async def check(ui: kit.Review) -> None:
                 return response["result"]["value"]
 
             pointer = await ui.js(
-                "() => getComputedStyle(document.querySelector('.window-slot .artifact iframe')).pointerEvents"
+                "() => getComputedStyle("
+                "document.querySelector('.window-slot .artifact iframe')"
+                ").pointerEvents"
             )
             assert (pointer != "none") == enabled, (width, density, zoom, pointer)
             before = await evaluate("scrollY")
             box = await ui.js(
-                "() => document.querySelector('.window-slot .artifact iframe').getBoundingClientRect().toJSON()"
+                "() => document.querySelector("
+                "'.window-slot .artifact iframe'"
+                ").getBoundingClientRect().toJSON()"
             )
             x, y = box["x"] + box["width"] / 2, box["bottom"] - 35
             await ui.page.cdp.send(
@@ -161,7 +164,10 @@ async def check(ui: kit.Review) -> None:
                 )
                 assert await evaluate("scrollY") > after, "mouse scrolling regressed"
             else:
-                viewport = "() => document.querySelector('.svelte-flow__viewport').style.transform"
+                viewport = (
+                    "() => document.querySelector("
+                    "'.svelte-flow__viewport').style.transform"
+                )
                 before_pan = await ui.js(viewport)
                 await ui.page.cdp.send(
                     "Input.dispatchMouseEvent",
@@ -183,7 +189,9 @@ async def check(ui: kit.Review) -> None:
                 async def pointer_is(wanted: bool):
                     while True:
                         value = await ui.js(
-                            "() => getComputedStyle(document.querySelector('.window-slot .artifact iframe')).pointerEvents"
+                            "() => getComputedStyle("
+                            "document.querySelector('.window-slot .artifact iframe')"
+                            ").pointerEvents"
                         )
                         if (value != "none") == wanted:
                             return
@@ -206,7 +214,8 @@ async def check(ui: kit.Review) -> None:
             assert not await ui.errors(), await ui.errors()
             await ui.shot(f"artifact-{width}-{density}x-{zoom}")
             print(
-                f"PASS {width}px {density}x zoom={zoom}: scroll {before} -> {after}; input={enabled}"
+                f"PASS {width}px {density}x zoom={zoom}: "
+                f"scroll {before} -> {after}; input={enabled}"
             )
     finally:
         await ui.page.cdp.send("Emulation.clearDeviceMetricsOverride")

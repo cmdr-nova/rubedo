@@ -1,11 +1,5 @@
 """Optional Chrome scenarios exercise the CDP client against a real browser."""
 
-from __future__ import annotations
-
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from unittest import mock
 import os
 import shutil
 import sys
@@ -13,13 +7,21 @@ import tempfile
 import threading
 import time
 import unittest
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 
-from albedo_plugins.browser import spawn, render, one  # noqa: E402
+from albedo_plugins.browser import (  # noqa: E402
+    one,
+    paths,
+    render,
+    spawn,
+)
 from albedo_plugins.browser.errors import NotActionable  # noqa: E402
-from albedo_plugins.browser import paths  # noqa: E402
 from albedo_plugins.browser.launch import _command  # noqa: E402
 from kernel_owner_support import OwnerChannel  # noqa: E402
 
@@ -167,7 +169,9 @@ class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):
                     self.assertNotEqual(page.target_id, before)
                     self.assertEqual(
                         await page.evaluate(
-                            "[document.title, performance.getEntriesByType('navigation')[0].activationStart > 0]"
+                            "[document.title, "
+                            "performance.getEntriesByType('navigation')[0]"
+                            ".activationStart > 0]"
                         ),
                         ["Next", True],
                     )

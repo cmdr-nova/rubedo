@@ -1,9 +1,6 @@
-"""OS process-group identity and shutdown races need controlled child processes rather than flaky daemon timing."""
+"""OS process-group identity and shutdown races need controlled child processes
+rather than flaky daemon timing."""
 
-from __future__ import annotations
-
-from collections.abc import Awaitable, Callable, Sequence
-from typing import cast
 import asyncio
 import os
 import select
@@ -12,6 +9,8 @@ import subprocess
 import sys
 import time
 import unittest
+from collections.abc import Awaitable, Callable, Sequence
+from typing import cast
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -70,7 +69,7 @@ def quick(term: float = 0.01, kill: float = 0.02):
     ) -> list[albedo_proc.Termination]:
         return await real(groups, quick_term, quick_kill)
 
-    setattr(albedo_proc, "terminate", patched)
+    setattr(albedo_proc, "terminate", patched)  # noqa: B010
     return real
 
 
@@ -161,7 +160,7 @@ class SupervisionTest(unittest.TestCase):
         )
         job = plugin.start([sys.executable, "-c", script], 30)
         wait(job)
-        pids = dict(zip(*[iter(job.tail().split())] * 2))
+        pids = dict(zip(*[iter(job.tail().split())] * 2, strict=True))
         proxy, master, orphan = (
             int(pids[name]) for name in ("proxy", "master", "orphan")
         )
@@ -203,8 +202,8 @@ class SupervisionTest(unittest.TestCase):
         def still_alive(group: albedo_proc.Group) -> bool:
             return True
 
-        setattr(albedo_proc, "alive", still_alive)
-        setattr(albedo_proc, "current", still_alive)
+        setattr(albedo_proc, "alive", still_alive)  # noqa: B010
+        setattr(albedo_proc, "current", still_alive)  # noqa: B010
         plugin.SHUTDOWN_TERM, plugin.SHUTDOWN_KILL = 0.01, 0.02
         try:
             job = start("true")
@@ -227,7 +226,7 @@ class SupervisionTest(unittest.TestCase):
         self.assertTrue(
             any(
                 "SURVIVED" in failure
-                for failure in cast(list[str], cleanup[0]["failures"])
+                for failure in cast("list[str]", cleanup[0]["failures"])
             )
         )
 
@@ -289,7 +288,7 @@ class SupervisionTest(unittest.TestCase):
         self.assertIn(job.id, plugin.active)
         self.assertTrue(run(job.stop()).gone)
         self.assertNotIn(job.id, plugin.active)
-        self.assertTrue(cast(dict[str, object], EVENTS[-1]["cleanup"])["gone"])
+        self.assertTrue(cast("dict[str, object]", EVENTS[-1]["cleanup"])["gone"])
 
     def test_a_stop_request_reports_a_group_that_survived(self):
         """The daemon asks a kernel to stop a job it cannot reach itself, such as
@@ -356,7 +355,10 @@ class SupervisionTest(unittest.TestCase):
                 process.kill()
 
     def test_start_token_reads_a_kernel_stat_line(self):
-        line = b"1234 (some cmd) S 1 1234 1234 0 -1 4194560 1 0 0 0 5 3 0 0 20 0 3 0 987654 1 2"
+        line = (
+            b"1234 (some cmd) S 1 1234 1234 0 -1 4194560 "
+            b"1 0 0 0 5 3 0 0 20 0 3 0 987654 1 2"
+        )
         self.assertEqual(albedo_proc.start_token(line), "987654")
         self.assertIsNone(albedo_proc.start_token(b"nonsense"))
 

@@ -10,12 +10,12 @@ import unittest
 from harness import (
     Albedo,
     Provider,
+    conversation,
     exclusive,
     operation_id,
-    wait_until,
     python,
     text,
-    conversation,
+    wait_until,
 )
 
 
@@ -74,7 +74,10 @@ class HooksTests(unittest.TestCase):
             (
                 "PostToolUse",
                 "^python$",
-                """echo '{"hookSpecificOutput":{"additionalContext":"POST_CONTEXT"}}'""",
+                (
+                    """echo '{"hookSpecificOutput":"""
+                    """{"additionalContext":"POST_CONTEXT"}}'"""
+                ),
                 5,
             ),
         )
@@ -118,8 +121,10 @@ class HooksTests(unittest.TestCase):
             (
                 "Stop",
                 "",
-                "cat >> stop-inputs; echo >> stop-inputs; "
-                "[ -f once ] || { touch once; echo CONTINUE >&2; exit 2; }",
+                (
+                    "cat >> stop-inputs; echo >> stop-inputs; "
+                    "[ -f once ] || { touch once; echo CONTINUE >&2; exit 2; }"
+                ),
                 5,
             )
         )
@@ -138,8 +143,10 @@ class HooksTests(unittest.TestCase):
             (
                 "PreToolUse",
                 "^Write$",
-                """echo '{"hookSpecificOutput":{"updatedInput":"""
-                """{"file_path":"rewritten","content":"safe"}}}'""",
+                (
+                    """echo '{"hookSpecificOutput":{"updatedInput":"""
+                    """{"file_path":"rewritten","content":"safe"}}}'"""
+                ),
                 5,
             ),
             (

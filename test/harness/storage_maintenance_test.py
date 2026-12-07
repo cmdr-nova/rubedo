@@ -5,15 +5,15 @@ run the production helper, replacing only the operation's scheduling with an
 acknowledged gate. EOF or death must stop that one process and release its lock.
 """
 
-from contextlib import closing
 import json
 import os
-from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from storage_helper_support import maintenance_command
@@ -62,11 +62,13 @@ class MaintenanceLifetimeTests(unittest.TestCase):
                     home = Path(directory)
                     candidate = home / "candidate"
                     candidate.write_bytes(b"approved")
-                    with closing(sqlite3.connect(home / "albedo.sqlite")) as db:
-                        with db:
-                            db.execute("CREATE TABLE reclaim(data BLOB)")
-                            db.execute("INSERT INTO reclaim VALUES(zeroblob(262144))")
-                            db.execute("DELETE FROM reclaim")
+                    with (
+                        closing(sqlite3.connect(home / "albedo.sqlite")) as db,
+                        db,
+                    ):
+                        db.execute("CREATE TABLE reclaim(data BLOB)")
+                        db.execute("INSERT INTO reclaim VALUES(zeroblob(262144))")
+                        db.execute("DELETE FROM reclaim")
                     before = (home / "albedo.sqlite").read_bytes()
                     worker = subprocess.Popen(
                         maintenance_command(home, operation=operation),

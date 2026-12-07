@@ -1,30 +1,28 @@
 """Measure fixed workloads using provider recordings and private snapshot daemons."""
 
-from __future__ import annotations
-
 import argparse
 import os
-from pathlib import Path
 import platform
 import statistics
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
+import resources
 from compare import compare, load, print_summary
 from measurement import uss_by_kind
+from safety import SecretScanner
 from scenarios import (
     KERNEL_WARMUP_CELLS,
-    KernelReleased,
     NAMES,
     WARMUP_TURNS,
+    KernelReleased,
     harness,
     pool_processes,
     run_scenario,
 )
-from safety import SecretScanner
-import resources
 
 
 def summary(values):
@@ -260,7 +258,8 @@ def python_anon(run, label, count):
 
 
 def pool_report(runs):
-    """Pool cost when warm, and one session kernel started cold vs adopted; not gated."""
+    """Pool cost when warm, and one session kernel started cold vs adopted; not
+    gated."""
 
     def at(run, label):
         return next(p for p in run["checkpoints"] if p["label"] == label)
@@ -317,7 +316,7 @@ def derived(runs):
         # process maps the same files (another BEAM on the host moved it 8 MB).
         for label, field in (("tree_uss", "tree_uss"), ("beam", "beam")):
 
-            def value(point):
+            def value(point, field=field):
                 return beam_kept(point) if field == "beam" else point[field]
 
             fit = robust_slope if field == "beam" else slope

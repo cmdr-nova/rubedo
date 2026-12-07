@@ -7,8 +7,6 @@ uploads into the seed's hello chat and closes its window at the end. Captures
 are saved in the review's shots directory. Always stop the review in finally.
 """
 
-from __future__ import annotations
-
 import kit
 from seed import operation_id
 
@@ -30,7 +28,12 @@ async def check(ui: kit.Review) -> list[str]:
               if (!a) return;
               a.scrollIntoView({block:'center'});
               const img = a.querySelector('img');
-              if (img && !img.complete) await new Promise(done => { img.addEventListener('load', done, {once:true}); img.addEventListener('error', done, {once:true}); });
+              if (img && !img.complete) {
+                await new Promise(done => {
+                  img.addEventListener('load', done, {once:true});
+                  img.addEventListener('error', done, {once:true});
+                });
+              }
               a.scrollIntoView({block:'center'});
             }""",
                 name,
@@ -40,7 +43,8 @@ async def check(ui: kit.Review) -> list[str]:
 
     async def frame():
         await ui.js(
-            "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            "() => new Promise(done => "
+            "requestAnimationFrame(() => requestAnimationFrame(done)))"
         )
 
     async def settle():
@@ -65,8 +69,10 @@ async def check(ui: kit.Review) -> list[str]:
         )
         point = await ui.js(
             """(name) => {
-          const b = [...document.querySelectorAll('dialog button')].find(b => b.getAttribute('aria-label') === name);
-          const r = b.getBoundingClientRect(); return {x:r.x+r.width/2, y:r.y+r.height/2};
+          const b = [...document.querySelectorAll('dialog button')]
+            .find(b => b.getAttribute('aria-label') === name);
+          const r = b.getBoundingClientRect();
+          return {x: r.x + r.width / 2, y: r.y + r.height / 2};
         }""",
             name,
         )
@@ -85,9 +91,15 @@ async def check(ui: kit.Review) -> list[str]:
           if (!d) return null;
           const image = d.querySelector('li:not([aria-hidden="true"]) img');
           const r = image.getBoundingClientRect(), v = d.querySelector('.viewport');
-          return {count:d.querySelector('[aria-live]').textContent.replace(/\s+/g, ' ').trim(),
+          const count = d.querySelector('[aria-live]')
+            .textContent.replace(/\\s+/g, ' ').trim();
+          const fits = (
+            r.x >= -1 && r.y >= -1
+            && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1
+          );
+          return {count,
             src:image.src, focus:d.contains(document.activeElement),
-            fits:r.x >= -1 && r.y >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1,
+            fits,
             loaded:image.complete && image.naturalWidth > 0 && r.width > 0,
             zoomed:v.classList.contains('zoomed'),
             center:[r.x + r.width / 2, r.y + r.height / 2]};
@@ -157,7 +169,8 @@ async def check(ui: kit.Review) -> list[str]:
         await ui.size(width, height)
         await frame()
         if width <= 760 and not await ui.js(
-            "() => !![...document.querySelectorAll('.pictures a')].some((a) => !a.closest('.window-parking'))"
+            "() => !![...document.querySelectorAll('.pictures a')]"
+            ".some((a) => !a.closest('.window-parking'))"
         ):
             await ui.page.click_text("hello chat")
         await ui.palette("theme: " + theme)
@@ -215,13 +228,21 @@ async def check(ui: kit.Review) -> list[str]:
     session = (await ui.window("w0"))["id"].removeprefix("session:")
     result = await ui.js(
         """async (session, id) => {
-      const images = await Promise.all([...document.querySelectorAll('.pictures a')].slice(0, 2).map(async a => {
+      const anchors = [...document.querySelectorAll('.pictures a')].slice(0, 2);
+      const images = await Promise.all(anchors.map(async a => {
         const bytes = new Uint8Array(await (await fetch(a.href)).arrayBuffer());
         return {mime_type:'image/png', data:btoa(String.fromCharCode(...bytes))};
       }));
-      if (images.length !== 2) throw new Error("Expected two stored images before upload");
-      const r = await fetch(`/api/sessions/${session}/inputs/${id}`, {method:'PUT',
-        headers:{'Content-Type':'application/json'}, body:JSON.stringify({kind:'message', text:'Uploaded review panels', images})});
+      if (images.length !== 2) {
+        throw new Error("Expected two stored images before upload");
+      }
+      const r = await fetch(`/api/sessions/${session}/inputs/${id}`, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          kind: 'message', text: 'Uploaded review panels', images,
+        }),
+      });
       return r.status;
     }""",
         session,
@@ -244,11 +265,22 @@ async def check(ui: kit.Review) -> list[str]:
     flags = await ui.js("""() => {
       const a = document.querySelector('.pictures a');
       const results = [];
-      document.addEventListener('click', e => {results.push(!e.defaultPrevented); e.preventDefault()}, {once:true});
-      a.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true, ctrlKey:true}));
+      document.addEventListener(
+        'click',
+        e => {results.push(!e.defaultPrevented); e.preventDefault()},
+        {once:true}
+      );
+      a.dispatchEvent(new MouseEvent(
+        'click', {bubbles:true, cancelable:true, ctrlKey:true}
+      ));
       const context = new MouseEvent('contextmenu', {bubbles:true, cancelable:true});
       a.dispatchEvent(context);
-      return {modified:results[0], context:!context.defaultPrevented, href:a.href, target:a.target};
+      return {
+        modified: results[0],
+        context: !context.defaultPrevented,
+        href: a.href,
+        target: a.target,
+      };
     }""")
     assert flags["modified"] and flags["context"] and flags["target"] == "_blank", flags
     assert await state() is None
@@ -258,14 +290,15 @@ async def check(ui: kit.Review) -> list[str]:
         """() => !document.querySelector('img[src="https://example.com/evidence.png"]')"""
     )
     assert await ui.js(
-        "() => [...document.querySelectorAll('a')].find(a=>a.textContent==='normal link').href === 'https://example.com/'"
+        "() => [...document.querySelectorAll('a')]"
+        ".find(a=>a.textContent==='normal link').href === 'https://example.com/'"
     )
 
     await click("link", "Image #1")
     # Exercise actual Svelte owner teardown while its modal is open. A native
     # dialog moved out of a zoomed canvas must not survive the removed window.
     await ui.js(
-        """() => document.querySelector('.window [aria-label="Close window"]').click()"""
+        "() => document.querySelector('.window [aria-label=\"Close window\"]').click()"
     )
     await frame()
     assert await state() is None

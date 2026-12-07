@@ -3,14 +3,13 @@
 import base64
 import json
 import re
-import struct
 import sqlite3
+import struct
 import urllib.error
 import urllib.parse
 import zlib
 
 from harness import Albedo, Provider, Reply, exclusive, operation_id, python, text
-
 from integration_support import IntegrationScenario
 
 
@@ -304,7 +303,7 @@ class HistoryContentTests(IntegrationScenario):
                     app.idle(session, timeout=90)
                     large_inputs[identity] = body
 
-                def traverse(path, direction):
+                def traverse(path, direction, app=app, session=session):
                     collected, tokens = [], set()
                     for _ in range(100):
                         with app.api(path) as response:
@@ -326,7 +325,10 @@ class HistoryContentTests(IntegrationScenario):
                             return collected
                         self.assertNotIn(token, tokens, "history cursor repeated")
                         tokens.add(token)
-                        path = f"/sessions/{session}/history?limit=200&next={urllib.parse.quote(token, safe='')}"
+                        path = (
+                            f"/sessions/{session}/history?limit=200&next="
+                            f"{urllib.parse.quote(token, safe='')}"
+                        )
                     self.fail("history pagination did not terminate")
 
                 backwards = traverse(f"/sessions/{session}/history?limit=200", "older")
@@ -414,7 +416,7 @@ class HistoryContentTests(IntegrationScenario):
 
         named = list(references)
         pieces = {entry: [] for entry in named}
-        offsets = {entry: 0 for entry in named}
+        offsets = dict.fromkeys(named, 0)
         token, first_token, pages = None, None, 0
         while True:
             page = content(named, token)
@@ -508,7 +510,13 @@ class HistoryContentTests(IntegrationScenario):
                 ) as response:
                     json.load(response)
 
-                def retained_trace():
+                def retained_trace(
+                    app=app,
+                    retained_id=retained_id,
+                    continuation_id=continuation_id,
+                    continuation=continuation,
+                    tool=tool,
+                ):
                     history = self.history(app, retained_id)
                     marker = next(
                         entry

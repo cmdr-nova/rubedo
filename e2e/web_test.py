@@ -32,12 +32,23 @@ args = sys.argv[1:]
 with open(os.path.join(root, "calls"), "a") as file:
     file.write(" ".join(args) + "\\n")
 if args[:2] == ["status", "--json"]:
-    print(json.dumps({"BackendState": "Running", "Self": {"DNSName": "albedo.example.ts.net."}, "CertDomains": state["certs"]}))
+    print(
+        json.dumps(
+            {
+                "BackendState": "Running",
+                "Self": {"DNSName": "albedo.example.ts.net."},
+                "CertDomains": state["certs"],
+            }
+        )
+    )
 elif args == ["serve", "status", "--json"]:
     print(json.dumps(state["serve"]))
 elif args[:3] == ["serve", "--bg", "--https=443"]:
     root = {"Handlers": {"/": {"Proxy": args[3]}}}
-    state["serve"] = {"TCP": {"443": {"HTTPS": True}}, "Web": {"albedo.example.ts.net:443": root}}
+    state["serve"] = {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {"albedo.example.ts.net:443": root},
+    }
 elif args == ["serve", "--https=443", "--set-path", "/", "off"]:
     state["serve"] = {}
 else:

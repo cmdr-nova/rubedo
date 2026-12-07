@@ -9,17 +9,19 @@ is pure, so frames stand in for screenshots; a real browser only adds the
 sleeps.
 """
 
-from dataclasses import dataclass
-from pathlib import Path
 import random
 import sys
 import unittest
+from dataclasses import dataclass
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import hypothesis_profiles  # noqa: E402, F401
-from hypothesis import given, settings, strategies as st  # noqa: E402
-from albedo_plugins.browser.pixels import ChangeDetector  # noqa: E402
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import hypothesis_profiles
+from albedo_plugins.browser.pixels import ChangeDetector
 
 # How far a changed block moves: past any noise and tolerance generated here.
 DELTA = 130.0
@@ -58,8 +60,8 @@ class Scene:
         frames: list[Frame] = []
         for n in range(count):
             frame: Frame = []
-            for b, value in enumerate(base):
-                value += rng.uniform(-self.amplitude, self.amplitude)
+            for b, base_value in enumerate(base):
+                value = base_value + rng.uniform(-self.amplitude, self.amplitude)
                 if b in self.flicker and n % 2:
                     value += FLICKER
                 if b in self.drift and n >= floor_start:

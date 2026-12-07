@@ -4,8 +4,6 @@ Every call is explicit and may consume image quota. Never retry a failed or
 interrupted generation automatically. Files are published without replacement.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import binascii
@@ -147,7 +145,7 @@ class Imagegen:
     async def providers(self) -> list[Record]:
         """List only the drivers active in this session's loaded extensions."""
         providers = cast(
-            list[dict[str, object]], await self._host("imagegen.providers", {})
+            "list[dict[str, object]]", await self._host("imagegen.providers", {})
         )
         return [Record(provider) for provider in providers]
 
@@ -160,7 +158,7 @@ class Imagegen:
     async def _references(self, after: int, limit: int) -> Record:
         _check_page(after, limit)
         page = cast(
-            _ReferencePage,
+            "_ReferencePage",
             await self._host("imagegen.references", {"after": after, "limit": limit}),
         )
         return Record(
@@ -239,7 +237,7 @@ class Imagegen:
             with os.fdopen(descriptor, "wb") as target:
                 await self._host("imagegen.begin", {"call_id": call_id})
                 reply = cast(
-                    dict[str, object],
+                    "dict[str, object]",
                     await albedo_trace.noted(
                         "imagegen",
                         prompt,
@@ -266,7 +264,8 @@ class Imagegen:
                     data = decoded
                 except (KeyError, TypeError, ValueError, binascii.Error) as error:
                     raise ValueError(
-                        f"invalid image response: {error}; generation may have used quota, not retried"
+                        f"invalid image response: {error}; "
+                        "generation may have used quota, not retried"
                     ) from None
                 if target.write(data) != len(data):
                     raise OSError("incomplete image write")
@@ -288,7 +287,7 @@ class Imagegen:
         except asyncio.CancelledError:
             # Host workers outlive a Python cell unless explicitly cancelled.
             # A cancelled accepted request has an unknown outcome; never replay.
-            try:
+            try:  # noqa: SIM105
                 await asyncio.wait_for(
                     self._host("imagegen.cancel", {"call_id": call_id}), timeout=5
                 )
@@ -304,15 +303,16 @@ class Imagegen:
             # Compare with the validated response before retaining any output.
             if data is not None:
                 try:
-                    with open(temporary, "rb") as source:
+                    with Path(temporary).open("rb") as source:
                         retained = source.read(_OUTPUT_BYTES + 1) == data
                 except OSError:
                     retained = False
             if retained:
                 raise OSError(
-                    f"complete generated image retained at {temporary}; could not finish saving "
-                    f"{destination}: {error}. File durability may be unconfirmed. "
-                    "Do not generate again; inspect or move the retained file instead."
+                    f"complete generated image retained at {temporary}; could not "
+                    f"finish saving {destination}: {error}. File durability may be "
+                    "unconfirmed. Do not generate again; inspect or move the retained "
+                    "file instead."
                 ) from error
             raise OSError(
                 f"image could not be saved: {error}. No complete file was retained; "
@@ -320,10 +320,7 @@ class Imagegen:
             ) from error
         finally:
             if not retained:
-                try:
-                    os.unlink(temporary)
-                except FileNotFoundError:
-                    pass
+                Path(temporary).unlink(missing_ok=True)
 
 
 class ImagegenError(HostError):

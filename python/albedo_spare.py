@@ -1,7 +1,5 @@
 """A fresh interpreter waiting for one kernel identity, never reused."""
 
-from __future__ import annotations
-
 import importlib
 import io
 import json
@@ -13,7 +11,6 @@ import albedo_api
 import albedo_bundle
 import albedo_cells
 import albedo_proc
-
 
 ADOPTION_FRAME_LIMIT = 1024 * 1024
 
@@ -34,7 +31,7 @@ def preload(argv: list[str]) -> list[str]:
     if not isinstance(names, list):
         raise ValueError(f"invalid spare preload list: {argv[0]!r}")
     try:
-        return [albedo_api.plugin_module(name) for name in cast(list[object], names)]
+        return [albedo_api.plugin_module(name) for name in cast("list[object]", names)]
     except ValueError as error:
         raise ValueError(f"invalid spare preload list: {argv[0]!r}") from error
 
@@ -79,7 +76,7 @@ def main(bundle: str | None = None) -> None:
         isinstance(spec.get(key), str) for key in ("cwd", "run_dir", "modules", "token")
     ):
         raise ValueError("invalid spare adoption identity")
-    identity = cast(_AdoptionIdentity, spec)
+    identity = cast("_AdoptionIdentity", spec)
     environment = identity.get("environment")
     if not isinstance(environment, dict) or not all(
         isinstance(key, str) and isinstance(value, str)

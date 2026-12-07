@@ -7,7 +7,7 @@ apps/albedo/test/albedo/composition/memory_journal_test.gleam."""
 import json
 import unittest
 
-from harness import Albedo, Provider, python, strip_timestamp, text, system_prompt
+from harness import Albedo, Provider, python, strip_timestamp, system_prompt, text
 from memory_support import memory_dir
 
 
@@ -66,7 +66,10 @@ class MemoryTests(unittest.TestCase):
             asked = turns.index(
                 (
                     "user",
-                    "These are the notes you have written for yourself in this workspace's memory.",
+                    (
+                        "These are the notes you have written for yourself in this "
+                        "workspace's memory."
+                    ),
                 )
             )
             role, notes = turns[asked + 1]

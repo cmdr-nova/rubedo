@@ -1,12 +1,12 @@
 """Load unittest files without letting an empty selection report success."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import subprocess
-from pathlib import Path
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 
 def suite_for(path, test_name=None):

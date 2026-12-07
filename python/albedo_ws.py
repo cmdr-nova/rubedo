@@ -7,8 +7,6 @@ side ends. The url and headers travel in the environment because they carry
 tokens, which a command line would show to every process on the host.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import hashlib
@@ -134,7 +132,10 @@ class SimpleWebSocketClient:
                 writer.close()
                 raise ConnectionClosed(
                     1002,
-                    f"Handshake failed: {status_line.decode('latin1').strip()} {body.decode('latin1', errors='replace')}",
+                    (
+                        f"Handshake failed: {status_line.decode('latin1').strip()} "
+                        f"{body.decode('latin1', errors='replace')}"
+                    ),
                 )
 
             resp_headers: dict[str, str] = {}
@@ -154,7 +155,10 @@ class SimpleWebSocketClient:
                 writer.close()
                 raise ConnectionClosed(
                     1002,
-                    f"Sec-WebSocket-Accept mismatch: expected {expected_accept}, got {accept}",
+                    (
+                        "Sec-WebSocket-Accept mismatch: "
+                        f"expected {expected_accept}, got {accept}"
+                    ),
                 )
 
             return cls(reader, writer, max_message_bytes=max_message_bytes)
@@ -260,7 +264,7 @@ class SimpleWebSocketClient:
         try:
             return await self.recv_message()
         except ConnectionClosed:
-            raise StopAsyncIteration
+            raise StopAsyncIteration from None
 
     async def close(self, code: int = 1000, reason: str = "") -> None:
         if self._closed and self._close_sent:

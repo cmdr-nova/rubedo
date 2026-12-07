@@ -5,9 +5,9 @@ in an unvisited handler otherwise survives until that operation runs.
 """
 
 import ast
-from pathlib import Path
 import re
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = ROOT / "python"
@@ -35,7 +35,7 @@ def type_fields(tree: ast.AST) -> list[ast.expr]:
             continue
         fields.extend(
             value
-            for key, value in zip(node.keys, node.values)
+            for key, value in zip(node.keys, node.values, strict=True)
             if isinstance(key, ast.Constant) and key.value == "type"
         )
     return fields

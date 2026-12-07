@@ -4,7 +4,6 @@ and channel messages follow each channel's delivery, against a fake Discord
 the real bot process connects to."""
 
 import base64
-from contextlib import closing, contextmanager
 import hashlib
 import json
 import re
@@ -14,6 +13,7 @@ import threading
 import time
 import unittest
 import urllib.error
+from contextlib import closing, contextmanager
 
 from _imagegen_support import png
 from discord_fake_support import FakeDiscord
@@ -132,7 +132,8 @@ class DiscordTests(unittest.TestCase):
                 "import pathlib\n"
                 "att = pathlib.Path('attached.txt')\n"
                 "att.write_text('for ana')\n"
-                f"sent = await discord.send({channel!r}, 'pong', reply_to={message!r}, files=att)\n"
+                f"sent = await discord.send({channel!r}, 'pong', reply_to={message!r},"
+                " files=att)\n"
                 "state = await discord.status()\n"
                 "try:\n"
                 f"    await discord.dm({STRANGER!r}, 'unsolicited')\n"
@@ -141,7 +142,8 @@ class DiscordTests(unittest.TestCase):
                 "for bad in (\n"
                 f"    lambda: discord.send({channel!r}),\n"
                 f"    lambda: discord.send({channel!r}, 'x', files='missing.txt'),\n"
-                f"    lambda: discord.send({channel!r}, 'x', files=['attached.txt'] * 11),\n"
+                f"    lambda: discord.send({channel!r}, 'x', files=['attached.txt'] * "
+                "11),\n"
                 "):\n"
                 "    try:\n"
                 "        await bad()\n"
@@ -153,7 +155,8 @@ class DiscordTests(unittest.TestCase):
             blocking = ASK_CARD in seen
             return python(
                 "try:\n"
-                f"    card = await discord.ask({CARD_QUESTIONS}, title='Deploy plan', blocking={blocking})\n"
+                f"    card = await discord.ask({CARD_QUESTIONS}, title='Deploy plan', "
+                f"blocking={blocking})\n"
                 "    print('CARD', card.id, card.status, card.blocking)\n"
                 "except DiscordError as refused:\n"
                 "    open_sets = await questions.list(status='open')\n"
@@ -168,9 +171,11 @@ class DiscordTests(unittest.TestCase):
                 "await discord.react('c1', reply.messages[0], '✅')\n"
                 "rows = await discord.history('#tool', limit=10)\n"
                 "print('HISTORY', ' ; '.join(\n"
-                "    f'{r.number}|{r.author}|{r.content}|{r.reply_to}' for r in rows))\n"
+                "    f'{r.number}|{r.author}|{r.content}|{r.reply_to}' for r in "
+                "rows))\n"
                 "sticker = rows[0].sticker_items[0]\n"
-                "print('STICKER', sticker['id'], sticker['name'], sticker['format_type'])\n"
+                "print('STICKER', sticker['id'], sticker['name'], "
+                "sticker['format_type'])\n"
                 "print('SENT', reply.messages, reply.channel)\n"
                 "for call in (\n"
                 "    lambda: discord.react('tool', 99, '👍'),\n"
@@ -456,7 +461,8 @@ class DiscordTests(unittest.TestCase):
                 self.wait_seen(message)
                 snapshot = self.app.idle(self.session)
                 asked = self.requests()[self.first_seen(message) :]
-                # The message alone: end_turn/no_reply ends the turn after the tool step.
+                # The message alone: end_turn/no_reply ends the turn after the tool
+                # step.
                 self.assertEqual(len(asked), 1)
                 self.assertIn(QUIETED, json.dumps(self.app.history(self.session)))
                 self.assertFalse(
@@ -661,7 +667,8 @@ class DiscordTests(unittest.TestCase):
         )
         # It wakes the session as the person's own input, saying where.
         answer = shown(
-            f'<answers id="{asked["id"]}" title="Deploy plan" from="user" via="discord">'
+            f'<answers id="{asked["id"]}" title="Deploy plan" from="user" via='
+            '"discord">'
         )
         self.wait_seen(answer)
         woke = self.requests()[self.first_seen(answer)]["input"][-1]
@@ -834,7 +841,8 @@ class DiscordTests(unittest.TestCase):
         self.wait_seen("reacted 👍")
         self.assertIn(
             shown(
-                '[discord reaction #tool in Lab · c1] @ana (Annie) reacted 👍 to your message 2: "by name"'
+                "[discord reaction #tool in Lab · c1] @ana (Annie) reacted 👍 to "
+                'your message 2: "by name"'
             ),
             visible(self.requests()[self.first_seen("reacted 👍")]),
         )

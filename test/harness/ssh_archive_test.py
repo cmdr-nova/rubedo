@@ -3,17 +3,17 @@ tool left in the tree: a cache directory would travel to every host, and
 shipping it changed what the host runs from."""
 
 import io
-from pathlib import Path
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-import albedo_bundle  # noqa: E402
-import albedo_ssh  # noqa: E402
+import albedo_bundle
+import albedo_ssh
 
 
 class ArchiveTest(unittest.TestCase):
@@ -55,10 +55,8 @@ class ArchiveTest(unittest.TestCase):
                 path.write_text("x")
             with mock.patch.object(albedo_bundle, "ROOT", root):
                 data = albedo_ssh.archive()
-        names = {
-            name.removeprefix("./")
-            for name in tarfile.open(fileobj=io.BytesIO(data)).getnames()
-        }
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            names = {name.removeprefix("./") for name in archive.getnames()}
         self.assertEqual(
             {name for name in names if not name.endswith(("plugins", "."))},
             {"a.py", "plugins/b.py"},

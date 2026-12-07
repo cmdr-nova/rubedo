@@ -506,7 +506,8 @@ class HonchoTests(unittest.TestCase):
             app.idle(session)
             self.replies.append(
                 python(
-                    'print("HistoryProbe", [r.content for r in await discord.history("general")])'
+                    'print("HistoryProbe", [r.content for r in await '
+                    'discord.history("general")])'
                 )
             )
             app.prompt(session, "Check what the bot can read from general.").close()

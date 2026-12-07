@@ -141,7 +141,10 @@ class Forwarding(unittest.TestCase):
     def arrived(self, home, recipient, body):
         return rows(
             home,
-            "SELECT id,sender,sender_name,created_at FROM mail WHERE recipient=? AND body=?",
+            (
+                "SELECT id,sender,sender_name,created_at FROM mail WHERE recipient=? "
+                "AND body=?"
+            ),
             recipient,
             body,
         )
@@ -228,7 +231,10 @@ class MoveForwardTests(Forwarding):
         cell = self.execute(
             self.app,
             self.parent,
-            "print('AWAITING', [a['forwarding'] for a in (await mail.open())['awaiting']])",
+            (
+                "print('AWAITING', [a['forwarding'] for a in (await "
+                "mail.open())['awaiting']])"
+            ),
         )
         self.assertIn("AWAITING ['queued for vassago, unreachable since ", cell)
         self.assertEqual(

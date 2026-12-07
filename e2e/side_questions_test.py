@@ -16,10 +16,10 @@ import urllib.error
 from harness import (
     Albedo,
     Provider,
+    conversation,
     operation_id,
     text,
     wait_until,
-    conversation,
 )
 
 

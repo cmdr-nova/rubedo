@@ -3,8 +3,6 @@
 This is observation, not a sandbox. External processes and native writes may bypass it.
 """
 
-from __future__ import annotations
-
 import contextlib
 import contextvars
 import functools
@@ -14,7 +12,8 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Generator
 from enum import Enum, auto
-from typing import Protocol, TypeVar, cast
+from pathlib import Path
+from typing import Protocol, cast
 
 import albedo_shell
 
@@ -32,8 +31,9 @@ class SnapshotState(Enum):
 
 
 @contextlib.contextmanager
-def unobserved() -> Generator[None, None, None]:
-    """Harness bookkeeping inside this block, and tasks created in it, stay out of the trace."""
+def unobserved() -> Generator[None]:
+    """Harness bookkeeping inside this block, and tasks created in it, stay out
+    of the trace."""
     token = GUARD.set(True)
     try:
         yield
@@ -50,7 +50,8 @@ def text(value: object) -> str:
 
 
 def command(args: object) -> str:
-    """The command as a person would type it: no `sh -c` wrapper, no store path on argv[0]."""
+    """The command as a person would type it: no `sh -c` wrapper, no store path
+    on argv[0]."""
     if not isinstance(args, (list, tuple)):
         return text(args)
     argv = [text(arg) for arg in args]
@@ -289,7 +290,7 @@ def snapshot(path: str) -> str | SnapshotState:
             return SnapshotState.MISSING
         if not os.path.isfile(path) or os.path.getsize(path) > LIMIT:
             return SnapshotState.UNAVAILABLE
-        with open(path, "rb") as file:
+        with Path(path).open("rb") as file:
             value = file.read(LIMIT + 1)
         return (
             value.decode("utf-8")
@@ -341,10 +342,7 @@ def skill(load: dict[str, str]) -> None:
         capture.trace.skill(load["name"], load["scope"], load["source"])
 
 
-Result = TypeVar("Result")
-
-
-async def noted(
+async def noted[Result](
     kind: str,
     target: str,
     work: Awaitable[Result],
@@ -380,7 +378,8 @@ def install(get_capture: Callable[[], TracedCapture | None]) -> None:
             if event == "open" and isinstance(args[0], (str, bytes)):
                 path = os.path.abspath(os.fsdecode(args[0]))
                 if path == "/proc" or path.startswith("/proc/"):
-                    return  # process supervision is harness bookkeeping, not user exploration
+                    # Process supervision is harness bookkeeping, not user exploration.
+                    return
                 flags = args[2]
                 if not isinstance(flags, int):
                     raise TypeError("invalid open flags")
@@ -392,12 +391,12 @@ def install(get_capture: Callable[[], TracedCapture | None]) -> None:
                     capture.trace.activity("read", path)
             elif event in ("os.rename", "os.replace") and len(args) >= 2:
                 source, destination = (
-                    os.path.abspath(os.fsdecode(cast(str | bytes, path)))
+                    os.path.abspath(os.fsdecode(cast("str | bytes", path)))
                     for path in args[:2]
                 )
                 capture.trace.renamed(source, destination)
             elif event in ("os.listdir", "os.scandir"):
-                path = os.fsdecode(cast(str | bytes, args[0])) if args else "."
+                path = os.fsdecode(cast("str | bytes", args[0])) if args else "."
                 if path != "/proc" and not path.startswith("/proc/"):
                     capture.trace.activity("list", path)
             elif event == "subprocess.Popen":

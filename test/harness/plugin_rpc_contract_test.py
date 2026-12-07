@@ -14,17 +14,18 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import hypothesis_profiles  # noqa: E402
-import albedo_helper_lifetime  # noqa: E402
-import albedo_spare  # noqa: E402
-from albedo_api import HostError, PythonApi, Record  # noqa: E402
-from albedo_plugins import artifacts, cua, files, mail, paperclips, remote, webhooks  # noqa: E402
-from hypothesis import given, settings  # noqa: E402
+from hypothesis import given, settings
 from hypothesis import strategies as st
+
+import albedo_helper_lifetime
+import albedo_spare
+import hypothesis_profiles
+from albedo_api import HostError, PythonApi, Record
+from albedo_plugins import artifacts, cua, files, mail, paperclips, remote, webhooks
 
 
 def api(host):
-    return cast(PythonApi, SimpleNamespace(host=host))
+    return cast("PythonApi", SimpleNamespace(host=host))
 
 
 class PluginRpcContracts(unittest.TestCase):
@@ -38,7 +39,7 @@ class PluginRpcContracts(unittest.TestCase):
             patch.object(webhooks, "host", None, create=True),
             patch.object(mail, "host", None, create=True),
         ):
-            hooks = cast(webhooks.Webhooks, webhooks.setup(api(host))["webhooks"])
+            hooks = cast("webhooks.Webhooks", webhooks.setup(api(host))["webhooks"])
             mail.setup(api(host))
             with self.assertRaises(webhooks.WebhookError) as caught:
                 asyncio.run(hooks.list())
@@ -60,9 +61,9 @@ class PluginRpcContracts(unittest.TestCase):
             patch.object(webhooks, "host", None, create=True),
             patch.object(paperclips, "host", None, create=True),
         ):
-            hooks = cast(webhooks.Webhooks, webhooks.setup(api(host))["webhooks"])
+            hooks = cast("webhooks.Webhooks", webhooks.setup(api(host))["webhooks"])
             exports = paperclips.setup(api(host))
-            clips = cast(paperclips.Paperclips, exports["paperclips"])
+            clips = cast("paperclips.Paperclips", exports["paperclips"])
             hook = asyncio.run(hooks.list())[0]
             self.assertEqual(dict(hook), data)
             self.assertIsInstance(asyncio.run(clips.vent("bug", "details")), Record)
@@ -81,7 +82,9 @@ class PluginRpcContracts(unittest.TestCase):
     def test_artifact_url_uses_daemon_origin(self):
         host = AsyncMock(side_effect=[{"path": "/frame"}, "http://localhost:8765/"])
         with patch.object(artifacts, "host", None, create=True):
-            binding = cast(artifacts.Artifacts, artifacts.setup(api(host))["artifacts"])
+            binding = cast(
+                "artifacts.Artifacts", artifacts.setup(api(host))["artifacts"]
+            )
             self.assertEqual(
                 asyncio.run(binding.url("id")), "http://localhost:8765/frame"
             )
@@ -108,7 +111,7 @@ class PluginRpcContracts(unittest.TestCase):
         ):
             with self.subTest(plugin=plugin.__name__):
 
-                def host(method, args):
+                def host(method, args, plugin=plugin, value=value):
                     self.assertEqual(
                         method, f"{plugin.__name__.split('.')[-1]}.settings"
                     )

@@ -19,8 +19,8 @@ from harness import (
     fresh_prompt,
     operation_id,
     python,
-    text,
     system_prompt,
+    text,
 )
 
 
@@ -49,7 +49,7 @@ class WorktreesTests(unittest.TestCase):
         run_git(self.repo, "config", "user.email", "t@example.com")
         run_git(self.repo, "config", "user.name", "t")
         run_git(self.repo, "config", "commit.gpgsign", "false")
-        with open(os.path.join(self.repo, "README"), "w") as readme:
+        with (self.app.workspace / "README").open("w") as readme:
             readme.write("hello\n")
         run_git(self.repo, "add", "README")
         run_git(self.repo, "commit", "-q", "-m", "init")
@@ -126,7 +126,8 @@ class WorktreesTests(unittest.TestCase):
         out = self.cell(
             "import json\nfrom dataclasses import asdict\n"
             "wt = await worktrees.create('kid-tree')\n"
-            f"kid = await agents.self.spawn({marker!r}, name='kid', model=MODEL, worktree={argument})\n"
+            f"kid = await agents.self.spawn({marker!r}, name='kid', model=MODEL, "
+            f"worktree={argument})\n"
             "print(json.dumps(dict(kid=kid.id, wt=wt.id, wt_path=wt.path,\n"
             "  wt_workspace=wt.workspace, repo=wt.repo,\n"
             "  h=asdict(kid.worktree) if kid.worktree else None)))\n"
@@ -252,7 +253,8 @@ class WorktreesTests(unittest.TestCase):
         self.child_probe_script(marker, "await mail.submit('parent', 'done')")
         out = self.cell(
             "import json, os\n"
-            f"kid = await agents.self.spawn({marker!r}, name='auto', model=MODEL, worktree=True)\n"
+            f"kid = await agents.self.spawn({marker!r}, name='auto', model=MODEL, "
+            "worktree=True)\n"
             "wt = kid.worktree\n"
             "owned = await worktrees.list(session=kid)\n"
             "print(json.dumps(dict(kid=kid.id, id=wt.id, path=wt.path,\n"
@@ -275,7 +277,8 @@ class WorktreesTests(unittest.TestCase):
         failed = self.cell(
             "import json\n"
             "try:\n"
-            "    await agents.self.spawn('t', name='fail-kid', model=MODEL, cyber_access='daybreak_blue', worktree=True)\n"
+            "    await agents.self.spawn('t', name='fail-kid', model=MODEL, "
+            "cyber_access='daybreak_blue', worktree=True)\n"
             "    raised = False\n"
             "except Exception:\n"
             "    raised = True\n"
@@ -286,7 +289,8 @@ class WorktreesTests(unittest.TestCase):
         self.assertEqual(failed["leaked"], [])
         peer = self.cell(
             "import json\n"
-            f"peer = await agents.start({peer_marker!r}, 'My Peer.1', MODEL, worktree=True)\n"
+            f"peer = await agents.start({peer_marker!r}, 'My Peer.1', MODEL, worktree="
+            "True)\n"
             "print(json.dumps(dict(id=peer.worktree.id, path=peer.worktree.path,\n"
             "  cwd=peer.cwd, session=peer.worktree.session, peer=peer.id)))\n"
         )

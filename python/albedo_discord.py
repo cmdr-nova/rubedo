@@ -6,8 +6,6 @@ requests with an integer "id" come in, "reply" lines go out, and "status",
 ALBEDO_DISCORD_TOKEN and the REST base in ALBEDO_DISCORD_API. Logs go to stderr.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json
@@ -21,6 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, TypedDict
 
 import albedo_proxy
@@ -57,7 +56,10 @@ FATAL_CLOSES = {
     4011: "sharding required",
     4012: "invalid gateway API version",
     4013: "invalid intents",
-    4014: "disallowed intents: enable the Message Content intent in the Discord developer portal",
+    4014: (
+        "disallowed intents: enable the Message Content intent "
+        "in the Discord developer portal"
+    ),
 }
 # Closes after which the session cannot be resumed: identify afresh.
 FRESH_CLOSES = {4007, 4009}
@@ -129,7 +131,8 @@ def log(text: str) -> None:
 
 
 def emit(line: dict[str, Any]) -> None:
-    """Write one JSON line. The event loop is single-threaded, so lines never interleave."""
+    """Write one JSON line. The event loop is single-threaded, so lines never
+    interleave."""
     sys.stdout.write(json.dumps(line, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 
@@ -147,10 +150,11 @@ def split_content(text: str, limit: int = MAX_CONTENT) -> list[str]:
             continue
         if current:
             parts.append(current)
-        while len(line) > limit:
-            parts.append(line[:limit])
-            line = line[limit:]
-        current = line
+        remainder = line
+        while len(remainder) > limit:
+            parts.append(remainder[:limit])
+            remainder = remainder[limit:]
+        current = remainder
     if current:
         parts.append(current)
     return parts
@@ -198,21 +202,26 @@ def multipart_body(boundary: str, payload: dict[str, Any], files: list[str]) -> 
     sep = f"--{boundary}\r\n".encode()
     chunks = [
         sep,
-        b'Content-Disposition: form-data; name="payload_json"\r\n'
-        b"Content-Type: application/json\r\n\r\n",
+        (
+            b'Content-Disposition: form-data; name="payload_json"\r\n'
+            b"Content-Type: application/json\r\n\r\n"
+        ),
         json.dumps(body).encode(),
         b"\r\n",
     ]
     for index, path in enumerate(files):
         name = os.path.basename(path).replace('"', "_")
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        with open(path, "rb") as handle:
+        with Path(path).open("rb") as handle:
             content = handle.read()
         chunks.extend(
             [
                 sep,
-                f'Content-Disposition: form-data; name="files[{index}]"; filename="{name}"\r\n'
-                f"Content-Type: {mime}\r\n\r\n".encode(),
+                (
+                    f'Content-Disposition: form-data; name="files[{index}]"; '
+                    f'filename="{name}"\r\n'
+                    f"Content-Type: {mime}\r\n\r\n"
+                ).encode(),
                 content,
                 b"\r\n",
             ]
@@ -579,7 +588,8 @@ class Bot:
             backoff = min(backoff * 2, BACKOFF_MAX)
 
     async def session(self, ws: SimpleWebSocketClient) -> bool:
-        """Run one socket until it should be replaced; True once it reached READY/RESUMED."""
+        """Run one socket until it should be replaced; True once it reached
+        READY/RESUMED."""
         beat: asyncio.Task[None] | None = None
         try:
             hello = json.loads(await ws.recv_message())

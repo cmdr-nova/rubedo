@@ -1,30 +1,27 @@
 """Explicit Chrome process ownership; no CLI, driver, or second event loop."""
 
-from __future__ import annotations
-
 import asyncio
 import atexit
-from collections.abc import Awaitable, Sequence
+import contextlib
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
-from typing import BinaryIO, TYPE_CHECKING, TypeVar
+from collections.abc import Awaitable, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, BinaryIO
 
 import albedo_proc
-
-from . import hooks, paths
-from .errors import LaunchError
-from .transport import DEFAULT_MAX_MESSAGE_BYTES, positive
+from albedo_plugins.browser import hooks, paths
+from albedo_plugins.browser.errors import LaunchError
+from albedo_plugins.browser.transport import DEFAULT_MAX_MESSAGE_BYTES, positive
 
 if TYPE_CHECKING:
-    from .session import Browser
+    from albedo_plugins.browser.session import Browser
 
-_T = TypeVar("_T")
 _MARKER = ".albedo-browser-profile"
 _LOCK = ".albedo-browser-launch.lock"
 # One strong reference per live owned process, including deliberately disconnected ones.
@@ -32,9 +29,9 @@ _LOCK = ".albedo-browser-launch.lock"
 _LIVE: set[OwnedChrome] = set()
 
 
-async def _finish_cleanup(operation: Awaitable[_T]) -> _T:
+async def _finish_cleanup[T](operation: Awaitable[T]) -> T:
     """Finish bounded cleanup before propagating a caller's (even repeated) cancel."""
-    task = asyncio.ensure_future(operation)
+    task = asyncio.ensure_future(operation)  # noqa: TID251
     interrupted = False
     while True:
         try:
@@ -69,7 +66,10 @@ def _executable(requested: str | os.PathLike[str] | None, *, headless: bool) -> 
             "Chrome executable was not found or is not executable.",
             reason="executable_not_found",
             executable=candidate,
-            recovery='Pass executable="/path/to/chrome" or install Chrome/Chromium in the kernel environment.',
+            recovery=(
+                'Pass executable="/path/to/chrome" or install Chrome/Chromium '
+                "in the kernel environment."
+            ),
         )
     if headless:
         home = paths.home()
@@ -139,7 +139,8 @@ def _extra_args(args: Sequence[str]) -> list[str]:
             or "\x00" in arg
         ):
             raise ValueError(
-                "Each extra argument must be a separate --flag string; no positional URLs"
+                "Each extra argument must be a separate --flag string; "
+                "no positional URLs"
             )
         key = arg.split("=", 1)[0]
         if key in reserved or key.startswith("--remote-debugging"):
@@ -182,7 +183,8 @@ def _command(
 
 
 class OwnedChrome:
-    """Internal lifecycle object; Browser delegates to it only after successful spawn."""
+    """Internal lifecycle object; Browser delegates to it only after successful
+    spawn."""
 
     def __init__(self, profile: str | os.PathLike[str] | None) -> None:
         self.temporary = profile is None
@@ -203,7 +205,8 @@ class OwnedChrome:
             # cell's work, so they stay out of its file-change trace.
             with hooks.unobserved():
                 self.profile.mkdir(parents=True, exist_ok=True, mode=0o700)
-                # O_EXCL closes the race between two spawn() calls using the same profile.
+                # O_EXCL closes the race between two spawn() calls using the
+                # same profile.
                 try:
                     self._lock_fd = os.open(
                         self.profile / _LOCK,
@@ -216,7 +219,10 @@ class OwnedChrome:
                         "This profile is already reserved by another spawn().",
                         reason="profile_in_use",
                         profile=str(self.profile),
-                        recovery="Use a different profile, or close its owning Browser. Do not delete a live lock.",
+                        recovery=(
+                            "Use a different profile, or close its owning Browser. "
+                            "Do not delete a live lock."
+                        ),
                     ) from exc
                 marker = self.profile / _MARKER
                 if not marker.is_file() and any(
@@ -226,7 +232,10 @@ class OwnedChrome:
                         "Refusing a nonempty profile not created for this skill.",
                         reason="unsafe_profile",
                         profile=str(self.profile),
-                        recovery="Use a new empty directory, not your normal browser profile.",
+                        recovery=(
+                            "Use a new empty directory, "
+                            "not your normal browser profile."
+                        ),
                     )
                 # lexists notices dangling singleton symlinks too: don't guess whether a
                 # previous Chrome crashed, or attach to somebody else's running process.
@@ -240,9 +249,10 @@ class OwnedChrome:
                         profile=str(self.profile),
                     )
                 marker.touch(mode=0o600, exist_ok=True)
-                # After acquiring our exclusive lock, remove only stale discovery metadata.
+                # After acquiring our exclusive lock, remove only stale
+                # discovery metadata.
                 (self.profile / "DevToolsActivePort").unlink(missing_ok=True)
-                self.log = tempfile.TemporaryFile(
+                self.log = tempfile.TemporaryFile(  # noqa: SIM115
                     mode="w+b", prefix="prime-browser-log-"
                 )
         except BaseException:
@@ -300,10 +310,8 @@ class OwnedChrome:
     def _unwatch(self) -> None:
         """Tells the watchdog the kernel closed Chrome itself, and reaps it."""
         if self._watchdog_fd is not None:
-            try:
+            with contextlib.suppress(OSError):
                 os.write(self._watchdog_fd, b"x")
-            except OSError:
-                pass
             os.close(self._watchdog_fd)
             self._watchdog_fd = None
         if self._watchdog is not None:
@@ -389,10 +397,8 @@ class OwnedChrome:
             self._lock_fd = None
             (self.profile / _LOCK).unlink(missing_ok=True)
         if self.temporary:
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 shutil.rmtree(self.profile)
-            except FileNotFoundError:
-                pass
         self._released = True
         _LIVE.discard(self)
 
@@ -473,7 +479,7 @@ async def spawn(
     time. Exceptions include a diagnostic log tail. Cancelled startup is cleaned
     up before cancellation propagates; actions are never retried.
     """
-    from .session import connect
+    from albedo_plugins.browser.session import connect
 
     positive(timeout, "timeout")
     if not isinstance(headless, bool) or not isinstance(sandbox, bool):
@@ -488,9 +494,15 @@ async def spawn(
     binary = _executable(executable, headless=headless)
     if sandbox and hasattr(os, "geteuid") and os.geteuid() == 0:
         raise LaunchError(
-            "Chrome cannot use its sandbox as root. Run the kernel as an unprivileged user.",
+            (
+                "Chrome cannot use its sandbox as root. "
+                "Run the kernel as an unprivileged user."
+            ),
             reason="root_requires_opt_in",
-            recovery="Only in an externally isolated disposable container, explicitly use sandbox=False.",
+            recovery=(
+                "Only in an externally isolated disposable container, "
+                "explicitly use sandbox=False."
+            ),
         )
     owner = OwnedChrome(profile)
     browser = None

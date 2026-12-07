@@ -6,15 +6,14 @@ every few seconds) and OUT/output.log (the command's output, timestamped),
 then prints a summary. Linux with cgroup v2 only. Not part of the gate.
 """
 
-from __future__ import annotations
-
+import contextlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 STAT_KEYS = (
     "anon",
@@ -51,10 +50,8 @@ def memory_stat(group: Path) -> dict[str, int]:
     )
     out = {key: stat.get(key, 0) for key in STAT_KEYS}
     for name in ("memory.current", "memory.peak"):
-        try:
+        with contextlib.suppress(OSError):
             out[name] = int((group / name).read_text())
-        except OSError:
-            pass
     return out
 
 
@@ -166,39 +163,45 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     group = cgroup()
     start = time.monotonic()
-    log = open(out / "output.log", "w")
-    child = subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    )
+    with (
+        (out / "output.log").open("w") as log,
+        (out / "samples.jsonl").open("w") as samples,
+    ):
+        child = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
 
-    def pump() -> None:
-        assert child.stdout
-        for line in child.stdout:
-            stamp = f"[{time.monotonic() - start:7.1f}] "
-            log.write(stamp + line)
-            log.flush()
-            sys.stdout.write(stamp + line)
-            sys.stdout.flush()
+        def pump() -> None:
+            assert child.stdout
+            for line in child.stdout:
+                stamp = f"[{time.monotonic() - start:7.1f}] "
+                log.write(stamp + line)
+                log.flush()
+                sys.stdout.write(stamp + line)
+                sys.stdout.flush()
 
-    reader = threading.Thread(target=pump, daemon=True)
-    reader.start()
-    samples = open(out / "samples.jsonl", "w")
-    tick = 0
-    while child.poll() is None:
-        record: dict[str, object] = {"t": round(time.monotonic() - start, 1)}
-        record.update(memory_stat(group))
-        if tick % 3 == 0:
-            record["procs"], record["detail"] = processes(with_pss=tick % 6 == 0)
-        samples.write(json.dumps(record) + "\n")
-        samples.flush()
-        tick += 1
-        time.sleep(1)
-    reader.join(timeout=10)
-    final = memory_stat(group)
-    elapsed = time.monotonic() - start
-    samples.write(json.dumps({"t": round(elapsed, 1), "final": True, **final}) + "\n")
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        tick = 0
+        while child.poll() is None:
+            record: dict[str, object] = {"t": round(time.monotonic() - start, 1)}
+            record.update(memory_stat(group))
+            if tick % 3 == 0:
+                record["procs"], record["detail"] = processes(with_pss=tick % 6 == 0)
+            samples.write(json.dumps(record) + "\n")
+            samples.flush()
+            tick += 1
+            time.sleep(1)
+        reader.join(timeout=10)
+        final = memory_stat(group)
+        elapsed = time.monotonic() - start
+        samples.write(
+            json.dumps({"t": round(elapsed, 1), "final": True, **final}) + "\n"
+        )
+    peak_gib = final.get("memory.peak", 0) / 2**30
     print(
-        f"gate_memory: exit={child.returncode} wall={elapsed:.0f}s peak={final.get('memory.peak', 0) / 2**30:.2f}GiB"
+        f"gate_memory: exit={child.returncode} wall={elapsed:.0f}s "
+        f"peak={peak_gib:.2f}GiB"
     )
     return child.returncode
 

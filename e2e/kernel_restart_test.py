@@ -9,12 +9,12 @@ names what ended. Saved variables are discarded, not restored.
 """
 
 import ast
-from contextlib import suppress
 import json
 import os
 import re
 import signal
 import unittest
+from contextlib import suppress
 
 import harness
 from harness import Albedo, Provider, alive, exclusive, latest_user, python, text
@@ -148,7 +148,9 @@ class KernelRestartAfterDaemonRestartTests(Restarts):
         self.assert_empty(kernel)
 
 
-LEAD_SPAWN = """kid = await agents.self.spawn('hold a variable', name='kid', model=(await agents.models())[0])
+LEAD_SPAWN = """kid = await agents.self.spawn(
+    'hold a variable', name='kid', model=(await agents.models())[0]
+)
 print('KID=' + kid.id)
 """
 LEAD_RESTART = """try:

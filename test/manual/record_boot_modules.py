@@ -6,13 +6,11 @@ fake-provider daemon, no credentials or Python kernel; writes
 apps/albedo/priv/ready-modules.txt and apps/albedo/priv/boot-modules.txt.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
-from pathlib import Path
-import sys
 import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,7 +24,8 @@ def loaded(app):
     return set(
         json.loads(
             Inspection(app).evaluate(
-                "io:put_chars(json:encode([atom_to_binary(M) || {M,_} <- Call(code, all_loaded, [])]))"
+                "io:put_chars(json:encode("
+                "[atom_to_binary(M) || {M,_} <- Call(code, all_loaded, [])]))"
             )
         )
     )

@@ -1,12 +1,10 @@
 """Fetch the latest uv release on the daemon host and stage uv over SSH."""
 
-from __future__ import annotations
-
-import re
 import os
-from pathlib import Path, PurePosixPath
+import re
 import shlex
 import tempfile
+from pathlib import Path, PurePosixPath
 
 _ASSETS = {
     ("Darwin", "arm64"): "aarch64-apple-darwin",
@@ -80,7 +78,8 @@ def ensure_uv(target: str, system: str, arch: str, home: str) -> str:
     script = (
         f"set -eu; umask 077; mkdir -p {shlex.quote(str(directory))}; "
         f"p=$(mktemp {quoted}.XXXXXX); trap 'rm -f \"$p\"' EXIT; "
-        f'tar -xzOf - uv-{platform}/uv > "$p"; chmod 700 "$p"; mv -f "$p" {quoted}; {confirm}'
+        f'tar -xzOf - uv-{platform}/uv > "$p"; '
+        f'chmod 700 "$p"; mv -f "$p" {quoted}; {confirm}'
     )
     install = albedo_ssh.run(
         target,

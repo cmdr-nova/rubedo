@@ -13,8 +13,6 @@ its settings. From an albedo kernel after building the client::
         print(await ui.stop())
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +27,8 @@ async def check(ui: kit.Review) -> None:
 
     async def frame() -> None:
         await ui.js(
-            "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            "() => new Promise(done => "
+            "requestAnimationFrame(() => requestAnimationFrame(done)))"
         )
 
     async def node(role: str, name: str):
@@ -66,9 +65,14 @@ async def check(ui: kit.Review) -> None:
             """async (group, value) => {
               const url = '/api/settings/' + group;
               const r = await fetch(url);
-              const saved = await fetch(url, {method:'PATCH',
-                headers:{'content-type':'application/merge-patch+json', 'if-match':r.headers.get('etag')},
-                body:JSON.stringify(value)});
+              const saved = await fetch(url, {
+                method: 'PATCH',
+                headers: {
+                  'content-type': 'application/merge-patch+json',
+                  'if-match': r.headers.get('etag'),
+                },
+                body: JSON.stringify(value),
+              });
               return {status:saved.status, body:await saved.json()};
             }""",
             group,
@@ -134,7 +138,9 @@ async def check(ui: kit.Review) -> None:
 
     await click("layout")
     await ui.js(
-        "document.querySelector('.settings input[aria-label=\"compact title bars\"]').closest('details').open = true"
+        "document.querySelector("
+        "'.settings input[aria-label=\"compact title bars\"]'"
+        ").closest('details').open = true"
     )
     checkbox = await node("switch", "compact title bars")
     was = checkbox["checked"]
@@ -152,7 +158,9 @@ async def check(ui: kit.Review) -> None:
     await node("region", "Settings")
     await click("layout")
     await ui.js(
-        "document.querySelector('.settings input[aria-label=\"compact title bars\"]').closest('details').open = true"
+        "document.querySelector("
+        "'.settings input[aria-label=\"compact title bars\"]'"
+        ").closest('details').open = true"
     )
     assert (await node("switch", "compact title bars"))["checked"] != was
     print("PASS browser preferences survive reload")
@@ -247,7 +255,8 @@ async def check(ui: kit.Review) -> None:
     )
     assert next(f for f in subagents["fields"] if f["key"] == "maxDepth")["value"] == 4
     print(
-        "PASS invalid values cannot save; reset restores inheritance only for that field"
+        "PASS invalid values cannot save; "
+        "reset restores inheritance only for that field"
     )
 
     await fill("open children", "16")

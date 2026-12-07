@@ -49,9 +49,9 @@ def xterm(n: int) -> str:
     if n < 232:
         n -= 16
         level = lambda v: 0 if v == 0 else 55 + 40 * v  # noqa: E731
-        return "#%02x%02x%02x" % (level(n // 36), level(n // 6 % 6), level(n % 6))
+        return f"#{level(n // 36):02x}{level(n // 6 % 6):02x}{level(n % 6):02x}"
     v = 8 + 10 * (n - 232)
-    return "#%02x%02x%02x" % (v, v, v)
+    return f"#{v:02x}{v:02x}{v:02x}"
 
 
 def fresh() -> Style:
@@ -86,7 +86,8 @@ def apply(style: Style, params: list[int]) -> None:
         elif p in (38, 48):
             key = "fg" if p == 38 else "bg"
             if params[i + 1] == 2:
-                style[key] = "#%02x%02x%02x" % tuple(params[i + 2 : i + 5])
+                r, g, b = params[i + 2 : i + 5]
+                style[key] = f"#{r:02x}{g:02x}{b:02x}"
                 i += 4
             elif params[i + 1] == 5:
                 style[key] = xterm(params[i + 2])
@@ -137,7 +138,10 @@ def to_svg(
                 )
         columns = max(columns, x)
     out = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{pad * 2 + columns * cw}" height="{pad * 2 + len(lines) * ch}">',
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" '
+            f'width="{pad * 2 + columns * cw}" height="{pad * 2 + len(lines) * ch}">'
+        ),
         f'<rect width="100%" height="100%" rx="10" fill="{BG}"/>',
         f'<g font-family="Menlo" font-size="{size}" xml:space="preserve">',
     ]
@@ -147,7 +151,8 @@ def to_svg(
             fg, bg = bg or BG, fg
         if bg:
             out.append(
-                f'<rect x="{pad + x * cw}" y="{pad + y * ch}" width="{cw * w + 0.5}" height="{ch + 0.5}" fill="{bg}"/>'
+                f'<rect x="{pad + x * cw}" y="{pad + y * ch}" '
+                f'width="{cw * w + 0.5}" height="{ch + 0.5}" fill="{bg}"/>'
             )
         if char == " ":
             continue
@@ -155,13 +160,17 @@ def to_svg(
         if blockout and is_text(char):
             top, bottom = (0.42, 0.70) if style["bold"] else (0.45, 0.68)
             out.append(
-                f'<rect x="{pad + x * cw}" y="{pad + y * ch + ch * top:.1f}" width="{cw * w + 0.3}" height="{ch * (bottom - top):.1f}" fill="{fg}"{faint}/>'
+                f'<rect x="{pad + x * cw}" y="{pad + y * ch + ch * top:.1f}" '
+                f'width="{cw * w + 0.3}" height="{ch * (bottom - top):.1f}" '
+                f'fill="{fg}"{faint}/>'
             )
             continue
         extra = (' font-weight="bold"' if style["bold"] else "") + faint
         extra += ' text-decoration="underline"' if style["under"] else ""
         out.append(
-            f'<text x="{pad + x * cw + cw * w / 2}" y="{pad + y * ch + ch * 0.75}" text-anchor="middle" fill="{fg}"{extra}>{html.escape(char)}</text>'
+            f'<text x="{pad + x * cw + cw * w / 2}" '
+            f'y="{pad + y * ch + ch * 0.75}" '
+            f'text-anchor="middle" fill="{fg}"{extra}>{html.escape(char)}</text>'
         )
     out.append("</g></svg>")
     return "\n".join(out)

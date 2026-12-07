@@ -11,8 +11,6 @@ throwaway Space on the computer, drives it, stops, starts and deletes it. Name
 the computer explicitly: a create runs where its spacesd runs.
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import os
@@ -21,8 +19,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-from albedo_plugins import cua_spaces as spaces  # noqa: E402
-from albedo_plugins.cua import cua  # noqa: E402
+from albedo_plugins import cua_spaces as spaces
+from albedo_plugins.cua import cua
 
 
 async def drive(space, label: str) -> None:

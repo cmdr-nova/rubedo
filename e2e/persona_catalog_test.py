@@ -1,4 +1,5 @@
-"""Catalog editing and explicit file reload preserve CAS, provenance, and pinned sessions."""
+"""Catalog editing and explicit file reload preserve CAS, provenance, and pinned
+sessions."""
 
 import concurrent.futures
 import json
@@ -380,7 +381,10 @@ class PersonaCatalogTest(unittest.TestCase):
                 old.pop("body", None)
                 old.pop("includes")
                 database.execute(
-                    "UPDATE persona_definitions SET definition=? WHERE workspace=? AND id=?",
+                    (
+                        "UPDATE persona_definitions SET definition=? WHERE workspace=? "
+                        "AND id=?"
+                    ),
                     (json.dumps(old), self.workspace, "legacy-guide"),
                 )
                 database.execute("DROP TABLE persona_file_baselines")

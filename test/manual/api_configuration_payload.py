@@ -9,12 +9,12 @@ The shared harness owns and stops the private daemon and provider.
 """
 
 import json
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
-from harness import Albedo, Provider, text  # noqa: E402
+from harness import Albedo, Provider, text
 
 
 def main():

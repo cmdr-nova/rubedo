@@ -3,13 +3,13 @@ and the chat shows the assistant typing only while a text's turn runs."""
 
 import base64
 import json
-from pathlib import Path
 import selectors
 import shutil
 import subprocess
 import sys
 import threading
 import unittest
+from pathlib import Path
 
 from _imagegen_support import png
 from harness import Albedo, Provider, error, exclusive, python, text, wait_until
@@ -30,7 +30,8 @@ class PhotonTests(unittest.TestCase):
                     return python(
                         "from pathlib import Path\n"
                         + (
-                            "assert await photon.react('first-text', '🎉') == 'reaction-guid'\n"
+                            "assert await photon.react('first-text', '🎉') "
+                            "== 'reaction-guid'\n"
                             if guid == "first-text"
                             else ""
                         )
@@ -40,9 +41,11 @@ class PhotonTests(unittest.TestCase):
                         "    pass\n"
                         "else:\n"
                         "    raise AssertionError('duplicate Tapback was accepted')\n"
-                        + f"receipt = await photon.reply({guid!r}, 'answer to {guid}', thread={thread})\n"
+                        + f"receipt = await photon.reply({guid!r}, "
+                        f"'answer to {guid}', thread={thread})\n"
                         "assert receipt == 'sent-guid', receipt\n"
-                        f"assert await photon.reply({guid!r}, 'answer to {guid}') == receipt\n"
+                        f"assert await photon.reply({guid!r}, "
+                        f"'answer to {guid}') == receipt\n"
                         f"Path({guid!r}).write_text(receipt)\nawait end_turn()"
                     )
         return text("done")
@@ -197,7 +200,8 @@ class PhotonTests(unittest.TestCase):
                     "    pass\n"
                     "else:\n"
                     "    raise AssertionError('Tapback cooldown was bypassed')\n"
-                    "assert await photon.reply('explicit', '*explicit* ~~old~~ response ``a ` *literal*``')"
+                    "assert await photon.reply('explicit', "
+                    "'*explicit* ~~old~~ response ``a ` *literal*``')"
                     " == 'sent-guid'"
                 )
             if "hold this local turn" in prompt:
@@ -478,7 +482,8 @@ class PhotonTests(unittest.TestCase):
                 return text("missing HEIC recovery note")
             return python(
                 "import base64\n"
-                f"assert await files.image() == base64.b64decode({images[0].split(',')[1]!r})\n"
+                "assert await files.image() == base64.b64decode("
+                f"{images[0].split(',')[1]!r})\n"
                 "from pathlib import Path\n"
                 "Path('jpeg-retrieved').touch()"
             )
@@ -602,9 +607,11 @@ class PhotonTests(unittest.TestCase):
                     "    pass\n"
                     "else:\n"
                     "    raise AssertionError('positional key was accepted')\n"
-                    "receipt = await photon.send('**Alert:** new login', key='alert-1')\n"
+                    "receipt = await photon.send("
+                    "'**Alert:** new login', key='alert-1')\n"
                     "assert receipt == 'sent-guid', receipt\n"
-                    "assert await photon.send('**Alert:** new login', key='alert-1') == receipt\n"
+                    "assert await photon.send("
+                    "'**Alert:** new login', key='alert-1') == receipt\n"
                     "try:\n"
                     "    await photon.send('different text', key='alert-1')\n"
                     "except PhotonError:\n"
@@ -620,14 +627,16 @@ class PhotonTests(unittest.TestCase):
                 return text("nothing urgent; transcript only")
             if "replay keyed alert" in prompt:
                 return python(
-                    "assert await photon.send('**Alert:** new login', key='alert-1') == 'sent-guid'\n"
+                    "assert await photon.send("
+                    "'**Alert:** new login', key='alert-1') == 'sent-guid'\n"
                     "from pathlib import Path\n"
                     "Path('replayed').write_text('ok')\n"
                     "await end_turn()"
                 )
             if "test duplicate reply" in prompt:
                 return python(
-                    "assert await photon.reply('dup-msg', 'first reply') == 'sent-guid'\n"
+                    "assert await photon.reply('dup-msg', 'first reply') "
+                    "== 'sent-guid'\n"
                     "try:\n"
                     "    await photon.reply('dup-msg', 'second reply')\n"
                     "except PhotonError as exc:\n"

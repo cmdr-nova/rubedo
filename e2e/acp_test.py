@@ -3,8 +3,6 @@
 Session tests use private daemons because ACP selects the global default provider.
 """
 
-from __future__ import annotations
-
 import base64
 import http.server
 import json
@@ -15,14 +13,16 @@ import threading
 import time
 import unittest
 import urllib.error
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
+from typing import Any
 from urllib.parse import quote
 
 from _imagegen_support import png
 from acp_fault_support import DaemonProxy
 from acp_support import AcpClient, answered
 from fake_mcp_http_server import Server as HttpMcpServer
-from provider_events import responses_events
 from harness import (
     Albedo,
     Provider,
@@ -41,6 +41,7 @@ from harness import (
     text,
     wait_until,
 )
+from provider_events import responses_events
 
 PROTOCOL = 1
 # The literal env value an editor supplies for the overlay server. It must reach
@@ -101,7 +102,8 @@ def position(client, message):
 
 
 def gate_code(started, gate):
-    """A python cell that announces it started, then blocks until the gate is released."""
+    """A python cell that announces it started, then blocks until the gate is
+    released."""
     return (
         "import pathlib\n"
         f"pathlib.Path({str(started)!r}).touch()\n"
@@ -175,7 +177,8 @@ def wait_until_file(path, timeout):
 
 
 def overlay_server(root):
-    """An absolute executable that records its cwd and env, then runs the fake MCP server."""
+    """An absolute executable that records its cwd and env, then runs the fake MCP
+    server."""
     record = root / "overlay-record.json"
     script = root / "overlay-server"
     script.write_text(
@@ -226,7 +229,7 @@ class AcpCase(unittest.TestCase):
 class AcpSessionCase(AcpCase):
     """A daemon of its own, a scripted model, and a workspace for one scenario."""
 
-    albedo_options = {}
+    albedo_options: Mapping[str, Any] = MappingProxyType({})
 
     def setUp(self):
         super().setUp()
@@ -315,7 +318,8 @@ class AcpSessionCase(AcpCase):
         wait_until(lambda: release_fifo(gate), 30, "the gated tool to start")
 
     def interrupt(self, session):
-        """Stop the session's running turn from outside the adapter, as another client would."""
+        """Stop the session's running turn from outside the adapter, as another client
+        would."""
         captured = self.snapshot(session)
         self.app.api(
             f"/sessions/{session}/interrupt",
@@ -539,7 +543,8 @@ class AcpTurnTests(AcpSessionCase):
         super().setUp()
 
     def scripted(self, *replies):
-        """The next turn's model requests answer ``replies`` in order, the last repeating."""
+        """The next turn's model requests answer ``replies`` in order, the last
+        repeating."""
         start = len(self.provider.requests)
         self.script = lambda request: replies[
             min(len(self.provider.requests) - start, len(replies)) - 1
@@ -576,7 +581,7 @@ class AcpTurnTests(AcpSessionCase):
                 self.end_headers()
                 self.wfile.write(b"fetched")
 
-            def log_message(self, format, *args):
+            def log_message(self, *args, **kwargs):
                 pass
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -948,7 +953,8 @@ class AcpCancelTests(AcpSessionCase):
 
 @exclusive_class
 class AcpAttachmentTests(AcpSessionCase):
-    """Disconnects, the single attachment, resume from a second adapter, and other clients."""
+    """Disconnects, the single attachment, resume from a second adapter, and other
+    clients."""
 
     def test_a_turn_outlives_its_adapter_and_resumes_mid_turn(self):
         """J3: an adapter whose stdin closes mid-turn detaches and the turn runs
@@ -973,7 +979,8 @@ class AcpAttachmentTests(AcpSessionCase):
         self.result(resumed)
         self.assertEqual(resumed.notifications, [])
         time.sleep(0.5)
-        # The tool started before the attach, so nothing of it is replayed while it runs.
+        # The tool started before the attach, so nothing of it is replayed while it
+        # runs.
         self.assertEqual(turn_updates(second.updates(session)), [])
         self.release(gate)
         second.wait_for(
@@ -1119,7 +1126,9 @@ class AcpResourceTests(AcpSessionCase):
             write_skill(skill, "live-skill", description)
             recompose()
             client.wait_for(
-                lambda: described(session, "live-skill")[-1] == [description]
+                lambda description=description: (
+                    described(session, "live-skill")[-1] == [description]
+                )
             )
         recompose()
         skill.unlink()
@@ -1148,7 +1157,7 @@ class AcpResourceTests(AcpSessionCase):
         for title in ("First title", "First title", None, "Saved title"):
             self.app.patch_session(session, {"name": title})
             client.wait_for(
-                lambda: (
+                lambda title=title: (
                     titles(client, session)[-1]
                     == (title if title is not None else untitled)
                 )
@@ -1450,7 +1459,7 @@ class AcpRestartTests(AcpSessionCase):
 class AcpMultipleOutputTests(AcpSessionCase):
     """Live replacement identities must not collapse different output items."""
 
-    albedo_options = {"protocol": "responses"}
+    albedo_options: Mapping[str, Any] = MappingProxyType({"protocol": "responses"})
 
     def test_hidden_provider_record_does_not_claim_the_streamed_reply(self):
         reply = "The real reply follows hidden provider state."
@@ -1522,7 +1531,7 @@ class AcpMultipleOutputTests(AcpSessionCase):
 class AcpCompactionTests(AcpSessionCase):
     """Editor-driven compaction and its ACP update."""
 
-    albedo_options = {"protocol": "responses"}
+    albedo_options: Mapping[str, Any] = MappingProxyType({"protocol": "responses"})
 
     def initialize_with_compaction(self, client):
         return self.result(

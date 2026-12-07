@@ -25,7 +25,8 @@ SELECT_TEXT = r"""function() {
   if (typeof this.select === 'function') this.select();
   else if (this.isContentEditable) {
     const range = this.ownerDocument.createRange(); range.selectNodeContents(this);
-    const sel = this.ownerDocument.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    const sel = this.ownerDocument.getSelection();
+    sel.removeAllRanges(); sel.addRange(range);
   } else return false;
   return true;
 }"""

@@ -13,8 +13,8 @@ import threading
 import time
 import unittest
 import urllib.error
-import urllib.request
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from harness import (
@@ -77,9 +77,8 @@ class AgentsTests(unittest.TestCase):
             }
             for profile, name in ((self.alpha, "alpha"), (self.beta, "beta"))
         }
-        if (
-            self._testMethodName
-            == "test_switch_late_projection_failure_keeps_the_old_model_and_mails_parent"
+        if self._testMethodName == (
+            "test_switch_late_projection_failure_keeps_the_old_model_and_mails_parent"
         ):
             providers[self.alpha]["protocol"] = "responses"
         self.signed_out = f"signed-out-{self.provider.route}"
@@ -118,7 +117,8 @@ class AgentsTests(unittest.TestCase):
                 "protocol": "chat_completions",
             }
 
-        # The cached catalog lists a model for the fixture endpoint that no profile names.
+        # The cached catalog lists a model for the fixture endpoint that no profile
+        # names.
         # models.json is daemon-wide, so only the exclusive catalog test writes it.
         def prepare(app):
             if self._testMethodName in (
@@ -616,9 +616,8 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         parent = self.app.session()
         first = self.spawn(parent, "first")["id"]
         for under, name in ((parent, "second"), (first, "deeper")):
-            with self.subTest(name=name):
-                with self.assertRaises(urllib.error.HTTPError):
-                    self.spawn(under, name)
+            with self.subTest(name=name), self.assertRaises(urllib.error.HTTPError):
+                self.spawn(under, name)
 
         # -1 takes both caps away for the next child, past the defaults of 12
         # open children and 3 deep.
@@ -941,7 +940,8 @@ for target, model in [({child!r}, 'no-such-switch-model'),
                 entered.set()
                 release.wait(30)
                 return python(
-                    "from pathlib import Path\nPath('deleted-run-executed').write_text('wrong')"
+                    "from pathlib import Path\n"
+                    "Path('deleted-run-executed').write_text('wrong')"
                 )
             return answer(request)
 
@@ -991,7 +991,8 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
             db.execute(
                 "CREATE TRIGGER fail_observed_deletion BEFORE DELETE ON sessions "
-                f"WHEN OLD.id='{failed}' BEGIN SELECT RAISE(ABORT,'injected deletion failure'); END"
+                f"WHEN OLD.id='{failed}' BEGIN SELECT RAISE(ABORT,'injected deletion "
+                "failure'); END"
             )
         self.addCleanup(self._remove_deletion_failure)
         outcome = self.api(
@@ -1572,7 +1573,10 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         pid = int(
             self.execute(
                 child,
-                "import os\njob = run('sleep', '300')\nawait job.spawning\nprint(os.getpid())",
+                (
+                    "import os\njob = run('sleep', '300')\nawait job.spawning\n"
+                    "print(os.getpid())"
+                ),
             ).strip()
         )
         os.kill(pid, signal.SIGKILL)
@@ -1886,7 +1890,8 @@ for target, model in [({child!r}, 'no-such-switch-model'),
                 return python("await mail.submit('parent', 'job finished cleanly')")
             if last.get("role") == "user" and task in user:
                 return python(
-                    f"held = run('python3', '-c', \"open({str(gate)!r}, 'rb').read(1)\")\n"
+                    f"held = run('python3', '-c', \"open({str(gate)!r}, 'rb').read("
+                    '1)")\n'
                     "await asyncio.sleep(0.05)\n"
                     "print('JOB_STARTED')"
                 )
@@ -1925,7 +1930,7 @@ class AgentsBackgroundCellTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_child_waiting_on_backgrounded_cell_suppresses_reminders_and_defers_unreviewed(
+    def test_child_waiting_on_backgrounded_cell_suppresses_reminders_and_defers_unreviewed(  # noqa: E501
         self,
     ):
         parent = self.app.session()
@@ -1971,7 +1976,8 @@ class AgentsBackgroundCellTests(unittest.TestCase):
             ):
                 return python(
                     "models = await agents.models()\n"
-                    f"child = await agents.self.spawn({task!r}, name='celler', model=models[0])\n"
+                    f"child = await agents.self.spawn({task!r}, name='celler', model="
+                    "models[0])\n"
                     "print('SPAWNED_CELLER')"
                 )
             return old_dispatch(request)

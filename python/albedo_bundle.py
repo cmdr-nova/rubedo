@@ -5,10 +5,8 @@ its bridge announce it, so the daemon can tell when a kernel runs older code
 than the daemon's own tree.
 """
 
-from __future__ import annotations
-
-import os
 import hashlib
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent

@@ -4,8 +4,6 @@ Every external command runs through the supervised `run` job plugin, so this
 module never spawns a process of its own and every child stays in a job's group.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import codecs
@@ -16,11 +14,11 @@ import re
 import shutil
 import stat
 import tempfile
-from collections.abc import Awaitable, Callable, Generator, Iterator
+from collections.abc import Awaitable, Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path, PurePosixPath
-from typing import Generic, NoReturn, Sequence, TypeVar, cast, override
+from typing import NoReturn, cast, override
 
 import albedo_hook as hook
 import albedo_trace
@@ -70,10 +68,7 @@ class Match:
         return fields
 
 
-Result = TypeVar("Result")
-
-
-class Search(Generic[Result]):
+class Search[Result]:
     """Work that runs a supervised job, so its result exists only once awaited:
     `Search[Rows]` awaits to Rows. Using it without `await` explains that
     instead of printing a coroutine."""
@@ -109,7 +104,10 @@ class Search(Generic[Result]):
 
     @override
     def __repr__(self) -> str:
-        return f"<{self._call}(...) has not run: use `await {self._call}(...)` for its {self._result}>"
+        return (
+            f"<{self._call}(...) has not run: "
+            f"use `await {self._call}(...)` for its {self._result}>"
+        )
 
     __str__ = __repr__
 
@@ -291,7 +289,7 @@ class Files:
         before = 0
         while True:
             result = cast(
-                dict[str, str | int],
+                "dict[str, str | int]",
                 await host(
                     "files.image", {"entry": entry, "index": index, "before": before}
                 ),
@@ -299,7 +297,7 @@ class Files:
             data = result.get("data")
             if isinstance(data, str):
                 return base64.b64decode(data, validate=True)
-            before = cast(int, result["before"])
+            before = cast("int", result["before"])
 
     def read(
         self,
@@ -357,7 +355,10 @@ class Files:
         if number is not None:
             if not body:
                 retry = (
-                    f"read it alone with start_line={number}, end_line={number}, max_chars={row_chars + 1}"
+                    (
+                        f"read it alone with start_line={number}, "
+                        f"end_line={number}, max_chars={row_chars + 1}"
+                    )
                     if row_chars + 1 <= 200_000
                     else "it exceeds the 200000-character maximum"
                 )
@@ -367,8 +368,9 @@ class Files:
                 )
             else:
                 body.append(
-                    f"[stopped at max_chars={max_chars} characters; lines {number}-{last} "
-                    f"not shown; read again with start_line={number}, or raise max_chars]"
+                    f"[stopped at max_chars={max_chars} characters; "
+                    f"lines {number}-{last} not shown; "
+                    f"read again with start_line={number}, or raise max_chars]"
                 )
         elif last < requested:
             body.append(
@@ -906,9 +908,10 @@ def _walk(path: Path, hidden: bool, ignored: bool) -> Iterator[Path]:
         ]
     }
     for root, directories, names in os.walk(path):
+        kept = names
         if not hidden:
             directories[:] = [name for name in directories if not name.startswith(".")]
-            names = [name for name in names if not name.startswith(".")]
+            kept = [name for name in kept if not name.startswith(".")]
         if not ignored:
             rules[root] = rules[os.path.dirname(root)] + _ignore_rules(root)
             directories[:] = [
@@ -916,12 +919,12 @@ def _walk(path: Path, hidden: bool, ignored: bool) -> Iterator[Path]:
                 for name in directories
                 if not _ignores(rules[root], os.path.join(root, name), True)
             ]
-            names = [
+            kept = [
                 name
-                for name in names
+                for name in kept
                 if not _ignores(rules[root], os.path.join(root, name), False)
             ]
-        for name in sorted(names):
+        for name in sorted(kept):
             yield Path(root) / name
 
 
@@ -935,10 +938,10 @@ def _ignore_rules(directory: str) -> list[tuple[str, str, bool]]:
         except OSError:
             continue
         for line in lines:
-            line = line.strip()
-            if not line or line.startswith(("#", "!")):
+            stripped = line.strip()
+            if not stripped or stripped.startswith(("#", "!")):
                 continue
-            found.append((directory, line.rstrip("/"), line.endswith("/")))
+            found.append((directory, stripped.rstrip("/"), stripped.endswith("/")))
     return found
 
 
@@ -1010,14 +1013,12 @@ def _replace(
             os.fsync(stream.fileno())
         if _snapshot(target) != snapshot:
             raise ValueError(
-                f"file changed while editing {target}; refusing to overwrite concurrent changes"
+                f"file changed while editing {target}; "
+                "refusing to overwrite concurrent changes"
             )
         os.replace(temporary, target)
     finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
+        temporary.unlink(missing_ok=True)
 
 
 @dataclass(frozen=True)
@@ -1063,16 +1064,18 @@ def _choose(
     )
     if line_hint is None:
         raise ValueError(
-            f"found {len(found)} occurrences in {path}: lines {listed}. Nothing was changed. "
-            "Retry with line_hint=<a line inside the range you want>, or widen old_str until it is unique.\n"
-            + _candidates(content, found)
+            f"found {len(found)} occurrences in {path}: lines {listed}. "
+            "Nothing was changed. Retry with "
+            "line_hint=<a line inside the range you want>, "
+            "or widen old_str until it is unique.\n" + _candidates(content, found)
         )
     inside = next(
         (one for one in found if one.start_line <= line_hint <= one.end_line), None
     )
     if inside is None:
         raise ValueError(
-            f"line_hint={line_hint} is inside none of the {len(found)} occurrences in {path}: lines {listed}. "
+            f"line_hint={line_hint} is inside none of the {len(found)} occurrences "
+            f"in {path}: lines {listed}. "
             f"Nothing was changed.\n{_candidates(content, found)}"
         )
     return inside
@@ -1153,7 +1156,8 @@ def _closest(content: str, needle: str) -> str:
             continue
         body = "\n".join(_numbered(number + 1, lines) for number in range(start, end))
         blocks.append(
-            f"closest candidate lines {start + 1}-{end} (similarity {score:.0%}):\n{body}"
+            f"closest candidate lines {start + 1}-{end} "
+            f"(similarity {score:.0%}):\n{body}"
         )
         if len(blocks) == 3:
             break

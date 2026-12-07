@@ -12,8 +12,8 @@ import time
 import unittest
 
 from build_identity_support import PackageBuild
-from inspect_support import Inspection
 from harness import Albedo, Provider, alive, exclusive, operation_id, python, text
+from inspect_support import Inspection
 
 
 def direct_start(daemon):
@@ -114,7 +114,12 @@ class LifecycleTest(unittest.TestCase):
             )
             with connection:
                 connection.sendall(
-                    f"GET /server HTTP/1.1\r\nHost: localhost:{direct['port']}\r\nConnection: close\r\n\r\n".encode()
+                    (
+                        "GET /server HTTP/1.1\r\n"
+                        f"Host: localhost:{direct['port']}\r\n"
+                        "Connection: close\r\n"
+                        "\r\n"
+                    ).encode()
                 )
                 self.assertIn(b"401", connection.recv(1024).split(b"\r\n", 1)[0])
             direct_limits = runtime_limits(app)

@@ -7,12 +7,12 @@ Route tests run routes.js under node, the code the site itself runs.
 import contextlib
 import io
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import tomllib
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import ci
@@ -20,6 +20,7 @@ import isolation
 import publish
 from records import baseline, run_url
 from render import build_site, page, write_file
+
 from compare import compare  # render put perf on the path
 
 ROUTES = Path(__file__).with_name("routes.js")
@@ -76,16 +77,18 @@ class PublicationIsolationTest(unittest.TestCase):
 
     def test_failed_process_observation_prevents_cleanup_success(self):
         sandbox = isolation.Sandbox(Path("/tmp/fixture-perf-agent"))
-        with mock.patch.object(
-            isolation,
-            "sudo",
-            side_effect=[
-                subprocess.CompletedProcess([], 0),
-                subprocess.CompletedProcess([], 2),
-            ],
+        with (
+            mock.patch.object(
+                isolation,
+                "sudo",
+                side_effect=[
+                    subprocess.CompletedProcess([], 0),
+                    subprocess.CompletedProcess([], 2),
+                ],
+            ),
+            self.assertRaises(isolation.IsolationError),
         ):
-            with self.assertRaises(isolation.IsolationError):
-                sandbox.close()
+            sandbox.close()
         self.assertFalse(sandbox.closed)
 
     def test_publication_follows_verified_cleanup_and_preserves_failures(self):
@@ -105,7 +108,7 @@ class PublicationIsolationTest(unittest.TestCase):
                 events = []
                 sandbox = mock.Mock()
 
-                def close():
+                def close(events=events, failed=failed):
                     events.append("cleanup")
                     if failed:
                         raise isolation.IsolationError("fixture cleanup failure")
@@ -113,15 +116,15 @@ class PublicationIsolationTest(unittest.TestCase):
                 sandbox.close.side_effect = close
 
                 @contextlib.contextmanager
-                def measuring():
+                def measuring(sandbox=sandbox):
                     yield Path("/tmp/fixture-report"), None, sandbox, {}
 
-                def run(argv, **kwargs):
+                def run(argv, *, _events=events, _publication=publication, **kwargs):
                     if argv[0] == "nix":
-                        self.assertEqual(events, ["cleanup"])
-                        events.append("publish")
+                        self.assertEqual(_events, ["cleanup"])
+                        _events.append("publish")
                     return subprocess.CompletedProcess(
-                        argv, publication if argv[0] == "nix" else 0
+                        argv, _publication if argv[0] == "nix" else 0
                     )
 
                 with (
@@ -336,7 +339,8 @@ class ReportTest(unittest.TestCase):
             f"const runs = {json.dumps(runs)};\n"
             "const key = (path) => {\n"
             "  const r = PerfRoutes.resolve(PerfRoutes.parse(path), runs);\n"
-            "  return r.run ? r.run.rkey : r.ambiguous ? r.ambiguous.map((x) => x.rkey) : null;\n"
+            "  return r.run ? r.run.rkey : r.ambiguous ? r.ambiguous.map((x) => "
+            "x.rkey) : null;\n"
             "};\n"
             "console.log(JSON.stringify([key('aaaaaaa/'), key('aaaaaaa-2/'), "
             "key('aaaaaaa-3/'), key('abccccc/'), key('ab' + 'c'.repeat(38) + '/'), "
@@ -349,7 +353,8 @@ class ReportTest(unittest.TestCase):
         # Two commits sharing their first seven characters are ambiguous.
         both = routes(
             f"const runs = {json.dumps([record(B), record('abccccc' + 'd' * 33)])};\n"
-            "console.log(JSON.stringify(PerfRoutes.resolve(PerfRoutes.parse('abccccc'), runs)"
+            "console.log(JSON.stringify(PerfRoutes.resolve(PerfRoutes.parse('abccccc'),"
+            " runs)"
             ".ambiguous.length))"
         )
         self.assertEqual(both, 2)
@@ -376,7 +381,8 @@ class ReportTest(unittest.TestCase):
         ]
         latest = routes(
             f"const runs = {json.dumps(runs)};\n"
-            "console.log(JSON.stringify(PerfRoutes.resolve({ page: 'main' }, runs).run.rkey))"
+            "console.log(JSON.stringify(PerfRoutes.resolve({ page: 'main' }, "
+            "runs).run.rkey))"
         )
         self.assertEqual(latest, A)
 

@@ -8,12 +8,12 @@ none of it writes to the index or jj's operation log.
 """
 
 import json
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
 import urllib.error
 import urllib.parse
+from pathlib import Path
 
 from harness import Albedo, Provider, operation_id, text
 from vcs_support import sh

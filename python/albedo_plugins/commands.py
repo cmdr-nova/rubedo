@@ -8,8 +8,6 @@ restart; a command whose method name is reserved, invalid, taken, or added
 after boot stays callable through commands.invoke().
 """
 
-from __future__ import annotations
-
 import inspect
 import keyword
 from collections.abc import Callable, Coroutine
@@ -54,7 +52,7 @@ def _bind(
     if unknown:
         raise TypeError(f"unexpected arguments: {', '.join(unknown)}")
     supplied: dict[str, str] = {}
-    for name, value in zip(declared, args):
+    for name, value in zip(declared, args, strict=False):
         if value is not None:
             supplied[name] = _wire_value(value)
     for name, value in kwargs.items():
@@ -67,7 +65,7 @@ async def _run(host: Host, summary: CommandSummary, wire: dict[str, object]) -> 
     """Runs one command; a skill's activation is noted in the cell's trace."""
     result = await host("commands.run", wire)
     if summary.get("skill") and isinstance(result, dict):
-        albedo_trace.skill(cast(dict[str, str], result))
+        albedo_trace.skill(cast("dict[str, str]", result))
     return result
 
 
@@ -123,7 +121,7 @@ def _method(
     run.__doc__ = _docstring(summary)
     signature = _signature(spec)
     if signature is not None:
-        setattr(run, "__signature__", signature)
+        setattr(run, "__signature__", signature)  # noqa: B010
     return run
 
 
@@ -137,7 +135,7 @@ class Commands:
 
     async def catalog(self) -> list[CommandSummary]:
         """This session's current command catalog, including reloaded ones."""
-        return cast(list[CommandSummary], await self._host("commands.list", {}))
+        return cast("list[CommandSummary]", await self._host("commands.list", {}))
 
     async def invoke(
         self, name: str, arguments: str | dict[str, object] = ""

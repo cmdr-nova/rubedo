@@ -8,10 +8,10 @@ declarations a daemon does. Neither shows in a daemon scenario: every daemon
 installs before it does anything else.
 """
 
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))

@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness import Albedo, Provider, Reply, latest_user, python, text, conversation
+from harness import Albedo, Provider, Reply, conversation, latest_user, python, text
 
 
 class LcmPreparationTests(unittest.TestCase):

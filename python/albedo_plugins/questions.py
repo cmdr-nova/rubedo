@@ -4,8 +4,6 @@ Binds `ask(...)` and `questions.*` to the `questions` extension's host route
 (extensions/questions/src/albedo_ext_questions).
 """
 
-from __future__ import annotations
-
 import builtins
 from collections.abc import Mapping, Sequence
 from typing import cast
@@ -26,7 +24,8 @@ class AnswerRecord(Record):
 
 
 class QuestionSet(Record):
-    """One structured question set returned by `ask`, `questions.get`, `questions.list`, etc.
+    """One structured question set returned by `ask`, `questions.get`,
+    `questions.list`, etc.
 
     `.resolved` maps each question id to its typed answer (`str | list[str] | None`)
     once settled (or `None` while still open). `.answers` maps each question id
@@ -59,14 +58,14 @@ def wrap_set(raw: dict[str, object]) -> QuestionSet:
     raw_qs = data.get("questions")
     if isinstance(raw_qs, list):
         data["questions"] = [
-            Record(cast(dict[str, object], q)) if isinstance(q, dict) else q
+            Record(cast("dict[str, object]", q)) if isinstance(q, dict) else q
             for q in raw_qs
         ]
     raw_answers = data.get("answers")
     if isinstance(raw_answers, dict):
         data["answers"] = Record(
             {
-                k: AnswerRecord(cast(dict[str, object], v))
+                k: AnswerRecord(cast("dict[str, object]", v))
                 if isinstance(v, dict)
                 else v
                 for k, v in raw_answers.items()
@@ -74,7 +73,7 @@ def wrap_set(raw: dict[str, object]) -> QuestionSet:
         )
     raw_resolved = data.get("resolved")
     if isinstance(raw_resolved, dict):
-        data["resolved"] = Record(cast(dict[str, object], raw_resolved))
+        data["resolved"] = Record(cast("dict[str, object]", raw_resolved))
     return QuestionSet(data)
 
 
@@ -84,7 +83,8 @@ def _normalize_target(to: object) -> str | None:
     target = getattr(to, "id", to)
     if not isinstance(target, str) or not target.strip():
         raise TypeError(
-            'ask(..., to=...): to must be None (user), "parent", an agent name, a session id, or an agent handle'
+            'ask(..., to=...): to must be None (user), "parent", '
+            "an agent name, a session id, or an agent handle"
         )
     return target.strip()
 
@@ -119,7 +119,7 @@ async def ask(
     target = _normalize_target(to)
     if target is not None:
         payload["to"] = target
-    raw = cast(dict[str, object], await host("questions.ask", payload))
+    raw = cast("dict[str, object]", await host("questions.ask", payload))
     return wrap_set(raw)
 
 
@@ -148,7 +148,7 @@ class Questions:
         if status is not None:
             payload["status"] = status
         raw = cast(
-            builtins.list[dict[str, object]],
+            "builtins.list[dict[str, object]]",
             await host("questions.list", payload),
         )
         return [wrap_set(item) for item in raw]
@@ -157,7 +157,7 @@ class Questions:
         """Fetch one question set by id with typed `.resolved` and `.answers`."""
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.get(id): id must be a non-empty string")
-        raw = cast(dict[str, object], await host("questions.get", {"id": id.strip()}))
+        raw = cast("dict[str, object]", await host("questions.get", {"id": id.strip()}))
         return wrap_set(raw)
 
     async def answer(
@@ -178,7 +178,7 @@ class Questions:
         if not isinstance(answers, Mapping):
             raise TypeError("questions.answer(id, answers): answers must be a mapping")
         raw = cast(
-            dict[str, object],
+            "dict[str, object]",
             await host(
                 "questions.answer",
                 {"id": id.strip(), "answers": dict(answers)},
@@ -191,7 +191,7 @@ class Questions:
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.dismiss(id): id must be a non-empty string")
         raw = cast(
-            dict[str, object],
+            "dict[str, object]",
             await host("questions.dismiss", {"id": id.strip(), "reason": reason}),
         )
         return wrap_set(raw)
@@ -202,7 +202,7 @@ class Questions:
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.withdraw(id): id must be a non-empty string")
         raw = cast(
-            dict[str, object],
+            "dict[str, object]",
             await host("questions.withdraw", {"id": id.strip(), "reason": reason}),
         )
         return wrap_set(raw)
@@ -212,7 +212,9 @@ class Questions:
         this turn until it is answered."""
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.wait(id): id must be a non-empty string")
-        raw = cast(dict[str, object], await host("questions.wait", {"id": id.strip()}))
+        raw = cast(
+            "dict[str, object]", await host("questions.wait", {"id": id.strip()})
+        )
         return wrap_set(raw)
 
 

@@ -13,13 +13,14 @@ back is quota_history_test's.
 """
 
 import json
-from datetime import datetime
 import os
 import stat
 import tempfile
 import time
 import unittest
 import urllib.error
+from datetime import datetime
+from pathlib import Path
 
 from harness import Albedo, Provider, exclusive, text
 
@@ -32,7 +33,8 @@ def milliseconds(timestamp):
 
 # The busy cadence must stay distinguishable from the ordinary one, and the
 # first failure backoff waits 2x the ordinary cadence, which sets the length.
-# How the backoff grows and where it stops is apps/albedo/test/albedo/accounts/quota_test.gleam.
+# How the backoff grows and where it stops is
+# apps/albedo/test/albedo/accounts/quota_test.gleam.
 POLL_SECONDS = 2
 BUSY_SECONDS = 1
 
@@ -111,8 +113,18 @@ def report_for(provider, credential):
             ]
         }
     if provider == "opencode-go":
-        return {"limits": [{"id": "rolling", "label": "5h rolling", "usedPercent": 42,
-                            "windowLabel": "5 hours", "windowSeconds": 18000, "status": "ok"}]}
+        return {
+            "limits": [
+                {
+                    "id": "rolling",
+                    "label": "5h rolling",
+                    "usedPercent": 42,
+                    "windowLabel": "5 hours",
+                    "windowSeconds": 18000,
+                    "status": "ok",
+                }
+            ]
+        }
     if provider == "deepseek":
         return {"error": "the fixture deepseek key has no quota"}
     return {"limits": [{"id": "primary", "label": "Primary", "usedPercent": 85,
@@ -123,7 +135,8 @@ def report_for(provider, credential):
 try:
     line = sys.stdin.readline()
     envelope = json.loads(line)
-    print(json.dumps({"report": report_for(envelope["provider"], envelope.get("credential", {}))}))
+    report = report_for(envelope["provider"], envelope.get("credential", {}))
+    print(json.dumps({"report": report}))
 except Exception:
     # A bad envelope lands here too: record it and answer an error report, so
     # the failure shows up as a reading rather than as an exit-1 crash.
@@ -147,7 +160,7 @@ class QuotaTests(unittest.TestCase):
         self.core = tempfile.TemporaryDirectory(prefix="quota-core-")
         self.addCleanup(self.core.cleanup)
         self.usage = os.path.join(self.core.name, "usage")
-        with open(self.usage, "w") as out:
+        with Path(self.usage).open("w") as out:
             out.write(FAKE_USAGE)
         os.chmod(self.usage, os.stat(self.usage).st_mode | stat.S_IEXEC)
 
@@ -276,7 +289,7 @@ class QuotaTests(unittest.TestCase):
 
     def fake_errors(self):
         try:
-            with open(os.path.join(self.core.name, "fake-error.txt")) as errors:
+            with (Path(self.core.name) / "fake-error.txt").open() as errors:
                 return errors.read()
         except FileNotFoundError:
             return ""

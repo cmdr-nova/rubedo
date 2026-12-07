@@ -1,4 +1,5 @@
-"""Retrieval keeps exact counts, scoped pages, and Unicode text offsets through the daemon."""
+"""Retrieval keeps exact counts, scoped pages, and Unicode text offsets through the
+daemon."""
 
 import base64
 import hashlib
@@ -6,7 +7,7 @@ import json
 import re
 import unittest
 
-from harness import Albedo, cell_output, operation_id, Provider, python, text
+from harness import Albedo, Provider, cell_output, operation_id, python, text
 from image_limits_test import png
 
 
@@ -65,7 +66,9 @@ end = await agent.search_messages('CAFÉ', offset=3, limit=1)
 assert end.count == 3 and end.rows == [] and end.next_offset is None, end
 full = await agent.messages(seq=seq, limit=200)
 header_line, _ = full.content.split('\\n', 1)
-assert header_line.startswith(f'[row #{{seq}} · ') and header_line.endswith('Z]'), header_line
+assert (
+    header_line.startswith(f'[row #{{seq}} · ') and header_line.endswith('Z]')
+), header_line
 prefix = len(header_line + '\\n[user]\\n')
 accent = await agent.messages(seq=seq, offset=prefix, limit=1)
 assert accent.content == 'é', accent
@@ -109,7 +112,10 @@ print('RETRIEVAL_PAGES_OK')
                 method="PUT",
             ).close()
             self.app.idle(target)
-        self.code = f"print((await (await agents.get({target!r})).messages(limit=8000)).content)"
+        self.code = (
+            f"print((await (await agents.get({target!r})).messages(limit="
+            "8000)).content)"
+        )
         requests = self.turn(self.session, "read the target")
         output = next(
             item["output"]

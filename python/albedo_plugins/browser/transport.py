@@ -1,7 +1,5 @@
 """One reader owns the socket. It never awaits a consumer or user callback."""
 
-from __future__ import annotations
-
 import asyncio
 import copy
 import json
@@ -11,9 +9,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Never, SupportsIndex, override
 
-from . import _ConnectionClosed as ConnectionClosed
-from . import _SimpleWebSocketClient as SimpleWebSocketClient
-from .errors import (
+from albedo_plugins.browser import _ConnectionClosed as ConnectionClosed
+from albedo_plugins.browser import _SimpleWebSocketClient as SimpleWebSocketClient
+from albedo_plugins.browser.errors import (
     BrowserError,
     CommandTimeout,
     ConnectionLost,
@@ -72,7 +70,9 @@ class Subscription:
                     method=self.method,
                     capacity=self.capacity,
                     max_bytes=self.max_bytes,
-                    recovery="Create a new subscription; do not assume no event occurred.",
+                    recovery=(
+                        "Create a new subscription; do not assume no event occurred."
+                    ),
                 )
             )
             return
@@ -330,7 +330,10 @@ class Connection:
                     "Reattach explicitly with a larger finite max_message_bytes budget."
                 )
             else:
-                message = "CDP reader stopped; event history has a gap. Use await page.reattach()."
+                message = (
+                    "CDP reader stopped; event history has a gap. "
+                    "Use await page.reattach()."
+                )
             self._fail(ConnectionLost(message, **details))
         finally:
             self._fail(ConnectionLost("CDP disconnected; event history has a gap."))

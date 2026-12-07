@@ -7,13 +7,13 @@ whose /proc has the counters, so it cannot reach the fallback.
 """
 
 import io
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-import albedo_memory  # noqa: E402
+import albedo_memory
 
 FULL = (
     b"Name:\tpython3\n"
@@ -28,9 +28,10 @@ STATM = b"9000 1500 400 1 0 800 0\n"
 
 
 def proc(status: bytes | None):
-    """open() over a fake /proc/self: status as given (None: unreadable)."""
+    """Path.open() over a fake /proc/self: status as given (None: unreadable)."""
 
-    def fake(path, mode="r", *args, **kwargs):
+    def fake(self: Path, mode="r", *args, **kwargs):
+        path = str(self)
         if path == "/proc/self/status":
             if status is None:
                 raise FileNotFoundError(path)
@@ -39,7 +40,7 @@ def proc(status: bytes | None):
             return io.BytesIO(STATM)
         raise FileNotFoundError(path)
 
-    return mock.patch.object(albedo_memory, "open", fake, create=True)
+    return mock.patch.object(Path, "open", fake)
 
 
 class FootprintTest(unittest.TestCase):

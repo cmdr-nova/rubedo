@@ -104,7 +104,8 @@ open('binary.dat', 'wb').write(b'\\0binary')
                 (self.app.workspace / "note.txt").write_text("before\n")
                 (self.app.workspace / "binary.dat").unlink()
                 parent, parent_trace = self.run_cell(
-                    f"try:\n    await cells.run({original['cell_id']!r}, allow_partial=True)\n"
+                    f"try:\n    await cells.run({original['cell_id']!r}, "
+                    "allow_partial=True)\n"
                     "except BaseException:\n    pass\nprint(cells.last_id)"
                 )
                 child = parent["output"].strip().splitlines()[-1]
@@ -149,7 +150,8 @@ open('here.txt', 'w').write('work\\n')
         oldest_trace = None
         for index in range(18):
             result, trace = self.run_cell(
-                f"for index in range(20):\n    open(f'edit-{{index}}.txt', 'w').write({str(index)!r})\n"
+                "for index in range(20):\n"
+                f"    open(f'edit-{{index}}.txt', 'w').write({str(index)!r})\n"
                 "open('edit-0.txt').read()"
             )
             self.assertTrue(trace["truncated"])
@@ -160,7 +162,10 @@ open('here.txt', 'w').write('work\\n')
 import albedo_cells as kernel
 completed = [capture for capture in kernel.ARCHIVES.values() if capture.trace.sealed]
 assert completed
-assert all(not capture.trace.before and not capture.trace.activities for capture in completed)
+assert all(
+    not capture.trace.before and not capture.trace.activities
+    for capture in completed
+)
 print('released')
 """)
         self.assertIn("released", result["output"])

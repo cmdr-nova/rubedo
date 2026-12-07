@@ -1,11 +1,9 @@
-"""Record every perf scenario against bonsai inside a networkless container on valefar."""
-
-from __future__ import annotations
+"""Record every perf scenario against bonsai inside a networkless container on
+valefar."""
 
 import argparse
 import fcntl
 import json
-from pathlib import Path
 import platform
 import shutil
 import subprocess
@@ -13,6 +11,7 @@ import sys
 import tempfile
 import time
 import uuid
+from pathlib import Path
 
 from safety import SecretScanner
 
@@ -24,7 +23,8 @@ def checked(*command, **kwargs):
 
 
 def build(directory):
-    """Build inside nix develop and retain only runtime executables and their closures."""
+    """Build inside nix develop and retain only runtime executables and their
+    closures."""
     snapshot = directory / "daemon"
     subprocess.run([str(ROOT / "test/snapshot-daemon.sh"), str(snapshot)], check=True)
     subprocess.run(
@@ -133,7 +133,7 @@ def launch(args):
     print(f"container runtime: {selected}", flush=True)
     image = checked("docker", "image", "inspect", args.image, "--format", "{{.Id}}")
     with (
-        open("/tmp/bonsai-gpu.lock", "a") as lock,
+        Path("/tmp/bonsai-gpu.lock").open("a") as lock,
         tempfile.TemporaryDirectory(prefix="perf-record-") as temporary,
     ):
         # Only this user may reach the world-writable output directory inside.
@@ -313,10 +313,12 @@ def launch(args):
                     bins["python3"],
                     image,
                     "-c",
-                    "import os\n"
-                    "for root, dirs, names in os.walk('/recordings'):\n"
-                    "    for d in dirs: os.chmod(os.path.join(root, d), 0o777)\n"
-                    "    for n in names: os.chmod(os.path.join(root, n), 0o666)\n",
+                    (
+                        "import os\n"
+                        "for root, dirs, names in os.walk('/recordings'):\n"
+                        "    for d in dirs: os.chmod(os.path.join(root, d), 0o777)\n"
+                        "    for n in names: os.chmod(os.path.join(root, n), 0o666)\n"
+                    ),
                 ],
                 check=True,
                 timeout=60,
@@ -341,7 +343,8 @@ def launch(args):
 
 
 def inside(sentinel, gateway):
-    """Require a real agent cell to fail network and host-file access before recording."""
+    """Require a real agent cell to fail network and host-file access before
+    recording."""
     sys.path.insert(0, str(ROOT / "e2e"))
     import harness
 

@@ -132,7 +132,8 @@ class SessionStatusPushTests(unittest.TestCase):
                 + "<<"
                 + json.dumps(session)
                 + ">>"
-                + "), {current_function, {_, F, _}} = process_info(Pid, current_function), "
+                + "), {current_function, {_, F, _}} = "
+                "process_info(Pid, current_function), "
                 "json:encode(atom_to_binary(F)) end, []]))"
             )
             deadline = time.monotonic() + 10

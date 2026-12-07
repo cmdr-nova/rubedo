@@ -22,8 +22,6 @@ exit the reader drains the PTY with credit before sending the exit frame.
 Without credit (a daemon from before flow control) output is never held back.
 """
 
-from __future__ import annotations
-
 import contextlib
 import errno
 import fcntl

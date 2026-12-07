@@ -11,11 +11,11 @@ class Honcho:
 
     async def ask(self, question: str) -> str:
         """Ask about remembered preferences or previous conversations."""
-        return cast(str, await self._host("honcho.ask", {"question": question}))
+        return cast("str", await self._host("honcho.ask", {"question": question}))
 
     async def status(self) -> dict[str, object]:
         """This session's enrollment, pending deliveries, and pause reason."""
-        return cast(dict[str, object], await self._host("honcho.status", {}))
+        return cast("dict[str, object]", await self._host("honcho.status", {}))
 
 
 class HonchoError(HostError):

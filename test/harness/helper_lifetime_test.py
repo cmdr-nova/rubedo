@@ -1,10 +1,10 @@
-"""Helper cleanup must not fail a hook or verifier on a host whose process table cannot be read."""
-
-from __future__ import annotations
+"""Helper cleanup must not fail a hook or verifier on a host whose process table
+cannot be read."""
 
 import os
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -20,12 +20,14 @@ class AwaitStoppedTests(unittest.TestCase):
             albedo_helper_lifetime.await_stopped(1)
 
     def test_a_group_that_keeps_a_live_member_is_reported(self) -> None:
-        with mock.patch.object(albedo_proc, "live_members", return_value=[1]):
-            with mock.patch.object(
+        with (
+            mock.patch.object(albedo_proc, "live_members", return_value=[1]),
+            mock.patch.object(
                 albedo_helper_lifetime.time, "monotonic", side_effect=[0.0, 3.0]
-            ):
-                with self.assertRaises(OSError):
-                    albedo_helper_lifetime.await_stopped(1)
+            ),
+            self.assertRaises(OSError),
+        ):
+            albedo_helper_lifetime.await_stopped(1)
 
     def test_stopping_a_group_that_is_gone_is_not_an_error(self) -> None:
         with mock.patch.object(os, "killpg", side_effect=ProcessLookupError):
@@ -44,9 +46,9 @@ class AwaitStoppedTests(unittest.TestCase):
             mock.patch.object(albedo_helper_lifetime.sys, "platform", "darwin"),
             mock.patch.object(os, "killpg", side_effect=PermissionError),
             mock.patch.object(albedo_proc, "live_members", return_value=[1]),
+            self.assertRaises(PermissionError),
         ):
-            with self.assertRaises(PermissionError):
-                albedo_helper_lifetime.stop(1)
+            albedo_helper_lifetime.stop(1)
 
 
 class WaitTests(unittest.TestCase):
@@ -56,8 +58,8 @@ class WaitTests(unittest.TestCase):
         with mock.patch.object(albedo_helper_lifetime.threading, "Thread"):
             commands = albedo_helper_lifetime.Commands()
         with (
-            open(os.devnull, "rb") as devnull_in,
-            open(os.devnull, "wb") as devnull_out,
+            Path(os.devnull).open("rb") as devnull_in,
+            Path(os.devnull).open("wb") as devnull_out,
         ):
             proc = commands.start(
                 "exit 7",

@@ -9,7 +9,6 @@ import threading
 import time
 import unittest
 import urllib.error
-
 from pathlib import Path
 
 from harness import Albedo, Provider, fresh_prompt, python, text
@@ -31,15 +30,35 @@ PAGE = (
 # Each prompt is the cell the scripted model runs for it; `{id}` is the
 # artifact the test made first.
 CELLS = {
-    "make": "a = await artifacts.create('release timeline', files={'index.html': PAGE, 'app.js': 'console.log(1)', 'img/dot.bin': bytes(range(256)), 'notes/a note.txt': 'hi'})\nprint(json.dumps(a))",
-    "revise script": "a = await artifacts.update(ID, files={'app.js': 'console.log(2)', 'img/dot.bin': None})\nprint(json.dumps(a))",
-    "revise page": "a = await artifacts.update(ID, '<p>second page</p>', title='release timeline, revised')\nprint(json.dumps({**a, 'page': await artifacts.read(ID), 'first': (await artifacts.get(ID, 1)).files}))",
-    "read back": "print(json.dumps({'state': await artifacts.state(ID), 'errors': await artifacts.errors(ID), 'mine': [a.id for a in await artifacts.list(session='current')]}))",
+    "make": (
+        "a = await artifacts.create('release timeline', files={'index.html': PAGE, "
+        "'app.js': 'console.log(1)', 'img/dot.bin': bytes(range(256)), 'notes/a "
+        "note.txt': 'hi'})\nprint(json.dumps(a))"
+    ),
+    "revise script": (
+        "a = await artifacts.update(ID, files={'app.js': 'console.log(2)', "
+        "'img/dot.bin': None})\nprint(json.dumps(a))"
+    ),
+    "revise page": (
+        "a = await artifacts.update(ID, '<p>second page</p>', title='release timeline, "
+        "revised')\n"
+        "print(json.dumps({**a, 'page': await artifacts.read(ID), 'first': (await "
+        "artifacts.get(ID, 1)).files}))"
+    ),
+    "read back": (
+        "print(json.dumps({'state': await artifacts.state(ID), 'errors': await "
+        "artifacts.errors(ID), 'mine': [a.id for a in await "
+        "artifacts.list(session='current')]}))"
+    ),
     "replace directory entry": """
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-made = await artifacts.create("custom entry", files={"home.html": "original", "old.js": "old"}, entry="home.html")
+made = await artifacts.create(
+    "custom entry",
+    files={"home.html": "original", "old.js": "old"},
+    entry="home.html",
+)
 with TemporaryDirectory(dir=".") as directory:
     root = Path(directory)
     (root / "home.html").write_text("inherited")
@@ -54,11 +73,24 @@ print(json.dumps({
     "files": [sorted((await artifacts.get(made.id, i)).files) for i in (1, 2, 3)],
 }))
 """,
-    "make selectors": "a = await artifacts.create('names', files={read['name']: read['bytes'] for read in json.loads(SELECTORS)['reads']}, entry='docs/50% off/index.html')\nprint(json.dumps(a))",
-    "make plain": "a = await artifacts.create('counter', files={'index.html': '<p>one</p>', 'app.js': '1'})\nprint(json.dumps(a))",
-    "update plain": "a = await artifacts.update(ID, files={'index.html': '<p>two</p>', 'app.js': '2'})\nprint(json.dumps(a))",
+    "make selectors": (
+        "a = await artifacts.create('names', files={read['name']: read['bytes'] for "
+        "read in json.loads(SELECTORS)['reads']}, entry='docs/50% off/index.html')\n"
+        "print(json.dumps(a))"
+    ),
+    "make plain": (
+        "a = await artifacts.create('counter', files={'index.html': '<p>one</p>', "
+        "'app.js': '1'})\nprint(json.dumps(a))"
+    ),
+    "update plain": (
+        "a = await artifacts.update(ID, files={'index.html': '<p>two</p>', 'app.js': "
+        "'2'})\nprint(json.dumps(a))"
+    ),
     "refused": """for make in (
-    lambda: artifacts.create('built', files={'index.html': '<script src="/assets/app.js"></script>'}),
+    lambda: artifacts.create(
+        'built',
+        files={'index.html': '<script src="/assets/app.js"></script>'},
+    ),
     lambda: artifacts.create('x' * 201, '<p>hi</p>'),
     lambda: artifacts.update(ID, files={'gone.js': None}),
 ):

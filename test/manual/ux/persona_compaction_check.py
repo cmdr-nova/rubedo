@@ -48,7 +48,11 @@ async def check(ui: Review) -> None:
     await ui.page.wait_for(role="textbox", text="Additional instructions")
     actual = await ui.js("""() => {
       const labels = [...document.querySelectorAll('label')];
-      return labels.find(label => label.querySelector('textarea') && label.textContent.includes('Additional instructions'))
+      return labels.find(
+        label =>
+          label.querySelector('textarea')
+          && label.textContent.includes('Additional instructions')
+      )
         .querySelector('textarea').value;
     }""")
     assert actual == guidance, actual

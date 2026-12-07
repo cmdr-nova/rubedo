@@ -37,11 +37,12 @@ from albedo_plugins import remote  # noqa: E402
 from albedo_plugins import run as local_run  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "test"))
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import hypothesis_profiles  # noqa: E402
 import scratch  # noqa: E402
 from fixtures.uv_release.uv_release_support import UvRelease  # noqa: E402
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
 
 # Temporary workspaces and homes go under this run's scratch directory, which
 # is removed at exit.
@@ -348,7 +349,8 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             str(result["executable"]),
             "-c",
             "import os, dill, host_only, nix_only; "
-            "print(os.getcwd(), host_only.value, nix_only.value, dill.__file__, sep=chr(10))",
+            "print(os.getcwd(), host_only.value, nix_only.value, "
+            "dill.__file__, sep=chr(10))",
         )
         await job
         cwd, host_value, extra_value, dill_file = job.tail().splitlines()
@@ -459,7 +461,8 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         uv = Path(self.home, "uv-fails-sync")
         uv.write_text(
             "#!/bin/sh\n"
-            'if [ "$1" = sync ]; then echo "fixture wheel unavailable" >&2; exit 42; fi\n'
+            'if [ "$1" = sync ]; then '
+            'echo "fixture wheel unavailable" >&2; exit 42; fi\n'
             f'exec {shlex.quote(executable)} "$@"\n'
         )
         uv.chmod(0o755)
@@ -482,9 +485,11 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             "#!/bin/sh\necho 'box: Permission denied (publickey).' >&2\nexit 255\n"
         )
         locked.chmod(0o755)
-        with patch.object(remote, "ssh_base", lambda target: [str(locked)]):
-            with self.assertRaises(remote.RemoteError) as raised:
-                await self.connect(host="ssh://box:2222")
+        with (
+            patch.object(remote, "ssh_base", lambda target: [str(locked)]),
+            self.assertRaises(remote.RemoteError) as raised,
+        ):
+            await self.connect(host="ssh://box:2222")
         message = str(raised.exception)
         self.assertIn("needs a person to sign in", message)
         self.assertIn("ssh -M -fN -o ControlPath=", message)
@@ -728,7 +733,8 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         parity = rem.run(
             sys.executable,
             "-c",
-            "import os, sys; print(os.path.basename(os.getcwd()), os.environ['WHO'], sys.stdin.read())",
+            "import os, sys; print(os.path.basename(os.getcwd()), "
+            "os.environ['WHO'], sys.stdin.read())",
             cwd="sub",
             env={"WHO": "me"},
             stdin="fed",
@@ -750,7 +756,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(job.timed_out)
         self.assertEqual(job.tail(), "degraded-echo\n")
         with self.assertRaises(AttributeError) as raised:
-            rem.files
+            _ = rem.files
         self.assertIn("degraded to ssh command mode", str(raised.exception))
         tools = await rem.tools()
         self.assertIn("degraded", tools)
@@ -931,7 +937,7 @@ async def outcome(call, *args, **kwargs) -> tuple[str, object]:
         value = call(*args, **kwargs)
         if inspect.isawaitable(value):
             value = await value
-    except Exception as error:  # noqa: BLE001 - the refusal is the result
+    except Exception as error:
         # A remote refusal arrives as RemoteExecutionError naming the
         # remote one.
         return ("refused", getattr(error, "ename", type(error).__name__))
@@ -965,7 +971,7 @@ class SilentPipe:
 
 def captured(job: object) -> Capture:
     """A local job's capture, with the spill state the kernel's capture keeps."""
-    return cast(Capture, getattr(job, "capture"))
+    return cast("Capture", getattr(job, "capture"))  # noqa: B009
 
 
 def end_processes(argv: list[bytes]) -> None:
@@ -1321,7 +1327,8 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         program = (
             "import sys, time; from pathlib import Path;"
             " sys.stdout.buffer.write(b'x' * 2097152); sys.stdout.flush();"
-            f" [time.sleep(0.01) for _ in iter(lambda: Path({str(release)!r}).exists(), True)];"
+            " [time.sleep(0.01) for _ in iter("
+            f"lambda: Path({str(release)!r}).exists(), True)];"
             " sys.stdout.buffer.write(b'end'); sys.stdout.flush()"
         )
 

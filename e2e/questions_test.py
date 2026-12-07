@@ -1,8 +1,6 @@
 """Structured blocking & async questions (user-facing and agent-to-agent)
 through the real daemon, SQLite ledger, Python kernel binding, and inbox."""
 
-from __future__ import annotations
-
 import json
 import re
 import unittest
@@ -186,7 +184,14 @@ print("WITHDRAWN:" + w.id)
             return python(
                 """
 q = await ask(
-    [{"id": "mode", "label": "Mode", "question": "Fast or safe?", "options": ["Fast", "Safe"]}],
+    [
+        {
+            "id": "mode",
+            "label": "Mode",
+            "question": "Fast or safe?",
+            "options": ["Fast", "Safe"],
+        }
+    ],
     blocking=False,
     title="Async check",
 )
@@ -220,7 +225,8 @@ print("ASYNC_OPEN:" + q.id)
                     return text("child done")
                 return text("ok")
 
-            # Parent receives <question-request id="..."> from child and answers via questions.answer!
+            # Parent receives <question-request id="..."> from child and answers via
+            # questions.answer!
             req_match = re.search(r'<question-request id=\\?"(q_[0-9a-f]+)', raw)
             if req_match:
                 qid = req_match.group(1)
@@ -251,12 +257,15 @@ print("CHILD_VERIFIED:" + got.resolved.target)
                 return python(
                     """
 models = await agents.models()
-child = await agents.self.spawn("check subagent questions", name="scout", model=models[0])
+child = await agents.self.spawn(
+    "check subagent questions", name="scout", model=models[0]
+)
 print("CHILD_SPAWNED:" + child.id)
 """
                 )
 
-            # Child's initial task: try asking user (must fail forbidden), then ask parent!
+            # Child's initial task: try asking user (must fail forbidden), then ask
+            # parent!
             if "check subagent questions" in raw:
                 return python(
                     """

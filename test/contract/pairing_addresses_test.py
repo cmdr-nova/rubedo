@@ -21,14 +21,12 @@ address the daemon's policy accepts only for a malformed `xn--` label, which
 the policy cannot judge, so a helper that refuses more fails the test.
 """
 
-from __future__ import annotations
-
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
@@ -36,10 +34,11 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-import hypothesis_profiles  # noqa: E402,F401
-from hypothesis import given, settings, strategies as st  # noqa: E402
-
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 from support import GleamPeer, LinePeer  # noqa: E402
+
+import hypothesis_profiles  # noqa: E402
 
 LABELS = [
     "example",
@@ -200,8 +199,9 @@ class PairingAddressesTest(unittest.TestCase):
                 "the Playwright browsers to include it.",
                 file=sys.stderr,
             )
+        engines_label = ", ".join(cls.engines) or "no browser"
         print(
-            f"pairing_addresses: links opened in {', '.join(cls.engines) or 'no browser'}",
+            f"pairing_addresses: links opened in {engines_label}",
             file=sys.stderr,
         )
 
@@ -213,7 +213,7 @@ class PairingAddressesTest(unittest.TestCase):
         cases: list[object] = [{"value": v} for v in values]
         policy = self.peer.call("pairing_addresses", "web_address", cases)
         accepted = self.peer.call("pairing_addresses", "web_address_checked", cases)
-        for value, allowed, chosen in zip(values, policy, accepted):
+        for value, allowed, chosen in zip(values, policy, accepted, strict=True):
             if allowed is None:
                 self.assertIsNone(chosen, value)
             elif chosen is None:
@@ -223,17 +223,17 @@ class PairingAddressesTest(unittest.TestCase):
                 self.assertEqual(chosen, allowed, value)
         kept = [a for a in accepted if isinstance(a, str)]
         links = self.links.call([{"web_url": a} for a in kept])
-        for value, link in zip(kept, links):
+        for value, link in zip(kept, links, strict=True):
             self.assertNotIn("error", link, f"the daemon accepts {value!r}")
         if self.browsers is None or not kept:
             return
         opened = self.browsers.call(
             [
                 {"link": link["link"], "page": value, "invitation": link["invitation"]}
-                for value, link in zip(kept, links)
+                for value, link in zip(kept, links, strict=True)
             ]
         )
-        for value, engines in zip(kept, opened):
+        for value, engines in zip(kept, opened, strict=True):
             for engine, reason in engines.items():
                 self.assertIsNone(reason, f"{engine} cannot open {value!r}")
 
@@ -245,7 +245,7 @@ class PairingAddressesTest(unittest.TestCase):
         accepted = self.peer.call(
             "pairing_addresses", "relay_origin", [{"value": v} for v in values]
         )
-        for value, origin in zip(values, accepted):
+        for value, origin in zip(values, accepted, strict=True):
             if origin is None:
                 continue
             assert isinstance(origin, str)

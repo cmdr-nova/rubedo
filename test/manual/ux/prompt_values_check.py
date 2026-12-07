@@ -22,7 +22,9 @@ async def check(ui: Review) -> dict[str, Any]:
             options["body"] = json.dumps(body)
         result = await ui.page.evaluate(
             f"""async () => {{
-                const r = await fetch({json.dumps("/api" + path)}, {json.dumps(options)});
+                const r = await fetch(
+                    {json.dumps("/api" + path)}, {json.dumps(options)}
+                );
                 return {{status: r.status, value: await r.json()}};
             }}"""
         )
@@ -44,14 +46,23 @@ async def check(ui: Review) -> dict[str, Any]:
         return await ui.page.evaluate(
             f"""() => new Promise(resolve => {{
                 const name = {json.dumps(name)};
-                const done = value => {{ clearTimeout(timer); observer.disconnect(); resolve(value); }};
+                const done = value => {{
+                    clearTimeout(timer);
+                    observer.disconnect();
+                    resolve(value);
+                }};
                 const check = () => {{
-                    const button = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === name);
+                    const button = [...document.querySelectorAll('button')].find(
+                        b => b.textContent.trim() === name
+                    );
                     if (button && !button.disabled) done(true);
                 }};
                 const observer = new MutationObserver(check);
                 const timer = setTimeout(() => done(false), 5000);
-                observer.observe(document.body, {{subtree: true, childList: true, attributes: true}});
+                observer.observe(
+                    document.body,
+                    {{subtree: true, childList: true, attributes: true}}
+                );
                 check();
             }})"""
         )

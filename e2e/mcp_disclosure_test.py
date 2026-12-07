@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from harness import Albedo, Provider, Reply, exclusive, text, system_prompt
+from harness import Albedo, Provider, Reply, exclusive, system_prompt, text
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 SCHEMA = {
@@ -153,7 +153,10 @@ class McpDisclosureTests(unittest.TestCase):
             )
         self.assertEqual(self.set_mcp()["state"], "applied")
         self.cell = "\n".join(
-            f"print((await mcp.call('{name}/read_resource', uri={uri!r})).contents[0].text)"
+            (
+                f"print((await mcp.call('{name}/read_resource', uri={uri!r}"
+                ")).contents[0].text)"
+            )
             for name in ("small", "big")
             for uri in uris
         )

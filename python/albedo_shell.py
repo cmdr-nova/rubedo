@@ -10,14 +10,12 @@ retry backoff does. This is guidance, not a sandbox: libraries and plugins
 still spawn.
 """
 
-from __future__ import annotations
-
-from collections.abc import Sequence
 import os
 import re
 import shlex
 import sys
 import threading
+from collections.abc import Sequence
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "nu"}
 CELL_PREFIX = "<albedo:"  # the filename every cell compiles under
@@ -62,7 +60,8 @@ def words(items: Sequence[object]) -> list[str]:
             argv.append(str(item))
         else:
             raise TypeError(
-                f"run() arguments are text, paths, or numbers, not {type(item).__name__}"
+                "run() arguments are text, paths, or numbers, "
+                f"not {type(item).__name__}"
             )
     return argv
 
@@ -209,7 +208,8 @@ def refusal(
             + "".join(f"    {line}\n" for line in suggestion.splitlines())
         )
     return Refused(
-        f"use run(program, *args, cwd=, env=) instead of {what}; pipe with .pipe(), preview with .tail()/.head()."
+        f"use run(program, *args, cwd=, env=) instead of {what}; "
+        "pipe with .pipe(), preview with .tail()/.head()."
     )
 
 
@@ -253,7 +253,8 @@ def _strings(args: object) -> list[str]:
 def sleep_refusal(seconds: float) -> Refused:
     """Why a cell may not block the kernel with time.sleep."""
     return Refused(
-        f"time.sleep({seconds:g}) blocks the kernel; use run() for programs or `await asyncio.sleep({seconds:g})`."
+        f"time.sleep({seconds:g}) blocks the kernel; "
+        f"use run() for programs or `await asyncio.sleep({seconds:g})`."
     )
 
 
@@ -296,5 +297,5 @@ def install() -> None:
                 raise sleep_refusal(seconds)
             _real_sleep(seconds)
 
-        setattr(_time, "sleep", _guarded_sleep)
+        setattr(_time, "sleep", _guarded_sleep)  # noqa: B010
         sys.addaudithook(guard)

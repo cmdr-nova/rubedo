@@ -9,13 +9,13 @@ and daemon death."""
 
 import json
 import sqlite3
-import time
 import threading
+import time
 import unittest
 import urllib.error
 
-from inspect_support import Inspection
 from harness import Albedo, Provider, exclusive, operation_id, text
+from inspect_support import Inspection
 
 
 class CompactionReceiptsTest(unittest.TestCase):
@@ -82,7 +82,8 @@ class CompactionReceiptsTest(unittest.TestCase):
             route = f"/sessions/{session}/compactions/{action}"
             with sqlite3.connect(app.home / "albedo.sqlite") as db:
                 db.execute("""
-                    CREATE TRIGGER fail_finish BEFORE UPDATE OF terminal_at ON operations
+                    CREATE TRIGGER fail_finish
+                    BEFORE UPDATE OF terminal_at ON operations
                     WHEN OLD.kind='compaction' AND NEW.terminal_at IS NOT NULL
                     BEGIN SELECT RAISE(FAIL,'terminal receipt unavailable'); END
                 """)
@@ -161,7 +162,8 @@ class CompactionReceiptsTest(unittest.TestCase):
             if owner_only:
                 probe = Inspection(app)
                 probe.evaluate(
-                    f"""{{some, {{subject, Pid, _}}}} = Call('albedo@session', live, [<<"{session}">>]), """
+                    "{some, {subject, Pid, _}} = "
+                    f"""Call('albedo@session', live, [<<"{session}">>]), """
                     "true = Call(erlang, exit, [Pid, kill])"
                 )
                 deadline = time.monotonic() + 10

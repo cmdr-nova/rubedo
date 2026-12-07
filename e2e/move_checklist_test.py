@@ -450,7 +450,8 @@ class MoveChecklistTests(unittest.TestCase):
         ) as db:
             self.assertEqual(
                 db.execute(
-                    "SELECT count(*) FROM webhook_deliveries WHERE event_key='late-event'"
+                    "SELECT count(*) FROM webhook_deliveries WHERE "
+                    "event_key='late-event'"
                 ).fetchone()[0],
                 0,
             )

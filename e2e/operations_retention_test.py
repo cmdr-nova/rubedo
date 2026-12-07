@@ -1,11 +1,12 @@
-"""Retention preserves pending and unfinished turns, and deleted identities cannot revive work."""
+"""Retention preserves pending and unfinished turns, and deleted identities cannot
+revive work."""
 
-from contextlib import closing, contextmanager
 import json
 import sqlite3
 import threading
 import time
 import urllib.error
+from contextlib import closing, contextmanager
 
 from harness import Albedo, Provider, exclusive, operation_id, text
 from operations_test import InputScenario
@@ -87,7 +88,8 @@ class OperationRetentionTests(InputScenario):
         intent = {"kind": "message", "text": "old pending input"}
         with self.database() as database:
             database.execute(
-                "CREATE TRIGGER hold_pending BEFORE INSERT ON transcript WHEN NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
+                "CREATE TRIGGER hold_pending BEFORE INSERT ON transcript WHEN "
+                "NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
             )
         accepted = self.put_input(session, input_id, intent)
         self.assertEqual(self.receipt(session, input_id)["delivery"], "pending")
@@ -193,7 +195,8 @@ class OperationRetentionTests(InputScenario):
             creation = json.load(response)["creation"]
         with self.database() as database:
             database.execute(
-                "CREATE TRIGGER hold_pending BEFORE INSERT ON transcript WHEN NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
+                "CREATE TRIGGER hold_pending BEFORE INSERT ON transcript WHEN "
+                "NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
             )
         input_id = operation_id()
         intent = {"kind": "message", "text": "cancel when deleted"}
@@ -229,7 +232,8 @@ class OperationRetentionTests(InputScenario):
             )
             self.assertEqual(
                 database.execute(
-                    "SELECT count(*) FROM mail WHERE delivered_at IS NULL AND dropped_at IS NULL"
+                    "SELECT count(*) FROM mail WHERE delivered_at IS NULL AND "
+                    "dropped_at IS NULL"
                 ).fetchone()[0],
                 0,
             )
@@ -272,7 +276,8 @@ class OperationRetentionTests(InputScenario):
             time.sleep(0.05)
         else:
             self.fail(
-                f"the retained kernel did not finish reattachment before deletion: {kernel}"
+                "the retained kernel did not finish reattachment before deletion: "
+                f"{kernel}"
             )
         self.delete(session)
         with self.database() as database:

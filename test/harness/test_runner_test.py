@@ -5,11 +5,11 @@ Use temporary suites and the real runner processes, without starting a daemon.
 """
 
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))
@@ -24,14 +24,18 @@ class TestRunnerTests(unittest.TestCase):
             for source, successful, message in [
                 ("import unittest\n", False, "no tests collected"),
                 (
-                    "import unittest\nclass Example(unittest.TestCase):\n"
-                    "    def test_works(self): self.assertTrue(True)\n",
+                    (
+                        "import unittest\nclass Example(unittest.TestCase):\n"
+                        "    def test_works(self): self.assertTrue(True)\n"
+                    ),
                     True,
                     "Ran 1 test",
                 ),
                 (
-                    "import unittest\nclass Example(unittest.TestCase):\n"
-                    "    def test_fails(self): self.fail('fixture failure')\n",
+                    (
+                        "import unittest\nclass Example(unittest.TestCase):\n"
+                        "    def test_fails(self): self.fail('fixture failure')\n"
+                    ),
                     False,
                     "fixture failure",
                 ),
@@ -63,7 +67,9 @@ suite = run.suite_for(valid, 'Example.test_works')
 assert suite.countTestCases() == 1
 assert unittest.TextTestRunner().run(suite).wasSuccessful()
 for collect in [
-    lambda: unittest.TestSuite(run.suite_for(p) for p in sorted(root.glob('*_test.py'))),
+    lambda: unittest.TestSuite(
+        run.suite_for(p) for p in sorted(root.glob('*_test.py'))
+    ),
     lambda: run.run_suite(unittest.TestSuite(), 1, 1),
 ]:
     try:
@@ -121,9 +127,11 @@ for collect in [
                     "no_tests_in_module",
                 ),
                 (
-                    '-module(example_test).\n-include_lib("eunit/include/eunit.hrl").\n'
-                    "ordinary_test() -> ?assert(true).\n"
-                    "generated_test_() -> [?_assert(true)].\n",
+                    (
+                        '-module(example_test).\n-include_lib("eunit/include/eunit.hrl").\n'
+                        "ordinary_test() -> ?assert(true).\n"
+                        "generated_test_() -> [?_assert(true)].\n"
+                    ),
                     True,
                     "",
                 ),

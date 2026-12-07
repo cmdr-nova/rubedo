@@ -4,17 +4,15 @@ Daemon scenarios use an already isolated environment and cannot exercise the
 manual kit's environment selection or expose its captured subprocess errors.
 """
 
-from __future__ import annotations
-
-import json
 import importlib
+import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import traceback
 import unittest
+from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -127,7 +125,10 @@ class ReviewFixtureTest(unittest.TestCase):
             command = [
                 sys.executable,
                 "-c",
-                "from pathlib import Path; Path('cli/bin/albedo').write_text('current build')",
+                (
+                    "from pathlib import Path; "
+                    "Path('cli/bin/albedo').write_text('current build')"
+                ),
             ]
             with (
                 mock.patch.dict(os.environ, {"ALBEDO_UX_CLI": ""}),
@@ -265,7 +266,10 @@ class PerfHelpersTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             failures,
             [
-                "dense.raf_per_s grew to 60.0 (budget <= 2.0) (running infinite animations: shimmer@div.ghost)",
+                (
+                    "dense.raf_per_s grew to 60.0 (budget <= 2.0) "
+                    "(running infinite animations: shimmer@div.ghost)"
+                ),
                 "dense.nodes grew to 12000 (budget <= 9500)",
                 "wheel.oscillating_frames grew to 3 (budget <= 0)",
                 "wheel.grew_distance fell to 400 (budget >= 1200)",
@@ -274,6 +278,7 @@ class PerfHelpersTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_check_builds_temp_dist_by_default_and_cleans_up(self) -> None:
         from unittest import mock
+
         from manual.ux import kit
 
         built_paths: list[Path] = []
@@ -308,9 +313,9 @@ class PerfHelpersTest(unittest.IsolatedAsyncioTestCase):
         with (
             mock.patch.object(kit, "build", side_effect=fake_build),
             mock.patch.object(perf, "start", side_effect=fake_start),
+            self.assertRaisesRegex(RuntimeError, "stop after verifying dist"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "stop after verifying dist"):
-                await perf.check(base="/tmp/unused")
+            await perf.check(base="/tmp/unused")
 
         self.assertEqual(len(built_paths), 1)
         self.assertEqual(started_dists, built_paths)
@@ -318,9 +323,11 @@ class PerfHelpersTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(built_paths[0].exists())
         self.assertFalse(built_paths[0].parent.exists())
 
-        with tempfile.TemporaryDirectory() as missing:
-            with self.assertRaises(FileNotFoundError):
-                await perf.check(dist=Path(missing) / "no-such-dist")
+        with (
+            tempfile.TemporaryDirectory() as missing,
+            self.assertRaises(FileNotFoundError),
+        ):
+            await perf.check(dist=Path(missing) / "no-such-dist")
 
 
 if __name__ == "__main__":

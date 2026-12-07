@@ -1,7 +1,5 @@
 """Where the browser keeps what a cell did not name a path for."""
 
-from __future__ import annotations
-
 import os
 import time
 from pathlib import Path

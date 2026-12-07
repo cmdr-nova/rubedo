@@ -6,8 +6,6 @@ attributes processes to them. It can only see the machine it runs on, so a
 session whose workspace is on another host is left without processes.
 """
 
-from __future__ import annotations
-
 import asyncio
 import ctypes
 import json

@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 """Generate or check Marmot modules against Albedo's migrated SQLite schema."""
 
-from __future__ import annotations
-
 import argparse
-from collections.abc import Callable, Generator, Iterator
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing, contextmanager
 import fcntl
-from functools import cache, partial
 import os
-from pathlib import Path
 import re
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Callable, Generator, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing, contextmanager
+from functools import cache, partial
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "apps/albedo"
@@ -28,7 +26,7 @@ SchemaGroups = dict[tuple[Path, Path | None], SqlSources]
 @contextmanager
 def bootstrap(
     home: Path, groups: SchemaGroups
-) -> Generator[tuple[Path, Callable[[], None]], None, None]:
+) -> Generator[tuple[Path, Callable[[], None]]]:
     home.mkdir()
     with tempfile.TemporaryDirectory(dir=home) as directory:
         work = Path(directory)
@@ -264,7 +262,8 @@ def sql_sources(selected: list[Path]) -> tuple[dict[str, Path], SchemaGroups]:
         marmot = settings.get("tools", {}).get("marmot", {})
         if isinstance(marmot, dict) and "query_function" in marmot:
             raise ValueError(
-                f"{config.relative_to(ROOT)}: tools.marmot.query_function is not supported by Albedo generation"
+                f"{config.relative_to(ROOT)}: "
+                "tools.marmot.query_function is not supported by Albedo generation"
             )
         namespace = settings["name"]
         if namespace in output_dirs:
@@ -445,12 +444,14 @@ def run(selected: list[Path], projects: list[Path], args: argparse.Namespace) ->
                 bootstrap_process.close()
             if args.check and refreshed != initial_schema:
                 raise ValueError(
-                    "Marmot schema drift: run nix develop -c python3 test/marmot.py --refresh-schema"
+                    "Marmot schema drift: run "
+                    "nix develop -c python3 test/marmot.py --refresh-schema"
                 )
         else:
             if initial_schema is None:
                 raise ValueError(
-                    "Missing Marmot schema snapshot; run with --refresh-schema or --schema"
+                    "Missing Marmot schema snapshot; "
+                    "run with --refresh-schema or --schema"
                 )
             database = scratch / "schema.sqlite"
             with closing(sqlite3.connect(database)) as db:
@@ -467,9 +468,8 @@ def run(selected: list[Path], projects: list[Path], args: argparse.Namespace) ->
                 for job in jobs:
                     outputs = job.result()
                     if conflicts := expected.keys() & outputs.keys():
-                        raise ValueError(
-                            f"Conflicting Marmot output: {min(conflicts).relative_to(ROOT)}"
-                        )
+                        conflict = min(conflicts).relative_to(ROOT)
+                        raise ValueError(f"Conflicting Marmot output: {conflict}")
                     expected.update(outputs)
 
         if current_outputs() != original:

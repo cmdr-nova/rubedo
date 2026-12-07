@@ -12,21 +12,23 @@ the request on stdin, as the hooks extension starts it, so the test starts
 it the same way; a daemon adds nothing.
 """
 
-from dataclasses import dataclass
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
-from typing import Any
 import unittest
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))
 sys.path.insert(0, str(ROOT / "python"))
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
 from albedo_hook_command import VERDICT_LIMIT, bounded, verdict  # noqa: E402
 
 RUNNER = ROOT / "python" / "albedo_hook_command.py"
@@ -48,9 +50,18 @@ class Hook:
             "crash": f"echo CRASH{self.n} >&2; exit 1",
             "invalid": "echo '{invalid'",
             "plain": f"echo PLAIN{self.n}",
-            "context": f"""echo '{{"hookSpecificOutput":{{"additionalContext":"C{self.n}"}}}}'""",
-            "rewrite": f"""echo '{{"hookSpecificOutput":{{"updatedInput":{{"k":{self.n}}}}}}}'""",
-            "deny": f"""echo '{{"hookSpecificOutput":{{"permissionDecision":"deny","permissionDecisionReason":"D{self.n}"}}}}'""",
+            "context": (
+                """echo '{"hookSpecificOutput":"""
+                f"""{{"additionalContext":"C{self.n}"}}}}'"""
+            ),
+            "rewrite": (
+                """echo '{"hookSpecificOutput":"""
+                f"""{{"updatedInput":{{"k":{self.n}}}}}}}'"""
+            ),
+            "deny": (
+                """echo '{"hookSpecificOutput":{"permissionDecision":"deny","""
+                f""""permissionDecisionReason":"D{self.n}"}}}}'"""
+            ),
             "halt": f"""echo '{{"continue":false,"stopReason":"S{self.n}"}}'""",
             "message": f"""echo '{{"systemMessage":"M{self.n}"}}'""",
             "slow": "sleep 5",

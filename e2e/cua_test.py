@@ -1,7 +1,5 @@
 """End-to-end desktop GUI automation through the cua extension and real kernel."""
 
-from __future__ import annotations
-
 import base64
 import json
 import re
@@ -93,8 +91,16 @@ for raw in sys.stdin:
             "id": req_id,
             "result": {{
                 "tools": [
-                    {{"name": "list_apps", "description": "List apps", "inputSchema": {{"type": "object"}}}},
-                    {{"name": "get_window_state", "description": "Observe window", "inputSchema": {{"type": "object"}}}},
+                    {{
+                        "name": "list_apps",
+                        "description": "List apps",
+                        "inputSchema": {{"type": "object"}},
+                    }},
+                    {{
+                        "name": "get_window_state",
+                        "description": "Observe window",
+                        "inputSchema": {{"type": "object"}},
+                    }},
                 ]
             }},
         }}
@@ -192,10 +198,20 @@ for raw in sys.stdin:
         elif name == "zoom":
             resp = ok(
                 req_id,
-                {{"tool": "zoom", "args": args, "width": 8, "height": 4, "format": "png"}},
+                {{
+                    "tool": "zoom",
+                    "args": args,
+                    "width": 8,
+                    "height": 4,
+                    "format": "png",
+                }},
                 image_b64=ZOOM_PNG_B64,
             )
-        elif name == "click" and args.get("delivery_mode") == "background" and args.get("x") == 999:
+        elif (
+            name == "click"
+            and args.get("delivery_mode") == "background"
+            and args.get("x") == 999
+        ):
             resp = err(
                 req_id,
                 "background_unavailable",
@@ -210,10 +226,19 @@ for raw in sys.stdin:
         else:
             resp = ok(
                 req_id,
-                {{"tool": name, "args": args, "effect": "confirmed", "route": "accessibility"}},
+                {{
+                    "tool": name,
+                    "args": args,
+                    "effect": "confirmed",
+                    "route": "accessibility",
+                }},
             )
     else:
-        resp = {{"jsonrpc": "2.0", "id": req_id, "error": {{"code": -32601, "message": "not found"}}}}
+        resp = {{
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {{"code": -32601, "message": "not found"}},
+        }}
     sys.stdout.write(json.dumps(resp) + "\\n")
     sys.stdout.flush()
 """
@@ -356,7 +381,11 @@ apps = await cua.apps()
 assert len(apps) == 1 and apps[0].pid == 4242, apps
 
 launched = await cua.launch("com.apple.calculator")
-assert launched.pid == 4242 and launched.window_id == 101 and launched.bundle_id == "com.apple.calculator", launched
+assert (
+    launched.pid == 4242
+    and launched.window_id == 101
+    and launched.bundle_id == "com.apple.calculator"
+), launched
 
 wins = await cua.windows(launched)
 assert len(wins) == 1 and wins[0].window_id == 101, wins
@@ -367,7 +396,10 @@ assert win.pid == 4242 and win.window_id == 101, win
 snap = await win.observe()
 rendered = snap.render()
 assert rendered == cua.render(snap), rendered
-assert "Snapshot s0000002a" in rendered and "[s0000002a:1] button \\"Seven\\"" in rendered, rendered
+assert (
+    "Snapshot s0000002a" in rendered
+    and '[s0000002a:1] button "Seven"' in rendered
+), rendered
 
 found_btns = snap.find(role="button")
 assert len(found_btns) == 1 and found_btns[0].element_token == "s0000002a:1", found_btns
@@ -378,10 +410,17 @@ assert btn.element_token == "s0000002a:1", btn
 clicked = await win.click(btn)
 assert clicked.args.element_token == "s0000002a:1", clicked
 assert clicked.args.delivery_mode == "background", clicked
-assert clicked.args.target == {{"kind": "window", "pid": 4242, "window_id": 101}}, clicked
+assert clicked.args.target == {{
+    "kind": "window",
+    "pid": 4242,
+    "window_id": 101,
+}}, clicked
 
 dclicked = await win.double_click(btn)
-assert dclicked.tool == "double_click" and dclicked.args.element_token == "s0000002a:1", dclicked
+assert (
+    dclicked.tool == "double_click"
+    and dclicked.args.element_token == "s0000002a:1"
+), dclicked
 
 rclicked = await win.right_click(10, 20)
 assert rclicked.tool == "right_click" and rclicked.args.window_id == 101, rclicked
@@ -390,7 +429,11 @@ typed = await win.type_text(btn, "42")
 assert typed.args.text == "42" and typed.args.element_token == "s0000002a:1", typed
 
 val_set = await win.set_value(btn, "84")
-assert val_set.args.value == "84" and val_set.args.pid == 4242 and val_set.args.element_token == "s0000002a:1", val_set
+assert (
+    val_set.args.value == "84"
+    and val_set.args.pid == 4242
+    and val_set.args.element_token == "s0000002a:1"
+), val_set
 
 keyed = await win.press_key("Return", modifiers=["shift"])
 assert keyed.args.key == "Return" and keyed.args.modifiers == ["shift"], keyed
@@ -405,10 +448,16 @@ frame_res = await win.frame(0, 0, 400, 500)
 assert frame_res.args.width == 400 and frame_res.args.height == 500, frame_res
 
 zoomed = await win.zoom(0, 0, 8, 4)
-assert zoomed.tool == "zoom" and zoomed.args.window_id == 101 and zoomed.args.x2 == 8, zoomed
+assert (
+    zoomed.tool == "zoom" and zoomed.args.window_id == 101 and zoomed.args.x2 == 8
+), zoomed
 
 focused = await win.focus()
-assert focused.tool == "bring_to_front" and focused.args.pid == 4242 and focused.args.window_id == 101, focused
+assert (
+    focused.tool == "bring_to_front"
+    and focused.args.pid == 4242
+    and focused.args.window_id == 101
+), focused
 
 cb_r = await cua.clipboard()
 assert cb_r.tool == "clipboard_read" and cb_r.args.include_text is True, cb_r
@@ -422,14 +471,23 @@ assert hlth.tool == "health_report" and hlth.args.include == ["accessibility"], 
 
 rec_dir = {str(app.workspace / "rec")!r}
 rec_start = await cua.start_recording(rec_dir, record_video=True)
-assert rec_start.tool == "start_recording" and rec_start.args.output_dir == rec_dir and rec_start.args.record_video is True, rec_start
+assert (
+    rec_start.tool == "start_recording"
+    and rec_start.args.output_dir == rec_dir
+    and rec_start.args.record_video is True
+), rec_start
 rec_st = await cua.recording_state()
 assert rec_st.tool == "get_recording_state", rec_st
 rec_stop = await cua.stop_recording()
 assert rec_stop.tool == "stop_recording", rec_stop
 
 verified = await win.verify(
-    {{"element": {{"selector": {{"label_contains": "Display"}}, "value_equals": "42"}}}},
+    {{
+        "element": {{
+            "selector": {{"label_contains": "Display"}},
+            "value_equals": "42",
+        }}
+    }},
 )
 assert verified.status == "satisfied", verified
 

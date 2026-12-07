@@ -1,5 +1,5 @@
 """kill -9 the daemon at random points of a turn with tool calls in flight, restart it,
-and check that every event the API had acknowledged is still there and the session goes on.
+and check every API-acknowledged event is still there and the session goes on.
 
 python3 test/manual/crash_durability.py [--runs 20]
 
@@ -29,7 +29,8 @@ def reply(request):
     calls = sum(1 for m in messages[last_user:] if m.get("role") == "tool")
     if "crash turn" in content and calls < 3:
         return python(
-            f"import asyncio\nprint('cell {calls} start', flush=True)\nawait asyncio.sleep({0.3 * calls})\nprint('cell {calls} done')"
+            f"import asyncio\nprint('cell {calls} start', flush=True)\n"
+            f"await asyncio.sleep({0.3 * calls})\nprint('cell {calls} done')"
         )
     return text("turn finished")
 

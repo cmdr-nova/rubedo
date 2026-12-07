@@ -1,17 +1,15 @@
 """Prepare and publish the locked kernel project environment on an SSH host."""
 
-from __future__ import annotations
-
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import site
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from typing import Literal
 
 type Source = Literal["host", "managed"]
@@ -125,8 +123,11 @@ def _build(uv: str, env: Path, visible_sites: list[str]) -> None:
     load_host_paths = [
         "import os, site, sys",
         'pythonpath = os.environ.get("PYTHONPATH")',
-        "sys.path.extend(map(os.path.abspath, pythonpath.split(os.pathsep))) "
-        "if pythonpath and sys.flags.ignore_environment and not sys.flags.isolated else None",
+        (
+            "sys.path.extend(map(os.path.abspath, pythonpath.split(os.pathsep))) "
+            "if pythonpath and sys.flags.ignore_environment "
+            "and not sys.flags.isolated else None"
+        ),
     ]
     # Process the host's .pth files too, including editable installs.
     load_host_paths.extend(

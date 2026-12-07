@@ -43,7 +43,6 @@ from harness import (
     wait_until,
 )
 
-
 # A warm ping repeats the turn's request with this output limit; turns now carry
 # the model's own ceiling, so the limit itself tells a ping from a turn.
 PING_TOKENS = 16

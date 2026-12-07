@@ -5,10 +5,10 @@ the "remote" host's ALBEDO_HOME set to the peer daemon's home (or to a fake
 older daemon's), so the relay the move stages and runs over ssh reads that
 daemon's daemon.json and calls it, as it would on vassago. Its login shell
 reads no profile, so the PATH the ssh sets is the host's. A host named `gone`
-cannot be reached, and `oldpy` has only Python 3.9 on an unsupported CPU. A test that creates the `stall` switch holds the
-relay at the first segment it forwards, so the source daemon can be stopped
-mid-copy. While the `slow` switch exists, the relay starts as late as on a
-host whose login profile takes seconds.
+cannot be reached, and `oldpy` has only Python 3.9 on an unsupported CPU. A test that
+creates the `stall` switch holds the relay at the first segment it forwards, so the
+source daemon can be stopped mid-copy. While the `slow` switch exists, the relay starts
+as late as on a host whose login profile takes seconds.
 """
 
 import http.server
@@ -24,6 +24,7 @@ import urllib.error
 import urllib.parse
 from contextlib import closing
 from pathlib import Path
+from typing import ClassVar
 
 from _transfer_support import (
     executable,
@@ -36,9 +37,9 @@ from _transfer_support import (
     wait_for,
 )
 from harness import (
+    ROOT,
     Albedo,
     Provider,
-    ROOT,
     exclusive_class,
     operation_id,
     peer_daemon,
@@ -77,7 +78,8 @@ case "$*" in
 esac
 path={path}
 [ "$target" = oldpy ] && path={oldpy}:$path
-exec env -i HOME={home} ALBEDO_HOME="$daemon_home" PATH="$path" SHELL={login} $run /bin/sh -c "$*"
+exec env -i HOME={home} ALBEDO_HOME="$daemon_home" \
+PATH="$path" SHELL={login} $run /bin/sh -c "$*"
 """
 
 # Runs the relay command, passing its frames through until the first segment
@@ -107,7 +109,7 @@ sys.exit(child.wait())
 class OldDaemon(http.server.BaseHTTPRequestHandler):
     """A daemon from before this transfer protocol: it answers protocol 0."""
 
-    seen: list[str] = []
+    seen: ClassVar[list[str]] = []
 
     def do_GET(self):
         self.seen.append(f"GET {self.path}")
@@ -125,7 +127,7 @@ class OldDaemon(http.server.BaseHTTPRequestHandler):
 
     do_POST = do_PUT
 
-    def log_message(self, format, *args):
+    def log_message(self, *args, **kwargs):
         pass
 
 
@@ -237,7 +239,10 @@ class MoveTests(unittest.TestCase):
         trajectory = operation_id()
         with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
             db.execute(
-                "INSERT INTO antigravity_request_state(session,trajectory,next_request) VALUES(?,?,17)",
+                (
+                    "INSERT INTO antigravity_request_state(session,trajectory,"
+                    "next_request) VALUES(?,?,17)"
+                ),
                 (session, trajectory),
             )
         transfer = operation_id()
@@ -253,7 +258,10 @@ class MoveTests(unittest.TestCase):
             ) as db:
                 self.assertEqual(
                     db.execute(
-                        "SELECT trajectory,next_request FROM antigravity_request_state WHERE session=?",
+                        (
+                            "SELECT trajectory,next_request FROM "
+                            "antigravity_request_state WHERE session=?"
+                        ),
                         (session,),
                     ).fetchall(),
                     expected,
@@ -355,7 +363,10 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(failed["error"]["code"], "host_unsupported")
         self.assertEqual(
             failed["error"]["detail"],
-            "oldpy can't run albedo's kernel: no Albedo uv bootstrap for Linux unsupported",
+            (
+                "oldpy can't run albedo's kernel: no Albedo uv bootstrap for Linux "
+                "unsupported"
+            ),
         )
         self.assertEqual(self.exported(transfer), 0)
 

@@ -15,14 +15,12 @@ as `test/contract/run.py` sets, or else what `test/beams.py` finds, which
 builds the checkout first outside the gate, so a peer never runs stale code.
 """
 
-from __future__ import annotations
-
 import json
 import os
-from pathlib import Path
 import struct
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, BinaryIO
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -15,12 +15,12 @@ from harness import (
     Provider,
     Reply,
     cell_output,
+    conversation,
     exclusive,
     python,
+    system_prompt,
     text,
     wait_until,
-    system_prompt,
-    conversation,
 )
 
 FORM = "It is time to form a new memory"
@@ -455,7 +455,7 @@ class PersistentAgentTests(Scenario):
             self.turn(f"SOURCE-{n} " + LONG)
             self.await_formations(n + 1)
             wait_until(
-                lambda: (
+                lambda n=n: (
                     len(
                         self.rows(
                             "SELECT id FROM lcm_pending_memory WHERE session=?",
@@ -508,7 +508,7 @@ class PersistentAgentTests(Scenario):
         self.assertEqual(after[-1], before[-1])
         self.assertLessEqual(held(after), budget * 6 // 10)
         formed = len(self.formations())
-        for parent, group in zip(after, groups):
+        for parent, group in zip(after, groups, strict=False):
             described = self.retrieve("lcm.describe", {"id": parent[0]})
             self.assertEqual(described["children"], [node for node, _ in group])
             self.assertEqual(
@@ -576,7 +576,10 @@ class PersistentAgentTests(Scenario):
         )
         self.assertEqual(self.compact("persistent-agent")["state"], "compacted")
         nodes = self.rows(
-            "SELECT voice,summary FROM lcm_compaction_node WHERE session=? AND depth=0 ORDER BY first_seq",
+            (
+                "SELECT voice,summary FROM lcm_compaction_node WHERE session=? AND "
+                "depth=0 ORDER BY first_seq"
+            ),
             self.session,
         )
         self.assertEqual(nodes[0], ("memory", "REMEMBERED-NOW: from the rows"))
@@ -597,7 +600,10 @@ class PersistentAgentTests(Scenario):
         for n in range(3, 6):
             self.turn(f"prompt {n} " + LONG)
         self.assertEqual(self.compact("coding-lcm")["state"], "compacted")
-        leaves = "SELECT voice,cut_off,summary FROM lcm_compaction_node WHERE session=? AND depth=0 ORDER BY first_seq"
+        leaves = (
+            "SELECT voice,cut_off,summary FROM lcm_compaction_node WHERE session=? AND "
+            "depth=0 ORDER BY first_seq"
+        )
         self.assertEqual(
             [row[:2] for row in self.rows(leaves, self.session)],
             [("spec", 1), ("spec", 0)],
@@ -748,7 +754,10 @@ class RenameTests(Scenario):
         self.assertNotIn("lcm", migrated["enabled"])
         self.assertEqual(
             self.rows(
-                "SELECT name FROM session_extensions WHERE session=? AND name LIKE '%lcm'",
+                (
+                    "SELECT name FROM session_extensions WHERE session=? AND name LIKE "
+                    "'%lcm'"
+                ),
                 self.session,
             ),
             [("coding-lcm",)],

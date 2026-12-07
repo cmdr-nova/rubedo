@@ -1,14 +1,13 @@
 """Ownership and process checks shared by the manual UI review tools."""
 
-from __future__ import annotations
-
+import contextlib
 import fcntl
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import BinaryIO
 
 
@@ -53,10 +52,8 @@ def processes(home: Path) -> list[str]:
 def reap(home: Path) -> list[str]:
     """Signal home-matching processes, wait, and report any still observed."""
     for line in processes(home):
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.kill(int(line.split()[0]), signal.SIGTERM)
-        except ProcessLookupError:
-            pass
     deadline = time.monotonic() + 5
     while True:
         remaining = processes(home)

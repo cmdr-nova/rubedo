@@ -1,15 +1,15 @@
 """The runner must finish independent fixture cleanup after a peer fails."""
 
-from pathlib import Path
-from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
-import harness  # noqa: E402
-import run  # noqa: E402
+import harness
+import run
 
 
 class CleanupTests(unittest.TestCase):

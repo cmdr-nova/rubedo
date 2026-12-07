@@ -1,7 +1,5 @@
 """Bridge only the host's loopback bonsai port across a networkless container."""
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 from pathlib import Path

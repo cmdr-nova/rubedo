@@ -10,7 +10,6 @@ import unittest
 
 from harness import Albedo, exclusive
 
-
 EDITOR = r"""
 import json
 import os

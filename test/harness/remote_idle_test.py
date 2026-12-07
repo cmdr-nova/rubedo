@@ -1,18 +1,20 @@
 """Idle SSH channels must close without ending jobs, calls, or remote objects."""
 
 import asyncio
-from pathlib import Path
 import pickle
 import sys
+import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "python"), str(ROOT / "test")]
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
 from albedo_plugins import remote  # noqa: E402
 
 
@@ -40,7 +42,8 @@ class RemoteIdleTests(unittest.TestCase):
                 jobs = (
                     {
                         "job": cast(
-                            remote.FallbackJob, SimpleNamespace(_connection=connection)
+                            "remote.FallbackJob",
+                            SimpleNamespace(_connection=connection),
                         )
                     }
                     if held[5]
@@ -71,7 +74,10 @@ class RemoteIdleTests(unittest.TestCase):
                 with self.assertRaises(TypeError):
                     pickle.dumps(connection)
                 connection.closed = True
-                connection.lost = "the connection to fake was closed after 60 minutes idle; connect again with remote.connect()"
+                connection.lost = (
+                    "the connection to fake was closed after 60 minutes idle; "
+                    "connect again with remote.connect()"
+                )
                 packed = pickle.dumps(connection)
                 restored = pickle.loads(packed)
                 self.assertLess(len(packed), 512)

@@ -12,13 +12,13 @@ kernel's frames, with no daemon.
 
 import math
 import sys
-from typing import cast
 import unittest
+from typing import cast
 
 from kernel_owner_support import ROOT, Kernel
 
 sys.path.insert(0, str(ROOT / "python"))
-import albedo_values  # noqa: E402
+import albedo_values
 
 FUNCTIONS = """
 import os
@@ -56,7 +56,7 @@ class KernelFrameTextTest(unittest.TestCase):
         self.assertEqual(self.kernel.execute(FUNCTIONS)["status"], "ok")
         nan = self.kernel.invoke("nan", name="nan")
         self.assertTrue(nan["ok"], nan)
-        self.assertTrue(math.isnan(cast(float, albedo_values.decode(nan["value"]))))
+        self.assertTrue(math.isnan(cast("float", albedo_values.decode(nan["value"]))))
         infinities = self.kernel.invoke("inf", name="infinities")
         self.assertEqual(
             albedo_values.decode(infinities["value"]),

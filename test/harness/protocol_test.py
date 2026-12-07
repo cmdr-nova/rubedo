@@ -8,10 +8,10 @@ in `albedo_protocol` directly, with valid wire frames and with the coercions
 strict validation exists to refuse.
 """
 
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -143,9 +143,8 @@ class ParseIncomingTest(unittest.TestCase):
             parse_incoming({**base, "snapshots": False}), {**base, "snapshots": False}
         )
         for bad in (1, 0, "yes", "true", None, [], [True]):
-            with self.subTest(snapshots=bad):
-                with self.assertRaises(ValueError):
-                    parse_incoming({**base, "snapshots": bad})
+            with self.subTest(snapshots=bad), self.assertRaises(ValueError):
+                parse_incoming({**base, "snapshots": bad})
 
     def test_strict_types_are_not_coerced(self) -> None:
         bad_frames: list[object] = [
@@ -185,9 +184,8 @@ class ParseIncomingTest(unittest.TestCase):
             None,
         ]
         for frame in bad_frames:
-            with self.subTest(frame=frame):
-                with self.assertRaises(ValueError):
-                    parse_incoming(frame)
+            with self.subTest(frame=frame), self.assertRaises(ValueError):
+                parse_incoming(frame)
 
     def test_invoke_target_names_exactly_one_handle_or_pending(self) -> None:
         for target in (
@@ -197,9 +195,8 @@ class ParseIncomingTest(unittest.TestCase):
             {"handle": 1},
             "h",
         ):
-            with self.subTest(target=target):
-                with self.assertRaises(ValueError):
-                    parse_incoming({"type": "invoke", "id": "i1", "target": target})
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                parse_incoming({"type": "invoke", "id": "i1", "target": target})
 
     def test_a_chained_call_follows_a_call_its_frame_carries(self) -> None:
         # The receiver makes each chained call on a result it already has; one
@@ -215,11 +212,10 @@ class ParseIncomingTest(unittest.TestCase):
             ["i2"],
             call,
         ):
-            with self.subTest(then=then):
-                with self.assertRaises(ValueError):
-                    parse_incoming(
-                        {"type": "invoke", "id": "i1", "name": "run", "then": then}
-                    )
+            with self.subTest(then=then), self.assertRaises(ValueError):
+                parse_incoming(
+                    {"type": "invoke", "id": "i1", "name": "run", "then": then}
+                )
 
     def test_validation_errors_do_not_leak_input_values(self) -> None:
         # A frame can carry cell source or a host token; the ValueError a
@@ -256,7 +252,8 @@ class LightweightValidationTest(unittest.TestCase):
             "from albedo_protocol import parse_incoming, parse_remote\n"
             "parse_incoming({'type': 'execute', 'id': 'c1', 'code': 'x = 1'})\n"
             "parse_remote({'type': 'ready', 'pid': 1, 'pgid': None, 'leader': None})\n"
-            "assert 'pydantic' not in sys.modules, 'protocol validation imported pydantic'\n"
+            "assert 'pydantic' not in sys.modules, "
+            "'protocol validation imported pydantic'\n"
             "assert 'pydantic_core' not in sys.modules\n"
         )
         result = subprocess.run(
@@ -297,9 +294,8 @@ class ParseRemoteTest(unittest.TestCase):
             None,
         ]
         for frame in bad_frames:
-            with self.subTest(frame=frame):
-                with self.assertRaises(ValueError):
-                    parse_remote(frame)
+            with self.subTest(frame=frame), self.assertRaises(ValueError):
+                parse_remote(frame)
 
     def test_validation_errors_do_not_leak_input_values(self) -> None:
         secret = "input-value-that-must-not-leak"

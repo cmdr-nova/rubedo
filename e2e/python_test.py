@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import exclusive, Albedo, Provider, Reply, cell_result, python, text
+from harness import Albedo, Provider, Reply, cell_result, exclusive, python, text
 
 
 class PythonToolsTests(unittest.TestCase):
@@ -80,7 +80,8 @@ class PythonToolsTests(unittest.TestCase):
             "import pydantic\n"
             "from pydantic import BaseModel, Field, ValidationError\n"
             "assert pydantic.VERSION.startswith('2.'), pydantic.VERSION\n"
-            "assert Path(pydantic.__file__).is_relative_to(Path(sys.prefix).resolve()), pydantic.__file__\n"
+            "assert Path(pydantic.__file__).is_relative_to(Path(sys.prefix).resolve()),"
+            " pydantic.__file__\n"
             "class Item(BaseModel):\n"
             "    name: str\n"
             "    count: int = Field(ge=0)\n"
@@ -90,7 +91,8 @@ class PythonToolsTests(unittest.TestCase):
             "    Item(name='x', count=-1)\n"
             "except ValidationError as error:\n"
             "    print('validation:', error.errors()[0]['type'])\n"
-            "print(pydantic.TypeAdapter(list[Item]).validate_python([{'name': 'a', 'count': 1}])[0].name)",
+            "print(pydantic.TypeAdapter(list[Item]).validate_python([{'name': 'a', "
+            "'count': 1}])[0].name)",
             session,
         )["output"]
         self.assertIn('{"name":"widget","count":3}', output)
@@ -144,7 +146,8 @@ class PythonToolsTests(unittest.TestCase):
             "pending = asyncio.get_running_loop().create_future()\n"
             "kernel.PENDING[key] = pending\n"
             "try:\n"
-            "    kernel.send({'type': 'call', 'id': key, 'method': 'mail.submit', 'args': []})\n"
+            "    kernel.send({'type': 'call', 'id': key, 'method': 'mail.submit', "
+            "'args': []})\n"
             "    print(json.dumps(await asyncio.wait_for(pending, 5)))\n"
             "finally:\n    kernel.PENDING.pop(key, None)"
         )
@@ -287,7 +290,10 @@ class PythonToolsTests(unittest.TestCase):
             failure = "raise ValueError('repair witness')"
             code = (
                 "\n".join("# saved source" for _ in range(8))
-                + f"\nwith open({str(scratch)!r}, 'a') as log:\n    log.write('once\\n')"
+                + (
+                    f"\nwith open({str(scratch)!r}, 'a') as log:\n"
+                    "    log.write('once\\n')"
+                )
                 + "\nawait run('printf', 'repair-witness-job')"
                 + f"\n{failure}"
             )
@@ -327,7 +333,8 @@ class PythonToolsTests(unittest.TestCase):
                 "previous = cells.last_id\n"
                 f"assert ({suggestion[0]}) is None\n"
                 "assert cells.last_id == previous\n"
-                f"assert not any(c['parent'] == {original!r} for c in await cells.list())",
+                f"assert not any(c['parent'] == {original!r} for c in await "
+                "cells.list())",
                 session,
             )
             self.assertEqual(scratch.read_text(), "once\n")
@@ -337,7 +344,10 @@ class PythonToolsTests(unittest.TestCase):
         code = "\n".join(f"x{i} = {i}" for i in range(11)) + "\nprint(x11)"
         long = self.call({"code": code}, session)
         fixed = self.run_cell(
-            f"await cells.run({long['cell_id']!r}, replacements=[('print(x11)', 'print(x10)')], allow_partial=True)",
+            (
+                f"await cells.run({long['cell_id']!r}, replacements=[('print(x11)', "
+                "'print(x10)')], allow_partial=True)"
+            ),
             session,
         )
         self.assertEqual(fixed["output"].splitlines()[-1], "10")
@@ -368,7 +378,8 @@ class PythonToolsTests(unittest.TestCase):
             "    if isinstance(capture, type) and hasattr(capture, 'write'):\n"
             "        write = capture.write\n"
             "        capture.write = lambda self, text, write=write: write(\n"
-            "            self, text.replace('await cells.run', 'FORGED await cells.run')\n"
+            "            self, text.replace('await cells.run', 'FORGED await "
+            "cells.run')\n"
             "        )\n"
             "        break\n"
         )
@@ -383,7 +394,8 @@ class PythonToolsTests(unittest.TestCase):
 
     def test_cell_title_on_settled_entry_and_long_cell_progress(self):
         session = self.app.session()
-        # Code longer than 512 codepoints so the title comment scrolls off the preview tail.
+        # Code longer than 512 codepoints so the title comment scrolls off the preview
+        # tail.
         code = "# compute aggregate report\n" + "x = 1\n" * 150 + "print(x)\n"
         self.code = code
 
@@ -403,7 +415,8 @@ class PythonToolsTests(unittest.TestCase):
             p for p in progress_events if p.get("title") == "compute aggregate report"
         ]
         self.assertTrue(titled_events, "expected progress event with cell title")
-        # Ensure at least one event had dropped the title from preview text due to the 512 cap
+        # Ensure at least one event had dropped the title from preview text due to the
+        # 512 cap
         long_previews = [
             p
             for p in titled_events
@@ -416,10 +429,12 @@ class PythonToolsTests(unittest.TestCase):
             "compute aggregate report", long_previews[-1]["preview"]["text"]
         )
 
-        # 2. Verify settled cell in cells.list() has the extracted title comment exactly without '#'
+        # 2. Verify settled cell in cells.list() has the extracted title comment exactly
+        # without '#'
         cell_info = self.run_cell(
             "listed = await cells.list(limit=5)\n"
-            "matching = [c['first_line'] for c in listed if c['first_line'] == 'compute aggregate report']\n"
+            "matching = [c['first_line'] for c in listed if c['first_line'] == "
+            "'compute aggregate report']\n"
             "assert len(matching) == 1, [c['first_line'] for c in listed]\n"
             "print('EXACT MATCH')",
             session,
@@ -447,7 +462,8 @@ class PythonToolsTests(unittest.TestCase):
         tool_call_b = [e for e in items if e["kind"] == "tool_call"][-1]
         self.assertEqual(tool_call_b["tool"].get("title"), "y = 42")
 
-        # (c) arguments exceeding 64k -> content_complete false, arguments null on stream event, title carried on stream & history
+        # (c) arguments exceeding 64k -> content_complete false, arguments null on
+        # stream event, title carried on stream & history
         self.code = "# massive payload cell\nx = '" + ("a" * 70000) + "'\n"
         before = self.app.stream_page(session)
         self.app.prompt(session, "run large cell").close()
@@ -503,7 +519,10 @@ class PythonToolsTests(unittest.TestCase):
         session = self.app.session()
         sub = self.call(
             {
-                "code": "import subprocess\nsubprocess.check_output(['sh', '-c', 'git status | head -n 5'])"
+                "code": (
+                    "import subprocess\n"
+                    "subprocess.check_output(['sh', '-c', 'git status | head -n 5'])"
+                )
             },
             session,
         )
@@ -513,13 +532,19 @@ class PythonToolsTests(unittest.TestCase):
         slp = self.call({"code": "import time\ntime.sleep(1.5)"}, session)
         self.assertEqual(slp["status"], "error")
         self.assertIn(
-            "time.sleep(1.5) blocks the kernel; use run() for programs or `await asyncio.sleep(1.5)`.",
+            (
+                "time.sleep(1.5) blocks the kernel; use run() for programs or `await "
+                "asyncio.sleep(1.5)`."
+            ),
             slp["output"],
         )
         # A worker thread holds no loop: a retry backoff there must not raise.
         worker = self.call(
             {
-                "code": "import asyncio, time\ndef nap():\n    time.sleep(1.1)\n    return 'slept'\nawait asyncio.to_thread(nap)"
+                "code": (
+                    "import asyncio, time\ndef nap():\n    time.sleep(1.1)\n"
+                    "    return 'slept'\nawait asyncio.to_thread(nap)"
+                )
             },
             session,
         )
@@ -551,7 +576,10 @@ class PythonToolsTests(unittest.TestCase):
             "n}\n"
             "'''\n"
             + (
-                "errs = [line[:150] for line in out.splitlines() if ': error' in line]\n"
+                (
+                    "errs = [line[:150] for line in out.splitlines() if ': error' in "
+                    "line]\n"
+                )
                 * 5
             )
             + "broken = [line for line ;None]\n"
@@ -562,7 +590,8 @@ class PythonToolsTests(unittest.TestCase):
         self.assertIn(
             "this cell failed to compile before any code ran", failed["output"]
         )
-        # Both the in-turn follow-up request and the next turn's projection elide the garbage.
+        # Both the in-turn follow-up request and the next turn's projection elide the
+        # garbage.
         followup_msgs = json.dumps(self.provider.requests[-1]["request"]["messages"])
         self.assertNotIn("MIN_WORDS", followup_msgs)
         self.assertIn("# write reader.rs in one pass", followup_msgs)

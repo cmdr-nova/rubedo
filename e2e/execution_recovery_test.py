@@ -7,6 +7,7 @@ apps/albedo/test/albedo/session/turn_lifecycle_test.gleam."""
 import json
 import os
 import unittest
+from typing import ClassVar
 
 from harness import Albedo, Provider, exclusive, fresh_prompt, python, text, wait_until
 
@@ -19,7 +20,7 @@ class CutOffCallTests(unittest.TestCase):
     kernel cannot be heard, with the result journaled once it can."""
 
     # Each "cut N" cell marks started-N, waits for go-N, then runs CELLS[N].
-    CELLS = {
+    CELLS: ClassVar[dict[int, str]] = {
         1: "print('ended while albedo was down')\n"
         "_ = pathlib.Path('ended-1').write_text('')",
         2: "print('ended after the restart')",
@@ -40,7 +41,8 @@ class CutOffCallTests(unittest.TestCase):
             if prompt.startswith("check "):
                 # Waits in the kernel for the journal to hold the cell's end.
                 return python(
-                    f"while (info := await cells.info({prompt[6:]!r}))['status'] == 'started':\n"
+                    f"while (info := await cells.info({prompt[6:]!r}))['status'] == "
+                    "'started':\n"
                     "    await asyncio.sleep(0.05)\nprint(info['status'])"
                 )
             if prompt.startswith("cut "):
@@ -97,7 +99,11 @@ class CutOffCallTests(unittest.TestCase):
             outputs = self.recovered(app, provider, session, 1, end_while_down)
             self.assertRegex(
                 outputs[-1],
-                r'^\{"status":"ok","duration":[0-9.]+,"at":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"\}\nended while albedo was down\n$',
+                (
+                    r'^\{"status":"ok","duration":[0-9.]+,'
+                    r'"at":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"\}\nended while '
+                    r"albedo was down\n$"
+                ),
                 outputs,
             )
 

@@ -11,10 +11,10 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel_owner_support import MAX_FRAME, ROOT, OwnerChannel  # noqa: E402
+from kernel_owner_support import MAX_FRAME, ROOT, OwnerChannel
 
 sys.path.insert(0, str(ROOT / "python"))
-from albedo_plugins.remote import _encode_arg  # noqa: E402
+from albedo_plugins.remote import _encode_arg
 
 
 def python(source):
@@ -119,7 +119,8 @@ class KernelInvokeTest(unittest.TestCase):
                 "id": "r1",
                 "name": "run",
                 "args": python(
-                    "import time; print('raced', flush=True); time.sleep(0.3); print('done')"
+                    "import time; print('raced', flush=True); "
+                    "time.sleep(0.3); print('done')"
                 ),
             }
         )

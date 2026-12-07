@@ -13,8 +13,6 @@ remote object either way. If the kernel cannot boot, the connection degrades
 to command mode -- only rem.run() -- and says so at connect.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import contextlib
@@ -152,7 +150,7 @@ def idle_seconds() -> int:
 
 
 configured: dict[str, str | None] = {}
-connections: list["RemoteConnection"] = []
+connections: list[RemoteConnection] = []
 
 
 class _Unset(enum.Enum):
@@ -218,7 +216,7 @@ def _settings() -> dict[str, str]:
         section = _settings_call("remote.settings", {})
     except HostError as error:
         raise RemoteError(str(error)) from error
-    return cast(dict[str, str], section)
+    return cast("dict[str, str]", section)
 
 
 def resolve(
@@ -237,8 +235,8 @@ def resolve(
             host = settings.get("host")
         if host is None:
             raise RemoteError(
-                "no remote target: pass host=, call remote.configure(), set $ALBEDO_SSH, "
-                'or add a "remote" section to extensions.json'
+                "no remote target: pass host=, call remote.configure(), "
+                'set $ALBEDO_SSH, or add a "remote" section to extensions.json'
             )
         target = parse_target(host)
     if remote_cwd is not None:
@@ -307,7 +305,7 @@ async def ssh_run(
     )
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(stdin), effective)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         with contextlib.suppress(ProcessLookupError):
             process.kill()
         with contextlib.suppress(OSError):
@@ -342,10 +340,10 @@ class RemoteRef:
 
     def __init__(
         self,
-        connection: "RemoteConnection",
+        connection: RemoteConnection,
         handle: str | None = None,
         value: Any = None,
-        task: "asyncio.Task[Any] | None" = None,
+        task: asyncio.Task[Any] | None = None,
         call_id: str | None = None,
         label: str = "",
     ) -> None:
@@ -432,10 +430,9 @@ class RemoteRef:
             and not self._withdrawn
         ):
             self._withdrawn = True
-            try:
+            # the loop is closing; the notice dies with the kernel
+            with contextlib.suppress(RuntimeError):
                 _ = loop.create_task(self._connection.mark_read(self._handle))
-            except RuntimeError:
-                pass  # the loop is closing; the notice dies with the kernel
         return state
 
     def _failure(self) -> BaseException | None:
@@ -577,7 +574,7 @@ class _RemoteCall:
 
     def __init__(
         self,
-        connection: "RemoteConnection",
+        connection: RemoteConnection,
         handle: str | None,
         name: str,
         pending: str | None = None,
@@ -617,7 +614,10 @@ class _RemoteCall:
         return f"<remote call {self._name} on {where}>"
 
 
-SHELL_ONLY_DEGRADED = "rem.shell is only available in degraded SSH command mode; use rem.run(...).pipe(...) instead"
+SHELL_ONLY_DEGRADED = (
+    "rem.shell is only available in degraded SSH command mode; "
+    "use rem.run(...).pipe(...) instead"
+)
 
 
 class RemoteConnection:
@@ -684,7 +684,8 @@ class RemoteConnection:
                 continue
             self.lost = (
                 f"the connection to {self.host} was closed after "
-                f"{self._idle_seconds / 60:g} minutes idle; connect again with remote.connect()"
+                f"{self._idle_seconds / 60:g} minutes idle; "
+                "connect again with remote.connect()"
             )
             await self.close()
 
@@ -744,7 +745,7 @@ class RemoteConnection:
         self._reader = loop.create_task(self._read_frames())
         try:
             frame = await asyncio.wait_for(asyncio.shield(self._handshake), timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise RemoteBootError(f"kernel did not say ready in {timeout:g}s") from None
         if frame.get("type") != "ready":
             raise RemoteBootError(str(frame.get("message", "invalid kernel handshake")))
@@ -894,7 +895,8 @@ class RemoteConnection:
         data = json.dumps(frame).encode()
         if len(data) > MAX_FRAME:
             raise RemoteError(
-                f"remote call payload is {len(data)} bytes, over the {MAX_FRAME}-byte ceiling"
+                f"remote call payload is {len(data)} bytes, "
+                f"over the {MAX_FRAME}-byte ceiling"
             )
         async with self._write_lock:
             self._stdin.write(struct.pack(">I", len(data)) + data)
@@ -926,10 +928,9 @@ class RemoteConnection:
             self._live.clear()
             _report_live()
         if orphaned:
-            try:
+            # the loop is closing; no turn is left to wake
+            with contextlib.suppress(RuntimeError):
                 loop.create_task(self._announce_lost(orphaned))
-            except RuntimeError:
-                pass  # the loop is closing; no turn is left to wake
 
     async def _announce_lost(self, jobs: list[LiveJob]) -> None:
         """Wake the session for the jobs a dead connection took with it; their
@@ -963,7 +964,7 @@ class RemoteConnection:
     # --- calls ---
 
     def start(
-        self, call: "_RemoteCall", args: tuple[Any, ...], kwargs: dict[str, Any]
+        self, call: _RemoteCall, args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> RemoteRef:
         """Fire one call and return its reference immediately; it settles on await.
 
@@ -1054,7 +1055,8 @@ class RemoteConnection:
         """An invoke frame without its id."""
         if self.degraded is not None:
             raise RemoteError(
-                f"degraded to ssh command mode ({self.degraded}); only rem.run() is available"
+                f"degraded to ssh command mode ({self.degraded}); "
+                "only rem.run() is available"
             )
         frame: dict[str, Any] = {
             "type": "invoke",
@@ -1103,7 +1105,7 @@ class RemoteConnection:
                     raise
             try:
                 reply = await asyncio.wait_for(future, timeout)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await self._interrupt(call_id)
                 raise RemoteTimeout(
                     f"remote call {name or ('await ' + str(handle))!r} did not answer "
@@ -1152,7 +1154,7 @@ class RemoteConnection:
 
     async def _interrupt(self, call_id: str) -> None:
         """Best-effort: tell the remote kernel this wait is over."""
-        try:
+        try:  # noqa: SIM105
             await self._send({"type": "interrupt", "id": call_id})
         except Exception:
             pass  # the channel is already gone; the caller has that error
@@ -1169,7 +1171,7 @@ class RemoteConnection:
         round trip (a poll, which the job counts as a read) is the only way a
         finished remote job learns the model already has its output.
         """
-        try:
+        try:  # noqa: SIM105
             await self.invoke(handle=handle, name="poll", timeout=30)
         except Exception:
             pass  # the channel is gone; the notice fails its own way
@@ -1206,10 +1208,14 @@ class RemoteConnection:
                 **({"error": reply["error"]} if "error" in reply else {}),
                 **({"code": reply["code"]} if "code" in reply else {}),
             }
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return {
                 "ok": False,
-                "error": "Albedo could not confirm that the remote job stopped within 15 seconds. It may still be running. Check the job before starting the work again.",
+                "error": (
+                    "Albedo could not confirm that the remote job stopped within "
+                    "15 seconds. It may still be running. Check the job before "
+                    "starting the work again."
+                ),
             }
         except Exception as error:
             return {
@@ -1464,7 +1470,8 @@ class RemoteConnection:
         if self.degraded is not None:
             raise AttributeError(
                 f"{name!r} is unavailable: this connection is degraded to ssh command "
-                f"mode ({self.degraded}); only rem.run(), rem.shell(), rem.read, and rem.write work"
+                f"mode ({self.degraded}); only rem.run(), rem.shell(), "
+                "rem.read, and rem.write work"
             )
         self._require_open()
         return _RemoteCall(self, None, name)
@@ -1486,17 +1493,17 @@ class RemoteConnection:
         if self.closed and self._process is None:
             return
         if self._process is not None and self._process.returncode is None:
-            try:
+            try:  # noqa: SIM105
                 await self._send({"type": "shutdown"})
             except Exception:
                 pass
             try:
                 await asyncio.wait_for(self._process.wait(), 1.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self._process.terminate()
                 try:
                     await asyncio.wait_for(self._process.wait(), 1.0)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     self._process.kill()
                     await self._process.wait()
         self.closed = True
@@ -1519,7 +1526,7 @@ class RemoteConnection:
         if self in connections:
             connections.remove(self)
 
-    async def __aenter__(self) -> "RemoteConnection":
+    async def __aenter__(self) -> RemoteConnection:
         return self
 
     async def __aexit__(self, *_: Any) -> None:
@@ -1599,7 +1606,7 @@ class FallbackProcess(asyncio.SubprocessProtocol):
 
     @override
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        self.transport = cast(asyncio.SubprocessTransport, transport)
+        self.transport = cast("asyncio.SubprocessTransport", transport)
 
     @override
     def pipe_data_received(self, fd: int, data: bytes) -> None:
@@ -1674,7 +1681,7 @@ class FallbackJob(JobOutput):
 
     async def _run(
         self, host: str, script: str, timeout: float, stdin: bytes | None
-    ) -> "FallbackJob":
+    ) -> FallbackJob:
         transport, process = await loop.subprocess_exec(
             lambda: FallbackProcess(self.capture),
             *ssh_base(host),
@@ -1688,7 +1695,7 @@ class FallbackJob(JobOutput):
             env=ssh_env(host),
         )
         self._process = process
-        pipe = cast(asyncio.WriteTransport | None, transport.get_pipe_transport(0))
+        pipe = cast("asyncio.WriteTransport | None", transport.get_pipe_transport(0))
         if stdin is not None and pipe is not None:
             pipe.write(stdin)
             pipe.close()
@@ -1698,7 +1705,7 @@ class FallbackJob(JobOutput):
             )
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(asyncio.shield(process.drained), timeout=1.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self.timed_out = True
             transport.kill()
             self.exit_code = await asyncio.shield(process.exited)
@@ -1822,7 +1829,7 @@ class FallbackJob(JobOutput):
         await self
         output = plain(self.read())
         if check and (self.exit_code != 0 or self.timed_out):
-            raise JobFailed(cast(Any, self), output)
+            raise JobFailed(cast("Any", self), output)
         return Text(output)
 
     def poll(self) -> int | None:
@@ -1849,7 +1856,7 @@ class FallbackJob(JobOutput):
             process.transport.terminate()
             try:
                 await asyncio.wait_for(asyncio.shield(process.exited), 2.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 process.transport.kill()
             self.capture.write(
                 "\n[stopped locally; the remote command may still be running]"
@@ -2025,7 +2032,7 @@ async def view_jobs(request: dict[str, object]) -> dict[str, object] | None:
             "ok": True,
             "jobs": [*map(_fallback_record, commands), *(j for b in books for j in b)],
         }
-    id = cast(str, request["job"])
+    id = cast("str", request["job"])
     job = _fallback_jobs.get(id) or _fallback_done.get(id)
     if job is None:
         for connection in kernels:
@@ -2035,7 +2042,7 @@ async def view_jobs(request: dict[str, object]) -> dict[str, object] | None:
     start, end, text = read_window(
         job.capture,
         cast("int | None", request.get("offset")),
-        cast(int, request["limit"]),
+        cast("int", request["limit"]),
         job.duration is not None,
     )
     return {

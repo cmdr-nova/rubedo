@@ -6,8 +6,7 @@ bytes or list of lines is written as text or raw bytes, anything else is
 pickled. The handle is small and pickles, so it survives a release.
 """
 
-from __future__ import annotations
-
+import contextlib
 import ctypes
 import gc
 import itertools
@@ -16,6 +15,7 @@ import sys
 import tempfile
 import types
 from collections.abc import Iterator, Sized
+from pathlib import Path
 from typing import BinaryIO, Protocol, TypeGuard, cast, override
 
 import albedo_api
@@ -110,7 +110,7 @@ class Paged:
 
     def _bytes(self, offset: int, limit: int) -> bytes:
         try:
-            with open(self.path, "rb") as file:
+            with Path(self.path).open("rb") as file:
                 file.seek(offset)
                 return file.read(limit)
         except FileNotFoundError:
@@ -165,7 +165,7 @@ class Paged:
         self._require_text()
         if self.kind == "bytes":
             raise TypeError("bytes on disk have no lines; page them with .read()")
-        with open(self.path, encoding="utf-8", newline="") as file:
+        with Path(self.path).open(encoding="utf-8", newline="") as file:
             for line in file:
                 yield line.rstrip("\n") if self.kind == "lines" else line
 
@@ -178,9 +178,9 @@ class Paged:
                 " iterate it, or files.read(path, start_line=, end_line=)"
             )
         if self.kind == "pickle":
-            with open(self.path, "rb") as file:
-                return cast(_SpillCodec, albedo_state.engine()[0]).load(file)
-        with open(self.path, "rb") as file:
+            with Path(self.path).open("rb") as file:
+                return cast("_SpillCodec", albedo_state.engine()[0]).load(file)
+        with Path(self.path).open("rb") as file:
             data = file.read()
         if self.kind == "bytes":
             return data
@@ -243,23 +243,19 @@ def move(name: str, value: object) -> Paged | None:
                 for start in range(0, len(lines), 100_000):
                     _write_text(file, "\n".join(lines[start : start + 100_000]) + "\n")
             else:
-                cast(_SpillCodec, albedo_state.engine()[0]).dump(value, file)
+                cast("_SpillCodec", albedo_state.engine()[0]).dump(value, file)
         return Paged(path, kind, os.path.getsize(path), length, container)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(path)
-        except OSError:
-            pass
         return None
 
 
 def trim() -> None:
     """Gives freed memory back to the system where the allocator can."""
     _ = gc.collect()
-    try:
+    with contextlib.suppress(OSError, AttributeError):
         ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except OSError, AttributeError:
-        pass
 
 
 def ranked(namespace: dict[str, object], injected: set[str]) -> list[tuple[int, str]]:
@@ -295,7 +291,8 @@ def near_cap(namespace: dict[str, object], injected: set[str], start: int) -> st
         f"[kernel memory is {mebibytes(used)} of its {mebibytes(albedo_memory.LIMIT)}"
         " cap, and a cell that passes the cap is interrupted."
         + (f" Largest values: {large}." if large else "")
-        + " del what is no longer needed and gc.collect(), or keep large results in files.]\n"
+        + " del what is no longer needed and gc.collect(), "
+        + "or keep large results in files.]\n"
     )
 
 

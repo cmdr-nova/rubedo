@@ -16,10 +16,9 @@ Windows are named w0, w1, ... in the order the active board first opened
 them, the same names layout() prints. Coordinates are page CSS pixels.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
+import contextlib
 import hashlib
 import importlib
 import inspect
@@ -35,9 +34,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from seed import ROOT, daemon_env, fake_model_argv, find_cli, web_build, web_deps_argv
 from lifecycle_support import acquire_base, reserve_run
-from lifecycle_support import processes as home_processes, reap as reap_home
+from lifecycle_support import processes as home_processes
+from lifecycle_support import reap as reap_home
+from seed import ROOT, daemon_env, fake_model_argv, find_cli, web_build, web_deps_argv
 
 
 @dataclass
@@ -102,7 +102,8 @@ class _StandaloneJob:
                 ):
                     tail = "".join(self._lines[-10:])
                     raise RuntimeError(
-                        f"{self.argv[0]} exited {self._proc.returncode} before {needle!r}: {tail}"
+                        f"{self.argv[0]} exited {self._proc.returncode}"
+                        f" before {needle!r}: {tail}"
                     )
                 self._line_event.clear()
                 if seen < len(self._lines):
@@ -134,10 +135,8 @@ class _StandaloneJob:
             async with asyncio.timeout(5):
                 await self._proc.wait()
         except TimeoutError:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.killpg(self._proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
             try:
                 async with asyncio.timeout(5):
                     await self._proc.wait()
@@ -149,7 +148,8 @@ class _StandaloneJob:
 
 
 class _StandaloneTools:
-    """What the kernel binds (run, browser, show_image), for running outside one as CI does."""
+    """What the kernel binds (run, browser, show_image), for running outside
+    one as CI does."""
 
     @property
     def browser(self) -> Any:
@@ -212,8 +212,12 @@ def cli_path(base: Path | None = None) -> str:
 ALT, CTRL, META, SHIFT = 1, 2, 4, 8
 LEAST = 160  # Scenario minimum, not a refusal rule for every production drop.
 
-BOARD = """const active = JSON.parse(localStorage.getItem('albedo.boards.v1') ?? '{}').active;
-const board = JSON.parse(localStorage.getItem('albedo.board.v3:' + active) ?? 'null');
+BOARD = """const active = JSON.parse(
+  localStorage.getItem('albedo.boards.v1') ?? '{}'
+).active;
+const board = JSON.parse(
+  localStorage.getItem('albedo.board.v3:' + active) ?? 'null'
+);
 const ids = Object.keys(board?.windows ?? {});
 const label = (id) => 'w' + ids.indexOf(id);"""
 
@@ -221,15 +225,21 @@ WINDOWS = (
     "() => {"
     + BOARD
     + """
-return [...document.querySelectorAll('.board-view .window-slot')].filter((s) => !s.closest('.window-parking')).map((s) => {
-  const h = s.querySelector('.window-handle h2') ?? s.querySelector('header h2');
-  const hr = h?.getBoundingClientRect();
-  const r = s.getBoundingClientRect();
-  return { w: label(s.dataset.id), id: s.dataset.id, type: s.dataset.type, place: s.dataset.place,
-    shown: s.checkVisibility() && r.width > 0, selected: s.classList.contains('selected'),
-    head: hr ? [Math.round(hr.x + 20), Math.round(hr.y + hr.height / 2)] : null,
-    box: [r.x, r.y, r.width, r.height].map(Math.round) };
-});
+return [...document.querySelectorAll('.board-view .window-slot')]
+  .filter((s) => !s.closest('.window-parking'))
+  .map((s) => {
+    const h = s.querySelector('.window-handle h2') ?? s.querySelector('header h2');
+    const hr = h?.getBoundingClientRect();
+    const r = s.getBoundingClientRect();
+    return {
+      w: label(s.dataset.id), id: s.dataset.id,
+      type: s.dataset.type, place: s.dataset.place,
+      shown: s.checkVisibility() && r.width > 0,
+      selected: s.classList.contains('selected'),
+      head: hr ? [Math.round(hr.x + 20), Math.round(hr.y + hr.height / 2)] : null,
+      box: [r.x, r.y, r.width, r.height].map(Math.round),
+    };
+  });
 }"""
 )
 
@@ -238,14 +248,21 @@ LAYOUT = (
     + BOARD
     + """
 if (!board) return null;
-const show = (t) => (t.name ? JSON.stringify(t.name) + ':' : '') + (t.kind === 'leaf' ? label(t.window)
-  : t.kind + (t.kind === 'split' ? '-' + t.axis : '') + '(' + t.children.map((c) => show(c.tile ?? c)).join(',') + ')');
+const show = (t) => (t.name ? JSON.stringify(t.name) + ':' : '') + (
+  t.kind === 'leaf'
+    ? label(t.window)
+    : t.kind + (t.kind === 'split' ? '-' + t.axis : '') + '('
+      + t.children.map((c) => show(c.tile ?? c)).join(',') + ')'
+);
 return show(board.root);
 }"""
 )
 
-CANVAS_TILES = """() => [...document.querySelectorAll('.canvas-tile.nested')].map((c) => {
-  const r = c.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round);
+CANVAS_TILES = """() => [
+  ...document.querySelectorAll('.canvas-tile.nested')
+].map((c) => {
+  const r = c.getBoundingClientRect();
+  return [r.x, r.y, r.width, r.height].map(Math.round);
 })"""
 
 OVERLAY = """() => {
@@ -256,19 +273,28 @@ OVERLAY = """() => {
 
 FOCUSED = """() => {
   const a = document.activeElement; const r = a.getBoundingClientRect();
-  return { tag: a.tagName, cls: String(a.className).slice(0, 60), label: a.getAttribute('aria-label') ?? a.title ?? '',
-    window: a.closest('.window-slot')?.dataset.id ?? null, box: [r.x, r.y, r.width, r.height].map(Math.round) };
+  return {
+    tag: a.tagName, cls: String(a.className).slice(0, 60),
+    label: a.getAttribute('aria-label') ?? a.title ?? '',
+    window: a.closest('.window-slot')?.dataset.id ?? null,
+    box: [r.x, r.y, r.width, r.height].map(Math.round),
+  };
 }"""
 
 # Collects page errors on every document, so a reload keeps listening.
 ERRORS = """window.__albedoAudit = true;
 window.__errs = [];
 addEventListener('error', (e) => __errs.push(String(e.message)));
-addEventListener('unhandledrejection', (e) => __errs.push('unhandled: ' + String(e.reason)));
+addEventListener('unhandledrejection', (e) =>
+  __errs.push('unhandled: ' + String(e.reason))
+);
 const consoleError = console.error;
-console.error = (...a) => { __errs.push(a.map(String).join(' ')); consoleError(...a); };"""
+console.error = (...a) => {
+  __errs.push(a.map(String).join(' '));
+  consoleError(...a);
+};"""
 
-SHIFTED = dict(zip("1234567890-=[]\\;',./`", '!@#$%^&*()_+{}|:"<>?~'))
+SHIFTED = dict(zip("1234567890-=[]\\;',./`", '!@#$%^&*()_+{}|:"<>?~', strict=True))
 UNSHIFTED = {v: k for k, v in SHIFTED.items()}
 PUNCTUATION = {
     "-": ("Minus", 189),
@@ -383,7 +409,8 @@ class Review:
             {
                 "width": width,
                 "height": height,
-                # Another dpr comes from --force-device-scale-factor: emulating it breaks WebGL canvases.
+                # Another dpr comes from --force-device-scale-factor:
+                # emulating it breaks WebGL canvases.
                 "deviceScaleFactor": 0 if self.dpr != 1 else 1,
                 "mobile": width <= 760,
             },
@@ -411,22 +438,32 @@ class Review:
         'stale tether: …' for each line the tethers' audit found drawn wrong
         at rest (see Tethers.svelte)."""
         return await self.page.evaluate(
-            """() => [...(window.__errs ?? []), ...(window.__albedoStale ?? []).map((s) =>
-              `stale tether: ${s.differ.join(',')} at ${s.at}ms after ${s.reason}`)]"""
+            """() => [
+              ...(window.__errs ?? []),
+              ...(window.__albedoStale ?? []).map((s) =>
+                `stale tether: ${s.differ.join(',')} at ${s.at}ms after ${s.reason}`
+              ),
+            ]"""
         )
 
     async def storage(self) -> dict[str, str]:
         return await self.page.evaluate(
-            "() => Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)]))"
+            "() => Object.fromEntries("
+            "Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)]))"
         )
 
     async def restore(self, saved: dict[str, str], *, keep: Sequence[str] = ()) -> None:
         await self.js(
             """(s, keep) => {
               const kept = {};
-              for (const k of keep) { const v = localStorage.getItem(k); if (v !== null) kept[k] = v; }
+              for (const k of keep) {
+                const v = localStorage.getItem(k);
+                if (v !== null) kept[k] = v;
+              }
               localStorage.clear();
-              for (const [k, v] of Object.entries({ ...s, ...kept })) localStorage.setItem(k, v);
+              for (const [k, v] of Object.entries({ ...s, ...kept })) {
+                localStorage.setItem(k, v);
+              }
             }""",
             saved,
             list(keep),
@@ -448,7 +485,9 @@ class Review:
         for a fresh home."""
         kept = (
             await self.js(
-                "(ks) => Object.fromEntries(ks.flatMap((k) => { const v = localStorage.getItem(k); return v === null ? [] : [[k, v]]; }))",
+                "(ks) => Object.fromEntries(ks.flatMap((k) => {"
+                " const v = localStorage.getItem(k);"
+                " return v === null ? [] : [[k, v]]; }))",
                 list(keep),
             )
             if keep
@@ -457,7 +496,8 @@ class Review:
         await self.restore({**(await self.built(scenario)), **kept})
 
     async def built(self, scenario: str) -> dict[str, str]:
-        """The localStorage a scenario builds, cached per seed, web build and scenario source."""
+        """The localStorage a scenario builds, cached per seed, web build
+        and scenario source."""
         _, build = SCENARIOS[scenario]
         stamp = hashlib.sha256()
         stamp.update(
@@ -506,7 +546,8 @@ class Review:
         return next(x for x in await self.windows() if x["w"] == w)
 
     async def layout(self) -> str | None:
-        """The active board's tree, e.g. split-row(tabs(w1,w0),"research":split-row(w2,canvas(),w3))."""
+        """The active board's tree, e.g.
+        split-row(tabs(w1,w0),"research":split-row(w2,canvas(),w3))."""
         return await self.page.evaluate(LAYOUT)
 
     async def overlay(self) -> dict[str, Any]:
@@ -518,21 +559,26 @@ class Review:
         return await self.page.evaluate(FOCUSED)
 
     async def toast(self) -> str | None:
-        """The board's status line (what the last command said) or its close note, if showing."""
+        """The board's status line (what the last command said) or its close
+        note, if showing."""
         return await self.page.evaluate(
-            "() => document.querySelector('.say, .close-note')?.textContent.trim() ?? null"
+            "() => document.querySelector('.say, .close-note')"
+            "?.textContent.trim() ?? null"
         )
 
     async def mark(self) -> None:
         """Tag every mounted window, so remounted() can tell which were made again."""
         await self.page.evaluate(
-            "() => document.querySelectorAll('.window-host').forEach((h) => { if (h.firstElementChild) h.firstElementChild.__mark = true; })"
+            "() => document.querySelectorAll('.window-host').forEach((h) => {"
+            " if (h.firstElementChild) h.firstElementChild.__mark = true; })"
         )
 
     async def remounted(self) -> list[str]:
         """Windows mounted since mark(): moves should leave this empty."""
         return await self.page.evaluate(
-            "() => [...document.querySelectorAll('.window-host')].filter((h) => !h.firstElementChild?.__mark).map((h) => h.dataset.window)"
+            "() => [...document.querySelectorAll('.window-host')]"
+            ".filter((h) => !h.firstElementChild?.__mark)"
+            ".map((h) => h.dataset.window)"
         )
 
     # input
@@ -587,7 +633,8 @@ class Review:
         mods: int = 0,
         hold: float = 0.3,
     ) -> dict[str, Any]:
-        """Press at a, glide to b, wait, release. Returns the overlay seen just before release."""
+        """Press at a, glide to b, wait, release. Returns the overlay seen
+        just before release."""
         await self.hold(a, mods=mods)
         seen = await self.probe(*b, steps=steps, mods=mods, wait=hold)
         await self.release(*b, mods=mods)
@@ -672,7 +719,8 @@ class Review:
 
     async def palette(self, command: str) -> str | None:
         """Run a command palette entry: Cmd-K, type, Enter. Returns what the
-        board said back, if anything. palette('layout: canvas'), palette('theme: dark')."""
+        board said back, if anything. palette('layout: canvas'),
+        palette('theme: dark')."""
         await self.blur()
         await self.key("k", META)
         await asyncio.sleep(0.4)
@@ -690,7 +738,8 @@ class Review:
         await self.type(query)
         await asyncio.sleep(0.3)
         items = await self.page.evaluate(
-            "() => [...document.querySelectorAll('.item .label')].map((e) => e.textContent.trim())"
+            "() => [...document.querySelectorAll('.item .label')]"
+            ".map((e) => e.textContent.trim())"
         )
         await self.key("Escape")
         return items
@@ -698,10 +747,16 @@ class Review:
     async def open_chat(self, name: str) -> None:
         """Click a chat's row in the sidebar by its name."""
         point = await self.js(
-            """(name) => { const b = [...document.querySelectorAll('aside .row .main')]
-              .find((b) => b.querySelector('.name').textContent.replace('★', '').trim() === name);
-              if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect();
-              return [r.x + 40, r.y + r.height / 2]; }""",
+            """(name) => {
+              const b = [...document.querySelectorAll('aside .row .main')].find(
+                (b) => b.querySelector('.name').textContent.replace('★', '').trim()
+                  === name
+              );
+              if (!b) return null;
+              b.scrollIntoView({ block: 'center' });
+              const r = b.getBoundingClientRect();
+              return [r.x + 40, r.y + r.height / 2];
+            }""",
             name,
         )
         if point is None:
@@ -713,7 +768,9 @@ class Review:
         """Type into a chat window's composer and send it."""
         window = await self.window(w)
         await self.js(
-            '(id) => document.querySelector(`.window-slot[data-id="${CSS.escape(id)}"] .editor`).focus()',
+            "(id) => document.querySelector("
+            '`.window-slot[data-id="${CSS.escape(id)}"] .editor`'
+            ").focus()",
             window["id"],
         )
         await self.type(text)
@@ -721,7 +778,8 @@ class Review:
         await asyncio.sleep(0.5)
 
     async def rename_at(self, x: float, y: float, name: str) -> None:
-        """Double-click a name (a section, a tab, a group) and type a new one; '' clears it."""
+        """Double-click a name (a section, a tab, a group) and type a new one;
+        '' clears it."""
         await self.click(x, y, count=2)
         await self.key("a", META)
         if name:
@@ -742,11 +800,16 @@ class Review:
         await self.blur()
 
     async def scroll(self, w: str, top: float | None = None) -> list[int]:
-        """A chat window's [scrollTop, scrollHeight, clientHeight]; sets scrollTop first when given."""
+        """A chat window's [scrollTop, scrollHeight, clientHeight]; sets
+        scrollTop first when given."""
         window = await self.window(w)
         return await self.js(
-            """(id, top) => { const e = document.querySelector(`.window-slot[data-id="${CSS.escape(id)}"] .scroller`);
-              if (top !== null) e.scrollTop = top; return [e.scrollTop, e.scrollHeight, e.clientHeight].map(Math.round); }""",
+            """(id, top) => {
+              const sel = `.window-slot[data-id="${CSS.escape(id)}"] .scroller`;
+              const e = document.querySelector(sel);
+              if (top !== null) e.scrollTop = top;
+              return [e.scrollTop, e.scrollHeight, e.clientHeight].map(Math.round);
+            }""",
             window["id"],
             top,
         )
@@ -754,18 +817,31 @@ class Review:
     async def note(self, passage: str, body: str, *, nth: int = 0) -> str:
         """Select the nth passage of chat text that contains passage, leave a
         note on it with body, and return the new note's window name."""
-        await self.blur()  # a focused composer reads as typing, and selecting elsewhere there offers no note
+        # A focused composer reads as typing, and selecting elsewhere offers no note.
+        await self.blur()
         found = await self.js(
-            """(passage, nth) => { let seen = 0;
-              for (const sc of document.querySelectorAll('.window-slot[data-type=session] .scroller')) {
-                const walk = document.createTreeWalker(sc, NodeFilter.SHOW_TEXT); let n;
+            """(passage, nth) => {
+              let seen = 0;
+              const scrollers = document.querySelectorAll(
+                '.window-slot[data-type=session] .scroller'
+              );
+              for (const sc of scrollers) {
+                const walk = document.createTreeWalker(sc, NodeFilter.SHOW_TEXT);
+                let n;
                 while ((n = walk.nextNode())) {
                   const i = n.textContent.indexOf(passage);
                   if (i < 0 || seen++ !== nth) continue;
                   n.parentElement.scrollIntoView({ block: 'center' });
-                  const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + passage.length);
-                  getSelection().removeAllRanges(); getSelection().addRange(r); return true;
-                } } return false; }""",
+                  const r = document.createRange();
+                  r.setStart(n, i);
+                  r.setEnd(n, i + passage.length);
+                  getSelection().removeAllRanges();
+                  getSelection().addRange(r);
+                  return true;
+                }
+              }
+              return false;
+            }""",
             passage,
             nth,
         )
@@ -773,7 +849,11 @@ class Review:
             raise LookupError(f"no chat text {passage!r}")
         await asyncio.sleep(0.9)
         button = await self.page.evaluate(
-            "() => { const b = document.querySelector('.selection-note')?.getBoundingClientRect(); return b ? [b.x + b.width / 2, b.y + b.height / 2] : null; }"
+            """() => {
+              const b = document.querySelector('.selection-note')
+                ?.getBoundingClientRect();
+              return b ? [b.x + b.width / 2, b.y + b.height / 2] : null;
+            }"""
         )
         if button is None:
             raise LookupError("selecting chat text offered no note button")
@@ -791,9 +871,13 @@ class Review:
         Returns where it ended up (float, canvas)."""
         window = await self.window(w)
         grip = await self.js(
-            """(id) => { const n = document.querySelector(`.window-slot[data-id="${CSS.escape(id)}"]`);
-              const a = n.querySelector('.about').getBoundingClientRect(), d = n.querySelector('.dismiss').getBoundingClientRect();
-              return [(a.right + d.left) / 2, d.y + d.height / 2]; }""",
+            """(id) => {
+              const sel = `.window-slot[data-id="${CSS.escape(id)}"]`;
+              const n = document.querySelector(sel);
+              const a = n.querySelector('.about').getBoundingClientRect();
+              const d = n.querySelector('.dismiss').getBoundingClientRect();
+              return [(a.right + d.left) / 2, d.y + d.height / 2];
+            }""",
             window["id"],
         )
         await self.drag(tuple(grip), (x, y), steps=12)
@@ -802,7 +886,8 @@ class Review:
     # pictures
 
     async def shot(self, label: str, *, show: bool = False) -> str:
-        """Save a screenshot under the run's shots/ and return its path; show_image(path) to look."""
+        """Save a screenshot under the run's shots/ and return its path;
+        show_image(path) to look."""
         return await self.clip(None, label, show=show)
 
     async def clip(
@@ -891,7 +976,8 @@ async def reap(home: Path) -> list[str]:
 
 
 async def build(dist: Path | str | None = None) -> Path:
-    """Build the web client into dist (never web/dist, which `albedo web` serves to dawn)."""
+    """Build the web client into dist (never web/dist, which `albedo web`
+    serves to dawn)."""
     target = Path(dist) if dist is not None else base_dir() / "dist"
     if target.resolve() == (ROOT / "web/dist").resolve():
         raise ValueError("build into a directory of your own, not web/dist")
@@ -1017,7 +1103,8 @@ async def start(
         for file in ("config.json", "creds.json"):
             path = ui.home / file
             path.write_text(path.read_text().replace(old, url.group(0)))
-        # it exits once the server is up; reading it keeps its end from waking the session
+        # Exits once the server is up; reading it keeps its end from waking the
+        # session.
         web = tools.run(cli, "web", "--no-open", "--port", "0", env=env, timeout=180)
         ui.jobs.append(web)
         ui._web_started = True
@@ -1064,7 +1151,8 @@ def scenarios() -> dict[str, str]:
 
 @scenario(
     "tiles-basic",
-    "tiles: w0 markdown, code and tables, w1 a very long chat, w2 tools and file edits, w3 a terminal.",
+    "tiles: w0 markdown, code and tables, w1 a very long chat,"
+    " w2 tools and file edits, w3 a terminal.",
 )
 async def tiles_basic(ui: Review) -> None:
     await ui.fresh()
@@ -1132,7 +1220,8 @@ async def canvas_groups(ui: Review) -> None:
 @scenario(
     "notes-long",
     "tiles: w0 a very long chat beside a canvas tile with four notes on it, tied to"
-    " parts 1, 2, 15 and 30 of w0; scrolled to the end, all four lines pile up at w0's edge.",
+    " parts 1, 2, 15 and 30 of w0; scrolled to the end, all four lines pile up"
+    " at w0's edge.",
 )
 async def notes_long(ui: Review) -> None:
     await ui.fresh()
@@ -1151,8 +1240,8 @@ async def notes_long(ui: Review) -> None:
 
 @scenario(
     "dense",
-    "tiles, crowded: w0-w6 seven chats (hello, markdown, long, tools, failing, short one,"
-    " short two) and w7 a terminal, opened one after another.",
+    "tiles, crowded: w0-w6 seven chats (hello, markdown, long, tools, failing,"
+    " short one, short two) and w7 a terminal, opened one after another.",
 )
 async def dense(ui: Review) -> None:
     await ui.fresh()
@@ -1173,7 +1262,8 @@ async def dense(ui: Review) -> None:
 
 @scenario(
     "boards-and-empty",
-    "three boards: board 1 empty tiles, board 2 with w0 hello chat, board 3 an empty canvas (the active one).",
+    "three boards: board 1 empty tiles, board 2 with w0 hello chat,"
+    " board 3 an empty canvas (the active one).",
 )
 async def boards_and_empty(ui: Review) -> None:
     await ui.fresh()

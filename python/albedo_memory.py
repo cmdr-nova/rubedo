@@ -7,8 +7,6 @@ it raises MemoryError inside the cell. It is a guard against a runaway cell
 taking the namespace down, not a sandbox.
 """
 
-from __future__ import annotations
-
 import builtins
 import contextlib
 import ctypes
@@ -21,8 +19,9 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Collection, Generator, Iterator
+from pathlib import Path
 from types import FrameType, TracebackType
-from typing import IO, Any, ParamSpec, TypeVar
+from typing import IO, Any
 
 from albedo_shell import CELL_PREFIX
 
@@ -61,14 +60,14 @@ def footprint() -> int | None:
     Darwin uses its physical footprint. None where nothing can tell.
     """
     try:
-        with open("/proc/self/status", "rb") as status:
+        with Path("/proc/self/status").open("rb") as status:
             held = status_held(status.read())
         if held is not None:
             return held
     except OSError:
         pass
     try:
-        with open("/proc/self/statm", "rb") as statm:
+        with Path("/proc/self/statm").open("rb") as statm:
             return int(statm.read().split()[1]) * PAGE
     except OSError, IndexError, ValueError:
         return darwin_footprint(os.getpid()) if sys.platform == "darwin" else None
@@ -127,7 +126,7 @@ def address_space() -> int | None:
     mappings), Darwin's virtual size. None where neither can tell."""
     if sys.platform == "linux":
         try:
-            with open("/proc/self/status", "rb") as status:
+            with Path("/proc/self/status").open("rb") as status:
                 for line in status:
                     if line.startswith(b"VmData:"):
                         return int(line.split()[1]) * 1024
@@ -169,12 +168,10 @@ def _set_soft(soft: int) -> None:
     res = limit_resource()
     if res is None:
         return
-    try:
+    # Darwin refuses a soft RLIMIT_AS below the address space in use; the
+    # limit stays higher until a later call can lower it.
+    with contextlib.suppress(ValueError):
         resource.setrlimit(res, (soft, resource.getrlimit(res)[1]))
-    except ValueError:
-        # Darwin refuses a soft RLIMIT_AS below the address space in use; the
-        # limit stays higher until a later call can lower it.
-        pass
 
 
 class CellMemoryCap(BaseException):
@@ -283,13 +280,14 @@ def held_sockets(frame: FrameType | None) -> Iterator[socket.socket]:
         if frame is None:
             return
         for value in list(frame.f_locals.values()):
-            if not isinstance(value, socket.socket):
+            candidate = value
+            if not isinstance(candidate, socket.socket):
                 try:
-                    value = vars(value).get("_sock")
+                    candidate = vars(candidate).get("_sock")
                 except Exception:
                     continue
-            if isinstance(value, socket.socket):
-                yield value
+            if isinstance(candidate, socket.socket):
+                yield candidate
         frame = frame.f_back
 
 
@@ -347,7 +345,7 @@ def enforce() -> int | None:
 
 
 @contextlib.contextmanager
-def lifted() -> Generator[None, None, None]:
+def lifted() -> Generator[None]:
     """The limit off, for a call that starts a process: children inherit
     the soft limit, and a build or a model they run is not the kernel's."""
     global _lifts
@@ -371,7 +369,7 @@ def lifted() -> Generator[None, None, None]:
 
 
 @contextlib.contextmanager
-def headroom() -> Generator[None, None, None]:
+def headroom() -> Generator[None]:
     """Room above the limit while a cell that hit it is reported, so the
     kernel can still build its reply."""
     global _installed
@@ -412,7 +410,7 @@ class LargeFile:
     def __iter__(self) -> Iterator[object]:
         return iter(self._file)
 
-    def __enter__(self) -> "LargeFile":
+    def __enter__(self) -> LargeFile:
         _ = self._file.__enter__()
         return self
 
@@ -463,12 +461,10 @@ def guard_open(
     return guarded
 
 
-_Parameters = ParamSpec("_Parameters")
-_Result = TypeVar("_Result")
-
-
-def lift_around(real: Callable[_Parameters, _Result]) -> Callable[_Parameters, _Result]:
-    def wrapped(*args: _Parameters.args, **kwargs: _Parameters.kwargs) -> _Result:
+def lift_around[**Parameters, Result](
+    real: Callable[Parameters, Result],
+) -> Callable[Parameters, Result]:
+    def wrapped(*args: Parameters.args, **kwargs: Parameters.kwargs) -> Result:
         with lifted():
             return real(*args, **kwargs)
 
@@ -481,10 +477,9 @@ def install() -> int | None:
     to a child or load a file past the cap whole. Returns the limit."""
     limit = enforce()
     if limit is not None:
-        setattr(
-            subprocess.Popen,
-            "_execute_child",
-            lift_around(getattr(subprocess.Popen, "_execute_child")),
+        execute_child = getattr(subprocess.Popen, "_execute_child")  # noqa: B009
+        setattr(  # noqa: B010
+            subprocess.Popen, "_execute_child", lift_around(execute_child)
         )
         for name in ("system", "posix_spawn", "posix_spawnp"):
             if hasattr(os, name):

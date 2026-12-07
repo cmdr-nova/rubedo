@@ -133,7 +133,7 @@ class FakeSearch:
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, format, *args):
+            def log_message(self, *args, **kwargs):
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

@@ -1,17 +1,15 @@
 """Kernel callbacks the browser modules read once something imports them."""
 
-from __future__ import annotations
-
 import asyncio
-from collections.abc import Awaitable, Callable
-from contextlib import AbstractContextManager, nullcontext
 import uuid
 import weakref
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager, nullcontext
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
-    from .session import Browser
+    from albedo_plugins.browser.session import Browser
 
 type Host = Callable[[str, dict[str, object]], Awaitable[object]]
 
@@ -24,7 +22,7 @@ unobserved: Callable[[], AbstractContextManager[None]] = nullcontext
 host: Host | None = None
 
 # Viewers the daemon may open for these browsers, by the id it registered.
-_viewable: weakref.WeakValueDictionary[str, "Browser"] = weakref.WeakValueDictionary()
+_viewable: weakref.WeakValueDictionary[str, Browser] = weakref.WeakValueDictionary()
 # What each registration said, so it can be said again to a restarted daemon.
 _announced: dict[str, dict[str, object]] = {}
 
@@ -47,7 +45,7 @@ def streamable(endpoint: str) -> bool:
     return parts.scheme == "ws" and (parts.hostname or "") in LOOPBACK
 
 
-async def register(browser: "Browser", *, owned: bool, headless: bool | None) -> None:
+async def register(browser: Browser, *, owned: bool, headless: bool | None) -> None:
     """Tell the daemon this browser can be streamed into the web client.
 
     Best effort: a daemon that cannot take the registration (an older daemon,
@@ -98,7 +96,7 @@ async def register_again() -> None:
             await _announce(arguments)
 
 
-async def unregister(browser: "Browser") -> None:
+async def unregister(browser: Browser) -> None:
     """Withdraw a browser's view registration; safe to repeat."""
     view_id = getattr(browser, "view_id", None)
     browser.view_id = None

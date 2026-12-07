@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks repository docs against the tree, so a renamed command, flag, file or heading fails here.
+"""Checks repository docs against the tree, so a renamed command, flag, file or heading
+fails here.
 
     python3 test/docs_drift.py
 
@@ -11,8 +12,6 @@ called on or off by default must be so in the registry, and a repository path in
 a code span must exist.
 """
 
-from __future__ import annotations
-
 import re
 import sys
 from pathlib import Path
@@ -20,7 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 REGISTRY = ROOT / "apps/albedo/src/albedo/composition/extensions.gleam"
-# Where a slash command or a CLI flag is declared: the daemon, its extensions, and the clients.
+# Where a slash command or a CLI flag is declared:
+# the daemon, its extensions, and the clients.
 COMMAND_SOURCES = [
     "apps/albedo/src",
     "extensions",
@@ -97,7 +97,7 @@ def anchors(page: Path) -> set[str]:
 
 
 def prose(page: Path) -> str:
-    """The page without fenced code, so a shell comment is not read as a heading or a link."""
+    """The page without fenced code, so shell comments aren't headings or links."""
     return re.sub(r"^```.*?^```", "", page.read_text(), flags=re.S | re.M)
 
 
@@ -150,7 +150,7 @@ def corpus(roots: list[str], suffixes: tuple[str, ...]) -> str:
 
 
 def default_extensions() -> set[str]:
-    """The names in the registry's default list, the last list of strings in its file."""
+    """The names in the registry's default list (the last string list in its file)."""
     lists = re.findall(r"\[\s*((?:\"[a-z0-9-]+\",?\s*)+)\]", REGISTRY.read_text())
     return set(re.findall(r'"([a-z0-9-]+)"', lists[-1]))
 
@@ -171,7 +171,8 @@ def check_links(problems: list[str]) -> None:
                 problems.append(f"{label}: link to {target}, which does not exist")
             elif anchor and file.suffix == ".md" and anchor not in anchors(file):
                 problems.append(
-                    f"{label}: link to {target or page.name}#{anchor}, which has no such heading"
+                    f"{label}: link to {target or page.name}#{anchor}, "
+                    "which has no such heading"
                 )
 
 
@@ -179,6 +180,7 @@ def check_guides(problems: list[str]) -> None:
     commands = corpus(COMMAND_SOURCES, (".gleam", ".go", ".ts", ".svelte"))
     flags = corpus(FLAG_SOURCES, (".go",))
     defaults = default_extensions()
+    repo_dirs = "|".join(re.escape(d) for d in REPO_DIRS)
     for page in guide_pages():
         label = str(page.relative_to(ROOT))
         text = page.read_text()
@@ -187,7 +189,8 @@ def check_guides(problems: list[str]) -> None:
         ):
             if f'"{command}"' not in commands and f'"{command[1:]}"' not in commands:
                 problems.append(
-                    f"{label}: {command} is not a command the daemon or a client declares"
+                    f"{label}: {command} is not a command the daemon or a client "
+                    "declares"
                 )
         # Inline command examples and shell command lines can share a paragraph
         # with options for other programs or CSS custom properties.
@@ -206,7 +209,8 @@ def check_guides(problems: list[str]) -> None:
             ):
                 named = set(
                     re.findall(
-                        r"[Ee]nable `([a-z-]+)` in `/extensions`|`([a-z-]+)` extension is off",
+                        r"[Ee]nable `([a-z-]+)` in `/extensions`"
+                        r"|`([a-z-]+)` extension is off",
                         sentence,
                     )
                 )
@@ -215,20 +219,17 @@ def check_guides(problems: list[str]) -> None:
                         f"{label}: says to enable {name}, which is on by default"
                     )
             for stated in re.findall(
-                r"((?:`[a-z0-9-]+`(?:,? and |, )?)+)(?: extensions?)? \(?(?:is |are )?enabled by default",
+                r"((?:`[a-z0-9-]+`(?:,? and |, )?)+)(?: extensions?)? "
+                r"\(?(?:is |are )?enabled by default",
                 sentence,
             ):
                 for name in set(re.findall(r"`([a-z0-9-]+)`", stated)) - defaults:
                     problems.append(
                         f"{label}: says {name} is enabled by default, and it is not"
                     )
-        for path in set(
+        for path in set(re.findall(rf"`((?:{repo_dirs})[\w./-]+)`", text)) | set(
             re.findall(
-                r"`((?:%s)[\w./-]+)`" % "|".join(re.escape(d) for d in REPO_DIRS), text
-            )
-        ) | set(
-            re.findall(
-                r"^((?:%s)[\w./-]+)" % "|".join(re.escape(d) for d in REPO_DIRS),
+                rf"^((?:{repo_dirs})[\w./-]+)",
                 text,
                 flags=re.M,
             )

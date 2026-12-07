@@ -56,9 +56,9 @@ class Handler(BaseHTTPRequestHandler):
 
     @property
     def console(self) -> Console:
-        return cast(Console, self.server)
+        return cast("Console", self.server)
 
-    def log_message(self, format, *args):
+    def log_message(self, *args, **kwargs):
         pass
 
     def record(self, body=None):
@@ -88,7 +88,9 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "device_code": "opencode-device-code",
                     "user_code": "WXYZ-9876",
-                    "verification_uri_complete": f"{self.console.url}/device?code=WXYZ-9876",
+                    "verification_uri_complete": (
+                        f"{self.console.url}/device?code=WXYZ-9876"
+                    ),
                     "expires_in": 600,
                     "interval": self.console.interval,
                 },

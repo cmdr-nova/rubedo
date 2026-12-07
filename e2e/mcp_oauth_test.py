@@ -3,7 +3,8 @@ answers 401 is saved and asks for a sign-in; the sign-in discovers the
 authorization server, registers albedo, and trades a PKCE code bound to the
 server's resource; tokens refresh before they expire and once after a 401; a
 refused refresh asks for a new sign-in; a 403 insufficient_scope signs in
-again with the wider scope; and a token type other than bearer is refused. The browser is the test: it follows the
+again with the wider scope; and a token type other than bearer is refused. The browser
+is the test: it follows the
 authorization server's redirect to the daemon's loopback callback."""
 
 import json

@@ -16,9 +16,9 @@ from harness import (
     exclusive,
     latest_user,
     python,
+    system_prompt,
     text,
     wait_until,
-    system_prompt,
 )
 
 

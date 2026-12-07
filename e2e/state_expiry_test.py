@@ -9,14 +9,24 @@ from a real session's idle save and last activity to that decision.
 """
 
 import os
-from pathlib import Path
 import shutil
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
-from harness import is_note, latest_user, prompt_text, turn_notes, wait_until
-from harness import Albedo, Provider, exclusive, python, text
+from harness import (
+    Albedo,
+    Provider,
+    exclusive,
+    is_note,
+    latest_user,
+    prompt_text,
+    python,
+    text,
+    turn_notes,
+    wait_until,
+)
 
 IDLE_SECONDS = 1
 EXPIRY_SECONDS = 3

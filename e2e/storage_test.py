@@ -1,23 +1,22 @@
 """Offline cleanup and daemon startup must exclude each other, even without HTTP."""
 
-from contextlib import closing
 import hashlib
 import json
 import os
 import pickle
-import signal
 import select
-import sqlite3
+import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
 import time
 import unittest
+from contextlib import closing
+from pathlib import Path
 
-from harness import Albedo, ROOT, exclusive, wait_until
-
+from harness import ROOT, Albedo, exclusive, wait_until
 from storage_helper_support import maintenance_command
 
 
@@ -208,7 +207,8 @@ class StorageTests(unittest.TestCase):
             "        pipe.write('acquiring')\n"
             f"    with open({str(release)!r}) as pipe:\n"
             "        pipe.read(1)\n"
-            f"os.execv({app.env['ALBEDO_DAEMON']!r}, [{app.env['ALBEDO_DAEMON']!r}, *sys.argv[1:]])\n"
+            f"os.execv({app.env['ALBEDO_DAEMON']!r}, [{app.env['ALBEDO_DAEMON']!r}, "
+            "*sys.argv[1:]])\n"
         )
         wrapper.chmod(0o700)
         cleanup = subprocess.Popen(
@@ -249,7 +249,7 @@ class StorageTests(unittest.TestCase):
         try:
             deadline = time.monotonic() + 10
             while True:
-                with open(f"/proc/{pid}/status") as status:
+                with Path(f"/proc/{pid}/status").open() as status:
                     if "State:\tT" in status.read():
                         break
                 self.assertLess(time.monotonic(), deadline, "daemon did not suspend")
@@ -306,7 +306,9 @@ class StorageTests(unittest.TestCase):
             database = home / "albedo.sqlite"
             with closing(sqlite3.connect(database)) as db:
                 db.executescript(
-                    "CREATE TABLE sessions(id TEXT); CREATE TABLE transcript(session TEXT,payload BLOB); CREATE TABLE reclaim(data BLOB);"
+                    "CREATE TABLE sessions(id TEXT); CREATE TABLE "
+                    "transcript(session TEXT,payload BLOB); CREATE TABLE "
+                    "reclaim(data BLOB);"
                 )
                 db.execute("INSERT INTO reclaim VALUES(zeroblob(262144))")
                 db.execute("DELETE FROM reclaim")
@@ -460,7 +462,10 @@ class StorageTests(unittest.TestCase):
                     ("storage-report-image", b"imagebytes"),
                 )
                 db.execute(
-                    "INSERT INTO cells(id,session,source,status,payload) VALUES(?,?,?,?,?)",
+                    (
+                        "INSERT INTO cells(id,session,source,status,payload) "
+                        "VALUES(?,?,?,?,?)"
+                    ),
                     (
                         "storage-report-cell",
                         session,
@@ -570,7 +575,7 @@ class StorageTests(unittest.TestCase):
     # exclusive: writes storage directly and asserts a complete session report.
     @exclusive
     # Only the private client home changes; the daemon is not stopped or mutated.
-    def test_offline_reports_supported_older_layouts_and_rejects_unknown_without_changes(
+    def test_offline_reports_supported_older_layouts_and_rejects_unknown_without_changes(  # noqa: E501
         self,
     ):
         with Albedo(providers={}) as app, tempfile.TemporaryDirectory() as directory:
@@ -612,7 +617,9 @@ class StorageTests(unittest.TestCase):
             database = home / "albedo.sqlite"
             with closing(sqlite3.connect(database)) as db:
                 db.executescript(
-                    "CREATE TABLE sessions(id TEXT); CREATE TABLE transcript(session TEXT,payload BLOB); CREATE TABLE images(data TEXT);"
+                    "CREATE TABLE sessions(id TEXT); CREATE TABLE "
+                    "transcript(session TEXT,payload BLOB); CREATE TABLE "
+                    "images(data TEXT);"
                 )
                 db.execute("INSERT INTO sessions VALUES(?)", ("older",))
                 db.execute("INSERT INTO transcript VALUES(?,?)", ("older", b"history"))
@@ -659,7 +666,8 @@ class StorageTests(unittest.TestCase):
             with closing(sqlite3.connect(source)) as writer:
                 writer.execute("PRAGMA journal_mode=WAL")
                 writer.executescript(
-                    "CREATE TABLE sessions(id TEXT); CREATE TABLE transcript(session TEXT,payload BLOB);"
+                    "CREATE TABLE sessions(id TEXT); CREATE TABLE "
+                    "transcript(session TEXT,payload BLOB);"
                 )
                 writer.execute("INSERT INTO sessions VALUES('wal-session')")
                 writer.execute(
@@ -766,7 +774,8 @@ class StorageTests(unittest.TestCase):
             database = home / "albedo.sqlite"
             with closing(sqlite3.connect(database)) as db:
                 db.executescript(
-                    "CREATE TABLE sessions(id TEXT); CREATE TABLE transcript(session TEXT,payload BLOB);"
+                    "CREATE TABLE sessions(id TEXT); CREATE TABLE "
+                    "transcript(session TEXT,payload BLOB);"
                 )
                 db.commit()
             before = database.read_bytes()

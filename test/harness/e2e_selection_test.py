@@ -3,14 +3,13 @@
 A daemon scenario cannot detect that the local gate omitted it.
 """
 
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
-import e2e_select  # noqa: E402
-
+import e2e_select
 
 PROMPT_VALUE_OWNERS = (
     (
@@ -42,7 +41,7 @@ class E2ESelectionTests(unittest.TestCase):
                 patch.object(
                     e2e_select,
                     "durations",
-                    return_value={name: 200 for name in required},
+                    return_value=dict.fromkeys(required, 200),
                 ),
             ):
                 selected, reasons = e2e_select.select([path])

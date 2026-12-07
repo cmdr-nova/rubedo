@@ -7,9 +7,9 @@ an exception it cannot act on. All of it is the kernel's own; the e2e
 versions ran each case through a daemon, a fake provider and a model turn.
 """
 
+import unittest
 from pathlib import Path
 from typing import Any, cast
-import unittest
 
 from kernel_owner_support import HostError, Kernel
 
@@ -37,7 +37,8 @@ class CellApiTest(unittest.TestCase):
             "except RuntimeError as error:\n"
             "    print(type(error).__name__, repr(str(error).splitlines()[0]))\n"
             "    print(repr(error.output))\n"
-            "print(repr(await run(sys.executable, '-c', program, '3').text(check=False)))\n"
+            "print(repr(await run(sys.executable, '-c', program, '3')"
+            ".text(check=False)))\n"
             # `await` takes the slice with it; the slice applies to the text.
             "print(repr(await run(sys.executable, '-c', program, '0').text()[-5:]))\n"
             "job = run(sys.executable, '-c', program, '3')\n"
@@ -105,11 +106,13 @@ class CellApiTest(unittest.TestCase):
             "try:\n"
             "    run('true', timeout=120000)\n"
             "except ValueError as error:\n"
-            "    assert 'seconds' in str(error) and 'milliseconds' in str(error), error\n"
+            "    assert 'seconds' in str(error) and "
+            "'milliseconds' in str(error), error\n"
             "try:\n"
             "    time.sleep(2)\n"
             "except PermissionError as error:\n"
-            "    assert 'run()' in str(error) and 'asyncio.sleep' in str(error), error\n"
+            "    assert 'run()' in str(error) and "
+            "'asyncio.sleep' in str(error), error\n"
             "time.sleep(0.01)\n"
             "await asyncio.sleep(0.01)\n"
             "print('api shapes ok')"
@@ -138,7 +141,8 @@ class CellApiTest(unittest.TestCase):
         (workspace / "sub" / "note.txt").write_text("inside\n")
         output = self.execute(
             "os.chdir('sub')\n"
-            "print(await run(sys.executable, '-c', 'import os; print(os.getcwd())').text())\n"
+            "print(await run(sys.executable, '-c', "
+            "'import os; print(os.getcwd())').text())\n"
             "print(files.read('note.txt'))"
         )
         self.assertIn(str((workspace / "sub").resolve()), output)
@@ -205,7 +209,8 @@ class BackgroundCellTest(unittest.TestCase):
 
     def test_a_cell_that_cancels_itself_leaves_the_kernel_running(self):
         cancelled = self.kernel.execute(
-            "own = next(c['id'] for c in await cells.list() if c['status'] == 'started')\n"
+            "own = next(c['id'] for c in await cells.list() "
+            "if c['status'] == 'started')\n"
             "print(await cells.cancel(own))"
         )
         self.assertEqual(cancelled["status"], "interrupted", cancelled)
@@ -239,7 +244,7 @@ class BackgroundCellTest(unittest.TestCase):
                 )
                 outcomes = [
                     self.kernel.wait_for(
-                        lambda f: f["type"] == "done" and f["id"] == cell
+                        lambda f, cell=cell: f["type"] == "done" and f["id"] == cell
                     )["status"]
                     for _ in range(2)
                 ]
@@ -307,7 +312,7 @@ class UnjournaledResultTest(unittest.TestCase):
         [wake] = [args for method, args in calls if method == "cells.completed"]
         self.assertIn(
             f"{cell}: status=ok, result not journaled",
-            cast(dict[str, Any], wake)["text"],
+            cast("dict[str, Any]", wake)["text"],
         )
         shown = kernel.execute(f"print(output.read({cell!r}))")["output"]
         self.assertIn("could not be journaled: journal write refused", shown)

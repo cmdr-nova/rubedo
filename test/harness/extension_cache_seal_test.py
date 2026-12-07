@@ -10,12 +10,12 @@ build that was sealed once.
 """
 
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))
@@ -119,18 +119,23 @@ class ExtensionCacheSealTest(unittest.TestCase):
             f"{{ok, Bytes}} = file:read_file({json.dumps(str(cache))}),"
             " {Key, {config, Extensions, Defaults}} = binary_to_term(Bytes),"
             ' Marked = [case element(2, E) of <<"view">> ->'
-            f" setelement(3, E, <<{json.dumps(mark)}>>); _ -> E end || E <- Extensions],"
+            f" setelement(3, E, <<{json.dumps(mark)}>>);"
+            " _ -> E end || E <- Extensions],"
             f" ok = file:write_file({json.dumps(str(cache))},"
             " term_to_binary({Key, {config, Marked, Defaults}})),"
         )
         home = self.out / "home"
         home.mkdir()
+        key_file = json.dumps(str(home / "code-cache/albedo/.extensions-key"))
         self.vm(
             'os:unsetenv("ALBEDO_PRELOAD"),'
-            f" nil = 'albedo@lifecycle@boot_code':prepare(<<{json.dumps(str(home))}/utf8>>),"
-            f" {{ok, _}} = file:read_file({json.dumps(str(home / 'code-cache/albedo/.extensions-key'))}),"
-            " {ok, {config, Loaded, _}} = 'albedo@composition@extension_cache':load(),"
-            f' [<<{json.dumps(mark)}>>] = [element(3, E) || E <- Loaded, element(2, E) =:= <<"view">>],'
+            " nil = 'albedo@lifecycle@boot_code':prepare("
+            f"<<{json.dumps(str(home))}/utf8>>),"
+            f" {{ok, _}} = file:read_file({key_file}),"
+            " {ok, {config, Loaded, _}} ="
+            " 'albedo@composition@extension_cache':load(),"
+            f" [<<{json.dumps(mark)}>>] ="
+            ' [element(3, E) || E <- Loaded, element(2, E) =:= <<"view">>],'
             " Albedo = code:lib_dir(albedo),"
             f" true = lists:prefix({json.dumps(str(home))}, Albedo),"
         )
@@ -162,7 +167,8 @@ class ExtensionCacheSealTest(unittest.TestCase):
         unreadable.chmod(0)
         self.vm(
             "{ok, _} = application:ensure_all_started(crypto),"
-            " {error, <<\"unreadable_build\">>} = 'albedo@lifecycle@build_identity':seal_build("
+            ' {error, <<"unreadable_build">>} ='
+            " 'albedo@lifecycle@build_identity':seal_build("
             f"<<{json.dumps(str(self.albedo))}/utf8>>),"
         )
         self.assertFalse((self.albedo / ".build-digest-v2").exists())

@@ -4,15 +4,15 @@ Run the cleanup script against private sleepers: daemon E2E cannot safely
 exercise a reaper that runs after those suites exit.
 """
 
-from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from snapshot_processes import unpack_darwin_argv, uses_snapshot  # noqa: E402
+from snapshot_processes import unpack_darwin_argv, uses_snapshot
 
 
 class ReapDaemonsTests(unittest.TestCase):

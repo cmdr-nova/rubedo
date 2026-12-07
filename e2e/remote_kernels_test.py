@@ -3,12 +3,13 @@
 The daemon's PATH holds a loopback ssh that runs each command locally under
 its own "remote" HOME, so remote paths, the staged bundle and the run
 directories are all distinct from the daemon's. Hosts named `oldhost`,
-`locked` and `gone` stand for an unsupported platform with old Python, a host that needs a
-person to sign in, and one that cannot be reached.
+`locked` and `gone` stand for an unsupported platform with old Python, a host that needs
+a person to sign in, and one that cannot be reached.
 """
 
 import ast
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -27,24 +28,22 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from memory_support import memory_dir
 from harness import (
-    Albedo,
-    alive,
-    wait_until,
-    Provider,
     ROOT,
+    Albedo,
+    Provider,
+    alive,
     exclusive,
     exclusive_class,
     operation_id,
     python,
-    text,
     system_prompt,
+    text,
+    wait_until,
 )
-
 from image_limits_test import png
 from kernel_support import MARKER, editable_daemon
-
+from memory_support import memory_dir
 
 FAKE_SSH = """#!/bin/sh
 printf '%s\\n' "$*" >> {log}
@@ -97,7 +96,8 @@ case "$target" in
 esac
 case "$*" in
   *albedo_gather.py*) [ -e {gather_down} ] && exit 1 ;;
-  *namespace.state.originals/*) [ -e {home}/corrupt-snapshot ] && echo truncated && exit 0 ;;
+  *namespace.state.originals/*) \
+[ -e {home}/corrupt-snapshot ] && echo truncated && exit 0 ;;
   *.part.*) [ -e {slow} ] && sleep 3 ;;
 esac
 path={path}
@@ -108,7 +108,8 @@ case "$target" in
 esac
 pythonpath=
 if [ -d "$home/pythonpath" ]; then pythonpath="$home/pythonpath"; fi
-exec env -i HOME="$home" PATH="$path" PYTHONPATH="$pythonpath" SHELL={bin}/loginsh /bin/sh -c "$*"
+exec env -i HOME="$home" PATH="$path" PYTHONPATH="$pythonpath" \
+SHELL={bin}/loginsh /bin/sh -c "$*"
 """
 
 # A login shell whose "profile" greets on stdout and stderr, as many do, and
@@ -341,7 +342,8 @@ class RemoteKernelTests(unittest.TestCase):
             ssh_config = app.root / "user-home" / ".ssh"
             ssh_config.mkdir(exist_ok=True)
             (ssh_config / "config").write_text(
-                "Host configured-box\n  User someone\nHost *\n  ServerAliveInterval 30\n"
+                "Host configured-box\n  User someone\nHost *\n"
+                "  ServerAliveInterval 30\n"
                 "Include extra.conf\n"
             )
             (ssh_config / "extra.conf").write_text("Host included-box other-*\n")
@@ -388,7 +390,8 @@ class RemoteKernelTests(unittest.TestCase):
         result = self.cell(
             session,
             "import os, sys\n"
-            "rem = await remote.connect('fakehost', python=sys.executable, modules=['run'])\n"
+            "rem = await remote.connect('fakehost', python=sys.executable, "
+            "modules=['run'])\n"
             "sentinel = 41\nos.getpid()",
         )
         kernel = int(result["value"])
@@ -494,7 +497,10 @@ class RemoteKernelTests(unittest.TestCase):
         remote = self.create(f"fakehost:{self.project}")["id"]
         result = self.cell(
             remote,
-            "try:\n    run('touch', 'forbidden')\nexcept PermissionError as e:\n    print(e)",
+            (
+                "try:\n    run('touch', 'forbidden')\nexcept PermissionError as e:\n"
+                "    print(e)"
+            ),
         )
         self.assertIn("DENIED", result["output"], result)
         self.assertFalse((self.project / "forbidden").exists())
@@ -513,15 +519,22 @@ class RemoteKernelTests(unittest.TestCase):
         session = self.create(f"fakehost:{self.project}")["id"]
         result = self.cell(
             session,
-            "import os, albedo_bundle\n(os.getcwd(), os.environ['HOME'], str(albedo_bundle.ROOT))",
+            (
+                "import os, albedo_bundle\n"
+                "(os.getcwd(), os.environ['HOME'], str(albedo_bundle.ROOT))"
+            ),
         )
         self.assertEqual(result["status"], "ok", result)
         cwd, home, bundle = eval(result["value"])
         self.assertEqual(os.path.realpath(cwd), os.path.realpath(self.project))
         self.assertEqual(home, str(self.remote_home))
         self.assertTrue(
-            bundle.startswith(f"{os.path.realpath(self.remote_home)}/.albedo-remote/")
-            or bundle.startswith(f"{self.remote_home}/.albedo-remote/"),
+            bundle.startswith(
+                (
+                    f"{os.path.realpath(self.remote_home)}/.albedo-remote/",
+                    f"{self.remote_home}/.albedo-remote/",
+                )
+            ),
             bundle,
         )
         # The model is told where it runs.
@@ -544,7 +557,8 @@ class RemoteKernelTests(unittest.TestCase):
             "import sys, dill, ambient_fixture\n"
             "from pathlib import Path\n"
             "assert Path(dill.__file__).is_relative_to(sys.prefix), dill.__file__\n"
-            "(ambient_fixture.value, (await run('printenv', 'PYTHONPATH').text()).strip())",
+            "(ambient_fixture.value, (await run('printenv', "
+            "'PYTHONPATH').text()).strip())",
         )
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(result["value"], repr(("project import", str(ambient))))
@@ -558,7 +572,8 @@ class RemoteKernelTests(unittest.TestCase):
             "import pydantic\n"
             "from pydantic import BaseModel, Field, ValidationError\n"
             "assert pydantic.VERSION.startswith('2.'), pydantic.VERSION\n"
-            "assert Path(pydantic.__file__).is_relative_to(Path(sys.prefix).resolve()), pydantic.__file__\n"
+            "assert Path(pydantic.__file__).is_relative_to(Path(sys.prefix).resolve()),"
+            " pydantic.__file__\n"
             "class Item(BaseModel):\n"
             "    name: str\n"
             "    count: int = Field(ge=0)\n"
@@ -728,7 +743,10 @@ class RemoteKernelTests(unittest.TestCase):
 
         after = self.cell(
             session,
-            "check = await run('printf', 'alive').text()\n(survivor, os.getpid(), check)",
+            (
+                "check = await run('printf', 'alive').text()\n"
+                "(survivor, os.getpid(), check)"
+            ),
         )
         self.assertEqual(after["status"], "ok", after)
         self.assertEqual(after["value"], f"(41, {first['value']}, 'alive')")
@@ -1090,7 +1108,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertEqual(started["status"], "ok", started)
 
         def cleanup():
-            try:
+            with contextlib.suppress(Exception):
                 self.cell(
                     session,
                     "try:\n"
@@ -1110,13 +1128,9 @@ class RemoteKernelTests(unittest.TestCase):
                     "except Exception:\n"
                     "    pass\n",
                 )
-            except Exception:
-                pass
             for pid in processes("sleep 8892") + processes("sleep 8893"):
-                try:
+                with contextlib.suppress(OSError):
                     os.kill(pid, signal.SIGKILL)
-                except OSError:
-                    pass
 
         self.addCleanup(cleanup)
 
@@ -1273,7 +1287,9 @@ class RemoteKernelTests(unittest.TestCase):
         for key in ("languages", "more"):
             self.assertEqual(remote_preview[key], local_preview[key])
         self.assertEqual(len(remote_preview["tree"]), len(local_preview["tree"]))
-        for remote_row, local_row in zip(remote_preview["tree"], local_preview["tree"]):
+        for remote_row, local_row in zip(
+            remote_preview["tree"], local_preview["tree"], strict=True
+        ):
             self.assertEqual(
                 remote_row["location"], "fakehost:" + local_row["location"]
             )
@@ -1291,7 +1307,7 @@ class RemoteKernelTests(unittest.TestCase):
             )
             self.assertEqual(len(remote_row["children"]), len(local_row["children"]))
             for remote_child, local_child in zip(
-                remote_row["children"], local_row["children"]
+                remote_row["children"], local_row["children"], strict=True
             ):
                 self.assertEqual(
                     remote_child["location"], "fakehost:" + local_child["location"]
@@ -1452,7 +1468,8 @@ class RemoteKernelTests(unittest.TestCase):
         skill = self.project / ".agents" / "skills" / "far-skill"
         skill.mkdir(parents=True)
         (skill / "SKILL.md").write_text(
-            "---\nname: far-skill\ndescription: a skill that lives on the host\n---\nbody\n"
+            "---\nname: far-skill\ndescription: a skill that lives on the host\n"
+            "---\nbody\n"
         )
         session = self.create(f"fakehost:{self.project}")["id"]
         self.app.prompt(session, "hello").close()

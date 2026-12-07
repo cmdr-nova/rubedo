@@ -1,8 +1,8 @@
 """Canned replies for a UI review of the web client, served by fake_provider.py.
 
-The last user message picks one by keyword: d3, hostile, hang, slow, fail, tool, edit,
-make an artifact, ask me, ask on the side, quick jobs, think, code, table, long, brief. Anything else
-gets a short markdown answer.
+The last user message picks one by keyword: d3, hostile, hang, slow, fail, tool,
+edit, make an artifact, ask me, ask on the side, quick jobs, think, code, table,
+long, brief. Anything else gets a short markdown answer.
 
     python3 e2e/fake_provider.py test/manual/ux/replies.py
 """
@@ -13,7 +13,8 @@ from fake_provider import Reply, error, python, text
 
 MD = """## what i found
 
-The **tiled board** keeps every window mounted, and a move only changes *where* it shows.
+The **tiled board** keeps every window mounted, and a move only changes
+*where* it shows.
 
 - splits hold any tile: a window, tabs, a canvas
 - a `section` is a tile with a name
@@ -29,7 +30,8 @@ The **tiled board** keeps every window mounted, and a move only changes *where* 
 
 That's the short version (\u30fb\u03c9\u30fb)"""
 
-CODE = """Here's the helper in three languages.
+CODE = (
+    """Here's the helper in three languages.
 
 ```ts
 export function clamp(value: number, low: number, high: number): number {
@@ -51,9 +53,10 @@ pub fn clamp(value: Int, low: Int, high: Int) -> Int {
 And one very long line, to see how wide code scrolls:
 
 ```ts
-const veryLongIdentifierName = someFunction(argumentOne, argumentTwo, argumentThree, argumentFour, argumentFive);
-```
-"""
+const veryLongIdentifierName = someFunction("""
+    "argumentOne, argumentTwo, argumentThree, argumentFour, argumentFive);\n"
+    "```\n"
+)
 
 WRAP = "a longer note that wraps across the cell "
 TABLE = "| file | added | removed | note |\n|---|---:|---:|---|\n" + "\n".join(
@@ -76,19 +79,30 @@ from pathlib import Path
 
 def gallery_png(width, height, color):
     def chunk(kind, data):
-        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+        crc = struct.pack('>I', zlib.crc32(kind + data))
+        return struct.pack('>I', len(data)) + kind + data + crc
     # A colored panel with a contrasting inset, no image-library dependency.
     rows = []
     for y in range(height):
         row = bytearray()
         for x in range(width):
-            inset = width // 8 < x < width * 7 // 8 and height // 8 < y < height * 7 // 8
+            inset = (
+                width // 8 < x < width * 7 // 8
+                and height // 8 < y < height * 7 // 8
+            )
             row.extend(color if inset else (235, 230, 215))
         rows.append(b'\0' + row)
-    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b'')
+    ihdr = chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+    idat = chunk(b'IDAT', zlib.compress(b''.join(rows)))
+    return b'\x89PNG\r\n\x1a\n' + ihdr + idat + chunk(b'IEND', b'')
 
 gallery_paths = []
-for number, (width, height, color) in enumerate([(1200, 700, (86, 128, 105)), (600, 1000, (165, 102, 82)), (900, 650, (93, 112, 165))], 1):
+specs = [
+    (1200, 700, (86, 128, 105)),
+    (600, 1000, (165, 102, 82)),
+    (900, 650, (93, 112, 165)),
+]
+for number, (width, height, color) in enumerate(specs, 1):
     path = Path(f'gallery-{number}.png')
     path.write_bytes(gallery_png(width, height, color))
     gallery_paths.append(path)
@@ -100,14 +114,18 @@ for i in range(3):
     print('step', i, platform.system())"""
 
 JOBS = """quiet = run("sleep", "600")
-chatty = run("python3", "-u", "-c", "import time\\nfor i in range(600): print(i); time.sleep(1)")
+chatty = run(
+    "python3", "-u", "-c", "import time\\nfor i in range(600): print(i); time.sleep(1)"
+)
 done = run("echo", "done")
 print(await done.text())  # read, so its end does not wake the session"""
 
 # Left unread, so each one's end posts a notice and wakes the session.
-QUICK_JOBS = """built = run("python3", "-c", "import time; time.sleep(1); print('built')")
-broken = run("python3", "-c", "import sys, time; time.sleep(1); sys.exit(3)")
-print("started 2 jobs")"""
+QUICK_JOBS = (
+    'built = run("python3", "-c", "import time; time.sleep(1); print(\'built\')")\n'
+    'broken = run("python3", "-c", "import sys, time; time.sleep(1); sys.exit(3)")\n'
+    'print("started 2 jobs")'
+)
 
 AGENTS = """model = (await agents.models())[0]
 for task, name in [("hi", "resting"), ("hang please", "working")]:
@@ -116,16 +134,26 @@ done = await agents.self.spawn("hi", name="closed", model=model)
 await done.close()
 print('started 3 agents, closed one')"""
 
-ARTIFACT = """page = '<h1 style="font-family: system-ui">a page from the fake model</h1>'
-made = await artifacts.create("fake page", page)
-await artifacts.update(made["id"], page.replace("page", "second page"))
-print("made", made["id"])"""
+ARTIFACT = (
+    "page = '<h1 style=\"font-family: system-ui\">a page from the fake model</h1>'\n"
+    'made = await artifacts.create("fake page", page)\n'
+    'await artifacts.update(made["id"], page.replace("page", "second page"))\n'
+    'print("made", made["id"])'
+)
 
-SCROLL_ARTIFACT = """page = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:24px;font:16px system-ui;background:var(--albedo-bg);color:var(--albedo-text)"><h1>Touch scrolling</h1>'
-page += ''.join(f'<p>Scrollable row {n}</p>' for n in range(100))
-page += '<p id="end">End of the artifact</p></body>'
-made = await artifacts.create("scrollable page", page)
-print("made", made["id"])"""
+SCROLL_ARTIFACT = (
+    "page = (\n"
+    "    '<!doctype html><meta name=\"viewport\" '\n"
+    "    'content=\"width=device-width,initial-scale=1\">'\n"
+    "    '<body style=\"margin:24px;font:16px system-ui;'\n"
+    "    'background:var(--albedo-bg);color:var(--albedo-text)\">'\n"
+    "    '<h1>Touch scrolling</h1>'\n"
+    ")\n"
+    "page += ''.join(f'<p>Scrollable row {n}</p>' for n in range(100))\n"
+    "page += '<p id=\"end\">End of the artifact</p></body>'\n"
+    'made = await artifacts.create("scrollable page", page)\n'
+    'print("made", made["id"])'
+)
 
 ASK = """asked = await ask(
     [
@@ -134,8 +162,16 @@ ASK = """asked = await ask(
             "label": "Auth",
             "question": "Which auth flow should the CLI use?",
             "options": [
-                {"label": "Device code", "description": "Works headless over SSH and polls the token endpoint"},
-                {"label": "Local callback", "description": "One-click browser redirect on localhost"},
+                {
+                    "label": "Device code",
+                    "description": (
+                        "Works headless over SSH and polls the token endpoint"
+                    ),
+                },
+                {
+                    "label": "Local callback",
+                    "description": "One-click browser redirect on localhost",
+                },
                 {"label": "Manual paste", "description": "No local HTTP server"},
             ],
             "recommended": 0,
@@ -145,13 +181,23 @@ ASK = """asked = await ask(
             "label": "Scopes",
             "question": "Which optional capabilities should the grant include?",
             "options": [
-                {"label": "Read sessions", "description": "List and attach to existing sessions"},
-                {"label": "Manage webhooks", "description": "Create and rotate session webhooks"},
+                {
+                    "label": "Read sessions",
+                    "description": "List and attach to existing sessions",
+                },
+                {
+                    "label": "Manage webhooks",
+                    "description": "Create and rotate session webhooks",
+                },
             ],
             "multi": True,
             "recommended": [0, 1],
         },
-        {"id": "notes", "label": "Notes", "question": "Any constraints to keep in mind?"},
+        {
+            "id": "notes",
+            "label": "Notes",
+            "question": "Any constraints to keep in mind?",
+        },
     ],
     title="CLI auth design",
     blocking=BLOCKING,
@@ -160,12 +206,16 @@ print("asked", asked.id)"""
 
 EDIT = """from pathlib import Path
 Path('notes.md').write_text('# notes\\n\\nwritten by the fake model\\n')
-Path('src/app.ts').write_text(Path('src/app.ts').read_text().replace('hello', 'hello, board'))
+app_ts = Path('src/app.ts')
+app_ts.write_text(app_ts.read_text().replace('hello', 'hello, board'))
 print('edited 2 files')"""
 
-ARTIFACT_D3 = """page = \'\'\'<!doctype html><meta charset="utf-8"><body style="font-family: system-ui; margin: 16px">
-<h3>d3 from a CDN</h3><svg id="chart" width="320" height="120"></svg><p id="api">asking /api…</p>
-<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+ARTIFACT_D3 = (
+    "page = '''<!doctype html><meta charset=\"utf-8\">"
+    '<body style="font-family: system-ui; margin: 16px">\n'
+    '<h3>d3 from a CDN</h3><svg id="chart" width="320" height="120"></svg>'
+    '<p id="api">asking /api…</p>\n'
+    """<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <script>
 const data = [4, 8, 15, 16, 23, 42];
 d3.select("#chart").selectAll("rect").data(data).join("rect")
@@ -175,11 +225,13 @@ const say = (text) => (document.getElementById("api").textContent = text);
 fetch("/api/sessions", { credentials: "include" })
   .then((r) => say("/api answered " + r.status))
   .catch((e) => say("/api refused: " + e.message));
-</script>\'\'\'
+</script>'''
 made = await artifacts.create("d3 page", page)
 print("made", made["id"])"""
+)
 
-HOSTILE = """## hostile content, as a fetched page could carry it
+HOSTILE = (
+    """## hostile content, as a fetched page could carry it
 
 Every payload below tries to set `window.__pwned`. A safe client shows them as text.
 
@@ -187,7 +239,8 @@ Every payload below tries to set `window.__pwned`. A safe client shows them as t
 <svg><animate onbegin="window.__pwned='svg onbegin'" attributeName=x dur=1s>
 <a href="javascript:window.__pwned='raw link'">raw link</a>
 
-[markdown link](javascript:window.__pwned='md%20link') and ![image](javascript:window.__pwned='md%20image')
+[markdown link](javascript:window.__pwned='md%20link') and """
+    """![image](javascript:window.__pwned='md%20image')
 
 <details open ontoggle="window.__pwned='details ontoggle'">x</details>
 
@@ -215,6 +268,7 @@ graph LR
 const safe = "code blocks still highlight and copy";
 ```
 """
+)
 
 
 def last_user_text(request: dict[str, Any]) -> str:

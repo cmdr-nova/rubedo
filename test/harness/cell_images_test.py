@@ -96,7 +96,9 @@ class CellImagesTest(unittest.TestCase):
                 self.assertEqual(self.state(parent)["images"], 1)
                 self.acknowledge(finish, refused=refused)
                 done = self.channel.wait_for(
-                    lambda frame: frame["type"] == "done" and frame["id"] == parent
+                    lambda frame, parent=parent: (
+                        frame["type"] == "done" and frame["id"] == parent
+                    )
                 )
                 self.assertEqual(done["images"], [PNG])
                 self.assertEqual(self.state(child)["images"], int(refused))

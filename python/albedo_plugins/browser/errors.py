@@ -1,7 +1,5 @@
 """Errors expose data rather than requiring agents to parse exception prose."""
 
-from __future__ import annotations
-
 
 class BrowserError(Exception):
     kind = "browser_error"

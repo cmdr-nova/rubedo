@@ -1,13 +1,17 @@
-"""Bounded frame capture and reference construction. Page owns retention and lifetime."""
-
-from __future__ import annotations
+"""Bounded frame capture and reference construction. Page owns retention and
+lifetime."""
 
 from dataclasses import dataclass
 from typing import Any
 
-from .errors import ProtocolError
-from .transport import CDPSession, JSON
-from .observation import Node, attributes_from_snapshot, ax_properties, walk_ax
+from albedo_plugins.browser.errors import ProtocolError
+from albedo_plugins.browser.observation import (
+    Node,
+    attributes_from_snapshot,
+    ax_properties,
+    walk_ax,
+)
+from albedo_plugins.browser.transport import JSON, CDPSession
 
 
 @dataclass

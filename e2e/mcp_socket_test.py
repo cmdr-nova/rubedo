@@ -7,11 +7,19 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from typing import Any
 from pathlib import Path
+from typing import Any
 
-from harness import Albedo, Provider, cell_output, exclusive, mcp_call, mcp_operations
-from harness import text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    cell_output,
+    exclusive,
+    mcp_call,
+    mcp_operations,
+    text,
+    wait_until,
+)
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 

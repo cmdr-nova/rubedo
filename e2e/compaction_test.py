@@ -11,16 +11,15 @@ from harness import (
     Albedo,
     Provider,
     Reply,
+    conversation,
     error,
     exclusive,
     latest_user,
     operation_id,
     python,
     text,
-    conversation,
+    wait_until,
 )
-from harness import wait_until
-
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
 SHOWN = "iVBORw0KGgoAAAANSUhEUgAAABEAAAADCAIAAAD6EXM9AAAAAElFTkSuQmCC"

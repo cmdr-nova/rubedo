@@ -13,13 +13,13 @@ RSS is sampled every 5 ms; Linux /proc is required for memory measurements.
 import argparse
 import json
 import os
-from pathlib import Path
 import platform
 import statistics
 import sys
 import threading
 import time
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import harness
@@ -238,8 +238,13 @@ def main():
                         "attach_samples": args.samples,
                         "throughput_trials": args.trials,
                         "rss_sample_ms": 5,
-                        "actor_memory": "after GC, outside timed HTTP and throughput trials",
-                        "hydrated_latency": "HTTP snapshot plus all active reference pages; baseline has no prefix",
+                        "actor_memory": (
+                            "after GC, outside timed HTTP and throughput trials"
+                        ),
+                        "hydrated_latency": (
+                            "HTTP snapshot plus all active reference pages; "
+                            "baseline has no prefix"
+                        ),
                     },
                     "rss_peak_kib": {
                         label: sampler.peak_kib for label, sampler in samplers.items()

@@ -2,11 +2,11 @@
 
 import json
 import os
-from pathlib import Path
 import unittest
+from pathlib import Path
 
+from harness import ROOT, Albedo, Provider, Reply, exclusive
 from inspect_support import Inspection
-from harness import Albedo, Provider, Reply, ROOT, exclusive
 
 
 # exclusive: enables daemon inspection and global rolling settings

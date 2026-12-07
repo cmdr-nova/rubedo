@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import base64
 import builtins
 import os
@@ -59,7 +57,7 @@ class Discord:
         if not text and not paths:
             raise ValueError("send needs text or files")
         value = cast(
-            dict[str, object],
+            "dict[str, object]",
             await host(
                 "discord.send",
                 {
@@ -85,7 +83,7 @@ class Discord:
             raise ValueError("dm needs text or files")
         return Record(
             cast(
-                dict[str, object],
+                "dict[str, object]",
                 await host("discord.dm", {"user": user, "text": text, "files": paths}),
             )
         )
@@ -115,7 +113,7 @@ class Discord:
         }
         if title is not None:
             payload["title"] = title
-        return wrap_set(cast(dict[str, object], await host("discord.ask", payload)))
+        return wrap_set(cast("dict[str, object]", await host("discord.ask", payload)))
 
     async def history(
         self, channel: str, limit: int = 20, before: str | int | None = None
@@ -127,7 +125,9 @@ class Discord:
             "discord.history",
             {"channel": channel, "limit": limit, "before": written(before)},
         )
-        return [Record(item) for item in cast(builtins.list[dict[str, object]], items)]
+        return [
+            Record(item) for item in cast("builtins.list[dict[str, object]]", items)
+        ]
 
     async def show_media(self, ref: str, *, fps: float | None = None) -> Text:
         """Attach one Discord media ref to the running cell's result, without
@@ -141,7 +141,7 @@ class Discord:
             raise RuntimeError("this kernel does not support discord media previews")
         cell_id = active_media_cell()
         media = cast(
-            HostMedia,
+            "HostMedia",
             await host("discord.show_media", {"cell_id": cell_id, "ref": ref}),
         )
         return Text(attach_host_media(cell_id, media, fps))
@@ -158,7 +158,7 @@ class Discord:
         offset = 0
         while True:
             page = cast(
-                dict[str, object],
+                "dict[str, object]",
                 await host("discord.fetch_media", {"ref": ref, "offset": offset}),
             )
             data = page.get("data")
@@ -168,10 +168,11 @@ class Discord:
             next_offset = page.get("next_offset")
             if next_offset is None:
                 return b"".join(pages)
-            offset = cast(int, next_offset)
+            offset = cast("int", next_offset)
 
     async def react(self, channel: str, message: str | int, emoji: str) -> None:
-        """React to a message number with a unicode emoji, or name:id for a custom one."""
+        """React to a message number with a unicode emoji, or name:id for a
+        custom one."""
         await host(
             "discord.react",
             {"channel": channel, "message": str(message), "emoji": emoji},
@@ -180,11 +181,13 @@ class Discord:
     async def channels(self) -> builtins.list[Record]:
         """Channels the bot sees: handle, name, guild, delivery, mentions_only."""
         items = await host("discord.channels", {})
-        return [Record(item) for item in cast(builtins.list[dict[str, object]], items)]
+        return [
+            Record(item) for item in cast("builtins.list[dict[str, object]]", items)
+        ]
 
     async def status(self) -> Record:
         """The bot's name, state, detail, user, owner and invite_url."""
-        return Record(cast(dict[str, object], await host("discord.status", {})))
+        return Record(cast("dict[str, object]", await host("discord.status", {})))
 
 
 class DiscordError(HostError):

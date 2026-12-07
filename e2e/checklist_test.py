@@ -9,11 +9,11 @@ session, prepared into its composition and reached from a live kernel, so
 only the real daemon shows it. The move needs a second daemon."""
 
 import ast
-from contextlib import closing
 import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from _transfer_support import (

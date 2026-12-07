@@ -1,22 +1,22 @@
-"""Count TCP payload bytes without changing requests; replay recorded or generated SSE."""
-
-from __future__ import annotations
+"""Count TCP payload bytes without changing requests; replay recorded or
+generated SSE."""
 
 import base64
 import gzip
 import hashlib
-from datetime import datetime, timezone
-import re
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from pathlib import Path
+import re
 import select
 import socket
 import socketserver
 import threading
-from urllib.parse import urlsplit
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, override
+from urllib.parse import urlsplit
+
 from safety import SecretScanner
 
 
@@ -143,9 +143,7 @@ class Recordings:
         saved = {} if self.record else json.loads(path.read_text())
         self.responses = saved.get("responses", [])
         self.synthetic = saved.get("synthetic", False)
-        self.recorded_at = saved.get(
-            "recorded_at", datetime.now(timezone.utc).isoformat()
-        )
+        self.recorded_at = saved.get("recorded_at", datetime.now(UTC).isoformat())
         self.stale_turns = []
         self.index = 0
         self.turn = 0

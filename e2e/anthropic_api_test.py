@@ -8,8 +8,8 @@ The tests change global profiles and accounts, so each has a private daemon.
 import json
 import os
 import unittest
-import urllib.parse
 import urllib.error
+import urllib.parse
 
 from _anthropic_api_support import Gateway, cached_messages, redacted_tool
 from harness import (
@@ -569,7 +569,7 @@ class AnthropicApiTests(unittest.TestCase):
                 session = app.session(name="invalid credential regression")
                 app.prompt(session, "say ok").close()
 
-                def failed():
+                def failed(session=session):
                     snapshot = self.read(app, f"/sessions/{session}?tail=0")
                     return snapshot["status"]["blocking_reason"] or [
                         line

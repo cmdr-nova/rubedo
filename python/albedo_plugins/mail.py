@@ -1,8 +1,6 @@
 """mail.submit: one letter from this session to another. The daemon derives
 the sender, resolves the name, stores the letter, and delivers it."""
 
-from __future__ import annotations
-
 from typing import cast
 
 import albedo_hook as hook
@@ -35,7 +33,8 @@ class Mail:
         target = getattr(to, "id", to)
         if not isinstance(target, str) or not target.strip():
             raise TypeError(
-                'mail.submit(to, body): to is "parent", a name, a session id, or an agent handle'
+                'mail.submit(to, body): to is "parent", a name, '
+                "a session id, or an agent handle"
             )
         if not isinstance(body, str):
             raise TypeError(
@@ -44,7 +43,7 @@ class Mail:
         payload: dict[str, object] = {"to": target.strip(), "body": body}
         if blocker:
             payload["blocker"] = True
-        return Receipt(cast(dict[str, object], await host("mail.submit", payload)))
+        return Receipt(cast("dict[str, object]", await host("mail.submit", payload)))
 
     @hook.reported("mail.request", {"to": "to", "body": "body"})
     async def request(self, to: object, body: str) -> Receipt:
@@ -58,18 +57,19 @@ class Mail:
             raise TypeError("mail.request(to, body) takes a target and string body")
         return Receipt(
             cast(
-                dict[str, object],
+                "dict[str, object]",
                 await host("mail.request", {"to": target.strip(), "body": body}),
             )
         )
 
     async def open(self) -> Record:
         """Return {owed, awaiting} open request summaries."""
-        return Record(cast(dict[str, object], await host("mail.open", {})))
+        return Record(cast("dict[str, object]", await host("mail.open", {})))
 
     def read(self, *_: object, **__: object) -> None:
         raise AttributeError(
-            "there is no mail.read: letters to you arrive in your conversation as <mail> blocks"
+            "there is no mail.read: letters to you arrive in your conversation "
+            "as <mail> blocks"
         )
 
 

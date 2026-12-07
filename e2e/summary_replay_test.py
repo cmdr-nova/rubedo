@@ -18,11 +18,11 @@ from harness import (
     Albedo,
     Provider,
     Reply,
+    conversation,
     exclusive,
     python,
-    text,
     system_prompt,
-    conversation,
+    text,
 )
 
 LEAF = "Write the memory of one stretch of this conversation"
@@ -115,7 +115,8 @@ SHOW_NOISE = (
     "import os, struct, zlib\n"
     "def chunk(kind, data):\n"
     "    body = kind + data\n"
-    "    return struct.pack('>I', len(data)) + body + struct.pack('>I', zlib.crc32(body))\n"
+    "    return struct.pack('>I', len(data)) + body + struct.pack('>I', "
+    "zlib.crc32(body))\n"
     "raw = b''.join(b'\\0' + os.urandom(1200) for _ in range(400))\n"
     "show_image(b'\\x89PNG\\r\\n\\x1a\\n'\n"
     "    + chunk(b'IHDR', struct.pack('>IIBBBBB', 400, 400, 8, 2, 0, 0, 0))\n"

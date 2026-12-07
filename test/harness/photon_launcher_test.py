@@ -5,15 +5,13 @@ GRPC_DEFAULT_SSL_ROOTS_FILE_PATH when SSL_CERT_FILE is empty, or failing to
 propagate a non-empty SSL_CERT_FILE into the exec'd albedo-photon process.
 """
 
-from __future__ import annotations
-
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "python" / "albedo_photon.py"

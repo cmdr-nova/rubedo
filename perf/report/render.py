@@ -1,21 +1,19 @@
 """Build the perf site, one static app that reads every run from okami.mom's records."""
 
-from __future__ import annotations
-
 import argparse
 import hashlib
 import html
 import http.server
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 from typing import override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from safety import SecretScanner  # noqa: E402
+from records import COLLECTION, DID
 
-from records import COLLECTION, DID  # noqa: E402
+from safety import SecretScanner
 
 SCANNER = SecretScanner()
 
@@ -72,7 +70,8 @@ def page(config, assets_version):
 <title>albedo perf</title><link rel="stylesheet" href="/style.css?v={v}">
 </head><body><div id="app"></div>
 <noscript><main><p>This page draws albedo's perf runs from the
-<code>{html.escape(COLLECTION)}</code> records in okami.mom's repo and needs JavaScript.</p></main></noscript>
+<code>{html.escape(COLLECTION)}</code> records in okami.mom's repo
+and needs JavaScript.</p></main></noscript>
 <script type="application/json" id="config">{payload}</script>
 <script src="{ECHARTS}" integrity="{ECHARTS_SRI}" crossorigin="anonymous"></script>
 <script src="/routes.js?v={v}"></script><script src="/app.js?v={v}"></script>
@@ -104,7 +103,8 @@ def build_site(directory, did=DID, pds=None):
 
 
 def serve(directory, port):
-    """Serve a built site locally, answering unknown paths with index.html as wisp does."""
+    """Serve a built site locally, answering unknown paths with index.html as wisp
+    does."""
     directory = Path(directory)
 
     class Handler(http.server.SimpleHTTPRequestHandler):

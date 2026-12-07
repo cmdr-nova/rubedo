@@ -1,13 +1,13 @@
 """Admission and consumption failures leave recoverable, atomic identified decisions."""
 
 import base64
-from contextlib import closing, contextmanager
 import json
 import random
-import struct
-import zlib
 import sqlite3
+import struct
 import urllib.error
+import zlib
+from contextlib import closing, contextmanager
 
 from harness import exclusive, operation_id
 from image_limits_test import png
@@ -43,7 +43,8 @@ class OperationLifecycleTests(InputScenario):
         with self.database() as database:
             before = database.execute("SELECT count(*) FROM sessions").fetchone()[0]
             database.execute(
-                "CREATE TRIGGER fail_creation BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'fixture'); END"
+                "CREATE TRIGGER fail_creation BEFORE INSERT ON sessions BEGIN "
+                "SELECT RAISE(ABORT,'fixture'); END"
             )
         with self.assertRaises(urllib.error.HTTPError):
             self.create(session_id, intent)
@@ -79,7 +80,8 @@ class OperationLifecycleTests(InputScenario):
         }
         with self.database() as database:
             database.execute(
-                "CREATE TRIGGER fail_consumption BEFORE INSERT ON submission_events BEGIN SELECT RAISE(ABORT,'fixture'); END"
+                "CREATE TRIGGER fail_consumption BEFORE INSERT ON "
+                "submission_events BEGIN SELECT RAISE(ABORT,'fixture'); END"
             )
         accepted = self.put_input(session, input_id, intent)
         self.assertEqual(accepted["admission"], "accepted")
@@ -87,7 +89,10 @@ class OperationLifecycleTests(InputScenario):
         with self.database() as database:
             self.assertEqual(
                 database.execute(
-                    "SELECT count(*) FROM mail WHERE id=? AND delivered_at IS NULL AND dropped_at IS NULL",
+                    (
+                        "SELECT count(*) FROM mail WHERE id=? AND delivered_at IS NULL "
+                        "AND dropped_at IS NULL"
+                    ),
                     (input_id,),
                 ).fetchone()[0],
                 1,
@@ -242,10 +247,12 @@ class OperationLifecycleTests(InputScenario):
         input_id = operation_id()
         with self.database() as database:
             database.execute(
-                "CREATE TRIGGER hold_consumption BEFORE INSERT ON transcript WHEN NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
+                "CREATE TRIGGER hold_consumption BEFORE INSERT ON transcript WHEN "
+                "NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
             )
             database.execute(
-                "CREATE TRIGGER fail_cancellation BEFORE UPDATE ON operations WHEN NEW.delivery='cancelled' BEGIN SELECT RAISE(ABORT,'fixture'); END"
+                "CREATE TRIGGER fail_cancellation BEFORE UPDATE ON operations WHEN "
+                "NEW.delivery='cancelled' BEGIN SELECT RAISE(ABORT,'fixture'); END"
             )
         self.put_input(session, input_id, {"kind": "message", "text": "never opens"})
         resource = f"/sessions/{session}/inputs/{input_id}/cancel"
@@ -257,9 +264,11 @@ class OperationLifecycleTests(InputScenario):
                 blocked = database.execute(
                     "SELECT blocking_reason FROM operations WHERE id=?", (input_id,)
                 ).fetchone()[0]
-            with self.assertRaises(urllib.error.HTTPError):
-                with self.app.api(resource, {}) as response:
-                    self.fail(json.load(response)["result"])
+            with (
+                self.assertRaises(urllib.error.HTTPError),
+                self.app.api(resource, {}) as response,
+            ):
+                self.fail(json.load(response)["result"])
             if blocked is not None:
                 break
         with self.database() as database:

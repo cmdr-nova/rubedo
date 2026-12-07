@@ -1,16 +1,12 @@
 """Transcript paging and what the transcript keeps, through the real daemon."""
 
-from contextlib import closing
-from dataclasses import dataclass
 import http.client
 import http.server
-from collections.abc import Callable
 import json
 import os
-from pathlib import Path
 import resource
-import shutil
 import shlex
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -19,10 +15,12 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
+from collections.abc import Callable
+from contextlib import closing, suppress
+from dataclasses import dataclass
+from pathlib import Path
 
 import harness
-
-from inspect_support import Inspection
 from harness import (
     Albedo,
     Provider,
@@ -33,6 +31,7 @@ from harness import (
     python,
     text,
 )
+from inspect_support import Inspection
 
 # More client connections than a macOS shell's default open-file limit.
 CONNECTIONS = 300
@@ -74,7 +73,7 @@ def held_catalog():
     released = threading.Event()
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, format, *args):
+        def log_message(self, *args, **kwargs):
             pass
 
         def do_GET(self):
@@ -199,7 +198,8 @@ class DaemonTest(unittest.TestCase):
             wrapper = directory / "python3"
             wrapper.write_text(
                 "#!/bin/sh\n"
-                f"printf '%s\\n' \"$*\" >> {shlex.quote(str(app.root / 'python-calls'))}\n"
+                "printf '%s\\n' \"$*\" >> "
+                f"{shlex.quote(str(app.root / 'python-calls'))}\n"
                 f'exec {shlex.quote(original)} "$@"\n'
             )
             wrapper.chmod(0o755)
@@ -688,20 +688,16 @@ class DaemonTest(unittest.TestCase):
             pid, port = app.connection["pid"], app.connection["port"]
             flood = []
             for _ in range(CONNECTIONS):
-                try:
+                with suppress(OSError):
                     flood.append(
                         socket.create_connection(("127.0.0.1", port), timeout=20)
                     )
-                except OSError:
-                    pass
             # Nothing the daemon sends ends these sockets: each one ends when
             # the restarted listener's tree drops the connection it accepted,
             # or resets the one still waiting in its old socket's backlog.
             for connection in flood:
-                try:
+                with suppress(ConnectionResetError):
                     self.assertEqual(connection.recv(1), b"")
-                except ConnectionResetError:
-                    pass
                 connection.close()
 
             record = json.loads((app.home / "daemon.json").read_text())

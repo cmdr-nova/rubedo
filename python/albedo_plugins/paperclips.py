@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import builtins
 from typing import cast
 
@@ -38,17 +36,17 @@ class Paperclips:
                 "title": title,
             },
         )
-        return Vent(cast(dict[str, object], value))
+        return Vent(cast("dict[str, object]", value))
 
     async def list(self, limit: int = 20) -> builtins.list[Vent]:
         """Recent vents from every session, newest first."""
         value = await host("paperclips.list", {"limit": limit})
-        return [Vent(item) for item in cast(builtins.list[dict[str, object]], value)]
+        return [Vent(item) for item in cast("builtins.list[dict[str, object]]", value)]
 
     async def resolve(self, id: int, note: str) -> Vent:
         """Close an open or acknowledged vent your change fixed."""
         value = await host("paperclips.resolve", {"id": id, "note": note})
-        return Vent(cast(dict[str, object], value))
+        return Vent(cast("dict[str, object]", value))
 
 
 def setup(api: PythonApi) -> dict[str, object]:

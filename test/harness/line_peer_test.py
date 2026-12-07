@@ -4,12 +4,12 @@ The contracts start their peers once per class and close them in cleanup, so
 only a direct test of the shared helper can plant a peer that never exits.
 """
 
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from contract.support import ROOT, LinePeer  # noqa: E402
+from contract.support import ROOT, LinePeer
 
 
 class LinePeerTest(unittest.TestCase):

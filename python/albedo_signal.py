@@ -8,9 +8,8 @@ for a remote kernel's processes); one JSON object on stdout carries the
 verdict.
 """
 
-from __future__ import annotations
-
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -46,10 +45,8 @@ def target(spec: object) -> albedo_proc.Group:
     leader = spec.get("leader")
     whole = isinstance(pgid, int)
     if not whole:
-        try:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             whole = os.getpgid(operand) == operand
-        except ProcessLookupError, PermissionError:
-            pass
     return albedo_proc.Group(
         operand, leader if isinstance(leader, str) else None, whole
     )

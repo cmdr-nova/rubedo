@@ -11,24 +11,23 @@ wrote. The saved form read by Gleam is checked across languages by
 saved_job_window_test.py.
 """
 
-from __future__ import annotations
-
-from pathlib import Path
 import sys
 import tempfile
 import tracemalloc
-from typing import cast
 import unittest
+from pathlib import Path
+from typing import cast
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "python"))
 sys.path.insert(0, str(HERE.parent))
 
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 
 import albedo_capture  # noqa: E402
 import albedo_state  # noqa: E402
+import hypothesis_profiles  # noqa: E402
 from albedo_capture import PREVIEW, RETAIN, Capture  # noqa: E402
 from albedo_output import read_window  # noqa: E402
 
@@ -240,7 +239,7 @@ class SnapshotBoundTest(unittest.TestCase):
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
-        skipped = cast(list[dict[str, str]], state["skipped"])
+        skipped = cast("list[dict[str, str]]", state["skipped"])
         self.assertEqual(state["saved"], ["small"])
         self.assertEqual([item["name"] for item in skipped], ["big"])
         self.assertIn("per-variable cap", skipped[0]["reason"])

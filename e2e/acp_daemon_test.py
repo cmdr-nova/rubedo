@@ -5,7 +5,6 @@ Adapter-visible behavior belongs in acp_test.py.
 
 import base64
 import json
-from pathlib import Path
 import re
 import secrets
 import sqlite3
@@ -13,6 +12,7 @@ import sys
 import threading
 import unittest
 import urllib.error
+from pathlib import Path
 
 from _imagegen_support import png
 from harness import (
@@ -402,7 +402,7 @@ class AcpAttachmentTest(unittest.TestCase):
             with self.subTest(block=block):
                 refused(
                     self,
-                    lambda: editor.prompt(session_id, [block]),
+                    lambda block=block: editor.prompt(session_id, [block]),
                     400,
                     "invalid_request",
                 )
@@ -436,7 +436,7 @@ class AcpAttachmentTest(unittest.TestCase):
         ):
             refused(
                 self,
-                lambda: editor.prompt(session_id, changed, input_id),
+                lambda changed=changed: editor.prompt(session_id, changed, input_id),
                 409,
                 "input_conflict",
             )
@@ -540,8 +540,18 @@ class AcpTurnTest(unittest.TestCase):
                 return json.load(response)["result"]
 
         for headers in (None, replacement.headers()):
-            refused(self, lambda: cancel(running, headers), 409, "attachment_lost")
-            refused(self, lambda: cancel(queued, headers), 409, "attachment_lost")
+            refused(
+                self,
+                lambda headers=headers: cancel(running, headers),
+                409,
+                "attachment_lost",
+            )
+            refused(
+                self,
+                lambda headers=headers: cancel(queued, headers),
+                409,
+                "attachment_lost",
+            )
         self.editor.release(self.session_id)
         replacement.attach(self.session_id)
         refused(
@@ -704,13 +714,15 @@ class AcpOverlayValidationTest(unittest.TestCase):
                 session_id = operation_id()
                 refused(
                     self,
-                    lambda: editor.create(session_id, servers=[{**server, **patch}]),
+                    lambda session_id=session_id, patch=patch: editor.create(
+                        session_id, servers=[{**server, **patch}]
+                    ),
                     status,
                     code,
                 )
                 refused(
                     self,
-                    lambda: session_read(self.app, session_id),
+                    lambda session_id=session_id: session_read(self.app, session_id),
                     404,
                     "session_not_found",
                 )
@@ -838,7 +850,14 @@ class AcpTraceSnapshotsTest(unittest.TestCase):
         def script(request):
             if request["messages"][-1].get("role") == "user":
                 return python(
-                    "from pathlib import Path\nPath('existing.txt').write_text('changed text')\nPath('new.txt').write_text('new text')\nPath('binary.txt').write_bytes(b'\\x00binary')\nPath('oversized.txt').write_text('x' * 140000)\nPath('large.txt').write_text('x' * 100000)\nPath('large2.txt').write_text('y' * 100000)\nPath('large3.txt').write_text('z' * 100000)"
+                    "from pathlib import Path\n"
+                    "Path('existing.txt').write_text('changed text')\n"
+                    "Path('new.txt').write_text('new text')\n"
+                    "Path('binary.txt').write_bytes(b'\\x00binary')\n"
+                    "Path('oversized.txt').write_text('x' * 140000)\n"
+                    "Path('large.txt').write_text('x' * 100000)\n"
+                    "Path('large2.txt').write_text('y' * 100000)\n"
+                    "Path('large3.txt').write_text('z' * 100000)"
                 )
             return text("done")
 
@@ -921,7 +940,10 @@ class AcpTraceSnapshotsTest(unittest.TestCase):
             }
             with sqlite3.connect(app.home / "albedo.sqlite", timeout=10) as db:
                 db.execute(
-                    "INSERT INTO transcript_traces(session, cell_id, payload) VALUES (?, ?, ?)",
+                    (
+                        "INSERT INTO transcript_traces(session, cell_id, payload) "
+                        "VALUES (?, ?, ?)"
+                    ),
                     (session, cell_id, json.dumps(legacy)),
                 )
             row = next(

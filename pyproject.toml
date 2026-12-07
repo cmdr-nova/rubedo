@@ -1,5 +1,6 @@
 [tool.ruff]
 target-version = "py314"
+src = ["python", "test", "test/harness", "e2e", "perf"]
 include = [
   "python/**/*.py",
   "test/**/*.py",
@@ -9,8 +10,50 @@ include = [
 ]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = [
+  "E",
+  "F",
+  "I",
+  "UP",
+  "B",
+  "RUF013",
+  "RUF100",
+  "PIE",
+  "G",
+  "LOG",
+  "DTZ",
+  "PGH004",
+  "A001",
+  "A002",
+  "A004",
+  "A005",
+  "RUF009",
+  "RUF012",
+  "TID255",
+  "SIM103",
+  "SIM105",
+  "SIM115",
+  "SIM117",
+  "C420",
+  "FURB188",
+  "ISC004",
+  "PLW2901",
+  "TC006",
+  "PTH123",
+  "TID251",
+  "TID252",
+]
 external = ["AL"]
+
+[tool.ruff.lint.flake8-builtins]
+builtins-ignorelist = ["id"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"__future__.annotations".msg = "Python 3.14 defers annotations natively (PEP 649); remove `from __future__ import annotations`."
+"asyncio.ensure_future".msg = "Use `asyncio.create_task()` for coroutines, or suppress with `# noqa: TID251` when scheduling an arbitrary `Awaitable`."
 
 [tool.ty.environment]
 python-version = "3.14"

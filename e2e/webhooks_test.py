@@ -375,7 +375,7 @@ class WebhookIntakeHomeTests(unittest.TestCase):
             assert other.connection is not None
             ports = [app.connection["webhook_port"], other.connection["webhook_port"]]
             self.assertNotEqual(ports[0], ports[1])
-            for daemon, port in zip((app.daemon, other), ports):
+            for daemon, port in zip((app.daemon, other), ports, strict=True):
                 # Neither takes 8088 or a port its walk could reach.
                 self.assertFalse(8088 <= port < 8088 + 32, port)
                 with daemon.api("/server") as response:

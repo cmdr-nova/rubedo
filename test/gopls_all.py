@@ -150,7 +150,8 @@ def main(argv: list[str]) -> int:
         for row in server.diagnostics.get(path.as_uri(), []):
             line = row["range"]["start"]["line"] + 1
             print(
-                f"{path.relative_to(ROOT)}:{line}: [{row.get('source')}] {row['message']}"
+                f"{path.relative_to(ROOT)}:{line}: "
+                f"[{row.get('source')}] {row['message']}"
             )
             found += 1
     print(f"{len(paths)} files, {len(analyzers)} analyzers, {found} diagnostics")

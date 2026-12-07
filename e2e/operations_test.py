@@ -1,7 +1,6 @@
-"""Identified inputs retain their admission and deliver once through failure and restart."""
+"""Identified inputs retain their admission and deliver once through failure and
+restart."""
 
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 import base64
 import json
 import sqlite3
@@ -9,6 +8,8 @@ import threading
 import time
 import unittest
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 
 from harness import Albedo, Provider, exclusive, operation_id, python, text
 from image_limits_test import png
@@ -43,14 +44,21 @@ class InputScenario(unittest.TestCase):
             database,
         ):
             waiting = database.execute(
-                "SELECT count(*) FROM mail WHERE recipient=? AND delivered_at IS NULL AND dropped_at IS NULL",
+                (
+                    "SELECT count(*) FROM mail WHERE recipient=? AND delivered_at IS "
+                    "NULL AND dropped_at IS NULL"
+                ),
                 (session,),
             ).fetchone()[0]
             ids = [
                 f"filler-{session}-{index}" for index in range(INBOX_LIMIT - waiting)
             ]
             database.executemany(
-                "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,position,deliver) VALUES(?,?,'test','note','filler',0,0,'next_turn')",
+                (
+                    "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,"
+                    "position,deliver) VALUES(?,?,'test','note','filler',0,0,"
+                    "'next_turn')"
+                ),
                 [(id, session) for id in ids],
             )
         return ids
@@ -118,7 +126,8 @@ class InputScenario(unittest.TestCase):
         skill = self.app.workspace / ".agents/skills/retry-skill/SKILL.md"
         skill.parent.mkdir(parents=True)
         skill.write_text(
-            "---\nname: retry-skill\ndescription: test activation\n---\nOriginal saved instructions.\n"
+            "---\nname: retry-skill\ndescription: test activation\n---\n"
+            "Original saved instructions.\n"
         )
         return skill
 
@@ -481,7 +490,7 @@ class WaitingOperationsTests(InputScenario):
         self.gate.set()
         self.app.idle(session)
         self.app.restart(crash=True)
-        for (input_id, intent), accepted in zip(inputs, results):
+        for (input_id, intent), accepted in zip(inputs, results, strict=True):
             self.assertEqual(self.receipt(session, input_id)["delivery"], "cancelled")
             self.assertEqual(
                 self.put_input(session, input_id, intent)["acceptance_order"],
@@ -530,7 +539,7 @@ class WaitingOperationsTests(InputScenario):
             self.committed(session, input_id)
         self.app.idle(session)
         self.app.restart(crash=True)
-        for (input_id, intent), result in zip(inputs, accepted):
+        for (input_id, intent), result in zip(inputs, accepted, strict=True):
             self.assertEqual(
                 self.put_input(session, input_id, intent)["acceptance_order"],
                 result["acceptance_order"],
@@ -565,7 +574,8 @@ class BlockedOperationsTests(InputScenario):
             database,
         ):
             database.execute(
-                "CREATE TRIGGER hold_inputs BEFORE INSERT ON transcript WHEN NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
+                "CREATE TRIGGER hold_inputs BEFORE INSERT ON transcript WHEN "
+                "NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
             )
         accepted = [
             self.put_input(session, input_id, intent) for input_id, intent in inputs

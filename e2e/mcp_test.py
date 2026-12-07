@@ -1,8 +1,6 @@
-"""MCP stdio discovery, credentials, namespaced calls, and teardown through the daemon."""
+"""MCP stdio discovery, credentials, namespaced calls, and teardown through the
+daemon."""
 
-from typing import Any
-from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import closing
 import errno
 import json
 import os
@@ -11,21 +9,24 @@ import sqlite3
 import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     cell_output,
+    conversation,
     exclusive,
     mcp_call,
     mcp_operations,
     operation_id,
-    Reply,
+    system_prompt,
     text,
     wait_until,
-    system_prompt,
-    conversation,
 )
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")

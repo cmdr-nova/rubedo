@@ -6,12 +6,8 @@ only while it holds a member we can still signal; a reaped leader or a group of
 non-running (zombie) members is not work.
 """
 
-from __future__ import annotations
-
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import Any
 import asyncio
+import contextlib
 import contextvars
 import ctypes
 import os
@@ -20,6 +16,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 TERM_GRACE = 0.25  # seconds a group gets to honour TERM
 KILL_GRACE = 2.0  # seconds a group gets to die after KILL
@@ -34,12 +34,10 @@ def named_python(role: str, home: str | None = None) -> str:
     """Return a role alias for this interpreter, or its path if linking fails."""
     executable = sys.executable
     if os.path.basename(executable).startswith("albedo-"):
-        try:
+        with contextlib.suppress(OSError):
             executable = os.path.join(
                 os.path.dirname(executable), os.readlink(executable)
             )
-        except OSError:
-            pass
     executable = framework_app(executable)
     if home is None:
         home = os.environ.get("ALBEDO_HOME", os.path.expanduser("~/.albedo"))
@@ -69,10 +67,8 @@ def named_python(role: str, home: str | None = None) -> str:
         return sys.executable
     finally:
         if temporary is not None:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(temporary)
-            except OSError:
-                pass
 
 
 def framework_app(executable: str) -> str:
@@ -130,13 +126,11 @@ def reap_stopped_safely(loop: asyncio.AbstractEventLoop) -> None:
                 returncode = os.waitstatus_to_exitcode(os.waitpid(expected_pid, 0)[1])
             except ChildProcessError:
                 returncode = 255
-            try:
+            with contextlib.suppress(RuntimeError):  # the loop closed first
                 loop.call_soon_threadsafe(callback, expected_pid, returncode, *args)
-            except RuntimeError:  # the loop closed first
-                pass
             self._threads.pop(expected_pid, None)
 
-    setattr(loop, "_watcher", ExitWatcher())
+    loop._watcher = ExitWatcher()
 
 
 @dataclass(frozen=True)
@@ -196,7 +190,7 @@ def leader_token(pid: int) -> str | None:
     """Identity token for a live pid: its start time, from /proc or, on
     Darwin, its process table entry. None where neither can tell."""
     try:
-        with open(f"/proc/{pid}/stat", "rb") as stat:
+        with Path(f"/proc/{pid}/stat").open("rb") as stat:
             return start_token(stat.read())
     except OSError:
         return darwin_start(pid) if sys.platform == "darwin" else None
@@ -292,7 +286,7 @@ def pid_gone(pid: int) -> bool:
     if sys.platform == "darwin":
         return darwin_pid_gone(pid)
     try:
-        with open(f"/proc/{pid}/stat", "rb") as stat:
+        with Path(f"/proc/{pid}/stat").open("rb") as stat:
             fields = stat.read().rsplit(b")", 1)[1].split()
         return fields[0] == b"Z"
     except FileNotFoundError, ProcessLookupError:
@@ -346,7 +340,7 @@ def table() -> list[tuple[int, int, int, bool]] | None:
         if not entry.isdigit():
             continue
         try:
-            with open(f"/proc/{entry}/stat", "rb") as stat:
+            with Path(f"/proc/{entry}/stat").open("rb") as stat:
                 fields = stat.read().rsplit(b")", 1)[1].split()
             processes.append(
                 (int(entry), int(fields[1]), int(fields[2]), fields[0] == b"Z")
@@ -361,7 +355,8 @@ def table() -> list[tuple[int, int, int, bool]] | None:
 
 
 def live_members(pgid: int) -> list[int] | None:
-    """Pids in a group that are not zombies; None where the process table is unavailable."""
+    """Pids in a group that are not zombies; None where the process table is
+    unavailable."""
     if sys.platform == "darwin" and (members := darwin_group(pgid)) is not None:
         return [pid for pid, zombie in members if not zombie]
     processes = table()
@@ -495,10 +490,8 @@ def _linux_fds(pid: int) -> tuple[set[int], dict[int, set[int]]]:
         except OSError:
             continue
         if target.startswith("socket:[") and target.endswith("]"):
-            try:
+            with contextlib.suppress(ValueError):
                 sockets.add(int(target[8:-1]))
-            except ValueError:
-                pass
         elif target.startswith("pipe:[") and target.endswith("]"):
             try:
                 ino = int(target[6:-1])
@@ -506,7 +499,7 @@ def _linux_fds(pid: int) -> tuple[set[int], dict[int, set[int]]]:
                 continue
             mode = 2
             try:
-                with open(f"/proc/{pid}/fdinfo/{name}", "r") as info:
+                with Path(f"/proc/{pid}/fdinfo/{name}").open() as info:
                     for line in info:
                         if line.startswith("flags:"):
                             mode = int(line.split()[1], 8) & 3

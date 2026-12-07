@@ -5,8 +5,6 @@ creation and cancellation share a lock. Leaders remain unreaped until group
 cleanup so their process group IDs cannot be reused while we signal them.
 """
 
-from __future__ import annotations
-
 import os
 import signal
 import subprocess

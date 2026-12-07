@@ -1,6 +1,5 @@
 """One WebSocket must isolate subscriptions and preserve the SSE replay cursor."""
 
-from collections.abc import Mapping
 import base64
 import http.client
 import json
@@ -10,6 +9,7 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
+from collections.abc import Mapping
 
 from _ws_support import WebSocketClient
 from harness import Albedo, Provider, exclusive, operation_id, text
@@ -166,7 +166,9 @@ class EventsTest(unittest.TestCase):
             # (web/src/lib/stream.ts). The roots list is the control.
             for key, scope in (("all", "all"), ("roots", "roots")):
                 connection.send(key=key, type="sessions", scope=scope)
-                first = self.until(connection, lambda reply: reply.get("key") == key)
+                first = self.until(
+                    connection, lambda reply, key=key: reply.get("key") == key
+                )
                 self.assertEqual(
                     [event["type"] for event in first["batch"]["events"]],
                     ["ready", "reset"],

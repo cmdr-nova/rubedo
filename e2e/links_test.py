@@ -14,16 +14,16 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from memory_support import memory_dir
 from harness import (
     Albedo,
     Provider,
+    conversation,
     exclusive,
     python,
-    text,
     system_prompt,
-    conversation,
+    text,
 )
+from memory_support import memory_dir
 
 
 class LinkTests(unittest.TestCase):

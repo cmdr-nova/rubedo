@@ -4,9 +4,9 @@ agents.get, reading messages across sessions, and listing and searching them."""
 import json
 import re
 import sqlite3
-import uuid
 import time
 import unittest
+import uuid
 
 from harness import Albedo, Provider, exclusive, latest_user, python, text, wait_until
 
@@ -14,7 +14,9 @@ LEAD = """try:
     await agents.self.spawn('guess', name='guess', model='alpha/fixture-guessed')
 except RuntimeError as error:
     print('UNLISTED', error)
-kid = await agents.self.spawn('count to three', name='scout', model='alpha/fixture-alpha')
+kid = await agents.self.spawn(
+    'count to three', name='scout', model='alpha/fixture-alpha'
+)
 models = await agents.models()
 assert models[0] == 'alpha/fixture-alpha', models
 assert all('/' in model for model in models), models
@@ -51,7 +53,12 @@ print('TASK_SEEN', 'count to three' in page.content)
 hits = await kid.search_messages('COUNT TO THREE')
 seq = hits.rows[0]['seq']
 row = await kid.messages(seq=seq, limit=200)
-print('FOUND', hits.count, row.content.startswith(f'[row #{seq} · '), 'count to three' in row.content)
+print(
+    'FOUND',
+    hits.count,
+    row.content.startswith(f'[row #{seq} · '),
+    'count to three' in row.content,
+)
 """
 
 PEEK = """async def paged_sessions(query='', cwd=None):
@@ -71,7 +78,11 @@ try:
 except AgentsError as error:
     print('PEEK_REFUSED', error)
 listed = await paged_sessions()
-print('LISTED', {kid!r} in [s.id for s in listed], agents.self.id in [s.id for s in listed])
+print(
+    'LISTED',
+    {kid!r} in [s.id for s in listed],
+    agents.self.id in [s.id for s in listed],
+)
 child_session = next(s for s in listed if s.id == {kid!r})
 scouts = await paged_sessions('SCOUT', cwd=child_session.cwd)
 scout = next(s for s in scouts if s.id == {kid!r})
@@ -81,7 +92,12 @@ talked = await paged_sessions('COUNT TO THREE')
 said = next(s for s in talked if s.id == {kid!r})
 hit = said.matches[0]
 row = await said.messages(seq=hit['seq'], limit=200)
-print('SEARCHED', agents.self.id in [s.id for s in talked], 'count to three' in hit['preview'], 'count to three' in row.content)
+print(
+    'SEARCHED',
+    agents.self.id in [s.id for s in talked],
+    'count to three' in hit['preview'],
+    'count to three' in row.content,
+)
 print('UNQUERIED', listed[0].matches)
 print('UNICODE', {kid!r} in [s.id for s in await paged_sessions('CAFÉ ÜNÏCODE')])
 print('NOTHING', await paged_sessions('never ' + 'said anywhere'))
@@ -95,17 +111,35 @@ RESOURCES = """await commands.rename('worker-box')
 job = run('sleep', '47')
 mine = (await resources.query(session='self')).sessions[0]
 sleeper = [p for p in mine.processes if p.name == 'sleep']
-print('MINE', len(sleeper), sleeper[0].job_id == job.id, mine.session == agents.self.id, hasattr(agents.self, 'resources'))
-print('TOTAL', mine.process_count >= 2, mine.total.process_count == mine.process_count, mine.memory_bytes > 0)
+print(
+    'MINE',
+    len(sleeper),
+    sleeper[0].job_id == job.id,
+    mine.session == agents.self.id,
+    hasattr(agents.self, 'resources'),
+)
+print(
+    'TOTAL',
+    mine.process_count >= 2,
+    mine.total.process_count == mine.process_count,
+    mine.memory_bytes > 0,
+)
 found = await resources.query('sleep 47')
 by_session_name = await resources.query('worker-box')
 by_named_target = await resources.query(session='worker-box')
-print('QUERY', [s.session for s in found.sessions] == [agents.self.id], found.process_count, by_session_name.session_count == 1, by_named_target.session_count == 1)
+print(
+    'QUERY',
+    [s.session for s in found.sessions] == [agents.self.id],
+    found.process_count,
+    by_session_name.session_count == 1,
+    by_named_target.session_count == 1,
+)
 here = await resources.query(process='SLEEP', cwd=sleeper[0].cwd, session=agents.self)
 print('CWD', here.process_count, here.sessions[0].session == agents.self.id)
 print('ELSEWHERE', (await resources.query('sleep', cwd='/nowhere')).session_count)
 await job.stop()
-print('GONE', len([p for p in (await resources.query(session=agents.self.id)).processes if p.name == 'sleep']))
+remaining = (await resources.query(session=agents.self.id)).processes
+print('GONE', len([p for p in remaining if p.name == 'sleep']))
 """
 
 
@@ -158,7 +192,7 @@ class AgentsPythonTests(unittest.TestCase):
                         ).fetchone()
 
                         def insert(session, activity, *, closed=False, elsewhere=False):
-                            row = dict(zip(columns, template))
+                            row = dict(zip(columns, template, strict=True))
                             row.update(
                                 id=session,
                                 name="needle " + session,
@@ -169,7 +203,10 @@ class AgentsPythonTests(unittest.TestCase):
                             if elsewhere:
                                 row["cwd"] = str(app.workspace / "elsewhere")
                             db.execute(
-                                f"INSERT INTO sessions({','.join(columns)}) VALUES({','.join('?' * len(columns))})",
+                                (
+                                    f"INSERT INTO sessions({','.join(columns)}) "
+                                    f"VALUES({','.join('?' * len(columns))})"
+                                ),
                                 list(row.values()),
                             )
 
@@ -178,7 +215,10 @@ class AgentsPythonTests(unittest.TestCase):
                         for i, session in enumerate(children):
                             insert(session, 2000 + i, closed=True)
                             db.execute(
-                                "INSERT INTO session_family(session,parent,name,depth,created_at) VALUES(?,?,?,?,?)",
+                                (
+                                    "INSERT INTO session_family(session,parent,name,"
+                                    "depth,created_at) VALUES(?,?,?,?,?)"
+                                ),
                                 (session, seed, "child" + str(i), 1, i),
                             )
                         insert(ids["importing_root"], 6000)
@@ -188,7 +228,10 @@ class AgentsPythonTests(unittest.TestCase):
                         )
                         insert(ids["closed_child"], 4000)
                         db.execute(
-                            "INSERT INTO session_family(session,parent,name,depth,created_at,closed_at) VALUES(?,?,?,?,?,?)",
+                            (
+                                "INSERT INTO session_family(session,parent,name,depth,"
+                                "created_at,closed_at) VALUES(?,?,?,?,?,?)"
+                            ),
                             (ids["closed_child"], seed, "closed-child", 1, 1, 1),
                         )
                         # Equal activity exercises the existing rowid tie-break.
@@ -209,32 +252,51 @@ class AgentsPythonTests(unittest.TestCase):
                     "async def page(**flags):\n"
                     "    return await agents.sessions('NEEDLE', cwd=cwd, **flags)\n"
                     "default = await page(limit=3)\n"
-                    "legacy = await agent_plugin.host('agents.sessions', {'query':'NEEDLE', 'cwd':cwd, 'limit':3, 'offset':0})\n"
+                    "legacy = await agent_plugin.host('agents.sessions', "
+                    "{'query':'NEEDLE', 'cwd':cwd, 'limit':3, 'offset':0})\n"
                     "assert [s['id'] for s in legacy] == [s.id for s in default]\n"
-                    "explicit = await page(limit=3, open_only=False, top_level_only=False)\n"
-                    f"assert [s.id for s in default] == {list(reversed(children))[:3]!r}\n"
+                    "explicit = await page(limit=3, open_only=False, "
+                    "top_level_only=False)\n"
+                    "assert [s.id for s in default] == "
+                    f"{list(reversed(children))[:3]!r}\n"
                     f"assert explicit[0].id == {ids['closed_child']!r}\n"
                     "assert explicit[0].closed and explicit[0].parent is not None\n"
-                    "wire_history = await agent_plugin.host('agents.sessions', {'query':'NEEDLE', 'cwd':cwd, 'limit':3, 'offset':0, 'open_only':False})\n"
-                    "assert [s['id'] for s in wire_history] == [s.id for s in explicit]\n"
+                    "wire_history = await agent_plugin.host('agents.sessions', "
+                    "{'query':'NEEDLE', 'cwd':cwd, 'limit':3, 'offset':0, "
+                    "'open_only':False})\n"
+                    "assert [s['id'] for s in wire_history] == [s.id for s in "
+                    "explicit]\n"
                     "opened = await page(limit=2, open_only=True)\n"
-                    f"assert [s.id for s in opened] == {list(reversed(children))[:2]!r}\n"
-                    "assert all(not s.closed and not s.running and s.parent is not None for s in opened)\n"
-                    "roots = await page(limit=2, open_only=False, top_level_only=True)\n"
+                    "assert [s.id for s in opened] == "
+                    f"{list(reversed(children))[:2]!r}\n"
+                    "assert all(not s.closed and not s.running and s.parent is not "
+                    "None for s in opened)\n"
+                    "roots = await page(limit=2, open_only=False, "
+                    "top_level_only=True)\n"
                     f"assert [s.id for s in roots] == {list(reversed(closed))[:2]!r}\n"
                     "assert all(s.closed and s.parent is None for s in roots)\n"
                     "both = await page(limit=2, top_level_only=True)\n"
                     "assert [s.id for s in both] == expected[:2]\n"
-                    "assert all(not s.closed and not s.running and s.parent is None for s in both)\n"
-                    "later = await page(limit=2, offset=1, open_only=True, top_level_only=True)\n"
+                    "assert all(not s.closed and not s.running and s.parent is None "
+                    "for s in both)\n"
+                    "later = await page(limit=2, offset=1, open_only=True, "
+                    "top_level_only=True)\n"
                     "assert [s.id for s in later] == expected[1:]\n"
-                    "assert not await page(offset=4, open_only=True, top_level_only=True)\n"
-                    "unqueried = await agents.sessions(cwd=cwd, limit=3, open_only=True, top_level_only=True)\n"
+                    "assert not await page(offset=4, open_only=True, "
+                    "top_level_only=True)\n"
+                    "unqueried = await agents.sessions(cwd=cwd, limit=3, "
+                    "open_only=True, top_level_only=True)\n"
                     "assert [s.id for s in unqueried] == expected\n"
-                    "everywhere = await agents.sessions('NEEDLE', limit=1, open_only=True, top_level_only=True)\n"
+                    "everywhere = await agents.sessions('NEEDLE', limit=1, "
+                    "open_only=True, top_level_only=True)\n"
                     f"assert everywhere[0].id == {ids['elsewhere']!r}\n"
-                    "assert not await agents.sessions('absent-query', cwd=cwd, open_only=True, top_level_only=True)\n"
-                    "print('FILTER_PROOF', json.dumps({'excluded_closed_roots':205, 'excluded_open_children':205, 'eligible_idle_roots':[s.id for s in both], 'offset_one':[s.id for s in later], 'default_open_children':[s.id for s in default], 'explicit_history_closed_child':explicit[0].id}))\n"
+                    "assert not await agents.sessions('absent-query', cwd=cwd, "
+                    "open_only=True, top_level_only=True)\n"
+                    "print('FILTER_PROOF', json.dumps({'excluded_closed_roots':205, "
+                    "'excluded_open_children':205, 'eligible_idle_roots':[s.id for s "
+                    "in both], 'offset_one':[s.id for s in later], "
+                    "'default_open_children':[s.id for s in default], "
+                    "'explicit_history_closed_child':explicit[0].id}))\n"
                 )
                 app.prompt(caller, "check session filters").close()
                 app.idle(caller)
@@ -385,7 +447,8 @@ class AgentsPythonTests(unittest.TestCase):
                 return python(
                     "models = await agents.models()\n"
                     "child = await agents.self.spawn(\n"
-                    "    'child task', name='high-child', model=models[0], effort=' HIGH '\n"
+                    "    'child task', name='high-child', model=models[0], effort=' "
+                    "HIGH '\n"
                     ")\n"
                     "peer = await agents.start(\n"
                     "    'peer task', 'low-peer', models[0], effort=' LOW '\n"
@@ -395,7 +458,8 @@ class AgentsPythonTests(unittest.TestCase):
                     ")\n"
                     "try:\n"
                     "    await agents.self.spawn(\n"
-                    "        'bad task', name='bad-child', model=models[0], effort='bogus'\n"
+                    "        'bad task', name='bad-child', model=models[0], "
+                    "effort='bogus'\n"
                     "    )\n"
                     "except AgentsError as error:\n"
                     "    print('EFFORT_REJECTED', error)\n"
@@ -422,7 +486,8 @@ class AgentsPythonTests(unittest.TestCase):
                     "    print('BLANK_START_REJECTED', error)\n"
                     "assert not await agents.sessions(query='bad-peer')\n"
                     "print('BAD_PEER_NOT_CREATED')\n"
-                    "print('EFFORT_CREATED', child.name, peer.name, default_child.name, "
+                    "print('EFFORT_CREATED', child.name, peer.name, "
+                    "default_child.name, "
                     "sorted(agent.name for agent in await agents.self.children()))"
                 )
             return text("done")
@@ -516,11 +581,17 @@ class AgentsPythonTests(unittest.TestCase):
                 self.assertIn("['default-child', 'high-child']", output)
                 self.assertEqual(efforts_for_task("default task"), {None})
                 self.assertIn(
-                    "EFFORT_REJECTED unsupported effort bogus; available: low, medium, high",
+                    (
+                        "EFFORT_REJECTED unsupported effort bogus; available: low, "
+                        "medium, high"
+                    ),
                     output,
                 )
                 self.assertIn(
-                    "PEER_EFFORT_REJECTED unsupported effort bogus; available: low, medium, high",
+                    (
+                        "PEER_EFFORT_REJECTED unsupported effort bogus; available: "
+                        "low, medium, high"
+                    ),
                     output,
                 )
                 self.assertIn(
@@ -540,14 +611,16 @@ class AgentsPythonTests(unittest.TestCase):
             "models = await agents.models()\n"
             "buddy = await agents.self.spawn('wait', name='buddy', model=models[0])\n"
             "try:\n"
-            "    await agents.self.spawn('bad', name='bad', model=models[0], verifier='   ')\n"
+            "    await agents.self.spawn('bad', name='bad', model=models[0], "
+            "verifier='   ')\n"
             "except TypeError as error:\n"
             "    print('EMPTY_VERIFIER', error)\n"
             "worker = await agents.self.spawn(\n"
             "    'create gate-passed',\n"
             "    name='worker',\n"
             "    model=models[0],\n"
-            "    verifier='test -f gate-passed && grep -q ready gate-passed || { echo MISSING_GATE >&2; exit 1; }',\n"
+            "    verifier='test -f gate-passed && grep -q ready gate-passed || { echo "
+            "MISSING_GATE >&2; exit 1; }',\n"
             ")\n"
             "print('SPAWNED_VERIFIED', worker.name, buddy.name)\n"
         )
@@ -677,7 +750,8 @@ class AgentsPythonTests(unittest.TestCase):
     def test_parent_clears_a_failing_verifier_and_only_the_parent_may(self):
         lead_code = (
             "models = await agents.models()\n"
-            "worker = await agents.self.spawn('finish up', name='worker', model=models[0], verifier='echo NEVER_PASSES >&2; exit 1')\n"
+            "worker = await agents.self.spawn('finish up', name='worker', "
+            "model=models[0], verifier='echo NEVER_PASSES >&2; exit 1')\n"
             "buddy = await agents.self.spawn('wait', name='buddy', model=models[0])\n"
             "print('SPAWNED_GATED', worker.id, buddy.id)\n"
         )

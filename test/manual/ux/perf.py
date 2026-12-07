@@ -20,13 +20,11 @@ Numbers come from headless Chrome with a software GPU: compare runs with each
 other, not with a person's browser.
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import collections
 import contextlib
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import importlib
 import json
 import os
 import re
@@ -35,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +64,11 @@ FONT_COMBOS_JS = """() => {
   while ((node = walk.nextNode())) {
     if (!node.data.trim()) continue;
     const el = node.parentElement;
-    if (!el || !el.checkVisibility({ checkVisibilityCSS: true }) || el.closest('.window-parking')) continue;
+    if (
+      !el
+      || !el.checkVisibility({ checkVisibilityCSS: true })
+      || el.closest('.window-parking')
+    ) continue;
     const cs = getComputedStyle(el);
     const fam = cs.fontFamily.split(',')[0].trim().replace(/['"]/g, '');
     seen.add(`${fam}|${cs.fontSize}|${cs.fontWeight}|${cs.fontStyle}`);
@@ -166,12 +169,8 @@ DEFAULT_BUDGETS: dict[str, dict[str, tuple[str, float]]] = {
 
 def _kit() -> Any:
     if __package__:
-        from . import kit
-
-        return kit
-    import kit
-
-    return kit
+        return importlib.import_module(f"{__package__}.kit")
+    return importlib.import_module("kit")
 
 
 async def start(
@@ -181,7 +180,8 @@ async def start(
     unique: bool = True,
     **kwargs: Any,
 ) -> Any:
-    """A review run with accessibility off before the first load and a run name of its own."""
+    """A review run with accessibility off before the first load and its own run
+    name."""
     return await _kit().start(
         name, accessibility=accessibility, unique=unique, **kwargs
     )
@@ -311,7 +311,7 @@ async def profile(ui: Any, seconds: float, path: str | Path) -> list[tuple[str, 
 def hot(found: dict[str, Any], count: int = 20) -> list[tuple[str, float]]:
     nodes = {n["id"]: n["callFrame"] for n in found["nodes"]}
     spent: collections.Counter[str] = collections.Counter()
-    for sample, delta in zip(found["samples"], found["timeDeltas"]):
+    for sample, delta in zip(found["samples"], found["timeDeltas"], strict=True):
         frame = nodes[sample]
         where = frame["url"].rsplit("/", 1)[-1]
         name = frame["functionName"] or "(anonymous)"
@@ -344,7 +344,7 @@ async def snapshot(ui: Any, path: str | Path) -> Path:
     )
     try:
         with path.open("w") as out:
-            taking = asyncio.ensure_future(
+            taking = asyncio.create_task(
                 cdp.send("HeapProfiler.takeHeapSnapshot", {"reportProgress": False})
             )
             while not taking.done() or not chunks._queue.empty():
@@ -604,7 +604,8 @@ async def trace(
     *,
     categories: Sequence[str] = TRACE_CATEGORIES,
 ) -> dict[str, float]:
-    """Capture a Chrome trace for seconds and return thread-CPU ms/s and frame/layout rates."""
+    """Capture a Chrome trace for seconds and return thread-CPU ms/s and
+    frame/layout rates."""
     started = 0.0
     elapsed = seconds
 
@@ -693,7 +694,8 @@ async def wheel_up(
     if settle > 0:
         await asyncio.sleep(settle)
     frames: list[list[int]] = await ui.js(
-        "() => { window.__albedoWheelStop = true; return window.__albedoWheelFrames ?? []; }"
+        "() => { window.__albedoWheelStop = true;"
+        " return window.__albedoWheelFrames ?? []; }"
     )
     final_st, final_sh, final_ch = await ui.scroll(w)
     end_dist = max(0, final_sh - final_st - final_ch)
@@ -788,7 +790,8 @@ async def interleave(
     reps: int = 3,
     rotate: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, dict[str, Any]]]]:
-    """Rotates the variants' order every rep, so drift on the host lands on all of them."""
+    """Rotates the variants' order every rep, so drift on the host lands on all
+    of them."""
     labels = list(variants.keys())
     if not labels:
         raise ValueError("variants must not be empty")
@@ -993,7 +996,9 @@ def _seed_fresh_base(base: Path) -> Path:
 def _run_check_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="perf.py check",
-        description="Run count-based web performance, wheel-scroll and chat layout checks.",
+        description=(
+            "Run count-based web performance, wheel-scroll and chat layout checks."
+        ),
     )
     parser.add_argument("--base", type=Path, default=None, help="Seeded ALBEDO_UX base")
     parser.add_argument(
@@ -1005,7 +1010,9 @@ def _run_check_cli(argv: list[str]) -> int:
     parser.add_argument(
         "--seed",
         action="store_true",
-        help="Build this checkout's CLI and seed --base (or $ALBEDO_UX) before checking",
+        help=(
+            "Build this checkout's CLI and seed --base (or $ALBEDO_UX) before checking"
+        ),
     )
     parser.add_argument("--idle-seconds", type=float, default=2.0)
     parser.add_argument("--out", type=Path, default=None, help="Write JSON report")
@@ -1051,5 +1058,6 @@ if __name__ == "__main__":
         raise SystemExit(_run_check_cli(sys.argv[2:]))
     else:
         raise SystemExit(
-            "usage: perf.py heap a.heapsnapshot [b.heapsnapshot] | perf.py check [--base PATH] [--dist PATH] [--out PATH]"
+            "usage: perf.py heap a.heapsnapshot [b.heapsnapshot]"
+            " | perf.py check [--base PATH] [--dist PATH] [--out PATH]"
         )

@@ -11,8 +11,6 @@ loaded), so an unchanged .envrc costs a few milliseconds and an edited one
 reloads by itself. Jobs inherit os.environ, so every program the kernel starts
 afterwards sees the same environment."""
 
-from __future__ import annotations
-
 import json
 import os
 import re
@@ -66,7 +64,8 @@ def refresh() -> None:
             )
     except subprocess.TimeoutExpired:
         print(
-            f"direnv: gave up loading .envrc for {here} after {TIMEOUT} s; jobs start without it"
+            f"direnv: gave up loading .envrc for {here} after {TIMEOUT} s; "
+            "jobs start without it"
         )
         return
     except OSError as error:
@@ -104,9 +103,14 @@ def refresh() -> None:
         match = BLOCKED.fullmatch(line.strip())
         if match:
             # the person allows it, not the model
-            line = f"direnv: {match[1]} is not allowed, so jobs start without it until the person allows it"
-        if line.strip():
-            print(line)
+            message = (
+                f"direnv: {match[1]} is not allowed, so jobs start without it "
+                "until the person allows it"
+            )
+        else:
+            message = line
+        if message.strip():
+            print(message)
 
 
 def _has_envrc(directory: Path) -> bool:

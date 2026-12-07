@@ -3,8 +3,7 @@
 A paused reader forces pipe backpressure and adapter queue overflow.
 """
 
-from __future__ import annotations
-
+import contextlib
 import itertools
 import json
 import os
@@ -144,7 +143,8 @@ class AcpClient:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise AssertionError(
-                        f"no response to {request_id} within {timeout}s\n{self.stderr()}"
+                        f"no response to {request_id} within {timeout}s\n"
+                        f"{self.stderr()}"
                     )
                 self._cond.wait(remaining)
 
@@ -265,10 +265,8 @@ class AcpClient:
         """Close the editor's side so the adapter sees EOF on stdin."""
         stream = self.process.stdin
         if stream is not None and not stream.closed:
-            try:
+            with contextlib.suppress(BrokenPipeError):
                 stream.close()
-            except BrokenPipeError:
-                pass
 
     def wait_exit(self, timeout: float = 30) -> int:
         try:
@@ -301,7 +299,8 @@ class AcpClient:
 
 
 def answered(request):
-    """Whether a request carries a tool result, so the scripted turn is past its tool call."""
+    """Whether a request carries a tool result, so the scripted turn is past its tool
+    call."""
     return any(
         item.get("role") == "tool" for item in request.get("messages", [])
     ) or any(

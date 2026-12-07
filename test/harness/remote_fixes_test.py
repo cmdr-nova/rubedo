@@ -1,6 +1,5 @@
-"""Regressions for remote FallbackJob.text(), write timeout scaling, and NixOS Python discovery."""
-
-from __future__ import annotations
+"""Regressions for remote FallbackJob.text(), write timeout scaling,
+and NixOS Python discovery."""
 
 import asyncio
 import os
@@ -15,14 +14,17 @@ from urllib.request import build_opener
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 import albedo_ssh  # noqa: E402
-from albedo_plugins import remote, run as local_run  # noqa: E402
+from albedo_plugins import remote  # noqa: E402
+from albedo_plugins import run as local_run  # noqa: E402
 from albedo_plugins.run import JobFailed  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "test"))
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import hypothesis_profiles  # noqa: E402
 import scratch  # noqa: E402
 from fixtures.uv_release.uv_release_support import UvRelease  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
 
 scratch.claim("harness")
 
@@ -80,8 +82,8 @@ class FallbackTextParityTest(unittest.TestCase):
         cls.addClassCleanup(cls.opener.stop)
         cls.loop = asyncio.new_event_loop()
         cls.addClassCleanup(cls.loop.close)
-        from albedo_capture import Capture
         from albedo_api import PythonApi
+        from albedo_capture import Capture
 
         api = PythonApi(
             cls.loop,

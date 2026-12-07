@@ -12,26 +12,25 @@ against `albedo_quiescence.Quiescence` on a real event loop, and each plugin's
 report, stays in e2e/kernel_pool_test.py.
 """
 
-from __future__ import annotations
-
 import asyncio
 import os
-from pathlib import Path
 import socket
 import sys
 import tempfile
 import threading
-from typing import cast
 import unittest
+from pathlib import Path
+from typing import cast
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "python"))
 sys.path.insert(0, str(HERE.parent))
 
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 
 import albedo_quiescence  # noqa: E402
+import hypothesis_profiles  # noqa: E402
 from kernel_owner_support import Kernel  # noqa: E402
 
 KINDS = ("thread", "socket", "timer", "task", "environment", "owned")
@@ -76,7 +75,7 @@ class Resources:
 
     def close(self, kind: str, slot: int, resource: object) -> None:
         if isinstance(resource, tuple):
-            gate, worker = cast(tuple[threading.Event, threading.Thread], resource)
+            gate, worker = cast("tuple[threading.Event, threading.Thread]", resource)
             gate.set()
             worker.join()
         elif isinstance(resource, socket.socket):

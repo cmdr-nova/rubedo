@@ -386,7 +386,7 @@ _CHECKS: dict[str, Callable[[object], bool]] = {
 def _object(value: object, context: str) -> dict[str, object]:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise ValueError(f"{context}: expected an object")
-    return cast(dict[str, object], value)
+    return cast("dict[str, object]", value)
 
 
 def _field(
@@ -420,7 +420,7 @@ def _fields(
 def _envelope(value: object) -> tuple[dict[str, object], str]:
     message = _object(value, "message")
     _field(message, "type", "str", "message")
-    return message, cast(str, message["type"])
+    return message, cast("str", message["type"])
 
 
 def _validate_host_reply(value: object) -> None:
@@ -501,7 +501,7 @@ def parse_incoming(value: object) -> Incoming:
             target = message["target"]
             if not _CHECKS["str_dict"](target):
                 raise ValueError("invoke.target: invalid field type")
-            if set(cast(dict[str, object], target)) not in (
+            if set(cast("dict[str, object]", target)) not in (
                 {"handle"},
                 {"pending"},
             ):
@@ -514,23 +514,23 @@ def parse_incoming(value: object) -> Incoming:
             chain = message["then"]
             if not isinstance(chain, list):
                 raise ValueError("invoke.then: invalid field type")
-            known = {cast(str, message["id"])}
-            for entry in cast(list[object], chain):
+            known = {cast("str", message["id"])}
+            for entry in cast("list[object]", chain):
                 if not isinstance(entry, dict):
                     raise ValueError("invoke.then: invalid field type")
-                entry = cast(dict[str, object], entry)
+                entry = cast("dict[str, object]", entry)
                 _fields(
                     entry,
                     "invoke.then",
                     {"id": "str", "name": "str", "target": "str_dict"},
                     {"args": "list", "kwargs": "dict"},
                 )
-                target = cast(dict[str, object], entry["target"])
+                target = cast("dict[str, object]", entry["target"])
                 if set(target) != {"pending"} or target["pending"] not in known:
                     raise ValueError(
                         "invoke.then.target: expected a pending id this frame carries"
                     )
-                known.add(cast(str, entry["id"]))
+                known.add(cast("str", entry["id"]))
     elif kind == "introspect":
         _field(message, "id", "str", kind)
     elif kind == "release":
@@ -558,7 +558,7 @@ def parse_incoming(value: object) -> Incoming:
         _fields(message, kind, {"id": "str", "name": "str", "payload": "dict"})
     else:
         raise ValueError("message.type: unknown message type")
-    return cast(Incoming, message)
+    return cast("Incoming", message)
 
 
 def parse_remote(value: object) -> RemoteMessage:
@@ -596,7 +596,7 @@ def parse_remote(value: object) -> RemoteMessage:
             raise ValueError("invoked.value: required without handle")
     elif kind == "introspected":
         _fields(message, kind, {"id": "str", "names": "str_list", "handles": "list"})
-        for item in cast(list[object], message["handles"]):
+        for item in cast("list[object]", message["handles"]):
             handle = _object(item, "introspected.handles")
             _fields(handle, "introspected.handles", {"id": "str", "repr": "str"})
     elif kind == "mirror":
@@ -628,4 +628,4 @@ def parse_remote(value: object) -> RemoteMessage:
         pass
     else:
         raise ValueError("message.type: unknown message type")
-    return cast(RemoteMessage, message)
+    return cast("RemoteMessage", message)

@@ -1,17 +1,16 @@
 """Shared RFC 6455 stdlib WebSocket test client for daemon end-to-end suites."""
 
-from __future__ import annotations
-
 import base64
-from collections.abc import Mapping
+import contextlib
 import hashlib
 import json
 import secrets
 import socket
 import struct
+import urllib.parse
+from collections.abc import Mapping
 from types import TracebackType
 from typing import Any
-import urllib.parse
 
 _WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 DEFAULT_MAX_BYTES = 1048576
@@ -85,10 +84,8 @@ class WebSocketClient:
             return
         self._closed = True
         for resource in (self.reader, self.socket):
-            try:
+            with contextlib.suppress(OSError):
                 resource.close()
-            except OSError:
-                pass
 
     def frame(self, opcode: int, payload: bytes) -> None:
         mask = secrets.token_bytes(4)

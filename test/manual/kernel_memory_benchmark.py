@@ -1,7 +1,8 @@
 """Measure one kernel's resident memory at boot and under scaled workloads.
 
 Run in nix develop:
-  python test/manual/kernel_memory_benchmark.py [--scale 1 10] [--output /tmp/kernel-memory.json]
+  python test/manual/kernel_memory_benchmark.py \
+    [--scale 1 10] [--output /tmp/kernel-memory.json]
 
 Boots the kernel over stdio with the daemon's default module list, samples RSS
 after `ready`, then runs each workload at every scale and reports the RSS delta
@@ -12,7 +13,6 @@ should be bounded is the finding; the absolute numbers are the record.
 
 import argparse
 import json
-from pathlib import Path
 import platform
 import select
 import struct
@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / "python" / "albedo_kernel.py"  # --kernel-dir points elsewhere
@@ -65,7 +66,10 @@ _result = {
         for c in _caps
     ),
     "finished": len(_fin),
-    "finished_bytes": sum(len(str(d.get("output", ""))) + sum(map(len, d.get("images", []))) for d in _fin),
+    "finished_bytes": sum(
+        len(str(d.get("output", ""))) + sum(map(len, d.get("images", [])))
+        for d in _fin
+    ),
     "definitions": len(_k.DEFINITIONS),
     "definition_bytes": sum(map(len, _k.DEFINITIONS.values())),
     "outbox_entries": len(getattr(getattr(_k.LINK, "outbox", None), "entries", ())),
@@ -111,7 +115,8 @@ class Kernel:
             chunk = self.stdout.read(size - len(data))
             if not chunk:
                 raise AssertionError(
-                    f"kernel closed its control stream; last frames: {self.buffered[-3:]}"
+                    "kernel closed its control stream; "
+                    f"last frames: {self.buffered[-3:]}"
                 )
             data += chunk
         return data
@@ -184,7 +189,8 @@ def big_print(kernel, scale, workspace):
 def jobs_output(kernel, scale, workspace):
     kernel.execute(
         f"for _ in range({scale}):\n"
-        f"    batch = [run('head', '-c', '{256 * 1024}', '/dev/zero') for _ in range(8)]\n"
+        f"    batch = [run('head', '-c', '{256 * 1024}', '/dev/zero') "
+        "for _ in range(8)]\n"
         "    for j in batch:\n        await j\n"
     )
 
@@ -202,7 +208,8 @@ def defs(kernel, scale, workspace):
 def audit_opens(kernel, scale, workspace):
     kernel.execute(
         "import os\n"
-        f"paths = [os.path.join({workspace!r}, f'f{{i}}.txt') for i in range({2000 * scale})]\n"
+        f"paths = [os.path.join({workspace!r}, f'f{{i}}.txt') "
+        f"for i in range({2000 * scale})]\n"
         "for p in paths:\n    open(p, 'w').close()\n"
         "for p in paths:\n    open(p).close()\n"
         "for p in paths:\n    os.unlink(p)\n"

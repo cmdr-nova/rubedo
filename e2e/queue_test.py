@@ -16,12 +16,12 @@ import urllib.error
 from harness import (
     Albedo,
     Provider,
+    conversation,
     exclusive,
     operation_id,
     python,
     text,
     wait_until,
-    conversation,
 )
 from image_limits_test import png
 

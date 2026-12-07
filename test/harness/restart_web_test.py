@@ -11,11 +11,11 @@ real one does, unquoted, so a hook that read it would misread a quoted path.
 
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 HOOK = Path(__file__).resolve().parents[2] / "release" / "packages" / "restart-web.sh"
 
@@ -101,7 +101,7 @@ def object_name(unit: str) -> str:
 def shown(commands: list[Command] | None) -> str:
     """ExecStart as systemctl show prints it: unquoted text."""
     return " ".join(
-        "{ path=%s ; argv[]=%s ; ignore_errors=no ; }" % (path, " ".join(argv))
+        f"{{ path={path} ; argv[]={' '.join(argv)} ; ignore_errors=no ; }}"
         for path, argv in commands or []
     )
 
@@ -113,7 +113,9 @@ case $1 in
 list-units)
   case "$*" in *--state=active*) only=active ;; *) only= ;; esac
   while read -r unit state; do
-    if [ -z "$only" ] || [ "$state" = "$only" ]; then echo "$unit loaded $state running albedo web"; fi
+    if [ -z "$only" ] || [ "$state" = "$only" ]; then
+      echo "$unit loaded $state running albedo web"
+    fi
   done <"$XDG_RUNTIME_DIR/units" ;;
 show)
   unit=$(eval echo "\${$#}")
@@ -190,8 +192,8 @@ class RestartWebTest(unittest.TestCase):
                     (runtime / "units").write_text(
                         "".join(f"{unit} {state}\n" for unit, state, _ in units)
                     )
-                    for directory in ("exec", "shown"):
-                        (runtime / directory).mkdir()
+                    for subdir in ("exec", "shown"):
+                        (runtime / subdir).mkdir()
                     for unit, _, commands in units:
                         (runtime / "shown" / unit).write_text(shown(commands) + "\n")
                         if commands is None:

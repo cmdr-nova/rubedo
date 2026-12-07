@@ -12,18 +12,17 @@ import unittest
 
 from harness import (
     Albedo,
+    Provider,
     alive,
     cell_result,
     exclusive_class,
     is_note,
     latest_user,
     prompt_text,
-    Provider,
     python,
     text,
     wait_until,
 )
-
 
 CAP = 96 * 1024 * 1024
 
@@ -54,7 +53,8 @@ grow()
 
 # A worker blocked in a C call (a lock nobody releases, which the kernel cannot
 # end as it ends a socket read) holds memory past the cap: the stop raised into
-# it never lands, so the kernel must restart rather than stay past its cap. It blocks before the memory is touched, so no
+# it never lands, so the kernel must restart rather than stay past its cap. It blocks
+# before the memory is touched, so no
 # interrupt can reach it first; the namespace holds none of it. The memory is
 # a private anonymous mapping, not a bytearray: bytearray(n) zero-fills, so the
 # cap could interrupt the cell before any thread held it, and a shared mapping
@@ -115,7 +115,8 @@ class CellLimitsTests(unittest.TestCase):
 
         def prepare(app):
             app.env["ALBEDO_KERNEL_MEMORY_BYTES"] = str(CAP)
-            # No spares: the pool is never healthy, so only a bloated kernel is released.
+            # No spares: the pool is never healthy, so only a bloated kernel is
+            # released.
             app.env["ALBEDO_KERNEL_SPARES"] = "0"
 
         self.provider = Provider(script)

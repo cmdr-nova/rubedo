@@ -1,7 +1,5 @@
 """Native Gemini HTTP assertions on the harness's scripted provider server."""
 
-from __future__ import annotations
-
 import json
 import urllib.parse
 

@@ -1,15 +1,16 @@
-"""Fresh spare kernels are single-use, bounded, and never adopted across a bundle edit."""
+"""Fresh spare kernels are single-use, bounded, and never adopted across a
+bundle edit."""
 
 import ast
 import json
 import sqlite3
-from contextlib import closing
-from pathlib import Path
 import subprocess
 import sys
 import time
 import unittest
 import urllib.parse
+from contextlib import closing
+from pathlib import Path
 
 from harness import (
     Albedo,
@@ -75,7 +76,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         """Pids of ready spares: the runtime's live spare custodians label
         themselves with their process. An adopted kernel's custodian is gone."""
         listed = self.inspection.evaluate(
-            "io:write([Call(erlang, binary_to_integer, [Id]) || P <- Call(erlang, processes, []), "
+            "io:write([Call(erlang, binary_to_integer, [Id]) || P <- Call(erlang, "
+            "processes, []), "
             "{albedo_spare, Id} <- [Call(proc_lib, get_label, [P])]])"
         )
         return {int(pid) for pid in ast.literal_eval(listed or "[]") if alive(int(pid))}
@@ -101,7 +103,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
     def inspect_runtime(self, expression):
         return self.inspection.evaluate(
             "Names = Call(erlang, registered, []), "
-            '[Name] = [N || N <- Names, lists:prefix("albedo_registry", atom_to_list(N))], '
+            '[Name] = [N || N <- Names, lists:prefix("albedo_registry", '
+            "atom_to_list(N))], "
             "Subject = Call('gleam@erlang@process', named_subject, [Name]), "
             "{ok, Runtime} = Call('albedo@session@registry', host, [Subject]), "
             + expression
@@ -218,9 +221,11 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.app.idle(self.session)
         cell, pid, job_id, text = self.value(
             "import os, sys\n"
-            "job = run(sys.executable, '-c', 'print(\"first \\\\u00e9\"); print(\"second\")')\n"
+            "job = run(sys.executable, '-c', 'print(\"first \\\\u00e9\"); "
+            'print("second")\')\n'
             "await job\n"
-            "([c['id'] for c in output.list() if c['bytes'] > 100000][0], os.getpid(), job.id, job.read())"
+            "([c['id'] for c in output.list() if c['bytes'] > 100000][0], os.getpid(), "
+            "job.id, job.read())"
         )
         self.assertEqual(text, "first é\nsecond\n")
         wait_until(lambda: not alive(pid), 15, "the resting kernel was not released")
@@ -237,7 +242,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.assertEqual(self.jobs_api(f"{job_id}/output")["text"], text)
         self.assertEqual(self.spare_pids() & {pid}, set())
         restored = self.value(
-            f"(output.read({cell!r}, offset=139990, limit=100), jobs[{job_id!r}].tail(lines=1), "
+            f"(output.read({cell!r}, offset=139990, limit=100), jobs[{job_id!r}].tail("
+            "lines=1), "
             f"jobs[{job_id!r}].exit_code, job.read())"
         )
         self.assertEqual(restored, ("ééééé" + "end\n", "second\n", 0, text))
@@ -268,7 +274,10 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.boot()
         self.ready()
         gate = self.app.workspace / "background-gate"
-        program = f"import pathlib, time; p = pathlib.Path({str(gate)!r}); exec('while not p.exists(): time.sleep(0.01)')"
+        program = (
+            f"import pathlib, time; p = pathlib.Path({str(gate)!r}); exec('while not "
+            "p.exists(): time.sleep(0.01)')"
+        )
         pid = self.value(
             f"import os, sys\njob = run(sys.executable, '-c', {program!r})\nos.getpid()"
         )

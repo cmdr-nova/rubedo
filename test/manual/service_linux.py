@@ -7,17 +7,17 @@ select an exec-only snapshot instead of a packaged daemon. Requires a user bus.
 import hashlib
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
-from harness import Albedo, Provider, alive, python, text, wait_until, exclusive  # noqa: E402
+from harness import Albedo, Provider, alive, exclusive, python, text, wait_until  # noqa: E402
 
 
 def run():
@@ -181,7 +181,8 @@ def run():
             assert int(state()["MainPID"]) == 0
             app.cli("daemon", "--stop", "--kernels")
             print(
-                "real systemd installation, refresh, shutdown, kernel adoption/save, crash restart and uninstall passed"
+                "real systemd installation, refresh, shutdown, "
+                "kernel adoption/save, crash restart and uninstall passed"
             )
         finally:
             # Only this fixture's conventional unit and processes are touched.

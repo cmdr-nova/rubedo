@@ -1,15 +1,16 @@
 """Time `albedo daemon` (CLI exec to a ready, attached daemon) on a fresh
 home, cold and through a standby, interleaved.
 
-nix develop -c python3 test/manual/standby_probe.py <snapshot-launcher> <cli> <output.json> [repetitions]
+nix develop -c python3 test/manual/standby_probe.py \
+    <snapshot-launcher> <cli> <output.json> [repetitions]
 
 Every daemon and standby is private to the run (its own homes and
 ALBEDO_STANDBY_DIR) and stopped before it exits.
 """
 
+import contextlib
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import statistics
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 
 def main():
@@ -101,10 +103,8 @@ def main():
             stop(env)
     finally:
         for path in standbys.glob("*.json"):
-            try:
+            with contextlib.suppress(OSError, ValueError, KeyError):
                 os.kill(json.loads(path.read_text())["pid"], signal.SIGKILL)
-            except OSError, ValueError, KeyError:
-                pass
         shutil.rmtree(standbys, ignore_errors=True)
         shutil.rmtree(root, ignore_errors=True)
     summary = {

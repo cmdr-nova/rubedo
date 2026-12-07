@@ -13,8 +13,8 @@ roots in apps/albedo/test/albedo/kernel/python_tree_test.gleam.
 """
 
 import json
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 import harness
 from harness import Albedo, Provider, exclusive, python, text

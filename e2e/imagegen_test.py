@@ -5,9 +5,9 @@ replays, malformed output publication, and accidental file overwrites.
 
 import base64
 import json
-from pathlib import Path
 import time
 import unittest
+from pathlib import Path
 
 from _imagegen_support import ImageService, png
 from harness import Albedo, Provider, exclusive, latest_user, operation_id, python, text
@@ -159,7 +159,8 @@ else:
 
     def test_generation_saves_metadata_and_explicit_preview_attaches_image(self):
         output, tool = self.cell(
-            "r = await imagegen.generate('draw an amber square', transparent_background=True)\nprint(json.dumps(r))\nshow_image(r.path)"
+            "r = await imagegen.generate('draw an amber square', "
+            "transparent_background=True)\nprint(json.dumps(r))\nshow_image(r.path)"
         )
         result = json.loads(output)
         self.assertEqual(Path(result["path"]).read_bytes(), self.service.image)
@@ -188,7 +189,8 @@ else:
         local = self.app.workspace / "reference.png"
         local.write_bytes(png(2, 4))
         self.cell(
-            f"r = await imagegen.generate('repaint', references=[{str(local)!r}])\nprint(r.path)"
+            f"r = await imagegen.generate('repaint', references=[{str(local)!r}"
+            "])\nprint(r.path)"
         )
         [request] = self.service.requests
         self.assertEqual(request["path"], "/backend-api/codex/images/edits")
@@ -245,7 +247,9 @@ else:
             str(local_paths[2]),
         ]
         self.cell(
-            f"r = await imagegen.generate('combine all five in order', references={mixed!r})\nshow_image(r.path)"
+            "r = await imagegen.generate('combine all five in order', references="
+            f"{mixed!r})\n"
+            "show_image(r.path)"
         )
         [request] = self.service.requests
         self.assertEqual(
@@ -337,7 +341,8 @@ else:
             "data": [{"b64_json": base64.b64encode(self.service.image).decode()}]
         }
         output, tool = self.cell(
-            "r = await imagegen.generate('large image')\nprint(json.dumps(r))\nshow_image(r.path)"
+            "r = await imagegen.generate('large image')\nprint(json.dumps(r))\n"
+            "show_image(r.path)"
         )
         result = json.loads(output)
         self.assertEqual(Path(result["path"]).read_bytes(), self.service.image)
@@ -506,13 +511,18 @@ with patch.object(imagegen, '_host', paused_begin):
         pass
     else:
         raise AssertionError('generation was not cancelled')
-assert [method for method, _ in image_calls] == ['imagegen.begin', 'imagegen.cancel'], image_calls
+assert [method for method, _ in image_calls] == [
+    'imagegen.begin',
+    'imagegen.cancel',
+], image_calls
 assert image_calls[0][1] == image_calls[1][1]
 print(json.dumps(image_calls[0][1]))
 """)
         call_id = json.loads(output.splitlines()[-1])
         self.refused(
-            f"imagegen._host('imagegen.generate', {{'call_id': {call_id!r}, 'prompt': 'must not resume', 'references': [], 'transparent_background': False}})"
+            f"imagegen._host('imagegen.generate', {{'call_id': {call_id!r}, "
+            "'prompt': 'must not resume', 'references': [], "
+            f"'transparent_background': False}})"
         )
         self.assertEqual(self.service.requests, [])
         self.assertFalse(list(self.app.workspace.glob("output/imagegen/*.png")))
@@ -520,12 +530,17 @@ print(json.dumps(image_calls[0][1]))
         self.assertEqual(len(self.service.requests), 1)
 
     def test_cancel_before_generate_and_missing_begin_never_start_upstream(self):
-        self.cell("""await imagegen._host('imagegen.begin', {'call_id': 'cancel-before-start'})
-await imagegen._host('imagegen.cancel', {'call_id': 'cancel-before-start'})
-""")
+        self.cell(
+            "await imagegen._host("
+            "'imagegen.begin', {'call_id': 'cancel-before-start'})\n"
+            "await imagegen._host("
+            "'imagegen.cancel', {'call_id': 'cancel-before-start'})\n"
+        )
         for call_id in ("cancel-before-start", "never-begun"):
             self.refused(
-                f"imagegen._host('imagegen.generate', {{'call_id': {call_id!r}, 'prompt': 'must not start', 'references': [], 'transparent_background': False}})"
+                f"imagegen._host('imagegen.generate', {{'call_id': {call_id!r}, "
+                "'prompt': 'must not start', 'references': [], "
+                f"'transparent_background': False}})"
             )
             self.assertEqual(self.service.requests, [])
         self.cell(

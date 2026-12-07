@@ -1,8 +1,8 @@
-"""Regression and property tests for fx-proc: Darwin P_WEXIT EPERM and ControlPersist reparenting."""
+"""Regression and property tests for fx-proc.
 
-from __future__ import annotations
+Covers Darwin P_WEXIT EPERM and ControlPersist reparenting.
+"""
 
-from collections.abc import Sequence
 import asyncio
 import ctypes
 import os
@@ -12,16 +12,18 @@ import subprocess
 import sys
 import time
 import unittest
+from collections.abc import Sequence
 from unittest import mock
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
-import hypothesis_profiles  # noqa: E402, F401
-from hypothesis import given, settings, strategies as st  # noqa: E402
-
 import albedo_proc  # noqa: E402
+import hypothesis_profiles  # noqa: E402
 
 LOOP = asyncio.new_event_loop()
 asyncio.set_event_loop(LOOP)
@@ -78,7 +80,7 @@ def fake_sysctl(records: Sequence[tuple[int, int, int]]):
 
 
 class DarwinExitEpermTest(unittest.TestCase):
-    """Vent 86: Darwin killpg returns EPERM while a group is still tearing down (P_WEXIT)."""
+    """Vent 86: Darwin killpg returns EPERM during group teardown (P_WEXIT)."""
 
     @given(
         records=st.lists(
@@ -133,7 +135,7 @@ class DarwinExitEpermTest(unittest.TestCase):
     def test_p_wexit_outlasting_grace_still_terminates_as_non_running(self):
         pgid = 31578
         group = albedo_proc.Group(pgid, leader="1795560000.000000", whole=True)
-        # First alive() check sees a live member, then member enters P_WEXIT and stays there past grace.
+        # First alive() check sees a live member, then it enters P_WEXIT past grace.
         seq = [
             fake_sysctl([(pgid, 2, 0)]),
             fake_sysctl([(pgid, 2, P_WEXIT | 0x0004)]),
@@ -243,7 +245,7 @@ class LinuxUnixDiagParserTest(unittest.TestCase):
 
 
 class ControlPersistReparentTest(unittest.TestCase):
-    """Vent 77: ProxyCommands reparented to pid 1 by OpenSSH control_persist_detach() must stay alive."""
+    """Vent 77: OpenSSH control_persist_detach() ProxyCommands stay alive."""
 
     def test_adopted_keeps_socketpair_proxy_reparented_to_pid_1_and_kills_orphan(self):
         if sys.platform == "linux" and albedo_proc._query_linux_unix_peers() is None:
@@ -329,7 +331,7 @@ class ControlPersistReparentTest(unittest.TestCase):
         await_gone(proxy)
         self.assertFalse(pid_present(proxy), "proxy survived after mux exited")
 
-    def test_adopted_keeps_pipe_proxy_reparented_to_pid_1_and_kills_shared_stdout_orphan(
+    def test_adopted_keeps_pipe_proxy_reparented_to_pid_1_and_kills_shared_stdout_orphan(  # noqa: E501
         self,
     ):
         script = (

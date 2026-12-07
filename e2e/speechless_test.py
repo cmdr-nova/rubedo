@@ -75,7 +75,10 @@ class SpeechlessTurnTest(unittest.TestCase):
         self.assertEqual(result["status"], "error")
         self.assertTrue(result["output"].startswith("printed output\nstderr output\n"))
         self.assertIn(
-            "end_turn cannot run when the cell has stdout/stderr output or attached media",
+            (
+                "end_turn cannot run when the cell has stdout/stderr output or "
+                "attached media"
+            ),
             result["output"],
         )
         self.assertEqual(image["type"], "input_image")

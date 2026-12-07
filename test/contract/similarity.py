@@ -6,8 +6,6 @@ scalars with autojunk on. ``PYTHON_OPS`` computes that ratio for the Gleam
 runner's batches of string pairs.
 """
 
-from __future__ import annotations
-
 import difflib
 from collections.abc import Callable
 

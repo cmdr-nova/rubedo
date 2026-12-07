@@ -60,9 +60,9 @@ class Handler(BaseHTTPRequestHandler):
 
     @property
     def github(self) -> Github:
-        return cast(Github, self.server)
+        return cast("Github", self.server)
 
-    def log_message(self, format, *args):
+    def log_message(self, *args, **kwargs):
         pass
 
     def record(self, body=None):

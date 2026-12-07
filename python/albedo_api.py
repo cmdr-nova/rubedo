@@ -1,7 +1,5 @@
 """Python plugin boundary; imported without starting a kernel."""
 
-from __future__ import annotations
-
 import asyncio
 import importlib
 import inspect
@@ -97,7 +95,7 @@ type Cleanup = Callable[[], object]
 _T = TypeVar("_T")
 
 
-def _ready(value: _T) -> Generator[None, None, _T]:
+def _ready[T](value: T) -> Generator[None, None, T]:
     """`await` on a value that is already here: returns it without suspending."""
     yield from ()
     return value
@@ -153,7 +151,8 @@ class Record(dict[str, Any]):
             return self[name]
         except KeyError:
             raise AttributeError(
-                f"{type(self).__name__} has no field {name!r}; its fields are {', '.join(self) or 'none'}"
+                f"{type(self).__name__} has no field {name!r}; "
+                f"its fields are {', '.join(self) or 'none'}"
             ) from None
 
     def __await__(self) -> Generator[None, None, Self]:
@@ -294,7 +293,8 @@ class PythonApi:
     # routes that answer at once. Absent when the host pre-dates it.
     host_now: HostNow | None = None
     # Registers one handler to stop a background job (e.g. remote or fallback).
-    # Handler returns {"ok": True} or {"ok": False, "error": "..."}, or None if not found.
+    # Handler returns {"ok": True} or {"ok": False, "error": "..."}, or None
+    # if not found.
     on_stop_job: (
         Callable[[Callable[[str], Awaitable[dict[str, object] | None]]], None] | None
     ) = None
@@ -348,7 +348,7 @@ class PythonApi:
 class PythonPlugin(Protocol):
     def setup(
         self, api: PythonApi
-    ) -> "dict[str, object] | Awaitable[dict[str, object]]": ...
+    ) -> dict[str, object] | Awaitable[dict[str, object]]: ...
 
 
 def plugin_module(name: object) -> str:
@@ -383,10 +383,12 @@ async def load_plugins(
         modules[module] = None
     for module in modules:
         try:
-            plugin = cast(PythonPlugin, cast(object, importlib.import_module(module)))
+            plugin = cast(
+                "PythonPlugin", cast("object", importlib.import_module(module))
+            )
             exports = plugin.setup(api)
             if inspect.isawaitable(exports):
-                exports = await cast(Awaitable[dict[str, object]], exports)
+                exports = await cast("Awaitable[dict[str, object]]", exports)
             if not isinstance(exports, dict) or not all(
                 isinstance(name, str)
                 and name.isidentifier()

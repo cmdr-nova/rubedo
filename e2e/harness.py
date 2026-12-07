@@ -6,17 +6,17 @@ callback receives each decoded request and returns ``text(...)``,
 formats are served, picked by the request path: Chat Completions, OpenAI
 Responses, Anthropic Messages and Gemini ``generateContent``. Shared protocol
 tests do not establish provider authentication or service behaviour.
-``Provider(catalog=...)`` also serves a local models catalog. ``Albedo`` gives each fixture a separate workspace and
-provider route on one shared HTTP server, on the daemon the runner gave its
-test. Tests share one daemon and keep to their own profile; an ``@exclusive``
-test, which may change global settings or restart the daemon, gets a fresh one
-that boots after its fixture's ``prepare(app)`` and is discarded afterwards, so
-it never restores what it changed. An ``@exclusive_class`` class's tests take
-turns on private daemons instead: the first test's prepare boots one, each
-later test's prepare must leave its environment and settings as they are, and
-a test that restarts it, changes its settings or fails hands the next one a
-fresh daemon. ``daemon_resource(name, make)`` gives the tests on one private
-daemon one fake server, so its address in their settings stays the same.
+``Provider(catalog=...)`` also serves a local models catalog. ``Albedo`` gives each
+fixture a separate workspace and provider route on one shared HTTP server, on the daemon
+the runner gave its test. Tests share one daemon and keep to their own profile; an
+``@exclusive`` test, which may change global settings or restart the daemon, gets a
+fresh one that boots after its fixture's ``prepare(app)`` and is discarded afterwards,
+so it never restores what it changed. An ``@exclusive_class`` class's tests take turns
+on private daemons instead: the first test's prepare boots one, each later test's
+prepare must leave its environment and settings as they are, and a test that restarts
+it, changes its settings or fails hands the next one a fresh daemon.
+``daemon_resource(name, make)`` gives the tests on one private daemon one fake server,
+so its address in their settings stays the same.
 ``providers={}`` leaves it unconfigured.
 ``peer_daemon(name)`` boots a second daemon for the running test, on any lane:
 its own home, from the same snapshot, discarded when the test ends.
@@ -47,10 +47,6 @@ Example::
         provider.close()
 """
 
-from __future__ import annotations
-
-from typing import Any
-
 import atexit
 import contextlib
 import errno
@@ -59,9 +55,8 @@ import io
 import json
 import os
 import re
-from pathlib import Path
-import shutil
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -71,6 +66,8 @@ import time
 import urllib.error
 import urllib.parse
 import uuid
+from pathlib import Path
+from typing import Any
 
 import fake_provider
 from fake_provider import Reply, error, python, quota_error, text  # noqa: F401
@@ -171,7 +168,8 @@ REQUEST_SECONDS: int = 20
 
 
 class Provider(fake_provider.Provider):
-    """A scripted model the running test owns: the runner releases its route once the test's sessions stop."""
+    """A scripted model the running test owns: the runner releases its route once the
+    test's sessions stop."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -528,10 +526,8 @@ class Daemon:
                 self._pid = self.connection["pid"]
             if self._pid is not None:
                 if alive(self._pid) and not self._stop(timeout=10):
-                    try:
+                    with contextlib.suppress(ProcessLookupError):
                         os.kill(self._pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
                 self._pid = None
             for launcher in self._launchers:
                 if launcher.poll() is None:
@@ -554,10 +550,8 @@ class Daemon:
         """SIGKILL the daemon without waiting for its lock, even mid-stop."""
         pid = self._pid
         if pid is not None:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
 
     def discard(self):
         """Discard a finished test's daemon before its worker admits another."""
@@ -945,7 +939,9 @@ os.environ["PATH"] = os.path.abspath("bin") + os.pathsep + os.environ["PATH"]
 from runpy import run_path
 from unittest.mock import patch
 from urllib.request import build_opener
-release = run_path({str(ROOT / "test/fixtures/uv_release/uv_release_support.py")!r})["UvRelease"]
+release = run_path(
+    {str(ROOT / "test/fixtures/uv_release/uv_release_support.py")!r}
+)["UvRelease"]
 with patch("urllib.request.urlopen", build_opener(release()).open):
     rem = await remote.connect("loopback")
 """

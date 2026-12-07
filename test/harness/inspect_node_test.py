@@ -1,17 +1,19 @@
 """Inspection discovery must handle old announcements without loading huge logs."""
 
-from io import BytesIO
-from pathlib import Path
 import sys
 import unittest
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path[:0] = [
     str(Path(__file__).resolve().parents[2] / "e2e"),
     str(Path(__file__).resolve().parents[1]),
 ]
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
 import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
 from inspect_support import inspection_node  # noqa: E402
 
 
@@ -37,6 +39,8 @@ class InspectionNodeTests(unittest.TestCase):
             self.assertEqual(inspection_node(Path("home"), 42), "albedo_42@newest")
 
     def test_absent_node_is_refused(self):
-        with patch.object(Path, "open", return_value=BoundedLog(b"unrelated\n")):
-            with self.assertRaises(ValueError):
-                inspection_node(Path("home"), 42)
+        with (
+            patch.object(Path, "open", return_value=BoundedLog(b"unrelated\n")),
+            self.assertRaises(ValueError),
+        ):
+            inspection_node(Path("home"), 42)

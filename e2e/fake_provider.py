@@ -21,10 +21,6 @@ Code Assist envelopes are also supported. Bedrock binary streams and Mistral
 thinking chunks are unsupported.
 """
 
-from __future__ import annotations
-
-from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
 import argparse
 import http.server
 import importlib.util
@@ -34,6 +30,8 @@ import re
 import select
 import threading
 import time
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from provider_events import (
@@ -199,7 +197,7 @@ def _provider_server(port: int = 0):
     if _server is None:
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, format, *args):
+            def log_message(self, *args, **kwargs):
                 pass
 
             def do_GET(self):
@@ -228,10 +226,8 @@ def _provider_server(port: int = 0):
 
 def count_path(path):
     """Whether `path` asks a provider's count endpoint rather than a model."""
-    return (
-        path.endswith("/responses/input_tokens")
-        or path.endswith("/messages/count_tokens")
-        or path.endswith(":countTokens")
+    return path.endswith(
+        ("/responses/input_tokens", "/messages/count_tokens", ":countTokens")
     )
 
 

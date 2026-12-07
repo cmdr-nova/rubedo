@@ -1,6 +1,7 @@
 """Offline image service and PNG fixtures for image generation scenarios."""
 
 import base64
+import contextlib
 import http.server
 import json
 import random
@@ -9,8 +10,8 @@ import socket
 import struct
 import threading
 import time
-from typing import Any, TypedDict
 import zlib
+from typing import Any, TypedDict
 
 
 class ImageRequest(TypedDict):
@@ -60,7 +61,7 @@ class ImageService:
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, format: str, *args: object) -> None:
+            def log_message(self, *args: object, **kwargs: object) -> None:
                 pass
 
             def do_POST(self) -> None:
@@ -96,10 +97,8 @@ class ImageService:
                 self.send_header("Content-Length", str(len(payload)))
                 self.send_header("x-request-id", "request-fixture")
                 self.end_headers()
-                try:
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError):
                     self.wfile.write(payload)
-                except BrokenPipeError, ConnectionResetError:
-                    pass
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True

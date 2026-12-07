@@ -19,8 +19,18 @@ import subprocess
 import sys
 import unittest
 
-from harness import alive, before_note, latest_user, turn_notes, wait_until
-from harness import Albedo, Provider, exclusive, python, text
+from harness import (
+    Albedo,
+    Provider,
+    alive,
+    before_note,
+    exclusive,
+    latest_user,
+    python,
+    text,
+    turn_notes,
+    wait_until,
+)
 
 IDLE_SECONDS = 1
 
@@ -142,7 +152,7 @@ class KernelStateTests(unittest.TestCase):
                 path = self.state(session)
                 original = originals[session]
                 wait_until(
-                    lambda: path.read_bytes() != original,
+                    lambda path=path, original=original: path.read_bytes() != original,
                     15,
                     "resting kernel never checkpointed its recovered state",
                 )

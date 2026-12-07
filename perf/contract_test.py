@@ -1,20 +1,23 @@
-"""Catch unsafe output and comparison-boundary bugs that end-to-end timings cannot force."""
+"""Catch unsafe output and comparison-boundary bugs that end-to-end timings cannot
+force."""
 
 import base64
-from contextlib import redirect_stdout
 import io
 import json
-from pathlib import Path
+import sys
 import tempfile
 import unittest
-import sys
+from contextlib import redirect_stdout
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from compare import compare, print_summary
+from hypothesis import given
+from hypothesis import strategies as st
 from perf.run import context_metrics, derived
+
 import hypothesis_profiles  # noqa: F401
-from hypothesis import given, strategies as st
+from compare import compare, print_summary
 from measurement import exited_kernels
 from safety import SecretScanner
 from scenarios import (
@@ -148,7 +151,7 @@ class PerformanceContract(unittest.TestCase):
             "pending": [],
             "errors": {},
         }
-        compare(result, {"commit": "old", "gated": {name: old for name in gated}})
+        compare(result, {"commit": "old", "gated": dict.fromkeys(gated, old)})
         self.assertIn(
             "baseline_skipped", result["gated"]["context_reductions_per_step_per_mb"]
         )
@@ -167,7 +170,8 @@ class PerformanceContract(unittest.TestCase):
         ]
         held = {"first": 2, "second": 3}
         self.assertTrue(pool_cohort_ready(held, processes, ("first", "second")))
-        # A released first kernel leaves the spare count unchanged but changes PSS sharing.
+        # A released first kernel leaves the spare count unchanged but changes PSS
+        # sharing.
         self.assertFalse(
             pool_cohort_ready(
                 {"second": 3}, processes[0:1] + processes[2:], ("first", "second")

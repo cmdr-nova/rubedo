@@ -1,12 +1,10 @@
 """One honest output surface for captured local and SSH command-mode jobs."""
 
-from __future__ import annotations
-
 import codecs
 import os
-from pathlib import Path
 import re
 import tempfile
+from pathlib import Path
 
 from albedo_api import OUTPUT_PREVIEW, RETAIN, OutputCapture, OutputPage, Text, excerpt
 
@@ -14,7 +12,10 @@ from albedo_api import OUTPUT_PREVIEW, RETAIN, OutputCapture, OutputPage, Text, 
 def _retention_error(capture: OutputCapture) -> ValueError:
     spill = getattr(capture, "spill", None)
     recovery = (
-        f"The retained spill file is {spill}; it does not contain the discarded suffix. "
+        (
+            f"The retained spill file is {spill}; "
+            "it does not contain the discarded suffix. "
+        )
         if spill
         else ""
     )

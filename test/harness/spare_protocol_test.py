@@ -10,12 +10,12 @@ spare ever starts.
 
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 PYTHON = Path(__file__).resolve().parents[2] / "python"
 

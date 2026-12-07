@@ -1,11 +1,11 @@
 """Lazy kernels: a turn holds no Python kernel until its first tool call."""
 
 import json
-from pathlib import Path
 import subprocess
 import threading
 import time
 import unittest
+from pathlib import Path
 
 from harness import (
     Albedo,
@@ -117,11 +117,15 @@ class KernelLazyTests(unittest.TestCase):
                     # removal, so the test decides when the boot ends.
                     prelude += (
                         f"_gate = _time.monotonic() + 120\n"
-                        f"while _os.path.exists({str(slow_marker)!r}) and _time.monotonic() < _gate:\n"
+                        f"while _os.path.exists({str(slow_marker)!r}) and "
+                        "_time.monotonic() < _gate:\n"
                         "    _time.sleep(0.05)\n"
                     )
                 if crash_marker is not None:
-                    prelude += f"if _os.path.exists({str(crash_marker)!r}):\n    _sys.exit(3)\n"
+                    prelude += (
+                        f"if _os.path.exists({str(crash_marker)!r}):\n"
+                        "    _sys.exit(3)\n"
+                    )
                 kernel.write_text(prelude + kernel.read_text())
                 app.env.update(ALBEDO_DAEMON=str(launcher))
 
@@ -335,17 +339,21 @@ class KernelLazyTests(unittest.TestCase):
             f"kept_cell = {session + '/' + self.call_id!r}\n"
             "finished = run(sys.executable, '-c', \"print(123)\")\n"
             "await finished\n"
-            "pending = run(sys.executable, '-c', \"import time; time.sleep(.3); print(456)\")\n"
+            "pending = run(sys.executable, '-c', \"import time; time.sleep(.3); "
+            'print(456)")\n'
             "await pending\n"
             "print('retained marker')"
         )
         self.follow["work"] = [
             (
                 True,
-                "print('kept', answer, os.getcwd())\n"
-                "assert 'retained marker' in output.read(kept_cell)\n"
-                "assert finished is jobs[finished.id] and pending is jobs[pending.id]\n"
-                "assert '123' in finished.read() and '456' in pending.read()",
+                (
+                    "print('kept', answer, os.getcwd())\n"
+                    "assert 'retained marker' in output.read(kept_cell)\n"
+                    "assert finished is jobs[finished.id] and pending is "
+                    "jobs[pending.id]\n"
+                    "assert '123' in finished.read() and '456' in pending.read()"
+                ),
             ),
             (False, "print('again', answer)"),
         ]

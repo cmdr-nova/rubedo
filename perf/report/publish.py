@@ -6,17 +6,15 @@ that reads the records at view time; it is deployed only when its own files
 change, from a push or manual run on main, never from another branch or a PR.
 """
 
-from __future__ import annotations
-
 import argparse
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import time
 import urllib.error
+from datetime import UTC, datetime
+from pathlib import Path
 
 from records import SITE, SITE_URL, Repo, http, run_url
 from render import SCANNER, build_site, read_result, summary
@@ -29,9 +27,7 @@ def committed_at(commit):
 
 
 def now():
-    return (
-        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    )
+    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def served_version():

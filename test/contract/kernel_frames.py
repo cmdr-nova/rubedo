@@ -12,8 +12,6 @@ strategies build the kernel's packets for `kernel_frames_test.py`, which sends
 them through the Gleam peer's ``kernel_packets`` operation.
 """
 
-from __future__ import annotations
-
 import base64
 import io
 import json

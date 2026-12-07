@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from typing import TypedDict, cast, override
 
 import albedo_hook as hook
@@ -47,7 +45,7 @@ async def web_search(query: str, limit: int = 8) -> WebSearch:
 
     async def search() -> WebSearch:
         found = cast(
-            _SearchReply,
+            "_SearchReply",
             await host("web_search.search", {"query": query, "limit": limit}),
         )
         return WebSearch(

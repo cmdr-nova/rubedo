@@ -21,8 +21,7 @@ binary); everything the shim has no reason to change goes to nix unchanged.
 ALBEDO_PLAIN_NIX=1 runs nix as is.
 """
 
-from __future__ import annotations
-
+import contextlib
 import fcntl
 import fnmatch
 import hashlib
@@ -183,10 +182,8 @@ def _step(argv: list[str], cwd: Path | None, what: str) -> str:
             try:
                 output, errors = process.communicate(timeout=STEP_TIMEOUT)
             except subprocess.TimeoutExpired as error:
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
                 process.communicate()
                 raise NixError(f"{what} failed: {error}") from error
             if process.returncode != 0:
@@ -212,7 +209,7 @@ def flag_table(nix: str) -> FlagTable:
     cache = _home() / "cache" / "nix-cli"
     entry = cache / (hashlib.sha256(binary.encode()).hexdigest()[:32] + ".json")
     try:
-        return cast(FlagTable, json.loads(entry.read_text()))
+        return cast("FlagTable", json.loads(entry.read_text()))
     except OSError, ValueError:
         pass
     dump = json.loads(_step([binary, "__dump-cli"], None, "nix __dump-cli"))["args"]
@@ -614,7 +611,7 @@ def _cache() -> Path:
 def _cached(key: str, ttl: float | None) -> _ShellRecord | None:
     entry = _cache() / f"{key}.json"
     try:
-        record = cast(_ShellRecord, json.loads(entry.read_text()))
+        record = cast("_ShellRecord", json.loads(entry.read_text()))
     except OSError, ValueError:
         return None
     if record.get("format") != FORMAT:
@@ -713,7 +710,7 @@ def _is_shim(entry: str) -> bool:
     from an albedo session keeps that session's shim on PATH; two shims that
     each skip only themselves hand every call back and forth, without end."""
     try:
-        with open(os.path.join(entry, "nix"), "rb") as script:
+        with (Path(entry) / "nix").open("rb") as script:
             return SHIM_HEADER in script.read(256)
     except OSError:
         return False

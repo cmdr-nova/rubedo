@@ -13,9 +13,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import hypothesis_profiles  # noqa: E402
-from hypothesis import given, settings, strategies as st  # noqa: E402
-from packages import satisfies  # noqa: E402
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import hypothesis_profiles
+from packages import satisfies
 
 PRE = ["", "", "", "-0", "-9", "-10", "-rc", "-rc.9", "-rc.10", "-alpha"]
 

@@ -337,7 +337,11 @@ async def stream(writer: asyncio.StreamWriter, path: str) -> None:
     wire = next(
         (events for route, events in routes.items() if path.endswith(route)), responses
     )
-    head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n"
+    head = (
+        "HTTP/1.1 200 OK\r\n"
+        "content-type: text/event-stream\r\n"
+        "transfer-encoding: chunked\r\n\r\n"
+    )
     writer.write(head.encode())
     sent = timings[name] = []
     interval = 1 / rate if rate > 0 else 0.0
@@ -370,7 +374,11 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
                 body = json.dumps(
                     timings.get(path.removeprefix("/timings").strip("/") or "0", [])
                 ).encode()
-                head = f"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {len(body)}\r\n\r\n"
+                head = (
+                    "HTTP/1.1 200 OK\r\n"
+                    "content-type: application/json\r\n"
+                    f"content-length: {len(body)}\r\n\r\n"
+                )
                 writer.write(head.encode() + body)
             else:
                 await stream(writer, path)

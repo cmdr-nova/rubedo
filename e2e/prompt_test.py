@@ -48,10 +48,10 @@ def repeated(texts):
     seen, twice = set(), set()
     for value in texts:
         for sentence in re.split(r"(?<=[.!?])\s+|\n+", value):
-            sentence = sentence.strip()
-            if len(sentence) < SENTENCE:
+            cleaned = sentence.strip()
+            if len(cleaned) < SENTENCE:
                 continue
-            (twice if sentence in seen else seen).add(sentence)
+            (twice if cleaned in seen else seen).add(cleaned)
     return sorted(twice)
 
 

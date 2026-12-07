@@ -14,7 +14,6 @@ import urllib.parse
 
 from harness import Albedo, Provider, exclusive, text, wait_until
 
-
 _pin_lock = threading.Lock()
 
 

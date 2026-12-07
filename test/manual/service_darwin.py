@@ -10,7 +10,6 @@ private to the run. Captures and logs stay in the printed evidence directory
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
@@ -18,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
@@ -117,7 +117,8 @@ class NativeLaunchdTests(unittest.TestCase):
                 )
                 with (evidence / "commands.log").open("a") as log:
                     log.write(
-                        f"{args}: exit {result.returncode}\n{result.stdout}{result.stderr}\n"
+                        f"{args}: exit {result.returncode}\n"
+                        f"{result.stdout}{result.stderr}\n"
                     )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 return result.stdout
@@ -160,7 +161,7 @@ class NativeLaunchdTests(unittest.TestCase):
             kernel_identity = process_environment(kernel_pid)
             must("daemon", "--stop")
             self.assertTrue(alive(kernel_pid))
-            # The real OS timer is under test: clean exit must stay idle beyond throttle.
+            # Real OS timer is under test: clean exit stays idle beyond throttle.
             deadline = time.monotonic() + 11
             while time.monotonic() < deadline:
                 self.assertIn(

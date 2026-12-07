@@ -24,7 +24,8 @@ def inspection_node(home, pid):
             suffix = block[:4096]
             end = start
     raise ValueError(
-        f"daemon {pid} did not announce an inspection node; enable ALBEDO_INSPECT before boot"
+        f"daemon {pid} did not announce an inspection node; enable ALBEDO_INSPECT "
+        "before boot"
     )
 
 
@@ -41,7 +42,8 @@ class Inspection:
             )
             if result.returncode != 0:
                 raise AssertionError(
-                    f"probe compilation failed: {source}\n{result.stdout}{result.stderr}"
+                    f"probe compilation failed: {source}\n"
+                    f"{result.stdout}{result.stderr}"
                 )
 
     def evaluate(self, expression, *, timeout=40):
@@ -51,7 +53,8 @@ class Inspection:
         prefix = (
             f"Node = '{node}', "
             "Call = fun(Module, Function, Arguments) -> "
-            f"case rpc:call(Node, Module, Function, Arguments, {int(timeout * 1000)}) of "
+            f"case rpc:call(Node, Module, Function, Arguments, {int(timeout * 1000)}) "
+            "of "
             "{badrpc, Reason} -> error({rpc_failed, Module, Function, Reason}); "
             "Value -> Value end end, "
         )

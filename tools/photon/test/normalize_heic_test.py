@@ -1,16 +1,18 @@
 """Check JPEG geometry and visible orientation against the unencoded scene."""
 
-from pathlib import Path
 import runpy
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-import hypothesis_profiles
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
+
+import hypothesis_profiles
 
 CONVERTER = Path(__file__).resolve().parents[1] / "normalize-heic.py"
 COLORS = [(225, 30, 30), (25, 215, 50), (30, 45, 230), (220, 205, 25)]

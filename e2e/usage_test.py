@@ -122,8 +122,8 @@ class UsageSummaryTests(unittest.TestCase):
                 "cache_creation_tokens,output_tokens,reasoning_tokens)"
                 " VALUES(?,'fixture',?,?,?,'turn',?,0,?,0,0,?,0)",
                 [
-                    (hour, provider, account, model, calls, input_tokens, output_tokens)
-                    for provider, account, model, calls, input_tokens, output_tokens in rows
+                    (hour, provider, account, model, calls, inp, out)
+                    for provider, account, model, calls, inp, out in rows
                 ],
             )
             db.commit()

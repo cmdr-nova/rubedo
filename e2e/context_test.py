@@ -7,15 +7,14 @@ import urllib.error
 from harness import (
     Albedo,
     Provider,
+    Reply,
+    conversation,
     exclusive,
     operation_id,
     python,
-    Reply,
-    text,
     system_prompt,
-    conversation,
+    text,
 )
-
 
 SECRET = "credential-must-never-appear-in-inspector"
 CATALOG = {
@@ -535,7 +534,7 @@ class ContextReplayTest(unittest.TestCase):
                         ],
                     )
 
-                def reply(request):
+                def reply(request, initial=initial):
                     inputs = request.get("input", request.get("messages", []))
                     users = [item for item in inputs if item.get("role") == "user"]
                     return (
@@ -550,7 +549,7 @@ class ContextReplayTest(unittest.TestCase):
                         session = app.session()
                         route = f"/sessions/{session}/context"
 
-                        def inspect():
+                        def inspect(route=route):
                             with app.api(route) as response:
                                 summary = json.load(response)
                             contents = {}

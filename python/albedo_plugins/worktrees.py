@@ -1,7 +1,5 @@
 """worktrees: create, list, query, inspect, and remove isolated VCS worktrees."""
 
-from __future__ import annotations
-
 import os
 from typing import cast
 
@@ -57,14 +55,14 @@ class Worktrees:
             name=name, revision=revision, branch=branch, kind=kind, cwd=_cwd(cwd)
         )
         return _worktree(
-            cast(dict[str, object], await host("worktrees.create", arguments))
+            cast("dict[str, object]", await host("worktrees.create", arguments))
         )
 
     async def get(self, target: Worktree | str, *, cwd: str | None = None) -> Worktree:
         """The worktree with this id, name, or path; a Worktree is looked up afresh."""
         arguments = _arguments(target=_target(target), cwd=_cwd(cwd))
         return _worktree(
-            cast(dict[str, object], await host("worktrees.get", arguments))
+            cast("dict[str, object]", await host("worktrees.get", arguments))
         )
 
     async def query(
@@ -74,7 +72,7 @@ class Worktrees:
         repo: str | None = None,
         kind: str | None = None,
         session: object = None,
-        all: bool = False,
+        all: bool = False,  # noqa: A002
     ) -> Record:
         """Worktrees matching every filter given, as {worktrees, count}.
 
@@ -87,27 +85,29 @@ class Worktrees:
         """
         arguments: dict[str, object] = {}
         substring = ""
+        include_all = all
         if repo is not None:
             if repo.startswith(("/", "~", "./", "../")) or repo in (".", ".."):
                 arguments["repo"] = _directory(repo)
             else:
                 substring = repo.casefold()
-                all = True
-        if all:
+                include_all = True
+        if include_all:
             arguments["all"] = True
         if session is not None:
             target = getattr(session, "id", session)
             if not isinstance(target, str) or not target.strip():
                 raise TypeError(
-                    'session is "self", "parent", a name, a session id, or an agent handle'
+                    'session is "self", "parent", a name, a session id, '
+                    "or an agent handle"
                 )
             arguments["to"] = target.strip()
-        raw = cast(dict[str, object], await host("worktrees.list", arguments))
-        sessions = cast(dict[str, dict[str, object]], raw.get("sessions") or {})
+        raw = cast("dict[str, object]", await host("worktrees.list", arguments))
+        sessions = cast("dict[str, dict[str, object]]", raw.get("sessions") or {})
         needle = query.casefold()
         wanted = None if kind is None else kind.casefold()
         matched = []
-        for item in cast(list[dict[str, object]], raw["worktrees"]):
+        for item in cast("list[dict[str, object]]", raw["worktrees"]):
             wt = _worktree(item)
             owner = str(sessions.get(wt.session or "", {}).get("name", ""))
             if wanted is not None and wt.kind.casefold() != wanted:
@@ -138,16 +138,19 @@ class Worktrees:
         repo: str | None = None,
         kind: str | None = None,
         session: object = None,
-        all: bool = False,
+        all: bool = False,  # noqa: A002
     ) -> WorktreeList:
         """The worktrees `query` finds, as a list."""
         found = await self.query(query, repo=repo, kind=kind, session=session, all=all)
-        return cast(WorktreeList, found.worktrees)
+        return cast("WorktreeList", found.worktrees)
 
     async def remove(
         self, target: Worktree | str, *, force: bool = False, cwd: str | None = None
     ) -> bool:
-        """Delete a worktree from its VCS and disk; refuses mid-turn sessions without `force`."""
+        """Delete a worktree from its VCS and disk.
+
+        Refuses mid-turn sessions without `force`.
+        """
         arguments = _arguments(target=_target(target), force=force, cwd=_cwd(cwd))
         return bool(await host("worktrees.remove", arguments))
 

@@ -9,14 +9,12 @@ directory, so none of them can plant a stale beam in it. These tests run the
 real launcher and build step in a scratch checkout against a `gleam` that keeps
 stale beams as Gleam does."""
 
-from __future__ import annotations
-
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 

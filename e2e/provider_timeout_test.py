@@ -71,9 +71,12 @@ class ProviderTimeoutTest(unittest.TestCase):
         self.assertEqual(
             errors,
             [
-                "fixture-model produced no output for 1 s after the provider accepted"
-                " the request; it may be thinking past the timeout. Try a lower"
-                " effort, or retry"
+                (
+                    "fixture-model produced no output for 1 s after the provider "
+                    "accepted"
+                    " the request; it may be thinking past the timeout. Try a lower"
+                    " effort, or retry"
+                )
             ],
         )
 

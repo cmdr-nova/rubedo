@@ -4,8 +4,8 @@ A real daemon makes an artifact through a kernel cell. `paired.mjs` then
 serves web/dist as a static site, pairs headless Chrome with the daemon over
 the real relay, opens the artifact from the palette, and reads what its page
 found. While the page stays open, a second cell reads the storage the page
-saved back from the daemon. This is the only test that loads a real artifact over a paired
-connection. It needs the network, so it is not part of the gate.
+saved back from the daemon. This is the only test that loads a real artifact
+over a paired connection. It needs the network, so it is not part of the gate.
 
 Run it from the repository root in the Nix development shell, after
 `npm --prefix web run build` and a build of native/iroh:
@@ -41,8 +41,14 @@ const loaded = (image) => new Promise((done) => {
 const tasks = {
   data: fetch('./data.json').then((r) => r.json()),
   image: loaded(document.getElementById('dot')),
-  later: (() => { const image = new Image(); image.src = './img/dot (1).png'; return loaded(image); })(),
-  module: new Promise((done) => addEventListener('module-ran', (event) => done(event.detail))),
+  later: (() => {
+    const image = new Image();
+    image.src = './img/dot (1).png';
+    return loaded(image);
+  })(),
+  module: new Promise((done) =>
+    addEventListener('module-ran', (event) => done(event.detail))
+  ),
 };
 const late = new Promise((done) => setTimeout(() => done('timed out'), 15000));
 const report = { origin: window.origin };
@@ -50,7 +56,8 @@ Promise.all(Object.entries(tasks).map(async ([name, task]) => {
   report[name] = await Promise.race([task, late]).catch((error) => String(error));
 })).then(() => {
   report.script = window.external_ran === true;
-  report.styled = getComputedStyle(document.body).backgroundImage.startsWith('url("blob:');
+  const bg = getComputedStyle(document.body).backgroundImage;
+  report.styled = bg.startsWith('url("blob:');
   localStorage.setItem('saved', 'yes');
   document.body.dataset.report = JSON.stringify(report);
 });
@@ -65,7 +72,10 @@ MAKE = f"""import base64, json
 made = await artifacts.create({TITLE!r}, files={{
     'index.html': PAGE,
     'app.js': 'window.external_ran = true;',
-    'main.js': "import {{ value }} from './lib/dep.js';\\ndispatchEvent(new CustomEvent('module-ran', {{ detail: value }}));",
+    'main.js': (
+        "import {{ value }} from './lib/dep.js';\\n"
+        "dispatchEvent(new CustomEvent('module-ran', {{ detail: value }}));"
+    ),
     'lib/dep.js': 'export const value = 42;',
     'style.css': 'body {{ background-image: url("img/dot (1).png"); }}',
     'data.json': '{{"answer": 42}}',
