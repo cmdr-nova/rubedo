@@ -15,11 +15,12 @@ import (
 const MaxClipBytes = 20 * 1024 * 1024
 
 func mediaFile(path string) (*daemon.ImageAttachment, error) {
+	//nolint:gosec // G304: path is an explicit user-supplied or clipboard-pasted media file.
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, MaxClipBytes+1))
 	if err != nil {
 		return nil, err
@@ -30,8 +31,9 @@ func mediaFile(path string) (*daemon.ImageAttachment, error) {
 	}
 	if mime := clipType(data); mime != "" {
 		return &daemon.ImageAttachment{
-			ImageMetadata: daemon.ImageMetadata{MimeType: daemon.ImageMimeType(mime), Bytes: len(data)},
-			Data:          base64.StdEncoding.EncodeToString(data),
+			MimeType: daemon.ImageMimeType(mime),
+			Bytes:    len(data),
+			Data:     base64.StdEncoding.EncodeToString(data),
 		}, nil
 	}
 	if _, err := pictureShape(data); err != nil {

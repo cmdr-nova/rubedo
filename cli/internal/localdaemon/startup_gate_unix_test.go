@@ -40,12 +40,12 @@ func closeHelperGate(t *testing.T, dir string) {
 		t.Error(err)
 		return
 	}
-	file, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR, 0)
+	file, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR, 0) //nolint:gosec // G304: test temp dir gate lock
 	if err != nil {
 		t.Error(err)
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	deadline := time.Now().Add(10 * time.Second)
 	for syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		if time.Now().After(deadline) {
@@ -67,7 +67,7 @@ func enterHelperGate() {
 	if dir == "" {
 		return
 	}
-	file, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR, 0)
+	file, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR, 0) //nolint:gosec // G304: test helper gate lock from test env
 	if err != nil || syscall.Flock(int(file.Fd()), syscall.LOCK_SH) != nil {
 		os.Exit(0)
 	}
@@ -78,7 +78,7 @@ func enterHelperGate() {
 	stop := filepath.Join(dir, "stop")
 	go func() {
 		for {
-			if info, err := os.Stat(stop); err != nil || info.Size() > 0 {
+			if info, err := os.Stat(stop); err != nil || info.Size() > 0 { //nolint:gosec // G703: test helper stop file from test env
 				os.Exit(0)
 			}
 			time.Sleep(10 * time.Millisecond)

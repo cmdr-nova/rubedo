@@ -57,6 +57,8 @@ func toneGlyph(tone PageTone) string {
 	switch tone {
 	case ToneWarning, ToneActive:
 		return toneStyle(tone).Render("●")
+	case TonePlain, ToneMuted:
+		return chrome.DefaultStyles.Faint.Render("·")
 	}
 	return chrome.DefaultStyles.Faint.Render("·")
 }
@@ -135,6 +137,8 @@ func toneStyle(tone PageTone) lipgloss.Style {
 		return chrome.DefaultStyles.Warning
 	case ToneMuted:
 		return chrome.DefaultStyles.Faint
+	case TonePlain:
+		return chrome.DefaultStyles.Muted
 	}
 	return chrome.DefaultStyles.Muted
 }
@@ -210,6 +214,8 @@ func (m PageViewModel) prompt() string {
 		return " " + chrome.DefaultStyles.Prompt.Render(m.actionTitle()) + " " + chrome.PromptLead() + strings.Join(options, "")
 	case modeText:
 		return m.textLead() + m.TextInput.View()
+	case modeBrowse, modeConfirm, modeActions:
+		return ""
 	}
 	return ""
 }

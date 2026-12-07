@@ -132,7 +132,7 @@ func (s *Server) call(ctx context.Context, method, path string, body, result any
 		}
 		payload = bytes.NewReader(data)
 	}
-	request, err := http.NewRequestWithContext(ctx, method, Loopback(endpoint.Port).String()+path, payload)
+	request, err := http.NewRequestWithContext(ctx, method, Loopback(endpoint.Port).String()+path, payload) //nolint:gosec // target is always the local daemon loopback origin
 	if err != nil {
 		return 0, err
 	}
@@ -141,11 +141,11 @@ func (s *Server) call(ctx context.Context, method, path string, body, result any
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := http.DefaultClient.Do(request)
+	response, err := http.DefaultClient.Do(request) //nolint:gosec // request targets the local daemon loopback origin
 	if err != nil {
 		return 0, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if result != nil && response.StatusCode < 300 {
 		if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(result); err != nil {
 			return 0, err

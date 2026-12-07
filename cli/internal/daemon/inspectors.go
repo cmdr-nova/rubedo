@@ -78,7 +78,7 @@ func GetQuotaTrail(ctx context.Context, conn *Connection, q QuotaTrailQuery) ([]
 	observations := []QuotaObservation{}
 	next := ""
 	seen := map[string]bool{}
-	for page := 0; page < 5; page++ {
+	for range 5 {
 		params := protocol.GetServerParams{
 			Include:       new("quota_history"),
 			Limit:         new(int64(200)),

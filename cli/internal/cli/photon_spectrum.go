@@ -42,11 +42,11 @@ func readPhoton(home string) (photonProject, error) {
 	if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || st.Size() > 65536 {
 		return p, errors.New("invalid Photon pairing file")
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: path is home/photon.json verified via Lstat
 	if err != nil {
 		return p, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	current, err := f.Stat()
 	if err != nil {
 		return p, err
@@ -69,7 +69,7 @@ func readPhoton(home string) (photonProject, error) {
 }
 
 func (p photonProject) save(home string) error {
-	data, err := json.Marshal(p)
+	data, err := json.Marshal(p) //nolint:gosec // G117: persists project credentials to a 0600 file in Albedo home
 	if err != nil || !p.valid() || len(data)+1 > 65536 {
 		return errors.New("invalid Photon pairing")
 	}
@@ -80,7 +80,7 @@ func (p photonProject) save(home string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	_, err = f.Write(append(data, '\n'))
 	closeErr := f.Close()
 	if err != nil {
@@ -157,7 +157,7 @@ func photonRequest(ctx context.Context, host, path, auth string, body any) (phot
 	if err != nil {
 		return result, errors.New("unable to reach Photon API")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	result.status = resp.StatusCode
 	result.header = resp.Header
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&result.data)
@@ -240,11 +240,12 @@ func (p photonProject) user(ctx context.Context, create bool) (map[string]any, e
 
 func (p *photonProject) public(u map[string]any) photonPairing {
 	n := phonePunctuation.ReplaceAllString(photonString(u["assignedPhoneNumber"]), "")
-	if internationalNumber.MatchString(n) {
+	switch {
+	case internationalNumber.MatchString(n):
 		p.Assigned = &n
-	} else if p.Assigned != nil {
+	case p.Assigned != nil:
 		n = *p.Assigned
-	} else {
+	default:
 		n = ""
 	}
 	return photonPairing{Session: p.Session, Recipient: p.Recipient, AssignedNumber: n, OptedIn: opted(u)}
@@ -260,6 +261,40 @@ func photonStatus(ctx context.Context, home string) (photonPairing, error) {
 	}
 	u, err := p.user(ctx, false)
 	return p.public(u), err
+}
+
+func authorizePhotonToken(ctx context.Context, host string, r photonResponse) (string, []any, error) {
+	d := object(r.data)
+	candidates := []any{
+		d["access_token"],
+		d["accessToken"],
+		object(d["session"])["access_token"],
+		object(d["data"])["access_token"],
+		object(d["data"])["accessToken"],
+		r.header.Get("set-auth-token"),
+	}
+	for _, candidate := range candidates {
+		token := strings.TrimSpace(photonString(candidate))
+		if len(token) >= 7 && strings.EqualFold(token[:7], "Bearer ") {
+			token = strings.TrimSpace(token[7:])
+		}
+		if token == "" {
+			continue
+		}
+		auth := "Bearer " + token
+		session, err := photonJSON(ctx, host, "/api/auth/get-session", auth, nil)
+		if err != nil || len(object(object(session)["user"])) == 0 {
+			continue
+		}
+		projects, err := photonJSON(ctx, host, "/api/projects/", auth, nil)
+		if err != nil {
+			continue
+		}
+		if list, ok := items(projects, "projects", "items"); ok {
+			return auth, list, nil
+		}
+	}
+	return "", nil, errors.New("device login returned no token authorized to manage projects")
 }
 
 func photonLogin(ctx context.Context, out io.Writer) (string, []any, error) {
@@ -278,7 +313,9 @@ func photonLogin(ctx context.Context, out io.Writer) (string, []any, error) {
 	if err != nil || u.Scheme != expected.Scheme || !strings.EqualFold(u.Host, expected.Host) || u.User != nil || photonString(code["device_code"]) == "" || photonString(code["user_code"]) == "" {
 		return "", nil, errors.New("invalid Photon device login")
 	}
-	fmt.Fprintf(out, "Open %s and approve code %s.\n", link, code["user_code"])
+	if _, err = fmt.Fprintf(out, "Open %s and approve code %s.\n", link, code["user_code"]); err != nil {
+		return "", nil, err
+	}
 	seconds, _ := code["expires_in"].(float64)
 	if seconds <= 0 {
 		seconds = 300
@@ -299,12 +336,12 @@ func photonLogin(ctx context.Context, out io.Writer) (string, []any, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		d := object(r.data)
 		if r.status == 429 {
 			interval += 10 * time.Second
 			continue
 		}
 		if r.status/100 != 2 {
+			d := object(r.data)
 			msg := d["error"]
 			if msg == nil {
 				msg = d["message"]
@@ -318,28 +355,7 @@ func photonLogin(ctx context.Context, out io.Writer) (string, []any, error) {
 			}
 			return "", nil, fmt.Errorf("device approval failed (HTTP %d)", r.status)
 		}
-		for _, candidate := range []any{d["access_token"], d["accessToken"], object(d["session"])["access_token"], object(d["data"])["access_token"], object(d["data"])["accessToken"], r.header.Get("set-auth-token")} {
-			token := strings.TrimSpace(photonString(candidate))
-			if len(token) >= 7 && strings.EqualFold(token[:7], "Bearer ") {
-				token = strings.TrimSpace(token[7:])
-			}
-			if token == "" {
-				continue
-			}
-			auth := "Bearer " + token
-			session, err := photonJSON(ctx, host, "/api/auth/get-session", auth, nil)
-			if err != nil || len(object(object(session)["user"])) == 0 {
-				continue
-			}
-			projects, err := photonJSON(ctx, host, "/api/projects/", auth, nil)
-			if err != nil {
-				continue
-			}
-			if list, ok := items(projects, "projects", "items"); ok {
-				return auth, list, nil
-			}
-		}
-		return "", nil, errors.New("device login returned no token authorized to manage projects")
+		return authorizePhotonToken(ctx, host, r)
 	}
 	return "", nil, errors.New("device login timed out")
 }
@@ -374,7 +390,7 @@ func pairPhoton(ctx context.Context, out io.Writer, home, session, phone, envFil
 	var previous photonProject
 	id, secret := os.Getenv("PHOTON_PROJECT_ID"), os.Getenv("PHOTON_PROJECT_SECRET")
 	if envFile != "" {
-		data, err := os.ReadFile(envFile)
+		data, err := os.ReadFile(envFile) //nolint:gosec // G304: user-supplied --env-file credential file
 		if err != nil {
 			return photonPairing{}, err
 		}

@@ -61,9 +61,9 @@ func newServer(t *testing.T, daemonHandler http.HandlerFunc) (*Server, *fakeUpst
 }
 
 func request(method, target string, cookie string) *http.Request {
-	r := httptest.NewRequest(method, "http://127.0.0.1:4317"+target, nil)
+	r := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:4317"+target, nil)
 	if cookie != "" {
-		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie}) //nolint:gosec // test request cookie sent to httptest handler
 	}
 	return r
 }
@@ -328,12 +328,12 @@ func TestABareUnspecifiedAddressIsRefused(t *testing.T) {
 // seeded random addresses: the network holds the address, keeps every octet
 // up to the last nonzero one, and is never the whole address space.
 func TestTrailingZerosNeverWidenPastTheGivenOctets(t *testing.T) {
-	random := rand.New(rand.NewPCG(1, 2))
+	random := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // deterministic PRNG for reproducible test
 	for range 10000 {
 		var octets [4]byte
 		for i := range octets {
 			if random.IntN(3) > 0 {
-				octets[i] = byte(random.IntN(256))
+				octets[i] = byte(random.IntN(256)) //nolint:gosec // IntN(256) is in [0, 255]
 			}
 		}
 		ip := net.IPv4(octets[0], octets[1], octets[2], octets[3])
@@ -394,12 +394,12 @@ func TestSharedNetworksStillNeedTheKey(t *testing.T) {
 
 func TestUnreachableDaemonIsRediscovered(t *testing.T) {
 	server, upstream := newServer(t, nil)
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	closed, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	upstream.snapshot.Port = closed.Addr().(*net.TCPAddr).Port
-	closed.Close()
+	_ = closed.Close()
 
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, request(http.MethodGet, "/api/sessions", server.key))
@@ -429,12 +429,12 @@ func TestProxyFollowsADaemonRestartedWithAnotherContract(t *testing.T) {
 		_, _ = io.WriteString(w, `{"sessions":[]}`)
 	}))
 	t.Cleanup(restarted.Close)
-	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	dead, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	gone := dead.Addr().(*net.TCPAddr).Port
-	dead.Close()
+	_ = dead.Close()
 	fresh := daemon.ConnectionSnapshot{Port: restarted.Listener.Addr().(*net.TCPAddr).Port, Token: "fresh"}
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: gone, Token: "stale"}, func(context.Context) (daemon.ConnectionSnapshot, error) { return fresh, nil })
 	t.Cleanup(conn.HTTPClient().CloseIdleConnections)
@@ -463,12 +463,12 @@ func TestUnreachableDaemonNamesWhyItWasNotFound(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	dead, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	gone := dead.Addr().(*net.TCPAddr).Port
-	dead.Close()
+	_ = dead.Close()
 	var rediscovered atomic.Int32
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: gone, Token: "stale"}, func(context.Context) (daemon.ConnectionSnapshot, error) {
 		rediscovered.Add(1)
@@ -538,9 +538,9 @@ func TestTheShellRevalidatesByItsBytesAndAssetsAreImmutable(t *testing.T) {
 		}
 		_ = os.Chtimes(index, epoch, epoch)
 	}
-	random := rand.New(rand.NewPCG(3, 4))
+	random := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // deterministic PRNG for reproducible test
 	for range 50 {
-		pick := func() string { return "<!doctype html><p>" + string(rune('a'+random.IntN(3))) + "</p>" }
+		pick := func() string { return "<!doctype html><p>" + string("abc"[random.IntN(3)]) + "</p>" }
 		before, after := pick(), pick()
 		write(before)
 		first := serve(http.MethodGet, "/", nil)
@@ -679,7 +679,7 @@ func TestTheClientPageRunsOnlyItsOwnScripts(t *testing.T) {
 	policy := response.Header().Get("Content-Security-Policy")
 	sum := sha256.Sum256([]byte(inline))
 	scripts := ""
-	for _, directive := range strings.Split(policy, ";") {
+	for directive := range strings.SplitSeq(policy, ";") {
 		if name, sources, _ := strings.Cut(strings.TrimSpace(directive), " "); name == "script-src" {
 			scripts = sources
 		}
@@ -743,7 +743,7 @@ func TestATabPostsItsMessagesToTheArtifactsChat(t *testing.T) {
 		}
 	})
 	post := func(capability, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4317/frame/"+capability+"/2/.albedo/message", strings.NewReader(body))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:4317/frame/"+capability+"/2/.albedo/message", strings.NewReader(body))
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, r)
 		return response
@@ -837,7 +837,7 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		defer connection.Close()
+		defer func() { _ = connection.Close() }()
 		if err := connection.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 			t.Error(err)
 			return
@@ -852,19 +852,19 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 	})
 	proxy := httptest.NewServer(server)
 	defer proxy.Close()
-	connection, err := net.Dial("tcp", proxy.Listener.Addr().String())
+	connection, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", proxy.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer connection.Close()
+	defer func() { _ = connection.Close() }()
 	if err := connection.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	call, err := http.NewRequest(http.MethodGet, proxy.URL+"/api/events", nil)
+	call, err := http.NewRequestWithContext(t.Context(), http.MethodGet, proxy.URL+"/api/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	call.AddCookie(&http.Cookie{Name: cookieName, Value: server.key})
+	call.AddCookie(&http.Cookie{Name: cookieName, Value: server.key}) //nolint:gosec // test request cookie sent to local httptest server
 	call.Header.Set("Origin", proxy.URL)
 	call.Header.Set("Authorization", "Bearer browser-supplied")
 	call.Header.Set("Referer", proxy.URL+"/")
@@ -880,7 +880,7 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusSwitchingProtocols || response.Header.Get("Upgrade") != "websocket" {
 		t.Fatalf("upgrade answered %s with %v", response.Status, response.Header)
 	}

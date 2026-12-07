@@ -68,6 +68,7 @@ func appDir(executable string) string {
 }
 
 func hasEbin(dir string) bool {
+	//nolint:gosec // G703: inspects resolved daemon application directory layout
 	info, err := os.Stat(filepath.Join(dir, "ebin"))
 	return err == nil && info.IsDir()
 }
@@ -80,9 +81,10 @@ func hasEbin(dir string) bool {
 // walker makes too, and the shared fixture in apps/albedo/test/fixtures/build-digest pins
 // both implementations to one constant.
 func digestTree(appDir string) string {
+	//nolint:gosec // G304: reads sealed build digest sidecar in resolved application directory
 	if file, err := os.Open(filepath.Join(appDir, ".build-digest-v2")); err == nil {
 		data, err := io.ReadAll(io.LimitReader(file, 66))
-		file.Close()
+		_ = file.Close()
 		if err == nil && len(data) == 65 && data[64] == '\n' {
 			digest := string(data[:64])
 			if decoded, err := hex.DecodeString(digest); err == nil && len(decoded) == sha256.Size && digest == strings.ToLower(digest) {
@@ -102,6 +104,7 @@ func digestTree(appDir string) string {
 	applications := 0
 	for _, entry := range entries {
 		app := filepath.Join(output, entry.Name())
+		//nolint:gosec // G703: walks sibling OTP application directories under build output
 		info, err := os.Stat(filepath.Join(app, "ebin"))
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
@@ -115,6 +118,7 @@ func digestTree(appDir string) string {
 		applications++
 		for _, sub := range []string{"ebin", "priv"} {
 			root := filepath.Join(app, sub)
+			//nolint:gosec // G703: walks ebin/priv subdirectories under build output
 			info, err := os.Stat(root)
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -141,12 +145,13 @@ func digestTree(appDir string) string {
 	buf := make([]byte, 32*1024)
 	for _, rel := range paths {
 		hasher.Write([]byte(rel))
+		//nolint:gosec // G304: opens discovered build tree files under output directory
 		file, err := os.Open(filepath.Join(output, rel))
 		if err != nil {
 			return ""
 		}
 		_, err = io.CopyBuffer(hasher, struct{ io.Reader }{file}, buf)
-		file.Close()
+		_ = file.Close()
 		if err != nil {
 			return ""
 		}
@@ -168,6 +173,7 @@ func appendTreePaths(paths []string, dir, rel string, depth int) ([]string, erro
 			continue
 		}
 		child := filepath.Join(dir, entry.Name())
+		//nolint:gosec // G703: stats entries discovered by os.ReadDir while walking build tree
 		info, err := os.Stat(child) // follows symlinks, like the daemon's walker
 		if err != nil {
 			return nil, err

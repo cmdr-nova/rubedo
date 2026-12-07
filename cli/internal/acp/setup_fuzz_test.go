@@ -23,7 +23,7 @@ func FuzzEditorMCPServers(f *testing.F) {
 		if len(choices) > 64 {
 			choices = choices[:64]
 		}
-		const secret = "credential-canary"
+		const secret = "credential-canary" //nolint:gosec // synthetic fuzz canary, not a real secret
 		var raw []json.RawMessage
 		want := []protocol.ACPMCPServer{}
 		var skipped []string

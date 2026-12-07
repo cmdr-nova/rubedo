@@ -113,15 +113,17 @@ func startWeb(ctx context.Context, executable, path string) (string, error) {
 
 func launchWeb(ctx context.Context, executable, path string, extra ...string) (string, error) {
 	logPath := filepath.Join(filepath.Dir(path), "web.log")
+	//nolint:gosec // G304: logPath is derived from the daemon web manifest directory.
 	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return "", fmt.Errorf("cannot start albedo web: %w", err)
 	}
-	command := exec.Command(executable, append([]string{"--no-open"}, extra...)...)
+	//nolint:gosec // G204: executable is the resolved albedo web binary.
+	command := exec.CommandContext(context.Background(), executable, append([]string{"--no-open"}, extra...)...)
 	command.Stdout, command.Stderr, command.Env = log, log, os.Environ()
 	component.Detach(command)
 	if err := command.Start(); err != nil {
-		log.Close()
+		_ = log.Close()
 		return "", fmt.Errorf("cannot start albedo web: %w", err)
 	}
 	_ = log.Close()
@@ -148,6 +150,7 @@ func launchWeb(ctx context.Context, executable, path string, extra ...string) (s
 
 // webFailure is the last line the server logged, which says why it stopped.
 func webFailure(logPath string, err error) error {
+	//nolint:gosec // G304: logPath is the daemon web.log file opened by launchWeb.
 	output, _ := os.ReadFile(logPath)
 	text := strings.TrimSpace(string(output))
 	if text == "" {

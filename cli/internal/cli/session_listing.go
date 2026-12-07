@@ -19,7 +19,7 @@ func sessionListing(sessions []daemon.Session, now time.Time) string {
 			continue
 		}
 		if !visible {
-			fmt.Fprintln(writer, "ID\tTITLE\tWORKSPACE\tLAST ASSISTANT")
+			_, _ = fmt.Fprintln(writer, "ID\tTITLE\tWORKSPACE\tLAST ASSISTANT")
 			visible = true
 		}
 		title := presentation.SessionText(session.Title)
@@ -41,7 +41,7 @@ func sessionListing(sessions []daemon.Session, now time.Time) string {
 		if workspace == "" {
 			workspace = "—"
 		}
-		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", shortID, title, workspace, presentation.AssistantAge(session.LastAssistantAt, now))
+		_, _ = fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", shortID, title, workspace, presentation.AssistantAge(session.LastAssistantAt, now))
 	}
 	if !visible {
 		return "no sessions"

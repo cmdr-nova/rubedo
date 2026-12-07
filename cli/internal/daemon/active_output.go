@@ -21,8 +21,8 @@ func validateActiveOutput(session string, outputs []protocol.ActiveOutput) error
 	var total int64
 	inlineBytes := 0
 	for _, output := range outputs {
-		if output.MessageID == "" || output.RunID == "" || seen[output.MessageID] || output.Bytes < 0 || (output.Kind != "text" && output.Kind != "thinking") || (output.Text == nil) == (output.Reference == nil) || output.ElapsedMs != nil && *output.ElapsedMs < 0 {
-			return fieldError("active output descriptor")
+		if err := validateActiveOutputDescriptor(output, seen); err != nil {
+			return err
 		}
 		seen[output.MessageID] = true
 		total += output.Bytes
@@ -39,12 +39,45 @@ func validateActiveOutput(session string, outputs []protocol.ActiveOutput) error
 			}
 			continue
 		}
-		reference := output.Reference
-		parsed, err := url.Parse(reference.URL)
-		prefix := "/sessions/" + url.PathEscape(session) + "/active-output/"
-		if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Fragment != "" || !strings.HasPrefix(parsed.Path, prefix) || strings.Contains(strings.TrimPrefix(parsed.Path, prefix), "/") || strings.TrimPrefix(parsed.Path, prefix) == "" || parsed.Query().Get("snapshot") == "" || reference.Field != output.Kind || reference.Bytes != output.Bytes {
-			return fieldError("active output reference")
+		if err := validateActiveOutputReference(session, output); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+func validateActiveOutputDescriptor(output protocol.ActiveOutput, seen map[string]bool) error {
+	if output.MessageID == "" || output.RunID == "" || seen[output.MessageID] || output.Bytes < 0 {
+		return fieldError("active output descriptor")
+	}
+	if output.Kind != "text" && output.Kind != "thinking" {
+		return fieldError("active output descriptor")
+	}
+	if (output.Text == nil) == (output.Reference == nil) {
+		return fieldError("active output descriptor")
+	}
+	if output.ElapsedMs != nil && *output.ElapsedMs < 0 {
+		return fieldError("active output descriptor")
+	}
+	return nil
+}
+
+func validateActiveOutputReference(session string, output protocol.ActiveOutput) error {
+	reference := output.Reference
+	parsed, err := url.Parse(reference.URL)
+	prefix := "/sessions/" + url.PathEscape(session) + "/active-output/"
+	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Fragment != "" {
+		return fieldError("active output reference")
+	}
+	if !strings.HasPrefix(parsed.Path, prefix) {
+		return fieldError("active output reference")
+	}
+	suffix := strings.TrimPrefix(parsed.Path, prefix)
+	if suffix == "" || strings.Contains(suffix, "/") || parsed.Query().Get("snapshot") == "" {
+		return fieldError("active output reference")
+	}
+	if reference.Field != output.Kind || reference.Bytes != output.Bytes {
+		return fieldError("active output reference")
 	}
 	return nil
 }

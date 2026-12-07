@@ -291,7 +291,6 @@ func (m PageViewModel) Update(msg tea.Msg) (PageViewModel, tea.Cmd) {
 		m.setDoc(msg.Doc)
 		m.Error = ""
 		return m, m.RefreshTickCmd()
-
 	case pageRefreshTickMsg:
 		if msg.Gen != m.Generation || msg.TickGen != m.refreshTickGen || m.Conn == nil {
 			return m, nil
@@ -300,7 +299,6 @@ func (m PageViewModel) Update(msg tea.Msg) (PageViewModel, tea.Cmd) {
 			return m, m.RefreshTickCmd()
 		}
 		return m, m.silentRefreshCmd(m.Generation)
-
 	case pageRefreshedMsg:
 		if msg.Gen != m.Generation {
 			return m, nil
@@ -309,48 +307,10 @@ func (m PageViewModel) Update(msg tea.Msg) (PageViewModel, tea.Cmd) {
 			m.setDoc(msg.Doc)
 		}
 		return m, m.RefreshTickCmd()
-
 	case pageShortcutPreparedMsg:
-		if !m.settle(msg.Gen, msg.Err, &m.Busy) {
-			return m, nil
-		}
-		prepared := msg.Prepared
-		m.setDoc(prepared.Page)
-		m.Error = ""
-		if prepared.Request.Row != nil {
-			m.focusRow(prepared.Request.Row.ID)
-		}
-		act := prepared.Request.Action
-		if act.Confirm {
-			m.ask(act)
-			return m, nil
-		}
-		m.FormValues = prepared.Request.Form
-		m.Generation = nextPageGeneration()
-		m.Busy = true
-		cmd := m.executeActionCmd(act, prepared.Request.Row, m.Generation)
-		m.FormValues = nil
-		return m, cmd
-
+		return m.handleShortcutPrepared(msg)
 	case pageActionExecutedMsg:
-		if !m.settle(msg.Gen, msg.Err, &m.Busy) {
-			return m, nil
-		}
-		if msg.Prepared != nil {
-			m.setDoc(msg.Prepared)
-			m.Cursor = 0
-			m.Mode, m.Busy, m.CurrentAction = modeBrowse, false, nil
-			return m, nil
-		}
-		m.Notice = pageNotice(msg)
-		m.Error = ""
-		m.Busy = true
-		m.Generation = nextPageGeneration()
-		return m, tea.Batch(
-			func() tea.Msg { return PageViewChangedMsg{} },
-			m.loadPageCmd(m.Generation),
-		)
-
+		return m.handleActionExecuted(msg)
 	case tea.KeyPressMsg:
 		return m.keyPress(msg)
 	}
@@ -361,6 +321,49 @@ func (m PageViewModel) Update(msg tea.Msg) (PageViewModel, tea.Cmd) {
 	}
 	cmd := m.update(msg)
 	return m, cmd
+}
+
+func (m PageViewModel) handleShortcutPrepared(msg pageShortcutPreparedMsg) (PageViewModel, tea.Cmd) {
+	if !m.settle(msg.Gen, msg.Err, &m.Busy) {
+		return m, nil
+	}
+	prepared := msg.Prepared
+	m.setDoc(prepared.Page)
+	m.Error = ""
+	if prepared.Request.Row != nil {
+		m.focusRow(prepared.Request.Row.ID)
+	}
+	act := prepared.Request.Action
+	if act.Confirm {
+		m.ask(act)
+		return m, nil
+	}
+	m.FormValues = prepared.Request.Form
+	m.Generation = nextPageGeneration()
+	m.Busy = true
+	cmd := m.executeActionCmd(act, prepared.Request.Row, m.Generation)
+	m.FormValues = nil
+	return m, cmd
+}
+
+func (m PageViewModel) handleActionExecuted(msg pageActionExecutedMsg) (PageViewModel, tea.Cmd) {
+	if !m.settle(msg.Gen, msg.Err, &m.Busy) {
+		return m, nil
+	}
+	if msg.Prepared != nil {
+		m.setDoc(msg.Prepared)
+		m.Cursor = 0
+		m.Mode, m.Busy, m.CurrentAction = modeBrowse, false, nil
+		return m, nil
+	}
+	m.Notice = pageNotice(msg)
+	m.Error = ""
+	m.Busy = true
+	m.Generation = nextPageGeneration()
+	return m, tea.Batch(
+		func() tea.Msg { return PageViewChangedMsg{} },
+		m.loadPageCmd(m.Generation),
+	)
 }
 
 // keyPress routes a key by the mode the page is in. A bare letter only ever
@@ -409,6 +412,8 @@ func (m PageViewModel) keyPress(msg tea.KeyPressMsg) (PageViewModel, tea.Cmd) {
 		return m.choiceKey(key)
 	case modeActions:
 		return m.actionsKey(key)
+	case modeBrowse, modeConfirm:
+		return m.browseKey(msg)
 	}
 	return m.browseKey(msg)
 }

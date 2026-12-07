@@ -126,7 +126,7 @@ func mutateConnectionAcknowledgement(t *testing.T, connection *daemon.Connection
 			http.Error(writer, forwardErr.Error(), http.StatusBadGateway)
 			return
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		if strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 			maps.Copy(writer.Header(), response.Header)
 			writer.WriteHeader(response.StatusCode)
@@ -155,7 +155,7 @@ func mutateConnectionAcknowledgement(t *testing.T, connection *daemon.Connection
 			proxy.mu.Lock()
 			first = len(proxy.responses) == 0
 			proxy.responses = append(proxy.responses, body)
-			if (response.StatusCode < 200 || response.StatusCode >= 300) && !(request.Method == http.MethodPut && response.StatusCode == http.StatusPreconditionFailed) {
+			if (response.StatusCode < 200 || response.StatusCode >= 300) && (request.Method != http.MethodPut || response.StatusCode != http.StatusPreconditionFailed) {
 				proxy.failure = fmt.Errorf("daemon rejected mutation: %s: %s", response.Status, body)
 			}
 			proxy.mu.Unlock()
@@ -235,12 +235,12 @@ func mutateConnectionAcknowledgement(t *testing.T, connection *daemon.Connection
 	return proxy
 }
 
-func (proxy *acknowledgementProxy) assertSingleEffect(t *testing.T, operationErr error) []byte {
+func (proxy *acknowledgementProxy) assertSingleEffect(t *testing.T, operationErr error) {
 	t.Helper()
 	if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](operationErr); !uncertain {
 		t.Fatalf("lost acknowledgement should be uncertain, got %v", operationErr)
 	}
-	return proxy.acceptedResponse(t)
+	_ = proxy.acceptedResponse(t)
 }
 
 func (proxy *acknowledgementProxy) acceptedResponse(t *testing.T) []byte {

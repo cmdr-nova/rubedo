@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -29,7 +30,8 @@ func (m PersonasPageModel) editorCmd() tea.Cmd {
 		}
 	}
 	process := &personaEditorProcess{
-		editorProcess: editorProcess{exec.Command(args[0], args[1:]...), m.Graphemes},
+		//nolint:gosec // G204: spawns user-configured $EDITOR/$VISUAL command.
+		editorProcess: editorProcess{exec.CommandContext(context.Background(), args[0], args[1:]...), m.Graphemes},
 		text:          m.Draft.Text, path: m.Draft.Path,
 	}
 	gen := m.Generation
@@ -65,7 +67,7 @@ func (p *personaEditorProcess) Run() error {
 	if err != nil {
 		return errors.Join(commandErr, restoreErr, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	const maxDocument = maxPersonaDocumentBytes
 	data, err := io.ReadAll(io.LimitReader(file, maxDocument+1))
 	if err == nil && len(data) > maxDocument {

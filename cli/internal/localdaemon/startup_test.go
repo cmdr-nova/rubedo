@@ -31,7 +31,7 @@ func TestStartupHelperProcess(t *testing.T) {
 		startupScale = time.Duration(scale)
 	}
 	home := os.Getenv("ALBEDO_HOME")
-	if err := os.WriteFile(filepath.Join(home, "helper.pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "helper.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil { //nolint:gosec // G703: test helper home from test env
 		panic(err)
 	}
 	if mode == "exit" {
@@ -62,24 +62,28 @@ var gatedStartup func(home string)
 
 // publishAndServe publishes a ready daemon's record and serves its /server.
 func publishAndServe(home string) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		panic(err)
 	}
 	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, listener.Addr().(*net.TCPAddr).Port, os.Getpid())
-	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0o600); err != nil { //nolint:gosec // G703: test helper home from test env
 		panic(err)
 	}
-	if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil {
+	if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil { //nolint:gosec // G703: test helper home from test env
 		panic(err)
 	}
-	_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer token" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		_, _ = fmt.Fprint(w, readyServer)
-	}))
+	server := &http.Server{
+		ReadHeaderTimeout: time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = fmt.Fprint(w, readyServer)
+		}),
+	}
+	_ = server.Serve(listener)
 }
 
 // exitWithOwner ends the helper once the test process that started it is
@@ -105,7 +109,7 @@ func exitWithOwner() {
 func serveOnRecordedPort(home string, mode string) {
 	sameToken := mode == "reused-port-same-token"
 	webhook := mode == "reused-port-webhook"
-	data, err := os.ReadFile(filepath.Join(home, "daemon.json"))
+	data, err := os.ReadFile(filepath.Join(home, "daemon.json")) //nolint:gosec // G304: test helper home from test env
 	if err != nil {
 		panic(err)
 	}
@@ -113,7 +117,7 @@ func serveOnRecordedPort(home string, mode string) {
 	if err = json.Unmarshal(data, &old); err != nil {
 		panic(err)
 	}
-	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", old.Port))
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", old.Port))
 	if err != nil {
 		panic(err)
 	}
@@ -124,26 +128,30 @@ func serveOnRecordedPort(home string, mode string) {
 		body = fmt.Sprintf(`{"pid":%d,`, os.Getpid()) + readyServer[1:]
 	}
 	go func() {
-		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if webhook && !ready.Load() {
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = fmt.Fprint(w, `{"status":404,"code":"not_found","detail":"route is not on the webhook intake"}`)
+		server := &http.Server{
+			ReadHeaderTimeout: time.Second,
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if webhook && !ready.Load() {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = fmt.Fprint(w, `{"status":404,"code":"not_found","detail":"route is not on the webhook intake"}`)
+					select {
+					case probed <- struct{}{}:
+					default:
+					}
+					return
+				}
+				if r.Header.Get("Authorization") != "Bearer token" {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				_, _ = fmt.Fprint(w, body)
 				select {
 				case probed <- struct{}{}:
 				default:
 				}
-				return
-			}
-			if r.Header.Get("Authorization") != "Bearer token" {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			_, _ = fmt.Fprint(w, body)
-			select {
-			case probed <- struct{}{}:
-			default:
-			}
-		}))
+			}),
+		}
+		_ = server.Serve(listener)
 	}()
 	if sameToken || webhook {
 		<-probed
@@ -152,10 +160,10 @@ func serveOnRecordedPort(home string, mode string) {
 	}
 	ready.Store(true)
 	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, old.Port, os.Getpid())
-	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0o600); err != nil { //nolint:gosec // G703: test helper home from test env
 		panic(err)
 	}
-	if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil {
+	if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil { //nolint:gosec // G703: test helper home from test env
 		panic(err)
 	}
 	for {
@@ -186,7 +194,7 @@ func startupHelper(t *testing.T, mode string) string {
 	}
 	wrapper := filepath.Join(t.TempDir(), "daemon")
 	script := fmt.Sprintf("#!/bin/sh\nexec '%s' -test.run='^TestStartupHelperProcess$'\n", strings.ReplaceAll(executable, "'", "'\"'\"'"))
-	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { //nolint:gosec // G306: executable test wrapper script
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_DAEMON", wrapper)
@@ -227,18 +235,18 @@ func TestLaunchWaitsOutADeadDaemonsRecordWhenItsPortIsReused(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			scaleStartup(t)
 			home := startupHelper(t, mode)
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
 			}
 			port := listener.Addr().(*net.TCPAddr).Port
-			listener.Close()
+			_ = listener.Close()
 			token := "old"
 			if mode == "reused-port-same-token" {
 				token = "token"
 			}
 			stale := fmt.Sprintf(`{"port":%d,"pid":%d,"token":%q,"version":4,"build":"verified-build","digest":"verified-digest"}`, port, os.Getpid()+1<<20, token)
-			if err = os.WriteFile(filepath.Join(home, "daemon.json"), []byte(stale), 0600); err != nil {
+			if err = os.WriteFile(filepath.Join(home, "daemon.json"), []byte(stale), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			connection, err := Launch(t.Context(), LocalOptions{HomeDir: home})
@@ -250,7 +258,7 @@ func TestLaunchWaitsOutADeadDaemonsRecordWhenItsPortIsReused(t *testing.T) {
 				t.Fatalf("attached with token %q", got)
 			}
 
-			helperPid, err := os.ReadFile(filepath.Join(home, "helper.pid"))
+			helperPid, err := os.ReadFile(filepath.Join(home, "helper.pid")) //nolint:gosec // G304: test temp dir path
 			if err != nil {
 				t.Fatal(err)
 			}

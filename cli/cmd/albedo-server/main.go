@@ -39,6 +39,7 @@ func main() {
 				return err
 			}
 		}
+		//nolint:gosec // G204: execs the resolved daemon runtime executable
 		return syscall.Exec(path, append([]string{path}, args...), os.Environ())
 	}}
 	cmd.CompletionOptions.DisableDefaultCmd = true

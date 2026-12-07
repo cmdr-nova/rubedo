@@ -13,6 +13,7 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -110,6 +111,7 @@ func perfFixtureFor(tb testing.TB) perfFixture {
 	if path == "" {
 		return syntheticFixture()
 	}
+	//nolint:gosec // G304: ALBEDO_BENCH_FIXTURE is an explicit operator-chosen benchmark fixture path.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		tb.Fatalf("ALBEDO_BENCH_FIXTURE: %v", err)
@@ -674,6 +676,11 @@ func isRowEvent(event daemon.StreamEvent) bool {
 	case daemon.EventUser, daemon.EventMessage, daemon.EventThinking, daemon.EventTool,
 		daemon.EventNote, daemon.EventCompacted, daemon.EventError, daemon.EventTurnCompleted:
 		return true
+	case daemon.EventReset, daemon.EventRetry, daemon.EventText, daemon.EventInterrupted,
+		daemon.EventTurnMembership, daemon.EventToolProgress, daemon.EventUsage, daemon.EventKernel,
+		daemon.EventGlances, daemon.EventInvalidate, daemon.EventCommitted, daemon.EventShellCommand,
+		daemon.EventSideQuestion:
+		return false
 	}
 	return false
 }
@@ -689,7 +696,10 @@ func perfRetained(build func() *Workspace) int64 {
 	kept.Chat.Close()
 	runtime.KeepAlive(build)
 	runtime.KeepAlive(kept)
-	return int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	if after.HeapAlloc >= before.HeapAlloc {
+		return int64(min(after.HeapAlloc-before.HeapAlloc, math.MaxInt64))
+	}
+	return -int64(min(before.HeapAlloc-after.HeapAlloc, math.MaxInt64))
 }
 
 // ---------------------------------------------------------------- scrolling

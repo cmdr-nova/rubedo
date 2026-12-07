@@ -22,7 +22,7 @@ type Contract struct {
 
 // LoadContract reads docs/openapi.yaml under the repository root.
 func LoadContract(root string) (*Contract, error) {
-	data, err := os.ReadFile(filepath.Join(root, "docs", "openapi.yaml"))
+	data, err := os.ReadFile(filepath.Join(root, "docs", "openapi.yaml")) //nolint:gosec // reads docs/openapi.yaml from repo root in tests
 	if err != nil {
 		return nil, err
 	}

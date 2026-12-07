@@ -28,12 +28,12 @@ func startDetached(parent context.Context, args []string, logPath string, ready 
 // startExecutable waits until the child owns its ready manifest, or stops a
 // failed start. env adds to this process's environment.
 func startExecutable(parent context.Context, executable string, args, env []string, logPath string, ready func(int) bool) error {
-	output, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	output, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // G304: internal server log path
 	if err != nil {
 		return err
 	}
-	defer output.Close()
-	child := exec.Command(executable, args...)
+	defer func() { _ = output.Close() }()
+	child := exec.CommandContext(context.WithoutCancel(parent), executable, args...) //nolint:gosec // G204: launches current albedo binary or configured server
 	if len(env) > 0 {
 		child.Env = append(os.Environ(), env...)
 	}
@@ -54,8 +54,8 @@ func startExecutable(parent context.Context, executable string, args, env []stri
 		}
 		select {
 		case err := <-done:
-			output, _ := os.ReadFile(logPath)
-			return fmt.Errorf("server did not start: %s (%v)", strings.TrimSpace(string(output)), err)
+			output, _ := os.ReadFile(logPath) //nolint:gosec // G304: internal server log path
+			return fmt.Errorf("server did not start: %s (%w)", strings.TrimSpace(string(output)), err)
 		case <-ctx.Done():
 			// The child is this command's own: signal it through its process
 			// handle, which never reaches a process that later takes its PID,
@@ -73,13 +73,15 @@ func startExecutable(parent context.Context, executable string, args, env []stri
 func stopChild(process *os.Process, done <-chan error) {
 	if process.Signal(syscall.SIGTERM) == nil {
 		select {
-		case <-done:
+		case err := <-done:
+			_ = err
 			return
 		case <-time.After(webGrace):
 		}
 	}
 	_ = process.Kill()
-	<-done
+	err := <-done
+	_ = err
 }
 
 // processHandle holds one process. A signal through it never reaches another
@@ -153,6 +155,8 @@ func (e *handStopError) Error() string {
 		how = fmt.Sprintf("it runs under %s (pid %d); stop it there", manager, e.pid)
 	case handStopOlder:
 		how = fmt.Sprintf("it is a gateway from a release before the ownership check (pid %d); if it runs in a terminal, press Ctrl-C there, otherwise end it as %s describes", e.pid, handStopGuide)
+	case handStopUnknown:
+		how = fmt.Sprintf("pid %d may be another program now; check it as %s describes", e.pid, handStopGuide)
 	default:
 		how = fmt.Sprintf("pid %d may be another program now; check it as %s describes", e.pid, handStopGuide)
 	}
@@ -219,7 +223,7 @@ func (s recordedServer) stop(manifest webui.Manifest) (exited bool, err error) {
 	case err != nil:
 		return false, err
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 	if !s.owned(manifest) {
 		return false, s.refuse(manifest)
 	}
@@ -251,7 +255,7 @@ func (s recordedServer) requestStop(manifest webui.Manifest) (exited bool, err e
 	case errors.Is(err, errProcessGone):
 		return true, nil
 	case err == nil:
-		defer watch.Close()
+		defer func() { _ = watch.Close() }()
 		wait = watch.Wait
 	}
 	switch err := webui.RequestStop(manifest); {

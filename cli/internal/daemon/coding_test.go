@@ -28,7 +28,7 @@ func TestCodedResponseWindows(t *testing.T) {
 		if err := header.Decode(encoded); err != nil {
 			t.Fatal(err)
 		}
-		if header.WindowSize != uint64(window) {
+		if header.WindowSize != uint64(window) { //nolint:gosec // window is a fixed positive test constant (64 KiB or 512 KiB)
 			t.Fatalf("frame declares window %d, want %d", header.WindowSize, window)
 		}
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -36,7 +36,11 @@ func TestCodedResponseWindows(t *testing.T) {
 			_, _ = w.Write(encoded)
 		}))
 		client := &http.Client{Transport: codingTransport{base: http.DefaultTransport}}
-		response, err := client.Get(server.URL)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +71,11 @@ func BenchmarkZstdResponse(b *testing.B) {
 	b.SetBytes(int64(len(payload)))
 	b.ReportAllocs()
 	for b.Loop() {
-		response, err := client.Get(server.URL)
+		req, err := http.NewRequestWithContext(b.Context(), http.MethodGet, server.URL, nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		response, err := client.Do(req)
 		if err != nil {
 			b.Fatal(err)
 		}

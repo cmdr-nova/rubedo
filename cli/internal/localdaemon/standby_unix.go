@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -38,9 +39,11 @@ func standbyBase() string {
 			base = filepath.Join(os.TempDir(), "albedo-standby-"+strconv.Itoa(os.Getuid()))
 		}
 	}
+	//nolint:gosec // G703: creates per-user standby directory configured via env/runtime dir
 	if err := os.Mkdir(base, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return ""
 	}
+	//nolint:gosec // G703: validates ownership and mode of per-user standby directory
 	info, err := os.Lstat(base)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return ""
@@ -65,6 +68,7 @@ func runtimeDigest(options LocalOptions) string {
 	}
 	dir := filepath.Dir(resolved)
 	for _, app := range []string{filepath.Join(dir, "..", "lib", "albedo", "albedo"), filepath.Join(dir, "albedo"), filepath.Dir(filepath.Dir(dir))} {
+		//nolint:gosec // G304: reads sealed build digest sidecar in resolved application directory
 		data, err := os.ReadFile(filepath.Join(app, ".build-digest-v2"))
 		if err == nil && len(data) == 65 && data[64] == '\n' && strings.Trim(string(data[:64]), "0123456789abcdef") == "" {
 			return string(data[:64])
@@ -83,6 +87,7 @@ type standbyRecord struct {
 // whether its process still runs.
 func liveStandby(base, digest string) (standbyRecord, bool) {
 	var record standbyRecord
+	//nolint:gosec // G304: reads standby record inside validated per-user standby directory
 	data, err := os.ReadFile(filepath.Join(base, digest[:16]+".json"))
 	if err != nil || json.Unmarshal(data, &record) != nil || record.Digest != digest || record.Pid <= 0 {
 		return record, false
@@ -119,13 +124,14 @@ func handOver(options LocalOptions, cmd *exec.Cmd, log *os.File) (*net.UnixConn,
 	if !alive {
 		return nil, nil, false
 	}
-	dialed, err := net.DialTimeout("unix", record.Socket, standbySilence)
+	dialer := net.Dialer{Timeout: standbySilence}
+	dialed, err := dialer.DialContext(context.Background(), "unix", record.Socket)
 	if err != nil {
 		return nil, nil, false
 	}
 	conn := dialed.(*net.UnixConn)
 	if !offer(conn, cmd, digest, log) {
-		conn.Close()
+		_ = conn.Close()
 		return nil, nil, false
 	}
 	exited := make(chan error, 1)
@@ -160,6 +166,10 @@ func offer(conn *net.UnixConn, cmd *exec.Cmd, digest string, log *os.File) bool 
 	if err != nil {
 		return false
 	}
+	if len(request) > math.MaxUint32 {
+		return false
+	}
+	//nolint:gosec // G115: len(request) is non-negative and checked against math.MaxUint32 above
 	message := binary.BigEndian.AppendUint32(nil, uint32(len(request)))
 	message = append(message, request...)
 	if conn.SetDeadline(time.Now().Add(standbySilence)) != nil {
@@ -221,13 +231,14 @@ func startStandby(options LocalOptions) {
 	if err != nil {
 		return
 	}
-	cmd.Env = append(env, "ALBEDO_STANDBY_SERVE="+base, "ALBEDO_STANDBY_ENV="+string(launched))
+	env = append(env, "ALBEDO_STANDBY_SERVE="+base, "ALBEDO_STANDBY_ENV="+string(launched))
+	cmd.Env = env
 	read, write, err := os.Pipe()
 	if err != nil {
 		return
 	}
-	defer read.Close()
-	defer write.Close()
+	defer func() { _ = read.Close() }()
+	defer func() { _ = write.Close() }()
 	cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = write, write, []*os.File{read}
 	detach(cmd)
 	passFileLimit()

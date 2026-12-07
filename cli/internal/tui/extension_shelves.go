@@ -28,67 +28,14 @@ func (m *ExtensionPickerModel) rebuildShelves() {
 	var rows []listEntry
 	filtered := strings.TrimSpace(m.input.Value()) != ""
 	for _, shelf := range extensionShelves {
-		var items []ExtensionItem
-		for _, ext := range m.Extensions {
-			if ext.Shelf == shelf.key || (ext.Shelf == "" && shelf.key == "reach") {
-				items = append(items, ext)
-			}
-		}
+		items := m.shelfItems(shelf.key)
 		if len(items) == 0 {
 			continue
-		}
-		// Notes is a layer after the mutually exclusive strategies.
-		if shelf.key == "memory" {
-			slices.SortStableFunc(items, func(a, b ExtensionItem) int {
-				if a.Name == "notes" && b.Name != "notes" {
-					return 1
-				}
-				if b.Name == "notes" && a.Name != "notes" {
-					return -1
-				}
-				return 0
-			})
 		}
 		foldable := shelf.key == "providers" || shelf.key == "builtins"
 		open := (shelf.key == "providers" && m.providersOpen) || (shelf.key == "builtins" && m.builtinsOpen)
 		if foldable {
-			on, own := 0, 0
-			for _, ext := range items {
-				if ext.GlobalEnabled {
-					on++
-				}
-				if ext.Overridden {
-					own++
-				}
-			}
-			global := fmt.Sprintf("%d on", on)
-			if on == len(items) {
-				global = "all on"
-			}
-			here := "·"
-			if own > 0 {
-				here = fmt.Sprintf("%d own", own)
-			}
-			arrow := "▸"
-			if open {
-				arrow = "▾"
-			}
-			name := fmt.Sprintf("%s %s %d", arrow, shelf.name, len(items))
-			rows = append(rows, listEntry{key: "shelf:" + shelf.key, group: shelf.key, name: shelf.name, heading: true,
-				draw: func(width int, _ []int) string {
-					if open || filtered {
-						return shelfColumns(name, shelf.note, "global", "this session", width, true)
-					}
-					return shelfColumns(name, shelf.note, global, here, width, true)
-				},
-				detail: func(width int) []string {
-					lines := paneTitle(shelf.name, shelf.note, width)
-					if shelf.key == "builtins" {
-						lines = append(lines, paneNote("Turning one off also turns off what needs it.", width)...)
-					}
-					return append(lines, paneNote("Enter opens or closes this shelf. Search includes its extensions while folded.", width)...)
-				},
-			})
+			rows = append(rows, foldableShelfEntry(shelf, items, open, filtered))
 		}
 		for _, ext := range items {
 			row := m.extensionEntry(ext)
@@ -97,18 +44,83 @@ func (m *ExtensionPickerModel) rebuildShelves() {
 			rows = append(rows, row)
 		}
 	}
-	m.groupTitle = func(group string, width int) string {
-		for _, shelf := range extensionShelves {
-			if shelf.key == group {
-				if group == "providers" || group == "builtins" {
-					return ""
-				}
-				return "  " + shelfColumns(shelf.name, shelf.note, "global", "this session", max(1, width-3), true)
-			}
-		}
-		return ""
-	}
+	m.groupTitle = shelfGroupTitle
 	m.setRows(rows)
+}
+
+func (m *ExtensionPickerModel) shelfItems(key string) []ExtensionItem {
+	var items []ExtensionItem
+	for _, ext := range m.Extensions {
+		if ext.Shelf == key || (ext.Shelf == "" && key == "reach") {
+			items = append(items, ext)
+		}
+	}
+	// Notes is a layer after the mutually exclusive strategies.
+	if key == "memory" {
+		slices.SortStableFunc(items, func(a, b ExtensionItem) int {
+			if a.Name == "notes" && b.Name != "notes" {
+				return 1
+			}
+			if b.Name == "notes" && a.Name != "notes" {
+				return -1
+			}
+			return 0
+		})
+	}
+	return items
+}
+
+func foldableShelfEntry(shelf extensionShelf, items []ExtensionItem, open, filtered bool) listEntry {
+	on, own := 0, 0
+	for _, ext := range items {
+		if ext.GlobalEnabled {
+			on++
+		}
+		if ext.Overridden {
+			own++
+		}
+	}
+	global := fmt.Sprintf("%d on", on)
+	if on == len(items) {
+		global = "all on"
+	}
+	here := "·"
+	if own > 0 {
+		here = fmt.Sprintf("%d own", own)
+	}
+	arrow := "▸"
+	if open {
+		arrow = "▾"
+	}
+	name := fmt.Sprintf("%s %s %d", arrow, shelf.name, len(items))
+	return listEntry{
+		key: "shelf:" + shelf.key, group: shelf.key, name: shelf.name, heading: true,
+		draw: func(width int, _ []int) string {
+			if open || filtered {
+				return shelfColumns(name, shelf.note, "global", "this session", width, true)
+			}
+			return shelfColumns(name, shelf.note, global, here, width, true)
+		},
+		detail: func(width int) []string {
+			lines := paneTitle(shelf.name, shelf.note, width)
+			if shelf.key == "builtins" {
+				lines = append(lines, paneNote("Turning one off also turns off what needs it.", width)...)
+			}
+			return append(lines, paneNote("Enter opens or closes this shelf. Search includes its extensions while folded.", width)...)
+		},
+	}
+}
+
+func shelfGroupTitle(group string, width int) string {
+	for _, shelf := range extensionShelves {
+		if shelf.key == group {
+			if group == "providers" || group == "builtins" {
+				return ""
+			}
+			return "  " + shelfColumns(shelf.name, shelf.note, "global", "this session", max(1, width-3), true)
+		}
+	}
+	return ""
 }
 
 func (m *ExtensionPickerModel) extensionEntry(ext ExtensionItem) listEntry {

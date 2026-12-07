@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"albedo/cli/internal/terminalclient"
 	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
@@ -14,6 +15,12 @@ func (m *Workspace) initScreen() tea.Cmd {
 		return m.Login.initWithProfiles(m.Profiles)
 	case AppStateSessionPicker:
 		return tea.Batch(m.SessionPicker.Init(), m.SessionPicker.PreviewCmd())
+	case AppStateModelPicker, AppStateExtensionPicker, AppStateTreePicker, AppStateContextInspector,
+		AppStatePageView, AppStateCapabilityPage, AppStateWebhooksPage, AppStateDiscordPage,
+		AppStateConfigPage, AppStateAgents, AppStateFolderPicker, AppStateQuota,
+		AppStateUsage, AppStateSettings, AppStatePersonaPicker, AppStatePersonasPage,
+		terminalclient.RouteCount:
+		return nil
 	}
 	return nil
 }

@@ -218,7 +218,7 @@ func TestUpdateUltravioletGoldens(t *testing.T) {
 		}
 		fmt.Fprintf(&b, "%s\n", strconv.Quote(term.take()))
 	}
-	if err := os.WriteFile("testdata/ultraviolet_frames.golden", []byte(b.String()), 0o644); err != nil {
+	if err := os.WriteFile("testdata/ultraviolet_frames.golden", []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -154,9 +154,8 @@ func (m PickerModel) Init() tea.Cmd {
 func (m PickerModel) Update(msg tea.Msg) (PickerModel, tea.Cmd) {
 	var cmd tea.Cmd
 
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		switch msg.String() {
+	if key, ok := msg.(tea.KeyPressMsg); ok {
+		switch key.String() {
 		case "esc", "ctrl+c", "ctrl+d":
 			return m, func() tea.Msg { return PickerCancelMsg{} }
 		case "enter":

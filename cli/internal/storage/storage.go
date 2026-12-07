@@ -31,7 +31,7 @@ func (s *Service) sqliteStorage(ctx context.Context, path string, owned bool) (d
 	if err != nil {
 		return db, fmt.Errorf("create private offline storage snapshot: %w", err)
 	}
-	defer os.RemoveAll(scratch)
+	defer func() { _ = os.RemoveAll(scratch) }()
 	mode := "inspect"
 	if owned {
 		mode = "inspect-owned"
@@ -169,31 +169,10 @@ func (s *Service) offlineReport(ctx context.Context, owned bool) (daemon.Storage
 	if !root.IsDir() {
 		return p, fmt.Errorf("ALBEDO_HOME must be a directory: %s", home)
 	}
-	dbPath := filepath.Join(home, "albedo.sqlite")
-	databaseInfo, err := os.Lstat(dbPath)
-	databaseExists := err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := s.inspectDatabase(ctx, filepath.Join(home, "albedo.sqlite"), owned, &p); err != nil {
 		return p, err
 	}
-	if databaseExists {
-		if !databaseInfo.Mode().IsRegular() {
-			return p, fmt.Errorf("expected a file, but found a different kind of entry: %s", dbPath)
-		}
-		p.Database = databaseInfo.Size()
-	}
-	for _, suffix := range []string{"-wal", "-shm"} {
-		size, sizeErr := regularSize(dbPath + suffix)
-		if sizeErr != nil {
-			return p, sizeErr
-		}
-		p.WAL += size
-	}
-	if databaseExists {
-		if p.DB, err = s.sqliteStorage(ctx, dbPath, owned); err != nil {
-			return p, err
-		}
-	}
-	known := make(map[string]bool)
+	known := make(map[string]bool, len(p.DB.Sessions))
 	for _, session := range p.DB.Sessions {
 		known[session.ID] = true
 	}
@@ -221,26 +200,64 @@ func (s *Service) offlineReport(ctx context.Context, owned bool) (daemon.Storage
 	if p.ShellOutput, err = shellOutput(ctx, filepath.Join(home, "shell-output")); err != nil {
 		return p, err
 	}
-	entries, err := os.ReadDir(home)
-	if err != nil {
+	if p.Other, err = otherHomeBytes(ctx, home); err != nil {
 		return p, err
 	}
+	return p, nil
+}
+
+func (s *Service) inspectDatabase(ctx context.Context, dbPath string, owned bool, report *daemon.StorageReport) error {
+	databaseInfo, err := os.Lstat(dbPath)
+	databaseExists := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if databaseExists {
+		if !databaseInfo.Mode().IsRegular() {
+			return fmt.Errorf("expected a file, but found a different kind of entry: %s", dbPath)
+		}
+		report.Database = databaseInfo.Size()
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		size, sizeErr := regularSize(dbPath + suffix)
+		if sizeErr != nil {
+			return sizeErr
+		}
+		report.WAL += size
+	}
+	if databaseExists {
+		db, err := s.sqliteStorage(ctx, dbPath, owned)
+		if err != nil {
+			return err
+		}
+		report.DB = db
+	}
+	return nil
+}
+
+func otherHomeBytes(ctx context.Context, home string) (int64, error) {
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
-			return p, err
+			return 0, err
 		}
-		if entry.Name() == "kernels" || entry.Name() == "backups" || entry.Name() == "albedo.sqlite" || entry.Name() == "albedo.sqlite-wal" || entry.Name() == "albedo.sqlite-shm" {
+		switch entry.Name() {
+		case "kernels", "backups", "albedo.sqlite", "albedo.sqlite-wal", "albedo.sqlite-shm":
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return p, err
+			return 0, err
 		}
 		if info.Mode().IsRegular() {
-			p.Other += info.Size()
+			total += info.Size()
 		}
 	}
-	return p, nil
+	return total, nil
 }
 
 // migrationBackup reports whether name is a finished copy the daemon took

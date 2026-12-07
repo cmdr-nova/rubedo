@@ -116,52 +116,18 @@ func (m LoginModel) Page() terminalui.Page {
 
 func (m LoginModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := cmp.Or(m.Width, 80)
-	path := "/accounts"
-	if m.destination != "" {
-		path = "/settings › " + string(m.destination)
-	}
-	if m.toolOwner != "" {
-		label, _ := m.serviceName(m.toolOwner)
-		path = "/settings › " + label + " › account"
-	}
-	if m.firstRunTools {
-		path = "/accounts › tool sign-ins"
-	}
-	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render(path)
+	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render(m.pagePath())
 	if m.advanced {
 		title += chrome.DefaultStyles.Faint.Render(" › ") + chrome.DefaultStyles.Muted.Render("advanced")
 	}
-	right := m.Name
-	onList := m.Step == StepChoose || m.Step == StepAdvanced || m.Step == StepAddKey || m.Step == StepRemove || m.Step == StepRotationPrompt || m.signingInline() || (m.Step == StepSaving && m.listBusy != "")
-	if onList {
-		right = chrome.HomePath(config.HomeDir())
-	}
-	if m.Step == StepChoose && m.accountsEmpty() {
-		right = "no accounts yet"
-	}
-	if right != "" {
-		right = chrome.DefaultStyles.Faint.Render(right)
-	}
+	right := m.pageMeta()
 	footer := m.footer(render, width)
 	if m.Step == StepChoose && m.accountsEmpty() {
 		pick := &terminalui.RowPick{}
 		return terminalui.Page{Pick: pick, Title: title, Meta: right, List: func(w, h int) []string { return m.firstRunList(w, h, pick) }, Footer: footer}
 	}
 	if m.signingInline() {
-		f := m.accountsFrame(title, right, footer)
-		if !m.signInOver() && !m.acceptsSignInInput() {
-			f.Filter = ""
-			// Short terminals have no detail pane. Use the whole body for the device code.
-			if m.Height < 16 {
-				f.List = func(w, _ int) []string { return inset(m.deviceInstructions(max(1, w-1))) }
-				f.Detail = nil
-			}
-		} else if !m.signInOver() {
-			f.Filter = chrome.PromptLead() + chrome.DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
-		} else {
-			f.Filter = chrome.PromptLead() + chrome.DefaultStyles.Faint.Render("the sign-in did not finish")
-		}
-		return f
+		return m.inlineSignInFrame(title, right, footer)
 	}
 	if m.Step == StepSaving && m.listBusy != "" {
 		return m.accountsFrame(title, right, footer)
@@ -176,12 +142,59 @@ func (m LoginModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page
 		lv.Empty = cmp.Or(lv.Empty, "nothing to choose")
 		return lv.frame(title, right, footer)
 	}
-	f := terminalui.Page{
+	return terminalui.Page{
 		Title:  title,
 		Meta:   right,
 		Filter: m.filterLine(),
 		List:   m.bodyList,
 		Footer: footer,
+	}
+}
+
+func (m LoginModel) pagePath() string {
+	path := "/accounts"
+	if m.destination != "" {
+		path = "/settings › " + string(m.destination)
+	}
+	if m.toolOwner != "" {
+		label, _ := m.serviceName(m.toolOwner)
+		path = "/settings › " + label + " › account"
+	}
+	if m.firstRunTools {
+		path = "/accounts › tool sign-ins"
+	}
+	return path
+}
+
+func (m LoginModel) pageMeta() string {
+	right := m.Name
+	onList := m.Step == StepChoose || m.Step == StepAdvanced || m.Step == StepAddKey || m.Step == StepRemove || m.Step == StepRotationPrompt || m.signingInline() || (m.Step == StepSaving && m.listBusy != "")
+	if onList {
+		right = chrome.HomePath(config.HomeDir())
+	}
+	if m.Step == StepChoose && m.accountsEmpty() {
+		right = "no accounts yet"
+	}
+	if right != "" {
+		return chrome.DefaultStyles.Faint.Render(right)
+	}
+	return ""
+}
+
+func (m LoginModel) inlineSignInFrame(title, right, footer string) terminalui.Page {
+	f := m.accountsFrame(title, right, footer)
+	switch {
+	case !m.signInOver() && !m.acceptsSignInInput():
+		f.Filter = ""
+		// Short terminals have no detail pane. Use the whole body for the device code.
+		if m.Height < 16 {
+			f.List = func(w, _ int) []string { return inset(m.deviceInstructions(max(1, w-1))) }
+			f.Detail = nil
+		}
+	case !m.signInOver():
+		f.Filter = chrome.PromptLead() + chrome.DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
+	default:
+		f.Filter = chrome.PromptLead() + chrome.DefaultStyles.Faint.Render("the sign-in did not finish")
 	}
 	return f
 }
@@ -240,6 +253,10 @@ func (m LoginModel) body(width int) []string {
 		return append(lines, paneNote(m.signInHint(), width)...)
 	case StepModels, StepOAuthModels:
 		return []string{chrome.DefaultStyles.Faint.Render("loading models…")}
+	case StepChoose, StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation,
+		StepProtocol, StepModel, StepRemove, StepAccountProfile, StepOAuthFlow,
+		StepOAuthFields, StepProfileName, StepRename, StepCredential,
+		StepRotationPrompt, StepAdvanced, StepAddKey:
 	}
 	_, notes := m.question()
 	var lines []string
@@ -290,6 +307,10 @@ func (m LoginModel) question() (string, []string) {
 			field := m.LoginFields[m.LoginFieldIndex]
 			return field.Label, []string{field.Description}
 		}
+	case StepChoose, StepProtocol, StepModels, StepOAuth, StepOAuthModels, StepRemove,
+		StepSaving, StepAccountProfile, StepOAuthFlow, StepCredential,
+		StepRotationPrompt, StepAdvanced, StepAddKey:
+		return "", nil
 	}
 	return "", nil
 }
@@ -384,6 +405,11 @@ func (m LoginModel) enterVerb() string {
 		return "sign in"
 	case StepModels, StepOAuthModels:
 		return "use model"
+	case StepChoose, StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation,
+		StepProtocol, StepModel, StepOAuth, StepRemove, StepSaving,
+		StepOAuthFields, StepProfileName, StepRename, StepRotationPrompt,
+		StepAdvanced, StepAddKey:
+		return "choose"
 	}
 	return "choose"
 }

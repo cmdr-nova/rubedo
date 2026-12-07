@@ -20,12 +20,15 @@ func validGeneration(generation string) bool {
 		return false
 	}
 	for i := range len(generation) {
-		c := generation[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+		if !isGenerationByte(generation[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+func isGenerationByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
 }
 
 type AgentEvent struct {
@@ -153,43 +156,8 @@ func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, error) {
 			return nil, fieldError("collection reset")
 		}
 	case AgentActivity:
-		var d struct {
-			SessionID string                  `json:"session_id"`
-			Cursor    Cursor                  `json:"cursor"`
-			Status    protocol.SessionStatus  `json:"status"`
-			Progress  []protocol.ToolProgress `json:"current_progress"`
-			Activity  Activity                `json:"activity"`
-		}
-		if err := decodeRequired(envelope.Data, &d, "session_id", "cursor", "status", "current_progress", "activity"); err != nil {
+		if err := decodeAgentActivityEvent(envelope.Data, event); err != nil {
 			return nil, err
-		}
-		if d.SessionID == "" || !validGeneration(d.Cursor.Generation) || d.Cursor.Sequence < 0 || len(d.Progress) > maxActiveToolProgress {
-			return nil, fieldError("collection activity")
-		}
-		if err := validateSessionStatus(d.Status); err != nil {
-			return nil, err
-		}
-		if err := validateActivity(d.Activity); err != nil {
-			return nil, err
-		}
-		event.Session = d.SessionID
-		event.Cursor = &d.Cursor
-		status := statusValue(d.Status, protocol.Kernel{})
-		event.Status = &status
-		event.Running = status.Running
-		event.Activity = &d.Activity
-		event.CurrentProgress = []ToolProgress{}
-		seen := map[string]bool{}
-		for _, p := range d.Progress {
-			if seen[p.CallID] {
-				return nil, fieldError("duplicate collection progress")
-			}
-			seen[p.CallID] = true
-			progress, err := validateToolProgress(p)
-			if err != nil || progress == nil {
-				return nil, fieldError("collection progress")
-			}
-			event.CurrentProgress = append(event.CurrentProgress, *progress)
 		}
 	case AgentMail:
 		var d protocol.MailMetadata
@@ -217,6 +185,48 @@ func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, error) {
 		return nil, nil
 	}
 	return event, nil
+}
+
+func decodeAgentActivityEvent(data json.RawMessage, event *AgentEvent) error {
+	var d struct {
+		SessionID string                  `json:"session_id"`
+		Cursor    Cursor                  `json:"cursor"`
+		Status    protocol.SessionStatus  `json:"status"`
+		Progress  []protocol.ToolProgress `json:"current_progress"`
+		Activity  Activity                `json:"activity"`
+	}
+	if err := decodeRequired(data, &d, "session_id", "cursor", "status", "current_progress", "activity"); err != nil {
+		return err
+	}
+	if d.SessionID == "" || !validGeneration(d.Cursor.Generation) || d.Cursor.Sequence < 0 || len(d.Progress) > maxActiveToolProgress {
+		return fieldError("collection activity")
+	}
+	if err := validateSessionStatus(d.Status); err != nil {
+		return err
+	}
+	if err := validateActivity(d.Activity); err != nil {
+		return err
+	}
+	event.Session = d.SessionID
+	event.Cursor = &d.Cursor
+	status := statusValue(d.Status, protocol.Kernel{})
+	event.Status = &status
+	event.Running = status.Running
+	event.Activity = &d.Activity
+	event.CurrentProgress = []ToolProgress{}
+	seen := map[string]bool{}
+	for _, p := range d.Progress {
+		if seen[p.CallID] {
+			return fieldError("duplicate collection progress")
+		}
+		seen[p.CallID] = true
+		progress, err := validateToolProgress(p)
+		if err != nil || progress == nil {
+			return fieldError("collection progress")
+		}
+		event.CurrentProgress = append(event.CurrentProgress, *progress)
+	}
+	return nil
 }
 func GetAgents(ctx context.Context, conn *Connection, id string) (AgentsSnapshot, error) {
 	selected, err := GetSession(ctx, conn, id)

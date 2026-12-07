@@ -17,121 +17,7 @@ func webInstall(deps Dependencies) *cobra.Command {
 	var port int
 	var allow []string
 	cmd := &cobra.Command{Use: "install", Short: "install or refresh the web login service", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if port < 0 || port > 65535 {
-			return errors.New("port must be between 0 and 65535")
-		}
-		lock, err := serverLock("web-control")
-		if err != nil {
-			return err
-		}
-		defer lock.Close()
-		unit, err := loginservice.FindWebForControl(cmd.Context(), config.HomeDir())
-		if err != nil {
-			return err
-		}
-		if unit.Declared {
-			return externalWebServiceError(unit)
-		}
-		if os.Getenv("APPIMAGE") != "" {
-			return errors.New("install the packaged web gateway before registering a login service")
-		}
-		options, err := installedWebOptions(unit)
-		if err != nil {
-			return err
-		}
-		previous := options
-		if cmd.Flags().Changed("port") {
-			options.Port = port
-		}
-		selection, err := webGatewaySelection(cmd, true)
-		if err != nil {
-			return err
-		}
-		selection.apply(&options)
-		switch {
-		case cmd.Flags().Changed("local"):
-			options.Local, _ = cmd.Flags().GetBool("local")
-			if options.Local {
-				options.Allow = nil
-			}
-		case cmd.Flags().Changed("allow"):
-			options.Allow = allow
-			options.Local = false
-		case selection.BindURL != nil && options.BindURL != "":
-			options.Local = false
-		}
-		limitInheritedNoAuth(previous, &options, selection)
-		// A gateway this service runs now shows what the saved options
-		// actually reached.
-		manifest, readErr := webui.ReadManifest(webui.ManifestPath())
-		if readErr == nil && webui.ManifestAlive(manifest) {
-			limitRecordedNoAuth(manifest, &options, selection)
-		}
-		for _, network := range options.Allow {
-			if _, err = webui.ParseNetwork(network); err != nil {
-				return err
-			}
-		}
-		if err = validateWebListener(options); err != nil {
-			return err
-		}
-		args := serviceArgs(options)
-		needsInstall, err := unit.NeedsInstall(cmd.Context())
-		if err != nil {
-			return err
-		}
-		if !needsInstall {
-			if err = unit.Refresh(cmd.Context(), args...); err != nil {
-				return err
-			}
-			refreshed, err := loginservice.FindWeb(config.HomeDir())
-			if err != nil {
-				return err
-			}
-			// Compare with the gateway that is serving as well as with the
-			// old definition: a refresh whose restart failed has already
-			// saved the new one. The refreshed definition starts this
-			// installation, so a gateway from another build, or one serving
-			// other web files, restarts too.
-			dist := serviceWebDist(refreshed, deps.ProjectRoot)
-			manifest, readErr = webui.ReadManifest(webui.ManifestPath())
-			upgrade := staleGateway(manifest, dist)
-			changed := !previous.SameAllow(options) || gatewayDiffers(options, previous) || gatewayDiffers(options, manifest.Options) || upgrade
-			if readErr == nil && webui.ManifestAlive(manifest) && changed {
-				replacement, err := restartService(cmd.Context(), unit)
-				if err != nil {
-					return err
-				}
-				if replacement.PID == manifest.PID || gatewayDiffers(options, replacement.Options) {
-					return fmt.Errorf("%s is not serving the refreshed settings; run albedo web install again", unit.Name())
-				}
-				if upgrade {
-					if err = checkUpgraded(replacement, dist, serviceByHand(unit)); err != nil {
-						return err
-					}
-				}
-			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), "refreshed", unit.Name())
-			return err
-		}
-		manifest, err = webui.ReadManifest(webui.ManifestPath())
-		if !unit.Registered() && err == nil && webui.ManifestAlive(manifest) {
-			if manifest.Mode != webui.LaunchDetached || !gatewayOwned(manifest) {
-				return handStop(errRunningGateway, manifest)
-			}
-			return fmt.Errorf("%w; run albedo web --stop first", errRunningGateway)
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err = unit.Install(cmd.Context(), args...); err != nil {
-			return err
-		}
-		if _, err = waitWebManifest(cmd.Context()); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(cmd.OutOrStdout(), "installed", unit.Name())
-		return err
+		return runWebInstall(cmd, deps, port, allow)
 	}}
 	addWebGatewayFlags(cmd.Flags())
 	cmd.Flags().Bool("local", false, "serve loopback only")
@@ -139,6 +25,139 @@ func webInstall(deps Dependencies) *cobra.Command {
 	cmd.Flags().StringArrayVar(&allow, "allow", nil, "allow a network; default is loopback only")
 	cmd.MarkFlagsMutuallyExclusive("local", "allow")
 	return cmd
+}
+
+func runWebInstall(cmd *cobra.Command, deps Dependencies, port int, allow []string) error {
+	if port < 0 || port > 65535 {
+		return errors.New("port must be between 0 and 65535")
+	}
+	lock, err := serverLock("web-control")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	unit, err := loginservice.FindWebForControl(cmd.Context(), config.HomeDir())
+	if err != nil {
+		return err
+	}
+	if unit.Declared {
+		return externalWebServiceError(unit)
+	}
+	if os.Getenv("APPIMAGE") != "" {
+		return errors.New("install the packaged web gateway before registering a login service")
+	}
+	previous, options, err := resolveInstallWebOptions(cmd, unit, port, allow)
+	if err != nil {
+		return err
+	}
+	args := serviceArgs(options)
+	needsInstall, err := unit.NeedsInstall(cmd.Context())
+	if err != nil {
+		return err
+	}
+	if !needsInstall {
+		return refreshWebService(cmd, unit, previous, options, args, deps.ProjectRoot)
+	}
+	return installNewWebService(cmd, unit, args)
+}
+
+func resolveInstallWebOptions(cmd *cobra.Command, unit loginservice.WebUnit, port int, allow []string) (webui.Options, webui.Options, error) {
+	options, err := installedWebOptions(unit)
+	if err != nil {
+		return webui.Options{}, webui.Options{}, err
+	}
+	previous := options
+	if cmd.Flags().Changed("port") {
+		options.Port = port
+	}
+	selection, err := webGatewaySelection(cmd, true)
+	if err != nil {
+		return webui.Options{}, webui.Options{}, err
+	}
+	selection.apply(&options)
+	switch {
+	case cmd.Flags().Changed("local"):
+		options.Local, _ = cmd.Flags().GetBool("local")
+		if options.Local {
+			options.Allow = nil
+		}
+	case cmd.Flags().Changed("allow"):
+		options.Allow = allow
+		options.Local = false
+	case selection.BindURL != nil && options.BindURL != "":
+		options.Local = false
+	}
+	limitInheritedNoAuth(previous, &options, selection)
+	// A gateway this service runs now shows what the saved options
+	// actually reached.
+	if manifest, readErr := webui.ReadManifest(webui.ManifestPath()); readErr == nil && webui.ManifestAlive(manifest) {
+		limitRecordedNoAuth(manifest, &options, selection)
+	}
+	for _, network := range options.Allow {
+		if _, err = webui.ParseNetwork(network); err != nil {
+			return webui.Options{}, webui.Options{}, err
+		}
+	}
+	if err = validateWebListener(options); err != nil {
+		return webui.Options{}, webui.Options{}, err
+	}
+	return previous, options, nil
+}
+
+func refreshWebService(cmd *cobra.Command, unit loginservice.WebUnit, previous, options webui.Options, args []string, projectRoot string) error {
+	if err := unit.Refresh(cmd.Context(), args...); err != nil {
+		return err
+	}
+	refreshed, err := loginservice.FindWeb(config.HomeDir())
+	if err != nil {
+		return err
+	}
+	// Compare with the gateway that is serving as well as with the
+	// old definition: a refresh whose restart failed has already
+	// saved the new one. The refreshed definition starts this
+	// installation, so a gateway from another build, or one serving
+	// other web files, restarts too.
+	dist := serviceWebDist(refreshed, projectRoot)
+	manifest, readErr := webui.ReadManifest(webui.ManifestPath())
+	upgrade := staleGateway(manifest, dist)
+	changed := !previous.SameAllow(options) || gatewayDiffers(options, previous) || gatewayDiffers(options, manifest.Options) || upgrade
+	if readErr == nil && webui.ManifestAlive(manifest) && changed {
+		replacement, err := restartService(cmd.Context(), unit)
+		if err != nil {
+			return err
+		}
+		if replacement.PID == manifest.PID || gatewayDiffers(options, replacement.Options) {
+			return fmt.Errorf("%s is not serving the refreshed settings; run albedo web install again", unit.Name())
+		}
+		if upgrade {
+			if err = checkUpgraded(replacement, dist, serviceByHand(unit)); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), "refreshed", unit.Name())
+	return err
+}
+
+func installNewWebService(cmd *cobra.Command, unit loginservice.WebUnit, args []string) error {
+	manifest, err := webui.ReadManifest(webui.ManifestPath())
+	if !unit.Registered() && err == nil && webui.ManifestAlive(manifest) {
+		if manifest.Mode != webui.LaunchDetached || !gatewayOwned(manifest) {
+			return handStop(errRunningGateway, manifest)
+		}
+		return fmt.Errorf("%w; run albedo web --stop first", errRunningGateway)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err = unit.Install(cmd.Context(), args...); err != nil {
+		return err
+	}
+	if _, err = waitWebManifest(cmd.Context()); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), "installed", unit.Name())
+	return err
 }
 
 // serviceWebDist is the web files directory a CLI service's gateway serves,
@@ -183,7 +202,7 @@ func webUninstall() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer lock.Close()
+		defer func() { _ = lock.Close() }()
 		unit, err := loginservice.FindWebForControl(cmd.Context(), config.HomeDir())
 		if err != nil {
 			return err

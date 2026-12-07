@@ -212,15 +212,15 @@ func (m *ChatModel) btwContinueCmd() tea.Cmd {
 
 // btwKey owns every key while the panel is open. Esc closes it here, so it
 // never reaches the turn interrupt behind the panel.
-func (m *ChatModel) btwKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+func (m *ChatModel) btwKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc", "ctrl+c":
-		return m.dismissBtw(), true
+		return m.dismissBtw()
 	case "enter":
 		if cmd := m.btwContinueCmd(); cmd != nil {
-			return cmd, true
+			return cmd
 		}
-		return nil, true
+		return nil
 	case "up", "ctrl+p":
 		m.btw.scroll = max(0, m.btw.scroll-1)
 	case "down", "ctrl+n":
@@ -230,42 +230,13 @@ func (m *ChatModel) btwKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case "pgdown":
 		m.btw.scroll = min(m.btw.maxScroll, m.btw.scroll+10)
 	}
-	return nil, true
+	return nil
 }
 
 func (m *ChatModel) handleBtwResult(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case ChatSideQuestionAskedMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
-			return nil, true
-		}
-		if m.btw.pending == nil || msg.QuestionID != m.btw.pending.id {
-			return nil, true
-		}
-		observed, dismissed := m.btw.pending.observed, m.btw.pending.dismissed
-		m.btw.pending = nil
-		if observed {
-			if msg.Err != nil && m.btw.exchange != nil && string(m.btw.exchange.ID) != msg.QuestionID {
-				m.AddError(msg.Err.Error())
-			}
-			if dismissed && m.btw.exchange != nil && string(m.btw.exchange.ID) == msg.QuestionID && m.btw.exchange.Status == "running" {
-				return m.btwCancelCmd(msg.QuestionID), true
-			}
-			return nil, true
-		}
-		if msg.Err != nil {
-			m.btw.open = false
-			m.TextArea.SetValue(msg.OriginalInput)
-			m.syncLayout()
-			m.AddError(msg.Err.Error())
-			return nil, true
-		}
-		m.setSideQuestion(msg.Result)
-		m.btw.open = !dismissed
-		if dismissed && msg.Result.Status == "running" {
-			return m.btwCancelCmd(msg.QuestionID), true
-		}
-		return nil, true
+		return m.handleSideQuestionAsked(msg), true
 	case ChatSideQuestionCancelMsg:
 		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
 			return nil, true
@@ -277,22 +248,59 @@ func (m *ChatModel) handleBtwResult(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case ChatSideQuestionContinuedMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
-			return nil, true
-		}
-		m.btw.continuing = false
-		if msg.Err == nil {
-			return nil, true
-		}
-		var apiErr *daemon.APIError
-		if errors.As(msg.Err, &apiErr) && apiErr.Code == "side_question_continued" && m.btw.exchange != nil && string(m.btw.exchange.ID) == msg.QuestionID && m.btw.exchange.ContinuationSessionID != nil && *m.btw.exchange.ContinuationSessionID != "" {
-			// The stream named the session the other Continue created.
-			return m.btwContinueCmd(), true
-		}
-		m.btw.continueErr = msg.Err.Error()
-		return nil, true
+		return m.handleSideQuestionContinued(msg), true
 	}
 	return nil, false
+}
+
+func (m *ChatModel) handleSideQuestionAsked(msg ChatSideQuestionAskedMsg) tea.Cmd {
+	if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
+		return nil
+	}
+	if m.btw.pending == nil || msg.QuestionID != m.btw.pending.id {
+		return nil
+	}
+	observed, dismissed := m.btw.pending.observed, m.btw.pending.dismissed
+	m.btw.pending = nil
+	if observed {
+		if msg.Err != nil && m.btw.exchange != nil && string(m.btw.exchange.ID) != msg.QuestionID {
+			m.AddError(msg.Err.Error())
+		}
+		if dismissed && m.btw.exchange != nil && string(m.btw.exchange.ID) == msg.QuestionID && m.btw.exchange.Status == "running" {
+			return m.btwCancelCmd(msg.QuestionID)
+		}
+		return nil
+	}
+	if msg.Err != nil {
+		m.btw.open = false
+		m.TextArea.SetValue(msg.OriginalInput)
+		m.syncLayout()
+		m.AddError(msg.Err.Error())
+		return nil
+	}
+	m.setSideQuestion(msg.Result)
+	m.btw.open = !dismissed
+	if dismissed && msg.Result.Status == "running" {
+		return m.btwCancelCmd(msg.QuestionID)
+	}
+	return nil
+}
+
+func (m *ChatModel) handleSideQuestionContinued(msg ChatSideQuestionContinuedMsg) tea.Cmd {
+	if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
+		return nil
+	}
+	m.btw.continuing = false
+	if msg.Err == nil {
+		return nil
+	}
+	var apiErr *daemon.APIError
+	if errors.As(msg.Err, &apiErr) && apiErr.Code == "side_question_continued" && m.btw.exchange != nil && string(m.btw.exchange.ID) == msg.QuestionID && m.btw.exchange.ContinuationSessionID != nil && *m.btw.exchange.ContinuationSessionID != "" {
+		// The stream named the session the other Continue created.
+		return m.btwContinueCmd()
+	}
+	m.btw.continueErr = msg.Err.Error()
+	return nil
 }
 
 // btwPanelView draws the panel box for overlay, at most two fifths of the

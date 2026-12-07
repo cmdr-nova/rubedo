@@ -141,176 +141,205 @@ func scanSSEFrames(ctx context.Context, scanner *bufio.Scanner, consume func([]b
 }
 func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onBatchConsumed func(), onEvent func(StreamEvent) error) error {
 	return scanSSEFrames(ctx, scanner, func(payload []byte) error {
-		var batch streamBatch
-		if err := decodeRequired(payload, &batch, "generation", "cursor", "events"); err != nil {
-			return streamFailure(StreamProtocol, err)
-		}
-		if !validGeneration(batch.Generation) || batch.Cursor == nil || *batch.Cursor < 0 || batch.Events == nil || len(batch.Events) > 256 {
-			return streamFailure(StreamProtocol, fieldError("stream batch"))
-		}
-		var first sessionEventEnvelope
-		if len(batch.Events) > 0 {
-			if err := json.Unmarshal(batch.Events[0], &first); err != nil {
-				return streamFailure(StreamProtocol, err)
-			}
-		}
-		if first.Type == "failure" {
-			if len(batch.Events) != 1 || batch.Snapshot != nil {
-				return streamFailure(StreamProtocol, fieldError("failure batch"))
-			}
-			var reason protocol.SafeReason
-			if err := json.Unmarshal(first.Data, &reason); err != nil || reason.Code == "" {
-				return streamFailure(StreamProtocol, fieldError("failure reason"))
-			}
-			failure := &APIError{Code: reason.Code, Message: reason.Detail}
-			if failure.DaemonRestarting() {
-				// older daemons end streams this way while they shut down
-				return streamFailure(StreamTransient, failure)
-			}
-			return streamFailure(StreamTerminal, failure)
-		}
-		reset := first.Type == "reset"
-		c.mu.Lock()
-		previous, generation := c.afterSeq, c.afterGeneration
-		c.mu.Unlock()
-		sequence := previous
-		var events []wireChatEvent
-		var current []ToolProgress
-		var outputs []protocol.ActiveOutput
-		if reset {
-			snapshot, err := decodeSession(batch.Snapshot)
-			if err != nil {
-				return streamFailure(StreamProtocol, err)
-			}
-			if snapshot.ID != c.agentID || snapshot.wire.Cursor.Generation != batch.Generation {
-				return streamFailure(StreamProtocol, fieldError("snapshot identity"))
-			}
-			sequence = snapshot.wire.Cursor.Sequence
-			outputs = snapshot.wire.ActiveOutput
-			var shellSnapshot struct {
-				ShellCommands []ShellCommand `json:"shell_commands"`
-			}
-			if err = json.Unmarshal(batch.Snapshot, &shellSnapshot); err != nil || len(shellSnapshot.ShellCommands) > 32 {
-				return streamFailure(StreamProtocol, fieldError("shell commands snapshot"))
-			}
-			for _, command := range shellSnapshot.ShellCommands {
-				if err = validShellCommand(command); err != nil || command.HistorySeq != nil {
-					return streamFailure(StreamProtocol, fieldError("shell command snapshot"))
-				}
-			}
-			before := int64(0)
-			if len(snapshot.wire.History.Items) > 0 {
-				before = snapshot.wire.History.Items[0].Position
-			}
-			events = append(events, wireChatEvent{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot, ShellCommands: shellSnapshot.ShellCommands, SideQuestion: snapshot.SideQuestion})
-			decoded, err := decodeHistoryEntries(snapshot.wire.History.Items)
-			if err != nil {
-				return streamFailure(StreamProtocol, err)
-			}
-			hydrated, err := hydrateHistory(ctx, c.conn, c.agentID, decoded)
-			if err != nil {
-				return streamFailure(StreamTransient, err)
-			}
-			history, err := historyEvents(hydrated)
-			if err != nil {
-				return streamFailure(StreamProtocol, err)
-			}
-			for _, event := range history {
-				events = append(events, wireChatEvent{StreamEvent: event})
-			}
-			events = append(events, wireChatEvent{Type: EventUsage, Usage: usageValue(snapshot.wire.Usage), Replayed: true, EndsIdleHistory: snapshot.Status.Idle})
-			for _, progress := range snapshot.wire.CurrentProgress {
-				parsed, err := validateToolProgress(progress)
-				if err != nil || parsed == nil {
-					return streamFailure(StreamProtocol, fieldError("current progress"))
-				}
-				current = append(current, *parsed)
-				events = append(events, wireChatEvent{Type: EventToolProgress, Progress: parsed})
-			}
-		} else if batch.Snapshot != nil || generation == "" || generation != batch.Generation {
-			return streamFailure(StreamProtocol, errors.New("initial or changed generation requires a snapshot reset"))
-		}
-		restoredEvents := len(events)
-		for index, raw := range batch.Events {
-			var envelope sessionEventEnvelope
-			if err := decodeRequired(raw, &envelope, "type", "data"); err != nil {
-				return streamFailure(StreamProtocol, err)
-			}
-			if reset && index == 0 {
-				decoded, err := decodeChatEvent(raw)
-				if err != nil {
-					return streamFailure(StreamProtocol, err)
-				}
-				events[0].Reset = decoded.Reset
-				continue
-			}
-			if envelope.Type == "reset" || envelope.Type == "failure" || envelope.Sequence == nil || *envelope.Sequence != sequence+1 {
-				return streamFailure(StreamProtocol, errors.New("stream events are not contiguous"))
-			}
-			sequence = *envelope.Sequence
-			event, err := decodeChatEnvelope(envelope, len(raw), &eventContentReader{ctx: ctx, conn: c.conn, session: c.agentID})
-			if err != nil {
-				if api, ok := errors.AsType[*APIError](err); ok && api.Code == "history_publication_failed" {
-					c.ResetStream()
-					return streamFailure(StreamTransient, err)
-				}
-				if _, ok := errors.AsType[*StreamError](err); ok {
-					return err
-				}
-				return streamFailure(StreamProtocol, err)
-			}
-			if event != nil {
-				events = append(events, *event)
-			}
-		}
-		if sequence != *batch.Cursor {
-			return streamFailure(StreamProtocol, errors.New("batch cursor does not cover its events"))
-		}
-		active, err := c.nextProgressCallIDs(current, events, reset)
-		if err != nil {
-			return streamFailure(StreamProtocol, err)
-		}
-		stage, err := stageActiveOutput(ctx, c.conn, outputs)
-		if err != nil {
-			if api, ok := errors.AsType[*APIError](err); ok && (api.StatusCode == 404 || api.StatusCode == 410) {
-				c.ResetStream()
-				return streamFailure(StreamTransient, err)
-			}
-			return classifyStreamFailure(err)
-		}
-		prefixDelivered := !reset
-		for index, event := range events {
-			if !prefixDelivered && index == restoredEvents {
-				if err := stage.deliver(ctx, onEvent); err != nil {
-					stage.close()
-					return streamFailure(StreamTerminal, err)
-				}
-				prefixDelivered = true
-			}
-			event.SnapshotOrigin = reset && index < restoredEvents
-			if err := onEvent(event.StreamEvent); err != nil {
-				stage.close()
-				return streamFailure(StreamTerminal, err)
-			}
-		}
-		if !prefixDelivered {
-			if err := stage.deliver(ctx, onEvent); err != nil {
-				stage.close()
-				return streamFailure(StreamTerminal, err)
-			}
-		}
-		stage.close()
-		c.mu.Lock()
-		c.progressCallIDs = active
-		c.afterSeq = *batch.Cursor
-		c.afterGeneration = batch.Generation
-		c.mu.Unlock()
-		if onBatchConsumed != nil {
-			onBatchConsumed()
-		}
-		return nil
+		return c.handleStreamBatch(ctx, payload, onBatchConsumed, onEvent)
 	})
 }
+
+func (c *ChatClient) handleStreamBatch(ctx context.Context, payload []byte, onBatchConsumed func(), onEvent func(StreamEvent) error) error {
+	var batch streamBatch
+	if err := decodeRequired(payload, &batch, "generation", "cursor", "events"); err != nil {
+		return streamFailure(StreamProtocol, err)
+	}
+	if !validGeneration(batch.Generation) || batch.Cursor == nil || *batch.Cursor < 0 || batch.Events == nil || len(batch.Events) > 256 {
+		return streamFailure(StreamProtocol, fieldError("stream batch"))
+	}
+	var first sessionEventEnvelope
+	if len(batch.Events) > 0 {
+		if err := json.Unmarshal(batch.Events[0], &first); err != nil {
+			return streamFailure(StreamProtocol, err)
+		}
+	}
+	if first.Type == "failure" {
+		return decodeFailureBatch(batch, first)
+	}
+	reset := first.Type == "reset"
+	c.mu.Lock()
+	previous, generation := c.afterSeq, c.afterGeneration
+	c.mu.Unlock()
+	sequence := previous
+	var events []wireChatEvent
+	var current []ToolProgress
+	var outputs []protocol.ActiveOutput
+	if reset {
+		var err error
+		sequence, events, current, outputs, err = c.decodeResetSnapshot(ctx, batch)
+		if err != nil {
+			return err
+		}
+	} else if batch.Snapshot != nil || generation == "" || generation != batch.Generation {
+		return streamFailure(StreamProtocol, errors.New("initial or changed generation requires a snapshot reset"))
+	}
+	restoredEvents := len(events)
+	sequence, events, err := c.decodeBatchEvents(ctx, batch, reset, sequence, events)
+	if err != nil {
+		return err
+	}
+	if sequence != *batch.Cursor {
+		return streamFailure(StreamProtocol, errors.New("batch cursor does not cover its events"))
+	}
+	active, err := c.nextProgressCallIDs(current, events, reset)
+	if err != nil {
+		return streamFailure(StreamProtocol, err)
+	}
+	stage, err := stageActiveOutput(ctx, c.conn, outputs)
+	if err != nil {
+		if api, ok := errors.AsType[*APIError](err); ok && (api.StatusCode == 404 || api.StatusCode == 410) {
+			c.ResetStream()
+			return streamFailure(StreamTransient, err)
+		}
+		return classifyStreamFailure(err)
+	}
+	if err := deliverBatchEvents(ctx, stage, events, reset, restoredEvents, onEvent); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.progressCallIDs = active
+	c.afterSeq = *batch.Cursor
+	c.afterGeneration = batch.Generation
+	c.mu.Unlock()
+	if onBatchConsumed != nil {
+		onBatchConsumed()
+	}
+	return nil
+}
+
+func decodeFailureBatch(batch streamBatch, first sessionEventEnvelope) error {
+	if len(batch.Events) != 1 || batch.Snapshot != nil {
+		return streamFailure(StreamProtocol, fieldError("failure batch"))
+	}
+	var reason protocol.SafeReason
+	if err := json.Unmarshal(first.Data, &reason); err != nil || reason.Code == "" {
+		return streamFailure(StreamProtocol, fieldError("failure reason"))
+	}
+	failure := &APIError{Code: reason.Code, Message: reason.Detail}
+	if failure.DaemonRestarting() {
+		// older daemons end streams this way while they shut down
+		return streamFailure(StreamTransient, failure)
+	}
+	return streamFailure(StreamTerminal, failure)
+}
+
+func (c *ChatClient) decodeResetSnapshot(ctx context.Context, batch streamBatch) (int64, []wireChatEvent, []ToolProgress, []protocol.ActiveOutput, error) {
+	snapshot, err := decodeSession(batch.Snapshot)
+	if err != nil {
+		return 0, nil, nil, nil, streamFailure(StreamProtocol, err)
+	}
+	if snapshot.ID != c.agentID || snapshot.wire.Cursor.Generation != batch.Generation {
+		return 0, nil, nil, nil, streamFailure(StreamProtocol, fieldError("snapshot identity"))
+	}
+	var shellSnapshot struct {
+		ShellCommands []ShellCommand `json:"shell_commands"`
+	}
+	if err = json.Unmarshal(batch.Snapshot, &shellSnapshot); err != nil || len(shellSnapshot.ShellCommands) > 32 {
+		return 0, nil, nil, nil, streamFailure(StreamProtocol, fieldError("shell commands snapshot"))
+	}
+	for _, command := range shellSnapshot.ShellCommands {
+		if err = validShellCommand(command); err != nil || command.HistorySeq != nil {
+			return 0, nil, nil, nil, streamFailure(StreamProtocol, fieldError("shell command snapshot"))
+		}
+	}
+	before := int64(0)
+	if len(snapshot.wire.History.Items) > 0 {
+		before = snapshot.wire.History.Items[0].Position
+	}
+	events := []wireChatEvent{{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot, ShellCommands: shellSnapshot.ShellCommands, SideQuestion: snapshot.SideQuestion}}
+	decoded, err := decodeHistoryEntries(snapshot.wire.History.Items)
+	if err != nil {
+		return 0, nil, nil, nil, streamFailure(StreamProtocol, err)
+	}
+	hydrated, err := hydrateHistory(ctx, c.conn, c.agentID, decoded)
+	if err != nil {
+		return 0, nil, nil, nil, streamFailure(StreamTransient, err)
+	}
+	history, err := historyEvents(hydrated)
+	if err != nil {
+		return 0, nil, nil, nil, streamFailure(StreamProtocol, err)
+	}
+	for _, event := range history {
+		events = append(events, wireChatEvent{StreamEvent: event})
+	}
+	events = append(events, wireChatEvent{Type: EventUsage, Usage: usageValue(snapshot.wire.Usage), Replayed: true, EndsIdleHistory: snapshot.Status.Idle})
+	var current []ToolProgress
+	for _, progress := range snapshot.wire.CurrentProgress {
+		parsed, err := validateToolProgress(progress)
+		if err != nil || parsed == nil {
+			return 0, nil, nil, nil, streamFailure(StreamProtocol, fieldError("current progress"))
+		}
+		current = append(current, *parsed)
+		events = append(events, wireChatEvent{Type: EventToolProgress, Progress: parsed})
+	}
+	return snapshot.wire.Cursor.Sequence, events, current, snapshot.wire.ActiveOutput, nil
+}
+
+func (c *ChatClient) decodeBatchEvents(ctx context.Context, batch streamBatch, reset bool, sequence int64, events []wireChatEvent) (int64, []wireChatEvent, error) {
+	for index, raw := range batch.Events {
+		var envelope sessionEventEnvelope
+		if err := decodeRequired(raw, &envelope, "type", "data"); err != nil {
+			return 0, nil, streamFailure(StreamProtocol, err)
+		}
+		if reset && index == 0 {
+			decoded, err := decodeChatEvent(raw)
+			if err != nil {
+				return 0, nil, streamFailure(StreamProtocol, err)
+			}
+			events[0].Reset = decoded.Reset
+			continue
+		}
+		if envelope.Type == "reset" || envelope.Type == "failure" || envelope.Sequence == nil || *envelope.Sequence != sequence+1 {
+			return 0, nil, streamFailure(StreamProtocol, errors.New("stream events are not contiguous"))
+		}
+		sequence = *envelope.Sequence
+		event, err := decodeChatEnvelope(envelope, len(raw), &eventContentReader{ctx: ctx, conn: c.conn, session: c.agentID})
+		if err != nil {
+			if api, ok := errors.AsType[*APIError](err); ok && api.Code == "history_publication_failed" {
+				c.ResetStream()
+				return 0, nil, streamFailure(StreamTransient, err)
+			}
+			if _, ok := errors.AsType[*StreamError](err); ok {
+				return 0, nil, err
+			}
+			return 0, nil, streamFailure(StreamProtocol, err)
+		}
+		if event != nil {
+			events = append(events, *event)
+		}
+	}
+	return sequence, events, nil
+}
+
+func deliverBatchEvents(ctx context.Context, stage *activeOutputStage, events []wireChatEvent, reset bool, restoredEvents int, onEvent func(StreamEvent) error) error {
+	defer stage.close()
+	prefixDelivered := !reset
+	for index, event := range events {
+		if !prefixDelivered && index == restoredEvents {
+			if err := stage.deliver(ctx, onEvent); err != nil {
+				return streamFailure(StreamTerminal, err)
+			}
+			prefixDelivered = true
+		}
+		event.SnapshotOrigin = reset && index < restoredEvents
+		if err := onEvent(event.StreamEvent); err != nil {
+			return streamFailure(StreamTerminal, err)
+		}
+	}
+	if !prefixDelivered {
+		if err := stage.deliver(ctx, onEvent); err != nil {
+			return streamFailure(StreamTerminal, err)
+		}
+	}
+	return nil
+}
+
 func (c *ChatClient) nextProgressCallIDs(snapshot []ToolProgress, events []wireChatEvent, reset bool) (map[string]struct{}, error) {
 	active := map[string]struct{}{}
 	if reset {
@@ -342,6 +371,7 @@ func (c *ChatClient) nextProgressCallIDs(snapshot []ToolProgress, events []wireC
 			}
 		case EventTool:
 			delete(active, event.ProgressCallID)
+		case EventReset, EventText, EventTurnMembership, EventThinking, EventNote, EventCompacted, EventUsage, EventKernel, EventGlances, EventInvalidate, EventCommitted, EventShellCommand, EventSideQuestion:
 		}
 		if len(active) > maxActiveToolProgress {
 			return nil, errors.New("too many active progress calls")

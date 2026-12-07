@@ -131,7 +131,7 @@ func (f *blueFixture) removeBlueAccount(t *testing.T) {
 func (f *blueFixture) run(args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, suite.cli, args...)
+	command := exec.CommandContext(ctx, suite.cli, args...) //nolint:gosec // e2e fixture invokes built CLI binary
 	command.Dir = suite.root
 	command.Env = f.env
 	var stdout, stderr bytes.Buffer

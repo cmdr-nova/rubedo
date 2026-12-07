@@ -140,6 +140,7 @@ func (f *configForm) encoded() (json.RawMessage, error) {
 		delete(entries, f.Entry)
 		entries[name] = text
 		return configObject(entries), nil
+	case daemon.SettingBoolean, daemon.SettingInteger, daemon.SettingLimit, daemon.SettingInfo, daemon.SettingChoices:
 	}
 	number, _ := strconv.ParseInt(text, 10, 64)
 	return json.Marshal(number)

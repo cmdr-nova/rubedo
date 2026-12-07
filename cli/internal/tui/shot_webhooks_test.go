@@ -87,11 +87,13 @@ func init() {
 		}},
 		tuishots.State{Name: "reveal", View: func(w, h int) string {
 			m := webhooksModel(w, h, nil)
+			//nolint:gosec // G101: synthetic webhook secret fixture for screenshot gallery.
 			m.Reveal = &webhookSecret{Hook: "deploy", Session: "s", Secret: "whsec_9fQ2xLr7Tq1mZ0vBcW4yHs8dNe3KpA6u"}
 			return m.View()
 		}},
 		tuishots.State{Name: "reveal-copied", View: func(w, h int) string {
 			m := webhooksModel(w, h, nil)
+			//nolint:gosec // G101: synthetic webhook secret fixture for screenshot gallery.
 			m.Reveal = &webhookSecret{Hook: "deploy", Session: "s", Secret: "whsec_9fQ2xLr7Tq1mZ0vBcW4yHs8dNe3KpA6u"}
 			m, _ = m.Update(ctrl('l'))
 			return m.View()

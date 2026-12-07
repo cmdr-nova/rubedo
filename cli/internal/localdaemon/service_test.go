@@ -56,12 +56,12 @@ func TestRegistrationIsRecheckedAfterLauncherLock(t *testing.T) {
 	manager := filepath.Join(t.TempDir(), "manager")
 	registration := filepath.Join(t.TempDir(), "registered")
 	script := "#!/bin/sh\nif [ -f '" + registration + "' ]; then echo LoadState=loaded; else echo LoadState=not-found; fi\n"
-	if err := os.WriteFile(manager, []byte(script), 0700); err != nil {
+	if err := os.WriteFile(manager, []byte(script), 0o700); err != nil { //nolint:gosec // G306: executable test stub script
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_SYSTEMCTL", manager)
 	launcher := filepath.Join(t.TempDir(), "daemon")
-	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 42\n"), 0700); err != nil {
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 42\n"), 0o700); err != nil { //nolint:gosec // G306: executable test stub script
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_DAEMON", launcher)
@@ -73,13 +73,13 @@ func TestRegistrationIsRecheckedAfterLauncherLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	finished := make(chan error, 1)
 	go func() { _, launchErr := Launch(t.Context(), LocalOptions{HomeDir: home}); finished <- launchErr }()
-	if err = os.WriteFile(registration, nil, 0600); err != nil {
+	if err = os.WriteFile(registration, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lock.Close()
+	_ = lock.Close()
 	select {
 	case err := <-finished:
 		if _, changed := errors.AsType[*ServicePolicyChanged](err); !changed {
@@ -101,7 +101,7 @@ func TestServiceObservationLeavesCompatibilityDecisionsToConnector(t *testing.T)
 		{"other protocol", strings.Replace(readyServer, `"protocol":4`, `"protocol":5`, 1), 5},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, test.response) }))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, test.response) }))
 			defer server.Close()
 			home := t.TempDir()
 			writeDiscovery(t, home, daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Pid: os.Getpid(), Token: "token", Version: test.protocol, Build: "verified-build"})

@@ -51,6 +51,7 @@ func TestHomeLockHelperProcess(t *testing.T) {
 	if home == "" {
 		return
 	}
+	//nolint:gosec // G304: opens daemon.lock in test temp directory passed via env
 	file, err := os.OpenFile(filepath.Join(home, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		panic(err)
@@ -73,7 +74,8 @@ func holdHomeLock(t *testing.T, home string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(executable, "-test.run=^TestHomeLockHelperProcess$")
+	//nolint:gosec // G204: re-execs current test binary for home-lock helper process
+	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestHomeLockHelperProcess$")
 	cmd.Env = append(os.Environ(), "ALBEDO_HOME_LOCK_HELPER="+home)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -87,7 +89,7 @@ func holdHomeLock(t *testing.T, home string) int {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		stdin.Close()
+		_ = stdin.Close()
 		_ = cmd.Wait()
 	})
 	if line, err := bufio.NewReader(stdout).ReadString('\n'); line != "held\n" {
@@ -97,12 +99,12 @@ func holdHomeLock(t *testing.T, home string) int {
 }
 
 func TestDiscoveryTellsStaleRecordFromLiveOwner(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	refused := listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
+	_ = listener.Close()
 	// pid 1 is always alive and, owned by root, answers kill(1, 0) with EPERM:
 	// what a recorded pid looks like once another process has reused it.
 	for _, test := range []struct {
@@ -144,7 +146,8 @@ func TestDiscoveryTreatsAnotherAnswerAtADeadDaemonsPortAsStale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exited := exec.Command(executable, "-test.run=^$")
+	//nolint:gosec // G204: re-execs current test binary to obtain a guaranteed-dead PID
+	exited := exec.CommandContext(t.Context(), executable, "-test.run=^$")
 	if err := exited.Run(); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +195,7 @@ func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) 
 	t.Setenv("ALBEDO_SYSTEMCTL", filepath.Join(home, "no-systemctl"))
 	owner := holdHomeLock(t, home)
 	executable := filepath.Join(t.TempDir(), "replacement")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > \"$ALBEDO_HOME/replacement-started\"\n"), 0700); err != nil {
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > \"$ALBEDO_HOME/replacement-started\"\n"), 0700); err != nil { //nolint:gosec // G306: test daemon wrapper script must be executable
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_DAEMON", executable)
@@ -251,7 +254,7 @@ func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) 
 // sharing that prefix must be told apart by the full digest.
 func TestALaunchPicksOnlyALiveStandbyOfItsOwnBuild(t *testing.T) {
 	own := "0123456789abcdef" + strings.Repeat("a", 48)
-	dead := exec.Command("true")
+	dead := exec.CommandContext(t.Context(), "true")
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}

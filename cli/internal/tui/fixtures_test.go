@@ -3,13 +3,10 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -76,14 +73,8 @@ func (f *fakeFolders) Warm(_ context.Context, h string) (daemon.HostStatus, erro
 }
 func (f *fakeFolders) Local() bool { return true }
 
-// settle runs the picker's commands until it waits on nothing but timers,
-// which it drops: previews and polls are not what these tests are about.
-func settle(t *testing.T, m FolderPicker, cmd tea.Cmd) FolderPicker {
-	t.Helper()
-	return drainPicker(m, cmd)
-}
-
-// drainPicker is settle for the gallery, which has no test to report to.
+// drainPicker runs the picker's commands until it waits on nothing but timers,
+// which it drops: previews and polls are not what these fixtures are about.
 func drainPicker(m FolderPicker, cmd tea.Cmd) FolderPicker {
 	queue := []tea.Cmd{cmd}
 	for len(queue) > 0 {
@@ -143,44 +134,6 @@ func focusLoginRow(m *LoginModel, id string) {
 	}
 }
 
-// providerPatch is one PATCH /settings/providers the fake daemon saw.
-type providerPatch struct {
-	query string
-	body  map[string]any
-}
-
-// loginWithDaemon is the fixture login screen talking to a fake daemon that
-// records every providers patch and refuses it, so a test reads what was sent.
-func loginWithDaemon(t *testing.T) (LoginModel, <-chan providerPatch) {
-	t.Helper()
-	patches := make(chan providerPatch, 4)
-	conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/auth/keys/") {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, `{"id":"key-test","provider":"openai","label":"test","detail":"ollama.com","kind":"key","source":"saved","endpoint":"https://ollama.com/v1","limited_until":null,"selected_by_profiles":[],"rotated_by_profiles":[]}`)
-			return
-		}
-		if r.Method == http.MethodPatch && r.URL.Path == "/settings" {
-			data, _ := io.ReadAll(r.Body)
-			var body map[string]any
-			if err := json.Unmarshal(data, &body); err != nil {
-				t.Errorf("patch body is not JSON: %s", data)
-			}
-			patches <- providerPatch{query: r.URL.RawQuery, body: body}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"code":"profile_exists","message":"refused by the test"}`))
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	m := loginModel(120, 30)
-	m.Conn = conn
-	m.Profiles.ETag = `"providers-1"`
-	return m, patches
-}
-
 func pressCtrl(m LoginModel, r rune) (LoginModel, tea.Cmd) {
 	return m.Update(tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl})
 }
@@ -209,29 +162,6 @@ func chosen(t *testing.T, m ModelPickerModel) ModelPickerSelectMsg {
 	}
 	return msg
 }
-
-// savedCaps presses a key that saves a cap change and returns the change it
-// asked for, with the picker waiting on the daemon.
-func savedCaps(t *testing.T, m ModelPickerModel, key tea.KeyPressMsg) (ModelPickerModel, daemon.ModelCapsRequest) {
-	t.Helper()
-	m, cmd := m.Update(key)
-	if cmd == nil {
-		t.Fatal("the key saved nothing")
-	}
-	ask, ok := cmd().(ModelPickerCapsMsg)
-	if !ok || m.saving == nil {
-		t.Fatalf("the key sent %T, saving %v", cmd(), m.saving)
-	}
-	return m, ask.Caps
-}
-
-// answered is the picker once the daemon has saved what it asked.
-func answered(m ModelPickerModel) ModelPickerModel {
-	m, _ = m.Update(modelCapsSavedMsg{Generation: m.Generation, ETag: "saved"})
-	return m
-}
-
-const generationA = testwire.GenerationA
 
 func viewerAt(now time.Time) SessionViewer {
 	m := NewSessionViewer("/work/current")

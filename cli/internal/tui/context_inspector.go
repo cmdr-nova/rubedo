@@ -140,6 +140,8 @@ func compactionStatusLabel(status daemon.CompactionStatus) string {
 		return "not needed"
 	case daemon.CompactionApplied:
 		return "applied"
+	case daemon.CompactionUnknown:
+		return "state unavailable"
 	default:
 		return "state unavailable"
 	}

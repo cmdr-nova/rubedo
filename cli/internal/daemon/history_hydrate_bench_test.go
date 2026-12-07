@@ -47,7 +47,7 @@ func referenceHistory(entries, oversized int) (http.HandlerFunc, *atomic.Int64) 
 		if index < len(names) {
 			next = strconv.Quote(strconv.Itoa(index) + ":" + strconv.Itoa(offset))
 		}
-		_, _ = fmt.Fprintf(w, `{"parts":[%s],"next":%s}`, strings.Join(parts, ","), next)
+		_, _ = fmt.Fprintf(w, `{"parts":[%s],"next":%s}`, strings.Join(parts, ","), next) //nolint:gosec // benchmark handler serves synthetic JSON fixtures, not HTML
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)

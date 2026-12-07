@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -148,9 +149,7 @@ func (checker *Checker) Operation(method, path string) (map[string]any, error) {
 	if len(shared) != 0 {
 		own, _ := operation["parameters"].([]any)
 		merged := make(map[string]any, len(operation)+1)
-		for key, value := range operation {
-			merged[key] = value
-		}
+		maps.Copy(merged, operation)
 		merged["parameters"] = append(append([]any(nil), shared...), own...)
 		operation = merged
 	}
@@ -457,7 +456,7 @@ func (transport checkedTransport) RoundTrip(request *http.Request) (*http.Respon
 	schema, stream, err := transport.checker.ResponseSchema(operation, response.StatusCode, response.Header.Get("Content-Type"))
 	transport.checker.record(request.Method, request.URL.Path, err)
 	if schema == nil || err != nil || !identity(response.Header) {
-		return response, nil
+		return response, nil //nolint:nilerr // schema error is recorded on checker; return the HTTP response unchanged
 	}
 	response.Body = &checkedBody{ReadCloser: response.Body, check: &bodyCheck{checker: transport.checker, method: request.Method, path: request.URL.Path, schema: schema, stream: stream}}
 	return response, nil

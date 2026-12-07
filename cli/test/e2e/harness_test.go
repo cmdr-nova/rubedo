@@ -104,7 +104,7 @@ func bootSuite() (func() (string, bool), error) {
 	// Build the exact CLI the scenarios drive, so the suite never depends on
 	// (or races with) a stale cli/bin/albedo.
 	suite.cli = filepath.Join(temp, "bin", "albedo")
-	build := exec.Command("go", "build", "-o", filepath.Dir(suite.cli)+"/", "./cmd/albedo...")
+	build := exec.CommandContext(context.Background(), "go", "build", "-o", filepath.Dir(suite.cli)+"/", "./cmd/albedo...") //nolint:gosec // builds e2e CLI binary into temp dir
 	build.Dir = filepath.Join(root, "cli")
 	if out, buildErr := build.CombinedOutput(); buildErr != nil {
 		return teardown, fmt.Errorf("building ./cmd/albedo: %w\n%s", buildErr, out)
@@ -226,7 +226,7 @@ func awaitDaemon(home string) (daemon.ConnectionSnapshot, error) {
 }
 
 func readDaemonSnapshot(home string) (daemon.ConnectionSnapshot, error) {
-	data, err := os.ReadFile(filepath.Join(home, "daemon.json"))
+	data, err := os.ReadFile(filepath.Join(home, "daemon.json")) //nolint:gosec // reads daemon.json from hermetic e2e home
 	if err != nil {
 		return daemon.ConnectionSnapshot{}, err
 	}
@@ -262,7 +262,7 @@ func snapshotDaemon(root, out string) (string, error) {
 	if launcher := os.Getenv("ALBEDO_TEST_DAEMON"); launcher != "" {
 		return launcher, nil
 	}
-	launcher, err := exec.Command(filepath.Join(root, "test", "snapshot-daemon.sh"), out).Output()
+	launcher, err := exec.CommandContext(context.Background(), filepath.Join(root, "test", "snapshot-daemon.sh"), out).Output() //nolint:gosec // runs repo test/snapshot-daemon.sh into temp dir
 	if err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			return "", fmt.Errorf("snapshotting the daemon: %w\n%s", err, exit.Stderr)
@@ -380,10 +380,10 @@ exec env -i HOME="$host_home" PATH=` + remotePath + ` SHELL=` + remoteBin + `/lo
 	// a login shell that sources no profile, which would put the system
 	// python ahead of the linked one
 	loginsh := "#!/bin/sh\n[ \"$1\" = -l ] && shift\nexec /bin/sh \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(ssh), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(ssh), 0o700); err != nil { //nolint:gosec // executable loopback ssh stub in test temp dir
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(remoteBin, "loginsh"), []byte(loginsh), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(remoteBin, "loginsh"), []byte(loginsh), 0o700); err != nil { //nolint:gosec // executable loginsh stub in test temp dir
 		return "", err
 	}
 	return bin, os.Symlink(python, filepath.Join(remoteBin, "python3"))
@@ -393,7 +393,7 @@ exec env -i HOME="$host_home" PATH=` + remotePath + ` SHELL=` + remoteBin + `/lo
 func runCLI(args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, suite.cli, args...)
+	cmd := exec.CommandContext(ctx, suite.cli, args...) //nolint:gosec // invokes compiled e2e CLI binary
 	cmd.Dir = suite.root
 	cmd.Env = suite.env
 	var stdout, stderr bytes.Buffer
@@ -534,7 +534,7 @@ func (r *fakeRoute) serveChat(w http.ResponseWriter, req *http.Request) {
 			choice["finish_reason"] = finish
 		}
 		chunk, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{choice}})
-		fmt.Fprintf(w, "data: %s\n\n", chunk)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -546,14 +546,14 @@ func (r *fakeRoute) serveChat(w http.ResponseWriter, req *http.Request) {
 			"function": map[string]any{"name": "python", "arguments": string(args)},
 		}}}, "")
 		emit(map[string]any{}, "tool_calls")
-		fmt.Fprint(w, "data: [DONE]\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 		return
 	}
 	for _, chunk := range chunks(text, 20) {
 		emit(map[string]any{"content": chunk}, "")
 	}
 	emit(map[string]any{}, "stop")
-	fmt.Fprint(w, "data: [DONE]\n\n")
+	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
 // --- scenario helpers; new scenarios in this package build on these ---
@@ -721,11 +721,11 @@ func durableHistorySnapshot(t *testing.T, session string) []map[string]any {
 	return events
 }
 
-// eventText collects the text of every event of one kind.
-func eventText(events []map[string]any, kind string) []string {
+// messageText collects the text of every assistant message event.
+func messageText(events []map[string]any) []string {
 	var texts []string
 	for _, event := range events {
-		if event["type"] == kind {
+		if event["type"] == "message" {
 			if text, _ := event["text"].(string); text != "" {
 				texts = append(texts, text)
 			}
@@ -819,16 +819,17 @@ func saveAndSelectProvider(ctx context.Context, connection *daemon.Connection, n
 	}
 	return daemon.SaveAndSelectProvider(ctx, connection, name, profile, settings.ETags["providers"])
 }
-func updateMCP(ctx context.Context, connection *daemon.Connection, session string, request daemon.MCPUpdateRequest) (daemon.ReloadResult, error) {
+func updateMCP(ctx context.Context, connection *daemon.Connection, session string, request daemon.MCPUpdateRequest) error {
 	sharedSettingsMu.Lock()
 	defer sharedSettingsMu.Unlock()
 	settings, err := daemon.GetSettings(ctx, connection)
 	if err != nil {
-		return daemon.ReloadResult{}, err
+		return err
 	}
 	request.ETag = settings.ETags["mcp"]
 	request.StoredSecrets = settings.Credentials.MCP[request.Name]
-	return daemon.SaveMCP(ctx, connection, session, request)
+	_, err = daemon.SaveMCP(ctx, connection, session, request)
+	return err
 }
 func enableExtension(t *testing.T, connection *daemon.Connection, session, name string) {
 	t.Helper()

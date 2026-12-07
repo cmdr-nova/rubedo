@@ -265,6 +265,8 @@ func (m *Workspace) openSettingsDestination(dest settingsDestination) tea.Cmd {
 		return cmd
 	case extensionsSettings:
 		msg = ChatOpenExtensionPickerMsg{}
+	case toolSignIns:
+		return nil
 	default:
 		pane := m.Settings.paneFor(owner)
 		if !isPane || pane == nil {

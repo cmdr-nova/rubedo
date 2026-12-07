@@ -125,16 +125,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, m.rename.Key(msg)
 	}
 	if m.confirm.Asking() {
-		id := m.confirm.Target
-		if m.confirm.Key(msg) {
-			m.confirm.Dismiss()
-			m.say("deleting " + m.label(id, "") + "…")
-			return m, m.deleteCmd(id)
-		}
-		if !m.confirm.Asking() {
-			m.say("kept")
-		}
-		return m, nil
+		return m.confirmKey(msg)
 	}
 	if m.find.active() {
 		return m.findKey(msg)
@@ -145,27 +136,33 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.layout()
 		return m, m.hold()
 	}
+	return m.dispatchKey(msg, s, empty)
+}
+
+func (m Model) confirmKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	id := m.confirm.Target
+	if m.confirm.Key(msg) {
+		m.confirm.Dismiss()
+		m.say("deleting " + m.label(id, "") + "…")
+		return m, m.deleteCmd(id)
+	}
+	if !m.confirm.Asking() {
+		m.say("kept")
+	}
+	return m, nil
+}
+
+func (m Model) dispatchKey(msg tea.KeyPressMsg, s string, empty bool) (Model, tea.Cmd) {
 	switch {
 	case s == "ctrl+f":
 		return m, m.openFind()
 	case s == "ctrl+l":
 		return m, m.restartStream()
 	case s == "ctrl+r":
-		if n := m.nodes[m.selected]; n != nil && n.id != agentsYou {
-			m.rename.Open(n.id, n.name, "name this agent")
-			if n := m.nodes[m.rename.ID]; n != nil {
-				m.rename.ETag = n.session.ETag
-			}
-		}
+		m.openSelectedRename()
 		return m, nil
 	case s == "ctrl+x":
-		switch n := m.nodes[m.selected]; {
-		case n == nil || n.id == agentsYou:
-		case n.id == m.SessionID:
-			m.say("this is the session you opened the view from. Delete it from the session browser.")
-		default:
-			m.askDelete(n.id)
-		}
+		m.requestSelectedDelete()
 		return m, nil
 	case s == "esc" || s == "ctrl+c" || s == "ctrl+o":
 		if !empty && s == "esc" {
@@ -180,31 +177,54 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.cycle(-1)
 		return m, tea.Batch(m.hold(), m.seedCmd())
 	case s == "enter":
-		n := m.nodes[m.selected]
-		if n == nil {
-			if m.folds[m.selected] != nil {
-				m.say("pick one of the closed agents to message it; enter with no message shows them")
-			}
-			return m, nil
-		}
-		text := strings.TrimSpace(m.input.Value())
-		if text == "" {
-			if n.session.ID == "" {
-				n.session = daemon.Session{ID: n.id, Title: n.name, Model: n.model}
-			}
-			sess := n.session
-			return m, func() tea.Msg { return AttachMsg{Session: sess} }
-		}
-		m.input.SetValue("")
-		if rest, ok := strings.CutPrefix(text, "/spawn "); ok {
-			name, task, _ := strings.Cut(strings.TrimSpace(rest), " ")
-			return m, m.spawnCmd(n.id, name, strings.TrimSpace(task))
-		}
-		return m, m.sendCmd(n.id, text)
+		return m.submitKey()
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
+}
+
+func (m *Model) openSelectedRename() {
+	if n := m.nodes[m.selected]; n != nil && n.id != agentsYou {
+		m.rename.Open(n.id, n.name, "name this agent")
+		if n := m.nodes[m.rename.ID]; n != nil {
+			m.rename.ETag = n.session.ETag
+		}
+	}
+}
+
+func (m *Model) requestSelectedDelete() {
+	switch n := m.nodes[m.selected]; {
+	case n == nil || n.id == agentsYou:
+	case n.id == m.SessionID:
+		m.say("this is the session you opened the view from. Delete it from the session browser.")
+	default:
+		m.askDelete(n.id)
+	}
+}
+
+func (m Model) submitKey() (Model, tea.Cmd) {
+	n := m.nodes[m.selected]
+	if n == nil {
+		if m.folds[m.selected] != nil {
+			m.say("pick one of the closed agents to message it; enter with no message shows them")
+		}
+		return m, nil
+	}
+	text := strings.TrimSpace(m.input.Value())
+	if text == "" {
+		if n.session.ID == "" {
+			n.session = daemon.Session{ID: n.id, Title: n.name, Model: n.model}
+		}
+		sess := n.session
+		return m, func() tea.Msg { return AttachMsg{Session: sess} }
+	}
+	m.input.SetValue("")
+	if rest, ok := strings.CutPrefix(text, "/spawn "); ok {
+		name, task, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		return m, m.spawnCmd(n.id, name, strings.TrimSpace(task))
+	}
+	return m, m.sendCmd(n.id, text)
 }
 
 // renameBlank is what an agent is called once its given name is cleared.

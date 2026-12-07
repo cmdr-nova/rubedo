@@ -234,6 +234,7 @@ func (q *cdQuestion) key(msg tea.KeyPressMsg) cdChoice {
 			return cdClose
 		}
 		return cdNothing
+	case cdAsking:
 	}
 	switch msg.String() {
 	case "down", "ctrl+n", "tab":
@@ -337,6 +338,7 @@ func (q *cdQuestion) draw(width, height, tight int) []string {
 			wrap(faint, words)
 		}
 		keys = []chrome.Hint{{Key: "enter", Does: "retry"}, {Key: "esc", Does: "close"}}
+	case cdChecklist, cdFinishing:
 	}
 	body = append(body, "")
 	q.mouseHints = keys
@@ -474,6 +476,8 @@ func (q *cdQuestion) statusText() string {
 		return "finishing the move to " + q.host()
 	case cdAttaching:
 		return "moved · opening it on " + q.host()
+	case cdAsking, cdChecklist, cdFailed:
+		return ""
 	}
 	return ""
 }
@@ -499,7 +503,7 @@ func fitCDFrame(head, body []string, width, height int) []string {
 			return strings.HasPrefix(strings.TrimSpace(ansi.Strip(s)), "›")
 		})
 		start := windowStart(len(choices), selected, room-1)
-		body = append(choices[start:start+room-1:start+room-1], keys)
+		body = slices.Concat(choices[start:start+room-1], []string{keys})
 	}
 	return cdFrame("/cd", append(head, body...), width)
 }

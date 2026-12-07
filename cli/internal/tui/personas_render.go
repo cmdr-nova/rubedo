@@ -41,7 +41,7 @@ func (m PersonasPageModel) Page() terminalui.Page {
 
 func (m PersonasPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	scope := personaScopeLabel(m.scope())
-	frame := m.listView.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/personas"), chrome.DefaultStyles.Faint.Render(scope), m.Keys(m.Width, render))
+	frame := m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/personas"), chrome.DefaultStyles.Faint.Render(scope), m.Keys(m.Width, render))
 	if !m.Loaded {
 		frame.Filter, frame.Detail = "", nil
 		frame.List = func(width, height int) []string {

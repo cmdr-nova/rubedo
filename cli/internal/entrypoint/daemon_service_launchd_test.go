@@ -32,7 +32,7 @@ func fakeLaunchdHome(t *testing.T) (*fakeLaunchd, loginservice.DaemonUnit, strin
 	if err = os.MkdirAll(home, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+	if err = os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 		t.Fatal(err)
 	}
 	for key, value := range map[string]string{"HOME": root, "ALBEDO_DAEMON": launcher, "ALBEDO_ROOT": "/opt/albedo", "ALBEDO_BUILD": "fake-build", "ALBEDO_STANDBY": "0", "ALBEDO_LAUNCHCTL": "", "ALBEDO_APPIMAGE_DAEMON": "", "APPIMAGE": ""} {
@@ -140,10 +140,12 @@ func TestLaunchdUninstallKeepsADaemonItCouldNotReach(t *testing.T) {
 			// The daemon refuses a token that is not its own, so discovery
 			// fails while the daemon stays ready.
 			record := filepath.Join(home, "daemon.json")
+			//nolint:gosec // G304: reads daemon.json inside t.TempDir()
 			data, err := os.ReadFile(record)
 			if err != nil {
 				t.Fatal(err)
 			}
+			//nolint:gosec // G703: writes daemon.json inside t.TempDir()
 			if err = os.WriteFile(record, bytes.Replace(data, []byte(daemon.token), []byte("other-token"), 1), 0600); err != nil {
 				t.Fatal(err)
 			}

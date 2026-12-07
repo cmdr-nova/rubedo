@@ -70,7 +70,7 @@ func (s *session) finishConfig(selector setting, value string, writeErr error, r
 	}
 	if writeErr != nil {
 		if _, ambiguous := errors.AsType[*daemon.UncertainOutcomeError](writeErr); ambiguous {
-			s.runEffects(s.markLost("observation_uncertain", "Session configuration may have changed; resume the session"))
+			s.runEffects(s.markLost("Session configuration may have changed; resume the session"))
 		}
 		return nil, writeErr
 	}

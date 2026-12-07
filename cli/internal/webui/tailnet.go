@@ -120,7 +120,7 @@ func (s Serve) Claim(ctx context.Context) (*url.URL, error) {
 		}
 		if err != nil {
 			if released := s.Release(context.WithoutCancel(ctx)); released != nil {
-				err = fmt.Errorf("%w (and could not remove the handler it may have created: %v)", err, released)
+				err = fmt.Errorf("%w (and could not remove the handler it may have created: %w)", err, released)
 			}
 			return nil, err
 		}
@@ -202,7 +202,7 @@ var tailscale = runTailscale
 func runTailscale(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, tailscaleTimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, "tailscale", args...)
+	command := exec.CommandContext(ctx, "tailscale", args...) //nolint:gosec // invokes fixed tailscale CLI with internal subcommand arguments
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {

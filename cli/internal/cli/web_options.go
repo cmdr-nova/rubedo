@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -229,25 +230,26 @@ func configureWebAccess(cmd *cobra.Command, access *webui.Access, options webui.
 // listenWeb opens the gateway's listener. replacePort is the port a
 // replacement takes in place of a bind URL's port 0 (replacementPort), and 0
 // for any other start.
-func listenWeb(bind string, options webui.Options, replacePort int) (net.Listener, error) {
+func listenWeb(ctx context.Context, bind string, options webui.Options, replacePort int) (net.Listener, error) {
 	port := listenPort(options)
 	if port == 0 && explicitBind(options) != nil {
 		port = replacePort
 	}
+	var listenConfig net.ListenConfig
 	// On systems that allow a wildcard and loopback socket on the same port,
 	// the old loopback socket would shadow the new listener.
 	if bind == "0.0.0.0" && port != 0 {
-		probe, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		probe, err := listenConfig.Listen(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err != nil {
 			return nil, fmt.Errorf("cannot listen on 127.0.0.1:%d, is another albedo web running? (use --port or --bind-url to pick another): %w", port, err)
 		}
-		probe.Close()
+		_ = probe.Close()
 	}
 	network := "tcp"
 	if options.BindURL != "" {
 		network = "tcp4"
 	}
-	listener, err := net.Listen(network, net.JoinHostPort(bind, strconv.Itoa(port)))
+	listener, err := listenConfig.Listen(ctx, network, net.JoinHostPort(bind, strconv.Itoa(port)))
 	if err != nil {
 		return nil, fmt.Errorf("cannot listen on %s:%d: %w", bind, port, err)
 	}

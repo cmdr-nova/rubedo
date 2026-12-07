@@ -93,6 +93,11 @@ func (m *LoginModel) pickerFor() *loginPick {
 		return &m.ProtocolPicker
 	case StepModels, StepOAuthModels:
 		return &m.ModelPicker
+	case StepChoose, StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation,
+		StepModel, StepOAuth, StepRemove, StepSaving, StepAccountProfile,
+		StepOAuthFlow, StepOAuthFields, StepProfileName, StepRename,
+		StepCredential, StepRotationPrompt, StepAdvanced, StepAddKey:
+		return &m.ChoosePicker
 	}
 	return &m.ChoosePicker
 }
@@ -107,6 +112,9 @@ func (m LoginModel) listing() bool {
 		return m.Catalog != nil
 	case StepOAuthFields:
 		return m.choiceField()
+	case StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation, StepModel,
+		StepOAuth, StepRemove, StepSaving, StepProfileName, StepRename, StepRotationPrompt:
+		return false
 	}
 	return false
 }

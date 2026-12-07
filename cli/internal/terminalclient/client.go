@@ -114,13 +114,12 @@ func (c *Client) Dispatch(msg tea.Msg) tea.Cmd {
 	host.rowPick = nil
 	host.footerSpans = nil
 	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
-		switch c.visible().workspace.Route() {
-		case Chat, Sessions, Agents, Folders: // These screens use the pointer position.
-		default:
-			switch wheel.Button {
-			case tea.MouseWheelUp:
+		route := c.visible().workspace.Route()
+		if route != Chat && route != Sessions && route != Agents && route != Folders { // These screens use the pointer position.
+			switch wheelDelta(wheel.Button) {
+			case -1:
 				msg = tea.KeyPressMsg{Code: tea.KeyUp}
-			case tea.MouseWheelDown:
+			case 1:
 				msg = tea.KeyPressMsg{Code: tea.KeyDown}
 			}
 		}
@@ -140,43 +139,9 @@ func (c *Client) Dispatch(msg tea.Msg) tea.Cmd {
 }
 
 func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch event := msg.(type) {
-	case tea.WindowSizeMsg:
-		c.side, c.top = 0, 0
-		if event.Width >= 40 {
-			c.side = 2
-		}
-		if event.Height >= 16 {
-			c.top = 1
-		}
-		event.Width -= 2 * c.side
-		event.Height -= 2 * c.top
-		msg = event
-	case tea.MouseMsg:
-		mouse := event.Mouse()
-		mouse.X -= c.side
-		mouse.Y -= c.top
-		switch event.(type) {
-		case tea.MouseClickMsg:
-			host := c.visible()
-			if mouse.X < 0 || mouse.Y < 0 || mouse.X >= host.width || mouse.Y >= host.height {
-				return c, nil
-			}
-			msg = tea.MouseClickMsg(mouse)
-		case tea.MouseReleaseMsg:
-			msg = tea.MouseReleaseMsg(mouse)
-		case tea.MouseMotionMsg:
-			msg = tea.MouseMotionMsg(mouse)
-		case tea.MouseWheelMsg:
-			msg = tea.MouseWheelMsg(mouse)
-		}
-	case anim.FrameMsg:
-		return c, c.entrance.Update(msg)
-	case tea.FocusMsg:
-		c.focused = true
-	case tea.BlurMsg:
-		c.focused = false
-		c.entrance = anim.Presence{}
+	msg, cmd, stop := c.normalizeEvent(msg)
+	if stop {
+		return c, cmd
 	}
 	if key, ok := msg.(tea.KeyPressMsg); ok && key.Code == tea.KeyF1 {
 		c.keysOpen = !c.keysOpen
@@ -184,55 +149,14 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return c, nil
 	}
 	if c.keysOpen {
-		switch v := msg.(type) {
-		case tea.KeyPressMsg:
-			menu := c.shortcutMenu()
-			switch v.String() {
-			case "esc":
-				c.keysOpen = false
-			case "up":
-				c.keysSelected = max(0, c.keysSelected-1)
-			case "down":
-				c.keysSelected++
-			case "pgup":
-				c.keysSelected = max(0, c.keysSelected-menu.PageSize())
-			case "pgdown":
-				c.keysSelected += menu.PageSize()
-			case "enter":
-				return c.runShortcut(menu.PrimaryKey(), 0)
-			}
-			return c, nil
-		case tea.MouseClickMsg:
-			if v.Button == tea.MouseLeft {
-				label, col, close := c.shortcutMenu().Hit(v.X, v.Y)
-				if close {
-					c.keysOpen = false
-				}
-				if label != "" {
-					return c.runShortcut(label, col)
-				}
-			}
-			return c, nil
-		case tea.MouseWheelMsg:
-			c.shortcutMenu()
-			switch v.Button {
-			case tea.MouseWheelUp:
-				c.keysSelected = max(0, c.keysSelected-3)
-			case tea.MouseWheelDown:
-				c.keysSelected += 3
-			}
-			return c, nil
-		case tea.MouseMsg, tea.PasteMsg, tea.KeyReleaseMsg:
-			return c, nil
+		if model, cmd, handled := c.updateShortcutMenu(msg); handled {
+			return model, cmd
 		}
 	}
 	host := c.visible()
 	if wheel, ok := msg.(tea.MouseWheelMsg); ok && !host.workspace.PointerModal() && host.detailRoute == host.workspace.Route() && image.Pt(wheel.X, wheel.Y).In(host.detailBounds) {
-		switch wheel.Button {
-		case tea.MouseWheelUp:
-			host.detailOffset = max(0, host.detailOffset-3)
-		case tea.MouseWheelDown:
-			host.detailOffset += 3
+		if delta := wheelDelta(wheel.Button); delta != 0 {
+			host.detailOffset = max(0, host.detailOffset+delta*3)
 		}
 		c.painted = nil
 		return c, nil
@@ -242,40 +166,8 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		host.detailOffset = 0
 	}
 	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft {
-		if host.workspace.PointerModal() {
-			label, col := host.workspace.DialogShortcut(click.X, click.Y)
-			if key, ok := shortcutKey(label, col); ok {
-				return c.Update(key)
-			}
-			return c, nil
-		}
-		if click.Y != host.height-1 {
-			if pick := host.rowPick.Hit(image.Pt(click.X, click.Y)); pick != nil {
-				if pick.Action != "" {
-					for _, hint := range host.shortcuts() {
-						if hint.Key == pick.Action && hint.Does == pick.Description {
-							if key, ok := shortcutKey(hint.Key, 0); ok {
-								return c.Update(key)
-							}
-						}
-					}
-				}
-				steps := pick.Steps
-				key := tea.KeyDown
-				if steps < 0 {
-					steps, key = -steps, tea.KeyUp
-				}
-				var cmds []tea.Cmd
-				for range steps {
-					cmds = append(cmds, host.Dispatch(tea.KeyPressMsg{Code: key}))
-				}
-				return c, tea.Batch(cmds...)
-			}
-		}
-		if click.Y == host.height-1 {
-			if key, ok := host.footerKey(click.X); ok {
-				return c.Update(key)
-			}
+		if model, cmd, handled := c.handleLeftClick(host, click); handled {
+			return model, cmd
 		}
 	}
 	before := c.visible()
@@ -286,7 +178,7 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		selection = c.shortcutMenu().Selection()
 		modal = before.workspace.PointerModal()
 	}
-	cmd := c.Dispatch(msg)
+	cmd = c.Dispatch(msg)
 	after := c.visible()
 	if c.keysOpen {
 		// An asynchronous update may change the route or replace a command
@@ -302,6 +194,144 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, c.entrance.Show())
 	}
 	return c, cmd
+}
+
+func (c *Client) normalizeEvent(msg tea.Msg) (tea.Msg, tea.Cmd, bool) {
+	switch event := msg.(type) {
+	case tea.WindowSizeMsg:
+		c.side, c.top = 0, 0
+		if event.Width >= 40 {
+			c.side = 2
+		}
+		if event.Height >= 16 {
+			c.top = 1
+		}
+		event.Width -= 2 * c.side
+		event.Height -= 2 * c.top
+		return event, nil, false
+	case tea.MouseMsg:
+		mouse := event.Mouse()
+		mouse.X -= c.side
+		mouse.Y -= c.top
+		switch event.(type) {
+		case tea.MouseClickMsg:
+			host := c.visible()
+			if mouse.X < 0 || mouse.Y < 0 || mouse.X >= host.width || mouse.Y >= host.height {
+				return msg, nil, true
+			}
+			return tea.MouseClickMsg(mouse), nil, false
+		case tea.MouseReleaseMsg:
+			return tea.MouseReleaseMsg(mouse), nil, false
+		case tea.MouseMotionMsg:
+			return tea.MouseMotionMsg(mouse), nil, false
+		case tea.MouseWheelMsg:
+			return tea.MouseWheelMsg(mouse), nil, false
+		}
+	case anim.FrameMsg:
+		return msg, c.entrance.Update(msg), true
+	case tea.FocusMsg:
+		c.focused = true
+	case tea.BlurMsg:
+		c.focused = false
+		c.entrance = anim.Presence{}
+	}
+	return msg, nil, false
+}
+
+func (c *Client) updateShortcutMenu(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
+	switch v := msg.(type) {
+	case tea.KeyPressMsg:
+		menu := c.shortcutMenu()
+		switch v.String() {
+		case "esc":
+			c.keysOpen = false
+		case "up":
+			c.keysSelected = max(0, c.keysSelected-1)
+		case "down":
+			c.keysSelected++
+		case "pgup":
+			c.keysSelected = max(0, c.keysSelected-menu.PageSize())
+		case "pgdown":
+			c.keysSelected += menu.PageSize()
+		case "enter":
+			model, cmd := c.runShortcut(menu.PrimaryKey(), 0)
+			return model, cmd, true
+		}
+		return c, nil, true
+	case tea.MouseClickMsg:
+		if v.Button == tea.MouseLeft {
+			label, col, close := c.shortcutMenu().Hit(v.X, v.Y)
+			if close {
+				c.keysOpen = false
+			}
+			if label != "" {
+				model, cmd := c.runShortcut(label, col)
+				return model, cmd, true
+			}
+		}
+		return c, nil, true
+	case tea.MouseWheelMsg:
+		c.shortcutMenu()
+		if delta := wheelDelta(v.Button); delta != 0 {
+			c.keysSelected = max(0, c.keysSelected+delta*3)
+		}
+		return c, nil, true
+	case tea.MouseMsg, tea.PasteMsg, tea.KeyReleaseMsg:
+		return c, nil, true
+	}
+	return c, nil, false
+}
+
+func wheelDelta(button tea.MouseButton) int {
+	if button == tea.MouseWheelUp {
+		return -1
+	}
+	if button == tea.MouseWheelDown {
+		return 1
+	}
+	return 0
+}
+
+func (c *Client) handleLeftClick(host *Client, click tea.MouseClickMsg) (tea.Model, tea.Cmd, bool) {
+	if host.workspace.PointerModal() {
+		label, col := host.workspace.DialogShortcut(click.X, click.Y)
+		if key, ok := shortcutKey(label, col); ok {
+			model, cmd := c.Update(key)
+			return model, cmd, true
+		}
+		return c, nil, true
+	}
+	if click.Y != host.height-1 {
+		if pick := host.rowPick.Hit(image.Pt(click.X, click.Y)); pick != nil {
+			if pick.Action != "" {
+				for _, hint := range host.shortcuts() {
+					if hint.Key == pick.Action && hint.Does == pick.Description {
+						if key, ok := shortcutKey(hint.Key, 0); ok {
+							model, cmd := c.Update(key)
+							return model, cmd, true
+						}
+					}
+				}
+			}
+			steps := pick.Steps
+			key := tea.KeyDown
+			if steps < 0 {
+				steps, key = -steps, tea.KeyUp
+			}
+			var cmds []tea.Cmd
+			for range steps {
+				cmds = append(cmds, host.Dispatch(tea.KeyPressMsg{Code: key}))
+			}
+			return c, tea.Batch(cmds...), true
+		}
+	}
+	if click.Y == host.height-1 {
+		if key, ok := host.footerKey(click.X); ok {
+			model, cmd := c.Update(key)
+			return model, cmd, true
+		}
+	}
+	return c, nil, false
 }
 
 func (c *Client) shortcutMenu() chrome.ShortcutMenu {

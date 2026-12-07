@@ -178,6 +178,7 @@ func (m ChatModel) glanceRows(g PageGlance, limit int) []string {
 			mark, style = "!", chrome.DefaultStyles.Warning
 		case ToneMuted:
 			mark = "✓"
+		case TonePlain:
 		}
 		label := oneLine(item.Text)
 		// a row whose id is its own text (a skill's name) needs no number

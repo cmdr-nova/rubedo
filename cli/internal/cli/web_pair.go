@@ -72,17 +72,17 @@ to use a copy of the web client at another address, or pass --url for one invita
 				name = *invite.Name
 			}
 			stderr := cmd.ErrOrStderr()
-			fmt.Fprintf(stderr, "\npairing invitation for %s\n", name)
+			_, _ = fmt.Fprintf(stderr, "\npairing invitation for %s\n", name)
 			// Grouped in fours, as the web client shows it, to compare by eye.
 			// hexID above guarantees 64 characters.
 			id := invite.EndpointID
-			fmt.Fprintf(stderr, "  computer ID  %.4s %.4s %.4s\n", id, id[4:], id[8:])
+			_, _ = fmt.Fprintf(stderr, "  computer ID  %.4s %.4s %.4s\n", id, id[4:], id[8:])
 			// 0 is no expiry: the daemon's clock gave a time the invitation
 			// cannot hold.
 			if invite.ExpiresAt > 0 {
-				fmt.Fprintf(stderr, "  expires      %s\n", time.Unix(invite.ExpiresAt, 0).Local().Format("15:04 MST"))
+				_, _ = fmt.Fprintf(stderr, "  expires      %s\n", time.Unix(invite.ExpiresAt, 0).Local().Format("15:04 MST"))
 			}
-			fmt.Fprintln(stderr)
+			_, _ = fmt.Fprintln(stderr)
 			// Someone reading the link from a file or a pipe has no use for
 			// a code drawn on the terminal, so draw it only when both
 			// streams are terminals.
@@ -91,13 +91,13 @@ to use a copy of the web client at another address, or pass --url for one invita
 				code = terminalQR(stderr, link)
 			}
 			if code != "" {
-				fmt.Fprint(stderr, code)
-				fmt.Fprintln(stderr, "\nOpen the link in the app you want to pair, or scan the code with your phone.")
+				_, _ = fmt.Fprint(stderr, code)
+				_, _ = fmt.Fprintln(stderr, "\nOpen the link in the app you want to pair, or scan the code with your phone.")
 			} else {
-				fmt.Fprintln(stderr, "Open the link in the app you want to pair.")
+				_, _ = fmt.Fprintln(stderr, "Open the link in the app you want to pair.")
 			}
-			fmt.Fprintln(stderr, "Anyone with the link can pair, so keep it private.")
-			fmt.Fprintln(stderr, "Check that the app shows the same computer ID before you pair.")
+			_, _ = fmt.Fprintln(stderr, "Anyone with the link can pair, so keep it private.")
+			_, _ = fmt.Fprintln(stderr, "Check that the app shows the same computer ID before you pair.")
 			return nil
 		},
 	}
@@ -160,7 +160,7 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 				return err
 			}
 			if now.Relay != listing.Relay {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Apps paired through another relay can no longer connect. Run albedo pair to invite them again.")
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Apps paired through another relay can no longer connect. Run albedo pair to invite them again.")
 			}
 			return nil
 		},
@@ -298,9 +298,9 @@ func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
 	payload = append(payload, endpoint...)
 	payload = append(payload, code...)
 	payload = binary.BigEndian.AppendUint32(payload, uint32(invite.ExpiresAt))
-	payload = binary.BigEndian.AppendUint16(payload, uint16(len(relay)))
+	payload = binary.BigEndian.AppendUint16(payload, uint16(len(relay))) //nolint:gosec // G115: len(relay) <= math.MaxUint16 checked above
 	payload = append(payload, relay...)
-	payload = append(payload, byte(len(name)))
+	payload = append(payload, byte(len(name))) //nolint:gosec // G115: len(name) <= 32 checked above
 	payload = append(payload, name...)
 	// The relay is the only field long enough to pass the reader's limit.
 	if base64.RawURLEncoding.EncodedLen(len(payload)) > invitationChars {

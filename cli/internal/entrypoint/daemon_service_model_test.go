@@ -227,7 +227,7 @@ func newServiceWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 	script := []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n")
 	launcher, wrapper := filepath.Join(bin, "albedo-daemon"), filepath.Join(bin, "non-exec-launcher")
 	for _, path := range []string{launcher, wrapper} {
-		if err = os.WriteFile(path, script, 0700); err != nil {
+		if err = os.WriteFile(path, script, 0700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 			tt.Fatal(err)
 		}
 	}
@@ -279,6 +279,7 @@ func (w *serviceWorld) matchesWanted(data []byte) bool {
 }
 
 func readOptional(path string) []byte {
+	//nolint:gosec // G304: reads test service unit files inside t.TempDir()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -772,6 +773,7 @@ func (w *serviceWorld) checkVerdict(command string, before state, err error) {
 		return
 	case expectAny:
 		return
+	case expectOK:
 	}
 	if err != nil {
 		w.t.Fatalf("%s failed in a world the CLI owns: %v", command, err)

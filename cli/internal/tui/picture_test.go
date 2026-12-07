@@ -17,9 +17,10 @@ import (
 // make one that is genuinely over a byte budget.
 func noised(width, height int) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
+	//nolint:gosec // G404: deterministic non-cryptographic noise for image test fixture.
 	rng := rand.New(rand.NewPCG(7, 11))
 	for i := 0; i < len(img.Pix); i += 4 {
-		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = byte(rng.Uint32()), byte(rng.Uint32()), byte(rng.Uint32()), 0xff
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = byte(rng.Uint32()&0xff), byte(rng.Uint32()&0xff), byte(rng.Uint32()&0xff), 0xff
 	}
 	return img
 }
@@ -117,7 +118,7 @@ func TestPictureReadsWebpHeaders(t *testing.T) {
 func TestPictureReadsAWebpThatEndsOnAnOddChunk(t *testing.T) {
 	chunk := append([]byte("XXXX"), 3, 0, 0, 0)
 	chunk = append(chunk, 1, 2, 3)
-	data := append([]byte("RIFF"), byte(4+len(chunk)), 0, 0, 0)
+	data := append([]byte("RIFF"), byte((4+len(chunk))&0xff), 0, 0, 0)
 	data = append(data, "WEBP"...)
 	data = append(data, chunk...)
 	if _, err := clipboardImage(data); err == nil || !strings.Contains(err.Error(), "is invalid or incomplete") {
@@ -185,7 +186,7 @@ func TestResampleAveragesTheSourceArea(t *testing.T) {
 
 func TestOnePromptSharesTheWebBudget(t *testing.T) {
 	m := newTestChatModel(t, &daemon.Session{ID: "s"})
-	one := pastedImage{ImageAttachment: daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{Bytes: MaxImageBytes}}}
+	one := pastedImage{Bytes: MaxImageBytes}
 	if !m.fitsOneMessage([]pastedImage{one, one, one, one}) {
 		t.Fatal("four pictures at the byte budget were refused")
 	}

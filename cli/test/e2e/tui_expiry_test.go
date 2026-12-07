@@ -74,7 +74,7 @@ func TestTUIExpiredSubmissionsRemainUnresolvedAcrossNavigation(t *testing.T) {
 		prompt := fmt.Sprintf("unresolved user %d", index)
 		driver.App.Chat.TextArea.SetValue(prompt)
 		if index == 0 {
-			driver.pasteImage(&daemon.ImageAttachment{Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", ImageMetadata: daemon.ImageMetadata{MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 69}})
+			driver.pasteImage(&daemon.ImageAttachment{Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 69})
 		}
 		var sent tui.ChatTurnSentMsg
 		for _, message := range driver.results(driver.Update(tea.KeyPressMsg{Code: tea.KeyEnter})) {
@@ -211,7 +211,7 @@ func TestTUIRejectedSubmissionRestoresPromptAndImage(t *testing.T) {
 	driver := newTUIDriver(t)
 	t.Cleanup(func() { driver.App.Chat.Close() })
 	driver.connected()
-	image := daemon.ImageAttachment{Data: base64.StdEncoding.EncodeToString([]byte("not a png")), ImageMetadata: daemon.ImageMetadata{MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 1}}
+	image := daemon.ImageAttachment{Data: base64.StdEncoding.EncodeToString([]byte("not a png")), MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 1}
 	driver.App.Chat.TextArea.SetValue("restore this rejected image ")
 	driver.pasteImage(&image)
 	send := func() tui.ChatTurnSentMsg {

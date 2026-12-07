@@ -56,10 +56,13 @@ func TestTUIAgentsOverflowRefreshesMembershipAndPreviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	forward := httputil.NewSingleHostReverseProxy(destination)
-	direct := forward.Director
-	forward.Director = func(r *http.Request) { direct(r); r.Host = destination.Host }
-	forward.FlushInterval = -1
+	forward := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(destination)
+			pr.Out.Host = destination.Host
+		},
+		FlushInterval: -1,
+	}
 	var streams atomic.Int32
 	seedReady := make(chan struct{}, 1)
 	fragments, gap := make(chan struct{}), make(chan struct{})

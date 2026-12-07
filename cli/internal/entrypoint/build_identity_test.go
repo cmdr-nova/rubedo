@@ -9,7 +9,7 @@ import (
 
 func write(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -21,6 +21,7 @@ func write(t *testing.T, path, content string) {
 // fixture in apps/albedo/test/fixtures/build-digest pins both implementations together.
 func TestDigestTreeMatchesTheSharedFixture(t *testing.T) {
 	fixture := filepath.Join("..", "..", "..", "apps", "albedo", "test", "fixtures", "build-digest")
+	//nolint:gosec // G304: reads checked-in build-digest fixture at fixed relative path
 	expected, err := os.ReadFile(filepath.Join(fixture, "expected.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +46,7 @@ func TestDigestTreeFailsClosedOnUnreadablePaths(t *testing.T) {
 	if err := os.Chmod(sealed, 0o000); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(sealed, 0o600) })
+	t.Cleanup(func() { _ = os.Chmod(sealed, 0o600) })
 	if got := digestTree(root); got != "" {
 		t.Fatalf("digestTree(unreadable) = %q, want empty", got)
 	}

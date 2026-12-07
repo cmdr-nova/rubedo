@@ -49,10 +49,10 @@ func write(t *testing.T, name, view string) {
 	if dir == "" {
 		return
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil { //nolint:gosec // test helper writes screenshots to ALBEDO_SHOT_DIR
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name+".ans"), []byte(view), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name+".ans"), []byte(view), 0o600); err != nil { //nolint:gosec // test helper writes screenshots to ALBEDO_SHOT_DIR
 		t.Fatal(err)
 	}
 }

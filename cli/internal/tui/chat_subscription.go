@@ -113,6 +113,7 @@ func (m ChatModel) startStreamSubscription() tea.Cmd {
 				case daemon.StreamTerminal:
 					deliver(streamDelivery{Err: err})
 					return
+				case daemon.StreamTransient:
 				}
 			}
 			timer := time.NewTimer(delay)

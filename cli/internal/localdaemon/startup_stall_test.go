@@ -24,7 +24,7 @@ func TestStartupStallsOnlyAfterTheIdleBudget(t *testing.T) {
 		log := file.Name()
 		_, _ = file.WriteString("boot\n")
 		_ = file.Close()
-		defer os.Remove(log)
+		defer func() { _ = os.Remove(log) }()
 		now := time.Unix(1_000_000, 0)
 		progress := startupProgress{logPath: log, logSize: 5, lastProgress: now, now: func() time.Time { return now }}
 		lastGrowth, lastCheck := now, time.Time{}
@@ -32,7 +32,7 @@ func TestStartupStallsOnlyAfterTheIdleBudget(t *testing.T) {
 		for range rapid.IntRange(1, 60).Draw(t, "steps") {
 			now = now.Add(rapid.SampledFrom([]time.Duration{0, 100 * time.Millisecond, 249 * time.Millisecond, time.Second, 5 * time.Second, maxStep, maxStep}).Draw(t, "step"))
 			if rapid.IntRange(0, 4).Draw(t, "grow") == 0 {
-				file, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+				file, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0) //nolint:gosec // G304: test temp file path
 				if err != nil {
 					t.Fatal(err)
 				}

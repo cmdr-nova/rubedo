@@ -400,17 +400,6 @@ func GetSessionPreview(ctx context.Context, conn *Connection, id string, limit i
 	return SessionPreview{Items: items, Session: &session}, err
 }
 
-// PreviewHistory reads a session's newest entries from its stored history.
-// Unlike GetSessionPreview it never loads the session in the daemon.
-func PreviewHistory(ctx context.Context, conn *Connection, id string, limit int) (SessionPreview, error) {
-	wire, err := readHistory(ctx, conn, id, protocol.GetHistoryParams{Limit: new(int64(min(200, max(1, limit))))})
-	if err != nil {
-		return SessionPreview{}, err
-	}
-	items, err := previewItems(ctx, conn, id, wire.Items)
-	return SessionPreview{Items: items}, err
-}
-
 func previewItems(ctx context.Context, conn *Connection, id string, entries []protocol.HistoryEntry) ([]PreviewItem, error) {
 	// Long tool results arrive as references, read in full like the chat's.
 	decoded, err := decodeHistoryEntries(entries)

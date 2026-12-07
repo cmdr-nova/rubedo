@@ -160,7 +160,7 @@ func encodeOperation(operation operation) ([]byte, error) {
 
 func recoverOperation(ctx context.Context, conn *Connection, operation operation, snapshot ConnectionSnapshot, failure error, attempt int) (bool, error) {
 	if attempt != 0 || operation.Policy == noRecovery || ctx.Err() != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // caller joins ctx.Err() with the original failure when recovery is declined
 	}
 	apiError, rejected := errors.AsType[*APIError](failure)
 	authRefusal := rejected && apiError.StatusCode == http.StatusUnauthorized && apiError.Code == "authentication_required"
@@ -212,66 +212,69 @@ func requestBytes(ctx context.Context, conn *Connection, operation operation, li
 		operation.Method = req.Method
 		res, err := conn.HTTPClient().Do(req)
 		if err != nil {
-			recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err, attempt)
-			if recoveryErr != nil {
-				return nil, recoveryErr
-			}
+			recovered, retryErr := retryOrJoinCanceled(ctx, conn, operation, snapshot, err, attempt)
 			if recovered {
 				continue
 			}
-			if canceled := ctx.Err(); canceled != nil {
-				err = errors.Join(err, canceled)
-			}
-			return nil, uncertainOperation(operation, err)
+			return nil, uncertainOperation(operation, retryErr)
 		}
-		success := (limits.successStatus == 0 && res.StatusCode >= 200 && res.StatusCode < 300) || res.StatusCode == limits.successStatus
-		if limits.status != nil {
-			*limits.status = res.StatusCode
-		}
-		if len(limits.successStatuses) > 0 {
-			success = false
-			for _, expected := range limits.successStatuses {
-				if res.StatusCode == expected {
-					success = true
-				}
-			}
-		}
-		var body []byte
-		if success {
-			if operation.Validator != nil {
-				*operation.Validator = res.Header.Get("ETag")
-			}
-			body, err = readBounded(res.Body, limits.bodyBytes)
-			if err != nil && operation.Policy != readRecovery {
-				err = &ProtocolError{Code: "invalid_response", Operation: operation.Name, Cause: err}
-			}
-		} else {
-			if res.StatusCode >= 200 && res.StatusCode < 300 && operation.Policy != readRecovery {
-				err = invalidResponse(operation, "status", fmt.Errorf("unexpected HTTP status %d", res.StatusCode))
-			} else {
-				err = readHTTPError(res, limits.errorBytes)
-			}
-		}
+		body, success, err := readOperationResponse(res, operation, limits)
 		_ = res.Body.Close()
 		if err == nil {
 			return body, nil
 		}
-		recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err, attempt)
-		if recoveryErr != nil {
-			return nil, recoveryErr
-		}
+		recovered, retryErr := retryOrJoinCanceled(ctx, conn, operation, snapshot, err, attempt)
 		if recovered {
 			continue
 		}
-		if canceled := ctx.Err(); canceled != nil {
-			err = errors.Join(err, canceled)
-		}
 		if success || res.StatusCode >= 500 {
-			return nil, uncertainOperation(operation, err)
+			return nil, uncertainOperation(operation, retryErr)
 		}
-		return nil, err
+		return nil, retryErr
 	}
 	panic("unreachable retry budget")
+}
+
+func retryOrJoinCanceled(ctx context.Context, conn *Connection, operation operation, snapshot ConnectionSnapshot, failure error, attempt int) (bool, error) {
+	recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, failure, attempt)
+	if recoveryErr != nil {
+		return false, recoveryErr
+	}
+	if recovered {
+		return true, nil
+	}
+	if canceled := ctx.Err(); canceled != nil {
+		return false, errors.Join(failure, canceled)
+	}
+	return false, failure
+}
+
+func responseSucceeded(statusCode int, limits responseLimits) bool {
+	if len(limits.successStatuses) > 0 {
+		return slices.Contains(limits.successStatuses, statusCode)
+	}
+	return (limits.successStatus == 0 && statusCode >= 200 && statusCode < 300) || statusCode == limits.successStatus
+}
+
+func readOperationResponse(res *http.Response, operation operation, limits responseLimits) ([]byte, bool, error) {
+	if limits.status != nil {
+		*limits.status = res.StatusCode
+	}
+	success := responseSucceeded(res.StatusCode, limits)
+	if success {
+		if operation.Validator != nil {
+			*operation.Validator = res.Header.Get("ETag")
+		}
+		body, err := readBounded(res.Body, limits.bodyBytes)
+		if err != nil && operation.Policy != readRecovery {
+			err = &ProtocolError{Code: "invalid_response", Operation: operation.Name, Cause: err}
+		}
+		return body, true, err
+	}
+	if res.StatusCode >= 200 && res.StatusCode < 300 && operation.Policy != readRecovery {
+		return nil, false, invalidResponse(operation, "status", fmt.Errorf("unexpected HTTP status %d", res.StatusCode))
+	}
+	return nil, false, readHTTPError(res, limits.errorBytes)
 }
 
 type streamLimits struct {
@@ -340,7 +343,7 @@ func scanEventStream(ctx context.Context, conn *Connection, operation operation,
 				return streamFailure(StreamProtocol, fmt.Errorf("invalid stream content type %q", res.Header.Get("Content-Type")))
 			}
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		scanner := bufio.NewScanner(res.Body)
 		scanner.Buffer(make([]byte, 64*1024), limits.lineBytes)
 		if err := consume(scanner); err != nil {

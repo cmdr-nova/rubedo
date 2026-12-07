@@ -58,7 +58,7 @@ func upgradeHome(t *testing.T) (executable string, key []byte) {
 	}
 	t.Setenv("ALBEDO_WEB_DIST", dist)
 	executable = filepath.Join(t.TempDir(), "albedo-web")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700); err != nil {
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: executable test stub
 		t.Fatal(err)
 	}
 	previousBuild, previousExecutable, previousOwned := webBuild, gatewayExecutable, gatewayOwned
@@ -87,7 +87,7 @@ type fakeGateway struct {
 
 func startFakeGateway(t *testing.T) fakeGateway {
 	t.Helper()
-	process := exec.Command("sleep", "60")
+	process := exec.CommandContext(t.Context(), "sleep", "60")
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func startFakeGateway(t *testing.T) fakeGateway {
 // request kills it.
 func serveFakeGateway(t *testing.T, process *os.Process, exited <-chan struct{}) fakeGateway {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,8 +194,8 @@ func sameListener(a, b webui.Options) bool {
 }
 
 // fakeStarts replaces the detached start: each launch starts a fake gateway
-// that records the options its command line carries and build.
-func fakeStarts(t *testing.T, build string, fail error) *[]gatewayLaunch {
+// that records the options its command line carries and thisBuild.
+func fakeStarts(t *testing.T, fail error) *[]gatewayLaunch {
 	t.Helper()
 	var launches []gatewayLaunch
 	previous := startWebGateway
@@ -205,7 +205,7 @@ func fakeStarts(t *testing.T, build string, fail error) *[]gatewayLaunch {
 			return fail
 		}
 		replacement := startFakeGateway(t)
-		record := replacement.record(launchedOptions(t, launch.Args), build, "127.0.0.1")
+		record := replacement.record(launchedOptions(t, launch.Args), thisBuild, "127.0.0.1")
 		record.WebDist = launch.WebDist
 		writeGateway(t, webui.ManifestPath(), record)
 		return nil
@@ -283,7 +283,7 @@ func TestAGatewayFromAnotherBuildIsReplaced(t *testing.T) {
 					}
 					old := startFakeGateway(t)
 					writeGateway(t, webui.ManifestPath(), test.record(old, old.record(listener.recorded, "", listener.listen)))
-					launches := fakeStarts(t, thisBuild, nil)
+					launches := fakeStarts(t, nil)
 					err := run(t)
 					if !test.replaced {
 						if err != nil && !errors.Is(err, errReplaceByHand) && !errors.Is(err, errUnprovenListener) {
@@ -346,7 +346,7 @@ func TestAFailedReplacementKeepsTheGateway(t *testing.T) {
 			record := old.record(options, "older-build", "0.0.0.0")
 			record.WebDist = recordedDist
 			writeGateway(t, webui.ManifestPath(), record)
-			launches := fakeStarts(t, thisBuild, nil)
+			launches := fakeStarts(t, nil)
 			if err := run(t); err != nil {
 				t.Fatal(err)
 			}
@@ -359,7 +359,7 @@ func TestAFailedReplacementKeepsTheGateway(t *testing.T) {
 			t.Setenv("ALBEDO_WEB_DIST", t.TempDir())
 			old := startFakeGateway(t)
 			writeGateway(t, webui.ManifestPath(), old.record(options, "older-build", "0.0.0.0"))
-			launches := fakeStarts(t, thisBuild, nil)
+			launches := fakeStarts(t, nil)
 			if err := run(t); err == nil {
 				t.Fatal("a replacement without web files succeeded")
 			}
@@ -392,7 +392,7 @@ func TestAFailedReplacementKeepsTheGateway(t *testing.T) {
 				if test.startFail {
 					fail = errors.New("the replacement exited")
 				}
-				launches := fakeStarts(t, thisBuild, fail)
+				launches := fakeStarts(t, fail)
 				err := run(t)
 				if len(test.exitsOn) == 0 {
 					if err == nil || len(*launches) != 0 {
@@ -415,7 +415,7 @@ func TestAFailedReplacementKeepsTheGateway(t *testing.T) {
 				if err == nil {
 					t.Fatal("a failed replacement reported success")
 				}
-				restarts := fakeStarts(t, thisBuild, nil)
+				restarts := fakeStarts(t, nil)
 				if err := upgradeEntries["albedo web"](t); err != nil {
 					t.Fatal(err)
 				}
@@ -428,13 +428,13 @@ func TestAFailedReplacementKeepsTheGateway(t *testing.T) {
 			upgradeHome(t)
 			old := startFakeGateway(t)
 			writeGateway(t, webui.ManifestPath(), old.record(options, "older-build", "0.0.0.0"))
-			fakeStarts(t, thisBuild, errors.New("the replacement exited"))
+			fakeStarts(t, errors.New("the replacement exited"))
 			if err := run(t); err == nil {
 				t.Fatal("a failed replacement reported success")
 			}
 			waitExited(t, old.exited)
 			// The next albedo web starts the gateway again as it was.
-			launches := fakeStarts(t, thisBuild, nil)
+			launches := fakeStarts(t, nil)
 			if err := upgradeEntries["albedo web"](t); err != nil {
 				t.Fatal(err)
 			}
@@ -590,7 +590,7 @@ func TestAReusedPIDGetsNoSignal(t *testing.T) {
 				writeGateway(t, webui.ManifestPath(), old.record(webui.Options{Port: 4317}, "older-build", "127.0.0.1"))
 				model := modelProcesses(t)
 				test.setup(model, old.pid)
-				launches := fakeStarts(t, thisBuild, nil)
+				launches := fakeStarts(t, nil)
 				err := run(t)
 				if got := model.received(old.pid, 1); len(got) != 0 {
 					t.Fatalf("the process that took the PID got %v", got)
@@ -621,7 +621,7 @@ func TestStopAndNewLinkSignalNothingWithoutAProof(t *testing.T) {
 			record.Secret = webui.NewGatewaySecret()
 			writeGateway(t, webui.ManifestPath(), record)
 			model := modelProcesses(t)
-			launches := fakeStarts(t, thisBuild, nil)
+			launches := fakeStarts(t, nil)
 			streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
 			err := ExecuteComponent(t.Context(), WebRoot, args, Dependencies{}, streams)
 			if !errors.Is(err, errUnprovenGateway) {
@@ -704,7 +704,7 @@ func TestAStopRequestSeesTheExitOfAnUnreapedGateway(t *testing.T) {
 	previous := openProcess
 	openProcess = func(int) (processHandle, error) { return nil, errNoProcessHandle }
 	t.Cleanup(func() { openProcess = previous })
-	process := exec.Command("sleep", "60")
+	process := exec.CommandContext(t.Context(), "sleep", "60")
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -752,7 +752,7 @@ func TestAnUnprovenListenerGetsNoSignInLink(t *testing.T) {
 				record.Secret = webui.NewGatewaySecret()
 			}
 			writeGateway(t, webui.ManifestPath(), record)
-			launches := fakeStarts(t, thisBuild, nil)
+			launches := fakeStarts(t, nil)
 			var out strings.Builder
 			var opened []string
 			deps := Dependencies{Terminal: &terminal.Service{OpenBrowser: func(link string) { opened = append(opened, link) }}}
@@ -793,7 +793,7 @@ func TestAGatewayServingOtherWebFilesIsReplaced(t *testing.T) {
 			record := old.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1")
 			record.WebDist = previous
 			writeGateway(t, webui.ManifestPath(), record)
-			launches := fakeStarts(t, thisBuild, nil)
+			launches := fakeStarts(t, nil)
 			if err := run(t); err != nil {
 				t.Fatal(err)
 			}
@@ -911,20 +911,20 @@ func TestAReplacementDoesNotWidenNoSignIn(t *testing.T) {
 // The gateway takes a replacement's port in place of a bind URL's port 0, and
 // any free port on a fresh start.
 func TestAReplacementListensOnTheRecordedPort(t *testing.T) {
-	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	free, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	recorded := free.Addr().(*net.TCPAddr).Port
-	free.Close()
+	_ = free.Close()
 	options := webui.Options{BindURL: "http://127.0.0.1:0"}
 	for replace, want := range map[int]int{recorded: recorded, 0: 0} {
-		listener, err := listenWeb("127.0.0.1", options, replace)
+		listener, err := listenWeb(t.Context(), "127.0.0.1", options, replace)
 		if err != nil {
 			t.Fatal(err)
 		}
 		got := listener.Addr().(*net.TCPAddr).Port
-		listener.Close()
+		_ = listener.Close()
 		if want != 0 && got != want || got == 0 {
 			t.Fatalf("listened on %d for replacement port %d", got, replace)
 		}
@@ -970,7 +970,7 @@ case "$*" in
 esac
 exit 0
 `
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil { //nolint:gosec // G306: executable test stub
 		t.Fatal(err)
 	}
 	// The bus answers with the loaded ExecStart as JSON. $LOADED_PROGRAM names
@@ -983,7 +983,7 @@ case "$*" in
 esac
 exit 0
 `
-	if err := os.WriteFile(bus, []byte(answers), 0o700); err != nil {
+	if err := os.WriteFile(bus, []byte(answers), 0o700); err != nil { //nolint:gosec // G306: executable test stub
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_BUSCTL", bus)
@@ -1096,7 +1096,7 @@ func TestAnotherHomesLoadedUnitIsNotControlled(t *testing.T) {
 
 func serviceCalls(t *testing.T, path string) []string {
 	t.Helper()
-	log, err := os.ReadFile(path)
+	log, err := os.ReadFile(path) //nolint:gosec // G304: test temp dir path
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}

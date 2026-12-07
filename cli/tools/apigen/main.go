@@ -29,6 +29,7 @@ func main() {
 
 func generate(check bool) error {
 	root := filepath.Join("..", "..", "..")
+	//nolint:gosec // G304: reads repository OpenAPI spec from fixed relative path
 	data, err := os.ReadFile(filepath.Join(root, "docs", "openapi.yaml"))
 	if err != nil {
 		return err
@@ -116,7 +117,7 @@ func generate(check bool) error {
 			if !bytes.Equal(current, []byte(output.content)) {
 				return fmt.Errorf("generated API is stale (%s); run go generate ./internal/daemon", output.path)
 			}
-		} else if err := os.WriteFile(output.path, []byte(output.content), 0644); err != nil {
+		} else if err := os.WriteFile(output.path, []byte(output.content), 0644); err != nil { //nolint:gosec // G306: generated source files are checked into git and must be readable
 			return err
 		}
 	}
@@ -188,118 +189,152 @@ func project(value any) {
 			project(child)
 		}
 	case map[string]any:
-		for _, key := range []string{"properties", "$defs", "items", "prefixItems", "anyOf", "oneOf", "allOf", "additionalProperties"} {
-			child := node[key]
-			if key == "properties" || key == "$defs" {
-				if members, ok := child.(map[string]any); ok {
-					for _, member := range members {
-						project(member)
-					}
+		projectChildren(node)
+		projectProperties(node)
+		projectItemsAndConst(node)
+		kind, nullable := projectType(node)
+		kind, nullable = projectUnions(node, kind, nullable)
+		projectScalar(node, kind)
+		finalizeProjection(node, kind, nullable)
+	}
+}
+
+func projectChildren(node map[string]any) {
+	for _, key := range []string{"properties", "$defs", "items", "prefixItems", "anyOf", "oneOf", "allOf", "additionalProperties"} {
+		child := node[key]
+		if key == "properties" || key == "$defs" {
+			if members, ok := child.(map[string]any); ok {
+				for _, member := range members {
+					project(member)
 				}
+			}
+		} else {
+			project(child)
+		}
+	}
+}
+
+func projectProperties(node map[string]any) {
+	properties, ok := node["properties"].(map[string]any)
+	if !ok {
+		return
+	}
+	for name, child := range properties {
+		property := child.(map[string]any)
+		if name == "etag" {
+			property["x-go-name"] = "ETag"
+		}
+		if baseName, hasIDsSuffix := strings.CutSuffix(name, "_ids"); hasIDsSuffix {
+			property["x-go-name"] = codegen.ToCamelCaseWithInitialisms(baseName) + "IDs"
+		}
+		kind, _ := property["type"].(string)
+		if kind == "array" || property["x-go-type"] == "json.RawMessage" || (kind == "object" && property["properties"] == nil) {
+			property["x-go-type-skip-optional-pointer"] = true
+		}
+	}
+}
+
+func projectItemsAndConst(node map[string]any) {
+	if items, ok := node["items"].(bool); ok && !items {
+		// Object-form false schema keeps the tuple restriction while
+		// avoiding the loader's unsupported boolean items schema.
+		node["items"] = map[string]any{"not": map[string]any{}}
+	}
+	if constant, ok := node["const"]; ok {
+		switch constant.(type) {
+		case string:
+			node["type"] = "string"
+		case int, int64:
+			node["type"] = "integer"
+		case bool:
+			node["type"] = "boolean"
+		}
+	}
+}
+
+func projectType(node map[string]any) (string, bool) {
+	kind, _ := node["type"].(string)
+	nullable := kind == "null"
+	kinds, ok := node["type"].([]any)
+	if !ok {
+		return kind, nullable
+	}
+	for _, member := range kinds {
+		if member == "null" {
+			nullable = true
+		}
+	}
+	if len(kinds) == 2 && nullable {
+		for _, member := range kinds {
+			if member != "null" {
+				kind = member.(string)
+			}
+		}
+	} else {
+		node["x-go-type"] = "json.RawMessage"
+	}
+	return kind, nullable
+}
+
+func projectUnions(node map[string]any, kind string, nullable bool) (string, bool) {
+	for _, keyword := range []string{"anyOf", "oneOf"} {
+		members, ok := node[keyword].([]any)
+		if !ok {
+			continue
+		}
+		var nonnull []any
+		for _, member := range members {
+			if member.(map[string]any)["type"] == "null" {
+				nullable = true
 			} else {
-				project(child)
+				nonnull = append(nonnull, member)
 			}
 		}
-		if properties, ok := node["properties"].(map[string]any); ok {
-			for name, child := range properties {
-				property := child.(map[string]any)
-				if name == "etag" {
-					property["x-go-name"] = "ETag"
-				}
-				if baseName, hasIDsSuffix := strings.CutSuffix(name, "_ids"); hasIDsSuffix {
-					property["x-go-name"] = codegen.ToCamelCaseWithInitialisms(baseName) + "IDs"
-				}
-				kind, _ := property["type"].(string)
-				if kind == "array" || property["x-go-type"] == "json.RawMessage" || (kind == "object" && property["properties"] == nil) {
-					property["x-go-type-skip-optional-pointer"] = true
-				}
-			}
-		}
-		if items, ok := node["items"].(bool); ok && !items {
-			// Object-form false schema keeps the tuple restriction while
-			// avoiding the loader's unsupported boolean items schema.
-			node["items"] = map[string]any{"not": map[string]any{}}
-		}
-		if constant, ok := node["const"]; ok {
-			switch constant.(type) {
-			case string:
-				node["type"] = "string"
-			case int, int64:
-				node["type"] = "integer"
-			case bool:
-				node["type"] = "boolean"
-			}
-		}
-		kind, _ := node["type"].(string)
-		nullable := kind == "null"
-		if kinds, ok := node["type"].([]any); ok {
-			for _, member := range kinds {
-				if member == "null" {
-					nullable = true
-				}
-			}
-			if len(kinds) == 2 && nullable {
-				for _, member := range kinds {
-					if member != "null" {
-						kind = member.(string)
-					}
-				}
-			} else {
-				node["x-go-type"] = "json.RawMessage"
-			}
-		}
-		for _, keyword := range []string{"anyOf", "oneOf"} {
-			members, ok := node[keyword].([]any)
-			if !ok {
-				continue
-			}
-			var nonnull []any
-			for _, member := range members {
-				if member.(map[string]any)["type"] == "null" {
-					nullable = true
-				} else {
-					nonnull = append(nonnull, member)
-				}
-			}
-			if len(nonnull) == 1 && nullable && nonnull[0].(map[string]any)["type"] == "array" {
-				// Inline nullable arrays otherwise lose their array shape in
-				// oapi-codegen's single-branch union handling.
-				maps.Copy(node, nonnull[0].(map[string]any))
-				node["type"] = []any{"array", "null"}
-				delete(node, keyword)
-				kind = "array"
-			} else if node["properties"] != nil {
-				delete(node, keyword)
-			} else if len(nonnull) != 1 || !nullable {
-				node["x-go-type"] = "json.RawMessage"
-			}
-		}
-		switch kind {
-		case "string":
-			node["x-go-type"] = "string"
-		case "integer":
-			node["x-go-type"] = "int64"
-		case "number":
-			node["x-go-type"] = "float64"
-		case "boolean":
-			node["x-go-type"] = "bool"
-		}
-		if node["x-go-type"] == "json.RawMessage" {
-			delete(node, "anyOf")
-			delete(node, "oneOf")
-			delete(node, "type")
-			node["x-go-type-skip-optional-pointer"] = true
-		}
-		if kind == "array" {
-			node["x-go-type-skip-optional-pointer"] = true
-		}
-		if nullable {
-			node["x-oapi-codegen-extra-tags"] = map[string]any{"nullable": "true"}
-		}
-		if len(node) == 0 {
+		switch {
+		case len(nonnull) == 1 && nullable && nonnull[0].(map[string]any)["type"] == "array":
+			// Inline nullable arrays otherwise lose their array shape in
+			// oapi-codegen's single-branch union handling.
+			maps.Copy(node, nonnull[0].(map[string]any))
+			node["type"] = []any{"array", "null"}
+			delete(node, keyword)
+			kind = "array"
+		case node["properties"] != nil:
+			delete(node, keyword)
+		case len(nonnull) != 1 || !nullable:
 			node["x-go-type"] = "json.RawMessage"
 		}
+	}
+	return kind, nullable
+}
 
+func projectScalar(node map[string]any, kind string) {
+	switch kind {
+	case "string":
+		node["x-go-type"] = "string"
+	case "integer":
+		node["x-go-type"] = "int64"
+	case "number":
+		node["x-go-type"] = "float64"
+	case "boolean":
+		node["x-go-type"] = "bool"
+	}
+}
+
+func finalizeProjection(node map[string]any, kind string, nullable bool) {
+	if node["x-go-type"] == "json.RawMessage" {
+		delete(node, "anyOf")
+		delete(node, "oneOf")
+		delete(node, "type")
+		node["x-go-type-skip-optional-pointer"] = true
+	}
+	if kind == "array" {
+		node["x-go-type-skip-optional-pointer"] = true
+	}
+	if nullable {
+		node["x-oapi-codegen-extra-tags"] = map[string]any{"nullable": "true"}
+	}
+	if len(node) == 0 {
+		node["x-go-type"] = "json.RawMessage"
 	}
 }
 

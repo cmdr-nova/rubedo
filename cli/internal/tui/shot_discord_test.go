@@ -116,9 +116,9 @@ func init() {
 		tuishots.State{Name: "form-session-scrolled", View: discordShot(func(m *DiscordPageModel) { m.Sessions = slices.Concat(discordSessions, moreDiscordSessions) }, keys([]tea.Msg{ctrl('o'), tab}, slices.Repeat([]tea.Msg{down}, 7))...)},
 		tuishots.State{Name: "form-saving", View: discordShot(nil, keys([]tea.Msg{ctrl('o')}, typed("lab"), []tea.Msg{tab, tab}, typed("MTEw.Gx.abc"), []tea.Msg{tab}, typed("80351110224678912"), []tea.Msg{ctrl('s')})...)},
 		tuishots.State{Name: "form-edit", View: discordShot(nil, ctrl('e'))},
-		tuishots.State{Name: "channels", View: discordOpenShot(nil)},
-		tuishots.State{Name: "channels-cycled", View: discordOpenShot(nil, down, down, down, space)},
-		tuishots.State{Name: "channels-filter", View: discordOpenShot(nil, typed("albe")...)},
+		tuishots.State{Name: "channels", View: discordOpenShot()},
+		tuishots.State{Name: "channels-cycled", View: discordOpenShot(down, down, down, space)},
+		tuishots.State{Name: "channels-filter", View: discordOpenShot(typed("albe")...)},
 		tuishots.State{Name: "channels-no-servers", View: func(w, h int) string {
 			m := discordModel(w, h, nil)
 			m, _ = m.Update(enter)
@@ -132,10 +132,10 @@ func init() {
 			m, _ = m.Update(discordLoadedMsg{Gen: m.Generation, Mounted: true, Sessions: discordSessions, Bots: galleryBots, DMs: &daemon.DiscordDMs{Owner: galleryDMs.Owner}, GuildsErr: errors.New("bot_offline")})
 			return m.View()
 		}},
-		tuishots.State{Name: "dms", View: discordOpenShot(nil, tab)},
-		tuishots.State{Name: "dms-request", View: discordOpenShot(nil, tab, down, down)},
-		tuishots.State{Name: "dms-confirm-remove", View: discordOpenShot(nil, tab, down, ctrl('d'))},
-		tuishots.State{Name: "dms-add", View: discordOpenShot(nil, tab, ctrl('o'))},
+		tuishots.State{Name: "dms", View: discordOpenShot(tab)},
+		tuishots.State{Name: "dms-request", View: discordOpenShot(tab, down, down)},
+		tuishots.State{Name: "dms-confirm-remove", View: discordOpenShot(tab, down, ctrl('d'))},
+		tuishots.State{Name: "dms-add", View: discordOpenShot(tab, ctrl('o'))},
 		tuishots.State{Name: "conflict-list", View: func(w, h int) string {
 			m, _ := discordConflictList(w, h)
 			return m.View()
@@ -233,12 +233,9 @@ func discordShot(setup func(*DiscordPageModel), keys ...tea.Msg) func(width, hei
 	}
 }
 
-func discordOpenShot(setup func(*DiscordPageModel), keys ...tea.Msg) func(width, height int) string {
+func discordOpenShot(keys ...tea.Msg) func(width, height int) string {
 	return func(width, height int) string {
 		m := discordOpenModel(width, height)
-		if setup != nil {
-			setup(&m)
-		}
 		for _, key := range keys {
 			m, _ = m.Update(key)
 		}

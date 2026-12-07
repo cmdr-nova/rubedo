@@ -109,7 +109,7 @@ func boundedCommand(ctx context.Context, name string, args ...string) (string, s
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var out, diagnostic cappedOutput
-	command := exec.CommandContext(ctx, name, args...)
+	command := exec.CommandContext(ctx, name, args...) //nolint:gosec // invokes launchctl (or ALBEDO_LAUNCHCTL test override)
 	command.Stdout = &out
 	command.Stderr = &diagnostic
 	err := command.Run()
@@ -189,7 +189,7 @@ func (s DaemonUnit) parseLaunchdDefinition(data []byte) (Definition, error) {
 	arguments := false
 	for {
 		token, err := decoder.Token()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -360,9 +360,37 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	}
 	scalars := fields.scalars
 	job := &LaunchdObservation{Loaded: true, Path: scalars["path"], State: scalars["state"]}
-	invalid := func(key string) (*LaunchdObservation, error) {
-		return nil, fmt.Errorf("unsupported loaded launchd field %s", key)
+	if err := s.validateLaunchdScalars(scalars); err != nil {
+		return nil, err
 	}
+	if err := parseLaunchdCounters(scalars, job); err != nil {
+		return nil, err
+	}
+	if err := parseLaunchdDiagnostics(scalars, job); err != nil {
+		return nil, err
+	}
+	if err := validateLaunchdState(job); err != nil {
+		return nil, err
+	}
+	if err := s.parseLaunchdBlocks(scalars, fields.blocks, job); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"arguments", "environment", "default environment", "semaphores"} {
+		if _, ok := fields.blocks[key]; !ok {
+			return nil, invalidLaunchdField(key)
+		}
+	}
+	if err = s.validateLaunchdDefinition(job.Definition); err != nil {
+		return nil, invalidLaunchdField("environment")
+	}
+	return job, nil
+}
+
+func invalidLaunchdField(key string) error {
+	return fmt.Errorf("unsupported loaded launchd field %s", key)
+}
+
+func (s DaemonUnit) validateLaunchdScalars(scalars map[string]string) error {
 	expected := map[string]string{
 		"path":                           s.path,
 		"type":                           "LaunchAgent",
@@ -380,7 +408,7 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	}
 	for key, value := range expected {
 		if scalars[key] != value {
-			return invalid(key)
+			return invalidLaunchdField(key)
 		}
 	}
 	allowed := map[string]bool{}
@@ -389,7 +417,7 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	}
 	// macOS 26 does not print sanitizer flags; later releases print 0x0.
 	if value, ok := scalars["sanitizer flags"]; ok && value != "0x0" {
-		return invalid("sanitizer flags")
+		return invalidLaunchdField("sanitizer flags")
 	}
 	for _, key := range []string{
 		"sanitizer flags",
@@ -421,28 +449,39 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	}
 	for key := range scalars {
 		if !allowed[key] {
-			return invalid(key)
+			return invalidLaunchdField(key)
 		}
 	}
 	if value, exists := scalars["job state"]; exists && value != "running" && value != "exited" {
-		return invalid("job state")
+		return invalidLaunchdField("job state")
 	}
+	if err := validateLaunchdProperties(scalars["properties"]); err != nil {
+		return err
+	}
+	asid, e := decimal(scalars["asid"], 64)
+	if e != nil || asid == 0 || scalars["domain"] != "gui/"+strconv.Itoa(os.Getuid())+" ["+scalars["asid"]+"]" {
+		return invalidLaunchdField("domain/asid")
+	}
+	return nil
+}
+
+func validateLaunchdProperties(raw string) error {
 	properties := map[string]bool{}
-	for property := range strings.SplitSeq(scalars["properties"], " | ") {
+	for property := range strings.SplitSeq(raw, " | ") {
 		if properties[property] || !slices.Contains([]string{"abandon process group", "inferred program", "runatload", "managed LWCR", "has LWCR", "needs LWCR update"}, property) {
-			return invalid("properties")
+			return invalidLaunchdField("properties")
 		}
 		properties[property] = true
 	}
 	for _, required := range []string{"abandon process group", "inferred program", "runatload"} {
 		if !properties[required] {
-			return invalid("properties")
+			return invalidLaunchdField("properties")
 		}
 	}
-	asid, e := decimal(scalars["asid"], 64)
-	if e != nil || asid == 0 || scalars["domain"] != "gui/"+strconv.Itoa(os.Getuid())+" ["+scalars["asid"]+"]" {
-		return invalid("domain/asid")
-	}
+	return nil
+}
+
+func parseLaunchdCounters(scalars map[string]string, job *LaunchdObservation) error {
 	for _, key := range []string{"runs", "active count", "forks", "execs", "initialized", "trampolined", "started suspended", "proxy started suspended"} {
 		value, exists := scalars[key]
 		if !exists && key != "runs" && key != "active count" {
@@ -450,178 +489,216 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 		}
 		number, e := decimal(value, 64)
 		if e != nil {
-			return invalid(key)
+			return invalidLaunchdField(key)
 		}
 		switch key {
 		case "runs":
 			job.Runs = number
 		case "initialized", "trampolined":
 			if number > 1 {
-				return invalid(key)
+				return invalidLaunchdField(key)
 			}
 		case "started suspended", "proxy started suspended":
 			if number != 0 {
-				return invalid(key)
+				return invalidLaunchdField(key)
 			}
 		}
 	}
 	if value, exists := scalars["pid"]; exists {
 		pid, e := decimal(value, 31)
 		if e != nil || pid == 0 {
-			return invalid("pid")
+			return invalidLaunchdField("pid")
 		}
-		job.PID = int(pid)
+		job.PID = int(pid) //nolint:gosec // decimal(..., 31) bounds pid to [1, 2^31-1]
 	}
+	return nil
+}
+
+var (
+	launchdOSReasonPattern = regexp.MustCompile(`^OS_REASON_[A-Z0-9_]+$`)
+	launchdBTMUUIDPattern  = regexp.MustCompile(`^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$`)
+	launchdCheckedAllocPat = regexp.MustCompile(`^[0-9]+ \(queried = [0-9]+\)$`)
+)
+
+func parseLaunchdDiagnostics(scalars map[string]string, job *LaunchdObservation) error {
 	for key, value := range scalars {
 		switch key {
 		case "last exit code":
-			if value == "(never exited)" {
-				job.NeverExited = true
-				continue
+			if err := parseLaunchdExitCode(value, job); err != nil {
+				return err
 			}
-			number, diagnostic, has := strings.Cut(value, ": ")
-			code, e := decimal(number, 8)
-			if e != nil || (has && (diagnostic == "" || ambiguousLaunchd(diagnostic))) {
-				return invalid(key)
-			}
-			exit := int(code)
-			job.ExitCode = &exit
 		case "last terminating signal":
-			description, number, ok := strings.Cut(value, ": ")
-			signal, e := decimal(number, 8)
-			if !ok || description == "" || ambiguousLaunchd(description) || e != nil || signal == 0 || signal > 31 {
-				return invalid(key)
+			if err := parseLaunchdSignal(value, job); err != nil {
+				return err
 			}
-			value := int(signal)
-			job.Signal = &value
 		case "last exit reason":
-			if !regexp.MustCompile(`^OS_REASON_[A-Z0-9_]+$`).MatchString(value) {
-				return invalid(key)
+			if !launchdOSReasonPattern.MatchString(value) {
+				return invalidLaunchdField(key)
 			}
 			job.OSReason = value
 		case "BTM uuid":
-			if !regexp.MustCompile(`^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$`).MatchString(value) {
-				return invalid(key)
+			if !launchdBTMUUIDPattern.MatchString(value) {
+				return invalidLaunchdField(key)
 			}
 		case "immediate reason":
 			if !slices.Contains([]string{"speculative", "non-ipc demand", "semaphore", "inefficient", "one-shot"}, value) {
-				return invalid(key)
+				return invalidLaunchdField(key)
 			}
 		case "checked allocations":
-			if !regexp.MustCompile(`^[0-9]+ \(queried = [0-9]+\)$`).MatchString(value) {
-				return invalid(key)
+			if !launchdCheckedAllocPat.MatchString(value) {
+				return invalidLaunchdField(key)
 			}
 		case "checked allocations reason":
 			if value != "no host" {
-				return invalid(key)
+				return invalidLaunchdField(key)
 			}
 		case "checked allocations flags":
 			if value != "0x0" {
-				return invalid(key)
+				return invalidLaunchdField(key)
 			}
 		}
 	}
+	return nil
+}
+
+func parseLaunchdExitCode(value string, job *LaunchdObservation) error {
+	if value == "(never exited)" {
+		job.NeverExited = true
+		return nil
+	}
+	number, diagnostic, has := strings.Cut(value, ": ")
+	code, e := decimal(number, 8)
+	if e != nil || (has && (diagnostic == "" || ambiguousLaunchd(diagnostic))) {
+		return invalidLaunchdField("last exit code")
+	}
+	exit := int(code) //nolint:gosec // decimal(..., 8) bounds exit code to [0, 255]
+	job.ExitCode = &exit
+	return nil
+}
+
+func parseLaunchdSignal(value string, job *LaunchdObservation) error {
+	description, number, ok := strings.Cut(value, ": ")
+	signal, e := decimal(number, 8)
+	if !ok || description == "" || ambiguousLaunchd(description) || e != nil || signal == 0 || signal > 31 {
+		return invalidLaunchdField("last terminating signal")
+	}
+	sig := int(signal)
+	job.Signal = &sig
+	return nil
+}
+
+func validateLaunchdState(job *LaunchdObservation) error {
 	if job.Signal != nil && (job.ExitCode != nil || job.NeverExited) {
-		return invalid("exit history")
+		return invalidLaunchdField("exit history")
 	}
 	if job.PID != 0 && job.Runs == 0 {
-		return invalid("pid/runs")
+		return invalidLaunchdField("pid/runs")
 	}
 	switch job.State {
 	// xpcproxy is the native state between spawn and exec of the job's program.
 	case "running", "xpcproxy":
 		if job.PID == 0 || job.Runs == 0 {
-			return invalid("state/pid")
+			return invalidLaunchdField("state/pid")
 		}
 	case "not running", "spawn scheduled":
 		if job.PID != 0 {
-			return invalid("state/pid")
+			return invalidLaunchdField("state/pid")
 		}
 	case "SIGTERMed":
 	default:
-		return invalid("state")
+		return invalidLaunchdField("state")
 	}
 	if job.State == "not running" && job.ExitCode == nil && job.Signal == nil && job.OSReason == "" && job.Runs != 0 {
-		return invalid("idle history")
+		return invalidLaunchdField("idle history")
 	}
-	for key, lines := range fields.blocks {
+	return nil
+}
+
+func (s DaemonUnit) parseLaunchdBlocks(scalars map[string]string, blocks map[string][]string, job *LaunchdObservation) error {
+	for key, lines := range blocks {
 		switch key {
 		case "LWCR":
 		case "arguments":
 			if len(lines) != 3 || lines[0] != scalars["program"] || !launchdServeArguments(lines) {
-				return invalid(key)
+				return invalidLaunchdField(key)
 			}
 			job.Definition.Executable = lines[0]
 		case "environment", "default environment", "inherited environment", "semaphores":
-			values, e := blockAssignments(lines, " => ")
-			if e != nil {
-				return invalid(key)
-			}
-			switch key {
-			case "environment":
-				if value, ok := values["OSLogRateLimit"]; ok && value != "64" {
-					return invalid(key)
-				}
-				if values["XPC_SERVICE_NAME"] != s.name {
-					return invalid(key)
-				}
-				delete(values, "OSLogRateLimit")
-				delete(values, "XPC_SERVICE_NAME")
-				for name := range values {
-					if !slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_DAEMON", "ALBEDO_ROOT"}, name) {
-						return invalid("environment " + name)
-					}
-				}
-				job.Definition.Environment = values
-			case "default environment":
-				if len(values) != 1 || values["PATH"] != "/usr/bin:/bin:/usr/sbin:/sbin" {
-					return invalid(key)
-				}
-			case "inherited environment":
-				for name, value := range values {
-					if (name != "SSH_AUTH_SOCK" && name != "DISPLAY") || value == "" || ambiguousLaunchd(value) {
-						return invalid(key)
-					}
-				}
-			case "semaphores":
-				if len(values) != 1 || values["successful exit"] != "0" {
-					return invalid(key)
-				}
+			if err := s.parseLaunchdAssignmentBlock(key, lines, job); err != nil {
+				return err
 			}
 		case "probabilistic guard malloc policy":
 			// macOS 15 prints this fixed two-entry policy block.
 			values, e := blockAssignments(lines, " = ")
 			if e != nil || len(values) != 2 || values["activation rate"] != "1/1000" || values["sample rate"] != "1/0" {
-				return invalid(key)
+				return invalidLaunchdField(key)
 			}
 		case "resource coalition", "jetsam coalition":
-			values, e := blockAssignments(lines, " = ")
-			if e != nil || len(values) != 5 {
-				return invalid(key)
-			}
-			id, e := decimal(values["ID"], 64)
-			if e != nil || id == 0 {
-				return invalid(key)
-			}
-			if _, e := decimal(values["active count"], 64); e != nil {
-				return invalid(key)
-			}
-			if values["type"] != strings.TrimSuffix(key, " coalition") || values["state"] != "active" || values["name"] != s.name {
-				return invalid(key)
+			if err := s.validateLaunchdCoalition(key, lines); err != nil {
+				return err
 			}
 		default:
-			return invalid(key)
+			return invalidLaunchdField(key)
 		}
 	}
-	for _, key := range []string{"arguments", "environment", "default environment", "semaphores"} {
-		if _, ok := fields.blocks[key]; !ok {
-			return invalid(key)
+	return nil
+}
+
+func (s DaemonUnit) parseLaunchdAssignmentBlock(key string, lines []string, job *LaunchdObservation) error {
+	values, e := blockAssignments(lines, " => ")
+	if e != nil {
+		return invalidLaunchdField(key)
+	}
+	switch key {
+	case "environment":
+		if value, ok := values["OSLogRateLimit"]; ok && value != "64" {
+			return invalidLaunchdField(key)
+		}
+		if values["XPC_SERVICE_NAME"] != s.name {
+			return invalidLaunchdField(key)
+		}
+		delete(values, "OSLogRateLimit")
+		delete(values, "XPC_SERVICE_NAME")
+		for name := range values {
+			if !slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_DAEMON", "ALBEDO_ROOT"}, name) {
+				return invalidLaunchdField("environment " + name)
+			}
+		}
+		job.Definition.Environment = values
+	case "default environment":
+		if len(values) != 1 || values["PATH"] != "/usr/bin:/bin:/usr/sbin:/sbin" {
+			return invalidLaunchdField(key)
+		}
+	case "inherited environment":
+		for name, value := range values {
+			if (name != "SSH_AUTH_SOCK" && name != "DISPLAY") || value == "" || ambiguousLaunchd(value) {
+				return invalidLaunchdField(key)
+			}
+		}
+	case "semaphores":
+		if len(values) != 1 || values["successful exit"] != "0" {
+			return invalidLaunchdField(key)
 		}
 	}
-	if err = s.validateLaunchdDefinition(job.Definition); err != nil {
-		return invalid("environment")
+	return nil
+}
+
+func (s DaemonUnit) validateLaunchdCoalition(key string, lines []string) error {
+	values, e := blockAssignments(lines, " = ")
+	if e != nil || len(values) != 5 {
+		return invalidLaunchdField(key)
 	}
-	return job, nil
+	id, e := decimal(values["ID"], 64)
+	if e != nil || id == 0 {
+		return invalidLaunchdField(key)
+	}
+	if _, e := decimal(values["active count"], 64); e != nil {
+		return invalidLaunchdField(key)
+	}
+	if values["type"] != strings.TrimSuffix(key, " coalition") || values["state"] != "active" || values["name"] != s.name {
+		return invalidLaunchdField(key)
+	}
+	return nil
 }
 
 // Recognize direct arguments or the home-manager wrapper layout. The service
@@ -635,84 +712,111 @@ func launchdServeArguments(arguments []string) bool {
 	return filepath.IsAbs(program) && slices.Equal(arguments[1:], []string{"daemon", "--serve"})
 }
 
+type lwcrState int
+
+const (
+	lwcrFields lwcrState = iota
+	lwcrRequirements
+	lwcrCDHash
+	lwcrCDHashList
+)
+
+type lwcrParser struct {
+	fields             map[string]string
+	requirements       map[string]string
+	state              lwcrState
+	closedRequirements bool
+	closedCDHash       bool
+	closedList         bool
+	hashes             int
+}
+
 // launchctl prints this code requirement metadata in two fixed shapes: a shell
 // signing requirement, and the cdhash requirement list a current macOS prints.
 // Anything else is not this CLI's agent.
 func validLaunchdLWCR(lines []string) bool {
-	const (
-		inFields = iota
-		inRequirements
-		inCDHash
-		inCDHashList
-	)
-	fields := map[string]string{}
-	requirements := map[string]string{}
-	state := inFields
-	closedRequirements, closedCDHash, closedList := false, false, false
-	hashes := 0
+	p := lwcrParser{
+		fields:       map[string]string{},
+		requirements: map[string]string{},
+		state:        lwcrFields,
+	}
 	for _, line := range lines {
-		switch state {
-		case inFields:
-			if line == "\t\t\"reqs\" => {" {
-				if len(fields) != 0 || closedRequirements {
-					return false
-				}
-				state = inRequirements
-			} else if !launchdLWCScalar(line, "\t\t", fields) {
-				return false
-			}
-		case inRequirements:
-			switch {
-			case line == "\t\t}":
-				state, closedRequirements = inFields, true
-			case line == "\t\t\t\"cdhash\" => {" && !closedCDHash:
-				state = inCDHash
-			default:
-				if !launchdLWCScalar(line, "\t\t\t", requirements) {
-					return false
-				}
-			}
-		case inCDHash:
-			switch {
-			case line == "\t\t\t}":
-				if !closedList || hashes == 0 {
-					return false
-				}
-				state, closedCDHash = inRequirements, true
-			case line == "\t\t\t\t\"$in\" => [" && !closedList:
-				state = inCDHashList
-			default:
-				return false
-			}
-		case inCDHashList:
-			entry, closed := strings.CutSuffix(line, "]")
-			// launchd pads out to the closing bracket with tabs, and the last
-			// entry shares its line with it. Only the tabs go, so an entry
-			// without a hash still reads as "index = ".
-			entry = strings.TrimRight(entry, "\t")
-			if entry == "" {
-				if line != "\t\t\t\t]" {
-					return false
-				}
-			} else {
-				if !strings.HasPrefix(entry, "\t\t\t\t\t") || strings.HasPrefix(entry, "\t\t\t\t\t\t") {
-					return false
-				}
-				index, value, ok := strings.Cut(strings.TrimPrefix(entry, "\t\t\t\t\t"), " = ")
-				number, e := decimal(index, 31)
-				if !ok || e != nil || number != uint64(hashes) || !launchdLWCHash(strings.TrimSpace(value)) {
-					return false
-				}
-				hashes++
-			}
-			if closed {
-				state, closedList = inCDHash, true
-			}
+		if !p.step(line) {
+			return false
 		}
 	}
-	return state == inFields && closedRequirements && len(fields) == 3 &&
-		fields[`"vers"`] == "1" && fields[`"comp"`] == "1" && fields[`"ccat"`] == "0" &&
-		validLaunchdRequirements(requirements, closedCDHash)
+	return p.state == lwcrFields && p.closedRequirements && len(p.fields) == 3 &&
+		p.fields[`"vers"`] == "1" && p.fields[`"comp"`] == "1" && p.fields[`"ccat"`] == "0" &&
+		validLaunchdRequirements(p.requirements, p.closedCDHash)
+}
+
+func (p *lwcrParser) step(line string) bool {
+	switch p.state {
+	case lwcrFields:
+		if line == "\t\t\"reqs\" => {" {
+			if len(p.fields) != 0 || p.closedRequirements {
+				return false
+			}
+			p.state = lwcrRequirements
+			return true
+		}
+		return launchdLWCScalar(line, "\t\t", p.fields)
+	case lwcrRequirements:
+		switch {
+		case line == "\t\t}":
+			p.state, p.closedRequirements = lwcrFields, true
+			return true
+		case line == "\t\t\t\"cdhash\" => {" && !p.closedCDHash:
+			p.state = lwcrCDHash
+			return true
+		default:
+			return launchdLWCScalar(line, "\t\t\t", p.requirements)
+		}
+	case lwcrCDHash:
+		switch {
+		case line == "\t\t\t}":
+			if !p.closedList || p.hashes == 0 {
+				return false
+			}
+			p.state, p.closedCDHash = lwcrRequirements, true
+			return true
+		case line == "\t\t\t\t\"$in\" => [" && !p.closedList:
+			p.state = lwcrCDHashList
+			return true
+		default:
+			return false
+		}
+	case lwcrCDHashList:
+		return p.stepCDHashList(line)
+	}
+	return false
+}
+
+func (p *lwcrParser) stepCDHashList(line string) bool {
+	entry, closed := strings.CutSuffix(line, "]")
+	// launchd pads out to the closing bracket with tabs, and the last
+	// entry shares its line with it. Only the tabs go, so an entry
+	// without a hash still reads as "index = ".
+	entry = strings.TrimRight(entry, "\t")
+	if entry == "" {
+		if line != "\t\t\t\t]" {
+			return false
+		}
+	} else {
+		if !strings.HasPrefix(entry, "\t\t\t\t\t") || strings.HasPrefix(entry, "\t\t\t\t\t\t") {
+			return false
+		}
+		index, value, ok := strings.Cut(strings.TrimPrefix(entry, "\t\t\t\t\t"), " = ")
+		number, e := decimal(index, 31)
+		if !ok || e != nil || number != uint64(p.hashes) || !launchdLWCHash(strings.TrimSpace(value)) { //nolint:gosec // p.hashes is a non-negative entry counter
+			return false
+		}
+		p.hashes++
+	}
+	if closed {
+		p.state, p.closedList = lwcrCDHash, true
+	}
+	return true
 }
 
 // launchdLWCScalar reads one "key" => value line of a requirement block.

@@ -38,7 +38,7 @@ func TestTUIActiveOutputAttach(t *testing.T) {
 					payload, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{
 						"index": 0, "delta": map[string]string{field: text}, "finish_reason": nil,
 					}}})
-					fmt.Fprintf(w, "data: %s\n\n", payload)
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
 					flush.Flush()
 				}
 				emit("reasoning_content", thinking)
@@ -51,7 +51,7 @@ func TestTUIActiveOutputAttach(t *testing.T) {
 					return
 				}
 				emit("content", suffix)
-				fmt.Fprint(w, "data: {\"id\":\"fixture\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+				_, _ = fmt.Fprint(w, "data: {\"id\":\"fixture\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 				flush.Flush()
 			}))
 			t.Cleanup(server.Close)
@@ -115,17 +115,14 @@ func TestTUIActiveOutputAttach(t *testing.T) {
 				case msg := <-inbox:
 					cmd := driver.Update(msg)
 					if event, ok := msg.(tui.ChatStreamEventMsg); ok {
-						switch event.Event.Type {
-						case daemon.EventCommitted:
+						if event.Event.Type == daemon.EventCommitted {
 							committed = true
-						case daemon.EventText:
-							if !resumed {
-								restored.WriteString(event.Event.Text)
-							}
-						case daemon.EventThinking:
-							if !resumed {
-								restoredThinking.WriteString(event.Event.Text)
-							}
+						}
+						if event.Event.Type == daemon.EventText && !resumed {
+							restored.WriteString(event.Event.Text)
+						}
+						if event.Event.Type == daemon.EventThinking && !resumed {
+							restoredThinking.WriteString(event.Event.Text)
 						}
 					}
 					if !resumed && restored.String() == prefix && restoredThinking.String() == thinking {

@@ -77,8 +77,8 @@ func testAdapter(t *testing.T) (*adapter, *lifecycleBackend) {
 	return a, backend
 }
 
-func lifecycleParams(sessionID string) json.RawMessage {
-	params, err := json.Marshal(map[string]any{"sessionId": sessionID, "cwd": "/workspace", "mcpServers": []any{}})
+func lifecycleParams() json.RawMessage {
+	params, err := json.Marshal(map[string]any{"sessionId": lifecycleSession, "cwd": "/workspace", "mcpServers": []any{}})
 	if err != nil {
 		panic(err)
 	}
@@ -106,7 +106,7 @@ func readResponse(t *testing.T, written <-chan []byte, id float64) map[string]an
 
 func attachSession(t *testing.T, a *adapter, backend *lifecycleBackend) {
 	t.Helper()
-	a.handle(request{ID: json.RawMessage(`1`), Method: methodResume, Params: lifecycleParams(lifecycleSession)}, "test")
+	a.handle(request{ID: json.RawMessage(`1`), Method: methodResume, Params: lifecycleParams()}, "test")
 	if response := readResponse(t, backend.written, 1); response["error"] != nil {
 		t.Fatalf("resume failed: %v", response["error"])
 	}
@@ -119,7 +119,7 @@ func TestAFailedDeleteKeepsTheSessionAttached(t *testing.T) {
 	a, backend := testAdapter(t)
 	attachSession(t, a, backend)
 	backend.deleteErr = errors.New("deletion is incomplete")
-	a.handle(request{ID: json.RawMessage(`2`), Method: methodDelete, Params: lifecycleParams(lifecycleSession)}, "test")
+	a.handle(request{ID: json.RawMessage(`2`), Method: methodDelete, Params: lifecycleParams()}, "test")
 	if response := readResponse(t, backend.written, 2); response["error"] == nil {
 		t.Fatalf("a refused delete answered success: %v", response)
 	}
@@ -134,7 +134,7 @@ func TestAFailedDeleteKeepsTheSessionAttached(t *testing.T) {
 func TestASuccessfulDeleteDetachesTheSession(t *testing.T) {
 	a, backend := testAdapter(t)
 	attachSession(t, a, backend)
-	a.handle(request{ID: json.RawMessage(`2`), Method: methodDelete, Params: lifecycleParams(lifecycleSession)}, "test")
+	a.handle(request{ID: json.RawMessage(`2`), Method: methodDelete, Params: lifecycleParams()}, "test")
 	if response := readResponse(t, backend.written, 2); response["error"] != nil {
 		t.Fatalf("delete failed: %v", response["error"])
 	}
@@ -154,9 +154,9 @@ func TestCloseWaitsForAnInFlightResume(t *testing.T) {
 		<-release
 		return nil
 	}
-	a.handle(request{ID: json.RawMessage(`1`), Method: methodResume, Params: lifecycleParams(lifecycleSession)}, "test")
+	a.handle(request{ID: json.RawMessage(`1`), Method: methodResume, Params: lifecycleParams()}, "test")
 	<-entered
-	a.handle(request{ID: json.RawMessage(`2`), Method: methodClose, Params: lifecycleParams(lifecycleSession)}, "test")
+	a.handle(request{ID: json.RawMessage(`2`), Method: methodClose, Params: lifecycleParams()}, "test")
 	select {
 	case id := <-backend.releases:
 		t.Fatalf("close released %q while its resume was still running", id)
@@ -193,8 +193,8 @@ func TestCancelDuringReconnectAndRetryAfterStreamFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	cancel()
 	a.sessions[lifecycleSession] = &session{
-		sessionState: sessionState{observation: disconnected},
-		adapter:      a, id: lifecycleSession, cwd: "/workspace", ctx: ctx, stop: cancel,
+		observation: disconnected,
+		adapter:     a, id: lifecycleSession, cwd: "/workspace", ctx: ctx, stop: cancel,
 	}
 	entered := make(chan struct{}, 1)
 	fail := make(chan struct{})
@@ -218,7 +218,7 @@ func TestCancelDuringReconnectAndRetryAfterStreamFailure(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("reconnect did not start")
 	}
-	a.handle(request{Method: methodCancel, Params: lifecycleParams(lifecycleSession)}, "")
+	a.handle(request{Method: methodCancel, Params: lifecycleParams()}, "")
 	result := readResponse(t, backend.written, 1)["result"]
 	if result == nil || result.(map[string]any)["stopReason"] != "cancelled" {
 		t.Fatalf("cancelled prompt returned %v", result)

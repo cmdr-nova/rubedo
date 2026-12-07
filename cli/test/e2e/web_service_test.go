@@ -32,11 +32,15 @@ func checkWebAPI(t *testing.T, url string, want int) {
 	t.Helper()
 	client := &http.Client{Transport: &http.Transport{}, Timeout: 10 * time.Second}
 	defer client.CloseIdleConnections()
-	response, err := client.Get(url + "/api/sessions")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/api/sessions", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	response, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
 	if response.StatusCode != want {
 		t.Fatalf("GET %s/api/sessions: got %d, want %d", url, response.StatusCode, want)
 	}
@@ -68,7 +72,7 @@ func TestWebLoginServiceStartsStopsAndForgets(t *testing.T) {
 			t.Fatal(err)
 		}
 		binary := filepath.Join(root, "wrapped-albedo")
-		build := exec.Command("go", "build", "-o", binary, source)
+		build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, source) //nolint:gosec // compiles local test wrapper binary in TempDir
 		if output, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("build argv-zero wrapper: %v: %s", err, output)
 		}
@@ -105,11 +109,15 @@ func TestWebLoginServiceStartsStopsAndForgets(t *testing.T) {
 	}
 	checkPage := func() {
 		t.Helper()
-		response, err := http.Get(record().URL)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, record().URL, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer response.Body.Close()
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = response.Body.Close() }()
 		body, err := io.ReadAll(response.Body)
 		if err != nil || !strings.Contains(string(body), "web login service fixture") {
 			t.Fatalf("service did not serve its configured dist: %s %v", body, err)
@@ -135,7 +143,7 @@ func TestWebLoginServiceStartsStopsAndForgets(t *testing.T) {
 	}
 	checkPage()
 	statePath := filepath.Join(suite.home, "web-service-stub.json")
-	data, err := os.ReadFile(statePath)
+	data, err := os.ReadFile(statePath) //nolint:gosec // reads service stub state in hermetic e2e home
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,10 +195,10 @@ func TestWebServiceCommands(t *testing.T) {
 		}
 	}
 	keyPath := filepath.Join(suite.home, "web-key")
-	previousKey, readErr := os.ReadFile(keyPath)
+	previousKey, readErr := os.ReadFile(keyPath) //nolint:gosec // reads e2e suite web-key in test home
 	if readErr == nil {
 		t.Cleanup(func() {
-			if err := os.WriteFile(keyPath, previousKey, 0o600); err != nil {
+			if err := os.WriteFile(keyPath, previousKey, 0o600); err != nil { //nolint:gosec // restores e2e suite web-key in test home
 				t.Error(err)
 			}
 		})
@@ -261,11 +269,12 @@ func TestWebServiceCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fallback, err := net.Listen("tcp4", "127.0.0.1:0")
+	var lc net.ListenConfig
+	fallback, err := lc.Listen(t.Context(), "tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fallback.Close()
+	defer func() { _ = fallback.Close() }()
 	install := []string{"web", "install", "--port", strconv.Itoa(fallback.Addr().(*net.TCPAddr).Port), "--no-auth", "--bind-url"}
 	if len(addresses) > 0 {
 		install = append(install, "http://0.0.0.0:0", "--allow", addresses[0]+"/32")
@@ -281,11 +290,15 @@ func TestWebServiceCommands(t *testing.T) {
 	if len(addresses) > 0 {
 		checkWebAPI(t, "http://"+net.JoinHostPort(addresses[0], strconv.Itoa(manifest.Port)), http.StatusOK)
 	}
-	response, err := http.Get(manifest.URL)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, manifest.URL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
 	// The gateway adds its marker to the page, so the fixture is part of the body.
 	if err != nil || !strings.Contains(string(body), "web service fixture") {
@@ -313,13 +326,13 @@ func TestDeclaredWebRegistrationCannotBeReplacedByCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, action := range []string{"install", "uninstall", "--save"} {
-		cmd := exec.CommandContext(t.Context(), suite.cli, "web", action)
+		cmd := exec.CommandContext(t.Context(), suite.cli, "web", action) //nolint:gosec // invokes compiled e2e CLI binary with fixed subcommand args
 		cmd.Env = append(slices.Clone(suite.env), "HOME="+userHome, "XDG_CONFIG_HOME="+configHome, "ALBEDO_HOME="+home)
 		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "another tool manages") {
 			t.Fatalf("%s: %s (%v)", action, out, err)
 		}
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // reads test service file in TempDir
 	if err != nil || string(data) != original {
 		t.Fatalf("web registration changed: %q (%v)", data, err)
 	}

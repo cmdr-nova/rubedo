@@ -105,7 +105,7 @@ func TestZstdCodingAndRawImages(t *testing.T) {
 	id := newSession(t, t.TempDir())
 	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 	prompt := strings.Repeat("a long prompt that compresses well. ", 600)
-	image := daemon.ImageAttachment{Data: png, ImageMetadata: daemon.ImageMetadata{MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 69}}
+	image := daemon.ImageAttachment{Data: png, MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 69}
 	if _, err := daemon.NewChatClient(attached, id).Send(context.Background(), prompt, []daemon.ImageAttachment{image}); err != nil {
 		t.Fatalf("compressed upload: %v", err)
 	}
@@ -119,7 +119,9 @@ func TestZstdCodingAndRawImages(t *testing.T) {
 
 	path := "/sessions/" + id + "/history?limit=200"
 	coded := rawGet(t, path, map[string]string{"Accept-Encoding": "gzip, zstd"})
+	defer func() { _ = coded.Body.Close() }()
 	plain := rawGet(t, path, nil)
+	defer func() { _ = plain.Body.Close() }()
 	if coded.Header.Get("Content-Encoding") != "zstd" || !strings.Contains(coded.Header.Get("Vary"), "Accept-Encoding") || plain.Header.Get("Content-Encoding") != "" {
 		t.Fatalf("history coding: %q vary %q, identity %q", coded.Header.Get("Content-Encoding"), coded.Header.Get("Vary"), plain.Header.Get("Content-Encoding"))
 	}
@@ -143,6 +145,7 @@ func TestZstdCodingAndRawImages(t *testing.T) {
 		t.Fatal("the zstd history differs from identity")
 	}
 	refused := rawGet(t, path, map[string]string{"Accept-Encoding": "zstd;q=0"})
+	defer func() { _ = refused.Body.Close() }()
 	if refused.Header.Get("Content-Encoding") != "" {
 		t.Fatal("zstd;q=0 still got zstd")
 	}
@@ -168,12 +171,14 @@ func TestZstdCodingAndRawImages(t *testing.T) {
 		}
 	}
 	served := rawGet(t, url, map[string]string{"Accept-Encoding": "zstd"})
+	defer func() { _ = served.Body.Close() }()
 	want, _ := base64.StdEncoding.DecodeString(png)
 	if got, _ := io.ReadAll(served.Body); served.StatusCode != http.StatusOK || served.Header.Get("Content-Type") != "image/png" || served.Header.Get("Content-Encoding") != "" || !bytes.Equal(got, want) {
 		t.Fatalf("image %s: %d %q %q, %d bytes", url, served.StatusCode, served.Header.Get("Content-Type"), served.Header.Get("Content-Encoding"), len(got))
 	}
 
 	stream := rawGet(t, "/sessions/"+id+"/events", map[string]string{"Accept": "text/event-stream", "Accept-Encoding": "zstd"})
+	defer func() { _ = stream.Body.Close() }()
 	if stream.Header.Get("Content-Encoding") != "zstd" {
 		t.Fatal("the session stream was not zstd-coded")
 	}

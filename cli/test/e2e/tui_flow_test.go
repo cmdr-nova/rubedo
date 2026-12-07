@@ -298,7 +298,7 @@ func TestTUISendsTextAfterAnArgumentlessCommandAsAPrompt(t *testing.T) {
 		t.Fatalf("enter did not send the prompt: %+v\n%s", admitted, d.View())
 	}
 	waitIdle(t, session.ID, profile, 2)
-	if reply := strings.Join(eventText(durableHistorySnapshot(t, session.ID), "message"), "\n"); !strings.Contains(reply, "echo: /jobs is broken") {
+	if reply := strings.Join(messageText(durableHistorySnapshot(t, session.ID)), "\n"); !strings.Contains(reply, "echo: /jobs is broken") {
 		t.Fatalf("the model did not receive the whole prompt; got:\n%s", reply)
 	}
 }

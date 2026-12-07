@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
-
-	sdk "github.com/coder/acp-go-sdk"
 )
 
 func requestID(value string) request {
@@ -47,20 +45,6 @@ func effectName(item effect) string {
 	return "unknown"
 }
 
-func response(effects []effect) (sdk.PromptResponse, bool) {
-	for _, item := range effects {
-		switch current := item.(type) {
-		case respondEffect:
-			result, ok := current.result.(sdk.PromptResponse)
-			return result, ok
-		case finishEffect:
-			result, ok := current.result.(sdk.PromptResponse)
-			return result, ok
-		}
-	}
-	return sdk.PromptResponse{}, false
-}
-
 // A session lost during a compaction answers the compaction with the
 // failure. The compaction's own result, or a cancel, arriving before that
 // answer is written must not answer the request again.
@@ -78,7 +62,7 @@ func TestALostCompactionIsAnsweredOnce(t *testing.T) {
 				}
 			}
 		}
-		count(st.markLost("observation_uncertain", "stream closed"))
+		count(st.markLost("stream closed"))
 		if late == "result" {
 			count(st.completeCompact(compaction, daemon.CompactionResult{}, nil, "s", true))
 		} else {

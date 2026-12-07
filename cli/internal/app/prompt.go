@@ -112,7 +112,7 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 		if failure != nil && ctx.Err() != nil {
 			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](failure); !uncertain {
 				uncertain := &daemon.UncertainOutcomeError{Operation: "await turn", Handle: handle, Cause: failure}
-				failure = fmt.Errorf("%w; %v", uncertain, failure)
+				failure = fmt.Errorf("%w; %w", uncertain, failure)
 			}
 		}
 	}()
@@ -123,47 +123,9 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 		if failure == nil || !submitted {
 			return
 		}
-		cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		outcome, err := client.CancelSubmission(cleanupCtx, submissionID)
-		if err != nil {
-			failure = fmt.Errorf("%w; cancellation unconfirmed: %v", failure, err)
-			return
-		}
-		switch outcome {
-		case "cancelled_queued":
-			failure = fmt.Errorf("%w; queued submission cancelled", failure)
-		case "interrupt_requested":
-			failure = fmt.Errorf("%w; interruption requested for the turn", failure)
-		case "shared_running":
-			failure = fmt.Errorf("%w; the shared turn is still running", failure)
-		case "not_pending":
-			failure = fmt.Errorf("%w; submission is no longer pending", failure)
-		}
+		failure = cancelSubmittedTurn(client, submissionID, failure)
 	}()
-	ready := make(chan struct{})
-	events := make(chan daemon.StreamEvent, 64)
-	streamDone := make(chan error, 1)
-	go func() {
-		streamDone <- client.Stream(streamCtx, 0, func(event daemon.StreamEvent) error {
-			if event.Type == daemon.EventReset {
-				select {
-				case <-ready:
-				default:
-					close(ready)
-				}
-			}
-			if event.Replayed {
-				return nil
-			}
-			select {
-			case events <- event:
-				return nil
-			case <-streamCtx.Done():
-				return streamCtx.Err()
-			}
-		})
-	}()
+	ready, events, streamDone := startReplyStream(streamCtx, client)
 	select {
 	case <-ready:
 	case err := <-streamDone:
@@ -177,62 +139,128 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 	if _, err := client.SubmitOperation(ctx, handle); err != nil {
 		return "", err
 	}
-	turnID := ""
 	// Discard the initial reset already acknowledged before submission.
-	initialReset := true
+	tracker := replyTracker{submissionID: submissionID, initialReset: true}
 	for {
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case err := <-streamDone:
-			return "", &daemon.UncertainOutcomeError{Operation: "await turn", Handle: handle, Cause: fmt.Errorf("lost the session stream before the turn finished: %v", err)}
+			return "", &daemon.UncertainOutcomeError{Operation: "await turn", Handle: handle, Cause: fmt.Errorf("lost the session stream before the turn finished: %w", err)}
 		case event := <-events:
-			if event.Type == daemon.EventReset && initialReset {
-				initialReset = false
-				continue
-			}
-			if event.Type == daemon.EventReset {
-				return "", &daemon.UncertainOutcomeError{Operation: "await turn", Handle: handle, Cause: errors.New("session stream reset before the submission completed")}
-			}
-			if event.Type == daemon.EventTurnMembership && slices.Contains(event.SubmissionIDs, submissionID) {
-				turnID = event.TurnID
-			}
-			// Waiting inputs the daemon cannot start (no credentials, a broken
-			// provider) are retried every 15 s with an error outside any turn;
-			// nobody is there to fix it, so the prompt stops instead.
-			if turnID == "" && event.Type == daemon.EventError && event.TurnID == "" {
-				return "", errors.New(event.Text)
-			}
-			if turnID == "" || event.TurnID != "" && event.TurnID != turnID {
-				continue
-			}
-			switch event.Type {
-			case daemon.EventMessage:
-				answer, failure = event.Text, nil
-			case daemon.EventError:
-				failure = errors.New(event.Text)
-			case daemon.EventInterrupted:
-				failure = errors.New("the turn was interrupted")
-			case daemon.EventRetry:
-				failure = nil
-			case daemon.EventTurnCompleted:
-				if event.TurnID != turnID {
-					continue
-				}
-				if event.Outcome == daemon.OutcomeInterrupted {
-					return "", errors.New("the turn was interrupted")
-				}
-				if event.Outcome == daemon.OutcomeFailed && failure == nil {
-					failure = errors.New("the turn failed")
-				}
-				if failure != nil {
-					return "", failure
-				}
-				if answer == "" {
-					return "", errors.New("the turn ended without an assistant reply")
-				}
-				return answer, nil
+			done, text, err := tracker.apply(event, handle)
+			if done {
+				return text, err
 			}
 		}
 	}
+}
+
+func cancelSubmittedTurn(client *daemon.ChatClient, submissionID string, failure error) error {
+	cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	outcome, err := client.CancelSubmission(cleanupCtx, submissionID)
+	if err != nil {
+		return fmt.Errorf("%w; cancellation unconfirmed: %w", failure, err)
+	}
+	switch outcome {
+	case "cancelled_queued":
+		return fmt.Errorf("%w; queued submission cancelled", failure)
+	case "interrupt_requested":
+		return fmt.Errorf("%w; interruption requested for the turn", failure)
+	case "shared_running":
+		return fmt.Errorf("%w; the shared turn is still running", failure)
+	case "not_pending":
+		return fmt.Errorf("%w; submission is no longer pending", failure)
+	}
+	return failure
+}
+
+func startReplyStream(ctx context.Context, client *daemon.ChatClient) (<-chan struct{}, <-chan daemon.StreamEvent, <-chan error) {
+	ready := make(chan struct{})
+	events := make(chan daemon.StreamEvent, 64)
+	streamDone := make(chan error, 1)
+	go func() {
+		streamDone <- client.Stream(ctx, 0, func(event daemon.StreamEvent) error {
+			if event.Type == daemon.EventReset {
+				select {
+				case <-ready:
+				default:
+					close(ready)
+				}
+			}
+			if event.Replayed {
+				return nil
+			}
+			select {
+			case events <- event:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	return ready, events, streamDone
+}
+
+type replyTracker struct {
+	submissionID string
+	turnID       string
+	answer       string
+	failure      error
+	initialReset bool
+}
+
+func (r *replyTracker) apply(event daemon.StreamEvent, handle *daemon.OperationHandle) (bool, string, error) {
+	if event.Type == daemon.EventReset && r.initialReset {
+		r.initialReset = false
+		return false, "", nil
+	}
+	if event.Type == daemon.EventReset {
+		return true, "", &daemon.UncertainOutcomeError{Operation: "await turn", Handle: handle, Cause: errors.New("session stream reset before the submission completed")}
+	}
+	if event.Type == daemon.EventTurnMembership && slices.Contains(event.SubmissionIDs, r.submissionID) {
+		r.turnID = event.TurnID
+	}
+	// Waiting inputs the daemon cannot start (no credentials, a broken
+	// provider) are retried every 15 s with an error outside any turn;
+	// nobody is there to fix it, so the prompt stops instead.
+	if r.turnID == "" && event.Type == daemon.EventError && event.TurnID == "" {
+		return true, "", errors.New(event.Text)
+	}
+	if r.turnID == "" || event.TurnID != "" && event.TurnID != r.turnID {
+		return false, "", nil
+	}
+	switch event.Type {
+	case daemon.EventMessage:
+		r.answer, r.failure = event.Text, nil
+	case daemon.EventError:
+		r.failure = errors.New(event.Text)
+	case daemon.EventInterrupted:
+		r.failure = errors.New("the turn was interrupted")
+	case daemon.EventRetry:
+		r.failure = nil
+	case daemon.EventTurnCompleted:
+		if event.TurnID != r.turnID {
+			return false, "", nil
+		}
+		if event.Outcome == daemon.OutcomeInterrupted {
+			return true, "", errors.New("the turn was interrupted")
+		}
+		if event.Outcome == daemon.OutcomeFailed && r.failure == nil {
+			r.failure = errors.New("the turn failed")
+		}
+		if r.failure != nil {
+			return true, "", r.failure
+		}
+		if r.answer == "" {
+			return true, "", errors.New("the turn ended without an assistant reply")
+		}
+		return true, r.answer, nil
+	case daemon.EventReset, daemon.EventText, daemon.EventUser, daemon.EventTurnMembership,
+		daemon.EventThinking, daemon.EventNote, daemon.EventCompacted, daemon.EventToolProgress,
+		daemon.EventTool, daemon.EventUsage, daemon.EventKernel, daemon.EventGlances,
+		daemon.EventInvalidate, daemon.EventCommitted, daemon.EventShellCommand, daemon.EventSideQuestion:
+	}
+	return false, "", nil
 }

@@ -276,7 +276,7 @@ func removeID(ids []string, id string) []string {
 }
 
 func (s *session) fail(message string) {
-	s.runEffects(s.markLost("observation_uncertain", message))
+	s.runEffects(s.markLost(message))
 }
 
 func (s *session) compact(a *activity) {
@@ -485,16 +485,7 @@ func (s *session) observe(event daemon.StreamEvent) {
 		return
 	}
 	s.observedHistory = max(s.observedHistory, event.Position, event.Seq)
-	if event.Type == daemon.EventInvalidate && event.Invalidation != nil {
-		s.invalidateResources(*event.Invalidation)
-		return
-	}
-	if event.Type == daemon.EventUsage {
-		s.usageLocked(event.Usage)
-		return
-	}
-	if event.Type == daemon.EventCompacted {
-		s.compacted(event)
+	if s.observeSessionEvent(event) {
 		return
 	}
 	if s.active != nil && s.active.phase == activityFinishing {
@@ -509,36 +500,33 @@ func (s *session) observe(event daemon.StreamEvent) {
 	if s.turn == "" || event.TurnID != "" && event.TurnID != s.turn {
 		return
 	}
+	s.observeTurnEvent(event)
+}
+
+func (s *session) observeSessionEvent(event daemon.StreamEvent) bool {
+	if event.Type == daemon.EventInvalidate && event.Invalidation != nil {
+		s.invalidateResources(*event.Invalidation)
+		return true
+	}
+	if event.Type == daemon.EventUsage {
+		s.usageLocked(event.Usage)
+		return true
+	}
+	if event.Type == daemon.EventCompacted {
+		s.compacted(event)
+		return true
+	}
+	return false
+}
+
+func (s *session) observeTurnEvent(event daemon.StreamEvent) {
 	switch event.Type {
 	case daemon.EventText, daemon.EventThinking:
-		if event.EntryID != "" {
-			s.durableMessage(event)
-			return
-		}
-		s.live[event.MessageID] = appendPrefix(s.live[event.MessageID], event.Text)
-		if len(s.withheld) > 0 {
-			s.withheld[event.MessageID] = true
-			return
-		}
-		kind := updateAgentChunk
-		if event.Type == daemon.EventThinking {
-			kind = updateThoughtChunk
-		}
-		s.chunk(kind, event.MessageID, event.Text)
+		s.observeLiveText(event)
 	case daemon.EventMessage:
 		s.durableMessage(event)
 	case daemon.EventToolProgress:
-		if event.Progress == nil {
-			return
-		}
-		id := event.Progress.CallID
-		switch s.tools[id] {
-		case toolUnseen:
-			s.announceTool(id, event.Progress.Name, event.Progress.Title)
-		case toolAnnounced:
-			s.update(progressedTool(id))
-		case toolCompleted:
-		}
+		s.observeToolProgress(event.Progress)
 	case daemon.EventTool:
 		if event.ProgressCallID == "" || !settled(event.ToolStatus) {
 			s.fail("Missing durable tool outcome")
@@ -554,30 +542,73 @@ func (s *session) observe(event daemon.StreamEvent) {
 	case daemon.EventRetry:
 		s.failure = nil
 	case daemon.EventCommitted:
-		for _, id := range event.ReplacesLiveIDs {
-			delete(s.live, id)
-			delete(s.boundaries, id)
-			delete(s.withheld, id)
-		}
-		if event.ReplacesAllLive {
-			clear(s.live)
-			clear(s.boundaries)
-			clear(s.withheld)
-		}
+		s.observeCommitted(event)
 	case daemon.EventTurnCompleted:
-		if s.v2 && s.active == nil && s.turn == event.TurnID && s.turn != "" {
-			reason := "end_turn"
-			switch event.Outcome {
-			case daemon.OutcomeInterrupted:
-				reason = "cancelled"
-			case daemon.OutcomeFailed:
-				reason = "error"
-			}
-			s.v2State("idle", reason)
-		}
-		s.runEffects(s.turnCompleted(event.TurnID, event.SubmissionIDs, event.Outcome))
-		s.nextHeld()
+		s.observeTurnCompleted(event)
+	case daemon.EventReset, daemon.EventInterrupted, daemon.EventUser, daemon.EventTurnMembership,
+		daemon.EventNote, daemon.EventCompacted, daemon.EventUsage, daemon.EventKernel,
+		daemon.EventGlances, daemon.EventInvalidate, daemon.EventShellCommand, daemon.EventSideQuestion:
 	}
+}
+
+func (s *session) observeLiveText(event daemon.StreamEvent) {
+	if event.EntryID != "" {
+		s.durableMessage(event)
+		return
+	}
+	s.live[event.MessageID] = appendPrefix(s.live[event.MessageID], event.Text)
+	if len(s.withheld) > 0 {
+		s.withheld[event.MessageID] = true
+		return
+	}
+	kind := updateAgentChunk
+	if event.Type == daemon.EventThinking {
+		kind = updateThoughtChunk
+	}
+	s.chunk(kind, event.MessageID, event.Text)
+}
+
+func (s *session) observeToolProgress(progress *daemon.ToolProgress) {
+	if progress == nil {
+		return
+	}
+	id := progress.CallID
+	switch s.tools[id] {
+	case toolUnseen:
+		s.announceTool(id, progress.Name, progress.Title)
+	case toolAnnounced:
+		s.update(progressedTool(id))
+	case toolCompleted:
+	}
+}
+
+func (s *session) observeCommitted(event daemon.StreamEvent) {
+	for _, id := range event.ReplacesLiveIDs {
+		delete(s.live, id)
+		delete(s.boundaries, id)
+		delete(s.withheld, id)
+	}
+	if event.ReplacesAllLive {
+		clear(s.live)
+		clear(s.boundaries)
+		clear(s.withheld)
+	}
+}
+
+func (s *session) observeTurnCompleted(event daemon.StreamEvent) {
+	if s.v2 && s.active == nil && s.turn == event.TurnID && s.turn != "" {
+		reason := "end_turn"
+		switch event.Outcome {
+		case daemon.OutcomeInterrupted:
+			reason = "cancelled"
+		case daemon.OutcomeFailed:
+			reason = "error"
+		case daemon.OutcomeCompleted:
+		}
+		s.v2State("idle", reason)
+	}
+	s.runEffects(s.turnCompleted(event.TurnID, event.SubmissionIDs, event.Outcome))
+	s.nextHeld()
 }
 
 const admissionAccepted = "accepted"

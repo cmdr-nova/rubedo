@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -115,7 +116,7 @@ func (id *Identity) nonceMAC(body string) string {
 // redeem uses up nonce, and reports whether this gateway issued it, it is
 // still fresh, and it was not used before.
 func (id *Identity) redeem(nonce string) bool {
-	body, mac, ok := cutLast(nonce, ".")
+	body, mac, ok := strings.CutLast(nonce, ".")
 	if !ok || !hmac.Equal([]byte(mac), []byte(id.nonceMAC(body))) {
 		return false
 	}
@@ -140,13 +141,6 @@ func (id *Identity) redeem(nonce string) bool {
 	}
 	id.redeemed[nonce] = issued
 	return true
-}
-
-func cutLast(s, sep string) (before, after string, found bool) {
-	if i := strings.LastIndex(s, sep); i >= 0 {
-		return s[:i], s[i+len(sep):], true
-	}
-	return s, "", false
 }
 
 // stopProof binds a stop request to the secret, the nonce the gateway handed
@@ -194,7 +188,7 @@ func RequestStop(manifest Manifest) error {
 		// from a request that never reached it.
 		return fmt.Errorf("%w: %w", ErrStopUnanswered, err)
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response.StatusCode != http.StatusAccepted {
 		return fmt.Errorf("the gateway refused the stop request (status %d)", response.StatusCode)
 	}
@@ -213,7 +207,7 @@ func challengeGateway(manifest Manifest, origin *url.URL) (*url.URL, string, boo
 	target := *origin
 	target.Path, target.RawPath, target.RawQuery, target.Fragment = IdentityPath, "", "", ""
 	challenge := rand.Text()
-	request, err := http.NewRequest(http.MethodGet, target.String(), nil)
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target.String(), nil)
 	if err != nil {
 		return nil, "", false
 	}
@@ -222,7 +216,7 @@ func challengeGateway(manifest Manifest, origin *url.URL) (*url.URL, string, boo
 	if err != nil {
 		return nil, "", false
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	answer, err := io.ReadAll(io.LimitReader(response.Body, 256))
 	if err != nil || response.StatusCode != http.StatusOK || !hmac.Equal(answer, []byte(gatewayProof(manifest.Secret, challenge, manifest.PID))) {
 		return nil, "", false

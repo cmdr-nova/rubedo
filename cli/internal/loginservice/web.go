@@ -117,7 +117,7 @@ func (s Service) systemdLoadsThis(props map[string]string) (bool, error) {
 	}
 	loaded, err := os.Stat(props["FragmentPath"])
 	if err != nil || !os.SameFile(expected, loaded) {
-		return false, nil
+		return false, nil //nolint:nilerr // missing FragmentPath means another unit is loaded, not an error reading our unit
 	}
 	env, err := splitWords(props["Environment"])
 	return err == nil && slices.Contains(env, "ALBEDO_HOME="+s.home), nil
@@ -391,7 +391,7 @@ func busctl(ctx context.Context, args ...string) (string, error) {
 	args = append([]string{"--user", "--json=short"}, args...)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, name, args...)
+	command := exec.CommandContext(ctx, name, args...) //nolint:gosec // invokes busctl (or ALBEDO_BUSCTL test override)
 	var stderr strings.Builder
 	command.Stderr = &stderr
 	output, err := command.Output()

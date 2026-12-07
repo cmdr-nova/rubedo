@@ -22,6 +22,7 @@ func TestPersonaEditorHelper(t *testing.T) {
 	}
 	data, err := base64.StdEncoding.DecodeString(os.Getenv("ALBEDO_PERSONA_EDITOR_TEXT"))
 	if err == nil {
+		//nolint:gosec // G703: test helper writes to the temporary path passed by the test harness.
 		err = os.WriteFile(os.Args[len(os.Args)-1], data, 0o600)
 	}
 	if err != nil {
@@ -35,16 +36,18 @@ func TestPersonaEditorHelper(t *testing.T) {
 }
 
 func TestPersonaEditorRetainsSavedWorkEvenWhenEditorFails(t *testing.T) {
+	ctx := t.Context()
 	property.Check(t, func(t *rapid.T) {
 		text := rapid.StringMatching(`[a-zA-Z0-9 \n]{0,100}`).Draw(t, "saved text")
 		fail := rapid.Bool().Draw(t, "editor exits unsuccessfully")
-		command := exec.Command(os.Args[0], "-test.run=^TestPersonaEditorHelper$")
+		//nolint:gosec // G204: re-execs the current test binary to run TestPersonaEditorHelper.
+		command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPersonaEditorHelper$")
 		failFlag := "0"
 		if fail {
 			failFlag = "1"
 		}
 		command.Env = append(os.Environ(), "ALBEDO_PERSONA_EDITOR_HELPER=1", "ALBEDO_PERSONA_EDITOR_FAIL="+failFlag, "ALBEDO_PERSONA_EDITOR_TEXT="+base64.StdEncoding.EncodeToString([]byte(text)))
-		p := &personaEditorProcess{editorProcess: editorProcess{Cmd: command}, text: "original"}
+		p := &personaEditorProcess{Cmd: command, text: "original"}
 		p.SetStdout(io.Discard)
 		p.SetStderr(io.Discard)
 		err := p.Run()

@@ -135,7 +135,7 @@ func TestChatClientReadReconnectsAfterDaemonRestart(t *testing.T) {
 	}
 
 	// The transcript survived the restart in the same session.
-	reply := strings.Join(eventText(durableHistorySnapshot(t, id), "message"), "\n")
+	reply := strings.Join(messageText(durableHistorySnapshot(t, id)), "\n")
 	if !strings.Contains(reply, "echo: "+prompt1) || !strings.Contains(reply, "echo: "+prompt2) {
 		t.Fatalf("transcript after the restart is missing a turn; got:\n%s", reply)
 	}
@@ -202,7 +202,7 @@ func TestTUIReopensInterruptedSessionWithoutCompacting(t *testing.T) {
 		}
 	}
 	waitIdle(t, id, profile, 2)
-	replies := strings.Join(eventText(durableHistorySnapshot(t, id), "message"), "\n")
+	replies := strings.Join(messageText(durableHistorySnapshot(t, id)), "\n")
 	if !strings.Contains(replies, "echo: continue without compacting") {
 		t.Fatalf("the reopened session did not answer: %q", replies)
 	}

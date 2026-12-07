@@ -276,19 +276,7 @@ func (m TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 	key := msg.String()
 	switch {
 	case m.confirm.Asking() && !m.Forking && !m.Rewinding:
-		if m.confirm.Key(msg) {
-			var cmd tea.Cmd
-			if m.confirm.What == "branch" {
-				cmd = m.fork()
-			} else {
-				cmd = m.rewind(m.confirm.What == "summary")
-			}
-			return m, cmd
-		}
-		if !m.confirm.Asking() {
-			m.ForkError = ""
-		}
-		return m, nil
+		return m.confirmKey(msg)
 	case key == "esc" || key == "ctrl+c" || key == "ctrl+d":
 		return m, func() tea.Msg { return TreeCancelMsg{} }
 	case m.Forking || m.Rewinding || m.Loading:
@@ -297,16 +285,7 @@ func (m TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 
 	switch key {
 	case "enter", "ctrl+s", "ctrl+g":
-		if cp, ok := m.current(); ok && (key == "enter" || !m.ForkOnly) {
-			m.ForkError = ""
-			if key == "ctrl+g" || m.ForkOnly {
-				m.confirm.Ask("branch", cp.ID, "branch", fmt.Sprintf("Branch after %s · %s?", cp.Type, readablePreview(cp.Preview)))
-			} else if key == "ctrl+s" {
-				m.confirm.Ask("summary", cp.ID, "summary", fmt.Sprintf("Rewind to before %q and summarize what you leave?", readablePreview(cp.Preview)))
-			} else {
-				m.confirm.Ask("rewind", cp.ID, "rewind", fmt.Sprintf("Rewind to before %q? Everything after it moves to an archived session.", readablePreview(cp.Preview)))
-			}
-		}
+		m.askCheckpointAction(key)
 		return m, nil
 	case "ctrl+r":
 		return m.loadPage(m.Cursors[m.PageIndex])
@@ -326,6 +305,35 @@ func (m TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 	}
 	cmd := m.update(msg)
 	return m, cmd
+}
+
+func (m TreePickerModel) confirmKey(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
+	if m.confirm.Key(msg) {
+		if m.confirm.What == "branch" {
+			return m, m.fork()
+		}
+		return m, m.rewind(m.confirm.What == "summary")
+	}
+	if !m.confirm.Asking() {
+		m.ForkError = ""
+	}
+	return m, nil
+}
+
+func (m *TreePickerModel) askCheckpointAction(key string) {
+	cp, ok := m.current()
+	if !ok || (key != "enter" && m.ForkOnly) {
+		return
+	}
+	m.ForkError = ""
+	switch {
+	case key == "ctrl+g" || m.ForkOnly:
+		m.confirm.Ask("branch", cp.ID, "branch", fmt.Sprintf("Branch after %s · %s?", cp.Type, readablePreview(cp.Preview)))
+	case key == "ctrl+s":
+		m.confirm.Ask("summary", cp.ID, "summary", fmt.Sprintf("Rewind to before %q and summarize what you leave?", readablePreview(cp.Preview)))
+	default:
+		m.confirm.Ask("rewind", cp.ID, "rewind", fmt.Sprintf("Rewind to before %q? Everything after it moves to an archived session.", readablePreview(cp.Preview)))
+	}
 }
 
 func (m TreePickerModel) footer(render chrome.FooterRenderer, width int) string {

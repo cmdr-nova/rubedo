@@ -267,82 +267,87 @@ func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd
 			return m, func() tea.Msg { return refreshSettingsPanesMsg{} }
 		}
 		return m, nil
-
 	case extensionToggledMsg:
-		if msg.Gen == m.Generation {
-			if apiErr, ok := errors.AsType[*daemon.APIError](msg.Err); ok && apiErr.StatusCode == 412 {
-				m.Saving, m.Loading, m.Error = false, true, ""
-				m.confirm.Dismiss()
-				m.Notice, m.noticeWarns = "The configuration changed. Review the refreshed choices before saving.", true
-				m.Generation = nextPageGeneration()
-				return m, m.loadExtensionsCmd(m.Generation)
-			}
-		}
-		if !m.settle(msg.Gen, msg.Err, &m.Saving) {
-			m.confirm.Failed = msg.Gen == m.Generation
-			return m, nil
-		}
-		m.confirm.Dismiss()
-		m.setExtensions(msg.Extensions)
-		m.Error = ""
-		m.Notice, m.noticeWarns = msg.Notice, msg.Warns
-		return m, func() tea.Msg { return ExtensionPickerChangedMsg{} }
-
+		return m.handleToggled(msg)
 	case tea.KeyPressMsg:
-		key := msg.String()
-		switch {
-		case m.confirm.Asking() && !m.Saving:
-			if m.confirm.Key(msg) {
-				cmd := m.save()
-				return m, cmd
-			}
-			if !m.confirm.Asking() {
-				m.Error = ""
-			}
-			return m, nil
-		case key == "esc" || key == "ctrl+c" || key == "ctrl+d":
-			return m, func() tea.Msg { return ExtensionPickerDoneMsg{} }
-		case m.Loading || m.Saving:
-			return m, nil
-		}
-		ext, _ := m.current()
-		switch key {
-		case "enter":
-			if row, ok := m.highlighted(); ok && row.heading {
-				switch row.group {
-				case "providers":
-					m.providersOpen = !m.providersOpen
-				case "builtins":
-					m.builtinsOpen = !m.builtinsOpen
-				}
-				m.rebuildShelves()
-			} else {
-				m.askToggle(scopeGlobal)
-			}
-		case "shift+enter", "alt+enter":
-			m.askToggle(scopeSession)
-		case "ctrl+x":
-			if ext.Overridden {
-				m.askToggle(scopeInherit)
-			}
-		case "ctrl+w":
-			if _, target := m.settingsAction(ext); target != nil {
-				return m, func() tea.Msg { return target }
-			}
-		case "ctrl+r":
-			m.Loading, m.Error, m.Notice = true, "", ""
+		return m.handleKey(msg)
+	}
+	return m.updateFilter(msg)
+}
+
+func (m ExtensionPickerModel) handleToggled(msg extensionToggledMsg) (ExtensionPickerModel, tea.Cmd) {
+	if msg.Gen == m.Generation {
+		if apiErr, ok := errors.AsType[*daemon.APIError](msg.Err); ok && apiErr.StatusCode == 412 {
+			m.Saving, m.Loading, m.Error = false, true, ""
+			m.confirm.Dismiss()
+			m.Notice, m.noticeWarns = "The configuration changed. Review the refreshed choices before saving.", true
 			m.Generation = nextPageGeneration()
 			return m, m.loadExtensionsCmd(m.Generation)
-		default:
-			before := m.input.Value()
-			cmd := m.update(msg)
-			if before != m.input.Value() {
-				m.rebuildShelves()
-			}
-			return m, cmd
 		}
+	}
+	if !m.settle(msg.Gen, msg.Err, &m.Saving) {
+		m.confirm.Failed = msg.Gen == m.Generation
 		return m, nil
 	}
+	m.confirm.Dismiss()
+	m.setExtensions(msg.Extensions)
+	m.Error = ""
+	m.Notice, m.noticeWarns = msg.Notice, msg.Warns
+	return m, func() tea.Msg { return ExtensionPickerChangedMsg{} }
+}
+
+func (m ExtensionPickerModel) handleKey(msg tea.KeyPressMsg) (ExtensionPickerModel, tea.Cmd) {
+	key := msg.String()
+	switch {
+	case m.confirm.Asking() && !m.Saving:
+		if m.confirm.Key(msg) {
+			cmd := m.save()
+			return m, cmd
+		}
+		if !m.confirm.Asking() {
+			m.Error = ""
+		}
+		return m, nil
+	case key == "esc" || key == "ctrl+c" || key == "ctrl+d":
+		return m, func() tea.Msg { return ExtensionPickerDoneMsg{} }
+	case m.Loading || m.Saving:
+		return m, nil
+	}
+	ext, _ := m.current()
+	switch key {
+	case "enter":
+		if row, ok := m.highlighted(); ok && row.heading {
+			switch row.group {
+			case "providers":
+				m.providersOpen = !m.providersOpen
+			case "builtins":
+				m.builtinsOpen = !m.builtinsOpen
+			}
+			m.rebuildShelves()
+		} else {
+			m.askToggle(scopeGlobal)
+		}
+	case "shift+enter", "alt+enter":
+		m.askToggle(scopeSession)
+	case "ctrl+x":
+		if ext.Overridden {
+			m.askToggle(scopeInherit)
+		}
+	case "ctrl+w":
+		if _, target := m.settingsAction(ext); target != nil {
+			return m, func() tea.Msg { return target }
+		}
+	case "ctrl+r":
+		m.Loading, m.Error, m.Notice = true, "", ""
+		m.Generation = nextPageGeneration()
+		return m, m.loadExtensionsCmd(m.Generation)
+	default:
+		return m.updateFilter(msg)
+	}
+	return m, nil
+}
+
+func (m ExtensionPickerModel) updateFilter(msg tea.Msg) (ExtensionPickerModel, tea.Cmd) {
 	before := m.input.Value()
 	cmd := m.update(msg)
 	if before != m.input.Value() {

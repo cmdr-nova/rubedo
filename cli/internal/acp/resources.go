@@ -95,6 +95,8 @@ func (s *session) readResource(resource resourceMask) {
 		var plan protocol.ACPPlan
 		plan, err = s.client.ACPPlan(ctx)
 		apply = func() { s.publishPlan(plan) }
+	case allResources:
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -121,6 +123,8 @@ func (resource resourceMask) name() string {
 		return "skill commands"
 	case planResource:
 		return "checklist"
+	case titleResource, allResources:
+		return "title"
 	default:
 		return "title"
 	}

@@ -186,10 +186,10 @@ func (m LoginModel) tickedCredentials() []string {
 	return ids
 }
 
-func (m *LoginModel) toggleCredentialTick() tea.Cmd {
+func (m *LoginModel) toggleCredentialTick() {
 	item, ok := m.ChoosePicker.Highlighted()
 	if !ok || !strings.HasPrefix(item.ID, accountRowStart) {
-		return nil
+		return
 	}
 	m.CredentialTicks[item.ID] = !m.CredentialTicks[item.ID]
 	old := m.ChoosePicker
@@ -197,7 +197,6 @@ func (m *LoginModel) toggleCredentialTick() tea.Cmd {
 	m.ChoosePicker.input = old.input
 	m.ChoosePicker.refilter(item.ID)
 	focusLoginCredential(m, item.ID)
-	return nil
 }
 
 func focusLoginCredential(m *LoginModel, id string) {

@@ -32,7 +32,7 @@ func scriptedManager(t *testing.T, script string) (home, log string) {
 	log = filepath.Join(root, "calls")
 	manager := filepath.Join(root, "systemctl")
 	body := "#!/bin/sh\nroot='" + root + "'\nshift\necho \"$1\" >> \"$root/calls\"\n" + script
-	if err := os.WriteFile(manager, []byte(body), 0700); err != nil {
+	if err := os.WriteFile(manager, []byte(body), 0700); err != nil { //nolint:gosec // G306: test helper script must be executable
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_SYSTEMCTL", manager)
@@ -41,6 +41,7 @@ func scriptedManager(t *testing.T, script string) (home, log string) {
 
 func mutations(t *testing.T, log string) []string {
 	t.Helper()
+	//nolint:gosec // G304: reads test script call log inside t.TempDir()
 	data, _ := os.ReadFile(log)
 	var verbs []string
 	for verb := range strings.FieldsSeq(string(data)) {
@@ -89,7 +90,7 @@ start) exit 1;;
 esac
 `)
 	launcher := filepath.Join(filepath.Dir(log), "albedo-daemon")
-	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_DAEMON", launcher)

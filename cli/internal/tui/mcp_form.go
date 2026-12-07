@@ -177,70 +177,85 @@ func (f *mcpForm) submission(existing []capabilityItem) (mcpSubmission, error) {
 	server := f.Base
 	server.Type = f.Transport
 	server.Channel = f.Channel
-	secrets := daemon.MCPSecretsPatch{}
-	if f.Transport == "http" {
-		raw := f.value(fieldURL)
-		parsed, err := url.Parse(raw)
-		if raw == "" || err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return mcpSubmission{}, errors.New("enter a server URL starting with http:// or https://")
-		}
-		server.URL, server.Socket, server.Command, server.Args, server.CWD = raw, "", "", nil, ""
-		if token := f.value(fieldToken); token == "-" {
-			secrets.RemoveBearerToken = true
-		} else if token != "" {
-			secrets.BearerToken = &token
-		}
-		header, value := f.value(fieldHeader), f.value(fieldValue)
-		switch {
-		case header == "" && value == "":
-		case !mcpHeaderName.MatchString(header):
-			return mcpSubmission{}, errors.New("enter a valid HTTP header name")
-		case value == "-":
-			secrets.Headers = map[string]*string{header: nil}
-		case value == "":
-			return mcpSubmission{}, fmt.Errorf("enter a value for %s, or - to remove it", header)
-		default:
-			secrets.Headers = map[string]*string{header: &value}
-		}
-		secrets.ClearEnv = true
-	} else if f.Transport == "socket" {
-		raw := f.value(fieldSocket)
-		if !strings.HasPrefix(raw, "/") || strings.ContainsRune(raw, 0) || len([]byte(raw)) >= 104 {
-			return mcpSubmission{}, errors.New("enter an absolute unix socket path shorter than 104 bytes")
-		}
-		server.Socket, server.URL, server.Command, server.Args, server.CWD = raw, "", "", nil, ""
-		secrets.ClearEnv, secrets.ClearHeaders, secrets.RemoveBearerToken = true, true, true
-	} else {
-		argv, err := splitCommand(f.Inputs[fieldCommand].Value())
-		if err != nil || len(argv) == 0 {
-			return mcpSubmission{}, errors.New("enter the command that starts the server")
-		}
-		server.Command, server.Args, server.Socket, server.URL = argv[0], argv[1:], "", ""
-		entries, err := splitCommand(f.Inputs[fieldEnv].Value())
-		if err != nil {
-			return mcpSubmission{}, fmt.Errorf("check environment variables: %w", err)
-		}
-		var env map[string]*string
-		for _, entry := range entries {
-			key, value, ok := strings.Cut(entry, "=")
-			if !ok || !mcpEnvName.MatchString(key) {
-				return mcpSubmission{}, errors.New("enter environment variables as KEY=value pairs separated by spaces")
-			}
-			if env == nil {
-				env = map[string]*string{}
-			}
-			if value == "-" {
-				env[key] = nil
-			} else {
-				env[key] = &value
-			}
-		}
-		if env != nil {
-			secrets.Env = env
-		}
-		secrets.RemoveBearerToken, secrets.ClearHeaders = true, true
+	var secrets daemon.MCPSecretsPatch
+	var err error
+	switch f.Transport {
+	case "http":
+		secrets, err = f.fillHTTPSubmission(&server)
+	case "socket":
+		secrets, err = f.fillSocketSubmission(&server)
+	default:
+		secrets, err = f.fillStdioSubmission(&server)
+	}
+	if err != nil {
+		return mcpSubmission{}, err
 	}
 	return mcpSubmission{Name: name, Server: server, Secrets: secrets}, nil
+}
+
+func (f *mcpForm) fillHTTPSubmission(server *config.MCPServer) (daemon.MCPSecretsPatch, error) {
+	raw := f.value(fieldURL)
+	parsed, err := url.Parse(raw)
+	if raw == "" || err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return daemon.MCPSecretsPatch{}, errors.New("enter a server URL starting with http:// or https://")
+	}
+	server.URL, server.Socket, server.Command, server.Args, server.CWD = raw, "", "", nil, ""
+	secrets := daemon.MCPSecretsPatch{ClearEnv: true}
+	if token := f.value(fieldToken); token == "-" {
+		secrets.RemoveBearerToken = true
+	} else if token != "" {
+		secrets.BearerToken = &token
+	}
+	header, value := f.value(fieldHeader), f.value(fieldValue)
+	switch {
+	case header == "" && value == "":
+	case !mcpHeaderName.MatchString(header):
+		return daemon.MCPSecretsPatch{}, errors.New("enter a valid HTTP header name")
+	case value == "-":
+		secrets.Headers = map[string]*string{header: nil}
+	case value == "":
+		return daemon.MCPSecretsPatch{}, fmt.Errorf("enter a value for %s, or - to remove it", header)
+	default:
+		secrets.Headers = map[string]*string{header: &value}
+	}
+	return secrets, nil
+}
+
+func (f *mcpForm) fillSocketSubmission(server *config.MCPServer) (daemon.MCPSecretsPatch, error) {
+	raw := f.value(fieldSocket)
+	if !strings.HasPrefix(raw, "/") || strings.ContainsRune(raw, 0) || len([]byte(raw)) >= 104 {
+		return daemon.MCPSecretsPatch{}, errors.New("enter an absolute unix socket path shorter than 104 bytes")
+	}
+	server.Socket, server.URL, server.Command, server.Args, server.CWD = raw, "", "", nil, ""
+	return daemon.MCPSecretsPatch{ClearEnv: true, ClearHeaders: true, RemoveBearerToken: true}, nil
+}
+
+func (f *mcpForm) fillStdioSubmission(server *config.MCPServer) (daemon.MCPSecretsPatch, error) {
+	argv, err := splitCommand(f.Inputs[fieldCommand].Value())
+	if err != nil || len(argv) == 0 {
+		return daemon.MCPSecretsPatch{}, errors.New("enter the command that starts the server")
+	}
+	server.Command, server.Args, server.Socket, server.URL = argv[0], argv[1:], "", ""
+	entries, err := splitCommand(f.Inputs[fieldEnv].Value())
+	if err != nil {
+		return daemon.MCPSecretsPatch{}, fmt.Errorf("check environment variables: %w", err)
+	}
+	var env map[string]*string
+	for _, entry := range entries {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || !mcpEnvName.MatchString(key) {
+			return daemon.MCPSecretsPatch{}, errors.New("enter environment variables as KEY=value pairs separated by spaces")
+		}
+		if env == nil {
+			env = map[string]*string{}
+		}
+		if value == "-" {
+			env[key] = nil
+		} else {
+			env[key] = &value
+		}
+	}
+	return daemon.MCPSecretsPatch{Env: env, RemoveBearerToken: true, ClearHeaders: true}, nil
 }
 
 // view is the form's rows; footer is its keys, shown in the screen's footer.
@@ -252,10 +267,12 @@ func (f *mcpForm) view(width int, pick *terminalui.RowPick) []string {
 	}
 	rows := []string{chrome.DefaultStyles.Bold.Render(title)}
 	for i, key := range f.fields() {
-		value, pad := f.Transport, 13
-		if key != fieldTransport {
+		var value string
+		pad := 13
+		switch {
+		case key != fieldTransport:
 			value = f.Inputs[key].View()
-		} else if f.Editing == "" {
+		case f.Editing == "":
 			value, pad = " http  stdio  ‹socket›", 12
 			switch f.Transport {
 			case "http":
@@ -263,7 +280,7 @@ func (f *mcpForm) view(width int, pick *terminalui.RowPick) []string {
 			case "stdio":
 				value = " http  ‹stdio›  socket"
 			}
-		} else {
+		default:
 			value = f.Transport
 		}
 		if key == fieldChannel {

@@ -80,6 +80,6 @@ func Exec(role, displayName string, args []string) error {
 	if role == "tui" && token != "" {
 		env = append(env, "OSC7577_TOKEN="+token)
 	}
-	err = syscall.Exec(path, append([]string{os.Args[0]}, args...), env)
+	err = syscall.Exec(path, append([]string{os.Args[0]}, args...), env) //nolint:gosec // path is resolved from trusted albedo component binary
 	return &launchError{path: path, cause: err, code: 126}
 }

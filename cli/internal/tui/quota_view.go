@@ -175,7 +175,7 @@ func quotaTag(r daemon.QuotaObservation, at time.Time) string {
 		return chrome.DefaultStyles.Error.Render("no reading")
 	case quotaUnknown:
 		return chrome.DefaultStyles.Faint.Render("no percentage")
-	default:
+	case quotaFresh, quotaOld:
 		percent := *r.UsedPercent
 		seen, _ := parseStamp(r.ObservedAt)
 		note := ""
@@ -191,6 +191,7 @@ func quotaTag(r daemon.QuotaObservation, at time.Time) string {
 		}
 		return quotaBar(percent, standing == quotaFresh) + " " + percentText + "  " + chrome.DefaultStyles.Faint.Render(chrome.Cell(note, 9, true))
 	}
+	return ""
 }
 
 // summary is the highlighted limit on one line, for a terminal with no room
@@ -202,7 +203,7 @@ func (m QuotaModel) summary(r daemon.QuotaObservation) string {
 		parts = append(parts, "last check failed")
 	case quotaUnknown:
 		parts = append(parts, "no percentage reported")
-	default:
+	case quotaFresh, quotaOld:
 		parts = append(parts, fmt.Sprintf("%.0f%% used", *r.UsedPercent))
 		if resets, ok := resetOf(r); ok && resets.After(m.at) {
 			parts = append(parts, "resets in "+quotaSpan(resets.Sub(m.at)))

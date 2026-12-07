@@ -34,7 +34,6 @@ func wrapOrChunkLine(line string, width int) []string {
 			breaksNext := (wordWidth - 1) / width
 			if breaksNext < breaksHere {
 				rows = append(rows, "")
-				used = 0
 			}
 			wrapped := strings.Split(ansi.Hardwrap(rows[len(rows)-1]+word, width, true), "\n")
 			rows[len(rows)-1] = wrapped[0]
@@ -117,11 +116,12 @@ type chatLayout struct {
 func (m ChatModel) chatLayout() chatLayout {
 	l := chatLayout{transcriptTop: 2 + m.noticeChromeRows()}
 	extras := 0
-	if len(m.effortOptions) != 0 {
+	switch {
+	case len(m.effortOptions) != 0:
 		l.inputRows = 4 + m.effortVisibleRows()
-	} else if m.questions.focused() {
+	case m.questions.focused():
 		l.inputRows = len(m.questions.dockRows(m.chatWidth(), m.Height))
-	} else {
+	default:
 		width := m.chatWidth()
 		extras = m.chipHeight() + len(m.questions.stowedRows(width)) + len(m.direnvRows(width)) + len(m.movedRows(width)) + len(m.editRows(width))
 		l.editorHeight = m.promptHeight()

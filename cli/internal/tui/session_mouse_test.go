@@ -39,7 +39,11 @@ func TestSessionMouseOpensPaintedRow(t *testing.T) {
 			t.Fatal("no clickable sessions in list")
 		}
 		y := rapid.SampledFrom(ys).Draw(t, "display row")
-		label := frame[y][strings.Index(frame[y], "topic-"):][:8]
+		idx := strings.Index(frame[y], "topic-")
+		if idx < 0 {
+			t.Fatalf("row %d lost topic- label", y)
+		}
+		label := frame[y][idx:][:8]
 		click := tea.MouseClickMsg{Button: tea.MouseLeft, X: 5, Y: y}
 		m, _ = m.Update(click)
 		item, _ := m.Highlighted()

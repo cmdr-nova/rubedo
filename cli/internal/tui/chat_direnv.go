@@ -100,6 +100,7 @@ func (m *ChatModel) allowEnvrc() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		//nolint:gosec // G204: runs fixed direnv allow command on the user-approved workspace .envrc path
 		out, err := exec.CommandContext(ctx, "direnv", "allow", envrc).CombinedOutput()
 		if said := strings.TrimSpace(string(out)); err != nil && said != "" {
 			err = errors.New(said)

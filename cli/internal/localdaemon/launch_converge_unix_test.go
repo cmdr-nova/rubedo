@@ -31,22 +31,25 @@ import (
 
 func init() {
 	gatedStartup = func(home string) {
+		//nolint:gosec // G304: opens daemon.lock in test temp directory
 		file, err := os.OpenFile(filepath.Join(home, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
 		if err != nil {
 			panic(err)
 		}
 		lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart, Start: sqliteLockOffset + 2, Len: 510}
 		held := syscall.FcntlFlock(file.Fd(), syscall.F_SETLK, &lock) == nil
+		//nolint:gosec // G304: records startup attempts in test temp directory
 		attempts, err := os.OpenFile(filepath.Join(home, "attempts"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 		if err != nil {
 			panic(err)
 		}
-		fmt.Fprintln(attempts, os.Getpid(), held)
-		attempts.Close()
+		_, _ = fmt.Fprintln(attempts, os.Getpid(), held)
+		_ = attempts.Close()
 		if !held {
 			os.Exit(loginservice.ExitHomeInUse)
 		}
 		for {
+			//nolint:gosec // G703: polls release marker in test temp directory
 			if _, err := os.Stat(filepath.Join(home, "release")); err == nil {
 				break
 			}
@@ -160,6 +163,7 @@ func exits(pid int, limit time.Duration) bool {
 // attempts answers each daemon executed, and whether it took the home.
 func attempts(t *testing.T, home string) []attempt {
 	t.Helper()
+	//nolint:gosec // G304: reads startup attempts log inside test temp directory
 	data, err := os.ReadFile(filepath.Join(home, "attempts"))
 	if err != nil {
 		return nil

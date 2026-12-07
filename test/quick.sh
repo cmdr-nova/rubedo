@@ -14,6 +14,8 @@ source test/resources.sh
 nix fmt -- --fail-on-change --no-cache
 ty check --python "$ALBEDO_PHOTON_TEST_PYTHON"
 python3 test/lint_types.py
+vulture
+PYTHONPATH=python lint-imports --no-cache
 uv lock --check --offline --no-python-downloads --project python
 test/gleam-lint.sh
 python3 test/marmot.py --check
@@ -22,4 +24,14 @@ go -C cli/tools/apigen run . -check
 test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
 npm --prefix web run generate:check
 test/property_wrappers.py
-go -C cli vet ./...
+CGO_ENABLED=0 go -C cli vet ./...
+(cd cli && golangci-lint run ./internal/... ./cmd/... ./test/...)
+(cd cli/tools/apigen && golangci-lint run --config ../../.golangci.yml ./...)
+(
+  cd cli
+  out=$(CGO_ENABLED=0 deadcode -test ./internal/... ./cmd/...)
+  if [[ -n $out ]]; then
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+)

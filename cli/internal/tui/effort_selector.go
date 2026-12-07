@@ -62,11 +62,12 @@ func (m ChatModel) effortSelectorView() string {
 		choice := m.effortOptions[i]
 		label := reasoningName(choice)
 		preferred := reasoningEffort(m.effortDefaultChoice, m.effortDefault, m.effortProfile)
-		if choice == "inherit" {
+		switch {
+		case choice == "inherit":
 			label = "Provider default · level not reported"
-		} else if !slices.Contains(m.effortLevels, choice) && (choice != preferred || !m.usesAdapterEffortDefault()) {
+		case !slices.Contains(m.effortLevels, choice) && (choice != preferred || !m.usesAdapterEffortDefault()):
 			label += " · Unsupported"
-		} else if choice == preferred {
+		case choice == preferred:
 			label += " · Default"
 		}
 		marker, style := "  ", chrome.DefaultStyles.Muted

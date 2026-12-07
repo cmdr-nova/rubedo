@@ -65,9 +65,9 @@ func (connector *connector) Connect(ctx context.Context) (*daemon.Connection, er
 				if reason == "" {
 					reason = "service registration does not match this daemon"
 				}
-				fmt.Fprintf(connector.term.Err, "daemon service %s: %s; attaching without restarting the daemon\n", view.Unit.Name(), reason)
+				_, _ = fmt.Fprintf(connector.term.Err, "daemon service %s: %s; attaching without restarting the daemon\n", view.Unit.Name(), reason)
 			} else if !connector.acpMode && daemon.BuildMismatch(daemon.BuildIdentity{Build: view.Discovery.Snapshot.Build, Digest: view.Discovery.Snapshot.Digest}, selectedBuild(connector.options.ProjectRoot)) {
-				fmt.Fprintf(connector.term.Err, "daemon service %s runs a different build; the build its service would start may differ from this CLI. Restart with albedo daemon --stop, then albedo.\n", view.Unit.Name())
+				_, _ = fmt.Fprintf(connector.term.Err, "daemon service %s runs a different build; the build its service would start may differ from this CLI. Restart with albedo daemon --stop, then albedo.\n", view.Unit.Name())
 			}
 			connector.chosen, err = checkedConnection(daemon.Attach(ctx, view.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) {
 				return localdaemon.Rediscover(ctx, connector.options.HomeDir)
@@ -139,9 +139,9 @@ func (connector *connector) connectDirect(ctx context.Context, found localdaemon
 				// A gateway reconnects to the new daemon by itself, but it
 				// keeps its own binary; replace one from the old build too.
 				if replaced, webErr := cli.ReplaceStaleWeb(ctx, connector.options.ProjectRoot); webErr != nil {
-					fmt.Fprintf(connector.term.Err, "could not restart albedo web: %v\n", webErr)
+					_, _ = fmt.Fprintf(connector.term.Err, "could not restart albedo web: %v\n", webErr)
 				} else if replaced {
-					fmt.Fprintln(connector.term.Err, "Restarted albedo web on this build.")
+					_, _ = fmt.Fprintln(connector.term.Err, "Restarted albedo web on this build.")
 				}
 			}
 			return conn, err

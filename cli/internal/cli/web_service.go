@@ -22,9 +22,41 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 		if err := service.Stop(ctx); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "Stopped Albedo web. Its login service can start it again. To remove the service and clear saved networks, run albedo web --save without --allow.")
+		_, _ = fmt.Fprintln(out, "Stopped Albedo web. Its login service can start it again. To remove the service and clear saved networks, run albedo web --save without --allow.")
 		return nil
 	}
+	if err := prepareManagedWebOptions(cmd, service, &options, save, installed); err != nil {
+		return err
+	}
+	restart, err := managedWebNeedsRestart(service, save, rotate)
+	if err != nil {
+		return err
+	}
+	upgrade := checkManagedWebUpgrade(cmd, service, installed, restart)
+	if upgrade {
+		restart = true
+	}
+	conn, err := deps.Application.Connect(ctx)
+	if err != nil {
+		return err
+	}
+	if save {
+		forgotten, err := saveManagedWebAllow(ctx, conn, service, options.Allow, installed)
+		if err != nil {
+			return err
+		}
+		if forgotten {
+			_, _ = fmt.Fprintln(out, "Cleared the saved web networks.")
+			return nil
+		}
+	}
+	if err := applyManagedWebService(ctx, service, webGatewayArgs(options), save, installed, restart, rotate, upgrade); err != nil {
+		return err
+	}
+	return waitWebLinks(cmd, deps, noOpen)
+}
+
+func prepareManagedWebOptions(cmd *cobra.Command, service loginservice.WebUnit, options *webui.Options, save, installed bool) error {
 	if installed && !save && webListenerFlagsChanged(cmd) {
 		return errors.New("albedo web has a login service; use albedo web install to change its listener, or albedo web uninstall to remove it")
 	}
@@ -44,46 +76,10 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 		if err != nil {
 			return err
 		}
-		selection.apply(&options)
-		limitInheritedNoAuth(saved, &options, selection)
-		if err := validateWebListener(options); err != nil {
+		selection.apply(options)
+		limitInheritedNoAuth(saved, options, selection)
+		if err := validateWebListener(*options); err != nil {
 			return err
-		}
-	}
-	// A keyless gateway does not hold the key, so a new link alone needs no
-	// restart. The stored key is revoked either way.
-	restart := save || rotate
-	if rotate && !save {
-		saved, err := installedWebOptions(service)
-		if err != nil {
-			return err
-		}
-		if manifest, err := webui.ReadManifest(webui.ManifestPath()); err == nil && webui.ManifestAlive(manifest) {
-			if err := provenKeyless(manifest); err != nil {
-				return err
-			}
-			restart = !manifest.NoAuth
-		} else {
-			restart = !explicitlyKeyless(saved)
-		}
-	}
-	// A gateway from another build restarts when the service starts this
-	// installation. A service that starts another one would start the same
-	// build again.
-	// The restart is checked first and verified after (restartStaleService).
-	upgrade := false
-	if installed && !restart && service.StartsThisInstallation() {
-		if manifest, err := webui.ReadManifest(webui.ManifestPath()); err == nil && webui.ManifestAlive(manifest) {
-			switch {
-			case staleGateway(manifest, "") && manifest.Mode != webui.LaunchDetached && manifest.Mode != webui.LaunchForeground:
-				if err = prepareServiceRestart(ctx, service, manifest); err != nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), err)
-				} else {
-					restart, upgrade = true, true
-				}
-			case stuckGateway(manifest, ""):
-				fmt.Fprintf(cmd.ErrOrStderr(), "albedo web is running an older build; run %s\n", serviceByHand(service))
-			}
 		}
 	}
 	for _, text := range options.Allow {
@@ -91,55 +87,96 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 			return err
 		}
 	}
-	conn, err := deps.Application.Connect(ctx)
+	return nil
+}
+
+// managedWebNeedsRestart reports whether the managed service should restart.
+// A keyless gateway does not hold the key, so a new link alone needs no
+// restart. The stored key is revoked either way.
+func managedWebNeedsRestart(service loginservice.WebUnit, save, rotate bool) (bool, error) {
+	if !rotate || save {
+		return save || rotate, nil
+	}
+	saved, err := installedWebOptions(service)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if save {
-		settings, settingsErr := daemon.GetSettings(ctx, conn)
-		if settingsErr != nil {
-			return settingsErr
+	if manifest, err := webui.ReadManifest(webui.ManifestPath()); err == nil && webui.ManifestAlive(manifest) {
+		if err := provenKeyless(manifest); err != nil {
+			return false, err
 		}
-		if err = daemon.SaveWebAllow(ctx, conn, settings.UI.ETag, options.Allow); err != nil {
-			return fmt.Errorf("cannot save the allowed networks: %w", err)
+		return !manifest.NoAuth, nil
+	}
+	return !explicitlyKeyless(saved), nil
+}
+
+// checkManagedWebUpgrade reports whether a gateway from another build should be
+// restarted because the service starts this installation.
+// The restart is checked first and verified after (restartStaleService).
+func checkManagedWebUpgrade(cmd *cobra.Command, service loginservice.WebUnit, installed, restart bool) bool {
+	if !installed || restart || !service.StartsThisInstallation() {
+		return false
+	}
+	manifest, err := webui.ReadManifest(webui.ManifestPath())
+	if err != nil || !webui.ManifestAlive(manifest) {
+		return false
+	}
+	switch {
+	case staleGateway(manifest, "") && manifest.Mode != webui.LaunchDetached && manifest.Mode != webui.LaunchForeground:
+		if err = prepareServiceRestart(cmd.Context(), service, manifest); err != nil {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), err)
+			return false
 		}
-		if installed && len(options.Allow) == 0 {
-			if err = service.Remove(ctx); err != nil {
-				return err
-			}
-		} else if manifest, readErr := webui.ReadManifest(webui.ManifestPath()); !installed && readErr == nil && webui.ManifestAlive(manifest) {
-			if exited, stopErr := stopGateway(manifest); !exited {
-				return stopErr
-			}
+		return true
+	case stuckGateway(manifest, ""):
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "albedo web is running an older build; run %s\n", serviceByHand(service))
+	}
+	return false
+}
+
+func saveManagedWebAllow(ctx context.Context, conn *daemon.Connection, service loginservice.WebUnit, allow []string, installed bool) (bool, error) {
+	settings, settingsErr := daemon.GetSettings(ctx, conn)
+	if settingsErr != nil {
+		return false, settingsErr
+	}
+	if err := daemon.SaveWebAllow(ctx, conn, settings.UI.ETag, allow); err != nil {
+		return false, fmt.Errorf("cannot save the allowed networks: %w", err)
+	}
+	if installed && len(allow) == 0 {
+		if err := service.Remove(ctx); err != nil {
+			return false, err
 		}
-		if len(options.Allow) == 0 {
-			fmt.Fprintln(out, "Cleared the saved web networks.")
-			return nil
+	} else if manifest, readErr := webui.ReadManifest(webui.ManifestPath()); !installed && readErr == nil && webui.ManifestAlive(manifest) {
+		if exited, stopErr := stopGateway(manifest); !exited {
+			return false, stopErr
 		}
 	}
+	return len(allow) == 0, nil
+}
+
+func applyManagedWebService(ctx context.Context, service loginservice.WebUnit, args []string, save, installed, restart, rotate, upgrade bool) error {
 	// Keep the registration present across reconfiguration. A failed restart
 	// can be retried through the same native service.
-	args := webGatewayArgs(options)
 	if save && installed {
-		if err = service.Refresh(ctx, args...); err != nil {
+		if err := service.Refresh(ctx, args...); err != nil {
 			return err
 		}
 	}
 	if installed && restart {
-		if err = service.Stop(ctx); err != nil {
+		if err := service.Stop(ctx); err != nil {
 			return err
 		}
 	}
 	if rotate {
-		if err = os.Remove(webui.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := removeStoredWebKey(); err != nil {
 			return err
 		}
 	}
 	if save && !installed {
-		if err = service.Install(ctx, args...); err != nil {
+		if err := service.Install(ctx, args...); err != nil {
 			return err
 		}
-	} else if err = service.Start(ctx); err != nil {
+	} else if err := service.Start(ctx); err != nil {
 		return err
 	}
 	if upgrade {
@@ -147,11 +184,9 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 		if err != nil {
 			return err
 		}
-		if err = checkUpgraded(replacement, "", serviceByHand(service)); err != nil {
-			return err
-		}
+		return checkUpgraded(replacement, "", serviceByHand(service))
 	}
-	return waitWebLinks(cmd, deps, noOpen)
+	return nil
 }
 
 // Declared registrations remain loaded. Stop the verified gateway cleanly so
@@ -168,7 +203,7 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 			if err = provenKeyless(manifest); err != nil {
 				return err
 			}
-			if err = os.Remove(webui.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err = removeStoredWebKey(); err != nil {
 				return err
 			}
 		}
@@ -190,7 +225,7 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 		if stop {
 			return nil
 		}
-		if err = os.Remove(webui.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err = removeStoredWebKey(); err != nil {
 			return err
 		}
 	}
@@ -199,14 +234,15 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 	}
 	return waitWebLinks(cmd, deps, noOpen)
 }
+
 func waitWebLinks(cmd *cobra.Command, deps Dependencies, noOpen bool) error {
 	out := cmd.OutOrStdout()
 	manifest, err := waitWebManifest(cmd.Context())
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Albedo web is running through its login service.")
-	fmt.Fprint(out, loginservice.LingerNote(cmd.Context()))
+	_, _ = fmt.Fprintln(out, "Albedo web is running through its login service.")
+	_, _ = fmt.Fprint(out, loginservice.LingerNote(cmd.Context()))
 	return printRunningWebLinks(cmd, deps, manifest, noOpen)
 }
 

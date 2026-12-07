@@ -2,6 +2,7 @@ package agents
 
 import (
 	"hash/fnv"
+	"math"
 	"slices"
 	"time"
 
@@ -37,52 +38,66 @@ func hashOf(s string) uint32 {
 
 func hueFor(id string) chrome.RGB {
 	hues := chrome.AgentColors().Hues
-	return hues[hashOf(id)%uint32(len(hues))]
+	n := len(hues)
+	if n <= 0 || n > math.MaxUint32 {
+		return chrome.RGB{}
+	}
+	return hues[hashOf(id)%uint32(n)]
 }
 
 // apply folds one bus event into the view; true when the tree changed shape.
-func (m *Model) apply(event daemon.AgentEvent) (reshaped bool) {
-	kind := event.Type
+func (m *Model) apply(event daemon.AgentEvent) bool {
+	switch event.Type {
+	case daemon.AgentMail:
+		m.applyMail(event)
+		return false
+	case daemon.AgentActivity:
+		return m.applyActivity(event)
+	case daemon.AgentReady, daemon.AgentReset, daemon.AgentOverflow, daemon.AgentInvalidate:
+		return false
+	default:
+		return false
+	}
+}
+
+func (m *Model) applyMail(event daemon.AgentEvent) {
+	if event.MailID != "" {
+		if slices.Contains(m.seenMail, event.MailID) {
+			return
+		}
+		m.seenMail = capped(append(m.seenMail, event.MailID), 256)
+	}
+	from, to := event.From, event.To
+	fromName := event.FromName
+	changed := false
+	ensure := func(nodeID, name string) {
+		if _, ok := m.nodes[nodeID]; !ok {
+			m.node(nodeID, name).peer = true
+			changed = true
+		}
+	}
+	ensure(to, "")
+	source := agentsYou
+	if from != "" {
+		ensure(from, fromName)
+		source = from
+	}
+	if changed {
+		m.layout()
+	}
+	bytes, label := event.Bytes, event.Kind
+	addMail := func(nodeID string, incoming bool, who string) {
+		if n := m.nodes[nodeID]; n != nil {
+			n.mail = capped(append(n.mail, agentMail{incoming: incoming, who: who, kind: label}), 12)
+		}
+	}
+	addMail(to, true, m.label(source, fromName))
+	addMail(source, false, m.label(to, ""))
+	m.send(source, to, max(1, bytes))
+}
+
+func (m *Model) applyActivity(event daemon.AgentEvent) (reshaped bool) {
 	id := event.Session
-	if kind == daemon.AgentMail {
-		if event.MailID != "" {
-			if slices.Contains(m.seenMail, event.MailID) {
-				return false
-			}
-			m.seenMail = capped(append(m.seenMail, event.MailID), 256)
-		}
-		from, to := event.From, event.To
-		fromName := event.FromName
-		changed := false
-		ensure := func(nodeID, name string) {
-			if _, ok := m.nodes[nodeID]; !ok {
-				m.node(nodeID, name).peer = true
-				changed = true
-			}
-		}
-		ensure(to, "")
-		source := agentsYou
-		if from != "" {
-			ensure(from, fromName)
-			source = from
-		}
-		if changed {
-			m.layout()
-		}
-		bytes, label := event.Bytes, event.Kind
-		addMail := func(nodeID string, incoming bool, who string) {
-			if n := m.nodes[nodeID]; n != nil {
-				n.mail = capped(append(n.mail, agentMail{incoming: incoming, who: who, kind: label}), 12)
-			}
-		}
-		addMail(to, true, m.label(source, fromName))
-		addMail(source, false, m.label(to, ""))
-		m.send(source, to, max(1, bytes))
-		return false
-	}
-	if kind != daemon.AgentActivity {
-		return false
-	}
 	n, ok := m.nodes[id]
 	if !ok {
 		return false
@@ -101,6 +116,14 @@ func (m *Model) apply(event daemon.AgentEvent) (reshaped bool) {
 	if event.Cursor != nil && n.cursor != nil && event.Cursor.Generation == n.cursor.Generation && event.Cursor.Sequence <= n.cursor.Sequence {
 		return false
 	}
+	m.applyActivityState(n, event)
+	m.applyActivityLines(n, event)
+	m.applyActivityPackets(n, id, event.Activity)
+	n.revision++
+	return false
+}
+
+func (m *Model) applyActivityState(n *agentNode, event daemon.AgentEvent) {
 	n.currentRequest, n.latestProgress = "", ""
 	if event.Activity.CurrentRequest != nil {
 		n.currentRequest = event.Activity.CurrentRequest.Text
@@ -116,6 +139,9 @@ func (m *Model) apply(event daemon.AgentEvent) (reshaped bool) {
 	delta := max(0, int(event.Activity.OutputUTF8Bytes)-n.outputBytes)
 	n.rate += float64(delta)
 	n.outputBytes = int(event.Activity.OutputUTF8Bytes)
+}
+
+func (m *Model) applyActivityLines(n *agentNode, event daemon.AgentEvent) {
 	n.tail, n.preview = agentTail{}, agentTail{}
 	n.lineKind = tailText
 	n.progressByCallID = nil
@@ -140,20 +166,21 @@ func (m *Model) apply(event daemon.AgentEvent) (reshaped bool) {
 			n.lineKind = tailCode
 		}
 	}
-	if input := event.Activity.LatestInput; input != nil && input.InputID != n.latestInput {
+}
+
+func (m *Model) applyActivityPackets(n *agentNode, id string, activity *daemon.Activity) {
+	if input := activity.LatestInput; input != nil && input.InputID != n.latestInput {
 		if n.latestInput != "" && daemon.InputSource(input.Source).FromPerson() {
 			m.send(agentsYou, id, max(1, int(input.Bytes)))
 		}
 		n.latestInput = input.InputID
 	}
-	if answer := event.Activity.LatestAnswer; answer != nil && answer.MessageID != n.latestAnswer {
+	if answer := activity.LatestAnswer; answer != nil && answer.MessageID != n.latestAnswer {
 		if n.latestAnswer != "" && n.parent == "" && !n.peer {
 			m.send(id, agentsYou, max(1, int(answer.Bytes)))
 		}
 		n.latestAnswer = answer.MessageID
 	}
-	n.revision++
-	return false
 }
 
 func (m *Model) rememberProgress(node *agentNode, progress *daemon.ToolProgress) {

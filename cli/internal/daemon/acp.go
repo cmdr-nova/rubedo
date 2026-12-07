@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 
@@ -48,7 +49,7 @@ func CreateACPSession(ctx context.Context, conn *Connection, token string, reque
 		if err == nil {
 			return id, nil
 		}
-		if _, ok := err.(*UncertainOutcomeError); !ok {
+		if _, ok := errors.AsType[*UncertainOutcomeError](err); !ok {
 			return "", err
 		}
 	}

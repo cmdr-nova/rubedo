@@ -70,8 +70,7 @@ func readPairingInvitations(t *testing.T) pairingInvitations {
 }
 
 func refusedField(err error) string {
-	var field invitationField
-	if errors.As(err, &field) {
+	if field, ok := errors.AsType[invitationField](err); ok {
 		return string(field)
 	}
 	return ""

@@ -87,17 +87,37 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 	if err := ctx.Err(); err != nil {
 		return Discovery{}, err
 	}
-	fail := func(kind LocalErrorKind, cause error) (Discovery, error) {
-		return Discovery{}, &LocalError{Kind: kind, HomeDir: homeDir, Cause: cause}
+	snapshot, exists, err := readDiscoverySnapshot(homeDir)
+	if err != nil {
+		return Discovery{}, err
 	}
+	if !exists {
+		return Discovery{Kind: Absent}, nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, discoveryProbeTimeout)
+	connection := daemon.NewConnection(snapshot, nil)
+	server, err := daemon.ProbeServer(probeCtx, connection)
+	connection.HTTPClient().CloseIdleConnections()
+	cancel()
+	if err != nil {
+		return classifyProbeError(ctx, homeDir, snapshot, err)
+	}
+	return verifyDiscoveredServer(homeDir, snapshot, server)
+}
+
+func readDiscoverySnapshot(homeDir string) (daemon.ConnectionSnapshot, bool, error) {
+	fail := func(kind LocalErrorKind, cause error) (daemon.ConnectionSnapshot, bool, error) {
+		return daemon.ConnectionSnapshot{}, false, &LocalError{Kind: kind, HomeDir: homeDir, Cause: cause}
+	}
+	//nolint:gosec // G304: reads daemon.json in configured Albedo home directory
 	file, err := os.Open(filepath.Join(homeDir, "daemon.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return Discovery{Kind: Absent}, nil
+		return daemon.ConnectionSnapshot{}, false, nil
 	}
 	if err != nil {
 		return fail(DiscoveryUnavailable, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, 64*1024+1))
 	if err != nil {
 		return fail(DiscoveryUnavailable, err)
@@ -112,34 +132,37 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 	if snapshot.Pid <= 0 || snapshot.Port < 1 || snapshot.Port > 65535 || snapshot.Token == "" || snapshot.Version <= 0 {
 		return fail(InvalidDiscovery, errors.New("daemon.json requires a positive PID, valid port, token and protocol version"))
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, discoveryProbeTimeout)
-	connection := daemon.NewConnection(snapshot, nil)
-	server, err := daemon.ProbeServer(probeCtx, connection)
-	connection.HTTPClient().CloseIdleConnections()
-	cancel()
-	if err != nil {
-		if ctx.Err() != nil {
-			return Discovery{}, ctx.Err()
+	return snapshot, true, nil
+}
+
+func classifyProbeError(ctx context.Context, homeDir string, snapshot daemon.ConnectionSnapshot, err error) (Discovery, error) {
+	if ctx.Err() != nil {
+		return Discovery{}, ctx.Err()
+	}
+	if endpointGone(err) || recordedDaemonGone(homeDir, snapshot.Pid) {
+		return Discovery{Kind: Stale, Snapshot: snapshot}, nil
+	}
+	if api, ok := errors.AsType[*daemon.APIError](err); ok {
+		if api.DaemonRestarting() {
+			return Discovery{Kind: Stopping, Snapshot: snapshot}, nil
 		}
-		if endpointGone(err) || recordedDaemonGone(homeDir, snapshot.Pid) {
-			return Discovery{Kind: Stale, Snapshot: snapshot}, nil
+		if api.StatusCode == http.StatusUnauthorized || api.StatusCode == http.StatusForbidden {
+			return Discovery{Snapshot: snapshot}, &LocalError{Kind: AuthenticationFailed, HomeDir: homeDir, Cause: err}
 		}
-		if api, ok := errors.AsType[*daemon.APIError](err); ok {
-			if api.DaemonRestarting() {
-				return Discovery{Kind: Stopping, Snapshot: snapshot}, nil
-			}
-			if api.StatusCode == http.StatusUnauthorized || api.StatusCode == http.StatusForbidden {
-				return Discovery{Snapshot: snapshot}, &LocalError{Kind: AuthenticationFailed, HomeDir: homeDir, Cause: err}
-			}
-			if api.StatusCode == http.StatusNotFound && snapshot.Version != daemon.ProtocolVersion {
-				return fail(IncompatibleDaemon, &daemon.CompatibilityError{Version: snapshot.Version})
-			}
-			return Discovery{Snapshot: snapshot}, &LocalError{Kind: UnhealthyDaemon, HomeDir: homeDir, Cause: err}
+		if api.StatusCode == http.StatusNotFound && snapshot.Version != daemon.ProtocolVersion {
+			return Discovery{}, &LocalError{Kind: IncompatibleDaemon, HomeDir: homeDir, Cause: &daemon.CompatibilityError{Version: snapshot.Version}}
 		}
-		if _, ok := errors.AsType[*daemon.ProtocolError](err); ok {
-			return fail(UnhealthyDaemon, err)
-		}
-		return fail(UnreachableDaemon, err)
+		return Discovery{Snapshot: snapshot}, &LocalError{Kind: UnhealthyDaemon, HomeDir: homeDir, Cause: err}
+	}
+	if _, ok := errors.AsType[*daemon.ProtocolError](err); ok {
+		return Discovery{}, &LocalError{Kind: UnhealthyDaemon, HomeDir: homeDir, Cause: err}
+	}
+	return Discovery{}, &LocalError{Kind: UnreachableDaemon, HomeDir: homeDir, Cause: err}
+}
+
+func verifyDiscoveredServer(homeDir string, snapshot daemon.ConnectionSnapshot, server daemon.ServerInfo) (Discovery, error) {
+	fail := func(kind LocalErrorKind, cause error) (Discovery, error) {
+		return Discovery{}, &LocalError{Kind: kind, HomeDir: homeDir, Cause: cause}
 	}
 	if server.Protocol != snapshot.Version || (server.Build != "" && server.Build != snapshot.Build) ||
 		(server.Digest != "" && snapshot.Digest != "" && server.Digest != snapshot.Digest) {
@@ -157,7 +180,7 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 	}
 	snapshot.InstanceID, snapshot.Digest = server.InstanceID, server.Digest
 	discovery := Discovery{Kind: Running, Snapshot: snapshot, Server: server}
-	err = daemon.CheckCompatible(server)
+	err := daemon.CheckCompatible(server)
 	if api, ok := errors.AsType[*daemon.APIError](err); ok && api.Code == "server_draining" {
 		discovery.Kind = Stopping
 		return discovery, nil
@@ -223,6 +246,7 @@ func resolveDaemonExecutable(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot run ALBEDO_DAEMON (%q): %w", path, err)
 	}
+	//nolint:gosec // G703: stats absolute executable path validated via exec.LookPath
 	info, err := os.Stat(resolved)
 	if err != nil {
 		return "", err
@@ -255,6 +279,7 @@ func LocalCommand(ctx context.Context, options LocalOptions, args ...string) (*e
 	if err != nil {
 		return nil, err
 	}
+	//nolint:gosec // G204: launches validated local daemon or server executable
 	cmd := exec.CommandContext(ctx, executable, args...)
 
 	for _, entry := range os.Environ() {
@@ -361,11 +386,12 @@ func watchStartupFrom(home string, mark LogStart) startupProgress {
 
 // logSince is up to 4 KiB of the log written from offset on, trimmed.
 func logSince(logPath string, offset int64) string {
+	//nolint:gosec // G304: reads daemon.log in configured Albedo home directory
 	file, err := os.Open(logPath)
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if _, err = file.Seek(offset, io.SeekStart); err != nil {
 		return ""
 	}
@@ -413,6 +439,7 @@ func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 	if err := os.MkdirAll(homeDir, 0700); err != nil {
 		return nil, err
 	}
+	//nolint:gosec // G304: opens launcher.lock in configured Albedo home directory
 	file, err := os.OpenFile(filepath.Join(homeDir, "launcher.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
@@ -420,23 +447,23 @@ func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 	progress := watchStartup(homeDir)
 	for {
 		if err := ctx.Err(); err != nil {
-			file.Close()
+			_ = file.Close()
 			return nil, err
 		}
 		acquired, err := tryLauncherLock(file)
 		if err != nil {
-			file.Close()
+			_ = file.Close()
 			return nil, err
 		}
 		if acquired {
 			return file, nil
 		}
 		if progress.stalled() {
-			file.Close()
+			_ = file.Close()
 			return nil, fmt.Errorf("launcher made no startup log progress for %s; check %s before retrying: %w", startupDelay(startupIdleTimeout), progress.logPath, context.DeadlineExceeded)
 		}
 		if err := waitForPoll(ctx); err != nil {
-			file.Close()
+			_ = file.Close()
 			return nil, err
 		}
 	}
@@ -484,7 +511,7 @@ func launchHome(parent context.Context, options LocalOptions, approved *daemon.C
 	if err != nil {
 		return nil, &LocalError{Kind: LauncherLockFailure, HomeDir: home, Cause: err}
 	}
-	defer lock.Close() // Closing releases the advisory lock; its inode persists.
+	defer func() { _ = lock.Close() }() // Closing releases the advisory lock; its inode persists.
 	if err := checkDirectLaunch(lockCtx, home); err != nil {
 		return nil, err
 	}
@@ -493,59 +520,73 @@ func launchHome(parent context.Context, options LocalOptions, approved *daemon.C
 	discovery, discoveryErr := Discover(ctx, home)
 	var dead daemon.ConnectionSnapshot
 	if approved == nil {
-		for {
-			if discoveryErr != nil {
-				return nil, discoveryErr
-			}
-			if discovery.Kind == Running {
-				connection, err := daemon.Attach(ctx, discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, home) })
-				if err == nil || !restartingEndpoint(err) {
-					return connection, err
-				}
-			} else if discovery.Kind == Absent || discovery.Kind == Stale && !ownsHome(home, discovery.Snapshot.Pid) {
-				dead = discovery.Snapshot
-				break
-			}
-			if err := waitForPoll(ctx); err != nil {
-				return nil, &LocalError{
-					Kind: HomeInUse, HomeDir: home,
-					Cause: fmt.Errorf("previous daemon %d has not released its home; check %s: %w",
-						discovery.Snapshot.Pid, filepath.Join(home, "daemon.log"), err),
-				}
-			}
-			discovery, discoveryErr = Discover(ctx, home)
+		var existing *daemon.Connection
+		existing, dead, err = awaitHomeFreeOrAttach(ctx, home, discovery, discoveryErr)
+		if err != nil || existing != nil {
+			return existing, err
 		}
 	} else {
-		var compatible *daemon.CompatibilityError
-		if discoveryErr != nil && !errors.As(discoveryErr, &compatible) {
-			return nil, discoveryErr
-		}
-		if discovery.Kind != Running || discovery.Snapshot != *approved {
-			return nil, &LocalError{Kind: TargetChanged, HomeDir: home, Cause: errors.New("the daemon changed after approval; review the current daemon before restarting")}
-		}
-		if discovery.Server.Protocol != daemon.ProtocolVersion {
-			return nil, &daemon.CompatibilityError{Version: discovery.Server.Protocol}
-		}
-		connection := daemon.NewConnection(discovery.Snapshot, nil)
-		stopErr := daemon.StopDaemon(ctx, connection, false)
-		connection.HTTPClient().CloseIdleConnections()
-		if stopErr != nil {
-			return nil, stopErr
-		}
-		for ownsHome(home, discovery.Snapshot.Pid) {
-			if err := waitForPoll(ctx); err != nil {
-				return nil, err
-			}
-		}
-		current, err := Discover(ctx, home)
-		if err != nil {
+		if err = stopApprovedForUpgrade(ctx, home, *approved, discovery, discoveryErr); err != nil {
 			return nil, err
-		}
-		if current.Kind == Running {
-			return nil, &LocalError{Kind: TargetChanged, HomeDir: home, Cause: errors.New("another daemon started during shutdown")}
 		}
 	}
 	return startLocal(parent, cmd, options, dead)
+}
+
+func awaitHomeFreeOrAttach(ctx context.Context, home string, discovery Discovery, discoveryErr error) (*daemon.Connection, daemon.ConnectionSnapshot, error) {
+	for {
+		if discoveryErr != nil {
+			return nil, daemon.ConnectionSnapshot{}, discoveryErr
+		}
+		if discovery.Kind == Running {
+			connection, err := daemon.Attach(ctx, discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, home) })
+			if err == nil || !restartingEndpoint(err) {
+				return connection, daemon.ConnectionSnapshot{}, err
+			}
+		} else if discovery.Kind == Absent || discovery.Kind == Stale && !ownsHome(home, discovery.Snapshot.Pid) {
+			return nil, discovery.Snapshot, nil
+		}
+		if err := waitForPoll(ctx); err != nil {
+			return nil, daemon.ConnectionSnapshot{}, &LocalError{
+				Kind: HomeInUse, HomeDir: home,
+				Cause: fmt.Errorf("previous daemon %d has not released its home; check %s: %w",
+					discovery.Snapshot.Pid, filepath.Join(home, "daemon.log"), err),
+			}
+		}
+		discovery, discoveryErr = Discover(ctx, home)
+	}
+}
+
+func stopApprovedForUpgrade(ctx context.Context, home string, approved daemon.ConnectionSnapshot, discovery Discovery, discoveryErr error) error {
+	var compatible *daemon.CompatibilityError
+	if discoveryErr != nil && !errors.As(discoveryErr, &compatible) {
+		return discoveryErr
+	}
+	if discovery.Kind != Running || discovery.Snapshot != approved {
+		return &LocalError{Kind: TargetChanged, HomeDir: home, Cause: errors.New("the daemon changed after approval; review the current daemon before restarting")}
+	}
+	if discovery.Server.Protocol != daemon.ProtocolVersion {
+		return &daemon.CompatibilityError{Version: discovery.Server.Protocol}
+	}
+	connection := daemon.NewConnection(discovery.Snapshot, nil)
+	stopErr := daemon.StopDaemon(ctx, connection, false)
+	connection.HTTPClient().CloseIdleConnections()
+	if stopErr != nil {
+		return stopErr
+	}
+	for ownsHome(home, discovery.Snapshot.Pid) {
+		if err := waitForPoll(ctx); err != nil {
+			return err
+		}
+	}
+	current, err := Discover(ctx, home)
+	if err != nil {
+		return err
+	}
+	if current.Kind == Running {
+		return &LocalError{Kind: TargetChanged, HomeDir: home, Cause: errors.New("another daemon started during shutdown")}
+	}
+	return nil
 }
 
 // startLocal waits for the daemon it started to publish a record. dead is the
@@ -564,23 +605,27 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 	detach(cmd)
 	passFileLimit()
 	if err := ctx.Err(); err != nil {
-		logFile.Close()
+		_ = logFile.Close()
 		return nil, err
 	}
 	// A standby of this build becomes the daemon; anything else boots cold.
 	handover, exited, warm := handOver(options, cmd, logFile)
 	if warm {
-		defer handover.Close()
+		defer func() { _ = handover.Close() }()
 	} else if err := cmd.Start(); err != nil {
-		logFile.Close()
+		_ = logFile.Close()
 		return nil, err
 	}
-	logFile.Close()
+	_ = logFile.Close()
 	if !warm {
 		started := make(chan error, 1)
 		go func() { started <- cmd.Wait() }()
 		exited = started
 	}
+	return awaitLocalStartup(ctx, parent, options, dead, logPath, logStart, exited)
+}
+
+func awaitLocalStartup(ctx, parent context.Context, options LocalOptions, dead daemon.ConnectionSnapshot, logPath string, logStart int64, exited <-chan error) (*daemon.Connection, error) {
 	contended := false
 	progress := watchStartup(options.HomeDir)
 	progress.logSize = logStart
@@ -589,19 +634,8 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 		if err == nil && discovery.Kind == Running {
 			return daemon.Attach(ctx, discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, options.HomeDir) })
 		}
-		if err != nil && ctx.Err() == nil {
-			var local *LocalError
-			var api *daemon.APIError
-			unreachable := errors.As(err, &local) && local.Kind == UnreachableDaemon
-			// The replacement or its webhook intake may already hold the dead
-			// daemon's port before the replacement publishes its own record.
-			unreachable = unreachable || local != nil &&
-				(local.Kind == AuthenticationFailed || local.Kind == InvalidDiscovery || local.Kind == UnhealthyDaemon) &&
-				dead.Pid != 0 && discovery.Snapshot == dead
-			starting := errors.As(err, &api) && api.DaemonRestarting()
-			if !unreachable && !starting {
-				return nil, err
-			}
+		if err != nil && ctx.Err() == nil && !isTransientStartupError(err, discovery, dead) {
+			return nil, err
 		}
 		select {
 		case waitErr := <-exited:
@@ -622,6 +656,22 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 			}
 		}
 	}
+}
+
+func isTransientStartupError(err error, discovery Discovery, dead daemon.ConnectionSnapshot) bool {
+	if local, ok := errors.AsType[*LocalError](err); ok {
+		if local.Kind == UnreachableDaemon {
+			return true
+		}
+		// The replacement or its webhook intake may already hold the dead
+		// daemon's port before the replacement publishes its own record.
+		if (local.Kind == AuthenticationFailed || local.Kind == InvalidDiscovery || local.Kind == UnhealthyDaemon) &&
+			dead.Pid != 0 && discovery.Snapshot == dead {
+			return true
+		}
+	}
+	api, ok := errors.AsType[*daemon.APIError](err)
+	return ok && api.DaemonRestarting()
 }
 
 // standbyExit is a handed-over daemon's end, as its handover socket reports it.

@@ -49,5 +49,6 @@ func Serve(ctx context.Context, options LocalOptions) error {
 		return err
 	}
 	passFileLimit()
+	//nolint:gosec // G204: execs validated daemon launcher executable
 	return syscall.Exec(cmd.Path, cmd.Args, environment)
 }

@@ -256,64 +256,67 @@ func (m CapabilityPageModel) Update(msg tea.Msg) (CapabilityPageModel, tea.Cmd) 
 		m.SessionETag, m.GlobalETag, m.MCPETag = msg.SessionETag, msg.GlobalETag, msg.MCPETag
 		m.refreshRows()
 		return m, nil
-
 	case capabilitySavedMsg:
-		if msg.Gen == m.Generation {
-			if apiErr, ok := errors.AsType[*daemon.APIError](msg.Err); ok && apiErr.Code == "catalog_changed" {
-				m.Saving, m.Loading, m.Error = false, true, ""
-				m.confirm.Dismiss()
-				m.Notice, m.noticeWarns = "The list changed. Review it before trying again.", true
-				m.Generation = nextPageGeneration()
-				return m, m.loadCmd(m.Generation)
-			}
-		}
-		if !m.settle(msg.Gen, msg.Err, &m.Saving) {
-			m.confirm.Failed = msg.Gen == m.Generation
-			return m, nil
-		}
-		m.Form = nil
-		m.confirm.Dismiss()
-		m.Notice = cmp.Or(msg.Notice, "Saved. Reload the session to apply the selection.")
-		m.noticeWarns = msg.Warns
-		m.Loading, m.Generation = true, nextPageGeneration()
-		return m, tea.Batch(m.loadCmd(m.Generation), func() tea.Msg { return CapabilityPageChangedMsg{} })
-
+		return m.handleSaved(msg)
 	case mcpSignInStartedMsg:
 		return m.signInStarted(msg)
-
 	case mcpSignInPolledMsg:
 		return m.signInPolled(msg)
-
 	case tea.PasteMsg:
 		if m.Form == nil || m.Saving {
 			return m, nil
 		}
 		_, cmd := m.Form.update(msg)
 		return m, cmd
-
 	case tea.KeyPressMsg:
-		switch {
-		case m.confirm.Asking() && !m.Saving:
-			if m.confirm.Key(msg) {
-				return m.confirmed()
-			}
-			if !m.confirm.Asking() {
-				m.Error = ""
-			}
-			return m, nil
-		case m.Form != nil:
-			return m.formKey(msg)
-		case m.SignIn != nil && msg.String() == "esc":
-			return m.cancelSignIn()
-		case msg.String() == "esc" || msg.String() == "ctrl+c" || (msg.String() == "ctrl+d" && m.Kind != "mcp"):
-			return m, func() tea.Msg { return CapabilityPageDoneMsg{} }
-		case m.Loading || m.Saving:
-			return m, nil
-		}
-		return m.listKey(msg)
+		return m.keyPress(msg)
 	}
 	cmd := m.update(msg)
 	return m, cmd
+}
+
+func (m CapabilityPageModel) handleSaved(msg capabilitySavedMsg) (CapabilityPageModel, tea.Cmd) {
+	if msg.Gen == m.Generation {
+		if apiErr, ok := errors.AsType[*daemon.APIError](msg.Err); ok && apiErr.Code == "catalog_changed" {
+			m.Saving, m.Loading, m.Error = false, true, ""
+			m.confirm.Dismiss()
+			m.Notice, m.noticeWarns = "The list changed. Review it before trying again.", true
+			m.Generation = nextPageGeneration()
+			return m, m.loadCmd(m.Generation)
+		}
+	}
+	if !m.settle(msg.Gen, msg.Err, &m.Saving) {
+		m.confirm.Failed = msg.Gen == m.Generation
+		return m, nil
+	}
+	m.Form = nil
+	m.confirm.Dismiss()
+	m.Notice = cmp.Or(msg.Notice, "Saved. Reload the session to apply the selection.")
+	m.noticeWarns = msg.Warns
+	m.Loading, m.Generation = true, nextPageGeneration()
+	return m, tea.Batch(m.loadCmd(m.Generation), func() tea.Msg { return CapabilityPageChangedMsg{} })
+}
+
+func (m CapabilityPageModel) keyPress(msg tea.KeyPressMsg) (CapabilityPageModel, tea.Cmd) {
+	switch {
+	case m.confirm.Asking() && !m.Saving:
+		if m.confirm.Key(msg) {
+			return m.confirmed()
+		}
+		if !m.confirm.Asking() {
+			m.Error = ""
+		}
+		return m, nil
+	case m.Form != nil:
+		return m.formKey(msg)
+	case m.SignIn != nil && msg.String() == "esc":
+		return m.cancelSignIn()
+	case msg.String() == "esc" || msg.String() == "ctrl+c" || (msg.String() == "ctrl+d" && m.Kind != "mcp"):
+		return m, func() tea.Msg { return CapabilityPageDoneMsg{} }
+	case m.Loading || m.Saving:
+		return m, nil
+	}
+	return m.listKey(msg)
 }
 
 // formKey routes keys to the open form; esc closes it without saving.
@@ -340,44 +343,24 @@ func (m CapabilityPageModel) formKey(msg tea.KeyPressMsg) (CapabilityPageModel, 
 // listKey acts on the highlighted row, or hands the key to the filter. The
 // ctrl+o add key is the only one that differs from the shared list keys.
 func (m CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel, tea.Cmd) {
-	mcp := m.Kind == "mcp"
+	key := msg.String()
 	item, ok := m.current()
-	switch msg.String() {
+	if m.Kind == "mcp" {
+		if next, cmd, handled := m.mcpListKey(key, item, ok); handled {
+			return next, cmd
+		}
+	}
+	switch key {
 	case "enter":
 		m.askToggle(scopeGlobal)
 	case "shift+enter", "alt+enter":
 		m.askToggle(scopeSession)
 	case "ctrl+x":
-		if !mcp && ok && m.canClear(item) {
+		if m.Kind != "mcp" && ok && m.canClear(item) {
 			m.askToggle(scopeInherit)
 		}
-		if mcp && ok {
-			m.askDeleteServer(item)
-		}
-	case "ctrl+o":
-		if mcp {
-			m.openForm(false)
-		}
-	case "ctrl+e":
-		if mcp && ok {
-			m.openForm(true)
-		}
-	case "ctrl+d":
-		if mcp && ok {
-			m.askDeleteServer(item)
-		}
-	case "ctrl+g":
-		if mcp && ok && serverDisabled(item) {
-			return m.enableServer(item)
-		}
-	case "ctrl+l":
-		if mcp && ok && m.SignIn == nil && canSignIn(item) {
-			return m.startSignIn(item)
-		}
-	case "ctrl+u":
-		if mcp && ok && canSignIn(item) && item.Secrets.Auth.State == "signed_in" {
-			m.confirm.Ask(actionSignOut, item.ID, "sign out", fmt.Sprintf("Its tools stop working until you sign in again. Sign out of %s?", item.Title))
-		}
+	case "ctrl+o", "ctrl+e", "ctrl+d", "ctrl+g", "ctrl+l", "ctrl+u":
+		return m, nil
 	case "ctrl+t":
 		if !m.ExtensionEnabled {
 			m.confirm.Ask(actionEnableExtension, m.Kind, "enable", fmt.Sprintf("Enable the %s extension? This reloads this session to apply it.", m.Kind))
@@ -391,6 +374,42 @@ func (m CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel, 
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m CapabilityPageModel) mcpListKey(key string, item capabilityItem, ok bool) (CapabilityPageModel, tea.Cmd, bool) {
+	switch key {
+	case "ctrl+o":
+		m.openForm(false)
+		return m, nil, true
+	case "ctrl+e":
+		if ok {
+			m.openForm(true)
+		}
+		return m, nil, true
+	case "ctrl+x", "ctrl+d":
+		if ok {
+			m.askDeleteServer(item)
+		}
+		return m, nil, true
+	case "ctrl+g":
+		if ok && serverDisabled(item) {
+			next, cmd := m.enableServer(item)
+			return next, cmd, true
+		}
+		return m, nil, true
+	case "ctrl+l":
+		if ok && m.SignIn == nil && canSignIn(item) {
+			next, cmd := m.startSignIn(item)
+			return next, cmd, true
+		}
+		return m, nil, true
+	case "ctrl+u":
+		if ok && canSignIn(item) && item.Secrets.Auth.State == "signed_in" {
+			m.confirm.Ask(actionSignOut, item.ID, "sign out", fmt.Sprintf("Its tools stop working until you sign in again. Sign out of %s?", item.Title))
+		}
+		return m, nil, true
+	}
+	return m, nil, false
 }
 
 // enableServer turns on a server that extensions.json has switched off.

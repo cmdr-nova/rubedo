@@ -473,7 +473,10 @@ func startEditor(t *testing.T, connect Connector) *fakeEditor {
 	t.Cleanup(func() {
 		_ = inW.Close()
 		select {
-		case <-e.done:
+		case err := <-e.done:
+			if err != nil {
+				t.Errorf("adapter exited with error: %v", err)
+			}
 		case <-time.After(30 * time.Second):
 			t.Error("adapter did not stop after stdin closed")
 		}
@@ -587,8 +590,8 @@ func (e *fakeEditor) initialize() {
 	e.result(e.request("initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}))
 }
 
-func attachParams(session, cwd string) map[string]any {
-	return map[string]any{"sessionId": session, "cwd": cwd, "mcpServers": []any{}}
+func attachParams(session string) map[string]any {
+	return map[string]any{"sessionId": session, "cwd": workspace, "mcpServers": []any{}}
 }
 
 func (e *fakeEditor) newSession(cwd string) string {

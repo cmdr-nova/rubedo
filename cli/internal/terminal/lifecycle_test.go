@@ -71,7 +71,7 @@ func TestLoginProgramExitCancelsCreationCompletedAfterShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { input.Close(); writer.Close() })
+	t.Cleanup(func() { _ = input.Close(); _ = writer.Close() })
 	service := Service{In: input, Out: io.Discard, OpenBrowser: func(string) { opened.Store(true) }}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)

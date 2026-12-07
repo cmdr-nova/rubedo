@@ -86,7 +86,6 @@ func sessionsWithIDs(ids []string) []daemon.Session {
 // status, and names a missing full id; a prefix lists roots once.
 func TestSessionResolutionReadsFullIDsAndListsOnlyPrefixes(t *testing.T) {
 	const id = "019c1234-5678-7000-8000-000000000001"
-	const sibling = "019c1234-5678-7000-8000-000000000002"
 	for _, scenario := range []struct {
 		name, requested, wantID, wantError string
 		status                             int
@@ -219,11 +218,12 @@ func TestPrepareOpenReusesBootstrapReads(t *testing.T) {
 			defer connection.HTTPClient().CloseIdleConnections()
 			service := Service{Connect: func(context.Context) (*daemon.Connection, error) { return connection, nil }}
 			opened, err := service.PrepareOpen(ctx, OpenOptions{SessionID: scenario.requested, Workspace: "/bootstrap-work", Fresh: true})
-			if scenario.cancel {
+			switch {
+			case scenario.cancel:
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("lost cancellation: %v", err)
 				}
-			} else if scenario.wantError != "" {
+			case scenario.wantError != "":
 				if err == nil || !strings.Contains(err.Error(), scenario.wantError) {
 					t.Fatalf("lookup error=%v, want %q", err, scenario.wantError)
 				}
@@ -232,7 +232,7 @@ func TestPrepareOpenReusesBootstrapReads(t *testing.T) {
 						t.Fatalf("lost original refusal: %v", err)
 					}
 				}
-			} else {
+			default:
 				if err != nil || opened.Selected == nil || opened.Selected.ID != scenario.selected || opened.Selected.Title != "Captured session" {
 					t.Fatalf("selected=%+v error=%v", opened.Selected, err)
 				}

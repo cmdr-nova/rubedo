@@ -421,30 +421,8 @@ func (m *SessionViewer) measureListRows(height int) []sessionListRow {
 	if len(m.Filtered) == 0 {
 		return m.visibleRows
 	}
-	selectedAt, total := -1, 0
-	for _, group := range m.groups {
-		if group.section != secAction {
-			if total > 0 && height >= 10 {
-				total++
-			}
-			total++
-		}
-		if m.Cursor >= group.first && m.Cursor < group.first+group.count {
-			selectedAt = total + m.Cursor - group.first
-		}
-		total += group.count
-	}
-	start := 0
-	if total > height {
-		start = min(max(0, selectedAt-height/2), total-height)
-		// Keep the row under the pointer between the two presses of a
-		// double-click. A refresh may have moved it outside the old window.
-		prior := min(m.windowStart, total-height)
-		if m.clickedID != "" && m.Filtered[m.Cursor].ID == m.clickedID && selectedAt >= prior && selectedAt < prior+height &&
-			(height < 3 || (prior == 0 || selectedAt > prior) && (prior+height == total || selectedAt < prior+height-1)) {
-			start = prior
-		}
-	}
+	selectedAt, total := m.listRowExtent(height)
+	start := m.listWindowStart(total, selectedAt, height)
 	m.windowStart = start
 	end := min(total, start+height)
 	// Overflow markers replace edge rows rather than adding to the window.
@@ -478,6 +456,38 @@ func (m *SessionViewer) measureListRows(height int) []sessionListRow {
 		position += group.count
 	}
 	return m.visibleRows
+}
+
+func (m *SessionViewer) listRowExtent(height int) (selectedAt, total int) {
+	selectedAt = -1
+	for _, group := range m.groups {
+		if group.section != secAction {
+			if total > 0 && height >= 10 {
+				total++
+			}
+			total++
+		}
+		if m.Cursor >= group.first && m.Cursor < group.first+group.count {
+			selectedAt = total + m.Cursor - group.first
+		}
+		total += group.count
+	}
+	return selectedAt, total
+}
+
+func (m *SessionViewer) listWindowStart(total, selectedAt, height int) int {
+	if total <= height {
+		return 0
+	}
+	start := min(max(0, selectedAt-height/2), total-height)
+	// Keep the row under the pointer between the two presses of a
+	// double-click. A refresh may have moved it outside the old window.
+	prior := min(m.windowStart, total-height)
+	if m.clickedID != "" && m.Filtered[m.Cursor].ID == m.clickedID && selectedAt >= prior && selectedAt < prior+height &&
+		(height < 3 || (prior == 0 || selectedAt > prior) && (prior+height == total || selectedAt < prior+height-1)) {
+		return prior
+	}
+	return start
 }
 
 // scrollWindow shows exactly width × height of lines, centred on selectedAt
@@ -545,20 +555,7 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 	}
 
 	if sec == secAction {
-		glyph, hint, fg := "✦ ", "in "+sessionText(filepath.Base(m.Workspace)), chrome.DefaultStyles.You
-		switch item.ID {
-		case "settings":
-			glyph, hint, fg = "◇ ", "connections and preferences", chrome.DefaultStyles.Muted
-		case "archive":
-			glyph, hint, fg = "▤ ", counted(len(m.archivedIDs), "session"), chrome.DefaultStyles.Muted
-		case "login":
-			glyph, hint, fg = "◇ ", "sign-ins", chrome.DefaultStyles.Muted
-		}
-		title := item.Label
-		titleWidth := min(ansi.StringWidth(title), cols.title)
-		return fill(bar + st(fg).Render(glyph) + st(lipgloss.NewStyle()).Render(" ") +
-			st(titleStyle.Inherit(fg)).Render(chrome.Cell(title, titleWidth, false)) +
-			st(chrome.DefaultStyles.Faint).Render(chrome.Cell("  "+hint, max(0, width-4-titleWidth), false)))
+		return fill(m.actionRow(item, bar, titleStyle, st, width, cols))
 	}
 
 	glyph, iconStyle := "· ", chrome.DefaultStyles.Faint
@@ -583,21 +580,7 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 	}
 	line := bar + st(iconStyle).Render(glyph) + st(lipgloss.NewStyle()).Render(" ") + title
 	if cols.model > 0 {
-		ms := chrome.DefaultStyles.Muted
-		if selected {
-			ms = lipgloss.NewStyle()
-		}
-		model := cmp.Or(sessionText(s.Model), "—")
-		switch {
-		case s.Moved != nil:
-			ms, model = chrome.DefaultStyles.Faint, "↗ "+sessionText(s.Moved.Host)
-		case s.MovePending != nil:
-			ms, model = chrome.DefaultStyles.Faint, "↗ "+sessionText(s.MovePending.Host)+" · pending"
-			if ansi.StringWidth(model) > cols.model {
-				model = "↗ pending"
-			}
-		}
-		line += gap + st(ms).Render(chrome.Cell(model, cols.model, false))
+		line += gap + rowModelCell(s, selected, cols.model, st)
 	}
 	if cols.workspace > 0 {
 		ws := chrome.DefaultStyles.Muted
@@ -614,6 +597,41 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 		line += gap + st(as).Render(chrome.Cell(svCompactAge(s.LastAssistantAt, now), cols.age, true))
 	}
 	return fill(line)
+}
+
+func (m SessionViewer) actionRow(item PickerItem, bar string, titleStyle lipgloss.Style, st func(lipgloss.Style) lipgloss.Style, width int, cols svColumns) string {
+	glyph, hint, fg := "✦ ", "in "+sessionText(filepath.Base(m.Workspace)), chrome.DefaultStyles.You
+	switch item.ID {
+	case "settings":
+		glyph, hint, fg = "◇ ", "connections and preferences", chrome.DefaultStyles.Muted
+	case "archive":
+		glyph, hint, fg = "▤ ", counted(len(m.archivedIDs), "session"), chrome.DefaultStyles.Muted
+	case "login":
+		glyph, hint, fg = "◇ ", "sign-ins", chrome.DefaultStyles.Muted
+	}
+	title := item.Label
+	titleWidth := min(ansi.StringWidth(title), cols.title)
+	return bar + st(fg).Render(glyph) + st(lipgloss.NewStyle()).Render(" ") +
+		st(titleStyle.Inherit(fg)).Render(chrome.Cell(title, titleWidth, false)) +
+		st(chrome.DefaultStyles.Faint).Render(chrome.Cell("  "+hint, max(0, width-4-titleWidth), false))
+}
+
+func rowModelCell(s daemon.Session, selected bool, width int, st func(lipgloss.Style) lipgloss.Style) string {
+	ms := chrome.DefaultStyles.Muted
+	if selected {
+		ms = lipgloss.NewStyle()
+	}
+	model := cmp.Or(sessionText(s.Model), "—")
+	switch {
+	case s.Moved != nil:
+		ms, model = chrome.DefaultStyles.Faint, "↗ "+sessionText(s.Moved.Host)
+	case s.MovePending != nil:
+		ms, model = chrome.DefaultStyles.Faint, "↗ "+sessionText(s.MovePending.Host)+" · pending"
+		if ansi.StringWidth(model) > width {
+			model = "↗ pending"
+		}
+	}
+	return st(ms).Render(chrome.Cell(model, width, false))
 }
 
 // ── preview ────────────────────────────────────────────────────────────────

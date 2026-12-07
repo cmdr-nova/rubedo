@@ -51,7 +51,7 @@ func (connector *connector) startService(ctx context.Context) (*daemon.Connectio
 	if err != nil {
 		return nil, err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	view, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
 	if err != nil {
 		return nil, err
@@ -109,7 +109,7 @@ func (connector *connector) Stop(parent context.Context, kernels bool) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	view, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
 	if err != nil {
 		return err
@@ -212,28 +212,72 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	view, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
 	if err != nil {
 		return "", err
 	}
+	removed, loadedDrift, err := validateSystemdInstallView(view, connector.options.HomeDir)
+	if err != nil {
+		return "", err
+	}
+	info, data, changed, err := publishSystemdUnit(view)
+	if err != nil {
+		return "", err
+	}
+	attemptedStartOrEnable := false
+	fail := func(cause error) (string, error) {
+		return "", formatSystemdInstallFailure(view, info, data, changed, attemptedStartOrEnable, cause)
+	}
+	// A file the manager has not loaded needs a reload even when unchanged,
+	// as after an install whose own reload failed.
+	if changed || loadedDrift || view.Observation.Properties["NeedDaemonReload"] != "no" || view.Class == localdaemon.UnloadedService {
+		if err = view.Unit.Reload(ctx); err != nil {
+			return fail(err)
+		}
+	}
+	reloaded, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if err != nil {
+		return fail(err)
+	}
+	if err = validateReloadedSystemd(reloaded); err != nil {
+		return fail(err)
+	}
+	newInstallation := view.Class == localdaemon.NoService || view.Class == localdaemon.UnloadedService || removed
+	attempted, running, err := connector.activateSystemdUnit(ctx, view, reloaded, newInstallation)
+	if attempted {
+		attemptedStartOrEnable = true
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if running {
+		return "service definition refreshed without restarting the daemon; stop it with albedo daemon --stop, then run albedo", nil
+	}
+	if !newInstallation {
+		return "service definition refreshed; the next albedo starts it", nil
+	}
+	return "installed " + view.Unit.Name() + "; starts with the user manager or albedo\n" + loginservice.LingerNote(ctx), nil
+}
+
+func validateSystemdInstallView(view localdaemon.ServiceView, homeDir string) (removed, loadedDrift bool, err error) {
 	if view.Observation.File != loginservice.OwnedFile && view.Observation.File != loginservice.AbsentFile {
-		return "", view.Observation.FileOwnershipError()
+		return false, false, view.Observation.FileOwnershipError()
 	}
 	if !view.Observation.Available {
-		return "", errors.New("systemd user manager is unavailable")
+		return false, false, errors.New("systemd user manager is unavailable")
 	}
-	if (view.Discovery.Kind == localdaemon.Absent || view.Discovery.Kind == localdaemon.Stale) && localdaemon.HomeHeld(connector.options.HomeDir) {
-		return "", errors.New("another daemon or a maintenance command is using this Albedo data directory. The installer made no changes")
+	if (view.Discovery.Kind == localdaemon.Absent || view.Discovery.Kind == localdaemon.Stale) && localdaemon.HomeHeld(homeDir) {
+		return false, false, errors.New("another daemon or a maintenance command is using this Albedo data directory. The installer made no changes")
 	}
 	observation := view.Observation
 	installationClass := view.Class
 	// A removal that could not reload left the old definition loaded.
-	removed := view.Unit.RemovedButLoaded(observation)
+	removed = view.Unit.RemovedButLoaded(observation)
 	if removed {
 		installationClass = localdaemon.UnloadedService
 	}
-	loadedDrift := observation.LoadedDefinition.Executable != "" && !localdaemon.SameServiceDefinition(observation.Definition, observation.LoadedDefinition)
+	loadedDrift = observation.LoadedDefinition.Executable != "" && !localdaemon.SameServiceDefinition(observation.Definition, observation.LoadedDefinition)
 	if observation.File == loginservice.OwnedFile && observation.Problem == "" && (observation.Properties["NeedDaemonReload"] == "yes" || loadedDrift) {
 		loaded := observation
 		loaded.Properties = maps.Clone(observation.Properties)
@@ -243,123 +287,119 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	}
 	allowed := installationClass == localdaemon.NoService || installationClass == localdaemon.ManagedService || installationClass == localdaemon.ServiceIdle || installationClass == localdaemon.StandaloneBeside || installationClass == localdaemon.UnloadedService
 	if !allowed {
-		return "", view.MutationError()
+		return false, false, view.MutationError()
 	}
 	if view.Class == localdaemon.NoService && (view.Discovery.Kind == localdaemon.Running || view.Discovery.Kind == localdaemon.Stopping) {
-		return "", errors.New("nothing installed: stop the standalone daemon with albedo daemon --stop, then run albedo daemon install")
+		return false, false, errors.New("nothing installed: stop the standalone daemon with albedo daemon --stop, then run albedo daemon install")
 	}
+	return removed, loadedDrift, nil
+}
+
+func publishSystemdUnit(view localdaemon.ServiceView) (os.FileInfo, []byte, bool, error) {
 	definition, err := view.Unit.Capture()
 	if err != nil {
-		return "", err
+		return nil, nil, false, err
 	}
 	data, err := view.Unit.Render(definition)
 	if err != nil {
-		return "", err
+		return nil, nil, false, err
 	}
-	info := observation.Info
-	changed := !bytes.Equal(observation.Data, data)
+	info := view.Observation.Info
+	changed := !bytes.Equal(view.Observation.Data, data)
 	if changed {
 		info, err = view.Unit.Publish(data)
 		if err != nil {
-			return "", fmt.Errorf("unit publication may have completed: %w; inspect with albedo daemon status", err)
+			return nil, nil, false, fmt.Errorf("unit publication may have completed: %w; inspect with albedo daemon status", err)
 		}
 	}
-	attemptedStartOrEnable := false
-	fail := func(cause error) (string, error) {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cleanupCancel()
-		after, observeErr := view.Unit.Observe(cleanupCtx)
-		details := "configuration left in place; inspect with albedo daemon status"
-		if observeErr == nil {
-			details = fmt.Sprintf("configuration left in place: state=%s main_pid=%s enablement=%s; inspect with albedo daemon status", after.Properties["ActiveState"], after.Properties["MainPID"], after.Properties["UnitFileState"])
-			if after.Problem != "" {
-				details += "; " + after.Problem
-			}
-		}
-		unchangedProcess := after.Properties["MainPID"] == "0" && observation.Properties["MainPID"] == "0"
-		if observation.Properties["MainPID"] != "0" && observation.Properties["InvocationID"] != "" {
-			unchangedProcess = after.Properties["MainPID"] == observation.Properties["MainPID"] && after.Properties["InvocationID"] == observation.Properties["InvocationID"]
-		}
-		if !attemptedStartOrEnable && observeErr == nil && after.Problem == "" && unchangedProcess && after.Properties["Job"] == "" && view.Unit.Unchanged(info, data) && changed {
-			var restoreErr error
-			if observation.Info == nil {
-				restoreErr = os.Remove(view.Unit.Path())
-			} else {
-				_, restoreErr = view.Unit.Publish(observation.Data)
-			}
-			if restoreErr == nil {
-				restoreErr = view.Unit.Reload(cleanupCtx)
-			}
-			if restoreErr == nil {
-				details = "previous configuration restored"
-			} else {
-				details = "configuration cleanup incomplete: " + restoreErr.Error()
-			}
-		}
-		if observeErr != nil {
-			details += "; manager state could not be observed: " + observeErr.Error()
-		}
-		return "", fmt.Errorf("service installation incomplete: %w; %s", cause, details)
-	}
-	// A file the manager has not loaded needs a reload even when unchanged,
-	// as after an install whose own reload failed.
-	if changed || loadedDrift || observation.Properties["NeedDaemonReload"] != "no" || view.Class == localdaemon.UnloadedService {
-		if err = view.Unit.Reload(ctx); err != nil {
-			return fail(err)
+	return info, data, changed, nil
+}
+
+func formatSystemdInstallFailure(view localdaemon.ServiceView, info os.FileInfo, data []byte, changed, attemptedStartOrEnable bool, cause error) error {
+	observation := view.Observation
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cleanupCancel()
+	after, observeErr := view.Unit.Observe(cleanupCtx)
+	details := "configuration left in place; inspect with albedo daemon status"
+	if observeErr == nil {
+		details = fmt.Sprintf("configuration left in place: state=%s main_pid=%s enablement=%s; inspect with albedo daemon status", after.Properties["ActiveState"], after.Properties["MainPID"], after.Properties["UnitFileState"])
+		if after.Problem != "" {
+			details += "; " + after.Problem
 		}
 	}
-	reloaded, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
-	if err != nil {
-		return fail(err)
+	unchangedProcess := after.Properties["MainPID"] == "0" && observation.Properties["MainPID"] == "0"
+	if observation.Properties["MainPID"] != "0" && observation.Properties["InvocationID"] != "" {
+		unchangedProcess = after.Properties["MainPID"] == observation.Properties["MainPID"] && after.Properties["InvocationID"] == observation.Properties["InvocationID"]
 	}
+	if !attemptedStartOrEnable && observeErr == nil && after.Problem == "" && unchangedProcess && after.Properties["Job"] == "" && view.Unit.Unchanged(info, data) && changed {
+		var restoreErr error
+		if observation.Info == nil {
+			restoreErr = os.Remove(view.Unit.Path())
+		} else {
+			_, restoreErr = view.Unit.Publish(observation.Data)
+		}
+		if restoreErr == nil {
+			restoreErr = view.Unit.Reload(cleanupCtx)
+		}
+		if restoreErr == nil {
+			details = "previous configuration restored"
+		} else {
+			details = "configuration cleanup incomplete: " + restoreErr.Error()
+		}
+	}
+	if observeErr != nil {
+		details += "; manager state could not be observed: " + observeErr.Error()
+	}
+	return fmt.Errorf("service installation incomplete: %w; %s", cause, details)
+}
+
+func validateReloadedSystemd(reloaded localdaemon.ServiceView) error {
 	after := reloaded.Observation
 	if reloaded.Class == localdaemon.UnknownService {
-		return fail(reloaded.MutationError())
+		return reloaded.MutationError()
 	}
 	if after.File != loginservice.OwnedFile || after.Problem != "" || after.Properties["LoadState"] != "loaded" || after.Properties["NeedDaemonReload"] != "no" {
 		if after.Properties["LoadState"] != "loaded" {
-			return fail(fmt.Errorf("user manager did not load %s; check its unit search path", view.Unit.Path()))
+			return fmt.Errorf("user manager did not load %s; check its unit search path", reloaded.Unit.Path())
 		}
-		return fail(fmt.Errorf("loaded service contract was not accepted: %s", after.Problem))
+		return fmt.Errorf("loaded service contract was not accepted: %s", after.Problem)
 	}
 	class := reloaded.Class
 	if class != localdaemon.ManagedService && class != localdaemon.ServiceIdle && class != localdaemon.StandaloneBeside {
-		return fail(errors.New("service state changed during installation; inspect with albedo daemon status"))
+		return errors.New("service state changed during installation; inspect with albedo daemon status")
 	}
-	newInstallation := view.Class == localdaemon.NoService || view.Class == localdaemon.UnloadedService || removed
-	running := reloaded.Discovery.Kind == localdaemon.Running
+	return nil
+}
+
+func (connector *connector) activateSystemdUnit(ctx context.Context, view, reloaded localdaemon.ServiceView, newInstallation bool) (attempted, running bool, err error) {
+	after := reloaded.Observation
+	running = reloaded.Discovery.Kind == localdaemon.Running
 	if !running && newInstallation {
-		attemptedStartOrEnable = true
+		attempted = true
 		mark := localdaemon.MarkLogStart(connector.options.HomeDir)
 		if after.Properties["ActiveState"] == "failed" {
 			if err = view.Unit.Run(ctx, "reset-failed"); err != nil {
-				return fail(err)
+				return attempted, running, err
 			}
 		}
 		if err = view.Unit.Run(ctx, "start"); err != nil {
-			return fail(err)
+			return attempted, running, err
 		}
 		connection, readyErr := localdaemon.AwaitManaged(ctx, connector.options.HomeDir, view.Discovery.Snapshot, mark)
 		if readyErr != nil {
-			return fail(readyErr)
+			return attempted, running, readyErr
 		}
 		connection.HTTPClient().CloseIdleConnections()
 	}
 	// Enable even a running service: an earlier install may have started it
 	// and then failed before enabling it.
 	if after.Properties["UnitFileState"] != "enabled" {
-		attemptedStartOrEnable = true
+		attempted = true
 		if err = view.Unit.Run(ctx, "enable"); err != nil {
-			return fail(err)
+			return attempted, running, err
 		}
 	}
-	if running {
-		return "service definition refreshed without restarting the daemon; stop it with albedo daemon --stop, then run albedo", nil
-	}
-	if !newInstallation {
-		return "service definition refreshed; the next albedo starts it", nil
-	}
-	return "installed " + view.Unit.Name() + "; starts with the user manager or albedo\n" + loginservice.LingerNote(ctx), nil
+	return attempted, running, nil
 }
 
 func (connector *connector) Uninstall(parent context.Context) (string, error) {
@@ -378,7 +418,7 @@ func (connector *connector) Uninstall(parent context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	view, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
 	if err != nil {
 		return "", err
@@ -404,30 +444,41 @@ func (connector *connector) Uninstall(parent context.Context) (string, error) {
 			return "", err
 		}
 	}
-	after, err := view.Unit.Observe(ctx)
-	if err != nil {
+	if err = disableAndRemoveSystemdUnit(ctx, view); err != nil {
 		return "", err
 	}
-	if after.Problem != "" || after.File != loginservice.OwnedFile || after.Properties["MainPID"] != "0" || after.Properties["Job"] != "" || after.Properties["NeedDaemonReload"] == "yes" || !view.Unit.Unchanged(view.Observation.Info, view.Observation.Data) {
-		return "", errors.New("service changed during uninstall; registration left intact")
+	return "removed daemon service; kernels are kept and the next albedo starts standalone", nil
+}
+
+func systemdUnchangedAndIdle(view localdaemon.ServiceView, after loginservice.Observation) bool {
+	return after.Problem == "" && after.File == loginservice.OwnedFile && after.Properties["MainPID"] == "0" && after.Properties["Job"] == "" && after.Properties["NeedDaemonReload"] != "yes" && view.Unit.Unchanged(view.Observation.Info, view.Observation.Data)
+}
+
+func disableAndRemoveSystemdUnit(ctx context.Context, view localdaemon.ServiceView) error {
+	after, err := view.Unit.Observe(ctx)
+	if err != nil {
+		return err
+	}
+	if !systemdUnchangedAndIdle(view, after) {
+		return errors.New("service changed during uninstall; registration left intact")
 	}
 	if err = view.Unit.Run(ctx, "disable"); err != nil {
-		return "", fmt.Errorf("disable may have partially applied: %w; inspect with albedo daemon status", err)
+		return fmt.Errorf("disable may have partially applied: %w; inspect with albedo daemon status", err)
 	}
 	after, err = view.Unit.Observe(ctx)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if after.Problem != "" || after.File != loginservice.OwnedFile || after.Properties["NeedDaemonReload"] == "yes" || after.Properties["MainPID"] != "0" || after.Properties["Job"] != "" || !view.Unit.Unchanged(view.Observation.Info, view.Observation.Data) {
-		return "", errors.New("service changed after disable; file left intact")
+	if !systemdUnchangedAndIdle(view, after) {
+		return errors.New("service changed after disable; file left intact")
 	}
 	if err = os.Remove(view.Unit.Path()); err != nil {
-		return "", err
+		return err
 	}
 	if err = view.Unit.Reload(ctx); err != nil {
-		return "", fmt.Errorf("service file removed but reload failed: %w", err)
+		return fmt.Errorf("service file removed but reload failed: %w", err)
 	}
-	return "removed daemon service; kernels are kept and the next albedo starts standalone", nil
+	return nil
 }
 
 func (connector *connector) serviceOwnershipPreflight() error {

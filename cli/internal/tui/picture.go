@@ -58,13 +58,11 @@ func attachPicture(data []byte) (*daemon.ImageAttachment, error) {
 		}
 	}
 	return &daemon.ImageAttachment{
-		ImageMetadata: daemon.ImageMetadata{
-			MimeType: p.mime(),
-			Width:    p.width,
-			Height:   p.height,
-			Bytes:    len(p.data),
-		},
-		Data: base64.StdEncoding.EncodeToString(p.data),
+		MimeType: p.mime(),
+		Width:    p.width,
+		Height:   p.height,
+		Bytes:    len(p.data),
+		Data:     base64.StdEncoding.EncodeToString(p.data),
 	}, nil
 }
 

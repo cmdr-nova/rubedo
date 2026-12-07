@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -25,7 +26,8 @@ func (m ChatModel) openEditorCmd() tea.Cmd {
 		args = []string{"nano"}
 	}
 	process := &promptEditorProcess{
-		editorProcess: editorProcess{exec.Command(args[0], args[1:]...), m.graphemes},
+		//nolint:gosec // G204: spawns user-configured $EDITOR/$VISUAL command.
+		editorProcess: editorProcess{exec.CommandContext(context.Background(), args[0], args[1:]...), m.graphemes},
 		prompt:        m.TextArea.Value(),
 	}
 	sessionID, generation := m.SessionID, m.Generation
@@ -49,9 +51,9 @@ func (p *promptEditorProcess) Run() error {
 		return fmt.Errorf("could not create temporary file: %w", err)
 	}
 	path := file.Name()
-	defer os.Remove(path)
+	defer func() { _ = os.Remove(path) }()
 	if _, err = file.WriteString(p.prompt); err != nil {
-		file.Close()
+		_ = file.Close()
 		return fmt.Errorf("could not write to temporary file: %w", err)
 	}
 	if err = file.Close(); err != nil {
@@ -63,6 +65,7 @@ func (p *promptEditorProcess) Run() error {
 	if commandErr != nil {
 		return errors.Join(commandErr, restoreErr)
 	}
+	//nolint:gosec // G304: path is the temporary file created above by os.CreateTemp.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return errors.Join(fmt.Errorf("could not read the edited prompt: %w", err), restoreErr)
@@ -232,16 +235,18 @@ func (m ChatModel) openFileCmd(target FileTarget) tea.Cmd {
 	bin, args, terminal := detectEditor(target)
 	sessionID := m.SessionID
 	if terminal {
-		process := editorProcess{exec.Command(bin, args...), m.graphemes}
+		//nolint:gosec // G204: spawns user-configured terminal editor detected by detectEditor.
+		process := editorProcess{exec.CommandContext(context.Background(), bin, args...), m.graphemes}
 		return tea.Exec(process, func(err error) tea.Msg {
 			return FileOpenResultMsg{SessionID: sessionID, Target: target, Err: err}
 		})
 	}
 	return func() tea.Msg {
-		cmd := exec.Command(bin, args...)
+		//nolint:gosec // G204: spawns user-configured GUI editor detected by detectEditor.
+		cmd := exec.CommandContext(context.Background(), bin, args...)
 		err := cmd.Start()
 		if err == nil {
-			go cmd.Wait()
+			go func() { _ = cmd.Wait() }()
 		}
 		return FileOpenResultMsg{SessionID: sessionID, Target: target, Err: err}
 	}

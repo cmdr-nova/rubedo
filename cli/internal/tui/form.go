@@ -113,7 +113,9 @@ func formRow(focused bool, label string, pad int, value string, width int) strin
 // formFooter explains the focused field, then offers the keys every form
 // shares after any of its own.
 func formFooter(render chrome.FooterRenderer, note string, width int, own ...chrome.Hint) string {
-	hints := append(own, chrome.Hint{Key: chrome.TabArrowKeys, Does: "move"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "esc", Does: "cancel"})
+	hints := make([]chrome.Hint, 0, len(own)+4)
+	hints = append(hints, own...)
+	hints = append(hints, chrome.Hint{Key: chrome.TabArrowKeys, Does: "move"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "esc", Does: "cancel"})
 	return render(width, hints, chrome.DefaultStyles.Faint.Render(note), note != "")
 }
 

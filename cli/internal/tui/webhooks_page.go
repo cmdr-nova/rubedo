@@ -392,6 +392,7 @@ func (m WebhooksPageModel) confirmKey(msg tea.KeyPressMsg) (WebhooksPageModel, t
 		note = hook.Name + " disabled. New deliveries will receive a 404 response."
 	case daemon.WebhookDelete:
 		note = "Deleted " + hook.Name
+	case daemon.WebhookCreate, daemon.WebhookSignature, daemon.WebhookRotate, daemon.WebhookAgentEnable, daemon.WebhookAgentDisable:
 	}
 	return m.begin(note, daemon.WebhookRequest{Action: action, HookID: hook.ID})
 }

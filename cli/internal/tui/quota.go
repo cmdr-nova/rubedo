@@ -60,7 +60,7 @@ func NewQuotaModel(conn *daemon.Connection) QuotaModel {
 
 func (m *QuotaModel) SetSize(width, height int) {
 	m.pageStatus.SetSize(width, height)
-	m.listView.setSize(width, height)
+	m.setSize(width, height)
 }
 
 func (m QuotaModel) Init() tea.Cmd { return m.loadCmd(m.Generation) }

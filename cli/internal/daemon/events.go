@@ -78,60 +78,63 @@ func ParseToolTrace(data json.RawMessage) *ToolTrace {
 	}
 
 	for _, act := range trace.Activities {
-		switch act.Kind {
-		case "read", "search", "list", "run", "web", "display", "mcp", "cua":
-		case "artifact":
-			if act.Artifact == nil || act.Artifact.ID == "" || act.Artifact.Version < 1 {
-				return nil
-			}
-		case "skill":
-			if act.Skill == nil || act.Target == "" {
-				return nil
-			}
-		default:
-			return nil
-		}
-		// Python bounds these strings by Unicode characters, not UTF-8 bytes.
-		if utf8.RuneCountInString(act.Target) > 1000 || utf8.RuneCountInString(act.Detail) > 16000 || act.MS != nil && *act.MS < 0 {
+		if !validToolActivity(act) {
 			return nil
 		}
 	}
 
 	snapshotBytes := 0
 	for _, ch := range trace.Changes {
-		if ch.OldText != nil {
-			if len(*ch.OldText) > 128*1024 {
-				return nil
-			}
-			snapshotBytes += len(*ch.OldText)
-		}
-		if ch.NewText != nil {
-			if len(*ch.NewText) > 128*1024 {
-				return nil
-			}
-			snapshotBytes += len(*ch.NewText)
-		}
-		if snapshotBytes > 256*1024 {
-			return nil
-		}
-		if utf8.RuneCountInString(ch.Path) > 1000 {
-			return nil
-		}
-		switch ch.Kind {
-		case "unavailable":
-			if utf8.RuneCountInString(ch.Reason) > 1000 {
-				return nil
-			}
-		case "diff":
-			if utf8.RuneCountInString(ch.Diff) > 16000 || ch.Added < 0 || ch.Removed < 0 {
-				return nil
-			}
-		default:
+		if !validFileChange(ch, &snapshotBytes) {
 			return nil
 		}
 	}
 
 	return &trace
+}
+
+func validToolActivity(act ToolActivity) bool {
+	switch act.Kind {
+	case "read", "search", "list", "run", "web", "display", "mcp", "cua":
+	case "artifact":
+		if act.Artifact == nil || act.Artifact.ID == "" || act.Artifact.Version < 1 {
+			return false
+		}
+	case "skill":
+		if act.Skill == nil || act.Target == "" {
+			return false
+		}
+	default:
+		return false
+	}
+	// Python bounds these strings by Unicode characters, not UTF-8 bytes.
+	return utf8.RuneCountInString(act.Target) <= 1000 && utf8.RuneCountInString(act.Detail) <= 16000 && (act.MS == nil || *act.MS >= 0)
+}
+
+func validFileChange(ch FileChange, snapshotBytes *int) bool {
+	if ch.OldText != nil {
+		if len(*ch.OldText) > 128*1024 {
+			return false
+		}
+		*snapshotBytes += len(*ch.OldText)
+	}
+	if ch.NewText != nil {
+		if len(*ch.NewText) > 128*1024 {
+			return false
+		}
+		*snapshotBytes += len(*ch.NewText)
+	}
+	if *snapshotBytes > 256*1024 || utf8.RuneCountInString(ch.Path) > 1000 {
+		return false
+	}
+	switch ch.Kind {
+	case "unavailable":
+		return utf8.RuneCountInString(ch.Reason) <= 1000
+	case "diff":
+		return utf8.RuneCountInString(ch.Diff) <= 16000 && ch.Added >= 0 && ch.Removed >= 0
+	default:
+		return false
+	}
 }
 
 // ToolCodePreview contains the latest bounded window of decoded source code.

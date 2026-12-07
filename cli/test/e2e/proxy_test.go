@@ -51,7 +51,7 @@ func proxyCall(t *testing.T, base, method, path, key, body string) (int, string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	started := cli(t, "proxy", "--port", "0")
 	record := proxyRecord(t)
 	keyPath := filepath.Join(suite.home, "proxy-key")
-	rawKey, err := os.ReadFile(keyPath)
+	rawKey, err := os.ReadFile(keyPath) //nolint:gosec // reads test proxy-key file in e2e home
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	}
 	// Rotation revokes the old key without replacing the listener.
 	rotated := cli(t, "proxy", "--new-key")
-	newRaw, err := os.ReadFile(keyPath)
+	newRaw, err := os.ReadFile(keyPath) //nolint:gosec // reads test proxy-key file in e2e home
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	}
 	// A normal restart preserves the client key.
 	cli(t, "proxy", "--port", "0", "--quiet")
-	persisted, err := os.ReadFile(keyPath)
+	persisted, err := os.ReadFile(keyPath) //nolint:gosec // reads test proxy-key file in e2e home
 	if err != nil || string(persisted) != newKey {
 		t.Fatal("restart changed key")
 	}

@@ -40,19 +40,30 @@ func ClassifyService(observation loginservice.Observation, found Discovery) Serv
 	if observation.Launchd != nil {
 		return classifyLaunchd(observation, found)
 	}
+	if class, decided := classifySystemdUnitState(observation); decided {
+		return class
+	}
+	return classifySystemdProcess(observation.Properties, found)
+}
+
+func classifySystemdUnitState(observation loginservice.Observation) (ServiceClass, bool) {
 	p := observation.Properties
 	if observation.Problem == "" && observation.File == loginservice.AbsentFile && (!observation.Available || p["LoadState"] == "not-found") {
-		return NoService
+		return NoService, true
 	}
 	if (observation.File != loginservice.OwnedFile && observation.File != loginservice.DeclaredFile) || observation.Problem != "" || p["LoadState"] != "loaded" {
 		if observation.File == loginservice.OwnedFile && observation.Problem == "" && p["LoadState"] == "not-found" {
-			return UnloadedService
+			return UnloadedService, true
 		}
-		return UnsafeService
+		return UnsafeService, true
 	}
 	if p["NeedDaemonReload"] != "no" || (observation.LoadedDefinition.Executable != "" && !SameServiceDefinition(observation.Definition, observation.LoadedDefinition)) {
-		return UnsafeService
+		return UnsafeService, true
 	}
+	return "", false
+}
+
+func classifySystemdProcess(p map[string]string, found Discovery) ServiceClass {
 	if found.Kind == Stopping || p["ActiveState"] == "activating" || p["ActiveState"] == "deactivating" || p["ActiveState"] == "reloading" || strings.HasPrefix(p["SubState"], "auto-restart") || p["Job"] != "" {
 		return ServiceTransition
 	}
@@ -101,7 +112,7 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 	if managerErr != nil {
 		view.Class = UnknownService
 		view.Problem = managerErr.Error()
-		return view, nil
+		return view, nil //nolint:nilerr // manager unavailability is reported via ServiceView.Class and Problem
 	}
 	if loginservice.UsesLaunchd() {
 		return observeLaunchdIdentity(ctx, home, view)

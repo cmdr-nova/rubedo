@@ -254,94 +254,119 @@ func (m FolderPicker) Init() tea.Cmd {
 func (m FolderPicker) Update(msg tea.Msg) (FolderPicker, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || m.moving {
-			return m, nil
+		return m.handleMouseClick(msg)
+	case tea.MouseWheelMsg:
+		return m.handleMouseWheel(msg)
+	case folderSessionsMsg:
+		return m.handleSessionsMsg(msg)
+	case hostsMsg:
+		return m.handleHostsMsg(msg)
+	case hostPollMsg, hostStatusMsg, connectTickMsg, hostSignedInMsg,
+		folderListMsg, folderRepoMsg, folderPreviewMsg, folderPreviewTickMsg:
+		return m.handleAsyncMsg(msg)
+	case tea.KeyPressMsg:
+		return m.handleKey(msg)
+	case tea.PasteMsg:
+		return m.typed(msg)
+	}
+	return m, m.follow()
+}
+
+func (m FolderPicker) handleMouseClick(msg tea.MouseClickMsg) (FolderPicker, tea.Cmd) {
+	if msg.Button != tea.MouseLeft || m.moving {
+		return m, nil
+	}
+	pt := image.Pt(msg.X, msg.Y)
+	switch {
+	case pt.In(m.listBounds):
+		if i, ok := m.listHits[pt.Y-m.listBounds.Min.Y]; ok && i < len(m.rows) {
+			m.inSessions = false
+			m.cursor = i
+			return m, m.follow()
 		}
-		pt := image.Pt(msg.X, msg.Y)
-		switch {
-		case pt.In(m.listBounds):
-			if i, ok := m.listHits[pt.Y-m.listBounds.Min.Y]; ok && i < len(m.rows) {
-				m.inSessions = false
-				m.cursor = i
-				return m, m.follow()
+	case pt.In(m.detailBounds):
+		id := m.sessionHits[pt.Y-m.detailBounds.Min.Y]
+		row, _ := m.highlighted()
+		if i := slices.IndexFunc(m.sessionsFor(row), func(s daemon.Session) bool { return s.ID == id && id != "" }); i >= 0 {
+			m.inSessions, m.sessionCursor = true, i
+		}
+	}
+	return m, nil
+}
+
+func (m FolderPicker) handleMouseWheel(msg tea.MouseWheelMsg) (FolderPicker, tea.Cmd) {
+	d := 1
+	if msg.Button == tea.MouseWheelUp {
+		d = -1
+	} else if msg.Button != tea.MouseWheelDown {
+		return m, nil
+	}
+	if m.moving {
+		return m, nil
+	}
+	if image.Pt(msg.X, msg.Y).In(m.detailBounds) {
+		row, _ := m.highlighted()
+		if n := len(m.sessionsFor(row)); n > 0 {
+			if !m.inSessions {
+				m.sessionCursor = 0
+			} else {
+				m.sessionCursor = min(n-1, max(0, m.sessionCursor+d))
 			}
-		case pt.In(m.detailBounds):
-			id := m.sessionHits[pt.Y-m.detailBounds.Min.Y]
-			row, _ := m.highlighted()
-			if i := slices.IndexFunc(m.sessionsFor(row), func(s daemon.Session) bool { return s.ID == id && id != "" }); i >= 0 {
-				m.inSessions, m.sessionCursor = true, i
-			}
+			m.inSessions = true
 		}
 		return m, nil
-	case tea.MouseWheelMsg:
-		d := 1
-		if msg.Button == tea.MouseWheelUp {
-			d = -1
-		} else if msg.Button != tea.MouseWheelDown {
-			return m, nil
+	}
+	m.inSessions = false
+	key := tea.KeyDown
+	if d < 0 {
+		key = tea.KeyUp
+	}
+	return m.Update(tea.KeyPressMsg{Code: key})
+}
+
+func (m FolderPicker) handleSessionsMsg(msg folderSessionsMsg) (FolderPicker, tea.Cmd) {
+	if msg.Gen != m.sessionsGeneration {
+		return m, nil
+	}
+	m.sessionsLoading = false
+	if msg.Err != nil {
+		m.sessionsError = msg.Err.Error()
+		return m, nil
+	}
+	m.sessionsError = ""
+	m.sessions, m.inSessions = msg.Sessions, false
+	for _, s := range m.sessions {
+		if host, _ := daemon.SplitLocation(s.Workspace); host != "" && m.labels[host] == "" {
+			m.labels[host] = sessionHost(s)
 		}
-		if m.moving {
-			return m, nil
+	}
+	if parseQuery(m.input.Value()).kind != queryListing {
+		m.cursor = -1 // nothing was there to pick yet
+		m.rebuild()
+	}
+	return m, m.follow()
+}
+
+func (m FolderPicker) handleHostsMsg(msg hostsMsg) (FolderPicker, tea.Cmd) {
+	if msg.Gen != m.sessionsGeneration || msg.Err != nil {
+		return m, nil // a daemon without the list still has the sessions' hosts
+	}
+	m.hosts = msg.Hosts
+	for _, h := range m.hosts {
+		if h.Label != "" {
+			m.labels[h.Host] = h.Label
 		}
-		if image.Pt(msg.X, msg.Y).In(m.detailBounds) {
-			row, _ := m.highlighted()
-			if n := len(m.sessionsFor(row)); n > 0 {
-				if !m.inSessions {
-					m.sessionCursor = 0
-				} else {
-					m.sessionCursor = min(n-1, max(0, m.sessionCursor+d))
-				}
-				m.inSessions = true
-			}
-			return m, nil
-		}
-		m.inSessions = false
-		key := tea.KeyDown
-		if d < 0 {
-			key = tea.KeyUp
-		}
-		return m.Update(tea.KeyPressMsg{Code: key})
-	case folderSessionsMsg:
-		if msg.Gen != m.sessionsGeneration {
-			return m, nil
-		}
-		m.sessionsLoading = false
-		if msg.Err != nil {
-			m.sessionsError = msg.Err.Error()
-			return m, nil
-		}
-		m.sessionsError = ""
-		m.sessions, m.inSessions = msg.Sessions, false
-		for _, s := range m.sessions {
-			if host, _ := daemon.SplitLocation(s.Workspace); host != "" && m.labels[host] == "" {
-				m.labels[host] = sessionHost(s)
-			}
-		}
-		if parseQuery(m.input.Value()).kind != queryListing {
-			m.cursor = -1 // nothing was there to pick yet
-			m.rebuild()
-		}
-	case hostsMsg:
-		if msg.Gen != m.sessionsGeneration {
-			return m, nil
-		}
-		if msg.Err != nil {
-			return m, nil // a daemon without the list still has the sessions' hosts
-		}
-		m.hosts = msg.Hosts
-		for _, h := range m.hosts {
-			if h.Label != "" {
-				m.labels[h.Host] = h.Label
-			}
-		}
-		if parseQuery(m.input.Value()).kind != queryListing {
-			m.rebuild()
-		}
+	}
+	if parseQuery(m.input.Value()).kind != queryListing {
+		m.rebuild()
+	}
+	return m, m.follow()
+}
+
+func (m FolderPicker) handleAsyncMsg(msg tea.Msg) (FolderPicker, tea.Cmd) {
+	switch msg := msg.(type) {
 	case hostPollMsg:
-		if msg.Gen != m.sessionsGeneration {
-			return m, nil
-		}
-		if m.probe(msg.Host).State != "warming" {
+		if msg.Gen != m.sessionsGeneration || m.probe(msg.Host).State != "warming" {
 			return m, nil
 		}
 		src, ctx, gen, h := m.src, m.readCtx, m.sessionsGeneration, msg.Host
@@ -382,12 +407,12 @@ func (m FolderPicker) Update(msg tea.Msg) (FolderPicker, tea.Cmd) {
 		if msg.Path == m.listed {
 			m.rebuild()
 		}
+		return m, m.follow()
 	case folderRepoMsg:
 		if msg.Gen != m.sessionsGeneration {
 			return m, nil
 		}
 		m.repos[msg.Path] = msg.Repo
-		return m, nil
 	case folderPreviewMsg:
 		if msg.Gen != m.sessionsGeneration {
 			return m, nil
@@ -396,7 +421,6 @@ func (m FolderPicker) Update(msg tea.Msg) (FolderPicker, tea.Cmd) {
 			c.loading, c.err = false, msg.Err != nil
 			c.FolderPreview = msg.Preview
 		}
-		return m, nil
 	case folderPreviewTickMsg:
 		if msg.Gen != m.sessionsGeneration {
 			return m, nil
@@ -404,58 +428,58 @@ func (m FolderPicker) Update(msg tea.Msg) (FolderPicker, tea.Cmd) {
 		if row, ok := m.highlighted(); ok && row.path == msg.Path {
 			return m, m.fetchPreview(msg.Path)
 		}
+	}
+	return m, nil
+}
+
+func (m FolderPicker) handleKey(msg tea.KeyPressMsg) (FolderPicker, tea.Cmd) {
+	if m.moving {
 		return m, nil
-	case tea.KeyPressMsg:
-		if m.moving {
+	}
+	if msg.String() == "ctrl+r" && m.sessionsError != "" {
+		if m.sessionsLoading {
 			return m, nil
 		}
-		if msg.String() == "ctrl+r" && m.sessionsError != "" {
-			if m.sessionsLoading {
-				return m, nil
-			}
-			m.sessionsLoading = true
-			return m, m.loadSessionsCmd()
+		m.sessionsLoading = true
+		return m, m.loadSessionsCmd()
+	}
+	if m.inSessions {
+		if cmd, done := m.sessionKey(msg); done {
+			return m, cmd
 		}
-		if m.inSessions {
-			if cmd, done := m.sessionKey(msg); done {
-				return m, cmd
-			}
+	}
+	switch msg.String() {
+	case "esc", "ctrl+c", "ctrl+d":
+		return m, func() tea.Msg { return FolderPickerCancelMsg{} }
+	case "ctrl+l":
+		if row, ok := m.highlighted(); ok && m.probe(row.hostKey).State == "needs_auth" {
+			return m, m.signIn(row.hostKey)
 		}
-		switch msg.String() {
-		case "esc", "ctrl+c", "ctrl+d":
-			return m, func() tea.Msg { return FolderPickerCancelMsg{} }
-		case "ctrl+l":
-			if row, ok := m.highlighted(); ok && m.probe(row.hostKey).State == "needs_auth" {
-				return m, m.signIn(row.hostKey)
-			}
-		case "up", "ctrl+p":
-			m.cursor = max(0, m.cursor-1)
-		case "down", "ctrl+n":
-			m.cursor = max(0, min(len(m.rows)-1, m.cursor+1))
-		case "tab":
-			if row, ok := m.highlighted(); ok && row.hostRow {
-				m.setQuery(row.path)
-			} else if ok {
-				m.setQuery(m.homed(row.path) + "/")
-			}
-		case "shift+tab":
-			m.setQuery(m.parentQuery())
-		case "right":
-			row, _ := m.highlighted()
-			if m.input.Position() < len([]rune(m.input.Value())) || len(m.sessionsFor(row)) == 0 {
-				return m.typed(msg)
-			}
-			m.inSessions, m.sessionCursor = true, 0
-		case "enter":
-			if row, ok := m.highlighted(); ok && row.hostRow {
-				m.setQuery(row.path)
-				break
-			}
-			return m, m.move()
-		default:
+	case "up", "ctrl+p":
+		m.cursor = max(0, m.cursor-1)
+	case "down", "ctrl+n":
+		m.cursor = max(0, min(len(m.rows)-1, m.cursor+1))
+	case "tab":
+		if row, ok := m.highlighted(); ok && row.hostRow {
+			m.setQuery(row.path)
+		} else if ok {
+			m.setQuery(m.homed(row.path) + "/")
+		}
+	case "shift+tab":
+		m.setQuery(m.parentQuery())
+	case "right":
+		row, _ := m.highlighted()
+		if m.input.Position() < len([]rune(m.input.Value())) || len(m.sessionsFor(row)) == 0 {
 			return m.typed(msg)
 		}
-	case tea.PasteMsg:
+		m.inSessions, m.sessionCursor = true, 0
+	case "enter":
+		if row, ok := m.highlighted(); ok && row.hostRow {
+			m.setQuery(row.path)
+			break
+		}
+		return m, m.move()
+	default:
 		return m.typed(msg)
 	}
 	return m, m.follow()

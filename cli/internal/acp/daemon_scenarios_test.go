@@ -72,7 +72,7 @@ func TestCancelledPromptAnswersCancelledWhenTheDaemonStops(t *testing.T) {
 		t.Fatalf("cancelled prompt answered %q after the daemon stopped", reason)
 	}
 	e.refusal(e.response(e.prompt(session, "before resume")), -32603, "observation_uncertain")
-	e.result(e.request("session/resume", attachParams(session, workspace)))
+	e.result(e.request("session/resume", attachParams(session)))
 	d.input = nil
 	if reason := e.stopReason(e.response(e.prompt(session, "after resume"))); reason != "end_turn" {
 		t.Fatalf("prompt after resume answered %q", reason)
@@ -99,7 +99,7 @@ func TestPromptAfterAFailedReattachCarriesTheResumeRemedy(t *testing.T) {
 	d.input = func(_ *fakeSession, _ string, _ []byte, w http.ResponseWriter) {
 		testwire.WriteProblem(w, http.StatusConflict, "overlay_installed_reload_failed", remedy)
 	}
-	e.refusal(e.request("session/load", attachParams(session, workspace)), -32603, "overlay_installed_reload_failed")
+	e.refusal(e.request("session/load", attachParams(session)), -32603, "overlay_installed_reload_failed")
 	failure := e.refusal(e.response(e.prompt(session, "must be refused")), -32603, "observation_uncertain")
 	if !strings.Contains(fmt.Sprint(failure["message"]), "resume from the editor") {
 		t.Fatalf("refused prompt lost the daemon's remedy: %v", failure)
@@ -111,7 +111,7 @@ func TestPromptAfterAFailedReattachCarriesTheResumeRemedy(t *testing.T) {
 		t.Fatal("a lost session submitted another prompt")
 	}
 	d.attach, d.input = nil, nil
-	e.result(e.request("session/resume", attachParams(session, workspace)))
+	e.result(e.request("session/resume", attachParams(session)))
 	if reason := e.stopReason(e.response(e.prompt(session, "recovered"))); reason != "end_turn" {
 		t.Fatalf("prompt after resume answered %q", reason)
 	}
@@ -136,7 +136,7 @@ func TestReconnectRequiresALoadAfterAnotherEditorChangedHistory(t *testing.T) {
 	first.noted("while idle; the next prompt reattaches")
 	second := startEditor(t, connect)
 	second.initialize()
-	second.result(second.request("session/resume", attachParams(session, workspace)))
+	second.result(second.request("session/resume", attachParams(session)))
 	first.refusal(first.response(first.prompt(session, "while held")), -32602, "attachment_held")
 	if reason := second.stopReason(second.response(second.prompt(session, "other editor"))); reason != "end_turn" {
 		t.Fatalf("other editor's prompt answered %q", reason)
@@ -149,7 +149,7 @@ func TestReconnectRequiresALoadAfterAnotherEditorChangedHistory(t *testing.T) {
 	if holder := d.session(session).holder; holder != "" {
 		t.Fatal("a refused reconnect kept the attachment")
 	}
-	first.result(first.request("session/load", attachParams(session, workspace)))
+	first.result(first.request("session/load", attachParams(session)))
 	if replayed := first.chunks(session, "user_message_chunk"); !strings.Contains(replayed, "other editor") {
 		t.Fatalf("load replayed %q, not the other editor's turn", replayed)
 	}
@@ -274,7 +274,7 @@ func TestLoadReplaysEveryEntryOnceWhereverPagesEndAndCommitsLand(t *testing.T) {
 		page := 0
 		start := 0
 		if next := r.URL.Query().Get("next"); next != "" {
-			fmt.Sscanf(next, "%d:%d", &page, &start)
+			_, _ = fmt.Sscanf(next, "%d:%d", &page, &start)
 		}
 		mu.Lock()
 		var landing []replayRow
@@ -353,7 +353,7 @@ func TestLoadReplaysEveryEntryOnceWhereverPagesEndAndCommitsLand(t *testing.T) {
 			d.commitAt(current, row.kind, row.text, row.position, "")
 		}
 
-		e.result(e.request("session/load", attachParams(id, workspace)))
+		e.result(e.request("session/load", attachParams(id)))
 		// Commits for pages the load never read land after it answered.
 		mu.Lock()
 		remaining := slices.Concat(plan.live...)

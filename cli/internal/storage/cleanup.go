@@ -58,80 +58,106 @@ var storageID = regexp.MustCompile(`^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-7[0
 
 func (s *Service) PlanCleanup(ctx context.Context, options CleanupOptions) (CleanupPlan, error) {
 	var plan CleanupPlan
-	options.Sessions = slices.Clone(options.Sessions)
-	for i, id := range options.Sessions {
-		if !storageID.MatchString(id) {
-			return plan, errors.New("--session needs a full session ID; find it with albedo sessions")
-		}
-		if slices.Contains(options.Sessions[:i], id) {
-			return plan, fmt.Errorf("session %s was selected more than once", id)
-		}
-	}
-	if options.All {
-		if len(options.Sessions) > 0 || options.OldKernels || options.Backups || options.Vacuum {
-			return plan, errors.New("--all cannot be combined with other cleanup options; use --all on its own or choose individual options")
-		}
-		options.OldKernels, options.Backups, options.Vacuum = true, true, true
-	}
-	if len(options.Sessions) == 0 && !options.OldKernels && !options.Backups && !options.Vacuum {
-		return plan, errors.New("choose what to clean up: --all, --session, --old-kernels, --backups or --vacuum")
-	}
-	if len(options.Sessions) > 0 && (options.OldKernels || options.Backups || options.Vacuum) {
-		return plan, errors.New("delete sessions and clean up local files in separate commands; session deletion needs Albedo running, file cleanup needs it stopped")
-	}
-	var preview daemon.StorageReport
-	var err error
-	if len(options.Sessions) > 0 {
-		if s.OnlineReport == nil {
-			return plan, errors.New("session deletion needs a running daemon; start Albedo, then try again")
-		}
-		online, reportErr := s.OnlineReport(ctx)
-		if reportErr != nil {
-			return plan, reportErr
-		}
-		if online == nil {
-			return plan, errors.New("session deletion needs a running daemon; start Albedo, then try again")
-		}
-		preview = *online
-	} else {
-		preview, err = s.OfflineReport(ctx)
-	}
+	options, err := normalizeCleanupOptions(options)
 	if err != nil {
 		return plan, err
 	}
-	if len(options.Sessions) == 0 {
-		if options.OldKernels && preview.Database == 0 {
-			return plan, errors.New("cannot identify unused Python state files without the SQLite database; no files have been removed")
-		}
-		running, err := s.Running()
-		if err != nil {
-			return plan, err
-		}
-		if running {
-			return plan, errors.New("cleanup needs Albedo stopped; no files have been removed; when its work has finished, run albedo daemon --stop, then try again")
-		}
-	} else {
-		for _, id := range options.Sessions {
-			if !slices.ContainsFunc(preview.DB.Sessions, func(session daemon.StorageSession) bool { return session.ID == id }) {
-				return plan, fmt.Errorf("no session has the ID %s; use the full ID from albedo sessions", id)
-			}
-		}
+	preview, err := s.loadCleanupPreview(ctx, options)
+	if err != nil {
+		return plan, err
+	}
+	if err := s.validateCleanupPlan(options, preview); err != nil {
+		return plan, err
 	}
 	plan = CleanupPlan{preview: preview, options: options, home: s.Home, files: make(map[string]os.FileInfo)}
 	if len(options.Sessions) > 0 {
 		return plan, nil
 	}
+	files, err := snapshotCleanupFiles(ctx, preview)
+	if err != nil {
+		return CleanupPlan{}, err
+	}
+	plan.files = files
+	return plan, nil
+}
+
+func normalizeCleanupOptions(options CleanupOptions) (CleanupOptions, error) {
+	options.Sessions = slices.Clone(options.Sessions)
+	for i, id := range options.Sessions {
+		if !storageID.MatchString(id) {
+			return options, errors.New("--session needs a full session ID; find it with albedo sessions")
+		}
+		if slices.Contains(options.Sessions[:i], id) {
+			return options, fmt.Errorf("session %s was selected more than once", id)
+		}
+	}
+	if options.All {
+		if len(options.Sessions) > 0 || options.OldKernels || options.Backups || options.Vacuum {
+			return options, errors.New("--all cannot be combined with other cleanup options; use --all on its own or choose individual options")
+		}
+		options.OldKernels, options.Backups, options.Vacuum = true, true, true
+	}
+	if len(options.Sessions) == 0 && !options.OldKernels && !options.Backups && !options.Vacuum {
+		return options, errors.New("choose what to clean up: --all, --session, --old-kernels, --backups or --vacuum")
+	}
+	if len(options.Sessions) > 0 && (options.OldKernels || options.Backups || options.Vacuum) {
+		return options, errors.New("delete sessions and clean up local files in separate commands; session deletion needs Albedo running, file cleanup needs it stopped")
+	}
+	return options, nil
+}
+
+func (s *Service) loadCleanupPreview(ctx context.Context, options CleanupOptions) (daemon.StorageReport, error) {
+	if len(options.Sessions) == 0 {
+		return s.OfflineReport(ctx)
+	}
+	if s.OnlineReport == nil {
+		return daemon.StorageReport{}, errors.New("session deletion needs a running daemon; start Albedo, then try again")
+	}
+	online, err := s.OnlineReport(ctx)
+	if err != nil {
+		return daemon.StorageReport{}, err
+	}
+	if online == nil {
+		return daemon.StorageReport{}, errors.New("session deletion needs a running daemon; start Albedo, then try again")
+	}
+	return *online, nil
+}
+
+func (s *Service) validateCleanupPlan(options CleanupOptions, preview daemon.StorageReport) error {
+	if len(options.Sessions) == 0 {
+		if options.OldKernels && preview.Database == 0 {
+			return errors.New("cannot identify unused Python state files without the SQLite database; no files have been removed")
+		}
+		running, err := s.Running()
+		if err != nil {
+			return err
+		}
+		if running {
+			return errors.New("cleanup needs Albedo stopped; no files have been removed; when its work has finished, run albedo daemon --stop, then try again")
+		}
+		return nil
+	}
+	for _, id := range options.Sessions {
+		if !slices.ContainsFunc(preview.DB.Sessions, func(session daemon.StorageSession) bool { return session.ID == id }) {
+			return fmt.Errorf("no session has the ID %s; use the full ID from albedo sessions", id)
+		}
+	}
+	return nil
+}
+
+func snapshotCleanupFiles(ctx context.Context, preview daemon.StorageReport) (map[string]os.FileInfo, error) {
+	files := make(map[string]os.FileInfo)
 	for _, file := range append(slices.Clone(preview.OldKernels), preview.OldBackups...) {
 		if err := ctx.Err(); err != nil {
-			return CleanupPlan{}, err
+			return nil, err
 		}
 		info, err := os.Lstat(file.Path)
 		if err != nil {
-			return CleanupPlan{}, err
+			return nil, err
 		}
-		plan.files[file.Path] = info
+		files[file.Path] = info
 	}
-	return plan, nil
+	return files, nil
 }
 func (s *Service) ApplyCleanup(ctx context.Context, plan CleanupPlan) (CleanupResult, error) {
 	var result CleanupResult

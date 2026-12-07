@@ -21,6 +21,7 @@ func TestClipTypeNamesFixturesAsTheDaemonDoes(t *testing.T) {
 		"wav.wav":    "audio/wav",
 	}
 	for name, mime := range want {
+		//nolint:gosec // G304: reads static clip fixtures from the repository tree.
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)

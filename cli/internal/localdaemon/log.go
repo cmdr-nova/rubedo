@@ -20,14 +20,15 @@ func openDaemonLog(home string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	path := filepath.Join(home, "daemon.log")
+	//nolint:gosec // G304: opens daemon.log in configured Albedo home directory
 	old, err := os.Open(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	if err == nil {
-		defer old.Close()
+		defer func() { _ = old.Close() }()
 		info, err := old.Stat()
 		if err != nil {
 			return nil, err
@@ -56,6 +57,7 @@ func openDaemonLog(home string) (*os.File, error) {
 			}
 		}
 	}
+	//nolint:gosec // G304: opens daemon.log in configured Albedo home directory
 	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 }
 
@@ -71,7 +73,10 @@ func replaceLog(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() {
+		//nolint:gosec // G703: removes temp file created by os.CreateTemp in daemon log directory
+		_ = os.Remove(file.Name())
+	}()
 	_, written := file.Write(data)
 	closed := file.Close()
 	if written != nil {
@@ -80,16 +85,18 @@ func replaceLog(path string, data []byte) error {
 	if closed != nil {
 		return closed
 	}
+	//nolint:gosec // G703: atomically rotates daemon.log in configured Albedo home directory
 	return os.Rename(file.Name(), path)
 }
 
 // rotatedLogStart skips the copied tail after a startup rotated the log.
 func rotatedLogStart(path string) int64 {
+	//nolint:gosec // G304: reads daemon.log in configured Albedo home directory
 	file, err := os.Open(path)
 	if err != nil {
 		return 0
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(file, daemonLogSeed+int64(len(logBoundary))))
 	if boundary := bytes.LastIndex(data, []byte(logBoundary)); boundary >= 0 {
 		return int64(boundary + len(logBoundary))

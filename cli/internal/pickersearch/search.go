@@ -50,9 +50,31 @@ func matchWord(qw, rawField string) (rank Rank, hits []int, ok bool) {
 			hits[i] = offsets[hit]
 		}
 	}()
-	var tokens []searchToken
-	var folded []rune
-	var foldedHits []int
+	tokens, folded, foldedHits := tokenizeField(qw, field)
+	if len(tokens) == 0 {
+		return Rank{}, nil, false
+	}
+
+	if slices.Equal(folded[:min(len(folded), len(q))], q) {
+		tier := 4
+		if len(folded) == len(q) {
+			tier = 5
+		}
+		return Rank{tier, 2, 100}, foldedHits[:len(q)], true
+	}
+	if r, h, found := matchTokenPrefix(q, tokens); found {
+		return r, h, true
+	}
+	if r, h, found := matchTokenChain(q, rawField, tokens); found {
+		return r, h, true
+	}
+	if r, h, found := matchTokenSubstring(qw, len(q), tokens); found {
+		return r, h, true
+	}
+	return matchTokenSubsequence(q, tokens)
+}
+
+func tokenizeField(qw string, field []rune) (tokens []searchToken, folded []rune, foldedHits []int) {
 	isToken := func(r rune) bool {
 		return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || strings.ContainsRune(qw, r)
 	}
@@ -68,17 +90,10 @@ func matchWord(qw, rawField string) (rank Rank, hits []int, ok bool) {
 		folded = append(folded, field[start:i]...)
 		foldedHits = append(foldedHits, rangeHits(start, i-start)...)
 	}
-	if len(tokens) == 0 {
-		return Rank{}, nil, false
-	}
+	return tokens, folded, foldedHits
+}
 
-	if slices.Equal(folded[:min(len(folded), len(q))], q) {
-		tier := 4
-		if len(folded) == len(q) {
-			tier = 5
-		}
-		return Rank{tier, 2, 100}, foldedHits[:len(q)], true
-	}
+func matchTokenPrefix(q []rune, tokens []searchToken) (Rank, []int, bool) {
 	for wi, t := range tokens {
 		if slices.Equal(t.text[:min(len(t.text), len(q))], q) {
 			sub, score := 1, 85-wi
@@ -91,82 +106,91 @@ func matchWord(qw, rawField string) (rank Rank, hits []int, ok bool) {
 			return Rank{4, sub, score}, rangeHits(t.start, len(q)), true
 		}
 	}
+	return Rank{}, nil, false
+}
 
+func matchTokenChain(q []rune, rawField string, tokens []searchToken) (rank Rank, hits []int, ok bool) {
 	spaceWords := len(strings.Fields(rawField))
-	if spaceWords <= 2 && len(q) >= 2 && len(tokens) >= 2 {
-		maxSkip := 0
-		if spaceWords == 1 && len(tokens) <= 5 {
-			maxSkip = 1
+	if spaceWords > 2 || len(q) < 2 || len(tokens) < 2 {
+		return Rank{}, nil, false
+	}
+	maxSkip := 0
+	if spaceWords == 1 && len(tokens) <= 5 {
+		maxSkip = 1
+	}
+	var chain func(start, qi, ti, skips int) (int, []int, bool)
+	chain = func(start, qi, ti, skips int) (score int, hits []int, ok bool) {
+		if qi == len(q) {
+			return 78 - start*2 - skips*8, nil, true
 		}
-		var chain func(start, qi, ti, skips int) (int, []int, bool)
-		chain = func(start, qi, ti, skips int) (score int, hits []int, ok bool) {
-			if qi == len(q) {
-				return 78 - start*2 - skips*8, nil, true
-			}
-			if ti >= len(tokens) {
-				return 0, nil, false
-			}
-			t := tokens[ti]
-			for n := min(len(t.text), len(q)-qi); n >= 1; n-- {
-				if slices.Equal(t.text[:n], q[qi:qi+n]) {
-					if sc, h, found := chain(start, qi+n, ti+1, skips); found {
-						score, hits, ok = sc+(n-1)*3, append(rangeHits(t.start, n), h...), true
-						break
-					}
-				}
-			}
-			if skips < maxSkip {
-				if sc, h, found := chain(start, qi, ti+1, skips+1); found && (!ok || sc > score) {
-					score, hits, ok = sc, h, true
-				}
-			}
-			return
+		if ti >= len(tokens) {
+			return 0, nil, false
 		}
-		for st, t := range tokens {
-			if t.text[0] == q[0] {
-				if sc, h, found := chain(st, 0, st, 0); found && (!ok || sc > rank[2]) {
-					rank, hits, ok = Rank{3, 0, sc}, h, true
+		t := tokens[ti]
+		for n := min(len(t.text), len(q)-qi); n >= 1; n-- {
+			if slices.Equal(t.text[:n], q[qi:qi+n]) {
+				if sc, h, found := chain(start, qi+n, ti+1, skips); found {
+					score, hits, ok = sc+(n-1)*3, append(rangeHits(t.start, n), h...), true
+					break
 				}
 			}
 		}
-		if ok {
-			if hits[0] == tokens[0].start {
-				rank[1] = 1
+		if skips < maxSkip {
+			if sc, h, found := chain(start, qi, ti+1, skips+1); found && (!ok || sc > score) {
+				score, hits, ok = sc, h, true
 			}
-			return
+		}
+		return
+	}
+	for st, t := range tokens {
+		if t.text[0] == q[0] {
+			if sc, h, found := chain(st, 0, st, 0); found && (!ok || sc > rank[2]) {
+				rank, hits, ok = Rank{3, 0, sc}, h, true
+			}
 		}
 	}
+	if ok && hits[0] == tokens[0].start {
+		rank[1] = 1
+	}
+	return rank, hits, ok
+}
 
+func matchTokenSubstring(qw string, qLen int, tokens []searchToken) (Rank, []int, bool) {
 	for _, t := range tokens {
 		if before, _, found := strings.Cut(string(t.text), qw); found {
 			start := t.start + utf8.RuneCountInString(before)
-			return Rank{2, 0, 65 - min(start, 40)}, rangeHits(start, len(q)), true
+			return Rank{2, 0, 65 - min(start, 40)}, rangeHits(start, qLen), true
 		}
 	}
-	if len(q) >= 2 {
-		for wi, t := range tokens {
-			if t.text[0] != q[0] || len(t.text) < len(q) {
-				continue
+	return Rank{}, nil, false
+}
+
+func matchTokenSubsequence(q []rune, tokens []searchToken) (rank Rank, hits []int, ok bool) {
+	if len(q) < 2 {
+		return Rank{}, nil, false
+	}
+	for wi, t := range tokens {
+		if t.text[0] != q[0] || len(t.text) < len(q) {
+			continue
+		}
+		pos := 0
+		var h []int
+		for _, r := range q {
+			at := slices.Index(t.text[pos:], r)
+			if at < 0 {
+				break
 			}
-			pos := 0
-			var h []int
-			for _, r := range q {
-				at := slices.Index(t.text[pos:], r)
-				if at < 0 {
-					break
-				}
-				pos += at + 1
-				h = append(h, t.start+pos-1)
-			}
-			if len(h) != len(q) {
-				continue
-			}
-			if sc := 55 - (pos-len(q))*3 - wi; !ok || sc > rank[2] {
-				rank, hits, ok = Rank{1, 0, sc}, h, true
-			}
+			pos += at + 1
+			h = append(h, t.start+pos-1)
+		}
+		if len(h) != len(q) {
+			continue
+		}
+		if sc := 55 - (pos-len(q))*3 - wi; !ok || sc > rank[2] {
+			rank, hits, ok = Rank{1, 0, sc}, h, true
 		}
 	}
-	return
+	return rank, hits, ok
 }
 
 // Words splits a query into the keys its words match by.

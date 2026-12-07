@@ -76,7 +76,9 @@ func setupPhoton(cmd *cobra.Command, deps Dependencies, phone, session, importFi
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), "Pairing saved. Photon has not assigned a number yet. Run albedo photon status to check.")
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "iMessage line: %s\nSession: %s\n", pair.AssignedNumber, id)
+	if _, err = fmt.Fprintf(cmd.OutOrStdout(), "iMessage line: %s\nSession: %s\n", pair.AssignedNumber, id); err != nil {
+		return err
+	}
 	if !pair.OptedIn {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "To opt in, send one text to %s from %s. Run albedo photon status and wait for the ready state before your first question.\n", pair.AssignedNumber, phone)
 		return err
@@ -119,7 +121,9 @@ func printPhotonStatus(cmd *cobra.Command, deps Dependencies) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "iMessage line: %s\nPaired phone: %s\nSession: %s\n", pair.AssignedNumber, pair.Recipient, pair.Session)
+	if _, err = fmt.Fprintf(cmd.OutOrStdout(), "iMessage line: %s\nPaired phone: %s\nSession: %s\n", pair.AssignedNumber, pair.Recipient, pair.Session); err != nil {
+		return err
+	}
 	conn, err := deps.Application.Existing(cmd.Context())
 	if err != nil {
 		return err

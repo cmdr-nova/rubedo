@@ -50,9 +50,10 @@ func pasteReply(style terminalStyle, data []byte) []uv.UnknownOscEvent {
 func TestTerminalClipboardReadAnswers(t *testing.T) {
 	// noise keeps the PNG past one 4096-byte chunk
 	noise := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	//nolint:gosec // G404: deterministic non-cryptographic noise for PNG test fixture.
 	rng := rand.New(rand.NewPCG(1, 2))
 	for i := range noise.Pix {
-		noise.Pix[i] = byte(rng.Uint32())
+		noise.Pix[i] = byte(rng.Uint32() & 0xff)
 	}
 	var pngBytes bytes.Buffer
 	if err := png.Encode(&pngBytes, noise); err != nil {

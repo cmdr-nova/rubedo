@@ -38,6 +38,7 @@ const sqliteLockOffset = 0x40000000
 // so a process that reuses the pid never holds it. A lock that cannot be
 // read, or whose holder is in another pid namespace (pid 0), counts as held.
 func ownsHome(home string, pid int) bool {
+	//nolint:gosec // G304: opens daemon.lock in configured Albedo home directory
 	file, err := os.Open(filepath.Join(home, "daemon.lock"))
 	if errors.Is(err, os.ErrNotExist) {
 		return false
@@ -45,7 +46,7 @@ func ownsHome(home string, pid int) bool {
 	if err != nil {
 		return true
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart, Start: sqliteLockOffset, Len: 512}
 	if syscall.FcntlFlock(file.Fd(), syscall.F_GETLK, &lock) != nil {
 		return true
@@ -61,6 +62,7 @@ func recordedDaemonGone(home string, pid int) bool {
 }
 
 func HomeHeld(home string) bool {
+	//nolint:gosec // G304: opens daemon.lock in configured Albedo home directory
 	file, err := os.Open(filepath.Join(home, "daemon.lock"))
 	if errors.Is(err, os.ErrNotExist) {
 		return false
@@ -68,7 +70,7 @@ func HomeHeld(home string) bool {
 	if err != nil {
 		return true
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart, Start: sqliteLockOffset, Len: 512}
 	if syscall.FcntlFlock(file.Fd(), syscall.F_GETLK, &lock) != nil {
 		return true

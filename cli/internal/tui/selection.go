@@ -141,7 +141,7 @@ func selectedRange(line string, from, to int, skip map[int]bool) (before, select
 		cluster, rest, _, _ := uniseg.FirstGraphemeClusterInString(plain, -1)
 		width := ansi.StringWidth(cluster)
 		switch {
-		case col+width > from && col < to:
+		case col+max(1, width) > from && col < to:
 			if !skip[col] {
 				chosen.WriteString(cluster)
 			}
@@ -168,6 +168,12 @@ func selBounds(line string, sel Selection, start, end Point, row int) (int, int)
 	return from, to
 }
 
+type selectedPiece struct {
+	text          string
+	joiner        string
+	chrome, joins bool
+}
+
 // SelectedText is the text under sel: what the rows say, without what the
 // transcript draws around it. Code block frames and quote bars are left out,
 // and so are chrome rows unless nothing else is selected; wrapped rows join
@@ -176,13 +182,13 @@ func SelectedText(lines []string, sel Selection) string {
 	if sel.IsEmpty() || len(lines) == 0 {
 		return ""
 	}
+	picked, onlyChrome := collectSelectedPieces(lines, sel)
+	return joinSelectedPieces(picked, onlyChrome)
+}
+
+func collectSelectedPieces(lines []string, sel Selection) ([]selectedPiece, bool) {
 	start, end := sel.Normalized()
-	type piece struct {
-		text          string
-		joiner        string
-		chrome, joins bool
-	}
-	var picked []piece
+	var picked []selectedPiece
 	onlyChrome := true
 	for row := max(0, start.Row); row <= end.Row && row < len(lines); row++ {
 		line := lines[row]
@@ -192,7 +198,7 @@ func SelectedText(lines []string, sel Selection) string {
 		// a code block's closing frame also spaces the block from what
 		// follows, so it copies as a blank row
 		if strings.Contains(line, codeFence(fenceClose)) {
-			picked = append(picked, piece{})
+			picked = append(picked, selectedPiece{})
 			continue
 		}
 		from, to := selBounds(line, sel, start, end, row)
@@ -202,13 +208,17 @@ func SelectedText(lines []string, sel Selection) string {
 			text = strings.TrimPrefix(strings.TrimPrefix(text, toggleClosed), toggleOpen)
 		}
 		// rows are padded out to the viewport's width
-		p := piece{text: strings.TrimRight(text, " "), chrome: strings.Contains(line, markChrome)}
+		p := selectedPiece{text: strings.TrimRight(text, " "), chrome: strings.Contains(line, markChrome)}
 		if row > start.Row {
 			p.joiner, p.joins = wrapJoiner(line)
 		}
 		onlyChrome = onlyChrome && (p.chrome || p.text == "")
 		picked = append(picked, p)
 	}
+	return picked, onlyChrome
+}
+
+func joinSelectedPieces(picked []selectedPiece, onlyChrome bool) string {
 	var rows []string
 	// joinable says the last row kept is the row above; dropped says chrome
 	// was left out since the last text, so a blank row after it is spare

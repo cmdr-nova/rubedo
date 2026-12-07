@@ -4,6 +4,7 @@ package cli
 
 import (
 	"errors"
+	"math"
 	"syscall"
 	"time"
 
@@ -38,10 +39,14 @@ func (p pidfd) Signal(signal syscall.Signal) error {
 // Wait reports whether the process exited within d. A pidfd reads as ready
 // once its process exits.
 func (p pidfd) Wait(d time.Duration) bool {
+	if p < 0 || int(p) > math.MaxInt32 {
+		return false
+	}
+	fd := int32(p) //nolint:gosec // G115: bounds-checked above
 	deadline := time.Now().Add(d)
 	for {
 		timeout := max(time.Until(deadline).Milliseconds(), 0)
-		ready, err := unix.Poll([]unix.PollFd{{Fd: int32(p), Events: unix.POLLIN}}, int(timeout))
+		ready, err := unix.Poll([]unix.PollFd{{Fd: fd, Events: unix.POLLIN}}, int(timeout))
 		if errors.Is(err, unix.EINTR) && time.Now().Before(deadline) {
 			continue
 		}

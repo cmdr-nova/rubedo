@@ -157,11 +157,12 @@ func (d *questionDock) buildPayload(set daemon.QuestionSet) map[string]any {
 			}
 			continue
 		}
-		if dr.useCustom && strings.TrimSpace(dr.custom) != "" {
+		switch {
+		case dr.useCustom && strings.TrimSpace(dr.custom) != "":
 			out[q.ID] = map[string]any{"selected": []string{}, "custom": strings.TrimSpace(dr.custom)}
-		} else if len(dr.selected) > 0 && dr.selected[0] >= 0 && dr.selected[0] < len(q.Options) {
+		case len(dr.selected) > 0 && dr.selected[0] >= 0 && dr.selected[0] < len(q.Options):
 			out[q.ID] = map[string]any{"selected": []string{q.Options[dr.selected[0]].Label}, "custom": ""}
-		} else {
+		default:
 			out[q.ID] = nil
 		}
 	}
@@ -350,19 +351,7 @@ func (d *questionDock) handleKey(msg tea.KeyPressMsg) questionAction {
 	}
 
 	if d.review {
-		switch key {
-		case "enter":
-			return questionSubmit
-		case "left", "shift+tab":
-			d.review = false
-			d.qIdx = max(0, total-1)
-			d.cursor = 0
-		case "[":
-			d.switchSet(-1)
-		case "]":
-			d.switchSet(1)
-		}
-		return questionNone
+		return d.handleReviewKey(key, total)
 	}
 
 	if d.qIdx < 0 || d.qIdx >= total {
@@ -374,45 +363,69 @@ func (d *questionDock) handleKey(msg tea.KeyPressMsg) questionAction {
 
 	// Typing a free-text answer, or an own answer beside the options.
 	if freeOnly || d.typing {
-		switch key {
-		case "tab":
-			d.typing = false
-			d.stepTab(total, 1)
-		case "shift+tab":
-			d.typing = false
-			d.stepTab(total, -1)
-		case "enter":
-			return d.advance(total)
-		case "backspace", "ctrl+h":
-			if runes := []rune(dr.custom); len(runes) > 0 {
-				dr.custom = string(runes[:len(runes)-1])
-				if !q.Multi && !freeOnly {
-					dr.useCustom = strings.TrimSpace(dr.custom) != ""
-				}
-			}
-		case "ctrl+u":
-			dr.custom = ""
-			if !q.Multi && !freeOnly {
-				dr.useCustom = false
-			}
-		case "left":
-			if dr.custom == "" {
-				d.typing = false
-				d.stepTab(total, -1)
-			}
-		case "right":
-			if dr.custom == "" {
-				d.typing = false
-				d.stepTab(total, 1)
-			}
-		default:
-			if msg.Text != "" {
-				d.typeCustom(q, dr, msg.Text)
-			}
-		}
-		return questionNone
+		return d.handleTypingKey(msg, key, q, dr, total, freeOnly)
 	}
 
+	return d.handleOptionKey(msg, key, set, q, dr, total)
+}
+
+func (d *questionDock) handleReviewKey(key string, total int) questionAction {
+	switch key {
+	case "enter":
+		return questionSubmit
+	case "left", "shift+tab":
+		d.review = false
+		d.qIdx = max(0, total-1)
+		d.cursor = 0
+	case "[":
+		d.switchSet(-1)
+	case "]":
+		d.switchSet(1)
+	}
+	return questionNone
+}
+
+func (d *questionDock) handleTypingKey(msg tea.KeyPressMsg, key string, q daemon.QuestionItem, dr *questionDraft, total int, freeOnly bool) questionAction {
+	switch key {
+	case "tab":
+		d.typing = false
+		d.stepTab(total, 1)
+	case "shift+tab":
+		d.typing = false
+		d.stepTab(total, -1)
+	case "enter":
+		return d.advance(total)
+	case "backspace", "ctrl+h":
+		if runes := []rune(dr.custom); len(runes) > 0 {
+			dr.custom = string(runes[:len(runes)-1])
+			if !q.Multi && !freeOnly {
+				dr.useCustom = strings.TrimSpace(dr.custom) != ""
+			}
+		}
+	case "ctrl+u":
+		dr.custom = ""
+		if !q.Multi && !freeOnly {
+			dr.useCustom = false
+		}
+	case "left":
+		if dr.custom == "" {
+			d.typing = false
+			d.stepTab(total, -1)
+		}
+	case "right":
+		if dr.custom == "" {
+			d.typing = false
+			d.stepTab(total, 1)
+		}
+	default:
+		if msg.Text != "" {
+			d.typeCustom(q, dr, msg.Text)
+		}
+	}
+	return questionNone
+}
+
+func (d *questionDock) handleOptionKey(msg tea.KeyPressMsg, key string, set *daemon.QuestionSet, q daemon.QuestionItem, dr *questionDraft, total int) questionAction {
 	rowCount := len(q.Options) + 1 // the options, then the own-answer row
 	switch key {
 	case "down", "ctrl+n":
@@ -560,6 +573,56 @@ func (d *questionDock) dockRows(width, termHeight int) []string {
 	compact := termHeight > 0 && termHeight < 22
 	total := len(set.Questions)
 
+	rows := make([]string, 0, 14)
+	rows = append(rows, "", d.dockHeaderRow(set, width))
+	if total > 1 {
+		rows = append(rows, d.dockTabStripRow(set, width, narrow))
+	}
+
+	next := chrome.Hint{Key: "enter", Does: "next"}
+	if total == 1 {
+		next.Does = "send"
+	}
+
+	if d.review {
+		rows = append(rows, d.dockReviewRows(set, width)...)
+		return append(rows, d.dockHintRows(set, width, chrome.Hint{Key: "enter", Does: "send"}, chrome.Hint{Key: "←", Does: "back"})...)
+	}
+
+	q := set.Questions[d.qIdx]
+	dr := d.draftFor(set.ID, q.ID)
+	rows = append(rows, "")
+	for _, line := range wrapOrChunkLine(q.Question, max(12, width-2)) {
+		rows = append(rows, "  "+line)
+	}
+
+	if len(q.Options) == 0 {
+		rows = append(rows, dockFreeAnswerRows(q, dr, width)...)
+		if total == 1 {
+			return append(rows, d.dockHintRows(set, width, next)...)
+		}
+		return append(rows, d.dockHintRows(set, width, next, chrome.Hint{Key: "tab", Does: "questions"})...)
+	}
+
+	rows = append(rows, d.dockOptionRows(q, dr, width, narrow, compact)...)
+	rows = append(rows, d.dockCustomAnswerRows(q, dr, width)...)
+
+	var list []chrome.Hint
+	if q.Multi && !d.typing {
+		list = append(list, chrome.Hint{Key: "space", Does: "toggle"})
+	}
+	list = append(list, next)
+	switch {
+	case total == 1:
+	case d.typing:
+		list = append(list, chrome.Hint{Key: "tab", Does: "questions"})
+	default:
+		list = append(list, chrome.Hint{Key: "←→", Does: "questions"})
+	}
+	return append(rows, d.dockHintRows(set, width, list...)...)
+}
+
+func (d *questionDock) dockHeaderRow(set *daemon.QuestionSet, width int) string {
 	title := d.heading(*set)
 	if len(d.sets) > 1 {
 		title = fmt.Sprintf("%s (%d/%d)", title, d.setIdx+1, len(d.sets))
@@ -571,119 +634,107 @@ func (d *questionDock) dockRows(width, termHeight int) []string {
 	case set.Blocking:
 		badge = chrome.DefaultStyles.Warning.Render("waiting")
 	}
-
-	rows := make([]string, 0, 14)
-	rows = append(rows, "")
 	head := chrome.DefaultStyles.Agent.Render("? ") + chrome.DefaultStyles.Bold.Render(title)
 	if gap := width - ansi.StringWidth(head) - ansi.StringWidth(badge); badge != "" && gap >= 2 {
 		head += strings.Repeat(" ", gap) + badge
 	}
-	rows = append(rows, ansi.Truncate(head, width, "…"))
+	return ansi.Truncate(head, width, "…")
+}
 
-	// Tab strip for multi-question sets
-	if total > 1 {
-		if narrow {
-			line := fmt.Sprintf("  ✓/%d · Review", total)
-			if !d.review && d.qIdx < total {
-				line = fmt.Sprintf("  %d/%d · %s", d.qIdx+1, total, set.Questions[d.qIdx].Label)
-			}
-			rows = append(rows, chrome.DefaultStyles.Muted.Render(ansi.Truncate(line, width, "…")))
+func (d *questionDock) dockTabStripRow(set *daemon.QuestionSet, width int, narrow bool) string {
+	total := len(set.Questions)
+	if narrow {
+		line := fmt.Sprintf("  ✓/%d · Review", total)
+		if !d.review && d.qIdx < total {
+			line = fmt.Sprintf("  %d/%d · %s", d.qIdx+1, total, set.Questions[d.qIdx].Label)
+		}
+		return chrome.DefaultStyles.Muted.Render(ansi.Truncate(line, width, "…"))
+	}
+	var parts []string
+	for i, q := range set.Questions {
+		mark := chrome.DefaultStyles.Faint.Render("○")
+		if d.isAnswered(set.ID, q) {
+			mark = chrome.DefaultStyles.Success.Render("●")
+		}
+		label := fmt.Sprintf(" %d %s ", i+1, q.Label)
+		if !d.review && i == d.qIdx {
+			parts = append(parts, chrome.DefaultStyles.Selected.Bold(true).Render(label)+mark)
 		} else {
-			var parts []string
-			for i, q := range set.Questions {
-				mark := chrome.DefaultStyles.Faint.Render("○")
-				if d.isAnswered(set.ID, q) {
-					mark = chrome.DefaultStyles.Success.Render("●")
-				}
-				label := fmt.Sprintf(" %d %s ", i+1, q.Label)
-				if !d.review && i == d.qIdx {
-					parts = append(parts, chrome.DefaultStyles.Selected.Bold(true).Render(label)+mark)
-				} else {
-					parts = append(parts, chrome.DefaultStyles.Muted.Render(label)+mark)
-				}
-			}
-			revLabel := " ✓ Review "
-			if d.review {
-				parts = append(parts, chrome.DefaultStyles.Selected.Bold(true).Render(revLabel))
-			} else {
-				parts = append(parts, chrome.DefaultStyles.Faint.Render(revLabel))
-			}
-			rows = append(rows, ansi.Truncate("  "+strings.Join(parts, " "), width, "…"))
+			parts = append(parts, chrome.DefaultStyles.Muted.Render(label)+mark)
 		}
 	}
-
-	hints := func(list ...chrome.Hint) []string {
-		out := []string{}
-		if d.errMsg != "" {
-			out = append(out, chrome.DefaultStyles.Error.Render(ansi.Truncate("  "+d.errMsg, width, "…")))
-		}
-		if total == 1 || d.review {
-			list = append(list, chrome.Hint{Key: "ctrl+d", Does: "dismiss"})
-		}
-		esc := chrome.Hint{Key: "esc", Does: "hide"}
-		if d.typing && !d.review && len(set.Questions[d.qIdx].Options) > 0 {
-			esc.Does = "options"
-		}
-		list = append(list, esc)
-		if len(d.sets) > 1 {
-			list = append(list, chrome.Hint{Key: "[ ]", Does: "sets"})
-		}
-		return append(out, "", ansi.Truncate(chrome.KeyHints(list...), width, "…"))
-	}
-	next := chrome.Hint{Key: "enter", Does: "next"}
-	if total == 1 {
-		next.Does = "send"
-	}
-
+	revLabel := " ✓ Review "
 	if d.review {
-		rows = append(rows, "")
-		for _, q := range set.Questions {
-			val := chrome.DefaultStyles.Faint.Render("—")
-			if ans := d.formatAnswer(set.ID, q); ans != "" {
-				val = ans
-			}
-			line := "  " + chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%-12s ", q.Label)) + val
-			rows = append(rows, ansi.Truncate(line, width, "…"))
-		}
-		return append(rows, hints(chrome.Hint{Key: "enter", Does: "send"}, chrome.Hint{Key: "←", Does: "back"})...)
+		parts = append(parts, chrome.DefaultStyles.Selected.Bold(true).Render(revLabel))
+	} else {
+		parts = append(parts, chrome.DefaultStyles.Faint.Render(revLabel))
 	}
+	return ansi.Truncate("  "+strings.Join(parts, " "), width, "…")
+}
 
-	q := set.Questions[d.qIdx]
-	dr := d.draftFor(set.ID, q.ID)
-	rows = append(rows, "")
-	for _, line := range wrapOrChunkLine(q.Question, max(12, width-2)) {
-		rows = append(rows, "  "+line)
+func (d *questionDock) dockHintRows(set *daemon.QuestionSet, width int, list ...chrome.Hint) []string {
+	out := []string{}
+	if d.errMsg != "" {
+		out = append(out, chrome.DefaultStyles.Error.Render(ansi.Truncate("  "+d.errMsg, width, "…")))
 	}
-
-	if len(q.Options) == 0 {
-		lead := chrome.DefaultStyles.Prompt.Render("› ")
-		if dr.custom == "" {
-			placeholder := q.Placeholder
-			if placeholder == "" {
-				placeholder = "Your answer…"
-			}
-			rows = append(rows, ansi.Truncate(lead+chrome.DefaultStyles.Cursor.Render(" ")+chrome.DefaultStyles.Faint.Render(placeholder), width, "…"))
-		} else {
-			rows = append(rows, entryRows(lead, dr.custom, width, true, false)...)
-		}
-		if total == 1 {
-			return append(rows, hints(next)...)
-		}
-		return append(rows, hints(next, chrome.Hint{Key: "tab", Does: "questions"})...)
+	if len(set.Questions) == 1 || d.review {
+		list = append(list, chrome.Hint{Key: "ctrl+d", Does: "dismiss"})
 	}
+	esc := chrome.Hint{Key: "esc", Does: "hide"}
+	if d.typing && !d.review && len(set.Questions[d.qIdx].Options) > 0 {
+		esc.Does = "options"
+	}
+	list = append(list, esc)
+	if len(d.sets) > 1 {
+		list = append(list, chrome.Hint{Key: "[ ]", Does: "sets"})
+	}
+	return append(out, "", ansi.Truncate(chrome.KeyHints(list...), width, "…"))
+}
 
+func (d *questionDock) dockReviewRows(set *daemon.QuestionSet, width int) []string {
+	rows := []string{""}
+	for _, q := range set.Questions {
+		val := chrome.DefaultStyles.Faint.Render("—")
+		if ans := d.formatAnswer(set.ID, q); ans != "" {
+			val = ans
+		}
+		line := "  " + chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%-12s ", q.Label)) + val
+		rows = append(rows, ansi.Truncate(line, width, "…"))
+	}
+	return rows
+}
+
+func dockFreeAnswerRows(q daemon.QuestionItem, dr *questionDraft, width int) []string {
+	lead := chrome.DefaultStyles.Prompt.Render("› ")
+	if dr.custom == "" {
+		placeholder := q.Placeholder
+		if placeholder == "" {
+			placeholder = "Your answer…"
+		}
+		return []string{ansi.Truncate(lead+chrome.DefaultStyles.Cursor.Render(" ")+chrome.DefaultStyles.Faint.Render(placeholder), width, "…")}
+	}
+	return entryRows(lead, dr.custom, width, true, false)
+}
+
+func questionOptionGlyph(multi, chosen bool) string {
+	if multi {
+		if chosen {
+			return "[✓]"
+		}
+		return "[ ]"
+	}
+	if chosen {
+		return "●"
+	}
+	return "○"
+}
+
+func (d *questionDock) dockOptionRows(q daemon.QuestionItem, dr *questionDraft, width int, narrow, compact bool) []string {
+	var rows []string
 	for i, opt := range q.Options {
 		focused := d.cursor == i && !d.typing
 		chosen := slices.Contains(dr.selected, i) && (q.Multi || !dr.useCustom)
-		glyph := "○"
-		if q.Multi {
-			glyph = "[ ]"
-			if chosen {
-				glyph = "[✓]"
-			}
-		} else if chosen {
-			glyph = "●"
-		}
+		glyph := questionOptionGlyph(q.Multi, chosen)
 		glyphStyled := chrome.DefaultStyles.Faint.Render(glyph)
 		if chosen {
 			glyphStyled = chrome.DefaultStyles.Success.Render(glyph)
@@ -707,20 +758,14 @@ func (d *questionDock) dockRows(width, termHeight int) []string {
 			rows = append(rows, chrome.DefaultStyles.Faint.Render(ansi.Truncate(indent+opt.Description, width, "…")))
 		}
 	}
+	return rows
+}
 
-	// The own-answer row
+func (d *questionDock) dockCustomAnswerRows(q daemon.QuestionItem, dr *questionDraft, width int) []string {
 	customIdx := len(q.Options)
 	customFocused := d.cursor == customIdx || d.typing
 	customChosen := (q.Multi && strings.TrimSpace(dr.custom) != "") || (!q.Multi && dr.useCustom)
-	glyph := "○"
-	if q.Multi {
-		glyph = "[ ]"
-		if customChosen {
-			glyph = "[✓]"
-		}
-	} else if customChosen {
-		glyph = "●"
-	}
+	glyph := questionOptionGlyph(q.Multi, customChosen)
 	glyphStyled := chrome.DefaultStyles.Faint.Render(glyph)
 	if customChosen {
 		glyphStyled = chrome.DefaultStyles.Success.Render(glyph)
@@ -739,24 +784,9 @@ func (d *questionDock) dockRows(width, termHeight int) []string {
 		if d.typing {
 			cursor = chrome.DefaultStyles.Cursor.Render(" ")
 		}
-		rows = append(rows, ansi.Truncate(lead+cursor+chrome.DefaultStyles.Faint.Render(placeholder), width, "…"))
-	} else {
-		rows = append(rows, entryRows(lead, dr.custom, width, d.typing, customFocused)...)
+		return []string{ansi.Truncate(lead+cursor+chrome.DefaultStyles.Faint.Render(placeholder), width, "…")}
 	}
-
-	var list []chrome.Hint
-	if q.Multi && !d.typing {
-		list = append(list, chrome.Hint{Key: "space", Does: "toggle"})
-	}
-	list = append(list, next)
-	switch {
-	case total == 1:
-	case d.typing:
-		list = append(list, chrome.Hint{Key: "tab", Does: "questions"})
-	default:
-		list = append(list, chrome.Hint{Key: "←→", Does: "questions"})
-	}
-	return append(rows, hints(list...)...)
+	return entryRows(lead, dr.custom, width, d.typing, customFocused)
 }
 
 // ChatModel integration commands

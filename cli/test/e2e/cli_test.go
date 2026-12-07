@@ -30,7 +30,7 @@ func TestPartialInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(t.Context(), client, args...)
+		cmd := exec.CommandContext(t.Context(), client, args...) //nolint:gosec // test invokes linked CLI binary in temp dir
 		cmd.Env = append(slices.Clone(suite.env), "PATH="+filepath.Dir(suite.cli)+":"+os.Getenv("PATH"))
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -126,7 +126,7 @@ func TestSendTurnReachesProviderAndTranscript(t *testing.T) {
 	}
 
 	waitIdle(t, id, profile, 1)
-	reply := strings.Join(eventText(durableHistorySnapshot(t, id), "message"), "\n")
+	reply := strings.Join(messageText(durableHistorySnapshot(t, id)), "\n")
 	if !strings.Contains(reply, "echo: "+prompt) {
 		t.Fatalf("assistant reply is missing from the transcript; got:\n%s", reply)
 	}

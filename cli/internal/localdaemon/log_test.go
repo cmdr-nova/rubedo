@@ -20,7 +20,7 @@ func TestSmallLogsKeepTheirBytesAndInode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer os.RemoveAll(home)
+		defer func() { _ = os.RemoveAll(home) }()
 		path := filepath.Join(home, "daemon.log")
 		data := rapid.SliceOfN(rapid.Byte(), 0, 1024).Draw(t, "log")
 		if err = os.WriteFile(path, data, 0o600); err != nil {
@@ -34,12 +34,12 @@ func TestSmallLogsKeepTheirBytesAndInode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		opened.Close()
+		_ = opened.Close()
 		after, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		kept, err := os.ReadFile(path)
+		kept, err := os.ReadFile(path) //nolint:gosec // G304: test temp dir path
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,11 +54,11 @@ func TestSmallLogsKeepTheirBytesAndInode(t *testing.T) {
 
 func oversizedLog(t *testing.T, path string) *os.File {
 	t.Helper()
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600) //nolint:gosec // G304: test temp dir path
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { file.Close() })
+	t.Cleanup(func() { _ = file.Close() })
 	if err := file.Truncate(50 << 20); err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +84,8 @@ func TestRotationKeepsNewestLinesAndDoesNotTruncateOldAppenders(t *testing.T) {
 	if _, err = current.WriteString(refusal + "\n"); err != nil {
 		t.Fatal(err)
 	}
-	current.Close()
-	data, err := os.ReadFile(path)
+	_ = current.Close()
+	data, err := os.ReadFile(path) //nolint:gosec // G304: test temp dir path
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestRotationKeepsNewestLinesAndDoesNotTruncateOldAppenders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second.Close()
+	_ = second.Close()
 	if _, err := os.Stat(path + ".2"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("extra log generation: %v", err)
 	}
@@ -118,14 +118,14 @@ func TestServiceLogReopensInheritedAppendDescriptors(t *testing.T) {
 		if err := PrepareDaemonLog(home); err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprintln(os.Stdout, "current stdout")
-		fmt.Fprintln(os.Stderr, "current stderr")
+		_, _ = fmt.Fprintln(os.Stdout, "current stdout")
+		_, _ = fmt.Fprintln(os.Stderr, "current stderr")
 		return
 	}
 	home := t.TempDir()
 	path := filepath.Join(home, "daemon.log")
 	old := oversizedLog(t, path)
-	child := exec.Command(os.Args[0], "-test.run=^TestServiceLogReopensInheritedAppendDescriptors$")
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestServiceLogReopensInheritedAppendDescriptors$") //nolint:gosec // G204: re-executes current test binary
 	child.Env = append(os.Environ(), "ALBEDO_LOG_TEST_HELPER="+home)
 	child.Stdout, child.Stderr = old, old
 	if err := child.Run(); err != nil {
@@ -134,7 +134,7 @@ func TestServiceLogReopensInheritedAppendDescriptors(t *testing.T) {
 	if _, err := old.WriteString("old descriptor\n"); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: test temp dir path
 	if err != nil {
 		t.Fatal(err)
 	}

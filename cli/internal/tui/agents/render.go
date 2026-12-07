@@ -13,6 +13,34 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func nodeState(n *agentNode) string {
+	switch {
+	case n.id == agentsYou:
+		return "that's you"
+	case n.closed:
+		return "closed"
+	case n.session.Status.Phase != nil:
+		switch *n.session.Status.Phase {
+		case daemon.PhasePreparing:
+			return "preparing"
+		case daemon.PhaseInterrupted:
+			return "interrupting"
+		case daemon.PhaseIdle, daemon.PhaseResting:
+			return "idle"
+		case daemon.PhaseReasoning, daemon.PhaseTool, daemon.PhaseModel, daemon.PhaseCompacting:
+			return "running"
+		default:
+			return "running"
+		}
+	case n.running:
+		return "running"
+	case n.peer:
+		return "outside this tree"
+	default:
+		return "idle"
+	}
+}
+
 func (m Model) paneHeader() []string {
 	// One column goes to the space after the divider.
 	width := m.paneWidth() - 1
@@ -29,29 +57,7 @@ func (m Model) paneHeader() []string {
 	}
 	colors := chrome.AgentColors()
 	styled := func(hue chrome.RGB, s string) string { return chrome.Sgr(hue.Hex(), "") + s + chrome.AnsiReset }
-	state := "idle"
-	switch {
-	case n.id == agentsYou:
-		state = "that's you"
-	case n.closed:
-		state = "closed"
-	case n.session.Status.Phase != nil:
-		switch *n.session.Status.Phase {
-		case daemon.PhasePreparing:
-			state = "preparing"
-		case daemon.PhaseInterrupted:
-			state = "interrupting"
-		case daemon.PhaseIdle, daemon.PhaseResting:
-			state = "idle"
-		default:
-			state = "running"
-		}
-	case n.running:
-		state = "running"
-	case n.peer:
-		state = "outside this tree"
-	}
-	rows = append(rows, styled(n.hue, "● ")+chrome.DefaultStyles.Bold.Render(n.name)+"  "+chrome.DefaultStyles.Faint.Render(state))
+	rows = append(rows, styled(n.hue, "● ")+chrome.DefaultStyles.Bold.Render(n.name)+"  "+chrome.DefaultStyles.Faint.Render(nodeState(n)))
 	var meta []string
 	if n.model != "" {
 		meta = append(meta, n.model)
@@ -159,6 +165,7 @@ func drawTail(line tailLine, width, limit int) []string {
 	gutter, inner := "", width
 	format := func(s ...string) string { return strings.Join(s, "") }
 	switch line.kind {
+	case tailText:
 	case tailThinking:
 		format = func(s ...string) string { return chrome.DefaultStyles.Faint.Render(chrome.AnsiItalic + s[0]) }
 	case tailCode:

@@ -96,7 +96,8 @@ func (m *ChatModel) handleQueueEdit(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
 			return nil, true
 		}
-		return m.queueDropped(msg), true
+		m.queueDropped(msg)
+		return nil, true
 	}
 	return nil, false
 }
@@ -171,21 +172,20 @@ func (m *ChatModel) queueEdited(msg ChatQueueEditedMsg) tea.Cmd {
 
 // queueDropped removes the cancelled message. One the turn already read keeps
 // its place, so the draft comes back with a note.
-func (m *ChatModel) queueDropped(msg ChatQueueDroppedMsg) tea.Cmd {
+func (m *ChatModel) queueDropped(msg ChatQueueDroppedMsg) {
 	if m.editing == nil || m.editing.id != msg.ID {
-		return nil
+		return
 	}
 	m.editing.saving = false
 	if msg.Err != nil && !daemon.IsAPICode(msg.Err, "queue_item_not_found") {
 		m.AddError("Could not cancel the queued message: " + msg.Err.Error())
-		return nil
+		return
 	}
 	if msg.Err != nil {
 		m.AddNotice("The agent already read that message.")
 	}
 	m.pendingUsers = slices.DeleteFunc(m.pendingUsers, func(p PendingUserTurn) bool { return p.OperationID == msg.ID })
 	m.leaveEdit(m.editing.stash)
-	return nil
 }
 
 // startQueueEdit holds the latest queued message, or with after set the one

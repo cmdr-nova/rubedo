@@ -634,7 +634,7 @@ func (a *adapter) note(format string, args ...any) {
 	if a.diagnostics == nil {
 		return
 	}
-	fmt.Fprintf(a.diagnostics, "acp: "+format+"\n", args...)
+	_, _ = fmt.Fprintf(a.diagnostics, "acp: "+format+"\n", args...)
 }
 
 func (a *adapter) attached(id string) *session {

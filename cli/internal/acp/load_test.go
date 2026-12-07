@@ -45,7 +45,7 @@ func TestLoadOrdersReplayResponseAndLive(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		return []daemon.StreamEvent{{Type: daemon.EventMessage, EntryID: string(rune('a' + after)), Text: "same"}}, after + 1, nil
+		return []daemon.StreamEvent{{Type: daemon.EventMessage, EntryID: []string{"a", "b"}[after], Text: "same"}}, after + 1, nil
 	}}
 	if err := s.load(request{ID: json.RawMessage(`1`)}); err != nil {
 		t.Fatal(err)

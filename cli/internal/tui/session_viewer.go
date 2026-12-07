@@ -255,6 +255,24 @@ func (m *SessionViewer) ensure() {
 func (m *SessionViewer) rebuild() {
 	highlighted, ok := m.Highlighted()
 	slot := m.Cursor
+	listed := m.indexSessions()
+	now := m.clock()
+	clear(m.section)
+	ordered := m.collectTopSections(listed, now)
+	showArchived := slices.ContainsFunc(m.Filter, func(c daemon.FilterChip) bool { return c.Token == "is:archived" })
+	active, rest, archived := m.partitionSessions(listed, now, showArchived)
+	m.order = slices.Concat(ordered, active, rest, archived)
+	m.Items = m.buildPickerItems(listed, showArchived)
+	m.applyFilter()
+	// A session that left the list (archived, restored, deleted) leaves its
+	// slot to the next one rather than sending the cursor to the top.
+	if gone := ok && !slices.ContainsFunc(m.Filtered, func(item PickerItem) bool { return item.ID == highlighted.ID }); gone {
+		m.Cursor = max(0, min(slot, len(m.Filtered)-1))
+	}
+	m.rebuildGroups()
+}
+
+func (m *SessionViewer) indexSessions() []*daemon.Session {
 	if m.section == nil {
 		m.section = map[string]int{}
 	}
@@ -285,8 +303,10 @@ func (m *SessionViewer) rebuild() {
 	for i := range m.raw {
 		listed = append(listed, &m.raw[i])
 	}
-	now := m.clock()
-	clear(m.section)
+	return listed
+}
+
+func (m *SessionViewer) collectTopSections(listed []*daemon.Session, now time.Time) []*daemon.Session {
 	var ordered []*daemon.Session
 	for _, s := range listed {
 		if s.Pinned && !m.archivedIDs[s.ID] {
@@ -309,6 +329,10 @@ func (m *SessionViewer) rebuild() {
 		m.section[s.ID] = secFrequent
 		ordered = append(ordered, s)
 	}
+	return ordered
+}
+
+func (m *SessionViewer) partitionSessions(listed []*daemon.Session, now time.Time, showArchived bool) (active, rest, archived []*daemon.Session) {
 	// A session with no reply yet has no date of its own. The daemon lists by
 	// activity, so it takes the group of the next older dated session; the
 	// session in use is always today's and leads the list.
@@ -320,8 +344,6 @@ func (m *SessionViewer) rebuild() {
 		}
 		dated[i] = older
 	}
-	showArchived := slices.ContainsFunc(m.Filter, func(c daemon.FilterChip) bool { return c.Token == "is:archived" })
-	var rest, archived, active []*daemon.Session
 	for i, s := range listed {
 		if m.archivedIDs[s.ID] {
 			m.section[s.ID] = secArchived
@@ -347,8 +369,10 @@ func (m *SessionViewer) rebuild() {
 	slices.SortStableFunc(rest, func(a, b *daemon.Session) int {
 		return cmp.Or(cmp.Compare(m.section[a.ID], m.section[b.ID]), warmFirst(a, b))
 	})
-	m.order = slices.Concat(ordered, active, rest, archived)
+	return active, rest, archived
+}
 
+func (m *SessionViewer) buildPickerItems(listed []*daemon.Session, showArchived bool) []PickerItem {
 	var items []PickerItem
 	visible := m.order
 	if m.ArchiveView {
@@ -361,14 +385,7 @@ func (m *SessionViewer) rebuild() {
 			items = append(items, PickerItem{ID: s.ID, Label: sessionTitle(*s), Detail: sessionText(s.Workspace + " " + s.Model + " " + s.Provider), Search: []string{s.Workspace}})
 		}
 	}
-	m.Items = items
-	m.applyFilter()
-	// A session that left the list (archived, restored, deleted) leaves its
-	// slot to the next one rather than sending the cursor to the top.
-	if gone := ok && !slices.ContainsFunc(m.Filtered, func(item PickerItem) bool { return item.ID == highlighted.ID }); gone {
-		m.Cursor = max(0, min(slot, len(m.Filtered)-1))
-	}
-	m.rebuildGroups()
+	return items
 }
 
 // Group ranges index Filtered, so cursor movement and resizing can derive
@@ -560,238 +577,289 @@ func (m *SessionViewer) Init() tea.Cmd {
 func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 	m.ensure()
 	before, _ := m.Highlighted()
-	if click, ok := msg.(tea.MouseClickMsg); ok {
-		if click.Button != tea.MouseLeft || m.rename.Active() || m.confirm.Asking() {
-			m.clickedID = ""
-			return m, nil
+	var handled bool
+	var cmd tea.Cmd
+	switch typed := msg.(type) {
+	case tea.MouseClickMsg:
+		m, msg, cmd, handled = m.handleMouseClick(typed, before)
+		if handled {
+			return m, cmd
 		}
-		if token := m.filterChipAt(click.X, click.Y); token != "" {
-			for i, item := range daemon.SessionFilterOptions() {
-				if item.Token == token {
-					m.filterMenu, m.suggestIdx, m.clickedID = true, i, ""
-					return m, nil
-				}
-			}
+	case tea.MouseWheelMsg:
+		m.clickedID = ""
+		m, msg, cmd, handled = m.handleMouseWheel(typed, before)
+		if handled {
+			return m, cmd
 		}
-		_, _, suggestions := m.suggestions()
-		if m.filterMenu || len(suggestions) > 0 {
-			key := tea.KeyEscape
-			if image.Pt(click.X, click.Y).In(m.suggestionBounds) {
-				m.suggestIdx = m.suggestionFirst + click.Y - m.suggestionBounds.Min.Y
-				key = tea.KeyTab
-				if m.filterMenu {
-					key = tea.KeySpace
-				}
-			}
-			return m.Update(tea.KeyPressMsg{Code: key})
-		}
-		if image.Pt(click.X, click.Y).In(m.listBounds) {
-			row := click.Y - m.listBounds.Min.Y
-			if row >= len(m.visibleRows) {
-				return m, nil
-			}
-			id := m.visibleRows[row].id
-			// Use the painted ID even if a listing refresh reordered the rows.
-			m.focus(id)
-			item, ok := m.Highlighted()
-			if id == "" || !ok || item.ID != id {
-				m.clickedID = ""
-				return m, nil
-			}
-			now := time.Now()
-			open := id == before.ID && m.clickedID == id && now.Sub(m.clickedAt) <= 500*time.Millisecond
-			m.clickedID, m.clickedAt = id, now
-			if !open {
-				cmd := m.previewAfter(before.ID)
-				return m, cmd
-			}
-			m.clickedID = ""
-			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
-		} else {
-			m.clickedID = ""
-			return m, nil
-		}
-	} else {
-		switch msg.(type) {
-		case tea.MouseWheelMsg, tea.KeyPressMsg, tea.BlurMsg:
-			m.clickedID = ""
-		}
-	}
-	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
-		step, key := 1, tea.KeyUp
-		switch wheel.Button {
-		case tea.MouseWheelDown:
-			step, key = -1, tea.KeyDown
-		case tea.MouseWheelUp:
-		default:
-			return m, nil
-		}
-		_, _, suggestions := m.suggestions()
-		if !m.filterMenu && !m.confirm.Asking() && !m.rename.Active() && len(suggestions) == 0 && image.Pt(wheel.X, wheel.Y).In(m.detailBounds) {
-			if c := m.previews[before.ID]; c != nil {
-				if step > 0 {
-					c.offset = min(c.maxOffset, c.offset+3)
-				} else if c.offset > 0 {
-					c.offset = max(0, c.offset-3)
-				}
-				if step > 0 && c.offset == c.maxOffset && c.older != "" && c.request == nil && m.Fetch != nil {
-					cmd := m.readPreview(before.ID, c, c.older)
-					return m, cmd
-				}
-			}
-			return m, nil
-		}
-		msg = tea.KeyPressMsg{Code: key}
+	case tea.KeyPressMsg, tea.BlurMsg:
+		m.clickedID = ""
 	}
 	switch msg := msg.(type) {
 	case SessionPreviewMsg:
-		c := m.previews[msg.ID]
-		if c == nil || c.request != msg.request || msg.request == nil {
-			return m, nil
-		}
-		c.request = nil
-		s, ok := m.session(msg.ID)
-		if !ok || stampOf(s) != c.stamp {
-			delete(m.previews, msg.ID)
-			cmd := m.PreviewCmd()
-			return m, cmd
-		}
-		c.loading = false
-		older := msg.request.older != ""
-		if msg.Err != nil {
-			c.olderFailed = older
-			c.err = !older
-			return m, nil
-		}
-		page := msg.page
-		c.older = page.Older
-		if c.older == msg.request.older {
-			c.older = ""
-		}
-		c.events = slices.Concat(page.Events, c.events)
-		entries, tail := replayTranscript(c.events, "albedo")
-		if s.Status.Idle && tail != nil {
-			state := transcriptState{turn: tail}
-			entries = append(entries, state.closeTurn(false)...)
-		}
-		if !older {
-			c.recent = entries
-		}
-		c.entries = entries
-		c.width = 0
-		if c.older == "" {
-			c.events = nil
-		}
-		return m, nil
+		return m.handlePreviewMsg(msg)
 	case sessionPreviewTickMsg:
 		if item, ok := m.Highlighted(); ok && item.ID == msg.ID {
 			return m, m.fetchPreview(msg.ID)
 		}
 		return m, nil
 	case tea.KeyPressMsg:
-		if m.rename.Active() {
-			return m, m.rename.Key(msg)
-		}
-		if m.confirm.Asking() {
-			if !m.confirm.Key(msg) {
-				return m, nil
-			}
-			id := m.confirm.Target
-			m.confirm.Dismiss()
-			s, _ := m.session(id)
-			return m, func() tea.Msg {
-				return SessionDeleteMsg{ID: id, Condition: daemon.SessionCondition{ETag: s.ETag, FamilyRevision: s.FamilyRevision}}
-			}
-		}
-		if m.ArchiveView && msg.String() == "esc" {
-			m.CloseArchive()
-			return m, nil
-		}
-		if !m.ArchiveView && msg.String() == "ctrl+t" {
-			m.filterMenu = !m.filterMenu
-			m.suggestIdx = 0
-			return m, nil
-		}
-		if m.filterMenu && !m.ArchiveView {
-			items := daemon.SessionFilterOptions()
-			idx := max(0, min(m.suggestIdx, len(items)-1))
-			switch msg.String() {
-			case "up", "ctrl+p", "shift+tab":
-				m.suggestIdx = (idx - 1 + len(items)) % len(items)
-				return m, nil
-			case "down", "ctrl+n", "tab":
-				m.suggestIdx = (idx + 1) % len(items)
-				return m, nil
-			case "esc":
-				m.filterMenu = false
-				return m, nil
-			case " ", "space", "enter":
-				m.toggleMenuToken(items[idx].Token)
-				if msg.String() == "enter" {
-					m.filterMenu = false
-				}
-				m.applyFilter()
-				m.rebuildGroups()
-				cmd := m.previewAfter(before.ID)
-				return m, cmd
-			default:
-				m.filterMenu = false
-			}
-		}
-		if !m.ArchiveView && msg.String() == "backspace" && m.SearchInput.Value() == "" && len(m.typedOrder) > 0 {
-			last := m.typedOrder[len(m.typedOrder)-1]
-			m.typedOrder = m.typedOrder[:len(m.typedOrder)-1]
-			m.typed = m.typed.ClearField(last)
-			m.syncChips()
-			m.applyFilter()
-			m.rebuildGroups()
-			cmd := m.previewAfter(before.ID)
-			return m, cmd
-		}
-		if start, end, items := m.suggestions(); len(items) > 0 {
-			switch msg.String() {
-			case "tab":
-				idx := max(0, min(m.suggestIdx, len(items)-1))
-				m.promoteToken(items[idx].Token, start, end)
-				m.suggestIdx = 0
-				m.suggestDismissed = ""
-				m.applyFilter()
-				m.rebuildGroups()
-				cmd := m.previewAfter(before.ID)
-				return m, cmd
-			case "shift+tab":
-				m.suggestIdx = (m.suggestIdx + 1) % len(items)
-				return m, nil
-			case "esc":
-				m.suggestDismissed = m.SearchInput.Value()
-				return m, nil
-			}
-		}
-		switch key := msg.String(); {
-		case (key == "ctrl+d" || key == "ctrl+x") && m.ArchiveView:
-			if item, ok := m.Highlighted(); ok {
-				m.confirm.Ask("delete", item.ID, "delete", sessionDeletePrompt)
-			}
-			return m, nil
-		case key == "ctrl+a":
-			cmd := m.toggleArchive()
-			return m, cmd
-		case key == "ctrl+s":
-			cmd := m.togglePin()
-			return m, cmd
-		case key == "ctrl+r":
-			m.startRename()
-			return m, nil
-		case !m.ArchiveView && (key == "ctrl+f" || (m.SearchInput.Value() == "" && (msg.Text == "~" || msg.Text == "/" || msg.Text == "@"))):
-			// A path or @host typed into an empty search opens the folder picker.
-			query := msg.Text
-			return m, func() tea.Msg { return SessionFoldersMsg{Query: query} }
-		case key == "tab" || key == "shift+tab" || ((key == "left" || key == "right") && m.SearchInput.Value() == ""):
-			m.switchGroup()
-			cmd := m.previewAfter(before.ID)
-			return m, cmd
+		if next, keyCmd, done := m.handleKeyPress(msg, before); done {
+			return next, keyCmd
 		}
 	}
+	return m.updatePicker(msg, before)
+}
+
+func (m SessionViewer) handleMouseClick(click tea.MouseClickMsg, before PickerItem) (SessionViewer, tea.Msg, tea.Cmd, bool) {
+	if click.Button != tea.MouseLeft || m.rename.Active() || m.confirm.Asking() {
+		m.clickedID = ""
+		return m, nil, nil, true
+	}
+	if token := m.filterChipAt(click.X, click.Y); token != "" {
+		for i, item := range daemon.SessionFilterOptions() {
+			if item.Token == token {
+				m.filterMenu, m.suggestIdx, m.clickedID = true, i, ""
+				return m, nil, nil, true
+			}
+		}
+	}
+	_, _, suggestions := m.suggestions()
+	if m.filterMenu || len(suggestions) > 0 {
+		key := tea.KeyEscape
+		if image.Pt(click.X, click.Y).In(m.suggestionBounds) {
+			m.suggestIdx = m.suggestionFirst + click.Y - m.suggestionBounds.Min.Y
+			key = tea.KeyTab
+			if m.filterMenu {
+				key = tea.KeySpace
+			}
+		}
+		next, cmd := m.Update(tea.KeyPressMsg{Code: key})
+		return next, nil, cmd, true
+	}
+	if !image.Pt(click.X, click.Y).In(m.listBounds) {
+		m.clickedID = ""
+		return m, nil, nil, true
+	}
+	row := click.Y - m.listBounds.Min.Y
+	if row >= len(m.visibleRows) {
+		return m, nil, nil, true
+	}
+	id := m.visibleRows[row].id
+	// Use the painted ID even if a listing refresh reordered the rows.
+	m.focus(id)
+	item, ok := m.Highlighted()
+	if id == "" || !ok || item.ID != id {
+		m.clickedID = ""
+		return m, nil, nil, true
+	}
+	now := time.Now()
+	open := id == before.ID && m.clickedID == id && now.Sub(m.clickedAt) <= 500*time.Millisecond
+	m.clickedID, m.clickedAt = id, now
+	if !open {
+		cmd := m.previewAfter(before.ID)
+		return m, nil, cmd, true
+	}
+	m.clickedID = ""
+	return m, tea.KeyPressMsg{Code: tea.KeyEnter}, nil, false
+}
+
+func (m SessionViewer) handleMouseWheel(wheel tea.MouseWheelMsg, before PickerItem) (SessionViewer, tea.Msg, tea.Cmd, bool) {
+	step, key := 1, tea.KeyUp
+	if wheel.Button == tea.MouseWheelDown {
+		step, key = -1, tea.KeyDown
+	} else if wheel.Button != tea.MouseWheelUp {
+		return m, nil, nil, true
+	}
+	_, _, suggestions := m.suggestions()
+	if !m.filterMenu && !m.confirm.Asking() && !m.rename.Active() && len(suggestions) == 0 && image.Pt(wheel.X, wheel.Y).In(m.detailBounds) {
+		if c := m.previews[before.ID]; c != nil {
+			if step > 0 {
+				c.offset = min(c.maxOffset, c.offset+3)
+			} else if c.offset > 0 {
+				c.offset = max(0, c.offset-3)
+			}
+			if step > 0 && c.offset == c.maxOffset && c.older != "" && c.request == nil && m.Fetch != nil {
+				cmd := m.readPreview(before.ID, c, c.older)
+				return m, nil, cmd, true
+			}
+		}
+		return m, nil, nil, true
+	}
+	return m, tea.KeyPressMsg{Code: key}, nil, false
+}
+
+func (m SessionViewer) handlePreviewMsg(msg SessionPreviewMsg) (SessionViewer, tea.Cmd) {
+	c := m.previews[msg.ID]
+	if c == nil || c.request != msg.request || msg.request == nil {
+		return m, nil
+	}
+	c.request = nil
+	s, ok := m.session(msg.ID)
+	if !ok || stampOf(s) != c.stamp {
+		delete(m.previews, msg.ID)
+		cmd := m.PreviewCmd()
+		return m, cmd
+	}
+	c.loading = false
+	older := msg.request.older != ""
+	if msg.Err != nil {
+		c.olderFailed = older
+		c.err = !older
+		return m, nil
+	}
+	page := msg.page
+	c.older = page.Older
+	if c.older == msg.request.older {
+		c.older = ""
+	}
+	c.events = slices.Concat(page.Events, c.events)
+	entries, tail := replayTranscript(c.events, "albedo")
+	if s.Status.Idle && tail != nil {
+		state := transcriptState{turn: tail}
+		entries = append(entries, state.closeTurn(false)...)
+	}
+	if !older {
+		c.recent = entries
+	}
+	c.entries = entries
+	c.width = 0
+	if c.older == "" {
+		c.events = nil
+	}
+	return m, nil
+}
+
+func (m SessionViewer) handleKeyPress(msg tea.KeyPressMsg, before PickerItem) (SessionViewer, tea.Cmd, bool) {
+	if m.rename.Active() {
+		return m, m.rename.Key(msg), true
+	}
+	if m.confirm.Asking() {
+		return m.handleConfirmKey(msg)
+	}
+	if m.ArchiveView && msg.String() == "esc" {
+		m.CloseArchive()
+		return m, nil, true
+	}
+	if !m.ArchiveView && msg.String() == "ctrl+t" {
+		m.filterMenu = !m.filterMenu
+		m.suggestIdx = 0
+		return m, nil, true
+	}
+	if m.filterMenu && !m.ArchiveView {
+		if next, cmd, done := m.handleFilterMenuKey(msg, before); done {
+			return next, cmd, true
+		}
+	}
+	if !m.ArchiveView && msg.String() == "backspace" && m.SearchInput.Value() == "" && len(m.typedOrder) > 0 {
+		last := m.typedOrder[len(m.typedOrder)-1]
+		m.typedOrder = m.typedOrder[:len(m.typedOrder)-1]
+		m.typed = m.typed.ClearField(last)
+		m.syncChips()
+		m.applyFilter()
+		m.rebuildGroups()
+		cmd := m.previewAfter(before.ID)
+		return m, cmd, true
+	}
+	if next, cmd, done := m.handleSuggestionKey(msg, before); done {
+		return next, cmd, true
+	}
+	return m.handleShortcutKey(msg, before)
+}
+
+func (m SessionViewer) handleConfirmKey(msg tea.KeyPressMsg) (SessionViewer, tea.Cmd, bool) {
+	if !m.confirm.Key(msg) {
+		return m, nil, true
+	}
+	id := m.confirm.Target
+	m.confirm.Dismiss()
+	s, _ := m.session(id)
+	return m, func() tea.Msg {
+		return SessionDeleteMsg{ID: id, Condition: daemon.SessionCondition{ETag: s.ETag, FamilyRevision: s.FamilyRevision}}
+	}, true
+}
+
+func (m SessionViewer) handleFilterMenuKey(msg tea.KeyPressMsg, before PickerItem) (SessionViewer, tea.Cmd, bool) {
+	items := daemon.SessionFilterOptions()
+	idx := max(0, min(m.suggestIdx, len(items)-1))
+	switch msg.String() {
+	case "up", "ctrl+p", "shift+tab":
+		m.suggestIdx = (idx - 1 + len(items)) % len(items)
+		return m, nil, true
+	case "down", "ctrl+n", "tab":
+		m.suggestIdx = (idx + 1) % len(items)
+		return m, nil, true
+	case "esc":
+		m.filterMenu = false
+		return m, nil, true
+	case " ", "space", "enter":
+		m.toggleMenuToken(items[idx].Token)
+		if msg.String() == "enter" {
+			m.filterMenu = false
+		}
+		m.applyFilter()
+		m.rebuildGroups()
+		cmd := m.previewAfter(before.ID)
+		return m, cmd, true
+	default:
+		m.filterMenu = false
+		return m, nil, false
+	}
+}
+
+func (m SessionViewer) handleSuggestionKey(msg tea.KeyPressMsg, before PickerItem) (SessionViewer, tea.Cmd, bool) {
+	start, end, items := m.suggestions()
+	if len(items) == 0 {
+		return m, nil, false
+	}
+	switch msg.String() {
+	case "tab":
+		idx := max(0, min(m.suggestIdx, len(items)-1))
+		m.promoteToken(items[idx].Token, start, end)
+		m.suggestIdx = 0
+		m.suggestDismissed = ""
+		m.applyFilter()
+		m.rebuildGroups()
+		cmd := m.previewAfter(before.ID)
+		return m, cmd, true
+	case "shift+tab":
+		m.suggestIdx = (m.suggestIdx + 1) % len(items)
+		return m, nil, true
+	case "esc":
+		m.suggestDismissed = m.SearchInput.Value()
+		return m, nil, true
+	}
+	return m, nil, false
+}
+
+func (m SessionViewer) handleShortcutKey(msg tea.KeyPressMsg, before PickerItem) (SessionViewer, tea.Cmd, bool) {
+	switch key := msg.String(); {
+	case (key == "ctrl+d" || key == "ctrl+x") && m.ArchiveView:
+		if item, ok := m.Highlighted(); ok {
+			m.confirm.Ask("delete", item.ID, "delete", sessionDeletePrompt)
+		}
+		return m, nil, true
+	case key == "ctrl+a":
+		cmd := m.toggleArchive()
+		return m, cmd, true
+	case key == "ctrl+s":
+		cmd := m.togglePin()
+		return m, cmd, true
+	case key == "ctrl+r":
+		m.startRename()
+		return m, nil, true
+	case !m.ArchiveView && (key == "ctrl+f" || (m.SearchInput.Value() == "" && (msg.Text == "~" || msg.Text == "/" || msg.Text == "@"))):
+		// A path or @host typed into an empty search opens the folder picker.
+		query := msg.Text
+		return m, func() tea.Msg { return SessionFoldersMsg{Query: query} }, true
+	case key == "tab" || key == "shift+tab" || ((key == "left" || key == "right") && m.SearchInput.Value() == ""):
+		m.switchGroup()
+		cmd := m.previewAfter(before.ID)
+		return m, cmd, true
+	}
+	return m, nil, false
+}
+
+func (m SessionViewer) updatePicker(msg tea.Msg, before PickerItem) (SessionViewer, tea.Cmd) {
 	query := m.SearchInput.Value()
 	picker, cmd := m.PickerModel.Update(msg)
 	m.PickerModel = picker

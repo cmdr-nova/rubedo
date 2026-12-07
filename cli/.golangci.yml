@@ -1,0 +1,38 @@
+version: '2'
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - exhaustive
+    - gocritic
+    - gocyclo
+    - gosec
+    - modernize
+    - nilerr
+    - nilnesserr
+    - noctx
+    - nolintlint
+    - unparam
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: false
+    gocyclo:
+      min-complexity: 25
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: lax
+    paths:
+      - '.*\.gen\.go$'
+      - '^third_party/'
+    rules:
+      - path: '.*_test\.go$'
+        linters:
+          - gocyclo
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

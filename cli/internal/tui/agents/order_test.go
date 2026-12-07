@@ -74,9 +74,10 @@ func orderModel(t *testing.T, agents ...orderAgent) Model {
 	return m
 }
 
-// shownUnder is the order of the dots under parent, its fold by the fold's
+// shownUnderRoot is the order of the dots under "root", its fold by the fold's
 // id and without the agents in it.
-func shownUnder(m Model, parent string) []string {
+func shownUnderRoot(m Model) []string {
+	const parent = "root"
 	fold := m.folds[agentsFoldPrefix+parent]
 	var out []string
 	for _, id := range m.order {
@@ -94,36 +95,36 @@ func shownUnder(m Model, parent string) []string {
 func TestAgentOrderWorkingThenLatestThenClosed(t *testing.T) {
 	m := orderModel(t, orderFamily...)
 	want := []string{"working", "recent-idle", "twin-a", "twin-b", "old-idle", "closed"}
-	if got := shownUnder(m, "root"); !slices.Equal(got, want) {
+	if got := shownUnderRoot(m); !slices.Equal(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
 }
 
 func TestAgentOrderBranchComesUpWithItsWorkingAgent(t *testing.T) {
 	m := orderModel(t, append(slices.Clone(orderFamily), orderAgent{id: "deep", parent: "old-idle", created: 7, activity: 30, working: true})...)
-	if got := shownUnder(m, "root"); got[0] != "old-idle" {
+	if got := shownUnderRoot(m); got[0] != "old-idle" {
 		t.Fatalf("order = %v, want old-idle first", got)
 	}
 }
 
 func TestAgentOrderHoldsWhileTheSelectionMoves(t *testing.T) {
 	m := orderModel(t, orderFamily...)
-	before := shownUnder(m, "root")
+	before := shownUnderRoot(m)
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	selected := m.selected
 	m, _ = m.Update(agentsEventsMsg{Gen: 1, Events: []daemon.AgentEvent{orderActivity("old-idle", true)}})
-	if got := shownUnder(m, "root"); !slices.Equal(got, before) {
+	if got := shownUnderRoot(m); !slices.Equal(got, before) {
 		t.Fatalf("held order = %v, want %v", got, before)
 	}
 	if m.selected != selected {
 		t.Fatalf("selection moved to %s from %s", m.selected, selected)
 	}
 	m, _ = m.Update(agentsSnapshotMsg{Gen: 1, Root: "root", Nodes: orderNodes(append(slices.Clone(orderWorkingOldIdle), orderAgent{id: "new", parent: "root", created: 7, activity: 30, working: true})...)})
-	if got := shownUnder(m, "root"); got[0] != "new" {
+	if got := shownUnderRoot(m); got[0] != "new" {
 		t.Fatalf("a new working agent should lead a held order: %v", got)
 	}
 	m, _ = m.Update(agentsSettleMsg{Gen: 1, Until: m.holdUntil})
-	if got := shownUnder(m, "root"); got[0] != "old-idle" && got[1] != "old-idle" {
+	if got := shownUnderRoot(m); got[0] != "old-idle" && got[1] != "old-idle" {
 		t.Fatalf("settled order = %v, want old-idle among the working", got)
 	}
 	if m.selected != selected {
@@ -137,7 +138,7 @@ func TestAgentOrderFoldsClosedLeaves(t *testing.T) {
 		orderAgent{id: "done-b", parent: "root", created: 9, activity: 12, closed: true})...)
 	fold := agentsFoldPrefix + "root"
 	want := []string{"working", "recent-idle", "twin-a", "twin-b", "old-idle", fold}
-	if got := shownUnder(m, "root"); !slices.Equal(got, want) {
+	if got := shownUnderRoot(m); !slices.Equal(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
 	if f := m.folds[fold]; !slices.Equal(f.members, []string{"closed", "done-b", "done-a"}) {

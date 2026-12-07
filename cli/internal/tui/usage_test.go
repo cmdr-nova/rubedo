@@ -43,8 +43,10 @@ func usageScreen(t *testing.T, today, week daemon.UsageSummary) UsageModel {
 // usageFrom is the day d of October 2026 in UTC, with what it used.
 func usageFrom(d int, calls, in, out int64) daemon.UsageDay {
 	return daemon.UsageDay{
-		Start:       time.Date(2026, 10, d, 0, 0, 0, 0, time.UTC),
-		UsageTotals: daemon.UsageTotals{Calls: calls, InputTokens: in, OutputTokens: out},
+		Start:        time.Date(2026, 10, d, 0, 0, 0, 0, time.UTC),
+		Calls:        calls,
+		InputTokens:  in,
+		OutputTokens: out,
 	}
 }
 
@@ -84,7 +86,7 @@ func TestUsageReadsTheWeekBeforeTheDay(t *testing.T) {
 	}
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/server" {
-			fmt.Fprint(w, usageCapabilities)
+			_, _ = fmt.Fprint(w, usageCapabilities)
 			return
 		}
 		asked = append(asked, r.URL.Query().Get("days")+"/"+r.URL.Query().Get("utc_offset_minutes"))
@@ -92,7 +94,7 @@ func TestUsageReadsTheWeekBeforeTheDay(t *testing.T) {
 		if r.URL.Query().Get("days") == "1" {
 			calls = 2
 		}
-		fmt.Fprintf(w, `{"generated_at":"2026-10-25T18:00:00Z","utc_offset_minutes":0,"days":[{"start":"2026-10-25T00:00:00Z",%s}],"lines":[{"profile":"work","provider":"claude","account":null,"model":"example-large",%s}],"scopes":[],"lines_truncated":false,"scopes_truncated":false}`, totals(calls), totals(calls))
+		_, _ = fmt.Fprintf(w, `{"generated_at":"2026-10-25T18:00:00Z","utc_offset_minutes":0,"days":[{"start":"2026-10-25T00:00:00Z",%s}],"lines":[{"profile":"work","provider":"claude","account":null,"model":"example-large",%s}],"scopes":[],"lines_truncated":false,"scopes_truncated":false}`, totals(calls), totals(calls))
 	}))
 	defer server.Close()
 	conn, err := daemon.Attach(t.Context(), daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "t", Version: daemon.ProtocolVersion}, nil)
@@ -133,7 +135,7 @@ func TestUsageTodayIsOneAnswerWithItsModels(t *testing.T) {
 	// before the day's own answer, which lists the model that made both.
 	week := usageAnswer(at, 0, []daemon.UsageDay{usageFrom(19, 4, 40, 4), usageFrom(20, 5, 50, 5), usageFrom(25, 1, 10, 1)}, nil)
 	today := usageAnswer(at, 0, []daemon.UsageDay{usageFrom(25, 2, 20, 2)}, []daemon.UsageLine{
-		{Profile: "work", Provider: "claude", Model: "example-large", UsageTotals: daemon.UsageTotals{Calls: 2, InputTokens: 20, OutputTokens: 2}},
+		{Profile: "work", Provider: "claude", Model: "example-large", Calls: 2, InputTokens: 20, OutputTokens: 2},
 	})
 	m := usageScreen(t, today, week)
 	rows := m.rows()
@@ -184,7 +186,7 @@ func TestUsageBarsShareOneScale(t *testing.T) {
 	at := time.Date(2026, 10, 25, 18, 0, 0, 0, time.UTC)
 	week := usageAnswer(at, 0, []daemon.UsageDay{usageFrom(23, 40, 1_000_000, 0), usageFrom(24, 4, 4_000, 0), usageFrom(25, 3, 10_000, 0)}, nil)
 	today := usageAnswer(at, 0, []daemon.UsageDay{usageFrom(25, 3, 10_000, 0)}, []daemon.UsageLine{
-		{Profile: "work", Provider: "claude", Model: "example-large", UsageTotals: daemon.UsageTotals{Calls: 3, InputTokens: 10_000}},
+		{Profile: "work", Provider: "claude", Model: "example-large", Calls: 3, InputTokens: 10_000},
 	})
 	rows := usageScreen(t, today, week).rows()
 	if got := usageBars(rows[0]); got != 1 {
@@ -263,10 +265,10 @@ func TestUsageRowsAndPaneNameTheAccountTheSameWay(t *testing.T) {
 	)
 	at := time.Date(2026, 10, 25, 18, 0, 0, 0, time.UTC)
 	lines := []daemon.UsageLine{
-		{Profile: "codex", Provider: codex, Account: uuid, Model: "example-large", UsageTotals: daemon.UsageTotals{Calls: 2, InputTokens: 20, OutputTokens: 2}},
-		{Profile: "codex", Provider: codex, Account: other, Model: "example-large", UsageTotals: daemon.UsageTotals{Calls: 1, InputTokens: 10, OutputTokens: 1}},
-		{Profile: "ollama", Provider: ollama, Model: "example-mini", UsageTotals: daemon.UsageTotals{Calls: 1, InputTokens: 10, OutputTokens: 1}},
-		{Profile: "ollama", Provider: ollama, Account: "ollama", Model: "example-mini", UsageTotals: daemon.UsageTotals{Calls: 1, InputTokens: 10, OutputTokens: 1}},
+		{Profile: "codex", Provider: codex, Account: uuid, Model: "example-large", Calls: 2, InputTokens: 20, OutputTokens: 2},
+		{Profile: "codex", Provider: codex, Account: other, Model: "example-large", Calls: 1, InputTokens: 10, OutputTokens: 1},
+		{Profile: "ollama", Provider: ollama, Model: "example-mini", Calls: 1, InputTokens: 10, OutputTokens: 1},
+		{Profile: "ollama", Provider: ollama, Account: "ollama", Model: "example-mini", Calls: 1, InputTokens: 10, OutputTokens: 1},
 	}
 	m := usageScreen(t, usageAnswer(at, 0, []daemon.UsageDay{usageFrom(25, 5, 50, 5)}, lines), usageAnswer(at, 0, []daemon.UsageDay{usageFrom(25, 5, 50, 5)}, nil))
 	want := []string{"codex · df3eba", "codex · 0a1b2c", "ollama · no account", "ollama"}
@@ -334,7 +336,7 @@ func TestUsageBreakdownStandsInWithoutThePane(t *testing.T) {
 	// screen saying only that something was used.
 	at := time.Date(2026, 10, 25, 18, 0, 0, 0, time.UTC)
 	answers := usageAnswer(at, 0, []daemon.UsageDay{usageFrom(24, 0, 0, 0), usageFrom(25, 12, 96_000, 4_000)}, []daemon.UsageLine{
-		{Profile: "work", Provider: "claude", Model: "example-large", UsageTotals: daemon.UsageTotals{Calls: 12, InputTokens: 96_000, OutputTokens: 4_000}},
+		{Profile: "work", Provider: "claude", Model: "example-large", Calls: 12, InputTokens: 96_000, OutputTokens: 4_000},
 	})
 	m := NewUsageModel(nil)
 	m.SetSize(80, 17)

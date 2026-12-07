@@ -23,7 +23,7 @@ func TestDynamicIntegerChoicesAndToolArgumentsRemainExact(t *testing.T) {
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		writeInitialStream(w, "chat")
-		fmt.Fprintf(w, `data: {"generation":%q,"cursor":2,"events":[{"type":"tool","sequence":2,"data":{"tool_call_id":"call-1","progress_call_id":"progress-1","name":"python","arguments":{"version":9007199254740993},"result":"ok","trace":null,"content_complete":true,"reference":null}}]}`+"\n\n", generationA)
+		_, _ = fmt.Fprintf(w, `data: {"generation":%q,"cursor":2,"events":[{"type":"tool","sequence":2,"data":{"tool_call_id":"call-1","progress_call_id":"progress-1","name":"python","arguments":{"version":9007199254740993},"result":"ok","trace":null,"content_complete":true,"reference":null}}]}`+"\n\n", generationA)
 	})
 	var version any
 	if err := NewChatClient(conn, "test").Stream(t.Context(), 0, func(event StreamEvent) error {

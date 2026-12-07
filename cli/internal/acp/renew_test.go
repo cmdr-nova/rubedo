@@ -57,7 +57,7 @@ func TestTheAdapterRenewsAtTheAdvertisedHeartbeat(t *testing.T) {
 	}
 	go a.writer.run(ctx)
 	attached := time.Now()
-	a.handle(request{ID: json.RawMessage(`1`), Method: methodResume, Params: lifecycleParams(lifecycleSession)}, "test")
+	a.handle(request{ID: json.RawMessage(`1`), Method: methodResume, Params: lifecycleParams()}, "test")
 	if response := readResponse(t, lifecycle.written, 1); response["error"] != nil {
 		t.Fatalf("resume failed: %v", response["error"])
 	}

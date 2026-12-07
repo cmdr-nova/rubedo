@@ -102,8 +102,7 @@ func validateWireValue(value any, kind reflect.Type) error {
 	if value == nil {
 		return fieldError("null " + kind.String())
 	}
-	switch kind.Kind() {
-	case reflect.Struct:
+	if kind.Kind() == reflect.Struct {
 		fields, ok := value.(map[string]any)
 		if !ok {
 			return fieldError("object")
@@ -130,7 +129,9 @@ func validateWireValue(value any, kind reflect.Type) error {
 				return fmtField(name, err)
 			}
 		}
-	case reflect.Slice:
+		return nil
+	}
+	if kind.Kind() == reflect.Slice {
 		items, ok := value.([]any)
 		if !ok {
 			return fieldError("array")
@@ -140,7 +141,9 @@ func validateWireValue(value any, kind reflect.Type) error {
 				return err
 			}
 		}
-	case reflect.Map:
+		return nil
+	}
+	if kind.Kind() == reflect.Map {
 		fields, ok := value.(map[string]any)
 		if !ok {
 			return fieldError("object")
@@ -150,6 +153,7 @@ func validateWireValue(value any, kind reflect.Type) error {
 				return err
 			}
 		}
+		return nil
 	}
 	return nil
 }

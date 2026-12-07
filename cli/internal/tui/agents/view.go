@@ -294,177 +294,35 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case agentsSnapshotMsg:
-		m.snapshotInFlight = false
-		if msg.Err != nil {
-			m.snapshotDirty = false
-			m.err = msg.Err
-			m.say("Could not refresh agents; retrying: " + msg.Err.Error())
-			return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return agentsSnapshotRetryMsg{Gen: m.Gen} })
-		}
-		if m.snapshotDirty {
-			m.snapshotDirty = false
-			m.snapshotInFlight = true
-			return m, m.snapshotCmd(m.Gen)
-		}
-		m.err, m.root = nil, msg.Root
-		m.snapshotRevision++
-		previous := m.nodes
-		m.nodes = make(map[string]*agentNode, len(msg.Nodes))
-		for _, wire := range msg.Nodes {
-			if n := previous[wire.Session.ID]; n != nil {
-				m.nodes[wire.Session.ID] = n
-			}
-			n := m.node(wire.Session.ID, wire.Name)
-			n.name = wire.Name
-			n.parent, n.address = "", ""
-			n.seeded = false
-			n.session = wire.Session
-			n.cursor = nil
-			m.apply(daemon.AgentEvent{Type: daemon.AgentActivity, Session: wire.Session.ID, Cursor: wire.Cursor, Activity: &wire.Activity, CurrentProgress: wire.CurrentProgress, Running: wire.Running})
-			n.model = wire.Session.Model
-			n.createdAt, n.activityAt = millis(wire.Session.CreatedAt), millis(wire.Session.ActivityAt)
-			n.depth = wire.Depth
-			n.running = wire.Running
-			n.closed = wire.Closed
-			n.peer = false
-			if wire.Address != nil {
-				n.address = *wire.Address
-			}
-			if wire.Parent != nil {
-				n.parent = *wire.Parent
-			}
-		}
-		if m.nodes[m.selected] == nil {
-			m.selected = m.root
-		}
-		if m.nodes[m.confirm.Target] == nil {
-			m.confirm.Dismiss()
-		}
-		if m.nodes[m.rename.ID] == nil {
-			m.rename = chrome.RenameField{}
-		}
-		for _, event := range m.bufferedActivity {
-			m.apply(event)
-		}
-		m.bufferedActivity = nil
-		m.layout()
-		return m, m.seedCmd()
-
+		return m.handleSnapshot(msg)
 	case agentsSeedMsg:
-		if msg.Snapshot != m.snapshotRevision {
-			return m, nil
-		}
-		n := m.nodes[msg.ID]
-		if n == nil {
-			return m, nil
-		}
-		var seeded agentTail
-		for _, item := range msg.Items {
-			switch item.Type {
-			case "user", "tool":
-				prefix := "← "
-				if item.Type == "tool" {
-					prefix = "▸ "
-				}
-				seeded.push(tailLine{kind: tailMeta, text: prefix + chrome.FirstLine(item.Preview)})
-			default:
-				for line := range strings.SplitSeq(item.Preview, "\n") {
-					seeded.push(tailLine{kind: tailText, text: line})
-				}
-			}
-		}
-		if msg.Session == nil || msg.Session.Cursor == nil || n.cursor == nil || msg.Session.Cursor.Generation == n.cursor.Generation && msg.Session.Cursor.Sequence >= n.cursor.Sequence {
-			n.tail = seeded
-			if msg.Session != nil {
-				n.session = *msg.Session
-				n.cursor = msg.Session.Cursor
-				n.usage = msg.Session.LastUsage()
-			}
-		}
-		n.revision++
-		return m, nil
-
+		return m.handleSeed(msg)
 	case agentsSeedErrMsg:
-		if msg.Snapshot != m.snapshotRevision {
-			return m, nil
-		}
-		// The seed died; unseed its node so the next selection tries again.
-		if n := m.nodes[msg.ID]; n != nil {
-			n.seeded = false
-			m.say("Could not load recent messages for " + m.label(msg.ID, "this agent") + ". Select it again to retry: " + msg.Err.Error())
-		}
-		return m, nil
-
+		return m.handleSeedErr(msg)
 	case agentsEventsMsg:
-		if len(msg.Events) == 1 && msg.Events[0].Type == daemon.AgentOverflow {
-			return m, m.restartStream()
-		}
-		var snapshot tea.Cmd
-		if !m.streamReady {
-			m.streamReady = true
-			m.snapshotInFlight = true
-			snapshot = m.snapshotCmd(m.Gen)
-		}
-		relayout := false
-		for _, event := range msg.Events {
-			if m.snapshotInFlight {
-				if event.Type == daemon.AgentInvalidate {
-					m.snapshotDirty = true
-				}
-			}
-			if event.Type == daemon.AgentActivity && m.snapshotInFlight {
-				if m.bufferedActivity == nil {
-					m.bufferedActivity = map[string]daemon.AgentEvent{}
-				}
-				m.bufferedActivity[event.Session] = event
-			}
-			if event.Type == daemon.AgentInvalidate && !m.snapshotInFlight {
-				m.snapshotInFlight = true
-				snapshot = m.snapshotCmd(m.Gen)
-			}
-			relayout = m.apply(event) || relayout
-		}
-		if relayout {
-			m.layout()
-		}
-		return m, tea.Batch(snapshot, waitAgents(m.events, m.Gen))
-
+		return m.handleEvents(msg)
 	case agentsStreamClosedMsg:
-		if msg.Err != nil {
-			m.err = msg.Err
-			m.say("Agent stream failed; ctrl+l retries: " + msg.Err.Error())
-			if failure, ok := errors.AsType[*daemon.StreamError](msg.Err); ok && failure.Kind != daemon.StreamTransient {
-				m.stopStream()
-				m.ticking = false
-				return m, nil
-			}
-		}
-		return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return agentsReconnectMsg{Gen: m.Gen} })
-
+		return m.handleStreamClosed(msg)
 	case agentsReconnectMsg:
 		return m, m.restartStream()
-
 	case agentsSnapshotRetryMsg:
 		if !m.streamReady || m.snapshotInFlight {
 			return m, nil
 		}
 		m.snapshotInFlight = true
 		return m, m.snapshotCmd(m.Gen)
-
 	case agentsSettleMsg:
 		if msg.Until.Equal(m.holdUntil) {
 			m.holdUntil = time.Time{}
 			m.layout()
 		}
 		return m, nil
-
 	case agentsFrameMsg:
 		m.step()
 		if m.ticking = m.moving(); !m.ticking {
 			return m, nil
 		}
 		return m, m.frameCmd(m.Gen)
-
 	case agentsOperationPollMsg:
 		pending, ok := m.pendingOperations[msg.ID]
 		if !ok || pending.Expired || msg.Gen != m.viewGen {
@@ -472,99 +330,268 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m, m.resolveAgentOperation(pending)
 	case OperationResultMsg:
-		if msg.Gen != m.viewGen {
-			if msg.Handle == nil {
-				return m, nil
-			}
-			if _, retained := m.pendingOperations[msg.Handle.ID()]; !retained {
-				return m, nil
-			}
-		}
-		if msg.Err != nil {
-			_, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err)
-			if msg.Handle != nil && (uncertain || msg.Recovery) {
-				if m.pendingOperations == nil {
-					m.pendingOperations = map[string]agentPendingOperation{}
-				}
-				pending := agentPendingOperation{Handle: msg.Handle, Action: msg.Action, Draft: msg.Draft, Expired: daemon.IsOperationExpired(msg.Err)}
-				if api, ok := errors.AsType[*daemon.APIError](msg.Err); ok && api.StatusCode >= 400 && api.StatusCode < 500 && api.StatusCode != 404 && !pending.Expired && !uncertain {
-					delete(m.pendingOperations, msg.Handle.ID())
-					if m.input.Value() == "" {
-						m.input.SetValue(msg.Draft)
-					}
-					m.say(msg.Err.Error())
-					return m, nil
-				}
-				m.pendingOperations[msg.Handle.ID()] = pending
-				m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The outcome for "+msg.Handle.ID()+" remains unresolved."))
-				if pending.Expired {
-					return m, nil
-				}
-				return m, agentOperationTick(msg.Handle.ID(), m.viewGen)
-			}
-			if msg.Draft != "" && m.input.Value() == "" {
-				m.input.SetValue(msg.Draft)
-			}
-			if msg.Handle != nil {
-				delete(m.pendingOperations, msg.Handle.ID())
-			}
-			m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The request may have gone through. Refresh before trying again."))
-		} else {
-			if msg.Handle != nil {
-				delete(m.pendingOperations, msg.Handle.ID())
-			}
-			if msg.Notice != "" {
-				m.say(msg.Notice)
-			}
-		}
-		return m, nil
-
+		return m.handleOperationResult(msg)
 	case chrome.SessionRenamedMsg:
-		switch {
-		case msg.Err != nil:
-			m.say(chrome.OperationError(msg.Err, "Could not rename the session. Try again: ", "The session name may have changed. Refresh before trying again."))
-		case msg.Name == "":
-			m.say("name cleared")
-		default:
-			m.say("renamed to " + msg.Name)
-		}
+		m.handleSessionRenamed(msg)
 		return m, nil
-
 	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || m.confirm.Asking() || m.rename.Active() || m.find.active() {
-			return m, nil
-		}
-		if id := m.nodeAt(msg.X, msg.Y); id != "" {
-			m.selected = id
-			return m, tea.Batch(m.hold(), m.seedCmd())
-		}
-		return m, nil
+		return m.handleMouseClick(msg)
 	case tea.MouseWheelMsg:
-		if m.confirm.Asking() || m.rename.Active() {
-			return m, nil
-		}
-		d := 1
-		if msg.Button == tea.MouseWheelUp {
-			d = -1
-		} else if msg.Button != tea.MouseWheelDown {
-			return m, nil
-		}
-		graph, detail := terminalui.GraphColumns(m.Width)
-		if detail > 0 && msg.X > graph+1 && msg.Y > 0 && msg.Y <= m.graphHeight {
-			m.tailOffset = min(max(0, len(m.tailCache.rows)-max(0, m.graphHeight-len(m.paneHeader()))), max(0, m.tailOffset-3*d))
-			return m, nil
-		}
-		key := tea.KeyDown
-		if d < 0 {
-			key = tea.KeyUp
-		}
-		return m.key(tea.KeyPressMsg{Code: key})
+		return m.handleMouseWheel(msg)
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
+}
+
+func (m Model) handleSnapshot(msg agentsSnapshotMsg) (Model, tea.Cmd) {
+	m.snapshotInFlight = false
+	if msg.Err != nil {
+		m.snapshotDirty = false
+		m.err = msg.Err
+		m.say("Could not refresh agents; retrying: " + msg.Err.Error())
+		return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return agentsSnapshotRetryMsg{Gen: m.Gen} })
+	}
+	if m.snapshotDirty {
+		m.snapshotDirty = false
+		m.snapshotInFlight = true
+		return m, m.snapshotCmd(m.Gen)
+	}
+	m.err, m.root = nil, msg.Root
+	m.snapshotRevision++
+	previous := m.nodes
+	m.nodes = make(map[string]*agentNode, len(msg.Nodes))
+	for _, wire := range msg.Nodes {
+		if n := previous[wire.Session.ID]; n != nil {
+			m.nodes[wire.Session.ID] = n
+		}
+		n := m.node(wire.Session.ID, wire.Name)
+		n.name = wire.Name
+		n.parent, n.address = "", ""
+		n.seeded = false
+		n.session = wire.Session
+		n.cursor = nil
+		m.apply(daemon.AgentEvent{Type: daemon.AgentActivity, Session: wire.Session.ID, Cursor: wire.Cursor, Activity: &wire.Activity, CurrentProgress: wire.CurrentProgress, Running: wire.Running})
+		n.model = wire.Session.Model
+		n.createdAt, n.activityAt = millis(wire.Session.CreatedAt), millis(wire.Session.ActivityAt)
+		n.depth = wire.Depth
+		n.running = wire.Running
+		n.closed = wire.Closed
+		n.peer = false
+		if wire.Address != nil {
+			n.address = *wire.Address
+		}
+		if wire.Parent != nil {
+			n.parent = *wire.Parent
+		}
+	}
+	if m.nodes[m.selected] == nil {
+		m.selected = m.root
+	}
+	if m.nodes[m.confirm.Target] == nil {
+		m.confirm.Dismiss()
+	}
+	if m.nodes[m.rename.ID] == nil {
+		m.rename = chrome.RenameField{}
+	}
+	for _, event := range m.bufferedActivity {
+		m.apply(event)
+	}
+	m.bufferedActivity = nil
+	m.layout()
+	return m, m.seedCmd()
+}
+
+func (m Model) handleSeed(msg agentsSeedMsg) (Model, tea.Cmd) {
+	if msg.Snapshot != m.snapshotRevision {
+		return m, nil
+	}
+	n := m.nodes[msg.ID]
+	if n == nil {
+		return m, nil
+	}
+	var seeded agentTail
+	for _, item := range msg.Items {
+		switch item.Type {
+		case "user", "tool":
+			prefix := "← "
+			if item.Type == "tool" {
+				prefix = "▸ "
+			}
+			seeded.push(tailLine{kind: tailMeta, text: prefix + chrome.FirstLine(item.Preview)})
+		default:
+			for line := range strings.SplitSeq(item.Preview, "\n") {
+				seeded.push(tailLine{kind: tailText, text: line})
+			}
+		}
+	}
+	if msg.Session == nil || msg.Session.Cursor == nil || n.cursor == nil || msg.Session.Cursor.Generation == n.cursor.Generation && msg.Session.Cursor.Sequence >= n.cursor.Sequence {
+		n.tail = seeded
+		if msg.Session != nil {
+			n.session = *msg.Session
+			n.cursor = msg.Session.Cursor
+			n.usage = msg.Session.LastUsage()
+		}
+	}
+	n.revision++
+	return m, nil
+}
+
+func (m Model) handleSeedErr(msg agentsSeedErrMsg) (Model, tea.Cmd) {
+	if msg.Snapshot != m.snapshotRevision {
+		return m, nil
+	}
+	// The seed died; unseed its node so the next selection tries again.
+	if n := m.nodes[msg.ID]; n != nil {
+		n.seeded = false
+		m.say("Could not load recent messages for " + m.label(msg.ID, "this agent") + ". Select it again to retry: " + msg.Err.Error())
+	}
+	return m, nil
+}
+
+func (m Model) handleEvents(msg agentsEventsMsg) (Model, tea.Cmd) {
+	if len(msg.Events) == 1 && msg.Events[0].Type == daemon.AgentOverflow {
+		return m, m.restartStream()
+	}
+	var snapshot tea.Cmd
+	if !m.streamReady {
+		m.streamReady = true
+		m.snapshotInFlight = true
+		snapshot = m.snapshotCmd(m.Gen)
+	}
+	relayout := false
+	for _, event := range msg.Events {
+		if m.snapshotInFlight && event.Type == daemon.AgentInvalidate {
+			m.snapshotDirty = true
+		}
+		if event.Type == daemon.AgentActivity && m.snapshotInFlight {
+			if m.bufferedActivity == nil {
+				m.bufferedActivity = map[string]daemon.AgentEvent{}
+			}
+			m.bufferedActivity[event.Session] = event
+		}
+		if event.Type == daemon.AgentInvalidate && !m.snapshotInFlight {
+			m.snapshotInFlight = true
+			snapshot = m.snapshotCmd(m.Gen)
+		}
+		relayout = m.apply(event) || relayout
+	}
+	if relayout {
+		m.layout()
+	}
+	return m, tea.Batch(snapshot, waitAgents(m.events, m.Gen))
+}
+
+func (m Model) handleStreamClosed(msg agentsStreamClosedMsg) (Model, tea.Cmd) {
+	if msg.Err != nil {
+		m.err = msg.Err
+		m.say("Agent stream failed; ctrl+l retries: " + msg.Err.Error())
+		if failure, ok := errors.AsType[*daemon.StreamError](msg.Err); ok && failure.Kind != daemon.StreamTransient {
+			m.stopStream()
+			m.ticking = false
+			return m, nil
+		}
+	}
+	return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return agentsReconnectMsg{Gen: m.Gen} })
+}
+
+func (m Model) handleOperationResult(msg OperationResultMsg) (Model, tea.Cmd) {
+	if msg.Gen != m.viewGen {
+		if msg.Handle == nil {
+			return m, nil
+		}
+		if _, retained := m.pendingOperations[msg.Handle.ID()]; !retained {
+			return m, nil
+		}
+	}
+	if msg.Err == nil {
+		if msg.Handle != nil {
+			delete(m.pendingOperations, msg.Handle.ID())
+		}
+		if msg.Notice != "" {
+			m.say(msg.Notice)
+		}
+		return m, nil
+	}
+	return m.handleOperationError(msg)
+}
+
+func (m Model) handleOperationError(msg OperationResultMsg) (Model, tea.Cmd) {
+	_, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err)
+	if msg.Handle != nil && (uncertain || msg.Recovery) {
+		if m.pendingOperations == nil {
+			m.pendingOperations = map[string]agentPendingOperation{}
+		}
+		pending := agentPendingOperation{Handle: msg.Handle, Action: msg.Action, Draft: msg.Draft, Expired: daemon.IsOperationExpired(msg.Err)}
+		if api, ok := errors.AsType[*daemon.APIError](msg.Err); ok && api.StatusCode >= 400 && api.StatusCode < 500 && api.StatusCode != 404 && !pending.Expired && !uncertain {
+			delete(m.pendingOperations, msg.Handle.ID())
+			if m.input.Value() == "" {
+				m.input.SetValue(msg.Draft)
+			}
+			m.say(msg.Err.Error())
+			return m, nil
+		}
+		m.pendingOperations[msg.Handle.ID()] = pending
+		m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The outcome for "+msg.Handle.ID()+" remains unresolved."))
+		if pending.Expired {
+			return m, nil
+		}
+		return m, agentOperationTick(msg.Handle.ID(), m.viewGen)
+	}
+	if msg.Draft != "" && m.input.Value() == "" {
+		m.input.SetValue(msg.Draft)
+	}
+	if msg.Handle != nil {
+		delete(m.pendingOperations, msg.Handle.ID())
+	}
+	m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The request may have gone through. Refresh before trying again."))
+	return m, nil
+}
+
+func (m *Model) handleSessionRenamed(msg chrome.SessionRenamedMsg) {
+	switch {
+	case msg.Err != nil:
+		m.say(chrome.OperationError(msg.Err, "Could not rename the session. Try again: ", "The session name may have changed. Refresh before trying again."))
+	case msg.Name == "":
+		m.say("name cleared")
+	default:
+		m.say("renamed to " + msg.Name)
+	}
+}
+
+func (m Model) handleMouseClick(msg tea.MouseClickMsg) (Model, tea.Cmd) {
+	if msg.Button != tea.MouseLeft || m.confirm.Asking() || m.rename.Active() || m.find.active() {
+		return m, nil
+	}
+	if id := m.nodeAt(msg.X, msg.Y); id != "" {
+		m.selected = id
+		return m, tea.Batch(m.hold(), m.seedCmd())
+	}
+	return m, nil
+}
+
+func (m Model) handleMouseWheel(msg tea.MouseWheelMsg) (Model, tea.Cmd) {
+	if m.confirm.Asking() || m.rename.Active() {
+		return m, nil
+	}
+	d := 1
+	if msg.Button == tea.MouseWheelUp {
+		d = -1
+	} else if msg.Button != tea.MouseWheelDown {
+		return m, nil
+	}
+	graph, detail := terminalui.GraphColumns(m.Width)
+	if detail > 0 && msg.X > graph+1 && msg.Y > 0 && msg.Y <= m.graphHeight {
+		m.tailOffset = min(max(0, len(m.tailCache.rows)-max(0, m.graphHeight-len(m.paneHeader()))), max(0, m.tailOffset-3*d))
+		return m, nil
+	}
+	key := tea.KeyDown
+	if d < 0 {
+		key = tea.KeyUp
+	}
+	return m.key(tea.KeyPressMsg{Code: key})
 }
 
 func (m *Model) label(id, fallback string) string {

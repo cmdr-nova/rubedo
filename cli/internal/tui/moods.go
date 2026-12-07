@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -85,7 +86,14 @@ var fastAnimations = [][]string{
 // pick chooses from n by seed, salted by the mood so one turn's picks for
 // different moods do not move in step.
 func (m mood) pick(seed int64, n int) int {
-	return int(fnv1a(uint64(seed), string(m)) % uint64(n))
+	return m.pickSeed(uint64(max(0, seed)), n)
+}
+
+func (m mood) pickSeed(seed uint64, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return int(min(fnv1a(seed, string(m))%uint64(n), math.MaxInt))
 }
 
 // face picks a stable face for seed, so a rebuilt transcript keeps its faces.
@@ -99,11 +107,15 @@ const faceInterval = 500 * time.Millisecond
 
 // frame is the turn's animation at tick, one frame per faceInterval.
 func (m mood) frame(seed int64, tick int, fast bool) string {
+	return m.frameSeed(uint64(max(0, seed)), tick, fast)
+}
+
+func (m mood) frameSeed(seed uint64, tick int, fast bool) string {
 	pool := animations[m]
 	if fast && (m == moodPreparing || m == moodThinking || m == moodResponding || m == moodWorking) {
 		pool = fastAnimations
 	}
-	set := pool[m.pick(seed, len(pool))]
+	set := pool[m.pickSeed(seed, len(pool))]
 	return set[tick%len(set)]
 }
 
@@ -120,7 +132,7 @@ func reachingText(label, step string) string {
 // connectingFace is the animation for reaching a host, by its label, at
 // tick: the same one for a host wherever it shows.
 func connectingFace(host string, tick int) string {
-	return moodConnecting.frame(int64(fnv1a(fnvOffset64, host)), tick, false)
+	return moodConnecting.frameSeed(fnv1a(fnvOffset64, host), tick, false)
 }
 
 // outcome classes a finished turn by how it ended and how long it took.

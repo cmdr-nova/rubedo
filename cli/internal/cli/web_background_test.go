@@ -332,7 +332,7 @@ func TestNewLinkRevokesTheKeyBehindAKeylessGateway(t *testing.T) {
 			if !running(gateway.exited) {
 				t.Fatal("the keyless gateway was stopped")
 			}
-			if _, err := os.Stat(filepath.Join(os.Getenv("ALBEDO_HOME"), "web.log")); err == nil {
+			if _, err := os.Stat(filepath.Join(os.Getenv("ALBEDO_HOME"), "web.log")); err == nil { //nolint:gosec // G703: test temp dir set via t.Setenv
 				t.Fatal("a replacement gateway was started")
 			}
 		})

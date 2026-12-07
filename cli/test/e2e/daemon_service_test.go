@@ -32,7 +32,7 @@ func TestDaemonServiceLifecycle(t *testing.T) {
 	}
 	env := append(slices.Clone(suite.env), "ALBEDO_HOME="+home, "XDG_CONFIG_HOME="+t.TempDir(), "ALBEDO_SYSTEMCTL="+filepath.Join(suite.root, "cli/test/e2e/login_service_stub.py"))
 	runContext := func(ctx context.Context, extra []string, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, suite.cli, args...)
+		cmd := exec.CommandContext(ctx, suite.cli, args...) //nolint:gosec // e2e harness runs built CLI binary
 		cmd.Env = append(slices.Clone(env), extra...)
 		output, err := cmd.CombinedOutput()
 		return string(output), err
@@ -109,7 +109,7 @@ func TestDaemonServiceLifecycle(t *testing.T) {
 		t.Fatal("uninstall did not restore standalone launch")
 	}
 	must("daemon", "--stop")
-	log, err := os.ReadFile(filepath.Join(home, "service-stub.log"))
+	log, err := os.ReadFile(filepath.Join(home, "service-stub.log")) //nolint:gosec // reads service stub log in test temp home
 	if err != nil {
 		t.Fatal(err)
 	}

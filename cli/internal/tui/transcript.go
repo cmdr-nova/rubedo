@@ -44,10 +44,6 @@ type TranscriptRenderer struct {
 	BodyWidth int
 }
 
-func NewTranscriptRenderer() TranscriptRenderer {
-	return TranscriptRenderer{}
-}
-
 func formatClock(timestamp int64) string {
 	if timestamp <= 0 {
 		return ""
@@ -62,6 +58,8 @@ func speaker(entry HistoryEntry) string {
 		return cmp.Or(entry.Speaker, "You")
 	case EntryAssistant:
 		return cmp.Or(entry.Speaker, "albedo")
+	case EntryThinking, EntryTool, EntryShell, EntryNote, EntryError, EntryCompacted, EntryTurnEnd:
+		return ""
 	default:
 		return ""
 	}
@@ -155,6 +153,8 @@ func (r TranscriptRenderer) signoff(entry HistoryEntry) string {
 		style = chrome.DefaultStyles.Error
 	case moodStopped:
 		style = chrome.DefaultStyles.Warning
+	case moodPreparing, moodThinking, moodResponding, moodWorking, moodCompacting,
+		moodStopping, moodConnecting, moodDone, moodQuick, moodLong, moodTired:
 	}
 	var meta []string
 	if entry.Mood == moodStopped {
@@ -572,94 +572,118 @@ func (r TranscriptRenderer) RenderAfter(before prior, entry HistoryEntry, flags 
 	var rows []string
 	switch entry.Kind {
 	case EntryUser, EntryAssistant:
-		if plate := r.nameplate(entry, flags, before); plate != "" {
-			rows = append(rows, plate)
-		}
-		if entry.Pending != settled {
-			// greyed out until the daemon echoes it back
-			rows = append(rows, r.faintMarkdownRows(entry.Text, width)...)
-			break
-		}
-		render := renderCopyable
-		if entry.Live {
-			render = renderGrowing
-		}
-		body := render(entry.Text, width)
-		if entry.Kind == EntryUser && entry.Source.FromPerson() {
-			body = r.foldTall(entry, body)
-		}
-		rows = append(rows, body)
-		if entry.Skill != nil {
-			rows = append(rows, markChrome+chrome.DefaultStyles.Faint.Render(skillRow(entry.Skill.Name, width)))
-		}
+		rows = r.renderMessageEntry(before, entry, flags, width)
 	case EntryThinking:
-		rows = []string{markChrome + chrome.DefaultStyles.Faint.Render("thinking")}
-		if flags.Thinking {
-			render := RenderMarkdownAnsi
-			if entry.Live {
-				render = renderGrowing
-			}
-			rows = append(rows, r.faintRows(render(entry.Text, width), width)...)
-		}
+		rows = r.renderThinkingEntry(entry, flags, width)
 	case EntryShell:
 		rows = r.shellCard(entry, width)
 	case EntryTool:
-		if flags.Tools {
-			rows = r.toolCard(entry, flags, width)
-			break
-		}
-		// a glance: the trace when the harness recorded one, else the call
-		trace := entry.ToolTrace
-		hasTrace := trace != nil && (len(trace.Activities) > 0 || len(trace.Changes) > 0)
-		failed := toolFailed(entry)
-		if !hasTrace || failed {
-			style := chrome.DefaultStyles.Faint
-			if failed {
-				style = chrome.DefaultStyles.Error
-			}
-			rows = append(rows, markChrome+style.Render(toolRow(entry, failed, "", width)))
-		}
-		if hasTrace {
-			rows = append(rows, markChromeRows(r.RenderToolTrace(trace, flags, width)))
-		}
+		rows = r.renderToolEntry(entry, flags, width)
 	case EntryTurnEnd:
 		rows = []string{r.signoff(entry)}
 	case EntryNote:
-		text := entry.Text
-		if entry.NoteOrigin == "honcho" {
-			if !flags.Tools {
-				return ""
-			}
-			body := strings.TrimSpace(entry.Text)
-			heading, rest, _ := strings.Cut(body, "\n")
-			if strings.TrimSpace(heading) == "## Explicit Observations" {
-				body = strings.TrimSpace(rest)
-			}
-			text = "Honcho observations\n" + body
-		}
-		// Styling the whole note pads short rows to its longest line.
-		body := strings.Join(r.faintRows(text, width), "\n")
-		if compact, ok := compactJobNote(text); !ok {
-			rows = []string{r.foldTall(entry, body)}
-		} else if key := entryKey(entry); r.Open[key] {
-			rows = []string{body, r.foldRow(key, toggleOpen+"show less")}
-		} else {
-			rows = []string{r.foldRow(key, ansi.Truncate(toggleClosed+compact, width, "…"))}
-		}
+		rows = r.renderNoteEntry(entry, flags, width)
 	case EntryError:
 		rows = []string{r.errorRow(entry.Text)}
 	case EntryCompacted:
-		action := "view"
-		if flags.Compaction {
-			action = "hide"
-		}
-		verb, noun := compactionWords(entry.Strategy)
-		rows = []string{markChrome + chrome.DefaultStyles.Faint.Render(fmt.Sprintf("compaction done · %d items %s · ctrl+k %s %s", entry.Evicted, verb, action, noun))}
-		if flags.Compaction {
-			rows = append(rows, r.faintMarkdownRows(entry.Text, width)...)
-		}
+		rows = r.renderCompactedEntry(entry, flags, width)
 	}
 	return strings.Join(rows, "\n")
+}
+
+func (r TranscriptRenderer) renderMessageEntry(before prior, entry HistoryEntry, flags DisplayFlags, width int) []string {
+	var rows []string
+	if plate := r.nameplate(entry, flags, before); plate != "" {
+		rows = append(rows, plate)
+	}
+	if entry.Pending != settled {
+		// greyed out until the daemon echoes it back
+		return append(rows, r.faintMarkdownRows(entry.Text, width)...)
+	}
+	render := renderCopyable
+	if entry.Live {
+		render = renderGrowing
+	}
+	body := render(entry.Text, width)
+	if entry.Kind == EntryUser && entry.Source.FromPerson() {
+		body = r.foldTall(entry, body)
+	}
+	rows = append(rows, body)
+	if entry.Skill != nil {
+		rows = append(rows, markChrome+chrome.DefaultStyles.Faint.Render(skillRow(entry.Skill.Name, width)))
+	}
+	return rows
+}
+
+func (r TranscriptRenderer) renderThinkingEntry(entry HistoryEntry, flags DisplayFlags, width int) []string {
+	rows := []string{markChrome + chrome.DefaultStyles.Faint.Render("thinking")}
+	if flags.Thinking {
+		render := RenderMarkdownAnsi
+		if entry.Live {
+			render = renderGrowing
+		}
+		rows = append(rows, r.faintRows(render(entry.Text, width), width)...)
+	}
+	return rows
+}
+
+func (r TranscriptRenderer) renderToolEntry(entry HistoryEntry, flags DisplayFlags, width int) []string {
+	if flags.Tools {
+		return r.toolCard(entry, flags, width)
+	}
+	// a glance: the trace when the harness recorded one, else the call
+	var rows []string
+	trace := entry.ToolTrace
+	hasTrace := trace != nil && (len(trace.Activities) > 0 || len(trace.Changes) > 0)
+	failed := toolFailed(entry)
+	if !hasTrace || failed {
+		style := chrome.DefaultStyles.Faint
+		if failed {
+			style = chrome.DefaultStyles.Error
+		}
+		rows = append(rows, markChrome+style.Render(toolRow(entry, failed, "", width)))
+	}
+	if hasTrace {
+		rows = append(rows, markChromeRows(r.RenderToolTrace(trace, flags, width)))
+	}
+	return rows
+}
+
+func (r TranscriptRenderer) renderNoteEntry(entry HistoryEntry, flags DisplayFlags, width int) []string {
+	text := entry.Text
+	if entry.NoteOrigin == "honcho" {
+		if !flags.Tools {
+			return nil
+		}
+		body := strings.TrimSpace(entry.Text)
+		heading, rest, _ := strings.Cut(body, "\n")
+		if strings.TrimSpace(heading) == "## Explicit Observations" {
+			body = strings.TrimSpace(rest)
+		}
+		text = "Honcho observations\n" + body
+	}
+	// Styling the whole note pads short rows to its longest line.
+	body := strings.Join(r.faintRows(text, width), "\n")
+	if compact, ok := compactJobNote(text); !ok {
+		return []string{r.foldTall(entry, body)}
+	} else if key := entryKey(entry); r.Open[key] {
+		return []string{body, r.foldRow(key, toggleOpen+"show less")}
+	} else {
+		return []string{r.foldRow(key, ansi.Truncate(toggleClosed+compact, width, "…"))}
+	}
+}
+
+func (r TranscriptRenderer) renderCompactedEntry(entry HistoryEntry, flags DisplayFlags, width int) []string {
+	action := "view"
+	if flags.Compaction {
+		action = "hide"
+	}
+	verb, noun := compactionWords(entry.Strategy)
+	rows := []string{markChrome + chrome.DefaultStyles.Faint.Render(fmt.Sprintf("compaction done · %d items %s · ctrl+k %s %s", entry.Evicted, verb, action, noun))}
+	if flags.Compaction {
+		rows = append(rows, r.faintMarkdownRows(entry.Text, width)...)
+	}
+	return rows
 }
 
 // A message of yours, or a note, taller than foldRows plus foldSlack shows
@@ -710,10 +734,10 @@ func Compact(entry HistoryEntry, flags DisplayFlags) bool {
 	switch entry.Kind {
 	case EntryTool:
 		return !flags.Tools
-	case EntryShell:
-		return false
 	case EntryThinking:
 		return !flags.Thinking
+	case EntryUser, EntryAssistant, EntryShell, EntryNote, EntryError, EntryCompacted, EntryTurnEnd:
+		return false
 	}
 	return false
 }
@@ -751,6 +775,8 @@ func laneOf(entry HistoryEntry) lane {
 		return laneAgent
 	case EntryTool, EntryThinking, EntryShell:
 		return laneBusy
+	case EntryNote, EntryCompacted:
+		return laneNone
 	}
 	return laneNone
 }
@@ -776,6 +802,8 @@ func (r TranscriptRenderer) rail(l lane) string {
 		return chrome.DefaultStyles.Agent.Render("│") + gap
 	case laneBusy:
 		return chrome.DefaultStyles.Busy.Render("│") + gap
+	case laneNone:
+		return strings.Repeat(" ", r.railWidth())
 	}
 	return strings.Repeat(" ", r.railWidth())
 }

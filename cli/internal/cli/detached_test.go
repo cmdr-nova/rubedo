@@ -43,7 +43,7 @@ func TestAFailedStartStopsItsChild(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the failed start did not return")
 	}
-	if data, err := os.ReadFile(stopped); err != nil || string(data) != "stopped\n" {
+	if data, err := os.ReadFile(stopped); err != nil || string(data) != "stopped\n" { //nolint:gosec // G304: test temp dir path
 		t.Fatalf("the child was not asked to stop: %q, %v", data, err)
 	}
 }

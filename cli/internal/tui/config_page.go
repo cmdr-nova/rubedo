@@ -255,38 +255,21 @@ func (m ConfigPageModel) formKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 // listKey acts on the highlighted row, or hands the key to the filter.
 func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd) {
 	place, ok := m.current()
-	kind := place.setting.Kind
-	switch key := msg.String(); {
-	case key == "enter" || key == "ctrl+e":
-		if ok && kind == daemon.SettingBoolean {
-			return m.toggleBoolean(place)
-		}
-		if row, selected := m.highlighted(); selected {
-			switch row.key {
-			case "account":
-				return m, func() tea.Msg { return openToolAccountMsg{m.paneOwner} }
-			case "service":
-				return m, func() tea.Msg { return m.serviceScreen }
-			}
-		}
-		if ok && kind != daemon.SettingInfo && (!place.inline() || kind == daemon.SettingMap && !place.field()) {
-			m.Error, m.Notice = "", ""
-			m.Form = newConfigForm(place)
-		}
-	case key == "ctrl+x":
+	switch key := msg.String(); key {
+	case "enter", "ctrl+e":
+		return m.openSelected(place, ok)
+	case "ctrl+x":
 		if ok && place.setting.Kind != daemon.SettingInfo && place.field() && place.setting.Saved.Set() {
 			return m.save(place.section.Name, place.setting.Key, nil)
 		}
-	case (key == "left" || key == "right") && ok && kind == daemon.SettingBoolean:
-		return m.toggleBoolean(place)
-	case key == "ctrl+d":
-		if ok && kind == daemon.SettingMap && place.entry != "" {
+	case "left", "right":
+		return m.horizontalKey(key, place, ok, msg)
+	case "ctrl+d":
+		if ok && place.setting.Kind == daemon.SettingMap && place.entry != "" {
 			m.Error = ""
 			m.confirm.Ask("delete", place.entry, "delete", fmt.Sprintf("Delete %s from %s?", place.entry, place.setting.Label))
 		}
-	case (key == "left" || key == "right") && ok && kind == daemon.SettingChoices && place.entry != "":
-		return m.pick(place, map[string]int{"left": -1, "right": 1}[key])
-	case key == "ctrl+r":
+	case "ctrl+r":
 		m.Error, m.Notice, m.Loading = "", "", true
 		m.Generation = nextPageGeneration()
 		return m, m.loadCmd(m.Generation)
@@ -294,6 +277,36 @@ func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 		return m, m.update(msg)
 	}
 	return m, nil
+}
+
+func (m ConfigPageModel) openSelected(place configPlace, ok bool) (ConfigPageModel, tea.Cmd) {
+	kind := place.setting.Kind
+	if ok && kind == daemon.SettingBoolean {
+		return m.toggleBoolean(place)
+	}
+	if row, selected := m.highlighted(); selected {
+		switch row.key {
+		case "account":
+			return m, func() tea.Msg { return openToolAccountMsg{m.paneOwner} }
+		case "service":
+			return m, func() tea.Msg { return m.serviceScreen }
+		}
+	}
+	if ok && kind != daemon.SettingInfo && (!place.inline() || kind == daemon.SettingMap && !place.field()) {
+		m.Error, m.Notice = "", ""
+		m.Form = newConfigForm(place)
+	}
+	return m, nil
+}
+
+func (m ConfigPageModel) horizontalKey(key string, place configPlace, ok bool, msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd) {
+	if ok && place.setting.Kind == daemon.SettingBoolean {
+		return m.toggleBoolean(place)
+	}
+	if ok && place.setting.Kind == daemon.SettingChoices && place.entry != "" {
+		return m.pick(place, map[string]int{"left": -1, "right": 1}[key])
+	}
+	return m, m.update(msg)
 }
 
 // confirmKey deletes the map entry the question asked about on enter.
@@ -490,6 +503,7 @@ func configPlaces(section daemon.ExtensionSettingsSection, setting daemon.Extens
 		for _, row := range rows {
 			places = append(places, configPlace{section: section, setting: setting, entry: row.Name, unset: row.Unset})
 		}
+	case daemon.SettingBoolean, daemon.SettingInteger, daemon.SettingText, daemon.SettingLimit, daemon.SettingInfo:
 	}
 	return places
 }
@@ -726,9 +740,10 @@ func (m ConfigPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui
 		}
 	}
 	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(title), "", m.footer(render, width))
-	if m.Form != nil {
+	switch {
+	case m.Form != nil:
 		frame.Filter, frame.Detail, frame.List = "", nil, func(w, h int) []string { return m.formList(w, h, frame.Pick) }
-	} else if m.paneOwner != "" {
+	case m.paneOwner != "":
 		frame.Detail = nil
 		if len(lv.rows) < 10 && lv.input.Value() == "" {
 			frame.Filter = ""
@@ -741,7 +756,7 @@ func (m ConfigPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui
 				frame.Summary = place.setting.Saved.String()
 			}
 		}
-	} else {
+	default:
 		frame.Summary = m.summary()
 	}
 	return frame

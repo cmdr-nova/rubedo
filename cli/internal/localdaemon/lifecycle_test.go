@@ -115,6 +115,7 @@ func TestDiscoveryChecksReportedPidAgainstTheRecord(t *testing.T) {
 				Pid: os.Getpid(), Token: "token", Version: daemon.ProtocolVersion, Build: "verified-build", Digest: "verified-digest"}
 			writeDiscovery(t, home, snapshot)
 			path := filepath.Join(home, "daemon.json")
+			//nolint:gosec // G304: reads daemon.json inside t.TempDir()
 			before, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -130,6 +131,7 @@ func TestDiscoveryChecksReportedPidAgainstTheRecord(t *testing.T) {
 					t.Fatalf("mismatched daemon pid was not refused with its record: %+v, %v", found, err)
 				}
 			}
+			//nolint:gosec // G304: reads daemon.json inside t.TempDir()
 			after, err := os.ReadFile(path)
 			if err != nil || string(after) != string(before) {
 				t.Fatalf("discovery changed the record: %q, %v", after, err)
@@ -185,6 +187,7 @@ func TestDiscoveryExplainsOlderProtocolWithoutTreatingItAsReady(t *testing.T) {
 					t.Fatalf("missing actionable protocol mismatch: %v", err)
 				}
 			}
+			//nolint:gosec // G304: reads daemon.json inside t.TempDir()
 			data, readErr := os.ReadFile(filepath.Join(home, "daemon.json"))
 			var retained daemon.ConnectionSnapshot
 			if readErr != nil || json.Unmarshal(data, &retained) != nil || retained != snapshot {
@@ -210,7 +213,7 @@ func TestDiscoveryAndLauncherWaitHonorCancellation(t *testing.T) {
 					t.Skip("advisory locking requires Unix")
 				}
 				executable := filepath.Join(t.TempDir(), "unused-daemon")
-				if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+				if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil { //nolint:gosec // G306: test daemon wrapper script must be executable
 					t.Fatal(err)
 				}
 				t.Setenv("ALBEDO_DAEMON", executable)
@@ -218,7 +221,7 @@ func TestDiscoveryAndLauncherWaitHonorCancellation(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer lock.Close()
+				defer func() { _ = lock.Close() }()
 				operation = func(ctx context.Context) error { _, err := Launch(ctx, LocalOptions{HomeDir: home}); return err }
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)

@@ -74,7 +74,7 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 	case cdFailed:
 		wrap(&head, chrome.DefaultStyles.Error.Render, q.failure)
 		keys = []chrome.Hint{{Key: "enter", Does: "retry"}, {Key: "esc", Does: "close"}}
-	default:
+	case cdAsking, cdChecklist, cdFinishing, cdAttaching:
 		intro := "Live on " + host + " now; this copy still runs until the move finishes."
 		if len(q.move.Bindings) == 0 {
 			intro += " Nothing here fires on its own."
@@ -171,6 +171,7 @@ func (q *cdQuestion) checklistChoices(rows []string, face string) ([]string, []c
 		return append(rows, chrome.DefaultStyles.Muted.Render("disarming and finishing")+" "+face), []chrome.Hint{{Key: "esc", Does: "hide"}}
 	case cdAttaching:
 		return append(rows, chrome.DefaultStyles.Success.Render("moved")+chrome.DefaultStyles.Muted.Render(" · opening it on "+q.host())+" "+face), []chrome.Hint{{Key: "esc", Does: "hide"}}
+	case cdAsking, cdMoving, cdChecklist, cdFailed:
 	}
 	finish, verb := "disarm all and finish the move", "finish"
 	switch {

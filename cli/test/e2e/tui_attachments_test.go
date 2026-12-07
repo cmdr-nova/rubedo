@@ -38,7 +38,7 @@ func TestTUIPastesAndImagesBecomeMarkersTheModelReceivesInPlace(t *testing.T) {
 	if got := chat().TextArea.Value(); got != "first [Paste #1, +30 lines]" {
 		t.Fatalf("one backspace did not remove the whole marker: %q", got)
 	}
-	driver.pasteImage(&daemon.ImageAttachment{Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", ImageMetadata: daemon.ImageMetadata{MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 69}})
+	driver.pasteImage(&daemon.ImageAttachment{Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 69})
 	driver.Type(" end")
 	view := driver.View()
 	for _, want := range []string{"paste #1", "+30 lines", "log line 0", "image #1", "1×1"} {

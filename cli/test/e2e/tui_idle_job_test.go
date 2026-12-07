@@ -61,7 +61,7 @@ func TestTUIIdleBackgroundJobKeepsItsMarkerWithoutAFace(t *testing.T) {
 	driver.Update(status)
 	view := driver.View()
 	marker := ""
-	for _, line := range strings.Split(view, "\n") {
+	for line := range strings.SplitSeq(view, "\n") {
 		if strings.Contains(line, "background job running") {
 			marker = strings.TrimSpace(line)
 		}

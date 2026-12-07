@@ -558,7 +558,7 @@ func deref(value *string) string {
 func preserveLoginState(t *testing.T, profile string) {
 	t.Helper()
 	configPath := filepath.Join(suite.home, "config.json")
-	saved, err := os.ReadFile(configPath)
+	saved, err := os.ReadFile(configPath) //nolint:gosec // reads e2e suite config.json in test home
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +572,7 @@ func preserveLoginState(t *testing.T, profile string) {
 		if err := daemon.DeleteProvider(context.Background(), connection, profile, profiles); err != nil {
 			t.Errorf("delete temporary provider %q: %v", profile, err)
 		}
-		if err := os.WriteFile(configPath, saved, 0o600); err != nil {
+		if err := os.WriteFile(configPath, saved, 0o600); err != nil { //nolint:gosec // restores e2e suite config.json in test home
 			t.Errorf("restore login config: %v", err)
 		}
 	})

@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,9 +34,7 @@ func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependen
 func listingDaemon(t *testing.T, fields map[string]any, changed string, sent *[]string) Dependencies {
 	t.Helper()
 	current := map[string]any{"browsers": []any{}, "enabled": true, "web_url": "https://app.albedo.sh"}
-	for key, value := range fields {
-		current[key] = value
-	}
+	maps.Copy(current, fields)
 	relay, _ := current["relay"].(string)
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/server" {
@@ -232,11 +232,11 @@ func TestPairConfigWithOnlyAURLLeavesTheRelay(t *testing.T) {
 // must exist.
 func lastAddressChange(t *testing.T, sent []string) map[string]any {
 	t.Helper()
-	for i := len(sent) - 1; i >= 0; i-- {
-		if _, body, found := strings.Cut(sent[i], "PATCH /server/iroh "); found {
+	for _, req := range slices.Backward(sent) {
+		if _, body, found := strings.Cut(req, "PATCH /server/iroh "); found {
 			var change map[string]any
 			if json.Unmarshal([]byte(body), &change) != nil {
-				t.Fatalf("request %q is not a change", sent[i])
+				t.Fatalf("request %q is not a change", req)
 			}
 			return change
 		}

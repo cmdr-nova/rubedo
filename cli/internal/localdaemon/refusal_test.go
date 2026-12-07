@@ -23,14 +23,14 @@ func TestServiceRefusalCarriesThisStartsLog(t *testing.T) {
 	mark := MarkLogStart(home)
 	// The daemon refuses and exits while the start command is still running.
 	refusal := "This home was upgraded by a newer albedo (future); update albedo or restore a backup."
-	file, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: test temp dir path
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = file.WriteString(refusal + "\n"); err != nil {
 		t.Fatal(err)
 	}
-	file.Close()
+	_ = file.Close()
 	// Only now does the wait begin.
 	progress := watchStartupFrom(home, mark)
 	// stalled() advances its own size; the refusal keeps the start's offset.

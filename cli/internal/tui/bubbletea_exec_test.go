@@ -59,7 +59,7 @@ func TestExecResultArrivesBeforeKeysTypedAsItEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { read.Close(); write.Close() })
+	t.Cleanup(func() { _ = read.Close(); _ = write.Close() })
 	program := tea.NewProgram(execOrderModel{input: write}, tea.WithInput(read), tea.WithOutput(io.Discard))
 	done := make(chan tea.Model, 1)
 	go func() {

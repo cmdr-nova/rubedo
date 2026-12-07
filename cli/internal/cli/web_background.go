@@ -24,7 +24,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	if lockErr != nil {
 		return lockErr
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	unit, serviceErr := loginservice.FindWebForControl(cmd.Context(), home)
 	if serviceErr != nil {
 		return serviceErr
@@ -38,53 +38,49 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	if save || unit.Registered() {
 		return managedWeb(cmd, deps, unit, options, save, stop, rotate, noOpen)
 	}
-	var selection webSelection
-	if !stop {
-		selection, serviceErr = webGatewaySelection(cmd, true)
-		if serviceErr != nil {
-			return serviceErr
-		}
-		selection.apply(&options)
-	}
+	return detachedBackgroundWeb(cmd, deps, options, stop, rotate, noOpen)
+}
+
+func detachedBackgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options, stop, rotate, noOpen bool) error {
 	manifest, manifestErr := webui.ReadManifest(webui.ManifestPath())
 	alive := manifestErr == nil && webui.ManifestAlive(manifest)
-	running := manifest.Options
-	if alive && !stop {
-		bind := explicitBind(options)
-		if cmd.Flags().Changed("port") && (bind == nil || bind.Port() == "") && options.Port != running.Port ||
-			cmd.Flags().Changed("local") && options.Local != running.Local ||
-			cmd.Flags().Changed("public-url") && options.Public != running.Public ||
-			cmd.Flags().Changed("tailnet-https") && options.TailnetHTTPS != running.TailnetHTTPS ||
-			cmd.Flags().Changed("allow") && !options.SameAllow(running) ||
-			selection.BindURL != nil && options.BindURL != running.BindURL ||
-			selection.NoAuth != nil && !sameAuthOverride(options, running) {
-			return errDifferentOptions
-		}
+	if stop {
+		return stopDetachedWeb(cmd, manifest, manifestErr, alive)
+	}
+	plan, err := planDetachedWeb(cmd, deps.ProjectRoot, manifest, manifestErr, alive, options, rotate)
+	if err != nil {
+		return err
+	}
+	manifest, err = applyDetachedWeb(cmd, manifest, manifestErr, alive, rotate, plan)
+	if err != nil {
+		return err
+	}
+	return printRunningWebLinks(cmd, deps, manifest, noOpen)
+}
+
+type detachedWebPlan struct {
+	options     webui.Options
+	launch      gatewayLaunch
+	upgrade     bool
+	restore     bool
+	restartLive bool
+}
+
+func planDetachedWeb(cmd *cobra.Command, projectRoot string, manifest webui.Manifest, manifestErr error, alive bool, options webui.Options, rotate bool) (detachedWebPlan, error) {
+	selection, err := webGatewaySelection(cmd, true)
+	if err != nil {
+		return detachedWebPlan{}, err
+	}
+	selection.apply(&options)
+	if alive && webOptionsConflict(cmd, options, manifest.Options, selection) {
+		return detachedWebPlan{}, errDifferentOptions
 	}
 	// A gateway from another build is replaced with the same options and key,
 	// when it is a detached gateway that proves it owns web.json.
-	upgrade := false
-	dist := ""
-	if alive && !stop {
-		dist = detachedWebDist(manifest, deps.ProjectRoot)
-	}
-	if alive && !stop && staleGateway(manifest, dist) {
-		if err := detachedReplaceable(manifest); err != nil {
-			fmt.Fprintln(cmd.ErrOrStderr(), err)
-		} else {
-			upgrade = true
-		}
-	} else if alive && !stop && stuckGateway(manifest, dist) {
-		fmt.Fprintln(cmd.ErrOrStderr(), replaceByHand(manifest))
-	}
+	upgrade := alive && checkDetachedUpgrade(cmd, manifest, projectRoot)
 	// A failed replacement left the gateway it stopped to be started again.
 	restore := !alive && manifestErr == nil && manifest.Restore
-	if stop && restore {
-		if err := os.Remove(webui.ManifestPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	if (rotate || upgrade || restore) && manifestErr == nil && !stop {
+	if (rotate || upgrade || restore) && manifestErr == nil {
 		// Restart how the last server was published, even if it died without
 		// removing web.json: its tailscale handler still points at the port.
 		// What this command selected explicitly still wins.
@@ -93,82 +89,146 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	// A keyless gateway does not hold the key, so a new link needs no restart.
 	if rotate && alive {
 		if err := provenKeyless(manifest); err != nil {
-			return err
+			return detachedWebPlan{}, err
 		}
 	}
-	restartLive := alive && !stop && (upgrade || rotate && !manifest.NoAuth)
+	restartLive := alive && (upgrade || rotate && !manifest.NoAuth)
 	var launch gatewayLaunch
-	if !stop && (!alive || restartLive) {
-		// Everything the new gateway needs is checked while the old one
-		// still serves.
-		var recorded *webui.Manifest
-		if manifestErr == nil && (rotate || upgrade || restore) {
-			recorded = &manifest
+	if !alive || restartLive {
+		launch, err = prepareDetachedLaunch(manifest, manifestErr, options, projectRoot, rotate, upgrade, restore)
+		if err != nil {
+			return detachedWebPlan{}, err
 		}
-		var err error
-		if launch, err = prepareGateway(recorded, options, deps.ProjectRoot); err != nil {
-			if upgrade {
-				return fmt.Errorf("albedo web is still running the older build: %w", err)
-			}
+	}
+	return detachedWebPlan{
+		options:     options,
+		launch:      launch,
+		upgrade:     upgrade,
+		restore:     restore,
+		restartLive: restartLive,
+	}, nil
+}
+
+func applyDetachedWeb(cmd *cobra.Command, manifest webui.Manifest, manifestErr error, alive, rotate bool, plan detachedWebPlan) (webui.Manifest, error) {
+	if plan.restartLive {
+		if err := stopLiveGateway(cmd, manifest); err != nil {
+			return webui.Manifest{}, err
+		}
+		alive = false
+	}
+	// A tailnet gateway that died without cleaning up left its handler
+	// pointing at the recorded port, which the replacement may take.
+	if (rotate || plan.upgrade || plan.restore) && manifestErr == nil && !alive && staleTailnet(manifest.Options, plan.options) {
+		releaseTailnet(cmd, manifest.Port)
+	}
+	if rotate {
+		if err := removeStoredWebKey(); err != nil {
+			return webui.Manifest{}, err
+		}
+	}
+	if !alive {
+		return launchDetachedWeb(cmd.Context(), manifest, plan.launch, plan.restartLive)
+	}
+	return manifest, nil
+}
+
+func stopDetachedWeb(cmd *cobra.Command, manifest webui.Manifest, manifestErr error, alive bool) error {
+	if !alive && manifestErr == nil && manifest.Restore {
+		if err := os.Remove(webui.ManifestPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
 	stopped := false
-	if alive && (stop || restartLive) {
-		// A gateway killed after the grace period has exited too, so its
-		// replacement starts. One that may still serve keeps web.json.
-		exited, err := stopGateway(manifest)
-		if !exited {
+	if alive {
+		if err := stopLiveGateway(cmd, manifest); err != nil {
 			return err
 		}
-		if err != nil {
-			fmt.Fprintln(cmd.ErrOrStderr(), err)
-		}
-		alive = false
 		stopped = true
 	}
-	// A tailnet gateway that died without cleaning up left its handler
-	// pointing at the recorded port, which the replacement may take.
-	if (rotate || upgrade || restore) && manifestErr == nil && !stop && !alive && staleTailnet(manifest.Options, options) {
+	// A server that died without cleaning up left its handler behind.
+	if manifest.TailnetHTTPS {
 		releaseTailnet(cmd, manifest.Port)
 	}
-	if stop {
-		// A server that died without cleaning up left its handler behind.
-		if manifest.TailnetHTTPS {
-			releaseTailnet(cmd, manifest.Port)
+	message := "Albedo web is not running."
+	if stopped {
+		message = "Albedo web stopped."
+	}
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), message)
+	return err
+}
+
+func webOptionsConflict(cmd *cobra.Command, options, running webui.Options, selection webSelection) bool {
+	bind := explicitBind(options)
+	return cmd.Flags().Changed("port") && (bind == nil || bind.Port() == "") && options.Port != running.Port ||
+		cmd.Flags().Changed("local") && options.Local != running.Local ||
+		cmd.Flags().Changed("public-url") && options.Public != running.Public ||
+		cmd.Flags().Changed("tailnet-https") && options.TailnetHTTPS != running.TailnetHTTPS ||
+		cmd.Flags().Changed("allow") && !options.SameAllow(running) ||
+		selection.BindURL != nil && options.BindURL != running.BindURL ||
+		selection.NoAuth != nil && !sameAuthOverride(options, running)
+}
+
+func checkDetachedUpgrade(cmd *cobra.Command, manifest webui.Manifest, projectRoot string) bool {
+	dist := detachedWebDist(manifest, projectRoot)
+	if staleGateway(manifest, dist) {
+		if err := detachedReplaceable(manifest); err != nil {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), err)
+			return false
 		}
-		message := "Albedo web is not running."
-		if stopped {
-			message = "Albedo web stopped."
-		}
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), message)
+		return true
+	}
+	if stuckGateway(manifest, dist) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), replaceByHand(manifest))
+	}
+	return false
+}
+
+func prepareDetachedLaunch(manifest webui.Manifest, manifestErr error, options webui.Options, projectRoot string, rotate, upgrade, restore bool) (gatewayLaunch, error) {
+	// Everything the new gateway needs is checked while the old one
+	// still serves.
+	var recorded *webui.Manifest
+	if manifestErr == nil && (rotate || upgrade || restore) {
+		recorded = &manifest
+	}
+	launch, err := prepareGateway(recorded, options, projectRoot)
+	if err != nil && upgrade {
+		return gatewayLaunch{}, fmt.Errorf("albedo web is still running the older build: %w", err)
+	}
+	return launch, err
+}
+
+func stopLiveGateway(cmd *cobra.Command, manifest webui.Manifest) error {
+	// A gateway killed after the grace period has exited too, so its
+	// replacement starts. One that may still serve keeps web.json.
+	exited, err := stopGateway(manifest)
+	if !exited {
 		return err
 	}
-	if rotate {
-		// Revoke the stored key even when no running gateway uses it, so an old
-		// link stays dead once sign-in returns.
-		if err := os.Remove(webui.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+	if err != nil {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), err)
 	}
-	if !alive {
-		if restartLive {
-			// This command stopped a working gateway: a failed start keeps its
-			// settings for the next albedo web.
-			var err error
-			if manifest, err = startReplacement(cmd.Context(), manifest, launch); err != nil {
-				return err
-			}
-		} else {
-			if err := startWebGateway(cmd.Context(), launch); err != nil {
-				return err
-			}
-			if manifest, manifestErr = webui.ReadManifest(webui.ManifestPath()); manifestErr != nil {
-				return manifestErr
-			}
-		}
+	return nil
+}
+
+func removeStoredWebKey() error {
+	// Revoke the stored key even when no running gateway uses it, so an old
+	// link stays dead once sign-in returns.
+	if err := os.Remove(webui.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	return printRunningWebLinks(cmd, deps, manifest, noOpen)
+	return nil
+}
+
+func launchDetachedWeb(ctx context.Context, manifest webui.Manifest, launch gatewayLaunch, restartLive bool) (webui.Manifest, error) {
+	if restartLive {
+		// This command stopped a working gateway: a failed start keeps its
+		// settings for the next albedo web.
+		return startReplacement(ctx, manifest, launch)
+	}
+	if err := startWebGateway(ctx, launch); err != nil {
+		return webui.Manifest{}, err
+	}
+	return webui.ReadManifest(webui.ManifestPath())
 }
 
 // provenKeyless checks a live record that claims no sign-in before a new link
@@ -287,7 +347,7 @@ const webGrace = 30 * time.Second
 // even after Ctrl-C, and says so when it cannot.
 func releaseTailnet(cmd *cobra.Command, port int) {
 	if err := webui.NewServe(port).Release(context.WithoutCancel(cmd.Context())); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "could not remove the tailscale serve handler: %v\n", err)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "could not remove the tailscale serve handler: %v\n", err)
 	}
 }
 
@@ -431,17 +491,17 @@ func printWebLinks(cmd *cobra.Command, deps Dependencies, key string, manifest w
 				return err
 			}
 		case "tailnet":
-			fmt.Fprintf(out, "  on your tailnet: %s\n", line.link)
+			_, _ = fmt.Fprintf(out, "  on your tailnet: %s\n", line.link)
 		default:
-			fmt.Fprintf(out, "  on the network: %s\n", line.link)
+			_, _ = fmt.Fprintf(out, "  on the network: %s\n", line.link)
 		}
 	}
 	if plan.direct != "" {
-		fmt.Fprintf(out, "Links without a key could not be checked as this gateway. Sign in from the direct link: %s\n", plan.direct)
+		_, _ = fmt.Fprintf(out, "Links without a key could not be checked as this gateway. Sign in from the direct link: %s\n", plan.direct)
 	}
 	if plan.qr != "" {
 		if code := terminalQR(out, plan.qr); code != "" {
-			fmt.Fprintf(out, "\n%s", code)
+			_, _ = fmt.Fprintf(out, "\n%s", code)
 		}
 	}
 	if !noOpen && deps.Terminal != nil && deps.Terminal.OpenBrowser != nil {

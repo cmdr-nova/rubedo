@@ -35,7 +35,7 @@ c.execute('INSERT INTO reclaim VALUES(zeroblob(262144))')
 c.execute('DELETE FROM reclaim')
 c.commit()
 c.close()`
-	if out, err := exec.Command("python3", "-c", setup, filepath.Join(home, "albedo.sqlite")).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "python3", "-c", setup, filepath.Join(home, "albedo.sqlite")).CombinedOutput(); err != nil { //nolint:gosec // test creates fixture SQLite database via python3
 		t.Fatalf("setup SQLite: %v %s", err, out)
 	}
 	if err := os.Mkdir(filepath.Join(home, "kernels"), 0700); err != nil {
@@ -261,7 +261,7 @@ func TestKernelCleanupRefusesDatabaseLostAfterPreview(t *testing.T) {
 with sqlite3.connect(sys.argv[1]) as db:
     db.executescript("CREATE TABLE sessions(id TEXT, pinned_context TEXT); CREATE TABLE transcript(session TEXT,payload BLOB);")
 `
-	if out, err := exec.Command("python3", "-c", setup, database).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "python3", "-c", setup, database).CombinedOutput(); err != nil { //nolint:gosec // test creates fixture SQLite database via python3
 		t.Fatalf("setup database: %v %s", err, out)
 	}
 	kernels := filepath.Join(home, "kernels")
@@ -287,7 +287,7 @@ with sqlite3.connect(sys.argv[1]) as db:
 	if _, err := service.ApplyCleanup(t.Context(), plan); err == nil || !strings.Contains(err.Error(), "database disappeared") {
 		t.Fatalf("missing database authorized kernel deletion: %v", err)
 	}
-	if content, err := os.ReadFile(candidate); err != nil || string(content) != "retain" {
+	if content, err := os.ReadFile(candidate); err != nil || string(content) != "retain" { //nolint:gosec // reads test fixture file in t.TempDir()
 		t.Fatalf("kernel changed: %q, %v", content, err)
 	}
 	helper, err := testService(home).startMaintenance(t.Context(), nil)

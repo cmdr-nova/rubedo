@@ -50,6 +50,7 @@ func TestTerminalPrefsSaveFromConfigAndApplyLive(t *testing.T) {
 		var cmd tea.Cmd
 		page, cmd = page.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 		page, _ = page.Update(cmd())
+		//nolint:gosec // G304: path is the temp prefs file created by this test.
 		if data, _ := os.ReadFile(path); !strings.Contains(string(data), `"theme": "dusk"`) {
 			t.Fatalf("tui.json after the pick: %s", data)
 		}
@@ -65,6 +66,7 @@ func TestTerminalPrefsSaveFromConfigAndApplyLive(t *testing.T) {
 
 	page, cmd := page.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	page, _ = page.Update(cmd())
+	//nolint:gosec // G304: path is the temp prefs file created by this test.
 	if data, _ := os.ReadFile(path); strings.Contains(string(data), "modelNames") || !strings.Contains(string(data), "dusk") || prefs.Names != namesIDs {
 		t.Fatalf("picking ids again must drop the key and keep the rest: %s", data)
 	}

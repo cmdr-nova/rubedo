@@ -43,10 +43,13 @@ func faultSessionStream(t *testing.T, session string, fault string) *streamFault
 	if err != nil {
 		t.Fatal(err)
 	}
-	forward := httputil.NewSingleHostReverseProxy(destination)
-	direct := forward.Director
-	forward.Director = func(r *http.Request) { direct(r); r.Host = destination.Host }
-	forward.FlushInterval = -1
+	forward := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(destination)
+			pr.Out.Host = destination.Host
+		},
+		FlushInterval: -1,
+	}
 	proxy := &streamFaultProxy{reconnected: make(chan struct{}, 1)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/sessions/"+session+"/events" && r.Header.Get("Accept") == "text/event-stream" {
@@ -61,12 +64,12 @@ func faultSessionStream(t *testing.T, session string, fault string) *streamFault
 					outgoing.URL.Scheme, outgoing.URL.Host = destination.Scheme, destination.Host
 					outgoing.Host = destination.Host
 					outgoing.RequestURI = ""
-					response, err := conn(t).HTTPClient().Do(outgoing)
+					response, err := conn(t).HTTPClient().Do(outgoing) //nolint:gosec // forwards SSE request to local test daemon
 					if err != nil {
 						http.Error(w, err.Error(), http.StatusBadGateway)
 						return
 					}
-					defer response.Body.Close()
+					defer func() { _ = response.Body.Close() }()
 					scanner := bufio.NewScanner(response.Body)
 					scanner.Buffer(make([]byte, 4096), 10*1024*1024)
 					w.Header().Set("Content-Type", "text/event-stream")

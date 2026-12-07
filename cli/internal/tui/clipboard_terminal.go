@@ -116,6 +116,8 @@ func (m *ChatModel) handleTerminalClipboard(msg tea.Msg) (tea.Cmd, bool) {
 		switch msg.Value {
 		case ansi.ModeSet, ansi.ModeReset, ansi.ModePermanentlySet:
 			return m.finishClipboardProbe(true), true
+		case ansi.ModeNotRecognized, ansi.ModePermanentlyReset:
+			return m.finishClipboardProbe(false), true
 		}
 		return m.finishClipboardProbe(false), true
 	case terminalClipboardTimeoutMsg:
@@ -126,38 +128,42 @@ func (m *ChatModel) handleTerminalClipboard(msg tea.Msg) (tea.Cmd, bool) {
 			"and allow clipboard reads; in tmux, set -g allow-passthrough on")
 		return m.finishTerminalClipboard(err), true
 	case uv.UnknownOscEvent:
-		packet, ok := strings.CutPrefix(string(msg), "\x1b]5522;")
-		if !ok {
-			return nil, false
-		}
-		packet = strings.TrimSuffix(strings.TrimSuffix(packet, "\x1b\\"), "\a")
-		metadata, payload, _ := strings.Cut(packet, ";")
-		if len(metadata) > 1024 {
-			return nil, true
-		}
-		fields := map[string]string{}
-		for field := range strings.SplitSeq(metadata, ":") {
-			key, value, ok := strings.Cut(field, "=")
-			if ok {
-				fields[key] = value
-			}
-		}
-		// foot's replies leave the id out; only one read is ever pending, so
-		// a reply without one is its answer
-		r := &m.terminalClipboard
-		if r.id == "" || r.probing || fields["type"] != "read" || (fields["id"] != "" && fields["id"] != r.id) {
-			return nil, true
-		}
-		if len(packet) > maxClipboardPacket {
-			return m.finishTerminalClipboard(errors.New("oversized terminal clipboard response")), true
-		}
-		done, err := r.accept(fields, payload)
-		if done {
-			return m.finishTerminalClipboard(err), true
-		}
-		return nil, true
+		return m.handleTerminalClipboardOSC(msg)
 	}
 	return nil, false
+}
+
+func (m *ChatModel) handleTerminalClipboardOSC(msg uv.UnknownOscEvent) (tea.Cmd, bool) {
+	packet, ok := strings.CutPrefix(string(msg), "\x1b]5522;")
+	if !ok {
+		return nil, false
+	}
+	packet = strings.TrimSuffix(strings.TrimSuffix(packet, "\x1b\\"), "\a")
+	metadata, payload, _ := strings.Cut(packet, ";")
+	if len(metadata) > 1024 {
+		return nil, true
+	}
+	fields := map[string]string{}
+	for field := range strings.SplitSeq(metadata, ":") {
+		key, value, ok := strings.Cut(field, "=")
+		if ok {
+			fields[key] = value
+		}
+	}
+	// foot's replies leave the id out; only one read is ever pending, so
+	// a reply without one is its answer
+	r := &m.terminalClipboard
+	if r.id == "" || r.probing || fields["type"] != "read" || (fields["id"] != "" && fields["id"] != r.id) {
+		return nil, true
+	}
+	if len(packet) > maxClipboardPacket {
+		return m.finishTerminalClipboard(errors.New("oversized terminal clipboard response")), true
+	}
+	done, err := r.accept(fields, payload)
+	if done {
+		return m.finishTerminalClipboard(err), true
+	}
+	return nil, true
 }
 
 func (r *terminalClipboardRead) accept(fields map[string]string, payload string) (bool, error) {

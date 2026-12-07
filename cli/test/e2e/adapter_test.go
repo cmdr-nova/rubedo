@@ -241,7 +241,7 @@ func TestTypedMCPSecretsKeepReplaceRemoveAndClear(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for name := range servers {
-			if _, err := updateMCP(context.Background(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: nil, Secrets: daemon.MCPSecretsPatch{}}); err != nil {
+			if err := updateMCP(context.Background(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: nil, Secrets: daemon.MCPSecretsPatch{}}); err != nil {
 				t.Error(err)
 			}
 		}
@@ -249,7 +249,7 @@ func TestTypedMCPSecretsKeepReplaceRemoveAndClear(t *testing.T) {
 	save := func(name string, patch daemon.MCPSecretsPatch) daemon.Settings {
 		t.Helper()
 		server := servers[name]
-		if _, err := updateMCP(t.Context(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: &server, Secrets: patch}); err != nil {
+		if err := updateMCP(t.Context(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: &server, Secrets: patch}); err != nil {
 			t.Fatal(err)
 		}
 		settings, err := daemon.GetSettings(t.Context(), attached)
@@ -316,13 +316,13 @@ func TestSavingMCPServerWithoutAllowlistKeepsAllToolsAvailable(t *testing.T) {
 	}
 	name := "allowlist-http"
 	t.Cleanup(func() {
-		if _, err := updateMCP(context.Background(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: nil, Secrets: daemon.MCPSecretsPatch{}}); err != nil {
+		if err := updateMCP(context.Background(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: nil, Secrets: daemon.MCPSecretsPatch{}}); err != nil {
 			t.Error(err)
 		}
 	})
 	save := func(server config.MCPServer) {
 		t.Helper()
-		if _, err := updateMCP(t.Context(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: &server}); err != nil {
+		if err := updateMCP(t.Context(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: &server}); err != nil {
 			t.Fatal(err)
 		}
 	}

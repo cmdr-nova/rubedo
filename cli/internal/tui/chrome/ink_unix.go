@@ -3,6 +3,7 @@
 package chrome
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -23,7 +24,7 @@ func queryColors() (replyText string, restoreErr error) {
 	if err != nil {
 		return "", nil
 	}
-	defer tty.Close()
+	defer func() { _ = tty.Close() }()
 	// Query failures use default colors; restoration failures must reach startup.
 	fd := tty.Fd()
 	state, err := term.MakeRaw(fd)
@@ -58,7 +59,7 @@ func queryColors() (replyText string, restoreErr error) {
 		var ready unix.FdSet
 		ready.Set(int(fd))
 		n, err := unix.Select(int(fd)+1, &ready, nil, nil, &tv)
-		if err == unix.EINTR {
+		if errors.Is(err, unix.EINTR) {
 			continue
 		}
 		if err != nil || n == 0 {

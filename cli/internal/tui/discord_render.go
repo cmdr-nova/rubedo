@@ -472,13 +472,10 @@ func ago(now time.Time, ms int64) string {
 	return quotaSpan(now.Sub(time.UnixMilli(ms))) + " ago"
 }
 
-// plural counts n of a thing, with its plural form when it is not just +s.
-func plural(n int, one string, many ...string) string {
+// plural counts n of a thing.
+func plural(n int, one string) string {
 	if n == 1 {
 		return "1 " + one
-	}
-	if len(many) > 0 {
-		return fmt.Sprintf("%d %s", n, many[0])
 	}
 	return fmt.Sprintf("%d %ss", n, one)
 }

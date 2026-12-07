@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -113,7 +114,7 @@ type diagnosticEffect struct{ message string }
 
 func (e diagnosticEffect) apply(s *session) {
 	if s.adapter.diagnostics != nil {
-		fmt.Fprintln(s.adapter.diagnostics, e.message)
+		_, _ = fmt.Fprintln(s.adapter.diagnostics, e.message)
 	}
 }
 
@@ -144,6 +145,8 @@ func (st *sessionState) promptRefusal() *rpcError {
 		return uncertain(resumeForPrompt)
 	case preparing, buffering:
 		return refuseBusy("Session setup is in progress")
+	case observing:
+		return nil
 	}
 	return nil
 }
@@ -179,7 +182,7 @@ func (st *sessionState) beginConfig() { st.observation = preparing }
 
 func (st *sessionState) endConfig(closed bool) []effect {
 	if closed {
-		return st.markLost("observation_uncertain", "Session closed while changing configuration")
+		return st.markLost("Session closed while changing configuration")
 	}
 	if st.observation == preparing {
 		st.observation = observing
@@ -237,17 +240,17 @@ func (st *sessionState) submitted(a *activity, err error) []effect {
 		return nil
 	}
 	if err != nil {
-		if _, ambiguous := err.(*daemon.UncertainOutcomeError); ambiguous && a.running() {
+		if _, ambiguous := errors.AsType[*daemon.UncertainOutcomeError](err); ambiguous && a.running() {
 			return nil
 		}
 		// A validation refusal proves the prompt never joined a turn.
-		if api, definite := err.(*daemon.APIError); definite {
+		if api, definite := errors.AsType[*daemon.APIError](err); definite {
 			switch api.Code {
 			case "invalid_request", "image_invalid":
 				return st.finish(a, "", daemonProblem(api))
 			}
 		}
-		return st.markLost("observation_uncertain", err.Error())
+		return st.markLost(err.Error())
 	}
 	return st.admitted(a)
 }
@@ -309,6 +312,8 @@ func (result cancellationResult) delivered(input protocol.Input) bool {
 		return true
 	case cancelNotPending:
 		return input.Delivery != nil && cancellationResult(*input.Delivery) == cancelSettled
+	case cancelInterruptRequested, cancelSharedRunning:
+		return false
 	}
 	return false
 }
@@ -318,7 +323,7 @@ func (st *sessionState) cancelled(id string, a *activity, err error, receipt pro
 		return nil
 	}
 	if err != nil {
-		return st.markLost("observation_uncertain", "Cancellation could not be reconciled")
+		return st.markLost("Cancellation could not be reconciled")
 	}
 	result := cancellationResult(receipt.Result)
 	switch {
@@ -331,9 +336,9 @@ func (st *sessionState) cancelled(id string, a *activity, err error, receipt pro
 	case result == cancelNotPending, result == cancelInterruptRequested:
 		return nil
 	case result == cancelSharedRunning:
-		return st.markLost("observation_uncertain", "Daemon violated exclusive ACP input contract")
+		return st.markLost("Daemon violated exclusive ACP input contract")
 	default:
-		return st.markLost("observation_uncertain", "Unknown cancellation result")
+		return st.markLost("Unknown cancellation result")
 	}
 }
 
@@ -372,9 +377,9 @@ func (st *sessionState) admitQueued() []effect {
 	return []effect{startEffect(next)}
 }
 
-func (st *sessionState) markLost(reason, message string) []effect {
+func (st *sessionState) markLost(message string) []effect {
 	st.observation = lost
-	st.failure = problem(-32603, reason, message)
+	st.failure = problem(-32603, "observation_uncertain", message)
 	effects := []effect{clearReconciliationEffect{}}
 	if st.active == nil && st.queued == nil {
 		effects = append(effects, diagnosticEffect{message: message})
@@ -434,6 +439,8 @@ func (st *sessionState) turnCompleted(turnID string, submissionIDs []string, out
 			failure = internalError("The turn failed")
 		}
 		return st.finish(st.active, "", failure)
+	case daemon.OutcomeCompleted:
+		return st.finish(st.active, sdk.StopReasonEndTurn, nil)
 	default:
 		return st.finish(st.active, sdk.StopReasonEndTurn, nil)
 	}

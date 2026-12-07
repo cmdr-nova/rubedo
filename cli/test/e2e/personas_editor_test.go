@@ -64,7 +64,7 @@ func TestTUIPersonaEditorPreservesSourceAndSession(t *testing.T) {
 	}
 
 	editor := filepath.Join(t.TempDir(), "edit-persona")
-	if err := os.WriteFile(editor, []byte("#!/bin/sh\nprintf '%s' \"$ALBEDO_PERSONA_EDIT_CONTENT\" > \"$1\"\n"), 0o700); err != nil {
+	if err := os.WriteFile(editor, []byte("#!/bin/sh\nprintf '%s' \"$ALBEDO_PERSONA_EDIT_CONTENT\" > \"$1\"\n"), 0o700); err != nil { //nolint:gosec // test helper script must be executable for $EDITOR
 		t.Fatal(err)
 	}
 	edited := "---\nname: Edited reviewer\ndescription: From the terminal\nmodel: null\neffort: inherit\nincludes:\n  - block.md\n---\nEdited instructions."
@@ -92,11 +92,11 @@ func TestTUIPersonaEditorPreservesSourceAndSession(t *testing.T) {
 			program.Kill()
 			t.Error("persona editor program did not stop")
 		}
-		input.Close()
-		writer.Close()
+		_ = input.Close()
+		_ = writer.Close()
 		observer.app.Close()
 		if recovery != "" {
-			os.RemoveAll(filepath.Dir(recovery))
+			_ = os.RemoveAll(filepath.Dir(recovery))
 		}
 	})
 	wait := func(accept func(personaProgramState) bool) personaProgramState {
@@ -143,7 +143,7 @@ func TestTUIPersonaEditorPreservesSourceAndSession(t *testing.T) {
 	if saved.Name != "Edited reviewer" || saved.Instructions != "Shared instructions.\n\nEdited instructions." || len(saved.Includes) != 1 || saved.Includes[0] != "block.md" || saved.Revision <= imported.Revision {
 		t.Fatalf("editor changed or flattened the wrong definition: %+v", saved)
 	}
-	if got, err := os.ReadFile(source); err != nil || string(got) != original {
+	if got, err := os.ReadFile(source); err != nil || string(got) != original { //nolint:gosec // reads test persona source file in temp workspace
 		t.Fatalf("catalog edit wrote source file: %q %v", got, err)
 	}
 	if got := daemonSession(t, session.ID); got.AssistantName != "Careful reviewer" {

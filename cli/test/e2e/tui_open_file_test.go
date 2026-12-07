@@ -37,7 +37,7 @@ func TestTUICtrlClickOpensTheNamedFileInTheEditor(t *testing.T) {
 	// here only writes down what it was asked to open.
 	bin, opened := t.TempDir(), filepath.Join(t.TempDir(), "opened")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + opened + ".tmp && mv " + opened + ".tmp " + opened + "\n"
-	if err := os.WriteFile(filepath.Join(bin, "zed"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "zed"), []byte(script), 0o700); err != nil { //nolint:gosec // executable test stub script in TempDir
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -58,8 +58,8 @@ func TestTUICtrlClickOpensTheNamedFileInTheEditor(t *testing.T) {
 		t.Helper()
 		view := d.View()
 		for y, row := range strings.Split(view, "\n") {
-			if i := strings.Index(row, text); i >= 0 {
-				return len([]rune(row[:i])) + 2, y
+			if before, _, ok := strings.Cut(row, text); ok {
+				return len([]rune(before)) + 2, y
 			}
 		}
 		t.Fatalf("no row shows %q:\n%s", text, view)
@@ -75,7 +75,7 @@ func TestTUICtrlClickOpensTheNamedFileInTheEditor(t *testing.T) {
 			t.Fatalf("ctrl-click on %q did not open a file: %#v\n%s", text, result, d.View())
 		}
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			if got, err := os.ReadFile(opened); err == nil {
+			if got, err := os.ReadFile(opened); err == nil { //nolint:gosec // reads output file written by test stub in TempDir
 				return strings.TrimSpace(string(got))
 			}
 		}

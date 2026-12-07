@@ -48,16 +48,23 @@ func (tail *agentTail) begin(kind tailKind) {
 	tail.open = true
 }
 
+func previewSize(n uint64) int {
+	if n > agentPreviewBytes {
+		return agentPreviewBytes
+	}
+	return int(n)
+}
+
 func (tail *agentTail) grow(extra int) {
 	start := tail.lines[tail.head].start
-	retained := int(tail.end - start)
+	retained := previewSize(tail.end - start)
 	required := min(agentPreviewBytes, retained+extra)
 	if required <= len(tail.data) {
 		return
 	}
 	data := make([]byte, min(agentPreviewBytes, max(64, required, len(tail.data)*2)))
 	if retained > 0 {
-		index := int(start % uint64(len(tail.data)))
+		index := previewSize(start % uint64(len(tail.data)))
 		copied := copy(data[:retained], tail.data[index:])
 		copy(data[copied:retained], tail.data[:retained-copied])
 	}
@@ -80,7 +87,7 @@ func (tail *agentTail) appendText(text string) {
 	if len(text) > len(tail.data) {
 		text = text[len(text)-len(tail.data):]
 	}
-	index := int((next - uint64(len(text))) % capacity)
+	index := previewSize((next - uint64(len(text))) % capacity)
 	copied := copy(tail.data[index:], text)
 	copy(tail.data, text[copied:])
 	tail.end = next
@@ -127,10 +134,10 @@ func (tail *agentTail) text(span agentTailSpan) string {
 	if span.start == span.end {
 		return ""
 	}
+	length := previewSize(span.end - span.start)
 	var text strings.Builder
-	text.Grow(int(span.end - span.start))
-	start := int(span.start % uint64(len(tail.data)))
-	length := int(span.end - span.start)
+	text.Grow(length)
+	start := previewSize(span.start % uint64(len(tail.data)))
 	first := min(length, len(tail.data)-start)
 	text.Write(tail.data[start : start+first])
 	text.Write(tail.data[:length-first])

@@ -20,8 +20,8 @@ func TestRestartConfirmationCancelsBlockedInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
-	defer writer.Close()
+	defer func() { _ = input.Close() }()
+	defer func() { _ = writer.Close() }()
 	output := &promptSignal{ready: make(chan struct{})}
 	service := Service{In: input, Out: output, Capable: true}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -93,11 +93,11 @@ func TestRestartConfirmationDecidesFromTheAnswer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer input.Close()
+			defer func() { _ = input.Close() }()
 			go func() {
 				_, _ = writer.Write([]byte(tc.input))
 			}()
-			defer writer.Close()
+			defer func() { _ = writer.Close() }()
 			service := Service{In: input, Out: io.Discard, Capable: tc.capable}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()

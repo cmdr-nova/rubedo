@@ -129,26 +129,19 @@ func (m *Workspace) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 	case attachedMsg:
 		return m.attached(msg), true
 	}
-	q := m.cd
-	if q == nil {
+	if m.cd == nil {
 		return nil, false
 	}
+	return m.handleActiveCD(m.cd, msg)
+}
+
+func (m *Workspace) handleActiveCD(q *cdQuestion, msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case cdPreflightMsg:
-		if msg.Gen == q.gen {
-			if msg.Err != nil {
-				msg.Err = fmt.Errorf("could not check %s: %w", q.host(), msg.Err)
-			}
-			q.target = cmp.Or(msg.Target, q.target)
-			q.checked(msg.Preflight, msg.Err)
-		}
+		m.handleCDPreflight(q, msg)
 		return nil, true
 	case cdTickMsg:
-		if msg.Gen != q.gen || !q.checking() && q.phase != cdMoving && q.phase != cdFinishing && q.phase != cdAttaching {
-			return nil, true
-		}
-		q.frame++
-		return m.cdTick(q.gen), true
+		return m.handleCDTick(q, msg), true
 	case cdPollMsg:
 		if msg.Gen != q.gen || q.phase != cdMoving {
 			return nil, true
@@ -170,28 +163,49 @@ func (m *Workspace) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return m.cdKey(q.key(msg)), true
 	case tea.MouseWheelMsg:
-		if q.hidden {
-			return nil, false
-		}
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			return m.cdKey(q.key(tea.KeyPressMsg{Code: tea.KeyUp})), true
-		case tea.MouseWheelDown:
-			return m.cdKey(q.key(tea.KeyPressMsg{Code: tea.KeyDown})), true
-		}
-		return nil, true
-	case tea.MouseMsg:
-		return nil, !q.hidden
-	case tea.PasteMsg:
+		return m.handleCDMouseWheel(q, msg)
+	case tea.MouseMsg, tea.PasteMsg:
 		return nil, !q.hidden
 	}
 	return nil, false
+}
+
+func (m *Workspace) handleCDPreflight(q *cdQuestion, msg cdPreflightMsg) {
+	if msg.Gen == q.gen {
+		if msg.Err != nil {
+			msg.Err = fmt.Errorf("could not check %s: %w", q.host(), msg.Err)
+		}
+		q.target = cmp.Or(msg.Target, q.target)
+		q.checked(msg.Preflight, msg.Err)
+	}
+}
+
+func (m *Workspace) handleCDTick(q *cdQuestion, msg cdTickMsg) tea.Cmd {
+	if msg.Gen != q.gen || !q.checking() && q.phase != cdMoving && q.phase != cdFinishing && q.phase != cdAttaching {
+		return nil
+	}
+	q.frame++
+	return m.cdTick(q.gen)
+}
+
+func (m *Workspace) handleCDMouseWheel(q *cdQuestion, msg tea.MouseWheelMsg) (tea.Cmd, bool) {
+	if q.hidden {
+		return nil, false
+	}
+	if msg.Button == tea.MouseWheelUp {
+		return m.cdKey(q.key(tea.KeyPressMsg{Code: tea.KeyUp})), true
+	}
+	if msg.Button == tea.MouseWheelDown {
+		return m.cdKey(q.key(tea.KeyPressMsg{Code: tea.KeyDown})), true
+	}
+	return nil, true
 }
 
 // cdKey does what a key on the question chose.
 func (m *Workspace) cdKey(choice cdChoice) tea.Cmd {
 	q := m.cd
 	switch choice {
+	case cdNothing:
 	case cdClose, cdLater:
 		m.cd = nil
 	case cdHide:

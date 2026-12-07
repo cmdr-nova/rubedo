@@ -293,7 +293,7 @@ func newLaunchdWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 	}
 	// A direct launch only records that it happened.
 	launcher := filepath.Join(bin, "albedo-daemon")
-	if err = os.WriteFile(launcher, []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n"), 0700); err != nil {
+	if err = os.WriteFile(launcher, []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n"), 0700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 		tt.Fatal(err)
 	}
 	setenv(tt, "HOME", userHome)
@@ -740,7 +740,7 @@ func (w *launchdWorld) alongside(change string) func() {
 		switch change {
 		case "external edit":
 			if data := readOptional(w.ownedPath); data != nil && w.foreign == nil {
-				w.changedFile = append(data, "<!-- external edit -->\n"...)
+				w.changedFile = append(slices.Clone(data), "<!-- external edit -->\n"...)
 				applied = os.WriteFile(w.ownedPath, w.changedFile, 0600) == nil
 			}
 		case "concurrent install":
@@ -979,6 +979,7 @@ func (w *launchdWorld) checkVerdict(command string, before launchdState, err err
 		return
 	case expectAny:
 		return
+	case expectOK:
 	}
 	if err != nil {
 		w.t.Fatalf("%s failed in a world the CLI owns: %v", command, err)

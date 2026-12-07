@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"albedo/cli/internal/config"
@@ -110,8 +111,8 @@ func run() error {
 	}
 
 	var fullEvents []daemon.StreamEvent
-	for i := len(pages) - 1; i >= 0; i-- {
-		fullEvents = append(fullEvents, pages[i]...)
+	for _, page := range slices.Backward(pages) {
+		fullEvents = append(fullEvents, page...)
 	}
 	if *full > 0 && len(fullEvents) > *full {
 		fullEvents = fullEvents[len(fullEvents)-*full:]
@@ -140,10 +141,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(*out), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(*out, data, 0o644); err != nil {
+	if err := os.WriteFile(*out, data, 0o600); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "%s: %d rows, tail %d rows, %d bytes\n", snapshot.ID, len(carried.Full), len(carried.Tail), len(data))
@@ -155,8 +156,8 @@ func lastRows(events []daemon.StreamEvent, rows int) []daemon.StreamEvent {
 	if rows <= 0 {
 		return events
 	}
-	for at := len(events) - 1; at >= 0; at-- {
-		if !isRow(events[at]) {
+	for at, event := range slices.Backward(events) {
+		if !isRow(event) {
 			continue
 		}
 		rows--
@@ -173,6 +174,11 @@ func isRow(event daemon.StreamEvent) bool {
 	case daemon.EventUser, daemon.EventMessage, daemon.EventThinking, daemon.EventTool,
 		daemon.EventNote, daemon.EventCompacted, daemon.EventError, daemon.EventTurnCompleted:
 		return true
+	case daemon.EventReset, daemon.EventRetry, daemon.EventText, daemon.EventInterrupted,
+		daemon.EventTurnMembership, daemon.EventToolProgress, daemon.EventUsage, daemon.EventKernel,
+		daemon.EventGlances, daemon.EventInvalidate, daemon.EventCommitted, daemon.EventShellCommand,
+		daemon.EventSideQuestion:
+		return false
 	}
 	return false
 }

@@ -19,12 +19,13 @@ import (
 )
 
 func execClipboardCommand(ctx context.Context, limit int, name string, args ...string) ([]byte, error) {
+	//nolint:gosec // G204: callers only pass fixed platform clipboard helper binaries and arguments.
 	cmd := exec.CommandContext(ctx, name, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
-	defer stdout.Close()
+	defer func() { _ = stdout.Close() }()
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}

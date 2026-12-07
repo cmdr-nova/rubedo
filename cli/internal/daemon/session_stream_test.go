@@ -145,18 +145,17 @@ func TestSessionResetPrecedesLiveUpdates(t *testing.T) {
 	var blockers []string
 	var reason ResetReason
 	err := NewChatClient(conn, "test").Stream(t.Context(), 0, func(event StreamEvent) error {
-		switch event.Type {
-		case EventReset:
+		if event.Type == EventReset {
 			reason = event.Reset
 			if event.Snapshot != nil {
 				blockers = append(blockers, event.Snapshot.Status.BlockingReason)
 			}
-		case EventToolProgress:
+		}
+		if event.Type == EventToolProgress {
 			progress = append(progress, event.Progress != nil)
-		case "status":
-			if event.Status != nil {
-				blockers = append(blockers, event.Status.BlockingReason)
-			}
+		}
+		if event.Type == "status" && event.Status != nil {
+			blockers = append(blockers, event.Status.BlockingReason)
 		}
 		return nil
 	})

@@ -19,19 +19,18 @@ type TranscriptFrame struct {
 }
 
 func (f *TranscriptFrame) Render(page Conversation, clean func(string) string) string {
-	rows := append(f.scratch[:0], page.Heading, "")
-	rows = append(rows, page.Notices...)
-	rows = append(rows, page.Messages...)
-	rows = append(rows, page.Status)
-	rows = append(rows, page.Accessories...)
-	rows = append(rows, page.Rule)
-	rows = append(rows, page.Input...)
-	rows = append(rows, page.Rule, page.Footer)
-	f.scratch = rows
-	if slices.Equal(rows, f.previous) {
+	f.scratch = append(f.scratch[:0], page.Heading, "")
+	f.scratch = append(f.scratch, page.Notices...)
+	f.scratch = append(f.scratch, page.Messages...)
+	f.scratch = append(f.scratch, page.Status)
+	f.scratch = append(f.scratch, page.Accessories...)
+	f.scratch = append(f.scratch, page.Rule)
+	f.scratch = append(f.scratch, page.Input...)
+	f.scratch = append(f.scratch, page.Rule, page.Footer)
+	if slices.Equal(f.scratch, f.previous) {
 		return f.content
 	}
-	f.previous = append(f.previous[:0], rows...)
-	f.content = clean(strings.Join(rows, "\n"))
+	f.previous = append(f.previous[:0], f.scratch...)
+	f.content = clean(strings.Join(f.scratch, "\n"))
 	return f.content
 }

@@ -43,11 +43,13 @@ func readCapabilityCatalog(ctx context.Context, conn *Connection, session string
 	result.Candidates = []CatalogCandidate{}
 	result.Commands = []SessionCommand{}
 	params := protocol.GetCatalogParams{Limit: new(int64(200))}
-	first := true
-	seenCandidates, seenCommands, seenTokens := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	pending := []string{}
-	var loadedRevision *string
-	loadedSeen := false
+	state := catalogPageState{
+		withDiscovery:  withDiscovery,
+		first:          true,
+		seenCandidates: map[string]bool{},
+		seenCommands:   map[string]bool{},
+		seenTokens:     map[string]bool{},
+	}
 	for {
 		var catalog protocol.Catalog
 		err := executeRead(ctx, conn, operation{Capability: "catalog", Name: "read session catalog", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
@@ -58,101 +60,139 @@ func readCapabilityCatalog(ctx context.Context, conn *Connection, session string
 		if err != nil {
 			return CapabilityCatalog{}, err
 		}
-		if catalog.Loaded.Commands == nil || (catalog.Discovery == nil) != (catalog.DiscoveryFailure != nil) {
-			return CapabilityCatalog{}, fieldError("catalog")
-		}
-		if catalog.DiscoveryFailure != nil {
-			if catalog.DiscoveryFailure.Code == "" || catalog.DiscoveryFailure.Detail == "" {
-				return CapabilityCatalog{}, fieldError("catalog discovery failure")
-			}
-			if withDiscovery || catalog.Loaded.Revision == nil {
-				return CapabilityCatalog{}, &CatalogDiscoveryError{Code: catalog.DiscoveryFailure.Code, Detail: catalog.DiscoveryFailure.Detail}
-			}
+		if err := state.validatePage(catalog, &result); err != nil {
+			return CapabilityCatalog{}, err
 		}
 		if withDiscovery {
-			if catalog.Discovery.Revision == "" || catalog.Discovery.Candidates == nil {
-				return CapabilityCatalog{}, fieldError("catalog discovery")
-			}
-			if first {
-				result.Workspace, result.Revision = catalog.Discovery.Workspace, catalog.Discovery.Revision
-				first = false
-			} else if result.Revision != catalog.Discovery.Revision {
-				return CapabilityCatalog{}, &APIError{StatusCode: 409, Code: "catalog_changed", Message: "the catalog changed during paging; refresh it"}
-			}
+			state.mergeDiscovery(catalog, &result)
 		}
-		if !loadedSeen {
-			loadedRevision, loadedSeen = catalog.Loaded.Revision, true
-		} else if (loadedRevision == nil) != (catalog.Loaded.Revision == nil) || value(loadedRevision) != value(catalog.Loaded.Revision) {
-			return CapabilityCatalog{}, fieldError("loaded catalog revision")
+		if err := state.mergeCommandsAndPages(catalog, &result); err != nil {
+			return CapabilityCatalog{}, err
 		}
-		if withDiscovery {
-			for _, candidate := range catalog.Discovery.Candidates {
-				if seenCandidates[candidate.ID] {
-					continue
-				}
-				seenCandidates[candidate.ID] = true
-				description := candidate.Description
-				item := CatalogCandidate{ID: candidate.ID, Kind: catalogKind(candidate.Kind), Title: candidate.Title, Source: candidate.Source, Description: &description, ResolvedSource: candidate.ResolvedSource, PreferenceKey: candidate.PreferenceKey, Diagnostic: nil, ShadowedBy: candidate.ShadowedBy, GlobalPreference: candidate.GlobalPreference, SessionOverride: candidate.SessionOverride, Valid: candidate.Valid, EffectiveEnabled: candidate.EffectiveEnabled, Eligible: candidate.Eligible, Quarantined: candidate.Quarantined, Dependencies: candidate.Dependencies, Extension: candidate.Extension}
-				if candidate.Diagnostic != nil {
-					detail := candidate.Diagnostic.Detail
-					item.Diagnostic = &detail
-				}
-				if candidate.Kind == "extension" {
-					result.Extensions[candidate.ID] = candidate.EffectiveEnabled
-				}
-				result.Candidates = append(result.Candidates, item)
-			}
-			for _, reason := range catalog.Discovery.Diagnostics {
-				result.Diagnostics = append(result.Diagnostics, reason.Detail)
-			}
+		next, ok := state.nextToken(catalog)
+		if !ok {
+			break
 		}
-		commands := make([]SessionCommand, 0, len(catalog.Loaded.Commands)+len(catalog.NativeCommands))
-		if catalog.Loaded.Revision == nil {
-			for _, declared := range catalog.NativeCommands {
-				command, err := decodeSessionCommand(declared)
-				if err != nil {
-					return CapabilityCatalog{}, err
-				}
-				commands = append(commands, command)
-			}
+		params.Next = new(next)
+	}
+	return result, nil
+}
+
+type catalogPageState struct {
+	withDiscovery  bool
+	first          bool
+	loadedSeen     bool
+	loadedRevision *string
+	seenCandidates map[string]bool
+	seenCommands   map[string]bool
+	seenTokens     map[string]bool
+	pending        []string
+}
+
+func (s *catalogPageState) validatePage(catalog protocol.Catalog, result *CapabilityCatalog) error {
+	if catalog.Loaded.Commands == nil || (catalog.Discovery == nil) != (catalog.DiscoveryFailure != nil) {
+		return fieldError("catalog")
+	}
+	if catalog.DiscoveryFailure != nil {
+		if catalog.DiscoveryFailure.Code == "" || catalog.DiscoveryFailure.Detail == "" {
+			return fieldError("catalog discovery failure")
 		}
-		for _, raw := range catalog.Loaded.Commands {
-			command, err := decodeSessionCommand(raw)
+		if s.withDiscovery || catalog.Loaded.Revision == nil {
+			return &CatalogDiscoveryError{Code: catalog.DiscoveryFailure.Code, Detail: catalog.DiscoveryFailure.Detail}
+		}
+	}
+	if s.withDiscovery {
+		if catalog.Discovery.Revision == "" || catalog.Discovery.Candidates == nil {
+			return fieldError("catalog discovery")
+		}
+		if s.first {
+			result.Workspace, result.Revision = catalog.Discovery.Workspace, catalog.Discovery.Revision
+			s.first = false
+		} else if result.Revision != catalog.Discovery.Revision {
+			return &APIError{StatusCode: 409, Code: "catalog_changed", Message: "the catalog changed during paging; refresh it"}
+		}
+	}
+	if !s.loadedSeen {
+		s.loadedRevision, s.loadedSeen = catalog.Loaded.Revision, true
+	} else if (s.loadedRevision == nil) != (catalog.Loaded.Revision == nil) || value(s.loadedRevision) != value(catalog.Loaded.Revision) {
+		return fieldError("loaded catalog revision")
+	}
+	return nil
+}
+
+func (s *catalogPageState) mergeDiscovery(catalog protocol.Catalog, result *CapabilityCatalog) {
+	for _, candidate := range catalog.Discovery.Candidates {
+		if s.seenCandidates[candidate.ID] {
+			continue
+		}
+		s.seenCandidates[candidate.ID] = true
+		description := candidate.Description
+		item := CatalogCandidate{ID: candidate.ID, Kind: catalogKind(candidate.Kind), Title: candidate.Title, Source: candidate.Source, Description: &description, ResolvedSource: candidate.ResolvedSource, PreferenceKey: candidate.PreferenceKey, Diagnostic: nil, ShadowedBy: candidate.ShadowedBy, GlobalPreference: candidate.GlobalPreference, SessionOverride: candidate.SessionOverride, Valid: candidate.Valid, EffectiveEnabled: candidate.EffectiveEnabled, Eligible: candidate.Eligible, Quarantined: candidate.Quarantined, Dependencies: candidate.Dependencies, Extension: candidate.Extension}
+		if candidate.Diagnostic != nil {
+			detail := candidate.Diagnostic.Detail
+			item.Diagnostic = &detail
+		}
+		if candidate.Kind == "extension" {
+			result.Extensions[candidate.ID] = candidate.EffectiveEnabled
+		}
+		result.Candidates = append(result.Candidates, item)
+	}
+	for _, reason := range catalog.Discovery.Diagnostics {
+		result.Diagnostics = append(result.Diagnostics, reason.Detail)
+	}
+}
+
+func (s *catalogPageState) mergeCommandsAndPages(catalog protocol.Catalog, result *CapabilityCatalog) error {
+	commands := make([]SessionCommand, 0, len(catalog.Loaded.Commands)+len(catalog.NativeCommands))
+	if catalog.Loaded.Revision == nil {
+		for _, declared := range catalog.NativeCommands {
+			command, err := decodeSessionCommand(declared)
 			if err != nil {
-				return CapabilityCatalog{}, err
+				return err
 			}
 			commands = append(commands, command)
 		}
-		for _, command := range commands {
-			if !seenCommands[command.ID] {
-				seenCommands[command.ID] = true
-				result.Commands = append(result.Commands, command)
-			}
-		}
-		for _, page := range catalog.Pages {
-			converted, err := pageValue(page)
-			if err != nil {
-				return CapabilityCatalog{}, err
-			}
-			result.Pages = append(result.Pages, converted)
-		}
-		nextPages := []*string{catalog.Loaded.Next}
-		if withDiscovery {
-			nextPages = append(nextPages, catalog.Discovery.Next)
-		}
-		for _, next := range nextPages {
-			if next != nil && !seenTokens[*next] {
-				seenTokens[*next] = true
-				pending = append(pending, *next)
-			}
-		}
-		if len(pending) == 0 {
-			break
-		}
-		params.Next = new(pending[0])
-		pending = pending[1:]
 	}
-	return result, nil
+	for _, raw := range catalog.Loaded.Commands {
+		command, err := decodeSessionCommand(raw)
+		if err != nil {
+			return err
+		}
+		commands = append(commands, command)
+	}
+	for _, command := range commands {
+		if !s.seenCommands[command.ID] {
+			s.seenCommands[command.ID] = true
+			result.Commands = append(result.Commands, command)
+		}
+	}
+	for _, page := range catalog.Pages {
+		converted, err := pageValue(page)
+		if err != nil {
+			return err
+		}
+		result.Pages = append(result.Pages, converted)
+	}
+	return nil
+}
+
+func (s *catalogPageState) nextToken(catalog protocol.Catalog) (string, bool) {
+	nextPages := []*string{catalog.Loaded.Next}
+	if s.withDiscovery {
+		nextPages = append(nextPages, catalog.Discovery.Next)
+	}
+	for _, next := range nextPages {
+		if next != nil && !s.seenTokens[*next] {
+			s.seenTokens[*next] = true
+			s.pending = append(s.pending, *next)
+		}
+	}
+	if len(s.pending) == 0 {
+		return "", false
+	}
+	token := s.pending[0]
+	s.pending = s.pending[1:]
+	return token, true
 }
 func SetCatalogCapability(ctx context.Context, conn *Connection, session string, request CatalogCapabilityRequest) (ReloadResult, error) {
 	return setSelection(ctx, conn, session, request.Kind, request.ID, request.Revision, request.Scope, request.ETag, request.Enabled)

@@ -112,6 +112,22 @@ func (s *session) load(message request) (failure error) {
 		}
 		return failure
 	}
+	if err := s.replayHistory(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bufferFailure != nil {
+		return s.bufferFailure
+	}
+	if err := s.finishV2LoadLocked(ctx); err != nil {
+		return err
+	}
+	s.adapter.respond(message.ID, s.configResult(configOptions(s.settings)), nil)
+	return s.drainBufferedLocked()
+}
+
+func (s *session) replayHistory(ctx context.Context) error {
 	cursor := daemon.ACPHistoryCursor{Done: s.historyCutoff == 0 || s.v2 && !s.replayV2}
 	for !cursor.Done {
 		events, next, err := s.adapter.backend.History(ctx, s.id, cursor, s.historyCutoff)
@@ -136,28 +152,27 @@ func (s *session) load(message request) (failure error) {
 		}
 		cursor = next
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.bufferFailure != nil {
-		return s.bufferFailure
+	return nil
+}
+
+func (s *session) finishV2LoadLocked(ctx context.Context) error {
+	if !s.v2 {
+		return nil
 	}
-	if s.v2 {
-		if s.replayV2 {
-			s.update(map[string]any{"sessionUpdate": "replay_complete"})
-		}
-		info, err := s.client.SessionInfo(ctx)
-		if err != nil {
-			return err
-		}
-		s.publishTitle(info.Title)
-		state := "idle"
-		if s.turn != "" || len(s.inherited) > 0 {
-			state = "running"
-		}
-		s.v2State(state, "")
+	if s.replayV2 {
+		s.update(map[string]any{"sessionUpdate": "replay_complete"})
 	}
-	s.adapter.respond(message.ID, s.configResult(configOptions(s.settings)), nil)
-	return s.drainBufferedLocked()
+	info, err := s.client.SessionInfo(ctx)
+	if err != nil {
+		return err
+	}
+	s.publishTitle(info.Title)
+	state := "idle"
+	if s.turn != "" || len(s.inherited) > 0 {
+		state = "running"
+	}
+	s.v2State(state, "")
+	return nil
 }
 
 func (s *session) replay(event daemon.StreamEvent) error {
@@ -186,6 +201,10 @@ func (s *session) replay(event daemon.StreamEvent) error {
 		if s.turn == "" || event.TurnID != s.turn {
 			delete(s.tools, event.ProgressCallID)
 		}
+	case daemon.EventReset, daemon.EventRetry, daemon.EventError, daemon.EventInterrupted,
+		daemon.EventTurnMembership, daemon.EventTurnCompleted, daemon.EventNote,
+		daemon.EventToolProgress, daemon.EventKernel, daemon.EventGlances,
+		daemon.EventInvalidate, daemon.EventCommitted, daemon.EventShellCommand, daemon.EventSideQuestion:
 	}
 	s.limitReconciliation()
 	if s.observation == lost {
@@ -203,11 +222,10 @@ func (s *session) replayPage(ctx context.Context, events []daemon.StreamEvent) e
 		}
 		for {
 			piece := event
-			switch event.Type {
-			case daemon.EventUser, daemon.EventMessage, daemon.EventText, daemon.EventThinking:
+			if event.Type == daemon.EventUser || event.Type == daemon.EventMessage || event.Type == daemon.EventText || event.Type == daemon.EventThinking {
 				piece.Text = boundedText(event.Text, 128*1024)
 				event.Text = event.Text[len(piece.Text):]
-			default:
+			} else {
 				event.Text = ""
 			}
 			s.mu.Lock()

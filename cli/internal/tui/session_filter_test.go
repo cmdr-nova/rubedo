@@ -171,6 +171,7 @@ func TestSessionFilterPreferenceKeepsTheOtherKeysAndTheDefault(t *testing.T) {
 		}
 		prefs = saved
 		LoadPrefs()
+		//nolint:gosec // G304: path is the temp prefs file created by this test.
 		data, _ := os.ReadFile(path)
 		if tokens(prefs) != step.tokens || !strings.Contains(string(data), `"theme": "dusk"`) || (step.file != "") != strings.Contains(string(data), "sessionFilter") || !strings.Contains(string(data), step.file) {
 			t.Fatalf("after saving %s: filter %q, file %s", step.saved, tokens(prefs), data)

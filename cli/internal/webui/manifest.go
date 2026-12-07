@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -134,11 +135,11 @@ func (m Manifest) RunsOtherBuild(build string) bool {
 // ExecutableBuild identifies an executable by the SHA-256 of its bytes. It is
 // empty when the file cannot be read.
 func ExecutableBuild(path string) string {
-	file, err := os.Open(path)
+	file, err := os.Open(path) //nolint:gosec // hashes caller-supplied executable path
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
 		return ""
@@ -164,7 +165,7 @@ func ManifestPath() string { return filepath.Join(config.HomeDir(), "web.json") 
 
 // ReadManifest reads and decodes a web listener manifest.
 func ReadManifest(path string) (Manifest, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // reads caller-selected web.json manifest path
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -180,7 +181,7 @@ func WriteManifest(path string, manifest Manifest) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(manifest)
+	data, err := json.Marshal(manifest) //nolint:gosec // web.json persists the private gateway secret with 0600 permissions
 	if err != nil {
 		return err
 	}
@@ -189,13 +190,13 @@ func WriteManifest(path string, manifest Manifest) error {
 		return err
 	}
 	name := tmp.Name()
-	defer os.Remove(name)
+	defer func() { _ = os.Remove(name) }()
 	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
@@ -214,12 +215,16 @@ func ManifestAlive(manifest Manifest) bool {
 	if err != nil || process == nil || process.Signal(os.Signal(syscall.Signal(0))) != nil {
 		return false
 	}
-	response, err := manifestClient.Get(manifest.URL)
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, manifest.URL, nil)
+	if err != nil {
+		return false
+	}
+	response, err := manifestClient.Do(request)
 	if err != nil {
 		var netErr net.Error
 		return errors.As(err, &netErr) && netErr.Timeout()
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	return true
 }
 

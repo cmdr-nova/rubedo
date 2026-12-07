@@ -60,7 +60,7 @@ func writeProxyManifest(manifest proxyManifest) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	_, err = file.Write(data)
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
@@ -72,46 +72,17 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 	if err := os.MkdirAll(config.HomeDir(), 0o700); err != nil {
 		return err
 	}
-	service, serviceErr := userLoginService("proxy")
-	if serviceErr != nil && save {
-		return serviceErr
-	}
-	if serviceErr == nil {
-		installed, err := service.Installed()
-		if err != nil {
-			return err
-		}
-		if save || installed {
-			return managedProxy(cmd, deps, service, options, quiet, rotate, stop, save, installed)
-		}
+	if handled, err := maybeManagedProxy(cmd, deps, options, quiet, rotate, stop, save); handled {
+		return err
 	}
 	manifest, readErr := readProxyManifest()
 	alive := readErr == nil && webui.ManifestAlive(manifest.Manifest)
 	out := cmd.OutOrStdout()
 	if stop {
-		if !alive {
-			if manifest.TailnetHTTPS {
-				releaseTailnet(cmd, manifest.Port)
-			}
-			_, err := fmt.Fprintln(out, "Albedo proxy is not running.")
-			return err
-		}
-		if exited, err := recordedProxy.stop(manifest.Manifest); !exited {
-			return err
-		} else if err != nil {
-			fmt.Fprintln(cmd.ErrOrStderr(), err)
-		}
-		_, err := fmt.Fprintf(out, "Stopped Albedo proxy on %s/v1.\n", manifest.URL)
-		return err
+		return stopBackgroundProxy(cmd, manifest, alive)
 	}
-	if alive {
-		if cmd.Flags().Changed("port") && options.Port != manifest.Port ||
-			cmd.Flags().Changed("allow") && !options.SameAllow(manifest.Options) ||
-			cmd.Flags().Changed("public-url") && options.Public != manifest.Public ||
-			cmd.Flags().Changed("tailnet-https") && options.TailnetHTTPS != manifest.TailnetHTTPS ||
-			cmd.Flags().Changed("quiet") && quiet != manifest.Quiet {
-			return errors.New("albedo proxy is already serving with different options; run albedo proxy --stop first")
-		}
+	if alive && proxyFlagsDiffer(cmd, options, quiet, manifest) {
+		return errors.New("albedo proxy is already serving with different options; run albedo proxy --stop first")
 	}
 	prepared, err := deps.Application.PrepareProxy(cmd.Context())
 	if err != nil {
@@ -126,32 +97,83 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 		return err
 	}
 	if !alive {
-		args := []string{"proxy", "--serve", "--port", strconv.Itoa(options.Port)}
-		for _, network := range options.Allow {
-			args = append(args, "--allow", network)
-		}
-		if quiet {
-			args = append(args, "--quiet")
-		}
-		if options.TailnetHTTPS {
-			args = append(args, "--tailnet-https")
-		} else if options.Public != "" {
-			args = append(args, "--public-url", options.Public)
-		}
-		if err := startDetached(cmd.Context(), args, filepath.Join(config.HomeDir(), "proxy.log"), func(pid int) bool {
-			manifest, _ = readProxyManifest()
-			return manifest.PID == pid && webui.ManifestAlive(manifest.Manifest)
-		}); err != nil {
+		manifest, err = startBackgroundProxy(cmd, options, quiet)
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Albedo proxy is running in the background on %s/v1.\n", manifest.URL)
+		_, _ = fmt.Fprintf(out, "Albedo proxy is running in the background on %s/v1.\n", manifest.URL)
 	} else {
-		fmt.Fprintf(out, "Albedo proxy has been running since %s on %s/v1.\n", proxyStarted(manifest.Started), manifest.URL)
+		_, _ = fmt.Fprintf(out, "Albedo proxy has been running since %s on %s/v1.\n", proxyStarted(manifest.Started), manifest.URL)
 	}
-	fmt.Fprint(out, "To stop it, run albedo proxy --stop.\n\n")
+	_, _ = fmt.Fprint(out, "To stop it, run albedo proxy --stop.\n\n")
 	manifest.Providers, manifest.Unavailable = prepared.Providers, prepared.Unavailable
 	printProxySummary(out, key, manifest)
 	return nil
+}
+
+func maybeManagedProxy(cmd *cobra.Command, deps Dependencies, options webui.Options, quiet, rotate, stop, save bool) (bool, error) {
+	service, serviceErr := userLoginService("proxy")
+	if serviceErr != nil {
+		if save {
+			return true, serviceErr
+		}
+		return false, nil
+	}
+	installed, err := service.Installed()
+	if err != nil {
+		return true, err
+	}
+	if !save && !installed {
+		return false, nil
+	}
+	return true, managedProxy(cmd, deps, service, options, quiet, rotate, stop, save, installed)
+}
+
+func stopBackgroundProxy(cmd *cobra.Command, manifest proxyManifest, alive bool) error {
+	out := cmd.OutOrStdout()
+	if !alive {
+		if manifest.TailnetHTTPS {
+			releaseTailnet(cmd, manifest.Port)
+		}
+		_, err := fmt.Fprintln(out, "Albedo proxy is not running.")
+		return err
+	}
+	if exited, err := recordedProxy.stop(manifest.Manifest); !exited {
+		return err
+	} else if err != nil {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), err)
+	}
+	_, err := fmt.Fprintf(out, "Stopped Albedo proxy on %s/v1.\n", manifest.URL)
+	return err
+}
+
+func proxyFlagsDiffer(cmd *cobra.Command, options webui.Options, quiet bool, manifest proxyManifest) bool {
+	return cmd.Flags().Changed("port") && options.Port != manifest.Port ||
+		cmd.Flags().Changed("allow") && !options.SameAllow(manifest.Options) ||
+		cmd.Flags().Changed("public-url") && options.Public != manifest.Public ||
+		cmd.Flags().Changed("tailnet-https") && options.TailnetHTTPS != manifest.TailnetHTTPS ||
+		cmd.Flags().Changed("quiet") && quiet != manifest.Quiet
+}
+
+func startBackgroundProxy(cmd *cobra.Command, options webui.Options, quiet bool) (proxyManifest, error) {
+	args := []string{"proxy", "--serve", "--port", strconv.Itoa(options.Port)}
+	for _, network := range options.Allow {
+		args = append(args, "--allow", network)
+	}
+	if quiet {
+		args = append(args, "--quiet")
+	}
+	if options.TailnetHTTPS {
+		args = append(args, "--tailnet-https")
+	} else if options.Public != "" {
+		args = append(args, "--public-url", options.Public)
+	}
+	var manifest proxyManifest
+	err := startDetached(cmd.Context(), args, filepath.Join(config.HomeDir(), "proxy.log"), func(pid int) bool {
+		manifest, _ = readProxyManifest()
+		return manifest.PID == pid && webui.ManifestAlive(manifest.Manifest)
+	})
+	return manifest, err
 }
 
 func proxyStarted(started time.Time) string {
@@ -166,14 +188,14 @@ func proxyStarted(started time.Time) string {
 }
 
 func printProxySummary(out io.Writer, key string, manifest proxyManifest) {
-	fmt.Fprintf(out, "Base URL: %s/v1\n", manifest.URL)
+	_, _ = fmt.Fprintf(out, "Base URL: %s/v1\n", manifest.URL)
 	for _, address := range append(manifest.Names, manifest.Addresses...) {
-		fmt.Fprintf(out, "          http://%s/v1\n", net.JoinHostPort(address, strconv.Itoa(manifest.Port)))
+		_, _ = fmt.Fprintf(out, "          http://%s/v1\n", net.JoinHostPort(address, strconv.Itoa(manifest.Port)))
 	}
 	if manifest.Public != "" {
-		fmt.Fprintf(out, "          %s/v1\n", manifest.Public)
+		_, _ = fmt.Fprintf(out, "          %s/v1\n", manifest.Public)
 	}
-	fmt.Fprintf(out, "API key:  %s\n\nProviders:\n", key)
+	_, _ = fmt.Fprintf(out, "API key:  %s\n\nProviders:\n", key)
 	for _, provider := range manifest.Providers {
 		name := provider.Name
 		if name == "openai" {
@@ -183,19 +205,19 @@ func printProxySummary(out io.Writer, key string, manifest proxyManifest) {
 		if len(provider.Models) == 1 {
 			unit = "model"
 		}
-		fmt.Fprintf(out, "  %s: %d %s\n", name, len(provider.Models), unit)
+		_, _ = fmt.Fprintf(out, "  %s: %d %s\n", name, len(provider.Models), unit)
 		if len(provider.Models) > 0 {
 			label := ""
 			if len(provider.Models) > 3 {
 				label = "Examples: "
 			}
-			fmt.Fprintf(out, "    %s%s\n", label, strings.Join(provider.Models[:min(3, len(provider.Models))], ", "))
+			_, _ = fmt.Fprintf(out, "    %s%s\n", label, strings.Join(provider.Models[:min(3, len(provider.Models))], ", "))
 		}
 	}
 	if len(manifest.Providers) == 0 {
-		fmt.Fprintln(out, "  none configured; run albedo login to add one")
+		_, _ = fmt.Fprintln(out, "  none configured; run albedo login to add one")
 	}
 	for _, profile := range manifest.Unavailable {
-		fmt.Fprintf(out, "  %s: unavailable (check its provider settings)\n", profile)
+		_, _ = fmt.Fprintf(out, "  %s: unavailable (check its provider settings)\n", profile)
 	}
 }

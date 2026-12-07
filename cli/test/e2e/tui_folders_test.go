@@ -28,7 +28,7 @@ func TestTUICdMovesTheSessionThroughThePicker(t *testing.T) {
 	d := newTUIDriver(t)
 	root := t.TempDir()
 	for _, dir := range []string{"picked/src", "other", ".hidden"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o750); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -106,7 +106,7 @@ func TestTUIMissingWorkspaceSendsTheTurnFromThePickedFolder(t *testing.T) {
 	root := t.TempDir()
 	gone, found := filepath.Join(root, "gone"), filepath.Join(root, "found")
 	for _, dir := range []string{gone, found} {
-		if err := os.Mkdir(dir, 0o755); err != nil {
+		if err := os.Mkdir(dir, 0o750); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -222,14 +222,14 @@ func TestTUISessionsByFolderOpenAndStartSessions(t *testing.T) {
 	})
 	busy, empty, crowded := filepath.Join(root, "busy"), filepath.Join(root, "empty"), filepath.Join(root, "crowded")
 	for _, dir := range []string{busy, empty, crowded} {
-		if err := os.Mkdir(dir, 0o755); err != nil {
+		if err := os.Mkdir(dir, 0o750); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// A deep tree, taller than the pane, must not push the sessions off.
 	for i := range 12 {
 		for j := range 5 {
-			if err := os.MkdirAll(filepath.Join(busy, fmt.Sprintf("d%02d/c%d", i, j)), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Join(busy, fmt.Sprintf("d%02d/c%d", i, j)), 0o750); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -319,7 +319,7 @@ func TestTUIStartsASessionOnAHostPickedLikeAFolder(t *testing.T) {
 		return pythonCall("import os\nprint('cwd', os.getcwd())")
 	})
 	picked := filepath.Join(suite.remoteHome, "proj", fmt.Sprintf("picked-%d", os.Getpid()))
-	if err := os.MkdirAll(picked, 0o755); err != nil {
+	if err := os.MkdirAll(picked, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	d := driveTUI(t, nil)

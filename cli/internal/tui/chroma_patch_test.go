@@ -69,10 +69,10 @@ var chromaDiffLines = []string{
 //	  ./internal/tui -run TestChromaHighlightsLikeStock -count=1
 func TestChromaHighlightsLikeStock(t *testing.T) {
 	if os.Getenv("ALBEDO_WRITE_GOLDEN") != "" {
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
+		if err := os.MkdirAll("testdata", 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile("testdata/chroma_highlights.golden", []byte(strings.Join(chromaRender(t), "\n")+"\n"), 0o644); err != nil {
+		if err := os.WriteFile("testdata/chroma_highlights.golden", []byte(strings.Join(chromaRender(t), "\n")+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return

@@ -153,18 +153,30 @@ func actionFieldValue(field protocol.FormField, text string) (json.RawMessage, e
 		}
 		return field.Default, nil
 	}
-	if text == "" && field.Type != "text" && field.Type != "secret" && field.Default != nil && string(field.Default) != "null" {
+	if text == "" {
+		return emptyActionFieldValue(field)
+	}
+	return parseActionFieldByType(field, text)
+}
+
+func emptyActionFieldValue(field protocol.FormField) (json.RawMessage, error) {
+	hasDefault := field.Default != nil && string(field.Default) != "null"
+	if field.Type != "text" && field.Type != "secret" && hasDefault {
 		if err := validateFormValue(field, field.Default); err != nil {
 			return nil, err
 		}
 		return field.Default, nil
 	}
-	if text == "" && !field.Required && field.Type != "hidden" && (field.Default == nil || string(field.Default) == "null") {
+	if !field.Required && !hasDefault {
 		return nil, nil
 	}
-	if text == "" && field.Required {
+	if field.Required {
 		return nil, fmt.Errorf("%s is required", field.Label)
 	}
+	return parseActionFieldByType(field, "")
+}
+
+func parseActionFieldByType(field protocol.FormField, text string) (json.RawMessage, error) {
 	switch field.Type {
 	case "text", "secret":
 		data, err := json.Marshal(text)

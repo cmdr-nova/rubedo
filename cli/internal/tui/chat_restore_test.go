@@ -11,8 +11,8 @@ import (
 // behind the ones already in the composer, a clip's marker naming its kind.
 func TestCancelledQueuedMessagesReturnToTheComposer(t *testing.T) {
 	m := newTestChatModel(t, &daemon.Session{ID: "s"})
-	image := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "image/png"}}
-	clip := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "audio/mpeg"}}
+	image := daemon.ImageAttachment{MimeType: "image/png"}
+	clip := daemon.ImageAttachment{MimeType: "audio/mpeg"}
 	m.TextArea.SetValue("draft " + m.Images.add(pastedImage{ImageAttachment: image}))
 	m.pendingUsers = []PendingUserTurn{
 		{OperationID: "a", Text: "first [Image #1] [Audio #2]", Images: []daemon.ImageAttachment{image, clip}},

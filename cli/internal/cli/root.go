@@ -67,9 +67,7 @@ func ExecuteComponent(ctx context.Context, command func(Dependencies) *cobra.Com
 			root.Annotations = map[string]string{cobra.CommandDisplayNameAnnotation: name}
 		}
 	}
-	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		return commandUsageError(cmd, err)
-	})
+	root.SetFlagErrorFunc(commandUsageError)
 	addArgumentHelp(root)
 	root.SilenceUsage = true
 	root.SilenceErrors = true
@@ -380,6 +378,12 @@ func renderTurns(result app.SessionTurns) string {
 			fmt.Fprintf(&out, "[%s] %s\n", event.Type, event.Text)
 		case daemon.EventInterrupted:
 			out.WriteString("[interrupted]\n")
+		case daemon.EventReset, daemon.EventRetry, daemon.EventText,
+			daemon.EventTurnMembership, daemon.EventTurnCompleted,
+			daemon.EventThinking, daemon.EventCompacted, daemon.EventToolProgress,
+			daemon.EventUsage, daemon.EventKernel, daemon.EventGlances,
+			daemon.EventInvalidate, daemon.EventCommitted,
+			daemon.EventShellCommand, daemon.EventSideQuestion:
 		}
 	}
 	if result.Running {

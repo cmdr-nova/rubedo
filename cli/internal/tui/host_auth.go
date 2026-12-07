@@ -87,7 +87,8 @@ func (m *ChatModel) signInCmd() tea.Cmd {
 
 // signInCommand opens host's master on controlPath, asking in the terminal.
 func signInCommand(host, controlPath string) *exec.Cmd {
-	return exec.Command("ssh", "-M", "-fN", "-o", "ControlPath="+controlPath, "-o", "ControlPersist=600", host)
+	//nolint:gosec // G204: runs ssh with fixed flags to open a control master for the selected host.
+	return exec.CommandContext(context.Background(), "ssh", "-M", "-fN", "-o", "ControlPath="+controlPath, "-o", "ControlPersist=600", host)
 }
 
 func (m *ChatModel) signedIn(msg chatSignedInMsg) {

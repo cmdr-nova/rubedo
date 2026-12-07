@@ -118,7 +118,7 @@ func selectWebDist(recorded *webui.Manifest, projectRoot string) (string, error)
 	}
 	candidates = append(candidates, filepath.Join(projectRoot, "web", "dist"))
 	for _, dist := range candidates {
-		if info, err := os.Stat(filepath.Join(dist, "index.html")); err == nil && !info.IsDir() {
+		if info, err := os.Stat(filepath.Join(dist, "index.html")); err == nil && !info.IsDir() { //nolint:gosec // G703: ALBEDO_WEB_DIST is intentionally user-configured
 			return absolutePath(dist), nil
 		}
 	}
@@ -405,7 +405,7 @@ func ReplaceStaleWeb(ctx context.Context, projectRoot string) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	manifest, err := webui.ReadManifest(webui.ManifestPath())
 	if err != nil || !webui.ManifestAlive(manifest) || !staleGateway(manifest, detachedWebDist(manifest, projectRoot)) {
 		return false, nil

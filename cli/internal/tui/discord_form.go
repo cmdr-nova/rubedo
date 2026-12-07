@@ -232,13 +232,12 @@ func (f *discordForm) help() string {
 // footer offers the keys every form shares, and ↑↓ on the session picker.
 func (f *discordForm) footer(render chrome.FooterRenderer, width int) string {
 	move := chrome.TabArrowKeys
-	var own []chrome.Hint
+	var keys []chrome.Hint
 	if f.current() == discordFieldSession && f.Editing == nil {
 		move = chrome.TabKeys
-		own = []chrome.Hint{{Key: chrome.VerticalKeys, Does: "choose"}}
+		keys = append(keys, chrome.Hint{Key: chrome.VerticalKeys, Does: "choose"})
 	}
-	keys := append(own, chrome.Hint{Key: "ctrl+s", Does: "save"})
-	keys = append(keys, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: move, Does: "move"}, chrome.Hint{Key: "esc", Does: "cancel"})
+	keys = append(keys, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: move, Does: "move"}, chrome.Hint{Key: "esc", Does: "cancel"})
 	return render(width, keys, "", false)
 }
 

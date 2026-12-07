@@ -23,7 +23,7 @@ var fixtureUnit = DaemonUnit{
 
 func nativeCapture(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata/launchd", name+".txt"))
+	data, err := os.ReadFile(filepath.Join("testdata/launchd", name+".txt")) //nolint:gosec // reads test fixture from testdata/launchd
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func fakeLaunchctl(t *testing.T, status int, stdout, stderr string) {
 	}
 	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = print-disabled ]; then printf 'disabled services = {\\n}\\n'; exit 0; fi\ncat %q\ncat %q >&2\nexit %d\n", filepath.Join(directory, "stdout"), filepath.Join(directory, "stderr"), status)
 	path := filepath.Join(directory, "launchctl")
-	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { //nolint:gosec // writes executable test stub script in t.TempDir()
 		t.Fatal(err)
 	}
 	t.Setenv("ALBEDO_LAUNCHCTL", path)
@@ -464,7 +464,7 @@ func TestLaunchdHomeManagerDeclarationDoesNotGrantOwnership(t *testing.T) {
 	if _, parseErr := unit.parseLaunchdDefinition([]byte(source)); parseErr == nil {
 		t.Fatal("HM plist acquired file ownership")
 	}
-	if err = os.WriteFile(unit.path, []byte(source), 0600); err != nil {
+	if err = os.WriteFile(unit.path, []byte(source), 0o600); err != nil { //nolint:gosec // writes test fixture plist into t.TempDir()
 		t.Fatal(err)
 	}
 	fakeLaunchctl(t, 113, "", fmt.Sprintf("Could not find service %q in domain for user gui: %d\n", unit.name, os.Getuid()))

@@ -153,7 +153,9 @@ func (f *webhookForm) footer(render chrome.FooterRenderer, width int) string {
 	case hookFieldPrefix:
 		note = "text before the hex digest · blank for none"
 	}
-	keys := append(own, chrome.Hint{Key: "esc", Does: "cancel"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: move, Does: "move"})
+	keys := make([]chrome.Hint, 0, len(own)+4)
+	keys = append(keys, own...)
+	keys = append(keys, chrome.Hint{Key: "esc", Does: "cancel"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: move, Does: "move"})
 	return render(width, keys, chrome.DefaultStyles.Faint.Render(note), false)
 }
 

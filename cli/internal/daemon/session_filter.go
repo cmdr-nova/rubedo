@@ -255,20 +255,6 @@ func SuggestSessionTokensAt(query string, cursor int) (start, end int, items []F
 	return start, end, items
 }
 
-// ApplySessionSuggestion replaces the rune span [start:end] with token and a
-// trailing space when needed, returning the updated query and cursor position.
-func ApplySessionSuggestion(query string, start, end int, token string) (string, int) {
-	runes := []rune(query)
-	start = max(0, min(start, len(runes)))
-	end = max(start, min(end, len(runes)))
-	tail := string(runes[end:])
-	if !strings.HasPrefix(tail, " ") {
-		tail = " " + tail
-	}
-	tokRunes := []rune(token)
-	return string(runes[:start]) + token + tail, start + len(tokRunes) + 1
-}
-
 // defaultsApply reports whether a query still lists under the saved default
 // filter: only while its search text is empty and it does not ask for
 // children, which mostly work in worktrees.

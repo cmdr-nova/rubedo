@@ -165,38 +165,51 @@ func (m ChatModel) statusLine() string {
 		return "running"
 	}
 	if m.Status.Running && !m.Status.Idle {
-		if m.transcript.activeKind == StreamKindText {
-			return "responding"
-		}
-		if m.Status.Phase != nil {
-			switch *m.Status.Phase {
-			case daemon.PhaseTool:
-				return "running tool"
-			case daemon.PhaseCompacting:
-				return "compacting context"
-			case daemon.PhasePreparing:
-				return "preparing"
-			}
-		}
-		return "thinking"
+		return m.runningStatusLine()
 	}
 	if m.connecting() {
 		return "connecting…"
 	}
-	if count := m.backgroundJobCount(); count > 0 {
-		label := "1 background job running"
-		if count > 1 {
-			label = fmt.Sprintf("%d background jobs running", count)
-		}
-		if commands := m.agedJobCommands(); len(commands) > 0 {
-			label += ": " + strings.Join(commands, ", ")
-		}
+	if label := m.backgroundJobsStatusLine(); label != "" {
 		return label
 	}
 	if m.Flags.Tools {
 		return "ready"
 	}
 	return ""
+}
+
+func (m ChatModel) runningStatusLine() string {
+	if m.transcript.activeKind == StreamKindText {
+		return "responding"
+	}
+	if m.Status.Phase != nil {
+		switch *m.Status.Phase {
+		case daemon.PhaseTool:
+			return "running tool"
+		case daemon.PhaseCompacting:
+			return "compacting context"
+		case daemon.PhasePreparing:
+			return "preparing"
+		case daemon.PhaseResting, daemon.PhaseInterrupted, daemon.PhaseReasoning, daemon.PhaseModel, daemon.PhaseIdle:
+		}
+	}
+	return "thinking"
+}
+
+func (m ChatModel) backgroundJobsStatusLine() string {
+	count := m.backgroundJobCount()
+	if count <= 0 {
+		return ""
+	}
+	label := "1 background job running"
+	if count > 1 {
+		label = fmt.Sprintf("%d background jobs running", count)
+	}
+	if commands := m.agedJobCommands(); len(commands) > 0 {
+		label += ": " + strings.Join(commands, ", ")
+	}
+	return label
 }
 
 // Phase is optional display metadata, not evidence of an unanswered status.
@@ -270,6 +283,7 @@ func (m ChatModel) phaseMood() mood {
 			return moodCompacting
 		case daemon.PhasePreparing:
 			return moodPreparing
+		case daemon.PhaseResting, daemon.PhaseInterrupted, daemon.PhaseReasoning, daemon.PhaseModel, daemon.PhaseIdle:
 		}
 	}
 	return moodThinking
@@ -408,11 +422,12 @@ func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 		statusStyle = chrome.DefaultStyles.Error
 	}
 	page.Status = statusStyle.Render(status)
-	if len(m.effortOptions) > 0 {
+	switch {
+	case len(m.effortOptions) > 0:
 		page.Input = []string{"", chrome.DefaultStyles.Bold.Render(ansi.Truncate("reasoning · "+reasoningValue(m.selectedEffort(), m.effortDefault, m.effortProfile), width, "")), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorDescription(), width, "…")), m.effortSelectorView(), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorHint(), width, ""))}
-	} else if m.questions.focused() {
+	case m.questions.focused():
 		page.Input = m.questions.dockRows(width, m.Height)
-	} else {
+	default:
 		page.Accessories = append(page.Accessories, m.chipStrip(width)...)
 		page.Accessories = append(page.Accessories, m.questions.stowedRows(width)...)
 		page.Accessories = append(page.Accessories, m.direnvRows(width)...)

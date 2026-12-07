@@ -62,7 +62,7 @@ func NewPersonasPageModel(conn *daemon.Connection, workspace string) PersonasPag
 
 func (m *PersonasPageModel) SetSize(width, height int) {
 	m.pageStatus.SetSize(width, height)
-	m.listView.setSize(width, height)
+	m.setSize(width, height)
 }
 func (m PersonasPageModel) scope() string {
 	if m.Global {
@@ -108,66 +108,79 @@ func (m PersonasPageModel) Update(msg tea.Msg) (PersonasPageModel, tea.Cmd) {
 		m.Loaded = true
 		m.setItems(msg.Items)
 	case personaEditLoadedMsg:
-		if msg.Gen != m.Generation || !m.Opening {
-			return m, nil
-		}
-		if msg.Err != nil {
-			m.Opening, m.Error = false, msg.Err.Error()
-			return m, nil
-		}
-		if msg.Definition.ID != msg.ID || msg.Definition.Workspace != msg.Workspace {
-			m.Opening = false
-			m.Error = "The selected persona changed scope or was archived. Refresh the catalog before editing."
-			return m, nil
-		}
-		text, err := personaDocument(msg.Definition)
-		if err != nil {
-			m.Opening, m.Error = false, err.Error()
-			return m, nil
-		}
-		m.Draft = &personaDraft{Definition: msg.Definition, ETag: msg.ETag, Original: text, Text: text}
-		return m, m.editorCmd()
+		return m.handleEditLoaded(msg)
 	case personaEditorFinishedMsg:
-		if msg.Gen != m.Generation || m.Draft == nil || !m.Opening {
-			return m, nil
-		}
-		m.Opening, m.Draft.Path, m.Draft.Readable = false, msg.Path, msg.Read
-		if msg.Read {
-			m.Draft.Text = msg.Text
-		}
-		if msg.Err != nil {
-			m.Error = msg.Err.Error()
-		} else if msg.Read && m.Draft.Text == m.Draft.Original {
-			path := m.Draft.Path
-			m.Draft, m.Notice = nil, "No changes made."
-			return m, discardPersonaDraftCmd(path)
-		}
+		return m.handleEditorFinished(msg)
 	case personaPageSavedMsg:
-		if msg.Gen != m.Generation || !m.Saving {
-			return m, nil
-		}
-		m.Saving = false
-		if msg.Err != nil {
-			m.Error = msg.Err.Error()
-			if problem, ok := errors.AsType[*daemon.APIError](msg.Err); ok && problem.StatusCode == http.StatusPreconditionFailed {
-				m.Error = "Persona changed. Copy recovery file, then discard and reopen latest."
-			}
-		} else {
-			m.Draft = nil
-			m.Notice = fmt.Sprintf("Saved %s · revision %d. Existing sessions keep their pinned version.", msg.Definition.Name, msg.Definition.Revision)
-		}
-		// Read the catalog after success or refusal, without blessing a draft's old ETag.
-		m.Loading, m.Generation = true, nextPageGeneration()
-		return m, m.loadCmd()
+		return m.handlePageSaved(msg)
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	case tea.PasteMsg:
 		if !m.Loading && !m.Opening && !m.Saving && m.Draft == nil && !m.confirm.Asking() {
-			cmd := m.listView.update(msg)
+			cmd := m.update(msg)
 			return m, cmd
 		}
 	}
 	return m, nil
+}
+
+func (m PersonasPageModel) handleEditLoaded(msg personaEditLoadedMsg) (PersonasPageModel, tea.Cmd) {
+	if msg.Gen != m.Generation || !m.Opening {
+		return m, nil
+	}
+	if msg.Err != nil {
+		m.Opening, m.Error = false, msg.Err.Error()
+		return m, nil
+	}
+	if msg.Definition.ID != msg.ID || msg.Definition.Workspace != msg.Workspace {
+		m.Opening = false
+		m.Error = "The selected persona changed scope or was archived. Refresh the catalog before editing."
+		return m, nil
+	}
+	text, err := personaDocument(msg.Definition)
+	if err != nil {
+		m.Opening, m.Error = false, err.Error()
+		return m, nil
+	}
+	m.Draft = &personaDraft{Definition: msg.Definition, ETag: msg.ETag, Original: text, Text: text}
+	return m, m.editorCmd()
+}
+
+func (m PersonasPageModel) handleEditorFinished(msg personaEditorFinishedMsg) (PersonasPageModel, tea.Cmd) {
+	if msg.Gen != m.Generation || m.Draft == nil || !m.Opening {
+		return m, nil
+	}
+	m.Opening, m.Draft.Path, m.Draft.Readable = false, msg.Path, msg.Read
+	if msg.Read {
+		m.Draft.Text = msg.Text
+	}
+	if msg.Err != nil {
+		m.Error = msg.Err.Error()
+	} else if msg.Read && m.Draft.Text == m.Draft.Original {
+		path := m.Draft.Path
+		m.Draft, m.Notice = nil, "No changes made."
+		return m, discardPersonaDraftCmd(path)
+	}
+	return m, nil
+}
+
+func (m PersonasPageModel) handlePageSaved(msg personaPageSavedMsg) (PersonasPageModel, tea.Cmd) {
+	if msg.Gen != m.Generation || !m.Saving {
+		return m, nil
+	}
+	m.Saving = false
+	if msg.Err != nil {
+		m.Error = msg.Err.Error()
+		if problem, ok := errors.AsType[*daemon.APIError](msg.Err); ok && problem.StatusCode == http.StatusPreconditionFailed {
+			m.Error = "Persona changed. Copy recovery file, then discard and reopen latest."
+		}
+	} else {
+		m.Draft = nil
+		m.Notice = fmt.Sprintf("Saved %s · revision %d. Existing sessions keep their pinned version.", msg.Definition.Name, msg.Definition.Revision)
+	}
+	// Read the catalog after success or refusal, without blessing a draft's old ETag.
+	m.Loading, m.Generation = true, nextPageGeneration()
+	return m, m.loadCmd()
 }
 
 func (m PersonasPageModel) key(msg tea.KeyPressMsg) (PersonasPageModel, tea.Cmd) {
@@ -252,6 +265,6 @@ func (m PersonasPageModel) key(msg tea.KeyPressMsg) (PersonasPageModel, tea.Cmd)
 			return personaEditLoadedMsg{ID: item.ID, Workspace: item.Workspace, Definition: definition, ETag: etag, Err: err, Gen: gen}
 		}
 	}
-	cmd := m.listView.update(msg)
+	cmd := m.update(msg)
 	return m, cmd
 }

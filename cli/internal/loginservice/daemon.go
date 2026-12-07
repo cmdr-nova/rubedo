@@ -144,7 +144,7 @@ func (s DaemonUnit) command(ctx context.Context, budget time.Duration, args ...s
 		text, err = run(ctx, args...)
 		output = []byte(text)
 	} else {
-		output, err = exec.CommandContext(ctx, name, append([]string{"--user"}, args...)...).CombinedOutput()
+		output, err = exec.CommandContext(ctx, name, append([]string{"--user"}, args...)...).CombinedOutput() //nolint:gosec // invokes systemctl (or ALBEDO_SYSTEMCTL test override)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
@@ -162,43 +162,11 @@ func (s DaemonUnit) observe(ctx context.Context) (Observation, error) {
 	if runtime.GOOS != "linux" {
 		return observation, nil
 	}
-	info, err := os.Lstat(s.path)
-	if err == nil {
-		observation.Info = info
-		switch {
-		case s.declarative:
-			observation.File = DeclaredFile
-		case info.Mode().IsRegular():
-			observation.File = ForeignFile
-			observation.Data, err = readServiceFile(s.path)
-			if err != nil {
-				return observation, err
-			}
-			if bytes.HasPrefix(observation.Data, []byte(daemonMarker)) {
-				observation.File = OwnedFile
-				if observation.Definition, err = s.parseDefinition(observation.Data); err != nil {
-					observation.Problem = err.Error()
-				}
-			}
-		default:
-			observation.File = ForeignFile
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := s.inspectUnitFile(&observation); err != nil {
 		return observation, err
 	}
-	if systemctl == nil {
-		name := os.Getenv("ALBEDO_SYSTEMCTL")
-		if name == "" {
-			name = "systemctl"
-		}
-		if _, err = exec.LookPath(name); (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && observation.File == AbsentFile {
-			return observation, nil
-		}
-		if observation.File == AbsentFile && os.Getenv("ALBEDO_SYSTEMCTL") == "" {
-			if _, bootErr := os.Stat("/run/systemd/system"); errors.Is(bootErr, os.ErrNotExist) {
-				return observation, nil
-			}
-		}
+	if systemdUnavailable(observation) {
+		return observation, nil
 	}
 	output, err := s.command(ctx, 15*time.Second, "show", s.name, "--all", "--property="+properties)
 	if err != nil {
@@ -223,14 +191,64 @@ func (s DaemonUnit) observe(ctx context.Context) (Observation, error) {
 	return observation, nil
 }
 
+func (s DaemonUnit) inspectUnitFile(observation *Observation) error {
+	info, err := os.Lstat(s.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	observation.Info = info
+	switch {
+	case s.declarative:
+		observation.File = DeclaredFile
+	case info.Mode().IsRegular():
+		observation.File = ForeignFile
+		observation.Data, err = readServiceFile(s.path)
+		if err != nil {
+			return err
+		}
+		if bytes.HasPrefix(observation.Data, []byte(daemonMarker)) {
+			observation.File = OwnedFile
+			if observation.Definition, err = s.parseDefinition(observation.Data); err != nil {
+				observation.Problem = err.Error()
+			}
+		}
+	default:
+		observation.File = ForeignFile
+	}
+	return nil
+}
+
+func systemdUnavailable(observation Observation) bool {
+	if systemctl != nil || observation.File != AbsentFile {
+		return false
+	}
+	override := os.Getenv("ALBEDO_SYSTEMCTL")
+	name := override
+	if name == "" {
+		name = "systemctl"
+	}
+	if _, err := exec.LookPath(name); errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if override == "" {
+		if _, bootErr := os.Stat("/run/systemd/system"); errors.Is(bootErr, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
 const serviceFileLimit = 64 * 1024
 
 func readServiceFile(path string) ([]byte, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) //nolint:gosec // reads service unit file at configured unit path
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, serviceFileLimit+1))
 	if err != nil {
 		return nil, err
@@ -544,7 +562,7 @@ func publishServiceFile(path string, data []byte) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	if err = file.Chmod(0600); err == nil {
 		_, err = file.Write(data)
 	}
@@ -561,11 +579,11 @@ func publishServiceFile(path string, data []byte) (os.FileInfo, error) {
 	if err = os.Rename(file.Name(), path); err != nil {
 		return nil, err
 	}
-	dir, err := os.Open(directory)
+	dir, err := os.Open(directory) //nolint:gosec // opens service unit directory for fsync
 	if err != nil {
 		return nil, err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	if err = dir.Sync(); err != nil {
 		return nil, err
 	}

@@ -60,12 +60,12 @@ func (m *herdrModel) report(binary, pane string) {
 	run := func(args ...string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		return exec.CommandContext(ctx, binary, args...).Run()
+		return exec.CommandContext(ctx, binary, args...).Run() //nolint:gosec // binary is the configured herdr executable path
 	}
 	for activity := range m.changes {
 		args := []string{"pane", "report-agent", pane, "--source", "custom:albedo", "--agent", "albedo", "--state", activity.State}
 		if activity.SessionID != "" {
-			full := append(args, "--agent-session-id", activity.SessionID, "--", "albedo", "resume", activity.SessionID)
+			full := append(append([]string(nil), args...), "--agent-session-id", activity.SessionID, "--", "albedo", "resume", activity.SessionID)
 			if run(full...) == nil {
 				continue
 			}

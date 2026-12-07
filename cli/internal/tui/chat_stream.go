@@ -103,48 +103,10 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 	if evt.Replayed && evt.Position > 0 {
 		defer m.History.Stamp(evt.Position)
 	}
-	if evt.EntryID != "" {
-		if index := m.History.Find(evt.EntryID); index >= 0 {
-			entry := m.History.Entries()[index]
-			switch evt.Type {
-			case daemon.EventUser:
-				entry.Speaker, entry.Source = inputSpeaker(evt), evt.Source
-				entry.MailKind, entry.SenderSessionID = evt.MailKind, evt.SenderSessionID
-				entry.Text = evt.Text
-			case daemon.EventMessage, daemon.EventThinking:
-				entry.Text = evt.Text
-				if evt.Type == daemon.EventMessage && evt.Speaker != "" {
-					entry.Speaker = evt.Speaker
-				}
-				entry.ElapsedMs = evt.ElapsedMs
-			case daemon.EventNote:
-				entry.Text, entry.NoteOrigin = evt.Text, evt.Origin
-			case daemon.EventTool:
-				entry.ToolArgs, entry.ToolResult, entry.ToolTrace, entry.ToolStatus = evt.ToolArgs, evt.ToolResult, evt.ToolTrace, evt.ToolStatus
-			case daemon.EventCompacted:
-				entry.Text = evt.Summary
-			}
-			if evt.Timestamp != nil {
-				entry.Timestamp = *evt.Timestamp
-			}
-			entry.Seq = evt.Position
-			entry.facts = nil
-			m.appendSettledEntry(entry)
-			return
-		}
+	if m.updateExistingHistoryEntry(evt) {
+		return
 	}
-	retireAll := evt.Type == daemon.EventRetry || evt.Type == daemon.EventError || evt.Type == daemon.EventInterrupted || evt.Type == daemon.EventTurnCompleted && (evt.Outcome == daemon.OutcomeInterrupted || evt.Outcome == daemon.OutcomeFailed)
-	var anchor readingAnchor
-	retired := false
-	if len(evt.ReplacesLiveIDs) > 0 || retireAll || evt.ReplacesAllLive {
-		if firstRetired := m.History.firstLiveIndex(evt.ReplacesLiveIDs, retireAll || evt.ReplacesAllLive); firstRetired >= 0 {
-			anchor = m.anchorForRetire(firstRetired)
-			retired = m.History.retireLive(evt.ReplacesLiveIDs, retireAll || evt.ReplacesAllLive)
-		}
-		if retireAll {
-			m.transcript.resetStream()
-		}
-	}
+	anchor, retired := m.retireLiveForEvent(evt)
 	if evt.Type == daemon.EventShellCommand {
 		if evt.ShellCommand != nil {
 			m.upsertShellCommand(*evt.ShellCommand)
@@ -168,6 +130,68 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 	if evt.EndsIdleHistory {
 		entries = append(entries, m.transcript.closeTurn(false)...)
 	}
+	m.recordStreamEntries(entries, anchor, retired)
+	m.applyStreamEventEffects(evt, entries, watchedThought)
+}
+
+func (m *ChatModel) updateExistingHistoryEntry(evt daemon.StreamEvent) bool {
+	if evt.EntryID == "" {
+		return false
+	}
+	index := m.History.Find(evt.EntryID)
+	if index < 0 {
+		return false
+	}
+	entry := m.History.Entries()[index]
+	switch evt.Type {
+	case daemon.EventUser:
+		entry.Speaker, entry.Source = inputSpeaker(evt), evt.Source
+		entry.MailKind, entry.SenderSessionID = evt.MailKind, evt.SenderSessionID
+		entry.Text = evt.Text
+	case daemon.EventMessage, daemon.EventThinking:
+		entry.Text = evt.Text
+		if evt.Type == daemon.EventMessage && evt.Speaker != "" {
+			entry.Speaker = evt.Speaker
+		}
+		entry.ElapsedMs = evt.ElapsedMs
+	case daemon.EventNote:
+		entry.Text, entry.NoteOrigin = evt.Text, evt.Origin
+	case daemon.EventTool:
+		entry.ToolArgs, entry.ToolResult, entry.ToolTrace, entry.ToolStatus = evt.ToolArgs, evt.ToolResult, evt.ToolTrace, evt.ToolStatus
+	case daemon.EventCompacted:
+		entry.Text = evt.Summary
+	case daemon.EventReset, daemon.EventRetry, daemon.EventText, daemon.EventError,
+		daemon.EventInterrupted, daemon.EventTurnMembership, daemon.EventTurnCompleted,
+		daemon.EventToolProgress, daemon.EventUsage, daemon.EventKernel, daemon.EventGlances,
+		daemon.EventInvalidate, daemon.EventCommitted, daemon.EventShellCommand, daemon.EventSideQuestion:
+	}
+	if evt.Timestamp != nil {
+		entry.Timestamp = *evt.Timestamp
+	}
+	entry.Seq = evt.Position
+	entry.facts = nil
+	m.appendSettledEntry(entry)
+	return true
+}
+
+func (m *ChatModel) retireLiveForEvent(evt daemon.StreamEvent) (readingAnchor, bool) {
+	retireAll := evt.Type == daemon.EventRetry || evt.Type == daemon.EventError || evt.Type == daemon.EventInterrupted || evt.Type == daemon.EventTurnCompleted && (evt.Outcome == daemon.OutcomeInterrupted || evt.Outcome == daemon.OutcomeFailed)
+	if len(evt.ReplacesLiveIDs) == 0 && !retireAll && !evt.ReplacesAllLive {
+		return readingAnchor{}, false
+	}
+	var anchor readingAnchor
+	retired := false
+	if firstRetired := m.History.firstLiveIndex(evt.ReplacesLiveIDs, retireAll || evt.ReplacesAllLive); firstRetired >= 0 {
+		anchor = m.anchorForRetire(firstRetired)
+		retired = m.History.retireLive(evt.ReplacesLiveIDs, retireAll || evt.ReplacesAllLive)
+	}
+	if retireAll {
+		m.transcript.resetStream()
+	}
+	return anchor, retired
+}
+
+func (m *ChatModel) recordStreamEntries(entries []HistoryEntry, anchor readingAnchor, retired bool) {
 	if retired {
 		m.replaceHistory(anchor, func() {
 			for _, entry := range entries {
@@ -180,67 +204,25 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 				}
 			}
 		})
-	} else {
-		for _, entry := range entries {
-			m.appendSettledEntry(entry)
-		}
+		return
 	}
+	for _, entry := range entries {
+		m.appendSettledEntry(entry)
+	}
+}
 
+func (m *ChatModel) applyStreamEventEffects(evt daemon.StreamEvent, entries []HistoryEntry, watchedThought bool) {
 	switch evt.Type {
 	case daemon.EventReset:
-		m.openingPreview = nil
-		if evt.Snapshot != nil {
-			m.Status = evt.Snapshot.Status
-			m.Glances = evt.Snapshot.Glances
-			if m.sidebarWidth() != m.layoutSidebar {
-				m.SetSize(m.Width, m.Height)
-			} else {
-				m.syncViewportHeight()
-			}
-		}
-		m.History.Clear()
-		m.resetSideQuestion(evt.SideQuestion)
-		for _, command := range evt.ShellCommands {
-			m.History.Append(shellEntry(command))
-		}
-		m.burstEpoch++
-		m.settledLines = nil
-		m.settledSpans = nil
-		m.settledLinesBytes, m.droppedSettledLines = 0, 0
-		m.clearAction()
-		m.Usage = nil
-		// A first subscription has shown nothing the notices could be about,
-		// so they report what happened here meanwhile: an editor that failed,
-		// a paste, a session the app recovered.
-		if evt.Reset != daemon.ResetInitial {
-			m.ClearNotices()
-		}
-		m.TurnFailed, m.Stopping, m.Stopped = false, false, false
-		m.Follow, m.scrollOffset = true, 0
-		m.olderBefore, m.olderMore, m.loadingOlder = evt.Before, evt.More, false
+		m.applyStreamReset(evt)
 	case "status":
-		if evt.Status != nil {
-			m.Status.Phase = evt.Status.Phase
-			m.Status.Running = evt.Status.Running
-			m.Status.Idle = evt.Status.Idle
-			m.Status.RunID = evt.Status.RunID
-			if m.Status.BlockingReason != evt.Status.BlockingReason {
-				m.Status.BlockingReason = evt.Status.BlockingReason
-				m.syncViewportHeight()
-			}
-			m.reconcileStopped()
-		}
+		m.applyStreamStatus(evt)
 	case daemon.EventKernel:
 		if evt.Kernel != nil {
 			m.Status.ApplyKernel(*evt.Kernel)
 		}
 	case daemon.EventGlances:
-		m.Glances = evt.Glances
-		if m.sidebarWidth() != m.layoutSidebar {
-			m.SetSize(m.Width, m.Height)
-		} else {
-			m.syncViewportHeight()
-		}
+		m.applyStreamGlances(evt.Glances)
 	case "input", daemon.EventTurnMembership:
 		if evt.Receipt != nil {
 			m.applyInputReceipt(*evt.Receipt)
@@ -250,81 +232,161 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 	case daemon.EventRetry:
 		m.clearAction()
 	case daemon.EventUser:
-		m.Stopped, m.TurnFailed = false, false
-		m.clearAction()
-		if !evt.Replayed {
-			m.ClearNotices()
-		}
-		if evt.OperationID != "" {
-			if i := slices.IndexFunc(m.pendingUsers, func(p PendingUserTurn) bool { return p.OperationID == evt.OperationID }); i >= 0 {
-				m.pendingUsers = slices.Delete(m.pendingUsers, i, i+1)
-			}
-		}
+		m.applyStreamUser(evt)
 	case daemon.EventText, daemon.EventThinking:
-		if evt.Text != "" {
-			m.settledToolLabel, m.ThoughtProgressText = "", ""
-			m.Status.Running, m.Status.Idle, m.Status.Phase = true, false, &phaseReasoning
-			// A thought flushed at the buffer cap keeps its last compact line
-			// until the next delta, just like an explicitly settled thought.
-			if evt.Type == daemon.EventThinking && m.transcript.activeText == "" && !m.transcript.thinkingSince.IsZero() {
-				for _, entry := range entries {
-					if entry.Kind == EntryThinking {
-						m.ThoughtProgressText = cmp.Or(thinkingLine(entry.Text), "thinking")
-					}
-				}
-			}
-		}
+		m.applyStreamTextOrThinking(evt, entries)
 	case daemon.EventToolProgress:
-		if evt.Replayed {
-			break // A progress snapshot is not an action happening now.
-		}
-		if evt.Progress == nil {
-			m.clearAction()
-			break
-		}
-		m.ThoughtProgressText = ""
-		m.Status.Running, m.Status.Idle, m.Status.Phase = true, false, &phaseTool
-		m.rememberProgress(evt.Progress)
+		m.applyStreamToolProgress(evt)
 	case daemon.EventTool:
-		m.ThoughtProgressText = ""
-		m.Status.Running, m.Status.Idle = true, false
-		if !evt.Replayed {
-			progress := m.forgetProgress(evt.ProgressCallID)
-			for i := len(entries) - 1; i >= 0; i-- {
-				if entries[i].Kind == EntryTool {
-					m.settledToolLabel = actionLabel(progress, &entries[i])
-					break
-				}
-			}
-		}
+		m.applyStreamTool(evt, entries)
 	case daemon.EventMessage, daemon.EventTurnCompleted:
-		m.clearAction()
-		if evt.Type == daemon.EventTurnCompleted {
-			m.Stopping = false
-			if evt.Outcome == daemon.OutcomeInterrupted {
-				m.Stopped = true
-			}
-			if evt.Outcome == daemon.OutcomeFailed {
-				m.TurnFailed = true
-			}
-		}
+		m.applyStreamCompletion(evt)
 	case daemon.EventError:
 		m.TurnFailed = true
 		m.clearAction()
 		m.Status.Running, m.Status.Idle, m.Status.Phase = false, true, &phaseResting
 	case daemon.EventUsage:
-		m.Usage = evt.Usage
-		if watchedThought {
-			for _, entry := range entries {
-				if entry.Kind == EntryThinking {
-					m.ThoughtProgressText = cmp.Or(thinkingLine(entry.Text), "thinking")
-				}
-			}
-		}
+		m.applyStreamUsage(evt, entries, watchedThought)
 	case daemon.EventInterrupted:
 		m.Stopping, m.Stopped, m.TurnFailed = false, true, false
 		m.clearAction()
 		m.Status.Running, m.Status.Idle, m.Status.Phase = false, true, &phaseResting
+	case daemon.EventNote, daemon.EventCompacted, daemon.EventInvalidate,
+		daemon.EventShellCommand, daemon.EventSideQuestion:
+	}
+}
+
+func (m *ChatModel) applyStreamReset(evt daemon.StreamEvent) {
+	m.openingPreview = nil
+	if evt.Snapshot != nil {
+		m.Status = evt.Snapshot.Status
+		m.applyStreamGlances(evt.Snapshot.Glances)
+	}
+	m.History.Clear()
+	m.resetSideQuestion(evt.SideQuestion)
+	for _, command := range evt.ShellCommands {
+		m.History.Append(shellEntry(command))
+	}
+	m.burstEpoch++
+	m.settledLines = nil
+	m.settledSpans = nil
+	m.settledLinesBytes, m.droppedSettledLines = 0, 0
+	m.clearAction()
+	m.Usage = nil
+	// A first subscription has shown nothing the notices could be about,
+	// so they report what happened here meanwhile: an editor that failed,
+	// a paste, a session the app recovered.
+	if evt.Reset != daemon.ResetInitial {
+		m.ClearNotices()
+	}
+	m.TurnFailed, m.Stopping, m.Stopped = false, false, false
+	m.Follow, m.scrollOffset = true, 0
+	m.olderBefore, m.olderMore, m.loadingOlder = evt.Before, evt.More, false
+}
+
+func (m *ChatModel) applyStreamStatus(evt daemon.StreamEvent) {
+	if evt.Status == nil {
+		return
+	}
+	m.Status.Phase = evt.Status.Phase
+	m.Status.Running = evt.Status.Running
+	m.Status.Idle = evt.Status.Idle
+	m.Status.RunID = evt.Status.RunID
+	if m.Status.BlockingReason != evt.Status.BlockingReason {
+		m.Status.BlockingReason = evt.Status.BlockingReason
+		m.syncViewportHeight()
+	}
+	m.reconcileStopped()
+}
+
+func (m *ChatModel) applyStreamGlances(glances []PageGlance) {
+	m.Glances = glances
+	if m.sidebarWidth() != m.layoutSidebar {
+		m.SetSize(m.Width, m.Height)
+	} else {
+		m.syncViewportHeight()
+	}
+}
+
+func (m *ChatModel) applyStreamUser(evt daemon.StreamEvent) {
+	m.Stopped, m.TurnFailed = false, false
+	m.clearAction()
+	if !evt.Replayed {
+		m.ClearNotices()
+	}
+	if evt.OperationID != "" {
+		if i := slices.IndexFunc(m.pendingUsers, func(p PendingUserTurn) bool { return p.OperationID == evt.OperationID }); i >= 0 {
+			m.pendingUsers = slices.Delete(m.pendingUsers, i, i+1)
+		}
+	}
+}
+
+func (m *ChatModel) applyStreamTextOrThinking(evt daemon.StreamEvent, entries []HistoryEntry) {
+	if evt.Text == "" {
+		return
+	}
+	m.settledToolLabel, m.ThoughtProgressText = "", ""
+	m.Status.Running, m.Status.Idle, m.Status.Phase = true, false, &phaseReasoning
+	// A thought flushed at the buffer cap keeps its last compact line
+	// until the next delta, just like an explicitly settled thought.
+	if evt.Type == daemon.EventThinking && m.transcript.activeText == "" && !m.transcript.thinkingSince.IsZero() {
+		for _, entry := range entries {
+			if entry.Kind == EntryThinking {
+				m.ThoughtProgressText = cmp.Or(thinkingLine(entry.Text), "thinking")
+			}
+		}
+	}
+}
+
+func (m *ChatModel) applyStreamToolProgress(evt daemon.StreamEvent) {
+	if evt.Replayed {
+		return // A progress snapshot is not an action happening now.
+	}
+	if evt.Progress == nil {
+		m.clearAction()
+		return
+	}
+	m.ThoughtProgressText = ""
+	m.Status.Running, m.Status.Idle, m.Status.Phase = true, false, &phaseTool
+	m.rememberProgress(evt.Progress)
+}
+
+func (m *ChatModel) applyStreamTool(evt daemon.StreamEvent, entries []HistoryEntry) {
+	m.ThoughtProgressText = ""
+	m.Status.Running, m.Status.Idle = true, false
+	if evt.Replayed {
+		return
+	}
+	progress := m.forgetProgress(evt.ProgressCallID)
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Kind == EntryTool {
+			m.settledToolLabel = actionLabel(progress, &entries[i])
+			break
+		}
+	}
+}
+
+func (m *ChatModel) applyStreamCompletion(evt daemon.StreamEvent) {
+	m.clearAction()
+	if evt.Type == daemon.EventTurnCompleted {
+		m.Stopping = false
+		if evt.Outcome == daemon.OutcomeInterrupted {
+			m.Stopped = true
+		}
+		if evt.Outcome == daemon.OutcomeFailed {
+			m.TurnFailed = true
+		}
+	}
+}
+
+func (m *ChatModel) applyStreamUsage(evt daemon.StreamEvent, entries []HistoryEntry, watchedThought bool) {
+	m.Usage = evt.Usage
+	if watchedThought {
+		for _, entry := range entries {
+			if entry.Kind == EntryThinking {
+				m.ThoughtProgressText = cmp.Or(thinkingLine(entry.Text), "thinking")
+			}
+		}
 	}
 }
 
@@ -343,6 +405,7 @@ func (m *ChatModel) reseedMood() {
 		now.call = progress.CallID
 	}
 	if now != m.stretch {
+		//nolint:gosec // G404: non-cryptographic seed for picking status animation frame
 		m.stretch, m.moodSeed = now, rand.Int64()
 	}
 }

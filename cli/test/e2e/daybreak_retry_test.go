@@ -119,7 +119,7 @@ func (g *conflictingBlueCreation) RoundTrip(request *http.Request) (*http.Respon
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	_, _ = io.Copy(io.Discard, response.Body)
 	return nil, io.ErrUnexpectedEOF
 }

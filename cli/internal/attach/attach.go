@@ -83,7 +83,7 @@ func Open(ctx context.Context, host, home string, options Options) (*Attachment,
 	if json.Unmarshal(out, &endpoint) != nil || endpoint.Port < 1 || endpoint.Port > 65535 || endpoint.Token == "" {
 		return nil, fmt.Errorf("no albedo daemon is running on %s (%s has no port and token)", host, daemonFile(home))
 	}
-	local, err := freePort()
+	local, err := freePort(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -180,17 +180,17 @@ func controlDir() string {
 	return dir
 }
 
-func freePort() (int, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+func freePort(ctx context.Context) (int, error) {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
 func runSSH(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "ssh", args...)
+	cmd := exec.CommandContext(ctx, "ssh", args...) //nolint:gosec // invokes ssh with internally constructed ControlMaster args
 	// a master ssh leaves running may hold its pipes open past its exit
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer

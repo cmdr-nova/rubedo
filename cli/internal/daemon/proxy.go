@@ -21,7 +21,7 @@ type ProxyCatalog struct {
 func ListProxyModels(ctx context.Context, conn *Connection) (ProxyCatalog, error) {
 	var catalog ProxyCatalog
 	err := executeRead(ctx, conn, operation{Name: "list proxy models", BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
-		return http.NewRequest(http.MethodGet, base+"extensions/proxy/v1/models", nil)
+		return http.NewRequestWithContext(ctx, http.MethodGet, base+"extensions/proxy/v1/models", nil)
 	}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &catalog) })
 	return catalog, err
 }

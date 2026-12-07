@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -55,7 +56,7 @@ func TestMessageImagesTravelAsUploads(t *testing.T) {
 	id := newSession(t, t.TempDir())
 	client := daemon.NewChatClient(attached, id)
 	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
-	picture := daemon.ImageAttachment{Data: png, ImageMetadata: daemon.ImageMetadata{MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 69}}
+	picture := daemon.ImageAttachment{Data: png, MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 69}
 	handle, err := client.PrepareTurn("look at this", []daemon.ImageAttachment{picture}, nil, false)
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +95,7 @@ func TestMessageImagesTravelAsUploads(t *testing.T) {
 
 	// the model reads no audio, so the clip goes up and then the message is refused
 	_, err = client.Send(context.Background(), "listen", []daemon.ImageAttachment{silentWAV()})
-	if api, ok := err.(*daemon.APIError); !ok || api.Code != "image_rejected" {
+	if api, ok := errors.AsType[*daemon.APIError](err); !ok || api.Code != "image_rejected" {
 		t.Fatalf("a clip to a model that reads no audio: %v", err)
 	}
 	log.mu.Lock()
@@ -105,19 +106,21 @@ func TestMessageImagesTravelAsUploads(t *testing.T) {
 }
 
 func silentWAV() daemon.ImageAttachment {
-	samples := make([]byte, 16000)
+	const sampleBytes = 16000
+	samples := make([]byte, sampleBytes)
 	var wav bytes.Buffer
 	wav.WriteString("RIFF")
-	_ = binary.Write(&wav, binary.LittleEndian, uint32(36+len(samples)))
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(36+sampleBytes))
 	wav.WriteString("WAVEfmt ")
 	for _, field := range []any{uint32(16), uint16(1), uint16(1), uint32(8000), uint32(16000), uint16(2), uint16(16)} {
 		_ = binary.Write(&wav, binary.LittleEndian, field)
 	}
 	wav.WriteString("data")
-	_ = binary.Write(&wav, binary.LittleEndian, uint32(len(samples)))
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(sampleBytes))
 	wav.Write(samples)
 	return daemon.ImageAttachment{
-		Data:          base64.StdEncoding.EncodeToString(wav.Bytes()),
-		ImageMetadata: daemon.ImageMetadata{MimeType: "audio/wav", Bytes: wav.Len()},
+		Data:     base64.StdEncoding.EncodeToString(wav.Bytes()),
+		MimeType: "audio/wav",
+		Bytes:    wav.Len(),
 	}
 }

@@ -87,7 +87,7 @@ func (r *stateRun) step(name string, effects []effect) {
 	r.check()
 }
 
-const testAttachmentToken = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+const testAttachmentToken = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" //nolint:gosec // deterministic test fixture token, not a real secret
 
 func (r *stateRun) answer(req request, result any, failure error, finished *activity) {
 	model := r.requests[string(req.ID)]
@@ -322,7 +322,7 @@ func TestSessionStateKeepsOneActivityAndAnswersEachRequestOnce(t *testing.T) {
 					r.step("compacted "+string(a.request.ID), r.st.completeCompact(a, result, err, "s", true))
 				}
 			case 11:
-				r.step("lost", r.st.markLost("observation_uncertain", "test"))
+				r.step("lost", r.st.markLost("test"))
 			case 12:
 				if !r.config && r.st.configRefusal() == nil {
 					r.config = true
