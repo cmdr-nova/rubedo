@@ -147,10 +147,10 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         wait_until(lambda: not alive(first), 15, "the resting kernel was not released")
         next_spares = self.ready()
         self.assertTrue(before.isdisjoint(next_spares))
-        second, sentinel = self.value("(os.getpid(), sentinel)")
+        second, marker = self.value("(os.getpid(), sentinel)")
         self.assertIn(second, next_spares)
         self.assertNotEqual(first, second)
-        self.assertEqual(sentinel, 41)
+        self.assertEqual(marker, 41)
         wait_until(
             lambda: not alive(second), 15, "the adopted kernel returned to the pool"
         )

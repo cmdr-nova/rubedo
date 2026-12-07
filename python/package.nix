@@ -4,7 +4,7 @@
     pkgs,
     ...
   }: let
-    python = pkgs.python314;
+    python = pkgs.python315;
     workspace = inputs.uv2nix.lib.workspace.loadWorkspace {workspaceRoot = ./.;};
     pythonSet =
       (pkgs.callPackage inputs.pyproject-nix.build.packages {inherit python;}).overrideScope
@@ -15,6 +15,7 @@
         ++ lib.optional (lib.versionAtLeast python.version "3.15") (final: prev: {
           # The pinned source archive uses the setuptools build backend.
           dill = prev.dill.overrideAttrs (old: {
+            outputs = (old.outputs or ["out"]) ++ ["dist"];
             nativeBuildInputs = (old.nativeBuildInputs or []) ++ final.resolveBuildSystem {setuptools = [];};
           });
         })));
@@ -39,12 +40,17 @@
     packages.albedo-kernel-python-test = testEnv;
     packages.albedo-kernel-python = (pythonSet.mkVirtualEnv "albedo-kernel-python" workspace.deps.default).overrideAttrs {
       # The loopback SSH tests install from these same wheels without network.
-      passthru.testWheels = pkgs.linkFarm "albedo-kernel-test-wheels" (
-        map (package: {
-          name = package.src.name;
-          path = package.src;
-        }) (builtins.filter (package: lib.hasSuffix ".whl" (package.src.name or "")) (pythonSet.resolveVirtualEnv workspace.deps.default))
-      );
+      passthru.testWheels = pkgs.runCommand "albedo-kernel-test-wheels" {} ''
+        mkdir -p "$out"
+        ${lib.concatMapStringsSep "\n" (
+          package:
+            if lib.hasSuffix ".whl" (package.src.name or "")
+            then ''ln -s ${lib.escapeShellArg package.src} "$out/${package.src.name}"''
+            else if package ? dist
+            then ''for wheel in ${lib.escapeShellArg package.dist}/*.whl; do ln -s "$wheel" "$out/$(basename "$wheel")"; done''
+            else ""
+        ) (pythonSet.resolveVirtualEnv workspace.deps.default)}
+      '';
       postInstall = venvLinks;
     };
   };

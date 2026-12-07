@@ -18,7 +18,7 @@ resolve in order from `remote.configure()`, `$ALBEDO_SSH`, and `"remote"` in
 
 - Every remote call crosses the network and must be awaited (even calls that are
   synchronous locally).
-- Remote hosts need Python 3.14+ (or degrade to SSH command mode with `rem.run`
+- Remote hosts need Python 3.15+ (or degrade to SSH command mode with `rem.run`
   and `rem.shell`), and jobs spill output on the remote host except in degraded
   command mode.
 - Dropped connections require a fresh `remote.connect`. Failures raise

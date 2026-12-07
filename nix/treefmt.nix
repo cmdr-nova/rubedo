@@ -77,7 +77,10 @@
       ruff-check.enable = true;
       ruff-format.enable = true;
       rustfmt.enable = true;
-      shfmt.enable = true;
+      shfmt = {
+        enable = true;
+        indent_size = 2;
+      };
       statix.enable = true;
       taplo = {
         enable = true;

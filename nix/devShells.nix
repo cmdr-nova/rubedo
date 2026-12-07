@@ -21,7 +21,7 @@ _: {
           go_1_27
           (gopls.override {buildGoLatestModule = buildGo127Module;})
           uv
-          (python314Packages.buildPythonApplication {
+          (python3Packages.buildPythonApplication {
             pname = "acp-tck";
             version = "0.5.0";
             pyproject = true;
@@ -35,11 +35,10 @@ _: {
               mkdir -p dist
               ${uv}/bin/uv build-backend build-wheel dist
             '';
-            dependencies = with python314Packages; [jsonschema pytest];
+            dependencies = with python3Packages; [jsonschema pytest];
           })
           pre-commit
           ruff
-          ty
           cargo
           rustc
           lld

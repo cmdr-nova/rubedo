@@ -70,15 +70,15 @@ pub fn a_checkout_rejects_its_stale_uv_interpreter_until_resynced_test() -> Nil 
   let script = dir <> "/albedo_kernel.py"
   let interpreter = dir <> "/.venv/bin/python"
   let config = dir <> "/.venv/pyvenv.cfg"
-  write(dir <> "/pyproject.toml", "[project]\nrequires-python = \">=3.14\"\n")
+  write(dir <> "/pyproject.toml", "[project]\nrequires-python = \">=3.15\"\n")
   write(script, "pass")
   write(interpreter, "")
-  write(config, "implementation = CPython\nversion_info = 3.13.11\n")
+  write(config, "implementation = CPython\nversion_info = 3.14.10\n")
   let assert Error(python_tree.Unavailable(reason)) =
     python_tree.local_paths_in(script, None)
   assert string.contains(reason, "uv sync --locked --project python")
 
-  write(config, "implementation = CPython\nversion_info = 3.14.8\n")
+  write(config, "implementation = CPython\nversion_info = 3.15.2\n")
   assert python_tree.local_paths_in(script, None) == Ok(#(interpreter, script))
 }
 

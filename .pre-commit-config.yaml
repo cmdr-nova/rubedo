@@ -19,7 +19,7 @@ repos:
         entry: nix fmt -- --fail-on-change --no-cache
         language: system
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.10
+    rev: v0.17.4
     hooks:
       - id: ruff-check
         pass_filenames: false
@@ -32,7 +32,7 @@ repos:
         name: ty check
         entry: ty check
         language: python
-        additional_dependencies: [ty==0.0.85]
+        additional_dependencies: [ty==1.2.0]
         pass_filenames: false
         files: ^((python|test|e2e|perf)/.*\.py$|pyproject\.toml$)
       - id: python-type-lint

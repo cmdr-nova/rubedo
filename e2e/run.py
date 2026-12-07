@@ -44,7 +44,7 @@ def cases(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
             yield from cases(item)
         else:
             yield item
-        suite._removeTestAtIndex(index)  # ty: ignore[unresolved-attribute]
+        suite._removeTestAtIndex(index)  # ty: ignore[missing-attribute]
 
 
 def marked(test: unittest.TestCase, mark: str) -> bool:

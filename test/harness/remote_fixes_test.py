@@ -343,7 +343,7 @@ class NixosPythonDiscoveryTest(unittest.TestCase):
         old_bin.mkdir(parents=True)
         (old_bin / "python3").write_text("#!/bin/sh\necho 3.9\n")
         (old_bin / "python3").chmod(0o755)
-        good_bin = self.nix_store / "zzzz-python3-3.14.10" / "bin"
+        good_bin = self.nix_store / "zzzz-python3-3.15.2" / "bin"
         good_bin.mkdir(parents=True)
         (good_bin / "python3").symlink_to(sys.executable)
 
@@ -382,7 +382,7 @@ class NixosPythonDiscoveryTest(unittest.TestCase):
         self.assertTrue((self.home / "installed").exists())
 
     def test_explicit_missing_candidate_does_not_fall_back_to_nix_store(self) -> None:
-        good_bin = self.nix_store / "zzzz-python3-3.14.10" / "bin"
+        good_bin = self.nix_store / "zzzz-python3-3.15.2" / "bin"
         good_bin.mkdir(parents=True)
         (good_bin / "python3").symlink_to(sys.executable)
 

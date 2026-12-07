@@ -33,10 +33,9 @@ dependency anywhere else or vendor it. Instead, change `python/pyproject.toml`,
 re-lock with `uv lock --project python`, and let both launch paths pick it up.
 
 The [Nix package](../python/package.nix) builds the same locked set as a virtual
-environment (with Python 3.14) and exposes its wheels as `testWheels` for
-offline loopback SSH tests. The Python floor stays at 3.14, and the lock also
-resolves on newer supported interpreters, including 3.15 where the pinned `dill`
-source build applies.
+environment (with Python 3.15) and exposes its wheels as `testWheels` for
+offline loopback SSH tests. The Python floor is 3.15, using the pinned `dill`
+source build until a release with Python 3.15 support lands.
 
 [SSH staging](../python/albedo_ssh.py) selects the remote host's Python when it
 meets the project's minimum. When no explicit interpreter is requested, it
@@ -658,7 +657,7 @@ For a recorded remote kernel, [the SSH helper](../python/albedo_ssh.py) reads
 the bundle and interpreter that
 [the starting bridge](../python/albedo_bridge.py) saved in the run directory.
 For older records without those paths, it looks for an already uploaded helper
-and an existing prepared interpreter or the host's Python 3.14 or newer. Remote
+and an existing prepared interpreter or the host's Python 3.15 or newer. Remote
 turn admission lets the recorded kernel reconnect even if a probe cannot prepare
 a new environment.
 

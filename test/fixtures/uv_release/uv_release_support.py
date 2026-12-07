@@ -51,22 +51,52 @@ class UvRelease(BaseHandler):
         # fake host with the wheels supplied by the development shell first.
         wheels = os.getenv("UV_TEST_WHEELS")
         q_exec = shlex.quote(executable)
+        q_py = shlex.quote(sys.executable)
+        split_reqs = (
+            "import re, sys; "
+            "src, hashed, direct = sys.argv[1:4]; "
+            "h_out, d_out = [], []; "
+            "skip = False\n"
+            "for line in open(src):\n"
+            "    s = line.strip()\n"
+            "    if skip:\n"
+            "        skip = s.endswith('\\\\')\n"
+            "        continue\n"
+            "    m = re.match(r'^([A-Za-z0-9_.-]+)\\s*@\\s*https?://', s)\n"
+            "    if m:\n"
+            "        d_out.append(m.group(1) + '\\n')\n"
+            "        skip = s.endswith('\\\\')\n"
+            "    else:\n"
+            "        h_out.append(line)\n"
+            "open(hashed, 'w').writelines(h_out)\n"
+            "open(direct, 'w').writelines(d_out)\n"
+        )
         seed = (
-            "  sync*) req=$(mktemp); trap 'rm -f \"$req\"' EXIT; "
+            "  sync*) req=$(mktemp); hashed=$(mktemp); direct=$(mktemp); "
+            'trap \'rm -f "$req" "$hashed" "$direct"\' EXIT; '
             f"{q_exec} export --offline --locked --no-dev --no-emit-project "
             '--format requirements.txt --output-file "$req" >/dev/null; '
+            f"{q_py} -c {shlex.quote(split_reqs)} "
+            '"$req" "$hashed" "$direct"; '
             f"{q_exec} pip install --offline --no-index --require-hashes "
             f"--find-links {shlex.quote(wheels)} "
             '--python "$UV_PROJECT_ENVIRONMENT/bin/python" '
-            '-r "$req" >&2; rm -f "$req";;\n'
+            '-r "$hashed" >&2; '
+            'if [ -s "$direct" ]; then '
+            f"{q_exec} pip install --offline --no-index --no-deps "
+            f"--find-links {shlex.quote(wheels)} "
+            '--python "$UV_PROJECT_ENVIRONMENT/bin/python" '
+            '-r "$direct" >&2; '
+            'rm -f "$req" "$hashed" "$direct"; exit 0; fi; '
+            'rm -f "$req" "$hashed" "$direct";;\n'
             if wheels
             else ""
         )
         script = (
             '#!/bin/sh\nset -eu\ncase "$*" in\n'
-            '  *"python install --no-bin 3.14") touch "$HOME/installed"; exit;;\n'
-            '  *"python find --managed-python 3.14") '
-            f'test -f "$HOME/installed" && echo {shlex.quote(sys.executable)}; exit;;\n'
+            '  *"python install --no-bin 3.15") touch "$HOME/installed"; exit;;\n'
+            '  *"python find --managed-python 3.15") '
+            f'test -f "$HOME/installed" && echo {q_py}; exit;;\n'
             f"{seed}"
             "esac\n"
             f'UV_OFFLINE=1 exec {q_exec} "$@"\n'

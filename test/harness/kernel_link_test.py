@@ -173,6 +173,18 @@ class DeepFrameTest(unittest.TestCase):
             albedo_link.read_frame(stream.read)
 
 
+def _attach_link(
+    test: unittest.TestCase, run_dir: str, token: str = "secret", ack: int = 0
+) -> tuple[socket.socket, Any]:
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    connection.settimeout(5)
+    connection.connect(os.path.join(run_dir, albedo_link.SOCKET))
+    test.addCleanup(connection.close)
+    attach = {"attach": {"token": token, "ack": ack, "grace": 30}}
+    albedo_link.write_frame(connection.send, albedo_link.encode(attach))
+    return connection, albedo_link.read_frame(connection.recv)
+
+
 class SocketLinkTest(unittest.TestCase):
     def setUp(self) -> None:
         self.run_dir = tempfile.mkdtemp(prefix="link-")
@@ -195,13 +207,7 @@ class SocketLinkTest(unittest.TestCase):
         shutil.rmtree(self.run_dir, ignore_errors=True)
 
     def attach(self, token: str = "secret", ack: int = 0) -> tuple[socket.socket, Any]:
-        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        connection.settimeout(5)
-        connection.connect(os.path.join(self.run_dir, albedo_link.SOCKET))
-        self.addCleanup(connection.close)
-        attach = {"attach": {"token": token, "ack": ack, "grace": 30}}
-        albedo_link.write_frame(connection.send, albedo_link.encode(attach))
-        return connection, albedo_link.read_frame(connection.recv)
+        return _attach_link(self, self.run_dir, token=token, ack=ack)
 
     def frames(self, connection: socket.socket, count: int) -> list[Any]:
         return [albedo_link.read_frame(connection.recv) for _ in range(count)]
@@ -325,7 +331,8 @@ class LivenessProbeTest(unittest.TestCase):
         self.link.listener.close()
         shutil.rmtree(self.run_dir, ignore_errors=True)
 
-    attach = SocketLinkTest.attach
+    def attach(self, token: str = "secret", ack: int = 0) -> tuple[socket.socket, Any]:
+        return _attach_link(self, self.run_dir, token=token, ack=ack)
 
     def test_a_ping_is_answered_while_a_dispatched_frame_blocks(self) -> None:
         connection, _ = self.attach()

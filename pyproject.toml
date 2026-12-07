@@ -1,5 +1,5 @@
 [tool.ruff]
-target-version = "py314"
+target-version = "py315"
 src = ["python", "test", "test/harness", "e2e", "perf"]
 include = [
   "python/**/*.py",
@@ -64,11 +64,11 @@ builtins-ignorelist = ["id"]
 ban-relative-imports = "all"
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"__future__.annotations".msg = "Python 3.14 defers annotations natively (PEP 649); remove `from __future__ import annotations`."
+"__future__.annotations".msg = "Python 3.14+ defers annotations natively (PEP 649); remove `from __future__ import annotations`."
 "asyncio.ensure_future".msg = "Use `asyncio.create_task()` for coroutines, or suppress with `# noqa: TID251` when scheduling an arbitrary `Awaitable`."
 
 [tool.ty.environment]
-python-version = "3.14"
+python-version = "3.15"
 # The tests use Linux-only calls, such as os.pidfd_open, behind a skip.
 python-platform = "linux"
 extra-paths = ["python", "test", "test/harness", "e2e"]
@@ -92,6 +92,7 @@ deprecated = "error"
 redundant-condition = "error"
 truthiness-test-of-callable = "error"
 truthiness-test-of-iterable = "error"
+mismatched-enum-name = "error"
 mismatched-sentinel-name = "error"
 missing-type-argument = "error"
 possibly-unresolved-reference = "error"

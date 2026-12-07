@@ -171,8 +171,8 @@ def launch(args: argparse.Namespace) -> None:
             ]
         )
         name = "albedo-perf-" + uuid.uuid4().hex
-        sentinel = directory / "host-only-file"
-        sentinel.write_text("host canary, must not be visible in the container")
+        canary = directory / "host-only-file"
+        canary.write_text("host canary, must not be visible in the container")
         try:
             gateway = json.loads(checked("docker", "network", "inspect", "bridge"))[0][
                 "IPAM"
@@ -290,7 +290,7 @@ def launch(args: argparse.Namespace) -> None:
                 bins["python3"],
                 str(source / "perf/record_container.py"),
                 "--inside",
-                str(sentinel),
+                str(canary),
                 gateway,
             ]
             subprocess.run(probe, check=True, timeout=180)
@@ -343,7 +343,7 @@ def launch(args: argparse.Namespace) -> None:
         print(f"scanned recordings: {args.out}", flush=True)
 
 
-def inside(sentinel: str, gateway: str) -> None:
+def inside(canary: str, gateway: str) -> None:
     """Require a real agent cell to fail network and host-file access before
     recording."""
     sys.path.insert(0, str(ROOT / "e2e"))
@@ -368,7 +368,7 @@ else:
 assert not pathlib.Path('/var/run/docker.sock').exists()
 assert os.geteuid() != 0
 print(json.dumps(checks))
-""".replace("GATEWAY", repr(gateway)).replace("SENTINEL", repr(sentinel))
+""".replace("GATEWAY", repr(gateway)).replace("SENTINEL", repr(canary))
 
     def script(request: dict[str, Any]) -> Any:
         if request["messages"][-1].get("role") == "user":

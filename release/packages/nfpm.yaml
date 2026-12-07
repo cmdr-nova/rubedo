@@ -10,7 +10,7 @@ release: "1"
 maintainer: @MAINTAINER@
 description: |-
   Coding agent daemon with a terminal client.
-  Bundles Erlang/OTP, Python 3.14, ripgrep and the Node.js iMessage helper.
+  Bundles Erlang/OTP, Python 3.15, ripgrep and the Node.js iMessage helper.
 homepage: https://tangled.org/okami.mom/albedo
 license: AGPL-3.0-only WITH Classpath-exception-2.0
 contents:

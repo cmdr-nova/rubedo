@@ -1,6 +1,6 @@
 """Keep the shipped kernel parseable on the version in pyrightconfig.json.
 
-E2E uses the local interpreter, so Python 3.14 can hide syntax that breaks
+E2E uses the local interpreter, so Python 3.15 can hide syntax that breaks
 remote boot on older hosts. Check every module, including disabled plugins.
 """
 
