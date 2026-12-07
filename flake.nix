@@ -33,7 +33,7 @@
 
     # Pinned Zig usage CLI consumed by the daemon as a non-flake source tree.
     usage-core = {
-      url = "git+https://tangled.org/ptr.pet/provide-usage?ref=main&rev=3951be35ff0309ca6fc53253af556406a9553b15";
+      url = "git+https://tangled.org/ptr.pet/provide-usage?ref=main&rev=4d3aaca676265ee8f9000508b1b15d94d4edd240";
       flake = false;
     };
 

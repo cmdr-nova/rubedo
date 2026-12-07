@@ -184,17 +184,17 @@
     "usage-core": {
       "flake": false,
       "locked": {
-        "lastModified": 1791930678,
-        "narHash": "sha256-IugYHRlY/Vq7cKtHXwwxW/PoThNUaCEl5ypKv1ZGgoc=",
+        "lastModified": 1792887416,
+        "narHash": "sha256-4F7zfg53OT8OzWcZ7IQsz8+39MW9e2PhWH9ZnbJwVTk=",
         "ref": "main",
-        "rev": "3951be35ff0309ca6fc53253af556406a9553b15",
-        "revCount": 13,
+        "rev": "4d3aaca676265ee8f9000508b1b15d94d4edd240",
+        "revCount": 14,
         "type": "git",
         "url": "https://tangled.org/ptr.pet/provide-usage"
       },
       "original": {
         "ref": "main",
-        "rev": "3951be35ff0309ca6fc53253af556406a9553b15",
+        "rev": "4d3aaca676265ee8f9000508b1b15d94d4edd240",
         "type": "git",
         "url": "https://tangled.org/ptr.pet/provide-usage"
       }

@@ -40,4 +40,4 @@ steps:
     command: |
       if [ "$TANGLED_REF_NAME" != main ]; then echo "not main: nothing deployed"; exit 0; fi
       if [ -z "${WISPCTL_APP_PASSWORD:-}" ]; then echo "no WISPCTL_APP_PASSWORD secret: nothing deployed"; exit 0; fi
-      nix develop -c npx --yes wispctl@2.1.1 deploy okami.mom --path site --site albedo --yes --password "$WISPCTL_APP_PASSWORD"
+      nix develop -c npx --yes wispctl@2.1.2 deploy okami.mom --path site --site albedo --yes --password "$WISPCTL_APP_PASSWORD"

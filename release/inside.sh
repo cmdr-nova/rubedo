@@ -3,17 +3,17 @@
 set -euo pipefail
 trap 'echo "inside.sh:$LINENO: \`$BASH_COMMAND\` failed with exit $?" >&2' ERR
 : "${ALBEDO_VERSION:?}"
-OTP_VERSION=29.1.1
-GLEAM_URL=https://github.com/gleam-lang/gleam/releases/download/v1.19.0/gleam-v1.19.0-x86_64-unknown-linux-musl.tar.gz
-REBAR3_URL=https://github.com/erlang/rebar3/releases/download/3.27.1/rebar3
-GO_URL=https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
-NODE_URL=https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz
+OTP_VERSION=29.1.3
+GLEAM_URL=https://github.com/gleam-lang/gleam/releases/download/v1.19.2/gleam-v1.19.2-x86_64-unknown-linux-musl.tar.gz
+REBAR3_URL=https://github.com/erlang/rebar3/releases/download/3.28.1/rebar3
+GO_URL=https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
+NODE_URL=https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz
 PYTHON_URL='https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.15.2%2B20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz'
-RUSTUP_URL=https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
-RUST_VERSION=1.96.0
+RUSTUP_URL=https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
+RUST_VERSION=1.99.1
 IROH_TARGET=x86_64-unknown-linux-musl
-RG_URL=https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz
-NFPM_URL=https://github.com/goreleaser/nfpm/releases/download/v2.48.0/nfpm_2.48.0_Linux_x86_64.tar.gz
+RG_URL=https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz
+NFPM_URL=https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz
 # The AppImage runtime: a static ELF the squashfs is appended to. Assembling the
 # image by hand never executes an AppImage, which hosts that hand AppImages to a
 # binfmt_misc interpreter (NixOS) cannot do inside the container.
