@@ -22,14 +22,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, override
+from typing import Any, Protocol, override
 
 from albedo_api import Record, check_timeout
 from albedo_api import nested_record as _record
 from albedo_ws import ConnectionClosed, SimpleWebSocketClient
-
-if TYPE_CHECKING:
-    from albedo_plugins.cua import CuaError as _CuaError
+lazy from albedo_plugins.cua import CuaError as _CuaError
 
 CALL_TIMEOUT = 60.0
 DEFAULT_PACKAGE = "cua.env.v1"

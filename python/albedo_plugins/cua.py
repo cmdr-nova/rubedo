@@ -21,7 +21,7 @@ import uuid
 import warnings
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import Any, cast, override
 
 import albedo_helper_lifetime
 import albedo_hook as hook
@@ -32,9 +32,7 @@ import albedo_trace
 import albedo_ws  # noqa: F401
 from albedo_api import HostError, HostNow, PythonApi, Record, check_timeout
 from albedo_api import nested_record as _record
-
-if TYPE_CHECKING:
-    from albedo_plugins import cua_spaces
+lazy from albedo_plugins import cua_spaces
 
 STARTUP_TIMEOUT = 15.0
 CALL_TIMEOUT = 60.0
@@ -1203,8 +1201,6 @@ class Cua:
     def spaces(self) -> cua_spaces.Spaces:
         """Cua Spaces over cua-spacesd. Its module loads on first use: a
         session that drives the desktop need not pay for the Spaces client."""
-        from albedo_plugins import cua_spaces
-
         return cua_spaces.Spaces()
 
     def configure(

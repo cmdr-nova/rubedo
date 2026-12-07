@@ -5,11 +5,9 @@ import uuid
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext
-from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-if TYPE_CHECKING:
-    from albedo_plugins.browser.session import Browser
+lazy from albedo_plugins.browser.session import Browser
 
 type Host = Callable[[str, dict[str, object]], Awaitable[object]]
 

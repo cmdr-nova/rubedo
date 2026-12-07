@@ -5,7 +5,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Never, SupportsIndex, Unpack, override
+from typing import Never, SupportsIndex, Unpack, override
 from urllib.parse import urlsplit, urlunsplit
 
 from albedo_plugins.browser import hooks
@@ -24,9 +24,7 @@ from albedo_plugins.browser.transport import (
     Connection,
     positive,
 )
-
-if TYPE_CHECKING:
-    from albedo_plugins.browser.launch import OwnedChrome
+lazy from albedo_plugins.browser.launch import OwnedChrome
 
 
 class Browser:

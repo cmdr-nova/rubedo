@@ -278,7 +278,17 @@ def check(
         )
 
     for stmt in tree.body:
-        if (
+        if isinstance(stmt, ast.If) and resolve(stmt.test) in {
+            "typing.TYPE_CHECKING",
+            "typing_extensions.TYPE_CHECKING",
+        }:
+            report(
+                stmt,
+                "AL020",
+                "Use PEP 810 lazy imports instead of module-level "
+                "if TYPE_CHECKING blocks.",
+            )
+        elif (
             isinstance(stmt, ast.AnnAssign)
             and stmt.value is not None
             and resolve(stmt.annotation)

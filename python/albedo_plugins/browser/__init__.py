@@ -11,10 +11,9 @@ errors load with the kernel; the rest loads on first use, so a kernel that
 never drives a browser does not hold it.
 """
 
-import importlib
 import sys
 from types import ModuleType
-from typing import TYPE_CHECKING, override
+from typing import override
 
 import albedo_trace
 
@@ -41,32 +40,14 @@ from albedo_plugins.browser.errors import (
 )
 from albedo_ws import ConnectionClosed as _ConnectionClosed  # noqa: F401
 from albedo_ws import SimpleWebSocketClient as _SimpleWebSocketClient  # noqa: F401
-
-if TYPE_CHECKING:
-    from albedo_api import PythonApi
-    from albedo_plugins.browser.events import EventScope
-    from albedo_plugins.browser.launch import spawn
-    from albedo_plugins.browser.observation import Node, Observation, find, one, render
-    from albedo_plugins.browser.page import Page
-    from albedo_plugins.browser.session import Browser, connect
-    from albedo_plugins.browser.transport import CDPSession, Subscription
-
-# Where each name that loads on first use lives.
-_LAZY = {
-    "spawn": "launch",
-    "cleanup_all": "launch",
-    "connect": "session",
-    "Browser": "session",
-    "EventScope": "events",
-    "Page": "page",
-    "Observation": "observation",
-    "Node": "observation",
-    "find": "observation",
-    "one": "observation",
-    "render": "observation",
-    "CDPSession": "transport",
-    "Subscription": "transport",
-}
+lazy from albedo_api import PythonApi
+lazy from albedo_plugins.browser.events import EventScope
+lazy from albedo_plugins.browser.launch import cleanup_all as cleanup_all
+lazy from albedo_plugins.browser.launch import spawn
+lazy from albedo_plugins.browser.observation import Node, Observation, find, one, render
+lazy from albedo_plugins.browser.page import Page
+lazy from albedo_plugins.browser.session import Browser, connect
+lazy from albedo_plugins.browser.transport import CDPSession, Subscription
 
 __all__ = [
     "connect",
@@ -100,12 +81,6 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> object:
-    if name not in _LAZY:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    return getattr(importlib.import_module(f".{_LAZY[name]}", __name__), name)
-
-
 class BrowserApi:
     """Browser CDP control for Chrome and Chromium."""
 
@@ -114,7 +89,7 @@ class BrowserApi:
     def __getattr__(self, name: str) -> object:
         if name not in self._METHODS:
             raise AttributeError(name)
-        return __getattr__(name)
+        return getattr(sys.modules[__name__], name)
 
     @override
     def __dir__(self) -> list[str]:

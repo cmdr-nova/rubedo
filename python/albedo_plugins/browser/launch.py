@@ -12,15 +12,13 @@ import sys
 import tempfile
 from collections.abc import Awaitable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO
+from typing import BinaryIO
 
 import albedo_proc
 from albedo_plugins.browser import hooks, paths
 from albedo_plugins.browser.errors import LaunchError
 from albedo_plugins.browser.transport import DEFAULT_MAX_MESSAGE_BYTES, positive
-
-if TYPE_CHECKING:
-    from albedo_plugins.browser.session import Browser
+lazy from albedo_plugins.browser.session import Browser
 
 _MARKER = ".albedo-browser-profile"
 _LOCK = ".albedo-browser-launch.lock"

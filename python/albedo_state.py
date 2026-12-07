@@ -13,11 +13,9 @@ import tempfile
 import types
 from collections.abc import Callable, Iterator, KeysView
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol, cast, override
-
-if TYPE_CHECKING:
-    import threading
-    import weakref
+from typing import Any, BinaryIO, Literal, Protocol, cast, override
+lazy import threading
+lazy import weakref
 
 # Saved state is the session's own namespace, written by this kernel into the
 # daemon's home. Loading pickle and replaying definitions share the
@@ -936,8 +934,6 @@ def _restore_lazy(
     output_lost: list[str] | None,
 ) -> dict[str, object]:
     import ast
-    import threading
-    import weakref
 
     namespace.lock = threading.RLock()
     namespace.saving = threading.local()

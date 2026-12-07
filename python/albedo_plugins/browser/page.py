@@ -13,7 +13,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Never, SupportsIndex, Unpack, override
+from typing import Any, Never, SupportsIndex, Unpack, override
 
 from albedo_plugins.browser import _reported as reported
 from albedo_plugins.browser import hooks, paths, pixels
@@ -46,10 +46,8 @@ from albedo_plugins.browser.observation import (
     find,
 )
 from albedo_plugins.browser.recovery import PageCDPSession, RecoverySetting
-
-if TYPE_CHECKING:
-    from albedo_plugins.browser.session import Browser
 from albedo_plugins.browser.transport import JSON, CDPSession, positive
+lazy from albedo_plugins.browser.session import Browser
 
 # CALIBRATION frames learn how much each block moves on its own, then FLOOR
 # frames measure the noise floor.

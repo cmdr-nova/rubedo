@@ -377,6 +377,41 @@ class TypeLintTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual([item.code for item in check(source)], codes)
 
+    def test_type_checking_blocks_al020(self) -> None:
+        cases = [
+            (
+                "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import os\n",
+                ["AL020"],
+            ),
+            (
+                "import typing\nif typing.TYPE_CHECKING:\n    import os\n",
+                ["AL020"],
+            ),
+            (
+                (
+                    "from typing import TYPE_CHECKING\n"
+                    "if TYPE_CHECKING:  # noqa: AL020\n    import os\n"
+                ),
+                [],
+            ),
+            (
+                (
+                    "from typing import TYPE_CHECKING\n"
+                    "class C:\n"
+                    "    if TYPE_CHECKING:\n"
+                    "        x: int\n"
+                ),
+                [],
+            ),
+            (
+                "lazy import os\n",
+                [],
+            ),
+        ]
+        for source, codes in cases:
+            with self.subTest(source=source):
+                self.assertEqual([item.code for item in check(source)], codes)
+
     def test_production_sources_pass(self) -> None:
         self.assertEqual(lint_types.main(), 0)
 

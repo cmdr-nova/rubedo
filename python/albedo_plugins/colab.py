@@ -15,7 +15,10 @@ import shlex
 import threading
 import urllib.parse
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast, override
+from typing import Any, Protocol, cast, override
+lazy import http.client
+
+lazy from pydantic import ValidationError
 
 import albedo_proc
 import albedo_proxy
@@ -23,11 +26,6 @@ import albedo_proxy_http
 import albedo_ssh
 from albedo_api import Host, PythonApi, Record
 from albedo_plugins.remote import RemoteConnection, RemoteError, remote
-
-if TYPE_CHECKING:
-    import http.client
-
-    from pydantic import ValidationError
 
 API_BASE = "https://colab.research.google.com"
 CONNECT_TIMEOUT = 60.0
@@ -650,8 +648,6 @@ async def connect(
             timeout=timeout,
         )
     except RemoteError as error:
-        import http.client
-
         try:
             occupied = await asyncio.to_thread(
                 _ssh_session_occupied, socket_url, public, min(timeout, 10.0), route

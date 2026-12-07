@@ -34,13 +34,11 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
+lazy import tarfile  # staging a host is rare; not worth every kernel's boot
 
 import albedo_bundle
 import albedo_uv
-
-if TYPE_CHECKING:
-    import tarfile
 
 CONNECT_TIMEOUT = 10  # seconds ssh may take to reach a host
 PROBE_TIMEOUT = 30  # seconds for the whole probe command
@@ -349,8 +347,6 @@ def _shipped(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
 
 
 def archive() -> bytes:
-    import tarfile  # staging a host is rare; not worth every kernel's boot
-
     with io.BytesIO() as data:
         with tarfile.open(fileobj=data, mode="w") as tar:
             tar.add(str(albedo_bundle.ROOT), arcname=".", filter=_shipped)
