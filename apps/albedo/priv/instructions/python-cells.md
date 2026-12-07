@@ -14,3 +14,8 @@ better.
 A failure before execution needs no replay override. For compile-only checking,
 call `await cells.run(id, replacements=[(old, new)], check=True)`. That call
 returns an error or `None`, saves nothing, and establishes no runtime safety.
+
+The kernel runs Python 3.15, local and remote. Prefer the standard library where
+it covers the job, such as `compression.zstd`, `tomllib`, `zoneinfo` or
+`profiling.sampling`, over shelling out or reimplementing it. This applies to
+cells only: code written into a project follows that project's Python version.
