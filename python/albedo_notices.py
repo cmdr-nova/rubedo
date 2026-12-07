@@ -14,8 +14,8 @@ import contextlib
 import uuid
 from collections.abc import Awaitable, Callable
 
-Call = Callable[[str, dict[str, object]], Awaitable[object]]
-ReadCheck = Callable[[], bool]
+type Call = Callable[[str, dict[str, object]], Awaitable[object]]
+type ReadCheck = Callable[[], bool]
 
 routes: list[Notices] = []  # every route's notices, for `settle`
 
@@ -76,7 +76,7 @@ class Notices:
                 return
             for notice in satisfied:
                 self.waiting.pop(notice, None)
-            with contextlib.suppress(Exception):  # a host going away keeps them
+            with contextlib.suppress(Exception):  # noqa: AL010  # host may be gone
                 await call(f"{self.route}.withdraw", {"keys": satisfied})
 
     async def _watch(self) -> None:

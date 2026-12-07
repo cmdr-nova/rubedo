@@ -14,7 +14,7 @@ import sys
 import tempfile
 from typing import Literal
 
-Source = Literal["host", "managed"]
+type Source = Literal["host", "managed"]
 
 # The locked dependencies must load from the prepared environment. The
 # interpreter can otherwise start after its venv or installed files are lost.

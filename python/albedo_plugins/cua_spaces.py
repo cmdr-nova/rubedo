@@ -631,7 +631,7 @@ class _TcpChannel:
 
     async def close(self) -> None:
         self.writer.close()
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(OSError):
             await self.writer.wait_closed()
 
 
@@ -654,7 +654,7 @@ class _TunnelChannel:
             return b""
 
     async def close(self) -> None:
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(OSError, ConnectionClosed):
             await self.ws.close()
         # ws.close() leaves the socket open when spacesd closed the tunnel first.
         self.ws.writer.close()
@@ -670,7 +670,7 @@ def _status_error(
     details: dict[str, Any] = {}
     packed = trailers.get("grpc-status-details-bin", "")
     if packed:
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(ValueError, KeyError, IndexError):
             rich = BOOTSTRAP.decode(
                 ".google.rpc.Status",
                 base64.b64decode(packed + "=" * (-len(packed) % 4)),

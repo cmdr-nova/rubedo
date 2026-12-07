@@ -14,7 +14,7 @@ class ProxyError(OSError):
     pass
 
 
-Scheme = Literal["socks5", "socks5h", "http"]
+type Scheme = Literal["socks5", "socks5h", "http"]
 
 
 class Route(NamedTuple):

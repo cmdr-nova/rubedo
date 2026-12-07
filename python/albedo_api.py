@@ -72,8 +72,8 @@ class HostError(Exception):
         self.code = code
 
 
-Host = Callable[[str, dict[str, object]], Awaitable[object]]
-HostNow = Callable[[str, dict[str, object]], object]
+type Host = Callable[[str, dict[str, object]], Awaitable[object]]
+type HostNow = Callable[[str, dict[str, object]], object]
 
 
 def scoped_host(host: Host, error_type: type[HostError]) -> Host:
@@ -88,10 +88,10 @@ def scoped_host(host: Host, error_type: type[HostError]) -> Host:
     return call
 
 
-Send = Callable[[dict[str, object]], None]
+type Send = Callable[[dict[str, object]], None]
 # Shutdown callbacks run while the loop can still run code; returning an
 # awaitable lets a plugin clean up asynchronously.
-Cleanup = Callable[[], object]
+type Cleanup = Callable[[], object]
 
 
 _T = TypeVar("_T")
@@ -246,7 +246,7 @@ class OutputCapture(Protocol):
     def persist(self) -> dict[str, object] | None: ...
 
 
-SaveState = Callable[[str], object]
+type SaveState = Callable[[str], object]
 
 
 class PartialSave(Exception):
@@ -258,7 +258,7 @@ class PartialSave(Exception):
         self.state, self.lost = state, lost
 
 
-RestoreState = Callable[[object, Mapping[str, OutputCapture]], None]
+type RestoreState = Callable[[object, Mapping[str, OutputCapture]], None]
 
 
 @dataclass(frozen=True)

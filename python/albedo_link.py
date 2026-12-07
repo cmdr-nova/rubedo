@@ -112,7 +112,7 @@ def count_of(value: object) -> int | None:
     return None
 
 
-FrameWriter = Callable[[memoryview], int | None]
+type FrameWriter = Callable[[memoryview], int | None]
 
 
 def write_all(write: FrameWriter, data: bytes) -> None:

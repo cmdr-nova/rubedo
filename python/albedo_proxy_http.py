@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import ssl
 import urllib.request
 from functools import partial
 from typing import Any
@@ -20,7 +21,7 @@ class HTTPConnection(http.client.HTTPConnection):
 
 
 class HTTPSConnection(HTTPConnection, http.client.HTTPSConnection):
-    _context: Any
+    _context: ssl.SSLContext
 
     def connect(self) -> None:
         super().connect()

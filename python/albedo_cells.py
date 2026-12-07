@@ -466,7 +466,7 @@ def attached() -> None:
     """Starts the plugins' attach hooks on the loop; called on the link's thread."""
 
     async def run(hook: Callable[[], Awaitable[None]]) -> None:
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):  # noqa: AL010  # isolate shutdown hooks
             await hook()
 
     def start() -> None:
@@ -2987,7 +2987,7 @@ async def execute_cell(
             capture.write("\n" + moved)
         elif capture.interruption != "memory":
             # The cap's own note, or the move's, already says where memory stands.
-            with contextlib.suppress(BaseException):
+            with contextlib.suppress(BaseException):  # noqa: AL010  # best-effort note
                 began_at = CELL_STARTS.get(capture.id, (0, 0.0))[0]
                 near = albedo_spill.near_cap(NAMESPACE, INJECTED, began_at)
                 if near:

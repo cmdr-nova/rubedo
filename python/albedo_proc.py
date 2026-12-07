@@ -108,7 +108,7 @@ def reap_stopped_safely(loop: asyncio.AbstractEventLoop) -> None:
     The replacement reaps in its thread with a waitpid that ignores stops, as
     3.13 did. Linux uses pidfds, which only wake on exit, and needs nothing.
     """
-    threaded: Any = getattr(
+    threaded = getattr(
         getattr(asyncio, "unix_events", None), "_ThreadedChildWatcher", None
     )
     if (

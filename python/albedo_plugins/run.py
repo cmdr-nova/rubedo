@@ -750,7 +750,9 @@ class Job(JobOutput):
         self._read = True  # an explicit stop is its own report; no wake is owed
         ending = await self._stop()
         if ending.gone and not self.task.done():
-            with contextlib.suppress(Exception, asyncio.CancelledError):
+            with contextlib.suppress(  # noqa: AL010  # caller gets ending from _stop()
+                Exception, asyncio.CancelledError
+            ):
                 await asyncio.shield(self.task)
         return ending
 

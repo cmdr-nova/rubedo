@@ -22,7 +22,6 @@ import signal
 import socket
 import sys
 import traceback
-from typing import Any
 
 import albedo_bundle
 import albedo_cells
@@ -41,10 +40,16 @@ def child(connection: socket.socket, bundle: str) -> None:
     # unregister its self-pipe from the epoll set the zygote shares, so only
     # this process's copies of its descriptors are dropped (macOS does not
     # inherit a kqueue at all).
-    inherited: Any = albedo_cells.LOOP
-    for resource in (inherited._ssock, inherited._csock, inherited._selector._selector):
-        with contextlib.suppress(OSError, ValueError):
-            resource.close()
+    inherited = albedo_cells.LOOP
+    selector = getattr(inherited, "_selector", None)
+    for resource in (
+        getattr(inherited, "_ssock", None),
+        getattr(inherited, "_csock", None),
+        getattr(selector, "_selector", None),
+    ):
+        if resource is not None:
+            with contextlib.suppress(OSError, ValueError):
+                resource.close()
     albedo_cells.LOOP = asyncio.new_event_loop()
     asyncio.set_event_loop(albedo_cells.LOOP)
     albedo_proc.reap_stopped_safely(albedo_cells.LOOP)

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import contextlib
 import functools
 import json
@@ -717,7 +718,7 @@ def _attach_from_result(
             if isinstance(item, dict) and item.get("type") == "image":
                 b64 = item.get("data")
                 if isinstance(b64, str) and b64:
-                    with contextlib.suppress(Exception):
+                    with contextlib.suppress(binascii.Error, ValueError):
                         raw = base64.b64decode(b64)
                         break
     if raw is None:
@@ -725,7 +726,7 @@ def _attach_from_result(
         if isinstance(structured, dict):
             b64 = structured.get("screenshot_png_b64")
             if isinstance(b64, str) and b64:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(binascii.Error, ValueError):
                     raw = base64.b64decode(b64)
     if raw and attach_media is not None:
         try:
@@ -978,15 +979,15 @@ class _DriverClient:
             os.close(control)
         if process is not None:
             if process.stdin is not None:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(OSError):
                     process.stdin.close()
             if process.returncode is None:
                 try:
                     await asyncio.wait_for(process.wait(), timeout=5.0)
                 except asyncio.TimeoutError:
-                    with contextlib.suppress(Exception):
+                    with contextlib.suppress(ProcessLookupError, OSError):
                         process.kill()
-                    with contextlib.suppress(Exception):
+                    with contextlib.suppress(TimeoutError, OSError):
                         await asyncio.wait_for(process.wait(), timeout=1.0)
         if stderr_task is not None:
             stderr_task.cancel()
@@ -995,7 +996,7 @@ class _DriverClient:
     async def close(self) -> None:
         async with self._lock:
             if self._running():
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(Exception):  # noqa: AL010  # best-effort RPC
                     await self._rpc(
                         "tools/call",
                         {

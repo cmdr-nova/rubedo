@@ -35,3 +35,9 @@ repos:
         additional_dependencies: [ty==0.0.85]
         pass_filenames: false
         files: ^((python|test|e2e|perf)/.*\.py$|pyproject\.toml$)
+      - id: python-type-lint
+        name: Python type lint
+        entry: python3 test/lint_types.py
+        language: system
+        pass_filenames: false
+        files: ^(python/.*\.py$|test/(lint_types|type_lint_scopes)\.py$)

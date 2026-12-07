@@ -10,6 +10,7 @@ include = [
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
+external = ["AL"]
 
 [tool.ty.environment]
 python-version = "3.14"

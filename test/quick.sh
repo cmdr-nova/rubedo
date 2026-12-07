@@ -13,6 +13,7 @@ source test/resources.sh
 # It rewrites what it fixes and fails when it had to, so commit the result.
 nix fmt -- --fail-on-change --no-cache
 ty check
+python3 test/lint_types.py
 uv lock --check --offline --no-python-downloads --project python
 test/gleam-lint.sh
 python3 test/marmot.py --check

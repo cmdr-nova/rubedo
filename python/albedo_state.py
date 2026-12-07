@@ -14,7 +14,11 @@ import sys
 import tempfile
 import types
 from collections.abc import Callable, Iterator, KeysView
-from typing import Any, BinaryIO, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol, cast
+
+if TYPE_CHECKING:
+    import threading
+    import weakref
 
 # Saved state is the session's own namespace, written by this kernel into the
 # daemon's home. Loading pickle and replaying definitions share the transcript's trust domain.
@@ -88,7 +92,7 @@ def dumps_within(
     """
     sink = _Bounded(limit)
     # dill's Pickler, or pickle's: a subclass hooks persistent_id either way.
-    base: Any = getattr(serialiser, "Pickler")
+    base = getattr(serialiser, "Pickler")
     root = id(value)
 
     class Referring(base):
@@ -111,7 +115,7 @@ def loads_shared(
 ) -> object:
     """`serialiser.loads(data)`, binding names `dumps_within` saved by
     reference to what `namespace` holds; MissingName when one is not there."""
-    base: Any = getattr(serialiser, "Unpickler")
+    base = getattr(serialiser, "Unpickler")
 
     class Resolving(base):
         def persistent_load(self, pid: object) -> object:
@@ -179,12 +183,14 @@ class _Slice:
 
 # These pure-Python codecs change only the handling of bytes in `names`.
 # The file remains an ordinary pickle, readable by older kernels.
-_IndexBase: Any = getattr(pickle, "_Unpickler", object)
-_StreamBase: Any = getattr(pickle, "_Pickler", object)
+_IndexBase = getattr(pickle, "_Unpickler", object)
+_StreamBase = getattr(pickle, "_Pickler", object)
 
 
 class _IndexedUnpickler(_IndexBase):
-    dispatch: Any = getattr(_IndexBase, "dispatch", {}).copy()
+    dispatch: dict[object, Callable[..., None]] = getattr(
+        _IndexBase, "dispatch", {}
+    ).copy()
 
     def __init__(self, file: BinaryIO) -> None:
         self.file = os.fdopen(os.dup(file.fileno()), "rb")
@@ -244,7 +250,9 @@ class _IndexedUnpickler(_IndexBase):
 
 
 class _StreamingPickler(_StreamBase):
-    dispatch: Any = getattr(_StreamBase, "dispatch", {}).copy()
+    dispatch: dict[object, Callable[..., None]] = getattr(
+        _StreamBase, "dispatch", {}
+    ).copy()
 
     def save_slice(self, value: _Slice) -> None:
         self.framer.commit_frame(force=True)
@@ -282,11 +290,13 @@ class LazyNamespace(dict[str, object]):
         self.failures: dict[str, str] = {}
         self.replayed: dict[str, object] = {}
         self.loading: set[str] = set()
-        self.lock: Any = None
-        self.saving: Any = None
+        self.lock: threading.RLock | None = None
+        self.saving: threading.local | None = None
         self.serialiser: _Serialiser | None = None
-        self._prepared: Any = None
-        self._global_codes: Any = None
+        self._prepared: (
+            weakref.WeakKeyDictionary[types.CodeType, tuple[set[str], bool]] | None
+        ) = None
+        self._global_codes: weakref.WeakSet[types.CodeType] | None = None
 
     def descriptors(self) -> set[int]:
         """Descriptors of the snapshots unread values are still read from."""
@@ -406,7 +416,7 @@ class LazyNamespace(dict[str, object]):
             self[name]
 
     def prepare(self, code: types.CodeType) -> None:
-        if not self.pending:
+        if not self.pending or self._prepared is None:
             return
         import dis
 
@@ -438,7 +448,7 @@ class LazyNamespace(dict[str, object]):
             self[name]
 
     def prepare_global_code(self, code: types.CodeType) -> None:
-        if not self.pending or code in self._global_codes:
+        if not self.pending or self._global_codes is None or code in self._global_codes:
             return
         import dis
 

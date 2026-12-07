@@ -211,8 +211,8 @@ class LazyStateTest(unittest.TestCase):
     def test_cpython_private_pickle_contract(self):
         self.assertIs(state._IndexBase, getattr(pickle, "_Unpickler"))
         self.assertIs(state._StreamBase, getattr(pickle, "_Pickler"))
-        self.assertIsInstance(state._IndexBase.dispatch, dict)
-        self.assertIsInstance(state._StreamBase.dispatch, dict)
+        self.assertIsInstance(getattr(state._IndexBase, "dispatch", None), dict)
+        self.assertIsInstance(getattr(state._StreamBase, "dispatch", None), dict)
         self.save({"small": 3, "large": bytes(100000)})
         with open(self.path, "rb") as file:
             reader = state._IndexedUnpickler(file)

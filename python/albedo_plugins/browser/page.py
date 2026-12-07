@@ -1188,7 +1188,7 @@ class Page:
             if pressed and not self.browser._connection.closed:
                 # Release normally too; cleanup must not replace a move's error.
                 with (
-                    contextlib.suppress(Exception)
+                    contextlib.suppress(Exception)  # noqa: AL010  # keep move error
                     if failed
                     else contextlib.nullcontext()
                 ):

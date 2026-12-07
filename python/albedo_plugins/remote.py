@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import enum
 import json
 import os
 import secrets
@@ -35,11 +36,14 @@ import albedo_notices
 import albedo_shell
 import albedo_ssh
 from albedo_api import (
+    AttachMedia,
+    Host,
     HostError,
     HostNow,
     OutputCapture,
     PythonApi,
     ReadyList,
+    Send,
     Text,
     check_timeout,
     excerpt,
@@ -70,11 +74,11 @@ VIEW_TIMEOUT = 3.0  # seconds a host has to list or page its jobs; the daemon wa
 READ = MAX_CLIP_BYTES + 1
 
 loop: asyncio.AbstractEventLoop
-host_call: Any
+host_call: Host
 HostErrorType: type[Exception]
-capture_factory: Any
-send_frame: Any
-attach_media: Any = None
+capture_factory: Callable[[str], OutputCapture]
+send_frame: Send
+attach_media: AttachMedia | None = None
 session_modules: list[str] = []
 current_cell: Callable[[], str | None] | None = None
 
@@ -150,7 +154,12 @@ def idle_seconds() -> int:
 configured: dict[str, str | None] = {}
 connections: list["RemoteConnection"] = []
 
-_UNSET = object()  # a value result that has not settled yet
+
+class _Unset(enum.Enum):
+    VALUE = "unset"
+
+
+_UNSET = _Unset.VALUE  # a value result that has not settled yet
 
 
 class RemoteError(RuntimeError):
@@ -301,7 +310,7 @@ async def ssh_run(
     except asyncio.TimeoutError:
         with contextlib.suppress(ProcessLookupError):
             process.kill()
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(OSError):
             await process.wait()
         raise RemoteTimeout(
             f"ssh command did not finish in {effective:g}s: {script}"
@@ -346,7 +355,7 @@ class RemoteRef:
         self._task = task
         self._call_id = call_id
         self._label = label
-        self._settled: Any = _UNSET
+        self._settled: object = _UNSET
         self._withdrawn: bool = False
         self._awaited = False  # an await here returned, so its result reached this cell
         self._waiters = 0  # awaits here still waiting on it
@@ -1834,7 +1843,7 @@ class FallbackJob(JobOutput):
                 "\n[stopped locally; the remote command may still be running]"
             )
         if hasattr(self, "_task"):
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception):  # noqa: AL010  # draining stopped job
                 await self._task
 
     def __repr__(self) -> str:

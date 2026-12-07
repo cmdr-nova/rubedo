@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 if TYPE_CHECKING:
     from .session import Browser
 
-Host = Callable[[str, dict[str, object]], Awaitable[object]]
+type Host = Callable[[str, dict[str, object]], Awaitable[object]]
 
 attach_media: Callable[[bytes], str] | None = None
 # Keeps the browser's own bookkeeping (profile locks, auto-named screenshots)
