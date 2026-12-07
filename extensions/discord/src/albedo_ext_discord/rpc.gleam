@@ -624,7 +624,7 @@ fn fetch_chunk(
     |> result.replace_error(Refused("discord", unexpected)),
   )
   let max_b64 = 4 * { { media_page_bytes + 2 } / 3 }
-  use _ <- result.try(case string.byte_size(data) <= max_b64 {
+  use _ <- result.try(case string.code_unit_size(data) <= max_b64 {
     True -> Ok(Nil)
     False -> Error(Refused("discord", unexpected))
   })

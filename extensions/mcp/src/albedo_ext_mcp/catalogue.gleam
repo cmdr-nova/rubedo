@@ -496,7 +496,7 @@ pub fn valid(operations: List(Operation)) -> Bool {
 }
 
 fn encoded_size(value: Dynamic) -> Int {
-  encode_json(value) |> string.byte_size
+  encode_json(value) |> string.code_unit_size
 }
 
 fn encode_json(value: Dynamic) -> String {

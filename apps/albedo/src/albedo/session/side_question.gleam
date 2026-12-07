@@ -64,7 +64,7 @@ pub fn admit(
     _ ->
       case
         question == ""
-        || string.byte_size(question) > 16_384
+        || string.code_unit_size(question) > 16_384
         || string.contains(question, "\u{0}")
       {
         True -> Error(Invalid)

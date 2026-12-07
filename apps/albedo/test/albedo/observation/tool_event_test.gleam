@@ -119,7 +119,7 @@ fn trace(changes: List(Change)) -> json.Json {
 }
 
 fn size(value: json.Json) -> Int {
-  string.byte_size(json.to_string(value))
+  string.code_unit_size(json.to_string(value))
 }
 
 /// The encoded snapshot texts: each `old_text` and `new_text` value present.
@@ -149,7 +149,7 @@ pub fn the_live_tool_event_inlines_within_its_budget_test_() -> albedo_property.
     int.max(0, budget - arguments_bytes - size(trace) - 2 + generated.slack)
   let output = string.repeat("r", result_length)
   let complete =
-    string.byte_size(generated.arguments) <= inline_bytes
+    string.code_unit_size(generated.arguments) <= inline_bytes
     && arguments_bytes + result_length + 2 + size(trace) <= budget
   let encoded =
     events.encode(

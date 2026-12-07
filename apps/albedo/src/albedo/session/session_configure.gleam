@@ -476,7 +476,7 @@ fn request_patch(
         case
           busy
           || string.trim(model) == ""
-          || string.byte_size(model) > 512
+          || string.code_unit_size(model) > 512
           || string.contains(model, "\r")
           || string.contains(model, "\n")
         {

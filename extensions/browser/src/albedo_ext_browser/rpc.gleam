@@ -133,7 +133,7 @@ fn register_decoder() -> decode.Decoder(registry.Record) {
 /// A path segment this module writes into an address: letters, digits, `-`
 /// and `_`, 1 to 64 of them.
 pub fn safe_identifier(id: String) -> Bool {
-  let size = string.byte_size(id)
+  let size = string.code_unit_size(id)
   size >= 1
   && size <= 64
   && list.all(string.to_graphemes(id), fn(grapheme) {
@@ -192,7 +192,7 @@ fn valid_port(port: String) -> Bool {
     Ok(number) ->
       number >= 1
       && number <= 65_535
-      && string.byte_size(port) <= 5
+      && string.code_unit_size(port) <= 5
       && !string.starts_with(port, "+")
       && !string.starts_with(port, "-")
     Error(Nil) -> False
@@ -201,7 +201,7 @@ fn valid_port(port: String) -> Bool {
 
 fn safe_text(text: String) -> Bool {
   text != ""
-  && string.byte_size(text) <= 2048
+  && string.code_unit_size(text) <= 2048
   && !string.contains(text, " ")
   && !string.contains(text, "\n")
   && !string.contains(text, "\r")

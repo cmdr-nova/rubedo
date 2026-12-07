@@ -292,7 +292,7 @@ fn resolve_reference(
     Inline(mime, data) -> Ok(#(mime, data))
     Transcript(ref) -> {
       use <- bool.guard(
-        string.byte_size(ref) > 50,
+        string.code_unit_size(ref) > 50,
         Error("invalid transcript reference"),
       )
       use #(seq, index) <- result.try(case string.split(ref, ":") {
@@ -358,7 +358,7 @@ fn generate(
   use provider <- result.try(selected(context.imagegens, request.provider))
   use <- bool.guard(
     string.trim(request.prompt) == ""
-      || string.byte_size(request.prompt) > 32_768,
+      || string.code_unit_size(request.prompt) > 32_768,
     Error("prompt must be nonempty and at most 32768 UTF-8 bytes"),
   )
   use <- bool.guard(
@@ -374,7 +374,7 @@ fn generate(
   let inline_bytes =
     list.fold(request.references, 0, fn(total, ref) {
       case ref {
-        Inline(_, data) -> total + string.byte_size(data)
+        Inline(_, data) -> total + string.code_unit_size(data)
         Transcript(_) -> total
       }
     })
@@ -397,12 +397,12 @@ fn generate(
     )),
   )
   use <- bool.guard(
-    string.byte_size(option.unwrap(output.request_id, "")) > 1024
-      || string.byte_size(option.unwrap(output.generation_id, "")) > 1024,
+    string.code_unit_size(option.unwrap(output.request_id, "")) > 1024
+      || string.code_unit_size(option.unwrap(output.generation_id, "")) > 1024,
     Error("image metadata exceeds limit; do not retry"),
   )
   use <- bool.guard(
-    output.data == "" || string.byte_size(output.data) > 6_990_508,
+    output.data == "" || string.code_unit_size(output.data) > 6_990_508,
     Error(
       "provider returned empty or oversized image; do not automatically retry",
     ),
@@ -423,7 +423,7 @@ fn selected(
 ) -> Result(imagegen.Provider, String) {
   use <- bool.guard(
     option.map(name, fn(name) {
-      string.trim(name) == "" || string.byte_size(name) > 128
+      string.trim(name) == "" || string.code_unit_size(name) > 128
     })
       |> option.unwrap(False),
     Error("provider must be nonempty text of at most 128 UTF-8 bytes"),

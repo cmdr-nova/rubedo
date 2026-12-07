@@ -434,7 +434,7 @@ pub fn check(
   recipient: String,
 ) -> Result(Nil, String) {
   let empty = string.trim(body) == ""
-  let oversize = string.byte_size(body) > input.max_body_bytes
+  let oversize = string.code_unit_size(body) > input.max_body_bytes
   case empty, oversize, sender == Some(recipient) {
     True, _, _ -> Error("mail body is empty")
     _, True, _ ->
@@ -649,7 +649,7 @@ pub fn put(
               letter.sender_name,
               letter.recipient,
               letter.kind,
-              string.byte_size(letter.body),
+              string.code_unit_size(letter.body),
             )
           False -> Nil
         }

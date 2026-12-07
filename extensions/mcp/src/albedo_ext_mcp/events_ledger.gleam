@@ -226,15 +226,15 @@ fn validate(
   use _ <- result.try(
     case
       server != ""
-      && string.byte_size(server) <= 256
+      && string.code_unit_size(server) <= 256
       && name != ""
-      && string.byte_size(name) <= 256
+      && string.code_unit_size(name) <= 256
     {
       True -> Ok(Nil)
       False -> Error("MCP server and event names must be 1..256 bytes")
     },
   )
-  use _ <- result.try(case string.byte_size(arguments) <= argument_bytes {
+  use _ <- result.try(case string.code_unit_size(arguments) <= argument_bytes {
     True -> Ok(Nil)
     False -> Error("MCP subscription arguments exceed 16 KiB")
   })
@@ -432,7 +432,7 @@ fn bounded_ids(values: List(String)) -> List(String) {
   let values = list.drop(values, int.max(0, list.length(values) - recent_count))
   let sized =
     list.map(values, fn(value) {
-      #(value, string.byte_size(json.to_string(json.string(value))))
+      #(value, string.code_unit_size(json.to_string(json.string(value))))
     })
   let bytes =
     list.fold(sized, 2 + int.max(0, list.length(sized) - 1), fn(total, item) {
@@ -561,7 +561,7 @@ pub fn accept(
             next_at: next_at(albedo_clock.system_ms(), batch),
             truncated: flag(gap),
             seen: seen,
-            seen_bytes: string.byte_size(seen),
+            seen_bytes: string.code_unit_size(seen),
             id: observed.id,
             session: observed.session,
           )
@@ -609,7 +609,7 @@ fn deliver(
     next_at: next_at(albedo_clock.system_ms(), batch),
     truncated: flag(gap && !posted),
     seen: seen,
-    seen_bytes: string.byte_size(seen),
+    seen_bytes: string.code_unit_size(seen),
     id: observed.id,
     session: observed.session,
   )
@@ -758,7 +758,7 @@ pub fn decide(
         next_at: next_at(albedo_clock.system_ms(), batch),
         truncated: flag(gap && !posted),
         seen: seen,
-        seen_bytes: string.byte_size(seen),
+        seen_bytes: string.code_unit_size(seen),
         id: id,
         session: session,
       )
@@ -779,7 +779,7 @@ pub fn set_filter(
   source: Option(String),
 ) -> Result(Subscription, String) {
   let size = case source {
-    Some(text) -> string.byte_size(text)
+    Some(text) -> string.code_unit_size(text)
     None -> 0
   }
   use _ <- result.try(case size > filter_bytes {

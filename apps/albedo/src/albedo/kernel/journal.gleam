@@ -269,7 +269,7 @@ pub fn mark_started(
 
 /// Cell source never exceeds 1 MiB, saved or rewritten.
 fn within_limit(source: String) -> Result(Nil, String) {
-  case string.byte_size(source) <= 1_048_576 {
+  case string.code_unit_size(source) <= 1_048_576 {
     True -> Ok(Nil)
     False -> Error("cell source exceeds 1 MiB")
   }

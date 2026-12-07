@@ -123,7 +123,7 @@ pub fn prompt_metadata_budget_accepts_bounded_sources_test() -> Nil {
   let assert Ok(valid) = prompts.validate(value)
   let metadata = prompts.metadata(valid)
   let encoded = json.to_string(prompts.encode_metadata(metadata))
-  assert string.byte_size(encoded) <= prompts.metadata_limit
+  assert string.code_unit_size(encoded) <= prompts.metadata_limit
 }
 
 pub fn metadata_decoder_rejects_overwide_new_summaries_test() -> Nil {
@@ -138,7 +138,7 @@ pub fn metadata_decoder_rejects_overwide_new_summaries_test() -> Nil {
     )
   let value = prompts.Metadata(True, False, list.repeat(source, 5))
   let encoded = json.to_string(prompts.encode_metadata(value))
-  let assert True = string.byte_size(encoded) > prompts.metadata_limit
+  let assert True = string.code_unit_size(encoded) > prompts.metadata_limit
   let assert Error(_) = json.parse(encoded, prompts.metadata_decoder())
   Nil
 }
@@ -169,7 +169,7 @@ pub fn stored_metadata_decoder_accepts_maximum_legacy_source_test() -> Nil {
     )
   let value = prompts.Metadata(True, False, [source])
   let encoded = json.to_string(prompts.encode_metadata(value))
-  let size = string.byte_size(encoded)
+  let size = string.code_unit_size(encoded)
   let assert True = size > prompts.metadata_limit
   let assert True = size <= prompts.stored_metadata_limit
   let assert Error(_) = json.parse(encoded, prompts.metadata_decoder())
@@ -206,7 +206,7 @@ pub fn stored_metadata_decoder_rejects_overwide_multiple_sources_test() -> Nil {
     )
   let value = prompts.Metadata(True, False, list.repeat(source, count))
   let encoded = json.to_string(prompts.encode_metadata(value))
-  let assert True = string.byte_size(encoded) > prompts.metadata_limit
+  let assert True = string.code_unit_size(encoded) > prompts.metadata_limit
   let assert Error(_) = json.parse(encoded, prompts.stored_metadata_decoder())
   Nil
 }
@@ -237,7 +237,7 @@ pub fn stored_metadata_rejects_incomplete_legacy_source_test() -> Nil {
     fn(incomplete) {
       let metadata = prompts.Metadata(True, False, [incomplete])
       let encoded = json.to_string(prompts.encode_metadata(metadata))
-      let assert True = string.byte_size(encoded) > prompts.metadata_limit
+      let assert True = string.code_unit_size(encoded) > prompts.metadata_limit
       let assert Error(_) =
         json.parse(encoded, prompts.stored_metadata_decoder())
       Nil
@@ -281,10 +281,11 @@ pub fn stored_legacy_wrappers_do_not_take_new_input_budget_test() -> Nil {
       False,
       None,
     )
-  let overhead = string.byte_size(json.to_string(personas.encode(empty)))
+  let overhead = string.code_unit_size(json.to_string(personas.encode(empty)))
   let body = string.repeat("x", 1_048_576 - overhead - reserve)
   let old = personas.Definition(..empty, instructions: body, body: body)
-  assert string.byte_size(json.to_string(personas.encode(old))) <= 1_048_576
+  assert string.code_unit_size(json.to_string(personas.encode(old)))
+    <= 1_048_576
   let loaded = personas.to_prompts(old)
   let value =
     prompts.PromptSet(

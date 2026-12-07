@@ -41,7 +41,7 @@ pub fn parse_range(element: String) -> Result(Range, Nil) {
         _ -> Error(Nil)
       }
     })
-  case string.byte_size(name) > 0, qualities {
+  case string.code_unit_size(name) > 0, qualities {
     False, _ -> Error(Nil)
     True, [] -> Ok(Range(name, 1000))
     True, [value] -> quality(value) |> result.map(Range(name, _))
@@ -103,12 +103,14 @@ fn quality(value: String) -> Result(Int, Nil) {
     "1" -> Ok(1000)
     "0" -> Ok(0)
     "1." <> rest ->
-      case string.byte_size(rest) <= 3 && all_bytes(rest, fn(c) { c == 0x30 }) {
+      case
+        string.code_unit_size(rest) <= 3 && all_bytes(rest, fn(c) { c == 0x30 })
+      {
         True -> Ok(1000)
         False -> Error(Nil)
       }
     "0." <> rest -> {
-      let size = string.byte_size(rest)
+      let size = string.code_unit_size(rest)
       case
         size > 0
         && size <= 3

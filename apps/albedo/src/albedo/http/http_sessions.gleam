@@ -1719,7 +1719,7 @@ fn validate_assistant_name(
     None | Some(None) -> Ok(Nil)
     Some(Some(name)) ->
       case
-        string.byte_size(name) <= 128
+        string.code_unit_size(name) <= 128
         && session_configuration.clean_name(name) == Some(name)
       {
         True -> Ok(Nil)

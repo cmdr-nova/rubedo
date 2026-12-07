@@ -298,8 +298,8 @@ fn validate(
 ) -> Result(Nil, Error) {
   case
     string.trim(title) == ""
-    || string.byte_size(title) > 4096
-    || string.byte_size(notes) > 32_768
+    || string.code_unit_size(title) > 4096
+    || string.code_unit_size(notes) > 32_768
   {
     True ->
       Error(Invalid(

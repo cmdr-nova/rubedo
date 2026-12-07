@@ -31,7 +31,7 @@ pub fn take_bytes(text: String, max_bytes: Int) -> String {
   case max_bytes <= 0 {
     True -> ""
     False ->
-      case string.byte_size(text) <= max_bytes {
+      case string.code_unit_size(text) <= max_bytes {
         True -> copy_text(text)
         False -> {
           let end = scalar_boundary_at_or_before(text, max_bytes)
@@ -86,7 +86,7 @@ pub fn drop(text: String, count: Int) -> String {
 
 pub fn tail(text: String, count: Int) -> String {
   // A scalar is at least a byte, so text this short is already its own tail.
-  case string.byte_size(text) <= count {
+  case string.code_unit_size(text) <= count {
     True -> copy_text(text)
     False -> drop(text, int.max(0, length(text) - int.max(0, count)))
   }

@@ -89,7 +89,9 @@ pub fn validate(
     Some(seconds) -> seconds >= 0 && seconds <= 31_536_000
   }
   use <- bool.guard(
-    string.trim(prompt) == "" || string.byte_size(prompt) > 4096 || !valid_delay,
+    string.trim(prompt) == ""
+      || string.code_unit_size(prompt) > 4096
+      || !valid_delay,
     Error(Invalid("prompt must be 1–4096 bytes and delay 0–31536000 seconds")),
   )
   case kind, every {

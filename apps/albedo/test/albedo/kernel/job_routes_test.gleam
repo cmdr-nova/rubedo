@@ -45,7 +45,7 @@ fn saved_book(home: String) -> Nil {
       #("service", json.bool(False)),
       #("started_at", json.int(1)),
       #("ended_at", json.int(2)),
-      #("bytes", json.int(string.byte_size(output))),
+      #("bytes", json.int(string.code_unit_size(output))),
       #("spill", json.null()),
       #("spilled", json.int(0)),
       #("tail", json.string(bit_array.base64_encode(<<output:utf8>>, True))),
@@ -140,7 +140,7 @@ fn page(answer: Answer) -> #(Int, Int, String) {
 
 /// Four-byte pages from `offset` to the end, joined.
 fn pages(daemon: extension.Daemon, offset: Int, shown: String) -> String {
-  case offset < string.byte_size(output) {
+  case offset < string.code_unit_size(output) {
     False -> shown
     True -> {
       let #(_, next, text) =
@@ -161,7 +161,7 @@ pub fn a_job_reads_page_by_page_and_refuses_what_it_cannot_serve_test() -> Nil {
   saved_book(home)
   let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let daemon = daemon(home, ledger)
-  let size = string.byte_size(output)
+  let size = string.code_unit_size(output)
   // Four-byte pages cut through characters and lose none of them.
   assert pages(daemon, 0, "") == output
   assert page(

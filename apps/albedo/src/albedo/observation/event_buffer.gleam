@@ -22,7 +22,7 @@ pub fn new() -> Buffer {
 pub fn push(buffer: Buffer, sequence: Int, event: json.Json) -> Buffer {
   // Kept encoded: one binary is a fraction of the iodata tree it came as.
   let event = encoded(event)
-  let size = string.byte_size(json.to_string(event))
+  let size = string.code_unit_size(json.to_string(event))
   case size > budget {
     // An unretained event is a gap: even a client one event behind must reset.
     True -> Buffer(sequence + 1, dict.new(), 0)

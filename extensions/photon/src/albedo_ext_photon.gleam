@@ -205,7 +205,7 @@ fn react(
     "Tapback needs a message reference and emoji",
   ))
   use <- bool.guard(
-    string.byte_size(emoji) > 64
+    string.code_unit_size(emoji) > 64
       || string.pop_grapheme(emoji) != Ok(#(emoji, "")),
     Error("Tapback needs a single emoji"),
   )

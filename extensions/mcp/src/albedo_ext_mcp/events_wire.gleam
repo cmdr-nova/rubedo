@@ -287,7 +287,7 @@ fn descriptor(value: Dynamic) -> Result(Option(Descriptor), client.Failure) {
       Error(client.Invalid("events/list returned a malformed event type"))
     Ok(#(name, description, delivery, input, payload)) -> {
       use _ <- result.try(
-        case name != "" && string.byte_size(name) <= max_name_bytes {
+        case name != "" && string.code_unit_size(name) <= max_name_bytes {
           True -> Ok(Nil)
           False ->
             Error(client.Invalid("events/list returned an unusable event name"))
@@ -371,7 +371,7 @@ pub fn poll(
   use _ <- result.try(
     case
       pollable(descriptor)
-      && string.byte_size(descriptor.name) <= max_name_bytes
+      && string.code_unit_size(descriptor.name) <= max_name_bytes
     {
       True -> Ok(Nil)
       False ->
@@ -485,7 +485,8 @@ fn occurrence(value: Dynamic) -> Result(Occurrence, client.Failure) {
     Ok(#(event_id, name, timestamp, data)) -> {
       use _ <- result.try(
         case
-          event_id != "" && string.byte_size(event_id) <= max_event_id_bytes
+          event_id != ""
+          && string.code_unit_size(event_id) <= max_event_id_bytes
         {
           True -> Ok(Nil)
           False ->
@@ -493,7 +494,7 @@ fn occurrence(value: Dynamic) -> Result(Occurrence, client.Failure) {
         },
       )
       use _ <- result.try(
-        case name != "" && string.byte_size(name) <= max_name_bytes {
+        case name != "" && string.code_unit_size(name) <= max_name_bytes {
           True -> Ok(Nil)
           False ->
             Error(client.Invalid("events/poll returned an unusable event name"))
@@ -502,7 +503,7 @@ fn occurrence(value: Dynamic) -> Result(Occurrence, client.Failure) {
       use _ <- result.try(
         case
           timestamp != ""
-          && string.byte_size(timestamp) <= max_timestamp_bytes
+          && string.code_unit_size(timestamp) <= max_timestamp_bytes
           && result.is_ok(albedo_clock.parse_rfc3339(timestamp))
         {
           True -> Ok(Nil)
@@ -553,7 +554,7 @@ fn encode(value: Dynamic) -> json.Json {
 }
 
 fn encoded_size(value: Dynamic) -> Int {
-  encode(value) |> json.to_string |> string.byte_size
+  encode(value) |> json.to_string |> string.code_unit_size
 }
 
 /// A cursor the client may pass back. An empty or oversized one is refused
@@ -562,7 +563,7 @@ fn cursor_value(
   what: String,
   cursor: String,
 ) -> Result(Option(String), client.Failure) {
-  case cursor != "" && string.byte_size(cursor) <= max_cursor_bytes {
+  case cursor != "" && string.code_unit_size(cursor) <= max_cursor_bytes {
     True -> Ok(Some(cursor))
     False ->
       Error(client.Invalid("the MCP server answered with an unusable " <> what))

@@ -275,7 +275,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
           )
         case
           string.trim(info.model) != ""
-          && string.byte_size(info.model) <= 512
+          && string.code_unit_size(info.model) <= 512
           && !string.contains(info.model, "\r")
           && !string.contains(info.model, "\n")
         {
@@ -2137,7 +2137,7 @@ fn created(state: State, id: String, intent: session_creation.Intent) -> State {
             families.name_of(storage.host(db), parent),
             id,
             mail_value.Task,
-            string.byte_size(task),
+            string.code_unit_size(task),
           )
           activate(state, id).0
         }
@@ -2157,7 +2157,7 @@ fn selected_effort(
   use _ <- result.try(
     case
       string.trim(model) != ""
-      && string.byte_size(model) <= 512
+      && string.code_unit_size(model) <= 512
       && !string.contains(model, "\r")
       && !string.contains(model, "\n")
     {

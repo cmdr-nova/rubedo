@@ -179,8 +179,8 @@ fn scalar_text(node: yaml.Node) -> Result(String, String) {
 }
 
 fn valid_name(name: String) -> Bool {
-  string.byte_size(name) >= 1
-  && string.byte_size(name) <= 64
+  string.code_unit_size(name) >= 1
+  && string.code_unit_size(name) <= 64
   && name_characters(<<name:utf8>>, False)
 }
 

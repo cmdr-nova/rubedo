@@ -114,7 +114,7 @@ pub fn python_repair_comment_scalar_boundary_property_test() -> Nil {
     }
 
     assert string.starts_with(kept_comment, "#")
-    assert string.byte_size(kept_comment) <= 200
+    assert string.code_unit_size(kept_comment) <= 200
     assert albedo_bytes.utf8(bit_array.from_string(kept_comment))
       == Ok(kept_comment)
     assert kept_comment == scalars.take_bytes(comment, 200)
@@ -291,9 +291,11 @@ pub fn content_slice_starts_and_ends_on_boundaries_property_test() -> Nil {
   case text {
     Scalars(scalars) -> {
       let joined = string.concat(scalars)
-      let size = string.byte_size(joined)
+      let size = string.code_unit_size(joined)
       let boundaries =
-        list.scan(scalars, 0, fn(at, scalar) { at + string.byte_size(scalar) })
+        list.scan(scalars, 0, fn(at, scalar) {
+          at + string.code_unit_size(scalar)
+        })
         |> list.prepend(0)
       let expected = case list.contains(boundaries, offset) {
         False -> Error("invalid content offset")
@@ -354,7 +356,7 @@ pub fn quota_responses_decode_strictly_property_test() -> Nil {
     Error(Nil) -> {
       assert answered == 0
       assert bit_array.is_utf8(<<text:utf8>>)
-      assert string.byte_size(text) <= 1024
+      assert string.code_unit_size(text) <= 1024
     }
   }
 }

@@ -177,7 +177,7 @@ pub fn receive_event(
   use _ <- result.try(case message {
     None -> Ok(Nil)
     Some(Received(text)) ->
-      case string.byte_size(text.guid) <= max_guid_bytes {
+      case string.code_unit_size(text.guid) <= max_guid_bytes {
         True -> admit(conn, inbox, pair, text)
         False -> note_lost(conn, inbox, pair, sequence)
       }
@@ -434,11 +434,14 @@ pub fn claim_queued(
 
 @internal
 pub fn bounded_body(body: String) -> String {
-  case string.byte_size(body) <= input.max_body_bytes {
+  case string.code_unit_size(body) <= input.max_body_bytes {
     True -> body
     False -> {
       let suffix = "\n[iMessage text truncated]"
-      scalars.take_bytes(body, input.max_body_bytes - string.byte_size(suffix))
+      scalars.take_bytes(
+        body,
+        input.max_body_bytes - string.code_unit_size(suffix),
+      )
       <> suffix
     }
   }

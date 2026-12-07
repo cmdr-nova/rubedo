@@ -42,7 +42,7 @@ fn failure(error: ledger.Failure) -> api.Failure {
 }
 
 fn workspace(text: String) -> Result(String, api.Failure) {
-  use _ <- result.try(case string.byte_size(text) <= 4096 {
+  use _ <- result.try(case string.code_unit_size(text) <= 4096 {
     True -> Ok(Nil)
     False -> Error(api.invalid("workspace exceeds its byte limit"))
   })

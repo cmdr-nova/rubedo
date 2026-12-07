@@ -120,12 +120,12 @@ fn generate(
   case data {
     [#(data, generation)] -> {
       use <- bool.guard(
-        string.byte_size(option.unwrap(generation, "")) > 1024
-          || string.byte_size(request_id) > 1024,
+        string.code_unit_size(option.unwrap(generation, "")) > 1024
+          || string.code_unit_size(request_id) > 1024,
         Error("Codex image metadata exceeds limit; do not retry"),
       )
       use <- bool.guard(
-        data == "" || string.byte_size(data) > 6_990_508,
+        data == "" || string.code_unit_size(data) > 6_990_508,
         Error(
           "Codex returned empty or oversized image"
           <> suffix

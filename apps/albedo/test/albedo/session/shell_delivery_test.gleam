@@ -414,12 +414,12 @@ pub fn output_pages_concatenate_to_the_capture_test() -> Nil {
   let expected = visible <> "end"
   let ledger = runtime.ledger(harness.host)
   let assert Ok(found) = shell_commands.read(ledger, harness.id, id)
-  assert found.output_bytes == string.byte_size(expected)
+  assert found.output_bytes == string.code_unit_size(expected)
   assert !found.truncated
   list.each([4, 5, 6, 7, 64], fn(limit) {
     let pages = read_pages(ledger, harness.id, id, 0, limit, [])
     list.each(pages, fn(page) {
-      assert string.byte_size(page) <= limit
+      assert string.code_unit_size(page) <= limit
     })
     assert string.concat(pages) == expected
   })
@@ -442,7 +442,7 @@ fn read_pages(
   case next {
     None -> list.reverse(pages)
     Some(next) -> {
-      assert next == offset + string.byte_size(text)
+      assert next == offset + string.code_unit_size(text)
       assert next > offset
       read_pages(ledger, session, id, next, limit, pages)
     }
@@ -460,7 +460,7 @@ pub fn a_large_capture_is_bounded_and_its_end_stays_readable_test() -> Nil {
   let assert Ok(found) = shell_commands.read(ledger, harness.id, id)
   assert found.truncated
   assert found.output_bytes == 16 * 1024 * 1024
-  assert string.byte_size(found.output) <= 65_536
+  assert string.code_unit_size(found.output) <= 65_536
   assert shell_commands.output(
       ledger,
       harness.id,

@@ -118,7 +118,7 @@ fn decode_base64(data: String) -> BitArray
 fn as_text(bytes: BitArray) -> String
 
 fn canonical_size(data: String, max_bytes: Int) -> Result(Int, Nil) {
-  let size = string.byte_size(data)
+  let size = string.code_unit_size(data)
   case size >= 4 && size <= { max_bytes + 2 } / 3 * 4 && size % 4 == 0 {
     False -> Error(Nil)
     True -> {

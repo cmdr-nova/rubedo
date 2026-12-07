@@ -72,7 +72,7 @@ fn keep(newest_first: List(String), first: Int, count: Int, bytes: Int) -> Int {
   case newest_first {
     [] -> first
     [text, ..older] -> {
-      let size = string.byte_size(text)
+      let size = string.code_unit_size(text)
       case count + 1 > 256 || bytes + size > buffer.budget {
         True -> first
         False -> keep(older, first - 1, count + 1, bytes + size)

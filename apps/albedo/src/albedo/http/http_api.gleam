@@ -688,7 +688,7 @@ fn mcp_http() -> decode.Decoder(editor_mcp.McpServer) {
 
 fn mcp_name() -> decode.Decoder(String) {
   use name <- decode.then(decode.string)
-  let length = string.byte_size(name)
+  let length = string.code_unit_size(name)
   case
     length >= 1
     && length <= 64

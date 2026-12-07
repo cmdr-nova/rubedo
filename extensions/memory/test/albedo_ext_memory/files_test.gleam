@@ -111,8 +111,8 @@ pub fn slug_prevents_collisions_and_bounds_length_property_test() -> Nil {
     let s1 = files.slug(w1)
     let s2 = files.slug(w2)
     assert s1 != s2
-    assert string.byte_size(s1) <= 255
-    assert string.byte_size(s2) <= 255
+    assert string.code_unit_size(s1) <= 255
+    assert string.code_unit_size(s2) <= 255
   })
 
   // Spellings are hashed verbatim, as the daemon keys workspaces, and
@@ -121,7 +121,7 @@ pub fn slug_prevents_collisions_and_bounds_length_property_test() -> Nil {
   assert files.slug("/ws/b/") != files.slug("/ws/b")
   assert files.slug("box:/srv/app") != files.slug("/srv/app")
   assert string.starts_with(files.slug(""), "workspace-")
-  assert string.byte_size(files.slug("")) <= 255
+  assert string.code_unit_size(files.slug("")) <= 255
   assert files.slug("/ws/a-b") != files.slug("/ws/a_b")
   assert files.slug("/ws/a-b") != files.slug("/ws/a/b")
   assert files.slug("/ws/a_b") != files.slug("/ws/a/b")

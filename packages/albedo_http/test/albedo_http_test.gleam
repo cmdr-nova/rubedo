@@ -155,7 +155,7 @@ pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test(
       1000,
     )
   let sent = test_server.await_body(fixture)
-  { bit_array.byte_size(sent) < string.byte_size(text) } |> should.be_true
+  { bit_array.byte_size(sent) < string.code_unit_size(text) } |> should.be_true
   decompress(sent) |> should.equal(<<text:utf8>>)
   albedo_http.close(connection)
   test_server.stop(fixture)

@@ -249,7 +249,7 @@ fn store(
   let #(mime, width, height, bytes) = types.image_meta(image)
   case types.image_data(image) {
     types.InlineData(data) -> {
-      let size = string.byte_size(data)
+      let size = string.code_unit_size(data)
       case
         size == 4 * { { bytes + 2 } / 3 } && albedo_image.base64_alphabet(data)
       {

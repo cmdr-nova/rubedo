@@ -376,9 +376,9 @@ pub fn a_long_text_keeps_its_undecodable_image_note_test() -> Nil {
         },
       )
     })
-  assert string.byte_size(body) <= input.max_body_bytes
+  assert string.code_unit_size(body) <= input.max_body_bytes
   assert string.contains(body, ledger.undecodable)
-  assert string.byte_size(display) <= input.max_body_bytes
+  assert string.code_unit_size(display) <= input.max_body_bytes
   assert string.starts_with(display, ledger.undecodable)
   assert store.close(ledger_store) == Ok(Nil)
 }
@@ -425,7 +425,7 @@ pub fn an_oversized_guid_posts_a_bounded_note_test() -> Nil {
         },
       )
     })
-  assert string.byte_size(body) < ledger.max_guid_bytes
+  assert string.code_unit_size(body) < ledger.max_guid_bytes
   assert ledger.letter_guid(pair, id) == None
   assert ledger.cursor(db, pair) == Ok(Some(1))
   assert store.close(ledger_store) == Ok(Nil)

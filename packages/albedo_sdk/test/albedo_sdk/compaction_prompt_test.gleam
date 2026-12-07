@@ -23,7 +23,7 @@ pub fn valid_policies_round_trip_without_normalizing_text_test() -> Nil {
   let assert Ok(decoded) =
     json.parse(json.to_string(encoded), compaction_prompt.decoder())
   assert decoded == policy
-  assert string.byte_size(decoded.instructions) <= 32_768
+  assert string.code_unit_size(decoded.instructions) <= 32_768
 }
 
 pub fn instruction_limit_counts_utf8_bytes_test() -> Nil {
@@ -54,8 +54,8 @@ pub fn decoder_rejects_malformed_policies_test() -> Nil {
     _ -> "augment"
   }
   let instructions = case which {
-    1 -> string.repeat(" \n\t", string.byte_size(suffix) + 1)
-    3 -> string.repeat("x", 32_769 + string.byte_size(suffix))
+    1 -> string.repeat(" \n\t", string.code_unit_size(suffix) + 1)
+    3 -> string.repeat("x", 32_769 + string.code_unit_size(suffix))
     _ -> "valid text"
   }
   let extra = case which {

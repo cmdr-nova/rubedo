@@ -523,8 +523,8 @@ pub fn image(
 ) -> Result(Image, Error) {
   use _ <- result.try(image_error(
     mime_type,
-    string.byte_size(data) > 0
-      && string.byte_size(data) <= max_encoded_bytes(mime_type),
+    string.code_unit_size(data) > 0
+      && string.code_unit_size(data) <= max_encoded_bytes(mime_type),
     width,
     height,
     bytes,
@@ -630,7 +630,7 @@ pub fn image_data(image: Image) -> ImageData {
 /// The base64 payload's byte length, known without reading a stored payload.
 pub fn image_size(image: Image) -> Int {
   case image.data {
-    InlineData(data) -> string.byte_size(data)
+    InlineData(data) -> string.code_unit_size(data)
     StoredData(size: size, ..) -> size
   }
 }
@@ -944,7 +944,7 @@ pub fn replay_json_with(item: ReplayItem, field: String, value: Json) -> Json {
 
 /// The size of the item's JSON in bytes.
 pub fn replay_bytes(item: ReplayItem) -> Int {
-  string.byte_size(item.json)
+  string.code_unit_size(item.json)
 }
 
 /// Encoded JSON is already a valid `Json` on Erlang; a binary passes through.

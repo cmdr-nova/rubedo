@@ -42,7 +42,7 @@ fn scope(query: List(#(String, String))) -> Result(String, api.Failure) {
     list.key_find(query, "workspace")
     |> result.replace_error(api.invalid("workspace is required")),
   )
-  case string.byte_size(workspace) <= 4096 {
+  case string.code_unit_size(workspace) <= 4096 {
     True -> Ok(workspace)
     False -> Error(api.invalid("workspace exceeds limit"))
   }

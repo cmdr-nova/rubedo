@@ -1095,7 +1095,7 @@ pub fn computer_name(host: String) -> String {
       || { code >= 65 && code <= 90 }
       || { code >= 97 && code <= 122 }
     })
-  case plain && host != "" && string.byte_size(host) <= 32 {
+  case plain && host != "" && string.code_unit_size(host) <= 32 {
     True -> host
     False -> ""
   }

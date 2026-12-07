@@ -523,7 +523,7 @@ pub fn recent_ids_are_bounded_by_count_and_encoded_bytes_test() -> Nil {
       )
     let assert Ok(ids) = json.parse(seen, decode.list(decode.string))
     assert list.length(ids) <= 128
-    assert string.byte_size(seen) <= 16_384
+    assert string.code_unit_size(seen) <= 16_384
     let assert Ok(last) = list.last(events)
     assert list.last(ids) == Ok(last.event_id)
     let before = bodies(db)
@@ -637,7 +637,9 @@ pub fn arguments_and_replay_age_are_bounded_at_storage_admission_test() -> Nil {
     )
   assert result.is_ok(accepted)
     == {
-      string.byte_size(arguments) <= 16_384 && age >= 0 && age <= 2_678_400_000
+      string.code_unit_size(arguments) <= 16_384
+      && age >= 0
+      && age <= 2_678_400_000
     }
   assert store.close(db) == Ok(Nil)
 }

@@ -54,7 +54,7 @@ const sun_path = 104
 pub fn valid_name(name: String) -> Bool {
   case bit_array.from_string(name) {
     <<first, rest:bytes>> ->
-      string.byte_size(name) <= 64
+      string.code_unit_size(name) <= 64
       && alphanumeric(first)
       && all_bytes(rest, fn(byte) {
         alphanumeric(byte) || byte == 0x5F || byte == 0x2D
@@ -96,7 +96,7 @@ pub fn url_allowed(url: String) -> Bool {
 /// shorter than `sun_path` bytes with its NUL, and without a NUL of its own.
 pub fn socket_allowed(path: String) -> Bool {
   string.starts_with(path, "/")
-  && string.byte_size(path) < sun_path
+  && string.code_unit_size(path) < sun_path
   && !string.contains(path, "\u{0}")
 }
 

@@ -106,7 +106,7 @@ fn check_messages(
             )
             |> result.unwrap([])
           list.each(ids, fn(id) {
-            assert string.byte_size(id) == 9 && alphanumeric(id)
+            assert string.code_unit_size(id) == 9 && alphanumeric(id)
               as { id <> " is no Mistral tool call id" }
           })
           let content =

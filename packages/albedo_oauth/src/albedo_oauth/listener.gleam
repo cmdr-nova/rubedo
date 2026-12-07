@@ -267,7 +267,7 @@ fn page(title: String, status: Int, content: Page) -> String {
   <> " "
   <> reason
   <> "\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: "
-  <> int.to_string(string.byte_size(body))
+  <> int.to_string(string.code_unit_size(body))
   <> "\r\nconnection: close\r\n\r\n"
   <> body
 }

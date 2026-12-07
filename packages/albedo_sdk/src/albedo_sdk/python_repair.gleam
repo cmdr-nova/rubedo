@@ -103,7 +103,9 @@ fn has_repeated_lines(lines: List(String)) -> Bool {
   let kept =
     list.filter_map(lines, fn(line) {
       let trimmed = trim(line, Both, " \t\r")
-      case string.byte_size(trimmed) > 20 && !string.starts_with(trimmed, "#") {
+      case
+        string.code_unit_size(trimmed) > 20 && !string.starts_with(trimmed, "#")
+      {
         True -> Ok(normalize_counters(trimmed))
         False -> Error(Nil)
       }

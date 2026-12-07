@@ -68,7 +68,7 @@ pub fn close_cached_at(state: runtime_state.State, id: String) -> Nil {
 }
 
 pub fn checked_id(id: String) -> Result(String, python.Error) {
-  case string.trim(id) == "" || string.byte_size(id) > 256 {
+  case string.trim(id) == "" || string.code_unit_size(id) > 256 {
     True ->
       Error(python.Invalid("session id must be nonempty and <= 256 bytes"))
     False -> Ok(id)

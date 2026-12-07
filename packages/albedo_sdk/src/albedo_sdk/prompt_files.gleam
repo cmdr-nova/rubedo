@@ -19,12 +19,12 @@ pub fn load(paths: List(String)) -> Result(prompts.PromptSet, String) {
     list.try_fold(paths, #("", []), fn(state, path) {
       let #(current, sources) = state
       use _ <- result.try(check(
-        string.starts_with(path, "/") && string.byte_size(path) <= 4096,
+        string.starts_with(path, "/") && string.code_unit_size(path) <= 4096,
         "prompt file paths must be absolute and at most 4096 bytes",
       ))
       let name = path |> string.split("/") |> list.last |> result.unwrap(path)
       use _ <- result.try(check(
-        string.byte_size(name) <= 128,
+        string.code_unit_size(name) <= 128,
         "prompt file name exceeds 128 bytes",
       ))
       use file_info <- result.try(
@@ -39,7 +39,8 @@ pub fn load(paths: List(String)) -> Result(prompts.PromptSet, String) {
         [] -> 0
         _ -> 2
       }
-      let remaining = 1_048_576 - string.byte_size(current) - separator_bytes
+      let remaining =
+        1_048_576 - string.code_unit_size(current) - separator_bytes
       use _ <- result.try(check(
         remaining >= 0,
         "prompt files exceed 1 MiB UTF-8",

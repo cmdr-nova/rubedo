@@ -1263,7 +1263,8 @@ fn boot_driver(boot: Boot, reply: Subject(Result(Kernel, Error))) -> Nil {
 /// connection is just a bridge that exited. A local kernel gets a relay.
 fn open_bridge(state: State, mode: Mode) -> Result(State, String) {
   let socket_fits =
-    string.byte_size(state.run_dir) + string.byte_size("/" <> socket_name)
+    string.code_unit_size(state.run_dir)
+    + string.code_unit_size("/" <> socket_name)
     < sun_path
   case state.remote {
     None if socket_fits -> Ok(open_relay(state, mode))

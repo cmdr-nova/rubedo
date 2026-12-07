@@ -346,7 +346,7 @@ fn tools_section(
         Tools,
         "enabled extension tool registry; exact provider encoding",
         list.length(tools),
-        string.byte_size(content),
+        string.code_unit_size(content),
         content,
         None,
       ))
@@ -394,7 +394,7 @@ fn instructions_section(instructions: Option(String)) -> Option(Section) {
         Instructions,
         "albedo core + enabled extension instructions",
         1,
-        string.byte_size(instructions),
+        string.code_unit_size(instructions),
         instructions,
         None,
       ))
@@ -681,7 +681,7 @@ fn section_preview(section: Section) -> String {
     )
     |> string.trim
   let prefix = scalar_page(clean, 0, preview_characters)
-  case more || string.byte_size(prefix) < string.byte_size(clean) {
+  case more || string.code_unit_size(prefix) < string.code_unit_size(clean) {
     True -> scalar_page(clean, 0, preview_characters - 1) <> "…"
     False -> prefix
   }
@@ -689,7 +689,7 @@ fn section_preview(section: Section) -> String {
 
 fn string_prefix(content: String, limit: Int) -> #(String, Bool) {
   let prefix = scalar_page(content, 0, limit)
-  #(prefix, string.byte_size(prefix) < string.byte_size(content))
+  #(prefix, string.code_unit_size(prefix) < string.code_unit_size(content))
 }
 
 fn entries_page_count(entries: List(InspectionEntry)) -> Int {
@@ -747,7 +747,11 @@ fn entries_prefix_loop(
       case next_scalars >= limit {
         True -> {
           let cut = scalar_page(next, 0, limit)
-          #(cut, rest != [] || string.byte_size(cut) < string.byte_size(next))
+          #(
+            cut,
+            rest != []
+              || string.code_unit_size(cut) < string.code_unit_size(next),
+          )
         }
         False -> entries_prefix_loop(rest, limit, next, next_scalars)
       }

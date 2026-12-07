@@ -101,7 +101,7 @@ pub fn frontmatter_byte_limit_counts_closing_line_test() -> Nil {
   let metadata = "---\nname: demo\ndescription: text\n#"
   let closing = "\n---\n"
   let padding =
-    string.repeat("x", 65_536 - string.byte_size(metadata <> closing))
+    string.repeat("x", 65_536 - string.code_unit_size(metadata <> closing))
   frontmatter.parse(<<metadata:utf8, padding:utf8, closing:utf8>>, "fallback")
   |> should.equal(Ok(#("demo", "text")))
   frontmatter.parse(

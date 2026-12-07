@@ -507,7 +507,7 @@ fn real_step(
 /// Distinct bytes for event `n`, `size` bytes long unless its name is longer.
 fn event(n: Int, size: Int) -> String {
   let name = "e" <> int.to_string(n) <> ":"
-  name <> pad(size - string.byte_size(name))
+  name <> pad(size - string.code_unit_size(name))
 }
 
 fn pad(count: Int) -> String {
@@ -677,7 +677,7 @@ fn publish(
   list.fold(sizes, #(model, Seen([], None)), fn(state, size) {
     let #(model, seen) = state
     let text = event(model.next_event, size)
-    let bytes = string.byte_size(text)
+    let bytes = string.code_unit_size(text)
     let #(subs, woke) =
       dict.fold(model.subs, #(model.subs, seen.wakes), fn(acc, slot, sub) {
         let #(subs, woke) = acc

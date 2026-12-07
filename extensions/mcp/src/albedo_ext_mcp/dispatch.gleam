@@ -93,7 +93,7 @@ fn request(
 /// A server's result as JSON, when it is within the safe output limit.
 pub fn encode_result(value: Dynamic) -> Result(String, String) {
   let encoded = encode(value)
-  case string.byte_size(encoded) <= max_result_bytes {
+  case string.code_unit_size(encoded) <= max_result_bytes {
     True -> Ok(encoded)
     False -> Error("MCP result exceeded the safe output limit")
   }

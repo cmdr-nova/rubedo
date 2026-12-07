@@ -89,7 +89,7 @@ fn workspace_parameter(
     list.key_find(query, "workspace")
     |> result.replace_error(api.invalid("workspace is required")),
   )
-  case workspace == "" || string.byte_size(workspace) > 4096 {
+  case workspace == "" || string.code_unit_size(workspace) > 4096 {
     True -> Error(api.invalid("invalid workspace"))
     False -> Ok(workspace)
   }

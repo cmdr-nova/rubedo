@@ -325,7 +325,7 @@ fn model_identity(model: String) -> Option(String) {
 // AWS Converse modelId ARN grammar: [a-z0-9-]{1,20}. This validates syntax,
 // not regional model availability or account access.
 fn valid_region(region: String) -> Bool {
-  let size = string.byte_size(region)
+  let size = string.code_unit_size(region)
   size >= 1
   && size <= 20
   && list.all(string.to_utf_codepoints(region), fn(codepoint) {
@@ -335,7 +335,7 @@ fn valid_region(region: String) -> Bool {
 }
 
 fn valid_account(account: String) -> Bool {
-  string.byte_size(account) == 12
+  string.code_unit_size(account) == 12
   && list.all(string.to_utf_codepoints(account), fn(codepoint) {
     let value = string.utf_codepoint_to_int(codepoint)
     value >= 48 && value <= 57

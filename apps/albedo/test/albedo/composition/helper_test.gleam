@@ -159,7 +159,7 @@ pub fn output_past_the_cap_overflows_test() -> Nil {
     }
     helper.Exited(1, output) -> {
       assert !overflows
-      assert string.byte_size(output) > 1000
+      assert string.code_unit_size(output) > 1000
     }
     _ -> panic as "verifier helper did not exit with its failure"
   }

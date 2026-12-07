@@ -156,12 +156,12 @@ pub fn hash(data: BitArray) -> String {
 
 /// Whether `text` names an artifact: twelve lowercase letters or digits.
 pub fn valid_id(text: String) -> Bool {
-  string.byte_size(text) == 12
+  string.code_unit_size(text) == 12
   && list.all(string.to_graphemes(text), string.contains(alphabet, _))
 }
 
 fn valid_hash(text: String) -> Bool {
-  string.byte_size(text) == 64
+  string.code_unit_size(text) == 64
   && list.all(string.to_graphemes(text), string.contains("0123456789abcdef", _))
 }
 
@@ -171,7 +171,7 @@ fn valid_hash(text: String) -> Bool {
 pub fn valid_path(path: String) -> Bool {
   let segments = string.split(path, "/")
   path != ""
-  && string.byte_size(path) <= 512
+  && string.code_unit_size(path) <= 512
   && !string.contains(path, "\\")
   && !string.contains(path, "\u{0}")
   && list.all(segments, fn(segment) {
@@ -552,7 +552,7 @@ pub fn set_state(
     |> json.object
     |> json.to_string
   use <- bool.guard(
-    string.byte_size(text) > state_limit,
+    string.code_unit_size(text) > state_limit,
     Error(Invalid("a page saves at most 1 MiB")),
   )
   storage.query(store, fn(db) {

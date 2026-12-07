@@ -49,7 +49,7 @@ pub fn request_entries(
       case entry.input {
         types.ToolOutput(id, stored, images) -> {
           let cell = set.contains(cells, id)
-          let key = #(id, at, string.byte_size(stored))
+          let key = #(id, at, string.code_unit_size(stored))
           let seen =
             dict.get(earlier.views, key)
             |> result.unwrap([])

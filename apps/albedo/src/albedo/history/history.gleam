@@ -153,8 +153,8 @@ fn fork_in(
     case
       source_id != branch_id
       && checkpoint > 0
-      && string.byte_size(branch_id) > 0
-      && string.byte_size(branch_id) <= 200
+      && string.code_unit_size(branch_id) > 0
+      && string.code_unit_size(branch_id) <= 200
     {
       True -> Ok(Nil)
       False -> Error(refusal.BranchInvalid)

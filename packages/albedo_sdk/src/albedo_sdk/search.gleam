@@ -275,7 +275,7 @@ fn probe(needle: String) -> String {
   let #(longest, _) =
     list.fold(string.to_graphemes(needle), #("", ""), fn(runs, grapheme) {
       let #(longest, current) = runs
-      case string.byte_size(grapheme) == 1 && !escaped_in_json(grapheme) {
+      case string.code_unit_size(grapheme) == 1 && !escaped_in_json(grapheme) {
         False -> #(longest, "")
         True -> {
           let current = current <> grapheme

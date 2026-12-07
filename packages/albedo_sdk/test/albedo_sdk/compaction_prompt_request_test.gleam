@@ -43,7 +43,8 @@ pub fn prompt_policy_respects_the_request_purpose_test() -> Nil {
         True -> {
           assert string.starts_with(augmented.system, task)
           assert string.ends_with(augmented.system, custom)
-          assert string.byte_size(augmented.system) > string.byte_size(task)
+          assert string.code_unit_size(augmented.system)
+            > string.code_unit_size(task)
           assert augmented.task == None
           assert replaced == compaction.SummaryPrompt(custom, Some(task))
         }

@@ -18,7 +18,7 @@ const minimum_bytes = 1024
 /// Whether an Accept-Encoding header admits zstd, by name or wildcard, with
 /// a quality above zero. A malformed header admits nothing.
 fn accepts_zstd(header: String) -> Bool {
-  use <- bool.guard(string.byte_size(header) > 8192, False)
+  use <- bool.guard(string.code_unit_size(header) > 8192, False)
   case accept.parse(header) {
     Error(Nil) -> False
     Ok(codings) -> accept.coding_quality(codings, "zstd") > 0

@@ -257,7 +257,7 @@ pub fn running(
   let call =
     Call(
       ..call,
-      tool_call_id: case string.byte_size(tool_call_id) <= 200 {
+      tool_call_id: case string.code_unit_size(tool_call_id) <= 200 {
         True -> Some(tool_call_id)
         False -> None
       },
@@ -605,7 +605,7 @@ fn scan_key(scanner: Scanner, character: UtfCodepoint) -> Scanner {
         last_significant: 0,
       )
     _ -> {
-      let key = case string.byte_size(scanner.key) < 16 {
+      let key = case string.code_unit_size(scanner.key) < 16 {
         True -> scanner.key <> string.from_utf_codepoints([character])
         False -> scanner.key
       }

@@ -130,8 +130,8 @@ pub fn observe(
     None -> {
       let updated = {
         let total = case projection.run_id == Some(run_id) {
-          True -> projection.total + string.byte_size(text)
-          False -> string.byte_size(text)
+          True -> projection.total + string.code_unit_size(text)
+          False -> string.code_unit_size(text)
         }
         use _ <- result.try(case total <= 67_108_864 {
           True -> Ok(Nil)
@@ -260,7 +260,7 @@ fn append_segment(
   text: String,
   elapsed_ms: Option(Int),
 ) -> Result(#(Projection, Segment), String) {
-  let bytes = string.byte_size(text)
+  let bytes = string.code_unit_size(text)
   let next =
     Segment(
       ..segment,
@@ -320,7 +320,7 @@ fn append_segment(
               Ok(#(
                 Projection(
                   ..projection,
-                  raw: projection.raw - string.byte_size(segment.text),
+                  raw: projection.raw - string.code_unit_size(segment.text),
                   encoded: projection.encoded - segment.encoded,
                 ),
                 Segment(
@@ -346,7 +346,7 @@ fn flush(projection: Projection) -> Result(Projection, String) {
           use _ <- result.try(active_output_store.append(
             projection.home,
             content_id,
-            segment.bytes - string.byte_size(segment.pending),
+            segment.bytes - string.code_unit_size(segment.pending),
             segment.pending,
           ))
           Ok(Segment(..segment, pending: ""))
@@ -466,13 +466,13 @@ pub fn flush_text(projection: Projection) -> Projection {
                 active_output_store.append(
                   projection.home,
                   content_id,
-                  segment.bytes - string.byte_size(segment.pending),
+                  segment.bytes - string.code_unit_size(segment.pending),
                   segment.pending,
                 )
               {
                 Ok(_) -> #(
                   [Segment(..segment, pending: ""), ..rev_segments],
-                  flushed + string.byte_size(segment.pending),
+                  flushed + string.code_unit_size(segment.pending),
                   inline,
                 )
                 Error(_) -> #([segment, ..rev_segments], flushed, inline)

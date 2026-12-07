@@ -362,7 +362,7 @@ fn respond_frames(socket: tcp.Socket, frames: json.Json) -> Nil {
       socket,
       bit_array.from_string(
         "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: "
-        <> int.to_string(string.byte_size(body))
+        <> int.to_string(string.code_unit_size(body))
         <> "\r\n\r\n"
         <> body,
       ),

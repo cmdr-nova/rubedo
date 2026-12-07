@@ -95,7 +95,7 @@ fn meta(params: Dynamic) -> List(#(String, String)) {
 /// underscores) within `key_limit`.
 fn identifier(name: String) -> Bool {
   name != ""
-  && string.byte_size(name) <= key_limit
+  && string.code_unit_size(name) <= key_limit
   && all_bytes(bit_array.from_string(name), fn(byte) {
     { byte >= 0x41 && byte <= 0x5A }
     || { byte >= 0x61 && byte <= 0x7A }

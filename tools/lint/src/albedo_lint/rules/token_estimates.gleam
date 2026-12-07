@@ -14,7 +14,7 @@ import glinter/rule
 /// The module that owns the estimate, wherever its source lives.
 const owner = "albedo_model/size"
 
-const length_functions = ["byte_size", "length"]
+const length_functions = ["byte_size", "code_unit_size", "length"]
 
 pub fn rule(index: Index) -> rule.Rule {
   let checked =

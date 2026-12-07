@@ -345,7 +345,7 @@ pub fn a_paired_app_name_follows_its_rule_test() -> Nil {
       string.to_utf_codepoints(trimmed) |> list.map(string.utf_codepoint_to_int)
     let fits =
       trimmed != ""
-      && string.byte_size(trimmed) <= 80
+      && string.code_unit_size(trimmed) <= 80
       && !list.any(points, control)
     let expected = case fits {
       True -> Ok(trimmed)

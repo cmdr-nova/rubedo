@@ -389,7 +389,7 @@ fn kind_decoder() -> decode.Decoder(String) {
 }
 
 fn client_command(text: String) -> Result(Nil, String) {
-  case string.byte_size(text) <= command_limit {
+  case string.code_unit_size(text) <= command_limit {
     False -> Error("a browser command is at most 64 KiB")
     True ->
       case json.parse(text, kind_decoder()) {

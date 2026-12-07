@@ -78,7 +78,7 @@ fn workspace(
 }
 
 fn valid_workspace(value: String) -> Result(Nil, #(String, String)) {
-  case string.byte_size(value) <= 4096 {
+  case string.code_unit_size(value) <= 4096 {
     False -> Error(#("invalid", "workspace exceeds 4096 UTF-8 bytes"))
     True ->
       case value {

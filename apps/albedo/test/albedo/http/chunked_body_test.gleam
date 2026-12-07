@@ -249,7 +249,7 @@ fn crossing(chunks: List(Chunk), limit: Int, offset: Int, seen: Int) -> Int {
   case chunks {
     [] -> offset
     [chunk, ..rest] -> {
-      let line = string.byte_size(size_line(chunk)) + 2
+      let line = string.code_unit_size(size_line(chunk)) + 2
       let size = bit_array.byte_size(chunk.payload)
       case seen + size > limit {
         True -> offset + line

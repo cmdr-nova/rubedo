@@ -31,7 +31,7 @@ pub fn post(
   call_id: String,
   body: String,
 ) -> Result(#(Int, String, String), String) {
-  case string.byte_size(body) <= max_request {
+  case string.code_unit_size(body) <= max_request {
     False -> Error("image generation request exceeds body limit")
     True ->
       case destination(url, token, account) {

@@ -668,8 +668,8 @@ pub fn bounded(submission: Submission) -> Bool {
     False -> 2_200_000
   }
   { string.trim(submission.text) != "" || submission.images != [] }
-  && string.byte_size(submission.text) <= maximum
-  && string.byte_size(submission.display) <= 1_048_576
+  && string.code_unit_size(submission.text) <= maximum
+  && string.code_unit_size(submission.display) <= 1_048_576
 }
 
 /// Whether these submissions form an ACP turn, which cannot be steered.

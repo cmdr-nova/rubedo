@@ -199,7 +199,7 @@ fn run(
   snapshots: Bool,
   save: Option(String),
 ) -> Result(#(Outcome, Option(String)), Error) {
-  let size = string.byte_size(code)
+  let size = string.code_unit_size(code)
   let size_error = case size > 1_048_576 {
     True ->
       Some(

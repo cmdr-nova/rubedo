@@ -119,7 +119,8 @@ fn count(
   }
   let _ = add(counters, events, 1)
   let _ = case text {
-    Some(#(counter, text)) -> add(counters, counter, string.byte_size(text))
+    Some(#(counter, text)) ->
+      add(counters, counter, string.code_unit_size(text))
     None -> dynamic.nil()
   }
   Nil

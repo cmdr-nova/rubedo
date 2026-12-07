@@ -66,7 +66,7 @@ fn encode_parts(parts: List(String)) -> String {
 pub fn parse(written: String, bot: String) -> Result(Target, Nil) {
   use encoded <- result.try(case written {
     "discord-media." <> tail ->
-      case string.byte_size(tail) <= 160 {
+      case string.code_unit_size(tail) <= 160 {
         True -> Ok(tail)
         False -> Error(Nil)
       }
@@ -135,7 +135,7 @@ fn emote(part: String) -> Result(Emote, Nil) {
 }
 
 fn valid_name(name: String) -> Bool {
-  let size = string.byte_size(name)
+  let size = string.code_unit_size(name)
   size > 0
   && size <= 32
   && list.all(string.to_graphemes(name), fn(char) {

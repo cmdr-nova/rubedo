@@ -506,7 +506,7 @@ fn encode_part(
       False,
     )
     Text(field, text) -> {
-      let bytes = string.byte_size(text)
+      let bytes = string.code_unit_size(text)
       // Escaping cannot shorten UTF-8. An oversized body needs no encoded
       // copy merely to decide that the client must fetch its reference.
       let value = case bytes > budget {

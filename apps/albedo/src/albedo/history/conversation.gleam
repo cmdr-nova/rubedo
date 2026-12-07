@@ -555,7 +555,7 @@ pub fn index_entry_in(
         seq: position,
         name: call.name,
         call_index: index,
-        arguments_bytes: string.byte_size(
+        arguments_bytes: string.code_unit_size(
           transcript.argument_json(call.arguments) |> json.to_string,
         ),
       )

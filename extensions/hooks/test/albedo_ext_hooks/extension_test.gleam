@@ -49,7 +49,7 @@ pub fn oversized_config_is_configured_and_fails_open_without_spawning_helper_tes
   let directory = temporary_workspace()
   let path = directory <> "/hooks.json"
   let base = "{\"hooks\":{\"Stop\":[]}}"
-  let exact_pad = 1_048_576 - string.byte_size(base)
+  let exact_pad = 1_048_576 - string.code_unit_size(base)
   let exact_payload = base <> string.repeat(" ", exact_pad)
   let over_payload = base <> string.repeat(" ", exact_pad + 1)
   let large_payload = base <> string.repeat(" ", 2_000_000)

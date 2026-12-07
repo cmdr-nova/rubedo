@@ -73,7 +73,7 @@ fn run(client: openai.Client, model: String, iteration: Int) -> Nil {
         network_context.transport(),
         fn(event) {
           case event {
-            types.TextDelta(_, _, value) -> text(string.byte_size(value))
+            types.TextDelta(_, _, value) -> text(string.code_unit_size(value))
             _ -> Nil
           }
           types.Continue

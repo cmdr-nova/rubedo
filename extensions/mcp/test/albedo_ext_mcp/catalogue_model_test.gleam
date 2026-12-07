@@ -271,7 +271,7 @@ pub fn a_catalogue_follows_its_policy_test() -> Nil {
 }
 
 fn after_prefix(text: String, prefix: String) -> Result(String, Nil) {
-  let size = string.byte_size(prefix)
+  let size = string.code_unit_size(prefix)
   let prefix_bytes = <<prefix:utf8>>
   case <<text:utf8>> {
     <<head:bytes-size(size), rest:bytes>> if head == prefix_bytes ->
@@ -281,7 +281,7 @@ fn after_prefix(text: String, prefix: String) -> Result(String, Nil) {
 }
 
 fn is_max_utf8_prefix(full: String, kept: String, limit: Int) -> Bool {
-  let kept_size = string.byte_size(kept)
+  let kept_size = string.code_unit_size(kept)
   let kept_bytes = <<kept:utf8>>
   let valid_utf8 = albedo_bytes.utf8(kept_bytes) == Ok(kept)
   case <<full:utf8>> {

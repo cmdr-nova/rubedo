@@ -194,7 +194,7 @@ pub fn spend(changes: Changes, budget: Int) -> Changes {
     list.map_fold(changes.files, Some(budget), fn(left, file) {
       case file.diff, left {
         Ok(diff), Some(left) -> {
-          let size = string.byte_size(json.to_string(json.string(diff)))
+          let size = string.code_unit_size(json.to_string(json.string(diff)))
           case size <= left {
             True -> #(Some(left - size), file)
             False -> #(None, FileChange(..file, diff: Error(OverBudget)))
@@ -410,7 +410,7 @@ fn new_file(
           case bit_array.to_string(bytes) {
             Ok(text) -> {
               let diff = added_diff(path, text, lines)
-              case string.byte_size(diff) > file_limit {
+              case string.code_unit_size(diff) > file_limit {
                 True -> change(lines, False, Error(TooLarge))
                 False -> change(lines, False, Ok(diff))
               }

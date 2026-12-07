@@ -92,7 +92,7 @@ pub fn decode_import(
 
 fn identifier() -> decode.Decoder(String) {
   use value <- decode.then(decode.string)
-  case string.byte_size(value) > 0 && string.byte_size(value) <= 512 {
+  case string.code_unit_size(value) > 0 && string.code_unit_size(value) <= 512 {
     True -> decode.success(value)
     False -> decode.failure("", "session preference identifier")
   }

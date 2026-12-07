@@ -237,10 +237,10 @@ pub fn frame(headers: List(#(String, String)), payload: BitArray) -> BitArray {
     list.map(headers, fn(header) {
       let #(name, value) = header
       <<
-        string.byte_size(name):size(8),
+        string.code_unit_size(name):size(8),
         name:utf8,
         7:size(8),
-        string.byte_size(value):size(16),
+        string.code_unit_size(value):size(16),
         value:utf8,
       >>
     })

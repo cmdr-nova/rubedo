@@ -219,7 +219,7 @@ fn stored_command(
   Ok(
     Command(
       ..command,
-      model_text_bytes: string.byte_size(model_text(session, command)),
+      model_text_bytes: string.code_unit_size(model_text(session, command)),
     ),
   )
 }
@@ -336,7 +336,7 @@ pub fn admit(
           use _ <- result.try(
             case
               command != ""
-              && string.byte_size(command) <= 16_384
+              && string.code_unit_size(command) <= 16_384
               && !string.contains(command, "\u{0000}")
             {
               True -> Ok(Nil)
@@ -350,10 +350,11 @@ pub fn admit(
           let reserved =
             list.fold(
               pending,
-              string.byte_size(json.to_string(json.string(command))) + 12_288,
+              string.code_unit_size(json.to_string(json.string(command)))
+                + 12_288,
               fn(total, c) {
                 total
-                + string.byte_size(json.to_string(json.string(c.command)))
+                + string.code_unit_size(json.to_string(json.string(c.command)))
                 + 12_288
               },
             )
@@ -399,12 +400,12 @@ pub fn append(
       case c.status {
         Running -> {
           let text = prefix(text, int.max(0, output_limit - c.output_bytes))
-          let preview = case c.output_bytes == string.byte_size(c.output) {
+          let preview = case c.output_bytes == string.code_unit_size(c.output) {
             True ->
               c.output
               <> prefix(
                 text,
-                int.max(0, preview_limit - string.byte_size(c.output)),
+                int.max(0, preview_limit - string.code_unit_size(c.output)),
               )
             False -> c.output
           }
@@ -419,7 +420,7 @@ pub fn append(
           use _ <- result.try(shell_commands_sql.append(
             db: db,
             output: preview,
-            output_bytes: c.output_bytes + string.byte_size(text),
+            output_bytes: c.output_bytes + string.code_unit_size(text),
             truncated: case truncated || c.truncated {
               True -> 1
               False -> 0
@@ -574,7 +575,7 @@ pub fn finish(
 /// so the prefix does not keep `text` alive. Binary slices preserve the
 /// boundary without allocating codepoint lists.
 pub fn prefix(text: String, bytes: Int) -> String {
-  let size = string.byte_size(text)
+  let size = string.code_unit_size(text)
   case size <= bytes, bytes <= 0 {
     True, _ -> text
     _, True -> ""
@@ -666,7 +667,7 @@ pub fn output(
       None -> stored_chunks(db, session, id, offset, limit) |> refusal.storage
     })
     use text <- result.try(slice(bytes, offset - start, limit))
-    let next = offset + string.byte_size(text)
+    let next = offset + string.code_unit_size(text)
     use _ <- result.try(case next == offset && offset < c.output_bytes {
       True -> Error(refusal.Unavailable("shell_output_lost"))
       False -> Ok(Nil)

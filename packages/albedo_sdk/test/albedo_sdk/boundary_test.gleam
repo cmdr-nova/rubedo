@@ -289,7 +289,7 @@ pub fn images_reader_and_bytes_gate_unbound_extension_handles_test() -> Nil {
     types.stored_image(
       "image/png",
       hash,
-      string.byte_size(b64),
+      string.code_unit_size(b64),
       fn() { Ok(b64) },
       1,
       1,
@@ -299,7 +299,7 @@ pub fn images_reader_and_bytes_gate_unbound_extension_handles_test() -> Nil {
     types.stored_image(
       "image/png",
       hash_b,
-      string.byte_size(b64_b),
+      string.code_unit_size(b64_b),
       fn() { Error(Nil) },
       1,
       1,

@@ -1116,7 +1116,7 @@ pub fn oversized_callback_is_refused_without_retaining_a_ticket_test() -> Nil {
   let payload = string.repeat("captured", 100_000)
   let outcome =
     runtime.prepare_session_request(host, "large", workspace, fn(outcome) {
-      process.send(replies, #(string.byte_size(payload), outcome))
+      process.send(replies, #(string.code_unit_size(payload), outcome))
     })
   outcome |> should.equal(Error(admission.PayloadTooLarge))
   let assert Ok(#(_, Error(_))) = process.receive(replies, 5000)

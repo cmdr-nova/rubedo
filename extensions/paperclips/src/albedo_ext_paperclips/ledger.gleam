@@ -175,9 +175,9 @@ fn validate(
     True -> Error(Invalid("a vent needs a message"))
     False ->
       case
-        string.byte_size(title) > 4096
-        || string.byte_size(suggestion) > 16_384
-        || string.byte_size(message) > 32_768
+        string.code_unit_size(title) > 4096
+        || string.code_unit_size(suggestion) > 16_384
+        || string.code_unit_size(message) > 32_768
       {
         True -> Error(Invalid("vent text is too long"))
         False -> Ok(Nil)
@@ -267,12 +267,14 @@ pub fn resolve(
   note: String,
   session: String,
 ) -> Result(Vent, Error) {
-  use _ <- result.try(case string.trim(note), string.byte_size(note) > 16_384 {
-    "", _ ->
-      Error(Invalid("say what fixed the vent: paperclips.resolve(id, note)"))
-    _, True -> Error(Invalid("vent text is too long"))
-    _, False -> Ok(Nil)
-  })
+  use _ <- result.try(
+    case string.trim(note), string.code_unit_size(note) > 16_384 {
+      "", _ ->
+        Error(Invalid("say what fixed the vent: paperclips.resolve(id, note)"))
+      _, True -> Error(Invalid("vent text is too long"))
+      _, False -> Ok(Nil)
+    },
+  )
   storage.query(store, fn(db) {
     use vent <- result.try(get_on(db, id))
     use _ <- result.try(case vent.status {
@@ -314,8 +316,8 @@ pub fn page(
 pub fn patch(store: Store, candidate: Vent) -> Result(Vent, Error) {
   use _ <- result.try(
     case
-      string.byte_size(candidate.reply) <= 16_384
-      && string.byte_size(candidate.resolution) <= 16_384
+      string.code_unit_size(candidate.reply) <= 16_384
+      && string.code_unit_size(candidate.resolution) <= 16_384
     {
       True -> Ok(Nil)
       False -> Error(Invalid("paperclip text exceeds its byte limit"))

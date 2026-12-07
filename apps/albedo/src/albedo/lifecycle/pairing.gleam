@@ -562,7 +562,7 @@ pub fn plain_host(host: String) -> Bool {
     list.length(labels) == 4
     && list.all(labels, fn(label) {
       digits(label)
-      && string.byte_size(label) <= 3
+      && string.code_unit_size(label) <= 3
       && { label == "0" || !string.starts_with(label, "0") }
       && result.unwrap(int.parse(label), 256) <= 255
     })

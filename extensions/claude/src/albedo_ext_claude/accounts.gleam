@@ -564,7 +564,7 @@ pub fn profile(
   let found = subscriber(credentials.value(stored).access)
   case found.account {
     Some(uuid) ->
-      case string.byte_size(uuid) == 36 {
+      case string.code_unit_size(uuid) == 36 {
         True -> {
           record_subscription(stored, found)
           Ok(#(uuid, device(uuid), ids.seeded_uuid(session)))

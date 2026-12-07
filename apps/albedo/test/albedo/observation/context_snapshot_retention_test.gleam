@@ -61,7 +61,7 @@ fn capture(inputs: List(types.Input)) -> context_snapshot.Snapshot {
 /// `bytes` bytes starting with `prefix` and `index`.
 fn payload(prefix: String, index: Int, bytes: Int) -> String {
   let head = prefix <> int.to_string(index) <> ":"
-  head <> string.repeat("x", bytes - string.byte_size(head))
+  head <> string.repeat("x", bytes - string.code_unit_size(head))
 }
 
 fn replay(index: Int, bytes: Int) -> types.Input {

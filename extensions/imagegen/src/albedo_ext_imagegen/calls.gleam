@@ -428,7 +428,7 @@ fn await_end(pid: Pid) -> Nil {
 
 /// Whether `id` is 1 to 128 ASCII letters, digits, hyphens, or underscores.
 pub fn valid_id(id: String) -> Bool {
-  let size = string.byte_size(id)
+  let size = string.code_unit_size(id)
   size > 0 && size <= 128 && id_bytes(bit_array.from_string(id))
 }
 

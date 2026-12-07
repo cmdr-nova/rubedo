@@ -422,7 +422,9 @@ fn update_section(
       let updated =
         dict.insert(sections, name, settings_store.to_dynamic(candidate))
       case
-        string.byte_size(albedo_json.encode(settings_store.to_dynamic(updated)))
+        string.code_unit_size(
+          albedo_json.encode(settings_store.to_dynamic(updated)),
+        )
         <= max_bytes
       {
         False -> Error("extensions.json exceeds 1 MiB")
@@ -501,7 +503,7 @@ fn accepts(kind: Kind, saved: Dynamic, values: Dict(String, Dynamic)) -> Bool {
     Text(_) ->
       case decode.run(saved, decode.string) {
         Ok(text) ->
-          string.trim(text) != "" && string.byte_size(text) <= text_limit
+          string.trim(text) != "" && string.code_unit_size(text) <= text_limit
         Error(_) -> False
       }
     Capped(_, minimum, maximum) ->
@@ -510,7 +512,7 @@ fn accepts(kind: Kind, saved: Dynamic, values: Dict(String, Dynamic)) -> Bool {
     Pairs ->
       entries(saved, fn(text) {
         string.trim(text) != ""
-        && string.byte_size(text) <= text_limit
+        && string.code_unit_size(text) <= text_limit
         && !controls(text)
       })
     Choices(_, fixed, from) -> {
@@ -537,7 +539,7 @@ fn entries(saved: Dynamic, accept: fn(String) -> Bool) -> Bool {
       && list.all(dict.to_list(pairs), fn(pair) {
         let #(name, text) = pair
         name != ""
-        && string.byte_size(name) <= map_key_limit
+        && string.code_unit_size(name) <= map_key_limit
         && !string.contains(name, "=")
         && !list.any(string.to_graphemes(name), fn(grapheme) {
           string.trim(grapheme) == ""

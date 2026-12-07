@@ -350,7 +350,7 @@ pub fn responses_the_pump_cannot_read_fail_and_close_test() -> Nil {
     "invalid", Error(types.InvalidEvent(reason)) ->
       string.contains(reason, content_type)
     "bounded 429", Error(types.Refused(_, Some(429), body)) ->
-      string.byte_size(body) == 65_536
+      string.code_unit_size(body) == 65_536
     "too large", Error(types.EventTooLarge) -> True
     _, _ -> False
   }
@@ -621,7 +621,9 @@ pub fn a_synchronous_converse_response_is_read_bounded_and_metered_once_test() -
     #(
       [
         head(
-          "content-length: " <> int.to_string(string.byte_size(body)) <> "\r\n",
+          "content-length: "
+          <> int.to_string(string.code_unit_size(body))
+          <> "\r\n",
         ),
         Disconnect,
       ],

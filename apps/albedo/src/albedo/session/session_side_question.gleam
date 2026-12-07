@@ -300,7 +300,7 @@ fn generate(
       Ok(reply.text <> "\n\n[Answer cut at the model output limit.]")
     _, _ -> Ok(reply.text)
   })
-  let text = case string.byte_size(text) > 65_536 {
+  let text = case string.code_unit_size(text) > 65_536 {
     True ->
       shell_commands.prefix(text, 65_480)
       <> "\n\n[Answer cut at the side question limit.]"

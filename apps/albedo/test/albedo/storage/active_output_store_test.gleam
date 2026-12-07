@@ -204,11 +204,11 @@ pub fn an_offset_inside_a_character_is_refused_test() -> Nil {
     albedo_property.sequence([#(1, scalar)], 1, 12),
   )
   let text = string.concat(scalars)
-  let size = string.byte_size(text)
+  let size = string.code_unit_size(text)
   let id = spill(home, "session", text)
   let assert Ok(Nil) = active_output_store.lease_at(home, "session", id, now)
   let starts =
-    list.scan(scalars, 0, fn(at, scalar) { at + string.byte_size(scalar) })
+    list.scan(scalars, 0, fn(at, scalar) { at + string.code_unit_size(scalar) })
   use _, offset <- int.range(from: 0, to: size + 1, with: Nil)
   let read =
     active_output_store.read_at(home, "session", id, offset, 4096, size, now)

@@ -205,8 +205,8 @@ pub fn the_bridge_follows_the_head_opening_tag_and_changes_nothing_else_test() -
   // The script sits right after the head's opening tag, or after the
   // doctype when there is no head, or first of all.
   let at = case page.head, page.doctype {
-    Some(_), _ -> string.byte_size(prefix)
-    None, Some(_) -> string.byte_size(page.before <> doctype)
+    Some(_), _ -> string.code_unit_size(prefix)
+    None, Some(_) -> string.code_unit_size(page.before <> doctype)
     None, None -> 0
   }
   let assert Ok(start) = bit_array.slice(injected, 0, at)

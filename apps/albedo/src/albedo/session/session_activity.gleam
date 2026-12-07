@@ -160,7 +160,8 @@ pub fn output(
       Projection(
         ..append(projection, kind, text),
         output_scalars: projection.output_scalars + scalars.length(text),
-        output_utf8_bytes: projection.output_utf8_bytes + string.byte_size(text),
+        output_utf8_bytes: projection.output_utf8_bytes
+          + string.code_unit_size(text),
         streamed_answer: projection.streamed_answer || kind == AssistantLine,
       )
   }
@@ -177,7 +178,7 @@ pub fn input(
     _ ->
       Projection(
         ..append(projection, InputLine, text),
-        latest_input: Some(Input(id, source, string.byte_size(text))),
+        latest_input: Some(Input(id, source, string.code_unit_size(text))),
       )
   }
 }
@@ -189,7 +190,7 @@ pub fn answer(projection: Projection, id: String, text: String) -> Projection {
   }
   Projection(
     ..completed,
-    latest_answer: Some(Answer(id, string.byte_size(text))),
+    latest_answer: Some(Answer(id, string.code_unit_size(text))),
     answer_current: True,
     streamed_answer: False,
   )

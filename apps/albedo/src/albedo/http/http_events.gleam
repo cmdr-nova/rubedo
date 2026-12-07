@@ -99,7 +99,7 @@ fn send(
   connection: mist.WebsocketConnection,
   frame: String,
 ) -> Result(Nil, Nil) {
-  case string.byte_size(frame) <= sdk_http_api.response_limit {
+  case string.code_unit_size(frame) <= sdk_http_api.response_limit {
     False -> Error(Nil)
     True -> mist.send_text_frame(connection, frame) |> result.replace_error(Nil)
   }

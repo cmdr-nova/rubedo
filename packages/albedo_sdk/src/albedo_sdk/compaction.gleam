@@ -841,12 +841,12 @@ fn prepared(view: View, compacted: Bool) -> Prepared {
 
 pub fn input_bytes(input: types.Input) -> Int {
   case input {
-    types.User(text) | types.Assistant(text) -> string.byte_size(text)
+    types.User(text) | types.Assistant(text) -> string.code_unit_size(text)
     types.UserImage(text, images) ->
-      string.byte_size(text) + fold_cost(images, types.image_size)
+      string.code_unit_size(text) + fold_cost(images, types.image_size)
     types.ToolOutput(id, output, images) ->
-      string.byte_size(id)
-      + string.byte_size(output)
+      string.code_unit_size(id)
+      + string.code_unit_size(output)
       + fold_cost(images, types.image_size)
     types.Replay(item) -> types.replay_bytes(item)
   }

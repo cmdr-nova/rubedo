@@ -186,15 +186,17 @@ fn check(projection: active_output.Projection, model: Model) -> Nil {
     list.filter_map(snapshots, fn(snapshot) {
       option.to_result(snapshot.text, Nil)
     })
-  assert list.fold(inline, 0, fn(total, text) { total + string.byte_size(text) })
+  assert list.fold(inline, 0, fn(total, text) {
+      total + string.code_unit_size(text)
+    })
     <= 65_536
   assert list.fold(inline, 0, fn(total, text) {
-      total + string.byte_size(json.to_string(json.string(text)))
+      total + string.code_unit_size(json.to_string(json.string(text)))
     })
     <= 65_536
   // Every snapshot reports the bytes of its whole prefix.
   assert list.map(snapshots, fn(snapshot) { snapshot.bytes })
-    == list.map(model, fn(segment) { string.byte_size(segment.2) })
+    == list.map(model, fn(segment) { string.code_unit_size(segment.2) })
   Nil
 }
 

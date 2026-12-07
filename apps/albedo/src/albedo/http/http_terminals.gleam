@@ -48,7 +48,7 @@ type Command {
 }
 
 fn valid_id(id: String) -> Result(String, sdk_http_api.Failure) {
-  let size = string.byte_size(id)
+  let size = string.code_unit_size(id)
   case size >= 1 && size <= 128 && !string.contains(id, "/") {
     True -> Ok(id)
     False -> Error(sdk_http_api.invalid("terminal id must be 1 to 128 bytes"))
@@ -254,7 +254,7 @@ fn command_decoder() -> decode.Decoder(Command) {
 }
 
 fn parse_command(text: String) -> Result(Command, sdk_http_api.Failure) {
-  case string.byte_size(text) <= command_limit {
+  case string.code_unit_size(text) <= command_limit {
     True ->
       sdk_http_api.decode_json(
         bit_array.from_string(text),

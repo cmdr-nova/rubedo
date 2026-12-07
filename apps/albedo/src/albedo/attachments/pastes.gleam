@@ -34,7 +34,9 @@ pub fn expand(
     list.index_map(pastes, fn(paste, index) { #(index + 1, paste) })
     |> list.try_map(fn(entry) {
       let #(n, paste) = entry
-      case lines(paste) >= file_lines || string.byte_size(paste) >= file_bytes {
+      case
+        lines(paste) >= file_lines || string.code_unit_size(paste) >= file_bytes
+      {
         False -> Ok(entry)
         True -> {
           let path = folder <> "/" <> input <> "-" <> int.to_string(n) <> ".md"

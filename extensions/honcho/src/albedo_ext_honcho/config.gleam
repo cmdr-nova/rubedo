@@ -150,7 +150,7 @@ fn validate_owner(config: Config) -> Result(Destination, String) {
 fn reserved_peer(id: String) -> Bool {
   case id {
     "discord-human-" <> suffix | "discord-assistant-" <> suffix ->
-      string.byte_size(suffix) == 64
+      string.code_unit_size(suffix) == 64
     _ -> False
   }
 }
@@ -178,7 +178,7 @@ fn validate(dest: Destination) -> Result(Destination, String) {
 }
 
 pub fn valid_id(value: String) -> Bool {
-  let size = string.byte_size(value)
+  let size = string.code_unit_size(value)
   size > 0 && size <= 512 && valid_bytes(<<value:utf8>>)
 }
 

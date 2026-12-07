@@ -27,6 +27,7 @@ pub fn run(root: String) {
   // A length divided by 3 or 4, bare, in a block, through a conversion, or
   // by a float.
   check(root, daemon, "pub fn a(t: String) { string.byte_size(t) / 4 }", 1)
+  check(root, daemon, "pub fn a(t: String) { string.code_unit_size(t) / 4 }", 1)
   check(
     root,
     daemon,

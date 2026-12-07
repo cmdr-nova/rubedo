@@ -331,7 +331,7 @@ pub fn read_at(
         http_api.content_slice(
           bytes,
           0,
-          int.min(limit, string.byte_size(bytes)),
+          int.min(limit, string.code_unit_size(bytes)),
         )
       {
         Ok(#(text, next, _)) ->
@@ -971,7 +971,7 @@ fn valid_session(session: String) -> Bool {
 }
 
 fn valid_id(id: String) -> Bool {
-  string.byte_size(id) == 32
+  string.code_unit_size(id) == 32
   && list.all(string.to_graphemes(id), fn(character) {
     string.contains("0123456789abcdef", character)
   })

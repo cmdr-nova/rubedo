@@ -27,7 +27,7 @@ pub fn bounded_body_truncates_on_scalar_boundaries_property_test() -> Nil {
   let tail_gen =
     albedo_property.sequence([#(1, scalar_gen)], 0, 20)
     |> qcheck.map(string.concat)
-  let budget = input.max_body_bytes - string.byte_size(truncation_suffix)
+  let budget = input.max_body_bytes - string.code_unit_size(truncation_suffix)
 
   let case_gen =
     qcheck.map4(
@@ -36,7 +36,7 @@ pub fn bounded_body_truncates_on_scalar_boundaries_property_test() -> Nil {
       qcheck.bounded_int(0, 32),
       tail_gen,
       fn(near_limit, pad, extra, tail) {
-        let unit_bytes = string.byte_size(pad)
+        let unit_bytes = string.code_unit_size(pad)
         let prefix = case near_limit {
           True -> {
             let count = int.max(0, { budget - 8 } / unit_bytes)
@@ -50,28 +50,29 @@ pub fn bounded_body_truncates_on_scalar_boundaries_property_test() -> Nil {
 
   use body <- albedo_property.run(120, case_gen)
   let actual = ledger.bounded_body(body)
-  assert string.byte_size(actual) <= input.max_body_bytes
+  assert string.code_unit_size(actual) <= input.max_body_bytes
   assert albedo_bytes.utf8(<<actual:utf8>>) == Ok(actual)
 
-  case string.byte_size(body) <= input.max_body_bytes {
+  case string.code_unit_size(body) <= input.max_body_bytes {
     True -> {
       assert actual == body
     }
     False -> {
       assert string.ends_with(actual, truncation_suffix)
       let kept_len =
-        string.byte_size(actual) - string.byte_size(truncation_suffix)
+        string.code_unit_size(actual) - string.code_unit_size(truncation_suffix)
       let assert Ok(kept_bytes) = bit_array.slice(<<actual:utf8>>, 0, kept_len)
       let assert Ok(kept) = bit_array.to_string(kept_bytes)
       assert string.starts_with(body, kept)
-      assert string.byte_size(kept) <= budget
-      let rest_len = string.byte_size(body) - kept_len
+      assert string.code_unit_size(kept) <= budget
+      let rest_len = string.code_unit_size(body) - kept_len
       let assert Ok(rest_bytes) =
         bit_array.slice(<<body:utf8>>, kept_len, rest_len)
       let assert Ok(rest_text) = bit_array.to_string(rest_bytes)
       let assert [next_cp, ..] = string.to_utf_codepoints(rest_text)
-      let next_bytes = string.byte_size(string.from_utf_codepoints([next_cp]))
-      assert string.byte_size(kept) + next_bytes > budget
+      let next_bytes =
+        string.code_unit_size(string.from_utf_codepoints([next_cp]))
+      assert string.code_unit_size(kept) + next_bytes > budget
     }
   }
 }

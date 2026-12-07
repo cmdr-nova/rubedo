@@ -158,7 +158,7 @@ fn invoke(
           |> result.map_error(fn(error) {
             case error {
               python.Invalid(message) ->
-                case string.byte_size(code) <= 1_048_576 {
+                case string.code_unit_size(code) <= 1_048_576 {
                   True -> python.Invalid(message <> rerun_note)
                   False -> python.Invalid(message)
                 }

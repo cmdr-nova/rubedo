@@ -663,7 +663,7 @@ fn valid_model_id(model: String) -> Bool {
   string.trim(model) != ""
   && model != "."
   && model != ".."
-  && string.byte_size(model) <= 2048
+  && string.code_unit_size(model) <= 2048
   && list.all(string.to_utf_codepoints(model), fn(codepoint) {
     let value = string.utf_codepoint_to_int(codepoint)
     value > 32 && { value < 127 || value > 159 }

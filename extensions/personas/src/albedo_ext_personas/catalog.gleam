@@ -9,10 +9,12 @@ import gleam/string
 
 pub fn validate(definition: ledger.Definition) -> Result(Nil, String) {
   let exported = parser.export(definition)
-  use _ <- result.try(case string.byte_size(exported) <= parser.max_file_bytes {
-    True -> Ok(Nil)
-    False -> Error("exported persona exceeds byte limit")
-  })
+  use _ <- result.try(
+    case string.code_unit_size(exported) <= parser.max_file_bytes {
+      True -> Ok(Nil)
+      False -> Error("exported persona exceeds byte limit")
+    },
+  )
   use _ <- result.try(budget(ledger.encode(definition)))
   budget(
     json.object([

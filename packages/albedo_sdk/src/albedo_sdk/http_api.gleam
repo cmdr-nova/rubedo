@@ -121,7 +121,11 @@ pub fn raw(
   status: Int,
   encoded: String,
 ) -> response.Response(mist.ResponseData) {
-  bounded(status, string.byte_size(encoded), bytes_tree.from_string(encoded))
+  bounded(
+    status,
+    string.code_unit_size(encoded),
+    bytes_tree.from_string(encoded),
+  )
 }
 
 /// A 204 reply with an empty body that no cache keeps.
@@ -391,7 +395,7 @@ pub fn page_state(
   token: String,
 ) -> Result(String, PageStateError) {
   use #(encoded, signature) <- result.try(
-    case string.byte_size(token) <= 16_384 {
+    case string.code_unit_size(token) <= 16_384 {
       True ->
         case string.split(token, ".") {
           [encoded, signature] -> Ok(#(encoded, signature))
@@ -447,7 +451,7 @@ pub fn content_slice(
   offset: Int,
   limit: Int,
 ) -> Result(#(String, Int, Bool), String) {
-  let size = string.byte_size(text)
+  let size = string.code_unit_size(text)
   case
     offset >= 0
     && offset <= size
@@ -782,7 +786,7 @@ pub fn require_creation(req: request.Request(a)) -> Result(Nil, Failure) {
 /// exclusion over a less specific wildcard. JSON wins a tie so `*/*` never
 /// starts a stream.
 fn negotiate_accept(header: String, live: Bool) -> Result(Bool, String) {
-  let ranges = case string.byte_size(header) <= 8192 {
+  let ranges = case string.code_unit_size(header) <= 8192 {
     True -> accept.parse(header)
     False -> Error(Nil)
   }
@@ -823,7 +827,7 @@ fn accepts_media(
   case request.get_header(req, "accept") {
     Error(_) -> Ok(Nil)
     Ok(header) -> {
-      let ranges = case string.byte_size(header) <= 8192 {
+      let ranges = case string.code_unit_size(header) <= 8192 {
         True -> accept.parse(header)
         False -> Error(Nil)
       }

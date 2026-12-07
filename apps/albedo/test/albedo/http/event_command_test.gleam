@@ -187,7 +187,7 @@ pub fn a_broken_command_is_refused_under_a_bounded_key_test() -> Nil {
   // Breaking the key of a ping adds a field a ping does not take.
   let assert Error(_) = event_command.parse(text)
   let reported = event_command.error_key(text)
-  assert string.byte_size(reported) <= 128
+  assert string.code_unit_size(reported) <= 128
   case broken, has_key {
     // A key that is still a short string is reported, so the client can tell
     // which follow failed.
@@ -227,7 +227,7 @@ fn noise() -> Generator(String) {
   qcheck.from_generators(qcheck.map(qcheck.list_from(fragment), string.concat), [
     qcheck.map(qcheck.bounded_int(4080, 4100), fn(n) {
       let body = "{\"type\":\"stop\",\"key\":\""
-      body <> string.repeat("a", n - string.byte_size(body) - 2) <> "\"}"
+      body <> string.repeat("a", n - string.code_unit_size(body) - 2) <> "\"}"
     }),
     qcheck.map(qcheck.bounded_int(120, 140), fn(n) {
       "{\"type\":\"nope\",\"key\":\"" <> string.repeat("b", n) <> "\"}"
@@ -238,12 +238,12 @@ fn noise() -> Generator(String) {
 pub fn arbitrary_text_never_crashes_the_parser_test() -> Nil {
   use text <- albedo_property.run(500, noise())
   let parsed = event_command.parse(text)
-  case string.byte_size(text) > event_command.command_limit {
+  case string.code_unit_size(text) > event_command.command_limit {
     True -> {
       let assert Error(_) = parsed
       Nil
     }
     False -> Nil
   }
-  assert string.byte_size(event_command.error_key(text)) <= 128
+  assert string.code_unit_size(event_command.error_key(text)) <= 128
 }

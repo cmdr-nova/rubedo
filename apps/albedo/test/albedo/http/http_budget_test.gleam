@@ -32,7 +32,7 @@ fn items() -> Generator(List(String)) {
 }
 
 fn size(item: String) -> Int {
-  string.byte_size(json.to_string(json.string(item)))
+  string.code_unit_size(json.to_string(json.string(item)))
 }
 
 /// The longest prefix that fits, by a linear scan over prefix sums.

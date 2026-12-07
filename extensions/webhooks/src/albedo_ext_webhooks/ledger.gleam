@@ -957,7 +957,10 @@ fn secret_value(supplied: Option(String)) -> Result(String, Error) {
   case supplied {
     None -> Ok(new_secret())
     Some(secret) ->
-      case string.byte_size(secret) >= 16 && string.byte_size(secret) <= 4096 {
+      case
+        string.code_unit_size(secret) >= 16
+        && string.code_unit_size(secret) <= 4096
+      {
         True -> Ok(secret)
         False -> Error(Invalid("secret must be 16–4096 bytes"))
       }
@@ -997,8 +1000,8 @@ fn validate_ascii(
   error: String,
 ) -> Result(Nil, Error) {
   case
-    string.byte_size(text) > 0
-    && string.byte_size(text) <= 64
+    string.code_unit_size(text) > 0
+    && string.code_unit_size(text) <= 64
     && ascii_charset(text, allowed)
   {
     True -> Ok(Nil)
@@ -1016,7 +1019,7 @@ fn validate_header(header: String) -> Result(Nil, Error) {
 
 fn validate_prefix(prefix: String) -> Result(Nil, Error) {
   case
-    string.byte_size(prefix) <= 32
+    string.code_unit_size(prefix) <= 32
     && !string.contains(prefix, "\r")
     && !string.contains(prefix, "\n")
   {
@@ -1375,8 +1378,8 @@ fn invalid_event_key(key: Option(String)) -> Bool {
   case key {
     None -> False
     Some(value) ->
-      string.byte_size(value) == 0
-      || string.byte_size(value) > 128
+      string.code_unit_size(value) == 0
+      || string.code_unit_size(value) > 128
       || string.contains(value, "\r")
       || string.contains(value, "\n")
   }

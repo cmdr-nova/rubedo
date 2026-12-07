@@ -270,7 +270,8 @@ fn word(text: String, kept: String) -> #(String, String) {
 }
 
 fn is_word(character: String) -> Bool {
-  string.contains(word_characters, character) || string.byte_size(character) > 1
+  string.contains(word_characters, character)
+  || string.code_unit_size(character) > 1
 }
 
 fn is_space(character: String) -> Bool {

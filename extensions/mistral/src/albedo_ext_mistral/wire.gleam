@@ -440,7 +440,9 @@ fn encode_call(call: ReplayCall) -> json.Json {
 }
 
 fn tool_id(id: String) -> String {
-  case string.byte_size(id) == 9 && alphanumeric(bit_array.from_string(id)) {
+  case
+    string.code_unit_size(id) == 9 && alphanumeric(bit_array.from_string(id))
+  {
     True -> id
     False ->
       crypto.hash(crypto.Sha256, bit_array.from_string(id))

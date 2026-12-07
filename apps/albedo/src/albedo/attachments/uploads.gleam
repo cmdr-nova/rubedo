@@ -117,7 +117,7 @@ fn extension(name: String) -> String {
   let suffix = string.split(name, ".") |> list.last |> result.unwrap("")
   case
     string.contains(name, ".")
-    && string.byte_size(suffix) <= 16
+    && string.code_unit_size(suffix) <= 16
     && suffix != ""
     && list.all(string.to_graphemes(suffix), string.contains(
       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
@@ -133,7 +133,7 @@ fn valid_name(name: String) -> Bool {
   name != ""
   && name != "."
   && name != ".."
-  && string.byte_size(name) <= 255
+  && string.code_unit_size(name) <= 255
   && !list.any(["/", "\\", "\u{0}", "\n", "\r"], string.contains(name, _))
 }
 

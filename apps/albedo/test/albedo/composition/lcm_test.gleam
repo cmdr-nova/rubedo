@@ -405,7 +405,7 @@ pub fn a_lone_node_is_recompressed_at_most_once_and_only_when_it_shrinks_test() 
     compact(
       host,
       session,
-      fn(_) { Ok(string.repeat("r", string.byte_size(only.summary) - 20)) },
+      fn(_) { Ok(string.repeat("r", string.code_unit_size(only.summary) - 20)) },
       history,
     )
   graph.frontier(lcm_storage(ledger), "lcm-test") |> should.equal(Ok([only]))

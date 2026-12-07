@@ -231,7 +231,7 @@ fn subscribe(
   )
   use limits <- result.try(events_config.limits())
   let argument_text = types.encode_value(arguments) |> json.to_string
-  case string.byte_size(argument_text) <= 16_384 && valid_age(max_age_ms) {
+  case string.code_unit_size(argument_text) <= 16_384 && valid_age(max_age_ms) {
     False ->
       Error("arguments exceed 16 KiB or max_age_ms is outside 0..2678400000")
     True ->

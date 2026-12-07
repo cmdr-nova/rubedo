@@ -73,7 +73,7 @@ pub fn configure(
 }
 
 pub fn send(writer: Writer, encoded: String) -> Result(Nil, Nil) {
-  case string.byte_size(encoded) <= sdk_http_api.response_limit {
+  case string.code_unit_size(encoded) <= sdk_http_api.response_limit {
     False -> Error(Nil)
     True -> write(writer, "data: " <> encoded <> "\n\n")
   }

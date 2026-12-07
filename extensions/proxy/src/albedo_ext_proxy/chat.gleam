@@ -715,7 +715,7 @@ fn carrier(id: String) -> Result(Carrier, Nil) {
 
 /// `token` makes 32 lowercase hex digits; packed state is never that short.
 fn is_token(text: String) -> Bool {
-  string.byte_size(text) == 32
+  string.code_unit_size(text) == 32
   && list.all(string.to_graphemes(text), string.contains("0123456789abcdef", _))
 }
 
@@ -1071,10 +1071,10 @@ fn sent_id(calls: Calls, id: String) -> String {
 /// client has.
 fn remainder(sent: Sent, call: types.ToolCall) -> List(Json) {
   let streamed = string.concat(list.reverse(sent.arguments))
-  let size = string.byte_size(streamed)
+  let size = string.code_unit_size(streamed)
   let rest =
     bit_array.from_string(call.arguments)
-    |> bit_array.slice(size, string.byte_size(call.arguments) - size)
+    |> bit_array.slice(size, string.code_unit_size(call.arguments) - size)
     |> result.try(bit_array.to_string)
   case string.starts_with(call.arguments, streamed), rest {
     True, Ok("") -> []

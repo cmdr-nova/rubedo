@@ -1016,7 +1016,7 @@ fn validate_token(token: String) -> Result(Nil, Error) {
   case
     list.length(parts) == 3
     && list.all(parts, fn(part) { part != "" && ascii(part, token_characters) })
-    && string.byte_size(token) <= 256
+    && string.code_unit_size(token) <= 256
   {
     True -> Ok(Nil)
     False ->

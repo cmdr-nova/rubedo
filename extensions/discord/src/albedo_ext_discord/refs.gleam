@@ -213,7 +213,7 @@ fn without_hash(text: String) -> String {
 
 /// Discord ids are 17 to 20 digits; anything shorter is a number or a handle.
 pub fn snowflake(text: String) -> Bool {
-  let length = string.byte_size(text)
+  let length = string.code_unit_size(text)
   length >= 17
   && length <= 20
   && list.all(string.to_graphemes(text), fn(digit) {

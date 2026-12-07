@@ -52,7 +52,7 @@ pub fn validate(value: PromptSet) -> Result(PromptSet, String) {
         "main instructions must not be whitespace-only",
       ))
       check(
-        string.byte_size(text) <= 1_048_576,
+        string.code_unit_size(text) <= 1_048_576,
         "main instructions exceed 1048576 UTF-8 bytes",
       )
     }
@@ -63,7 +63,7 @@ pub fn validate(value: PromptSet) -> Result(PromptSet, String) {
   })
   use _ <- result.try(validate_metadata(metadata(value), False))
   use _ <- result.try(check(
-    string.byte_size(json.to_string(encode(value))) <= api.response_limit,
+    string.code_unit_size(json.to_string(encode(value))) <= api.response_limit,
     "encoded prompts exceed the response budget",
   ))
   Ok(value)
@@ -98,7 +98,7 @@ fn optional_text(value: Option(String), limit: Int) -> Result(Nil, String) {
 
 fn text(value: String, limit: Int) -> Result(Nil, String) {
   use _ <- result.try(check(
-    string.byte_size(value) <= limit,
+    string.code_unit_size(value) <= limit,
     "prompt source metadata exceeds its limit",
   ))
   check(no_controls(<<value:utf8>>), "prompt source metadata contains controls")
@@ -241,7 +241,7 @@ fn validate_metadata(
   allow_legacy_single_source: Bool,
 ) -> Result(Nil, String) {
   use _ <- result.try(validate_sources(value.sources))
-  let size = string.byte_size(json.to_string(encode_metadata(value)))
+  let size = string.code_unit_size(json.to_string(encode_metadata(value)))
   let stored_legacy_bound =
     allow_legacy_single_source
     && size <= stored_metadata_limit

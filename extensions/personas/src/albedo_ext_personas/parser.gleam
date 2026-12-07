@@ -260,7 +260,7 @@ fn compose(
     "model must be provider/model",
   ))
   use _ <- result.try(check(
-    string.byte_size(input.body) <= max_file_bytes,
+    string.code_unit_size(input.body) <= max_file_bytes,
     "persona body exceeds 1048576 bytes",
   ))
   use _ <- result.try(check(
@@ -268,7 +268,7 @@ fn compose(
     "includes must be a list of at most 32 paths",
   ))
   let dir = albedo_file.dirname(path)
-  let initial_remaining = max_file_bytes - string.byte_size(input.body)
+  let initial_remaining = max_file_bytes - string.code_unit_size(input.body)
   use #(parts_rev, _) <- result.try(
     list.try_fold(input.includes, #([], initial_remaining), fn(state, include) {
       let #(parts, remaining) = state
@@ -279,13 +279,13 @@ fn compose(
         "composed persona exceeds 1048576 bytes",
       ))
       use part <- result.try(read_include(root, dir, include, allowed))
-      Ok(#([part, ..parts], allowed - string.byte_size(part)))
+      Ok(#([part, ..parts], allowed - string.code_unit_size(part)))
     }),
   )
   let parts = list.reverse(parts_rev)
   let instructions = string.join(list.append(parts, [input.body]), "\n\n")
   use _ <- result.try(check(
-    string.byte_size(instructions) <= max_file_bytes,
+    string.code_unit_size(instructions) <= max_file_bytes,
     "composed persona exceeds 1048576 bytes",
   ))
   use _ <- result.try(check(
@@ -395,7 +395,7 @@ fn valid_id(id: String) -> Bool {
   let bytes = <<id:utf8>>
   case bytes {
     <<first, rest:bytes>> ->
-      string.byte_size(id) <= 64 && id_char(first, False) && id_tail(rest)
+      string.code_unit_size(id) <= 64 && id_char(first, False) && id_tail(rest)
     _ -> False
   }
 }
@@ -413,7 +413,7 @@ fn id_char(c: Int, extra: Bool) -> Bool {
 
 fn validate_text(value: String, limit: Int) -> Result(Nil, String) {
   use _ <- result.try(check(
-    string.byte_size(value) <= limit,
+    string.code_unit_size(value) <= limit,
     "metadata field exceeds limit",
   ))
   check(no_controls(<<value:utf8>>), "metadata contains control characters")
@@ -598,7 +598,7 @@ fn split_front(
     [] -> Error("unclosed YAML frontmatter")
     [line, ..rest] -> {
       use _ <- result.try(check(
-        size + string.byte_size(line) <= max_frontmatter_bytes,
+        size + string.code_unit_size(line) <= max_frontmatter_bytes,
         "frontmatter exceeds 212992 bytes",
       ))
       case line == "---" || line == "---\r" {
@@ -611,7 +611,7 @@ fn split_front(
           split_front(
             rest,
             [line, ..acc],
-            size + string.byte_size(line) + 1,
+            size + string.code_unit_size(line) + 1,
             empty,
           )
       }

@@ -326,7 +326,7 @@ fn crude_request(
 }
 
 fn crude_text(text: String) -> Int {
-  { string.byte_size(text) + 3 } / 4
+  { string.code_unit_size(text) + 3 } / 4
 }
 
 fn crude_input(

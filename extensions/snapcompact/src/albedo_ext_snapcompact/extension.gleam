@@ -136,7 +136,8 @@ pub fn write_render_inputs(
   chunks: List(String),
 ) -> Result(Nil, String) {
   // Names sort in chunk order: two digits, more when there are more chunks.
-  let digits = int.max(2, string.byte_size(int.to_string(list.length(chunks))))
+  let digits =
+    int.max(2, string.code_unit_size(int.to_string(list.length(chunks))))
   list.index_map(chunks, fn(chunk, index) {
     let name = string.pad_start(int.to_string(index + 1), digits, "0")
     renderer.write_input(albedo_file.join(scratch, name <> ".txt"), chunk)

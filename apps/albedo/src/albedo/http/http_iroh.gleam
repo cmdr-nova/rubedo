@@ -345,7 +345,7 @@ pub fn handle_measuring(
       use _ <- result.try(paired_only(caller))
       use _ <- result.try(http_api.empty_body(req))
       use <- bool.guard(
-        string.byte_size(token) > 64,
+        string.code_unit_size(token) > 64,
         Error(refusal.failure(refusal.IrohMoveNotFound)),
       )
       use addresses <- result.try(
@@ -471,7 +471,7 @@ fn ingress_failure(reason: refusal.Refusal) -> Response(ResponseData) {
 }
 
 fn endpoint_id(value: String) -> Bool {
-  string.byte_size(value) == 64
+  string.code_unit_size(value) == 64
   && string.lowercase(value) == value
   && result.is_ok(bit_array.base16_decode(value))
 }
@@ -648,7 +648,7 @@ pub fn browser_name(raw: String) -> Result(String, Nil) {
   let name = string.trim(raw)
   case
     name != ""
-    && string.byte_size(name) <= name_bytes
+    && string.code_unit_size(name) <= name_bytes
     && list.all(string.to_utf_codepoints(name), fn(point) {
       let value = string.utf_codepoint_to_int(point)
       value >= 32 && !{ value >= 127 && value <= 159 }

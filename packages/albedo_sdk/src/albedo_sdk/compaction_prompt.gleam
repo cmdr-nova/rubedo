@@ -15,7 +15,7 @@ pub type Policy {
 }
 
 pub fn validate(policy: Policy) -> Result(Nil, String) {
-  case string.byte_size(policy.instructions) > 32_768 {
+  case string.code_unit_size(policy.instructions) > 32_768 {
     True -> Error("compaction instructions exceed 32768 UTF-8 bytes")
     False ->
       case string.trim(policy.instructions) == "" {

@@ -619,7 +619,7 @@ pub fn claude_billing_hash_agrees_across_chunk_boundaries_test() -> Nil {
 }
 
 fn split_every(text: String, size: Int) -> List(String) {
-  case string.byte_size(text) <= size {
+  case string.code_unit_size(text) <= size {
     True -> [text]
     False -> [
       string.slice(text, 0, size),
@@ -636,7 +636,7 @@ pub fn claude_attested_body_digests_the_whole_body_test() -> Nil {
     stored_image(
       "image/png",
       string.repeat("ab", 32),
-      string.byte_size(png),
+      string.code_unit_size(png),
       fn() { Ok(png) },
       2,
       3,
@@ -703,7 +703,7 @@ pub fn claude_token_response_becomes_the_stored_credential_test() -> Nil {
   assert expires > 0
   let assert Ok(account) =
     decode.run(value, decode.at(["accountId"], decode.string))
-  assert string.byte_size(account) == 16
+  assert string.code_unit_size(account) == 16
 }
 
 pub fn claude_billing_hash_matches_reference_vectors_test() -> Nil {
@@ -856,7 +856,7 @@ pub fn claude_system_prompt_splits_after_the_shared_start_test() -> Nil {
       None,
       types.Options(
         ..types.defaults,
-        shared_instructions: string.byte_size(shared),
+        shared_instructions: string.code_unit_size(shared),
       ),
     )
   let texts = fn(request) {

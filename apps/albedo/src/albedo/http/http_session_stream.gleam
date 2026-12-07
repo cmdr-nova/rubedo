@@ -84,7 +84,7 @@ fn session_batch(
     }
   }
   use batch <- result.try(result.map(batch, json.to_string))
-  case string.byte_size(batch) <= sdk_http_api.response_limit - 1024 {
+  case string.code_unit_size(batch) <= sdk_http_api.response_limit - 1024 {
     True -> Ok(batch)
     False ->
       Error(sdk_http_api.Failure(
@@ -281,7 +281,7 @@ pub fn cursor(
       ))
       use _ <- result.try(
         case
-          string.byte_size(generation) == 22
+          string.code_unit_size(generation) == 22
           && list.all(string.to_graphemes(generation), fn(character) {
             string.contains(
               "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",

@@ -525,7 +525,10 @@ fn expected_snapshot(index: Int, call: ModelCall, attempt: Int) -> Snapshot {
       attempt:,
       output_index: index,
     ),
-    tool_call_id: case call.phase, string.byte_size(call.tool_call_id) <= 200 {
+    tool_call_id: case
+      call.phase,
+      string.code_unit_size(call.tool_call_id) <= 200
+    {
       Running, True -> Some(call.tool_call_id)
       _, _ -> None
     },

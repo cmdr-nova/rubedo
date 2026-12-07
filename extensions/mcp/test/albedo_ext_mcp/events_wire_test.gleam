@@ -47,7 +47,7 @@ pub fn descriptor_description_truncates_on_utf8_scalar_boundary_test() -> Nil {
 }
 
 fn is_max_utf8_prefix(full: String, kept: String, limit: Int) -> Bool {
-  let kept_size = string.byte_size(kept)
+  let kept_size = string.code_unit_size(kept)
   let kept_bytes = <<kept:utf8>>
   let valid_utf8 = albedo_bytes.utf8(kept_bytes) == Ok(kept)
   case <<full:utf8>> {

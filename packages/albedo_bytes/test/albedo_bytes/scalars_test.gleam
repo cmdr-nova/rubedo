@@ -48,7 +48,7 @@ pub fn take_bytes_matches_scalar_model_and_releases_parent_binary_test() -> Nil 
     |> qcheck.map(string.concat)
   let case_gen =
     qcheck.bind(text_gen, fn(text) {
-      let max_limit = string.byte_size(text) + 5
+      let max_limit = string.code_unit_size(text) + 5
       qcheck.map(qcheck.bounded_int(-5, max_limit), fn(max_bytes) {
         #(text, max_bytes)
       })
@@ -58,7 +58,7 @@ pub fn take_bytes_matches_scalar_model_and_releases_parent_binary_test() -> Nil 
     let actual = scalars.take_bytes(text, max_bytes)
     let expected = take_bytes_model(text, max_bytes)
     assert actual == expected
-    assert string.byte_size(actual) <= int.max(0, max_bytes)
+    assert string.code_unit_size(actual) <= int.max(0, max_bytes)
     assert albedo_bytes.utf8(<<actual:utf8>>) == Ok(actual)
   })
 
@@ -71,7 +71,7 @@ pub fn take_bytes_matches_scalar_model_and_releases_parent_binary_test() -> Nil 
   one |> should.equal("😀")
   referenced_size(one) |> should.equal(4)
   let prefix = scalars.take_bytes(large, 203)
-  string.byte_size(prefix) |> should.equal(200)
+  string.code_unit_size(prefix) |> should.equal(200)
   referenced_size(prefix) |> should.equal(200)
 
   let large_ref = referenced_size(large)
@@ -97,7 +97,7 @@ fn take_codepoints_within(
   case codepoints {
     [] -> string.from_utf_codepoints(list.reverse(acc))
     [cp, ..rest] -> {
-      let cp_bytes = string.byte_size(string.from_utf_codepoints([cp]))
+      let cp_bytes = string.code_unit_size(string.from_utf_codepoints([cp]))
       case used + cp_bytes <= max_bytes {
         True ->
           take_codepoints_within(rest, max_bytes, used + cp_bytes, [cp, ..acc])

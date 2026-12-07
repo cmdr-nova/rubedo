@@ -64,7 +64,7 @@ fn model(
         _ -> "\n"
       }
       let after = before <> gap <> trim_newlines(note.text) <> "\n"
-      case string.byte_size(after) > cap {
+      case string.code_unit_size(after) > cap {
         True -> Error(Nil)
         False -> Ok(dict.insert(days, day(note.date), after))
       }
@@ -115,7 +115,7 @@ pub fn the_journal_appends_whole_entries_up_to_its_cap_test() -> Nil {
       expected, _ ->
         panic as {
           "the journal and its model disagree on accepting "
-          <> int.to_string(string.byte_size(note.text))
+          <> int.to_string(string.code_unit_size(note.text))
           <> " bytes for "
           <> string.inspect(note.date)
           <> case expected {
@@ -145,6 +145,6 @@ pub fn a_day_fills_to_exactly_its_cap_test() -> Nil {
   let assert Ok(_) =
     files.journal(workspace, "2026-11-17", string.repeat("x", cap / 2 - 2))
   journals(workspace)
-  |> dict.map_values(fn(_, text) { string.byte_size(text) })
+  |> dict.map_values(fn(_, text) { string.code_unit_size(text) })
   |> should.equal(dict.from_list([#("2026-11-17", cap), #("2026-11-18", cap)]))
 }

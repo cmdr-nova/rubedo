@@ -97,8 +97,8 @@ pub fn multi_file_export_above_256k_roundtrips_through_import_test() -> Nil {
   let assert Ok(definition) = parser.load("", root, source)
   assert catalog.validate(definition) == Ok(Nil)
   let exported = parser.export(definition)
-  assert string.byte_size(exported) > 262_144
-  assert string.byte_size(exported) <= parser.max_file_bytes
+  assert string.code_unit_size(exported) > 262_144
+  assert string.code_unit_size(exported) <= parser.max_file_bytes
   let copy = scratch.write(root, "reimported.md", exported)
   let assert Ok(reimported) = parser.load("", root, copy)
   assert reimported.name == definition.name

@@ -2079,8 +2079,8 @@ fn total_bytes(manifest: Manifest) -> Int {
 /// spelling is taken.
 pub fn valid_id(id: String) -> Result(Nil, Refusal) {
   let ok =
-    string.byte_size(id) >= 8
-    && string.byte_size(id) <= 64
+    string.code_unit_size(id) >= 8
+    && string.code_unit_size(id) <= 64
     && list.all(string.to_graphemes(id), fn(c) {
       string.contains("0123456789abcdefABCDEF-", c)
     })

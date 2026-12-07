@@ -26,7 +26,7 @@ pub type Command {
 
 fn follow_key() -> decode.Decoder(String) {
   use key <- decode.then(decode.string)
-  case key != "" && string.byte_size(key) <= 128 {
+  case key != "" && string.code_unit_size(key) <= 128 {
     True -> decode.success(key)
     False -> decode.failure(key, "event key of 1 to 128 bytes")
   }
@@ -45,7 +45,7 @@ fn parameter(name: String) -> decode.Decoder(Option(#(String, String))) {
 
 /// The command `text` names, or the refusal to send back for it.
 pub fn parse(text: String) -> Result(Command, sdk_http_api.Failure) {
-  case string.byte_size(text) <= command_limit {
+  case string.code_unit_size(text) <= command_limit {
     True ->
       sdk_http_api.decode_json(
         bit_array.from_string(text),
@@ -105,13 +105,13 @@ fn command() -> decode.Decoder(Command) {
 /// cannot make an oversized error frame.
 pub fn error_key(text: String) -> String {
   // A malformed command must not be able to make an oversized error frame.
-  let text = case string.byte_size(text) <= command_limit {
+  let text = case string.code_unit_size(text) <= command_limit {
     True -> text
     False -> ""
   }
   case json.parse(text, decode.field("key", decode.string, decode.success)) {
     Ok(key) ->
-      case string.byte_size(key) <= 128 {
+      case string.code_unit_size(key) <= 128 {
         True -> key
         False -> ""
       }
