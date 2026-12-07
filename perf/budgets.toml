@@ -264,8 +264,10 @@ floor = 500_000
 # The audit made browser preload pull in the synchronous HTTP client:
 # 10,776,576 B in hosted CI and 10,785,792 B in a five-run local replay.
 # Splitting WebSocket routing from the HTTP client lowered the local median
-# to 10,619,904 B (MAD 6,144 B). The 10.7 MB cap leaves room for the measured
-# fixed footprint and catches the eager HTTP import. Per-cell growth is gated
+# to 10,619,904 B (MAD 6,144 B). Hosted CI has since measured medians of
+# 10,716,160 B at 8da2d62d and 10,713,088 B at 5567025e (MAD 12,288 B, largest
+# sample 10,732,544 B). The 10.75 MB cap leaves room for the measured fixed
+# footprint and still catches the eager HTTP import. Per-cell growth is gated
 # separately; absolute PSS also depends on the fixture's sharing cohort.
 # Command: python3 perf/run.py --mode replay --runs 5 --scenario pool --out FILE
 # Stress wrapper: python3 test/manual/stress.py <command>
@@ -274,7 +276,7 @@ floor = 500_000
 [metrics.kernel_forked_anon]
 kind = "memory"
 comparison = "absolute"
-ceiling = 10_700_000
+ceiling = 10_750_000
 
 # Kernel memory kept per cell over 30 cells after warm-up. 7.8 / 8.0 / 8.1 KB,
 # MAD <= 0.3 KB, as USS; main has measured 5.0-6.9 KB since. Read from Pss_Anon
