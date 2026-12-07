@@ -5,8 +5,10 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Generator
 from datetime import datetime
 from pathlib import Path
+from typing import Never
 from urllib.error import URLError
 
 from isolation import IsolationError, Sandbox
@@ -23,16 +25,16 @@ WISP = (
 )
 
 
-def git(*argv):
+def git(*argv: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *argv], capture_output=True, text=True)
 
 
-def commit():
+def commit() -> str:
     return os.environ.get("TANGLED_SHA") or git("rev-parse", "HEAD").stdout.strip()
 
 
 @contextlib.contextmanager
-def measuring():
+def measuring() -> Generator[tuple[Path, Path, Sandbox, dict[str, str]]]:
     """Yield (root, shared, sandbox, runner_env) for runs as perf-agent.
 
     Builds the CLI and a daemon snapshot perf-agent can execute, and stops every
@@ -75,7 +77,7 @@ def measuring():
             sandbox.close()
 
 
-def baseline(shared, sha):
+def baseline(shared: Path, sha: str) -> Path | None:
     """Each gated metric's baseline among main-push records of ancestors."""
     if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
         git("fetch", "--unshallow", "origin")
@@ -105,7 +107,9 @@ def baseline(shared, sha):
     return path
 
 
-def replay(root, shared, sandbox, runner_env):
+def replay(
+    root: Path, shared: Path, sandbox: Sandbox, runner_env: dict[str, str]
+) -> int:
     """Replay as perf-agent; copy its result into root and return its exit code."""
     output = sandbox.directory / "results.json"
     pr = os.environ.get("TANGLED_PIPELINE_KIND") == "pull_request"
@@ -152,7 +156,7 @@ def replay(root, shared, sandbox, runner_env):
     return measured.returncode
 
 
-def main():
+def main() -> Never:
     subprocess.run(
         ["python3", "-m", "unittest", "discover", "-s", "perf", "-p", "*_test.py"],
         check=True,

@@ -6,6 +6,7 @@ import json
 import subprocess
 import time
 import unittest
+from typing import Any
 
 from harness import (
     Albedo,
@@ -19,7 +20,7 @@ from harness import (
 )
 
 
-def running(pid):
+def running(pid: int) -> bool:
     """Whether a process is still running; an exited, unreaped one is not."""
     stat = subprocess.run(
         ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
@@ -29,7 +30,7 @@ def running(pid):
 
 @exclusive
 class HooksTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.replies = []
         self.provider = Provider(
             lambda _: self.replies.pop(0) if self.replies else text("done")
@@ -49,7 +50,7 @@ class HooksTests(unittest.TestCase):
         ).close()
         self.sid = self.app.session()
 
-    def configure(self, *definitions):
+    def configure(self, *definitions: tuple[str, str, str, int]) -> None:
         hooks = {}
         for n, (event, matcher, body, timeout) in enumerate(definitions):
             script = self.app.workspace / f"hook-{n}.sh"
@@ -58,17 +59,17 @@ class HooksTests(unittest.TestCase):
             hooks.setdefault(event, []).append({"matcher": matcher, "hooks": [command]})
         (self.app.home / "hooks.json").write_text(json.dumps({"hooks": hooks}))
 
-    def turn(self, prompt="test hooks"):
+    def turn(self, prompt: str = "test hooks") -> list[dict[str, Any]]:
         before = len(self.provider.requests)
         self.cursor = self.app.stream_page(self.sid)
         self.app.prompt(self.sid, prompt).close()
         self.app.idle(self.sid)
         return [r["request"] for r in self.provider.requests[before:]]
 
-    def events(self):
+    def events(self) -> str:
         return json.dumps(self.app.stream_page(self.sid, self.cursor)["events"])
 
-    def test_tool_gates_stop_effects_and_reach_the_model(self):
+    def test_tool_gates_stop_effects_and_reach_the_model(self) -> None:
         self.configure(
             ("PreToolUse", "^python$", "grep -q forbidden && exit 2; exit 0", 5),
             (
@@ -91,7 +92,7 @@ class HooksTests(unittest.TestCase):
         self.assertIn("blocked by a hook", json.dumps(conversation(requests[1])))
         self.assertIn("POST_CONTEXT", json.dumps(conversation(requests[2])))
 
-    def test_prompt_context_payload_and_block(self):
+    def test_prompt_context_payload_and_block(self) -> None:
         self.configure(
             ("UserPromptSubmit", "", "cat > prompt-input; echo PROMPT_CONTEXT", 5)
         )
@@ -116,7 +117,7 @@ class HooksTests(unittest.TestCase):
         self.assertEqual(self.turn(), [])
         self.assertIn("PROMPT_DENIED", self.events())
 
-    def test_stop_continues_and_is_capped(self):
+    def test_stop_continues_and_is_capped(self) -> None:
         self.configure(
             (
                 "Stop",
@@ -137,7 +138,7 @@ class HooksTests(unittest.TestCase):
         self.configure(("Stop", "", "echo ALWAYS >&2; exit 2", 5))
         self.assertEqual(len(self.turn()), 9)
 
-    def test_inner_calls_are_gated_and_rewritten(self):
+    def test_inner_calls_are_gated_and_rewritten(self) -> None:
         self.configure(
             ("PreToolUse", "^Bash$", "grep -q forbidden && exit 2; exit 0", 5),
             (
@@ -173,8 +174,8 @@ class HooksTests(unittest.TestCase):
         self.assertIn("REFUSED", result)
         self.assertIn("POST_BASH", result)
 
-    def test_enabling_hooks_reaches_an_existing_job_and_the_next_edit(self):
-        def enable_hooks(enabled):
+    def test_enabling_hooks_reaches_an_existing_job_and_the_next_edit(self) -> None:
+        def enable_hooks(enabled: bool) -> None:
             route = f"/sessions/{self.sid}/configuration"
             with self.app.api(route) as response:
                 etag = response.getheader("ETag")
@@ -224,7 +225,7 @@ class HooksTests(unittest.TestCase):
         self.assertIn("EDIT_DENIED", json.dumps(conversation(requests[-1])))
         self.assertEqual((self.app.workspace / "target").read_text(), "before")
 
-    def test_async_plugin_calls_are_gated_and_rewritten(self):
+    def test_async_plugin_calls_are_gated_and_rewritten(self) -> None:
         other = self.app.session()
         rewrite = {
             "hookSpecificOutput": {"updatedInput": {"to": other, "body": "REWRITTEN"}}
@@ -254,7 +255,7 @@ class HooksTests(unittest.TestCase):
             time.sleep(0.1)
         self.assertNotIn("original", json.dumps(self.app.history(other)))
 
-    def test_cancelled_turn_kills_its_hook_helper_and_command(self):
+    def test_cancelled_turn_kills_its_hook_helper_and_command(self) -> None:
         # The command records its helper's pid and its own, then outlasts
         # the turn; its own timeout would let it run for two minutes.
         pids = self.app.workspace / "pids"

@@ -15,9 +15,10 @@ roots in apps/albedo/test/albedo/kernel/python_tree_test.gleam.
 import json
 import unittest
 from pathlib import Path
+from typing import Any
 
 import harness
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, Reply, exclusive, python, text
 from kernel_support import ModelCells, editable_daemon
 
 BROKEN = '\nraise TypeError("broken on purpose")\n'
@@ -26,15 +27,15 @@ BROKEN = '\nraise TypeError("broken on purpose")\n'
 class Fallback(ModelCells, unittest.TestCase):
     bundle: Path
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.cells = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
             return text("ok")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             launcher, self.bundle = editable_daemon(app.root)
             app.env["ALBEDO_DAEMON"] = str(launcher)
 
@@ -44,13 +45,13 @@ class Fallback(ModelCells, unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def fresh(self, code):
+    def fresh(self, code: str) -> tuple[dict[str, Any], str]:
         """A cell in a new session, so its kernel is a fresh boot."""
         self.session = self.app.session()
         return self.cell(code)
 
     @exclusive
-    def test_a_tree_that_fails_at_startup_boots_the_last_one_that_started(self):
+    def test_a_tree_that_fails_at_startup_boots_the_last_one_that_started(self) -> None:
         api = self.bundle / "albedo_api.py"
         good = self.app.home / "kernel-bundles" / "good"
         first, prompt = self.fresh("import albedo_api\nhasattr(albedo_api, 'BROKEN')")

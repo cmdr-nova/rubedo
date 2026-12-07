@@ -19,7 +19,6 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 TERM_GRACE = 0.25  # seconds a group gets to honour TERM
 KILL_GRACE = 2.0  # seconds a group gets to die after KILL
@@ -241,7 +240,7 @@ def _darwin_kinfo_start(raw: bytes, at: int) -> str:
     return f"{seconds}.{micros:06d}"
 
 
-def _darwin_sysctl_procs(mib: Any) -> bytes | None:
+def _darwin_sysctl_procs(mib: ctypes.Array[ctypes.c_int]) -> bytes | None:
     for _ in range(3):  # the table can grow between the size and the read
         size = ctypes.c_size_t(0)
         if LIBC.sysctl(mib, 4, None, ctypes.byref(size), None, 0) != 0:

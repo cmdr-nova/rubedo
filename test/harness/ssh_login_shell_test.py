@@ -32,7 +32,9 @@ def stand_in_shell(directory: Path, *, motd: str = "") -> str:
 
 
 class LoginShellTest(unittest.TestCase):
-    def run_command(self, shell, command, **env):
+    def run_command(
+        self, shell: str, command: str, **env: str
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["/bin/sh", "-c", command],
             input="from-stdin\n",
@@ -42,7 +44,7 @@ class LoginShellTest(unittest.TestCase):
             timeout=30,
         )
 
-    def test_a_login_shell_that_is_not_posix_still_runs_the_command(self):
+    def test_a_login_shell_that_is_not_posix_still_runs_the_command(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             shell = stand_in_shell(Path(scratch), motd="Welcome to astaroth")
             done = self.run_command(shell, albedo_ssh.in_login_shell(SCRIPT))
@@ -50,13 +52,13 @@ class LoginShellTest(unittest.TestCase):
         self.assertEqual(done.stdout, "from-stdin\nto-stdout\n")
         self.assertEqual(done.stderr, "to-stderr\n")
 
-    def test_a_posix_login_shell_still_passes_stdin_through(self):
+    def test_a_posix_login_shell_still_passes_stdin_through(self) -> None:
         done = self.run_command("/bin/sh", albedo_ssh.in_login_shell(SCRIPT))
         self.assertEqual(done.returncode, 3)
         self.assertEqual(done.stdout, "from-stdin\nto-stdout\n")
         self.assertEqual(done.stderr, "to-stderr\n")
 
-    def test_the_script_leaves_no_temporary_file(self):
+    def test_the_script_leaves_no_temporary_file(self) -> None:
         # A directory of its own: other suites run these scripts in /tmp too.
         with tempfile.TemporaryDirectory() as scratch:
             done = self.run_command(
@@ -65,7 +67,7 @@ class LoginShellTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(list(Path(scratch).iterdir()), [])
 
-    def test_a_script_holding_the_heredoc_delimiter_is_delivered_verbatim(self):
+    def test_a_script_holding_the_heredoc_delimiter_is_delivered_verbatim(self) -> None:
         # The heredoc that carries the script ends at its delimiter on a line
         # of its own, so a script that holds that line truncated delivery to
         # an empty run. The delimiter must move out of the script's way.

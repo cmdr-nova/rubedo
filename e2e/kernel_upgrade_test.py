@@ -16,9 +16,10 @@ import time
 import unittest
 import urllib.error
 from pathlib import Path
+from typing import Any
 
 import harness
-from harness import Albedo, Provider, alive, exclusive, python, text
+from harness import Albedo, Provider, Reply, alive, exclusive, python, text
 from kernel_support import MARKER, ModelCells, editable_daemon, linked_daemon
 
 
@@ -28,15 +29,15 @@ class Swaps(ModelCells, unittest.TestCase):
 
     bundle: Path
 
-    def boot(self, *, editable):
+    def boot(self, *, editable: bool) -> None:
         self.cells = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
             return text("ok")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             launcher, self.bundle = editable_daemon(app.root)
             app.env["ALBEDO_DAEMON"] = str(launcher)
 
@@ -49,14 +50,14 @@ class Swaps(ModelCells, unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def kernel(self):
+    def kernel(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             return json.load(response)["kernel"]
 
-    def stale(self):
+    def stale(self) -> bool:
         return self.kernel()["stale"]
 
-    def held_job(self):
+    def held_job(self) -> tuple[Path, str]:
         """A gate and the cell code for a job that runs until the gate is
         released: the test decides when the job ends, not a sleep that a slow
         restart under load can outlast."""
@@ -66,12 +67,12 @@ class Swaps(ModelCells, unittest.TestCase):
         program = f"open({str(gate)!r}, 'rb').read(1)"
         return gate, f"import sys\nj = run(sys.executable, '-c', {program!r})"
 
-    def end_job(self, gate):
+    def end_job(self, gate: Path) -> None:
         harness.wait_until(
             lambda: harness.release_fifo(gate), 10, "the held job never opened its gate"
         )
 
-    def wait_for_job_wake(self):
+    def wait_for_job_wake(self) -> None:
         """Wait out the turn the ended job wakes. The kernel stays stale
         through it; the next cell's open swaps it."""
         harness.wait_until(
@@ -88,21 +89,23 @@ class Swaps(ModelCells, unittest.TestCase):
 # exclusive: boots an editable Python bundle and restarts the daemon
 @exclusive
 class KernelUpgradeTests(Swaps):
-    def setUp(self):
+    def setUp(self) -> None:
         self.boot(editable=True)
 
-    def edit_bundle(self):
+    def edit_bundle(self) -> None:
         with (self.bundle / "albedo_bundle.py").open("a") as source:
             source.write(MARKER)
 
-    def probe(self):
+    def probe(self) -> tuple[dict[str, Any], str]:
         return self.cell(
             "import albedo_bundle, os\n"
             "(survivor, getattr(albedo_bundle, 'MARKER', None), os.getpid())"
         )
 
     @exclusive
-    def test_restart_onto_a_new_bundle_swaps_the_kernel_and_keeps_variables(self):
+    def test_restart_onto_a_new_bundle_swaps_the_kernel_and_keeps_variables(
+        self,
+    ) -> None:
         first, _ = self.cell("import os\nsurvivor = 41\nos.getpid()")
         self.edit_bundle()
         self.app.restart()
@@ -127,7 +130,7 @@ class KernelUpgradeTests(Swaps):
             notes,
         )
 
-    def test_a_live_job_holds_the_old_kernel_until_it_ends(self):
+    def test_a_live_job_holds_the_old_kernel_until_it_ends(self) -> None:
         gate, job = self.held_job()
         self.cell(f"import os\nsurvivor = 41\n{job}\nos.getpid()")
         self.edit_bundle()
@@ -141,7 +144,7 @@ class KernelUpgradeTests(Swaps):
         self.assertIn("'new bundle'", swapped["value"])
         self.assertTrue(swapped["value"].startswith("(41,"), swapped)
 
-    def test_a_kernel_on_another_bundle_is_not_asked_for_its_job_book(self):
+    def test_a_kernel_on_another_bundle_is_not_asked_for_its_job_book(self) -> None:
         """An older kernel ends its link on a frame it does not know, so the
         job routes must answer for it without sending one: a live job stays
         unlisted, and the kernel and its variables survive the request."""
@@ -165,7 +168,7 @@ class KernelUpgradeTests(Swaps):
         self.assertTrue(again["value"].startswith("(41,"), again)
         self.end_job(gate)
 
-    def test_kernel_upgrade_forces_the_swap_past_a_live_job(self):
+    def test_kernel_upgrade_forces_the_swap_past_a_live_job(self) -> None:
         self.cell("import os\nsurvivor = 41\nj = run('sleep', '60')\nos.getpid()")
         self.edit_bundle()
         self.app.restart()
@@ -187,19 +190,19 @@ class ModuleSkewTests(Swaps):
     """The session's module set changes while the daemon is down: disabling
     skills drops the `skills` module the recorded kernel booted with."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.boot(editable=False)
 
-    def drop_skills(self, app):
+    def drop_skills(self, app: Albedo) -> None:
         settings = json.loads((app.home / "extensions.json").read_text())
         settings.setdefault("enabled", {})["skills"] = False
         (app.home / "extensions.json").write_text(json.dumps(settings))
 
-    def probe(self):
+    def probe(self) -> tuple[dict[str, Any], str]:
         return self.cell("import os\n(survivor, 'skills' in globals(), os.getpid())")
 
     @exclusive
-    def test_a_changed_module_set_swaps_the_kernel_and_keeps_variables(self):
+    def test_a_changed_module_set_swaps_the_kernel_and_keeps_variables(self) -> None:
         first, _ = self.cell(
             "import os\nsurvivor = 41\n('skills' in globals(), os.getpid())"
         )
@@ -225,10 +228,10 @@ class ProtocolSkewTests(Swaps):
     cell, so the hello it gives the restarted daemon differs from the
     bridge's protocol 1, as an older kernel's would; its bundle stays current."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.boot(editable=False)
 
-    def start(self):
+    def start(self) -> tuple[int, int]:
         """Variables and a long job in the old kernel: its pid and the job's."""
         started, _ = self.cell(
             "import albedo_link, asyncio, os\nalbedo_link.PROTOCOL = 2\n"
@@ -238,12 +241,12 @@ class ProtocolSkewTests(Swaps):
         kernel, job = (int(part) for part in started["value"].strip("()").split(","))
         return kernel, job
 
-    def restart_current(self, *, unsaveable=False):
+    def restart_current(self, *, unsaveable: bool = False) -> Path:
         """Restart onto protocol 1 with a frame for the old kernel waiting in
         the daemon's outbox; it would leave `replayed` behind if it ran."""
         marker = self.app.root / "replayed"
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             with sqlite3.connect(app.home / "albedo.sqlite") as db:
                 kernel, run_dir, seq = db.execute(
                     (
@@ -276,10 +279,10 @@ class ProtocolSkewTests(Swaps):
         self.app.restart(prepare=prepare)
         return marker
 
-    def probe(self):
+    def probe(self) -> tuple[dict[str, Any], str]:
         return self.cell("import os\n(globals().get('survivor'), os.getpid())")
 
-    def assert_gone(self, marker, *pids):
+    def assert_gone(self, marker: Path, *pids: int) -> None:
         """The old kernel and its job ended, its outbox dropped unreplayed."""
         deadline = time.monotonic() + 15
         while any(alive(pid) for pid in pids) and time.monotonic() < deadline:
@@ -293,7 +296,7 @@ class ProtocolSkewTests(Swaps):
             ).fetchone()
         self.assertEqual(left, 0)
 
-    def test_another_protocol_swaps_past_live_jobs_and_drops_the_outbox(self):
+    def test_another_protocol_swaps_past_live_jobs_and_drops_the_outbox(self) -> None:
         kernel, job = self.start()
         marker = self.restart_current()
         swapped, prompt = self.probe()
@@ -309,13 +312,13 @@ class ProtocolSkewTests(Swaps):
 
     @exclusive
     @exclusive
-    def test_a_bundle_out_of_step_with_the_daemon_refuses_to_boot(self):
+    def test_a_bundle_out_of_step_with_the_daemon_refuses_to_boot(self) -> None:
         """A python bundle on another protocol than the daemon's own makes
         every fresh kernel stale at birth: the boot fails and says why, to the
         cell that needed it, instead of swapping one fresh kernel for another
         forever."""
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             launcher, bundle = editable_daemon(app.root)
             app.env["ALBEDO_DAEMON"] = str(launcher)
             link = bundle / "albedo_link.py"
@@ -335,7 +338,9 @@ class ProtocolSkewTests(Swaps):
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             self.assertEqual(json.load(response)["kernel"]["state"], "none")
 
-    def test_another_protocol_whose_snapshot_fails_is_swapped_carrying_nothing(self):
+    def test_another_protocol_whose_snapshot_fails_is_swapped_carrying_nothing(
+        self,
+    ) -> None:
         kernel, job = self.start()
         marker = self.restart_current(unsaveable=True)
         swapped, prompt = self.probe()
@@ -352,15 +357,15 @@ class ProtocolSkewTests(Swaps):
 class KernelRebuildTests(ModelCells, unittest.TestCase):
     priv: Path
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.cells = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
             return text("ok")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             launcher, self.priv = linked_daemon(app.root)
             app.env["ALBEDO_DAEMON"] = str(launcher)
 
@@ -371,7 +376,7 @@ class KernelRebuildTests(ModelCells, unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def test_a_rebuild_that_deletes_the_priv_link_leaves_kernels_starting(self):
+    def test_a_rebuild_that_deletes_the_priv_link_leaves_kernels_starting(self) -> None:
         """`gleam build` by another toolchain deletes the build tree, priv
         link included, under a daemon running from it: a kernel started then
         still boots from the bundle the link pointed at, which is also the one

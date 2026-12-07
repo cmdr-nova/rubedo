@@ -1,7 +1,11 @@
 """Offline Messages replies and recorded gateway model catalogs."""
 
+import http.server
 import json
+from collections.abc import Callable
+from typing import Any
 
+from fake_provider import Reply
 from harness import Provider
 from provider_events import messages_events
 
@@ -9,14 +13,14 @@ from provider_events import messages_events
 class Gateway(Provider):
     """Serve Messages through Provider and record model catalog requests."""
 
-    def __init__(self, script, *, catalog):
+    def __init__(self, script: Callable[..., Any], *, catalog: Any) -> None:
         super().__init__(script, catalog=catalog, chunk_size=7)
-        self.model_requests = []
-        self.catalog_status = 200
-        self.catalog_payload = None
-        self.catalog_redirect = None
+        self.model_requests: list[dict[str, Any]] = []
+        self.catalog_status: int = 200
+        self.catalog_payload: bytes | None = None
+        self.catalog_redirect: str | None = None
 
-    def _get(owner, self):
+    def _get(owner, self: http.server.BaseHTTPRequestHandler) -> None:
         with owner._lock:
             owner.model_requests.append(
                 {
@@ -42,7 +46,7 @@ class Gateway(Provider):
         self.wfile.write(payload)
 
 
-def redacted_tool(reply):
+def redacted_tool(reply: Reply) -> Reply:
     """Insert an opaque redacted block before signed thinking and a tool call."""
     arguments = json.dumps({"code": reply.value, "timeout_ms": 60000})
     events = list(messages_events(reply, arguments, "fixture-call-1", 7))
@@ -84,7 +88,7 @@ def redacted_tool(reply):
     return reply
 
 
-def cached_messages(reply, *, read=400, creation=200):
+def cached_messages(reply: Reply, *, read: int = 400, creation: int = 200) -> Reply:
     """Add cache usage to the normal fake provider Messages stream."""
     events = list(messages_events(reply, "", "unused", 7))
     events[0]["message"]["usage"].update(

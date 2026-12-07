@@ -9,6 +9,9 @@ import unittest
 import urllib.error
 import urllib.request
 import wave
+from collections.abc import Iterator
+from http.client import HTTPResponse
+from typing import Any
 
 from daemon_test import delayed_request, refused_request
 from harness import Albedo, Provider, Reply, exclusive
@@ -31,10 +34,13 @@ HISTORY = OPENING + [
 ]
 
 
-def fixture(request):
+def fixture(request: dict[str, Any]) -> Reply:
     if "messages" in request:
         if request["messages"][-1]["role"] == "tool":
-            deltas = [({"role": "assistant", "content": "ran it"}, None), ({}, "stop")]
+            deltas: list[tuple[dict[str, Any], str | None]] = [
+                ({"role": "assistant", "content": "ran it"}, None),
+                ({}, "stop"),
+            ]
         else:
             deltas = [
                 ({"role": "assistant", "reasoning_content": "hmm"}, None),
@@ -116,10 +122,10 @@ def fixture(request):
     return Reply("raw", events=events)
 
 
-def accumulate_calls(deltas):
+def accumulate_calls(deltas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The tool calls a client builds from streamed deltas: each index's first
     fragment names the call, and later ones add to its arguments."""
-    calls = {}
+    calls: dict[int, dict[str, Any]] = {}
     for delta in deltas:
         for fragment in delta.get("tool_calls", []):
             call = calls.get(fragment["index"])
@@ -137,7 +143,7 @@ def accumulate_calls(deltas):
     return [calls[index] for index in sorted(calls)]
 
 
-def read_event(response):
+def read_event(response: HTTPResponse) -> Any:
     """The next SSE data payload of a streamed response."""
     while True:
         line = response.readline()
@@ -149,7 +155,7 @@ def read_event(response):
 
 
 class ProxyTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(fixture)
         self.addCleanup(self.provider.close)
         endpoint = self.provider.url + "/v1"
@@ -209,7 +215,7 @@ class ProxyTests(unittest.TestCase):
             }
         }
 
-        def offline(app):
+        def offline(app: Albedo) -> None:
             (app.home / "models.json").write_text(json.dumps(catalog))
 
         self.app = Albedo(self.provider, providers=profiles, prepare=offline)
@@ -217,7 +223,7 @@ class ProxyTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.base = self.app.base + "/extensions/proxy/v1"
 
-    def get_models(self):
+    def get_models(self) -> HTTPResponse:
         return urllib.request.urlopen(
             urllib.request.Request(
                 self.base + "/models",
@@ -226,10 +232,12 @@ class ProxyTests(unittest.TestCase):
             timeout=10,
         )
 
-    def enable(self):
+    def enable(self) -> None:
         self.app.write_extensions({"enabled": {"proxy": True}})
 
-    def post(self, body, *, headers=None):
+    def post(
+        self, body: dict[str, Any], *, headers: dict[str, str] | None = None
+    ) -> HTTPResponse:
         request = urllib.request.Request(
             self.base + "/chat/completions",
             json.dumps(body).encode(),
@@ -241,13 +249,13 @@ class ProxyTests(unittest.TestCase):
         )
         return urllib.request.urlopen(request, timeout=30)
 
-    def sent(self):
+    def sent(self) -> tuple[str, dict[str, Any]]:
         record = self.provider.requests[-1]
         return record["path"], record["request"]
 
     # exclusive: toggles the global proxy gateway enablement
     @exclusive
-    def test_enablement_listing_and_profile_errors(self):
+    def test_enablement_listing_and_profile_errors(self) -> None:
         self.app.write_extensions({"enabled": {"proxy": False}})
         with self.assertRaises(urllib.error.HTTPError) as rejected:
             self.get_models()
@@ -286,7 +294,7 @@ class ProxyTests(unittest.TestCase):
             self.post({"model": "missing/x", "messages": OPENING})
         self.assertEqual(rejected.exception.code, 400)
 
-    def test_ingress_limits_and_origin_refuse_before_provider_work(self):
+    def test_ingress_limits_and_origin_refuse_before_provider_work(self) -> None:
         path = "/extensions/proxy/v1/chat/completions"
         for framing, expected_status, code in (
             ({"Transfer-Encoding": "identity"}, 400, "unsupported_transfer_encoding"),
@@ -320,7 +328,7 @@ class ProxyTests(unittest.TestCase):
 
     def test_authentication_precedes_body_and_authenticated_unknown_routes_keep_connection_usable(  # noqa: E501
         self,
-    ):
+    ) -> None:
         for method, path, expected_status in (
             ("GET", "/extensions/proxy/v1/models", 401),
             ("GET", "/extensions/proxy/v1/missing", 401),
@@ -345,7 +353,7 @@ class ProxyTests(unittest.TestCase):
                     )
 
     @exclusive
-    def test_anonymous_proxy_requires_explicit_operator_opt_in(self):
+    def test_anonymous_proxy_requires_explicit_operator_opt_in(self) -> None:
         self.enable()
         with self.assertRaises(urllib.error.HTTPError) as rejected:
             urllib.request.urlopen(self.base + "/models", timeout=10)
@@ -378,7 +386,7 @@ class ProxyTests(unittest.TestCase):
             self.app.restart()
             self.base = self.app.base + "/extensions/proxy/v1"
 
-    def get_model(self, id):
+    def get_model(self, id: str) -> HTTPResponse:
         return urllib.request.urlopen(
             urllib.request.Request(
                 self.base + "/models/" + id,
@@ -387,7 +395,7 @@ class ProxyTests(unittest.TestCase):
             timeout=10,
         )
 
-    def test_listing_and_lookup_name_each_models_efforts(self):
+    def test_listing_and_lookup_name_each_models_efforts(self) -> None:
         with self.get_models() as response:
             listed = {model["id"]: model for model in json.load(response)["data"]}
         think = listed[f"{self.think}/m-think"]
@@ -403,11 +411,11 @@ class ProxyTests(unittest.TestCase):
             "unknown model", json.load(rejected.exception)["error"]["message"]
         )
 
-    def test_client_disconnect_cancels_idle_upstream(self):
+    def test_client_disconnect_cancels_idle_upstream(self) -> None:
         disconnected = threading.Event()
         requested = threading.Event()
 
-        def hang(_request):
+        def hang(_request: dict[str, Any]) -> Reply:
             requested.set()
             return Reply("raw", hang=True, disconnected=disconnected)
 
@@ -419,7 +427,7 @@ class ProxyTests(unittest.TestCase):
             self.assertTrue(requested.wait(10))
         self.assertTrue(disconnected.wait(10), "upstream socket stayed open")
 
-    def test_streamed_chat_deltas_usage_and_provider_routing(self):
+    def test_streamed_chat_deltas_usage_and_provider_routing(self) -> None:
         with self.post(
             {
                 "model": self.chat,
@@ -466,12 +474,14 @@ class ProxyTests(unittest.TestCase):
 
     # exclusive: restarts the daemon to show the saved turn outlives it
     @exclusive
-    def test_streamed_call_arguments_arrive_before_the_turn_ends_and_replay(self):
+    def test_streamed_call_arguments_arrive_before_the_turn_ends_and_replay(
+        self,
+    ) -> None:
         self.enable()
         held = threading.Event()
         released = threading.Event()
 
-        def stalled():
+        def stalled() -> Iterator[dict[str, Any]]:
             for chunk, reason in [
                 ({"role": "assistant", "reasoning_content": "hmm"}, None),
                 (
@@ -559,7 +569,7 @@ class ProxyTests(unittest.TestCase):
                 self.assertEqual(assistant["tool_calls"][0]["id"], "call-1")
                 self.assertEqual(sent["messages"][-1]["tool_call_id"], "call-1")
 
-    def test_audio_parts_reach_the_provider_as_input_audio(self):
+    def test_audio_parts_reach_the_provider_as_input_audio(self) -> None:
         clip = io.BytesIO()
         with wave.open(clip, "wb") as out:
             out.setnchannels(1)
@@ -590,7 +600,7 @@ class ProxyTests(unittest.TestCase):
         [audio] = [part for part in parts if part["type"] == "input_audio"]
         self.assertEqual(audio["input_audio"], {"data": wav, "format": "wav"})
 
-    def test_response_state_round_trips_only_to_originating_profile(self):
+    def test_response_state_round_trips_only_to_originating_profile(self) -> None:
         ask = [{"role": "user", "content": "call a tool"}]
         with self.post(
             {"model": self.resp, "messages": ask, "tools": TOOLS}

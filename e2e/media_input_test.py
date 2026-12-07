@@ -23,6 +23,7 @@ import threading
 import time
 import unittest
 import urllib.error
+from collections.abc import Callable
 from typing import Any
 
 from _imagegen_support import png
@@ -30,6 +31,7 @@ from fake_provider import error
 from harness import (
     Albedo,
     Provider,
+    Reply,
     cell_result,
     exclusive_class,
     operation_id,
@@ -186,7 +188,9 @@ def inline(request: dict[str, Any]) -> list[tuple[str, str]]:
 
 @exclusive_class
 class MediaInputTests(unittest.TestCase):
-    def start(self, model: str, script) -> tuple[Albedo, Provider]:
+    def start(
+        self, model: str, script: Callable[[dict[str, Any]], Reply]
+    ) -> tuple[Albedo, Provider]:
         provider = Provider(
             script, catalog={"data": [{"id": model_id} for model_id in MODALITIES]}
         )
@@ -253,7 +257,7 @@ class MediaInputTests(unittest.TestCase):
             headers={"If-Match": etag},
         ).close()
 
-    def attach(self, app: Albedo, session: str, mime: str, data: str):
+    def attach(self, app: Albedo, session: str, mime: str, data: str) -> Any:
         return app.api(
             f"/sessions/{session}/inputs/{operation_id()}",
             {
@@ -264,7 +268,9 @@ class MediaInputTests(unittest.TestCase):
             method="PUT",
         )
 
-    def upload(self, app: Albedo, session: str, upload: str, mime: str, data: bytes):
+    def upload(
+        self, app: Albedo, session: str, upload: str, mime: str, data: bytes
+    ) -> Any:
         return app.api(
             f"/sessions/{session}/uploads/{upload}",
             data,
@@ -272,14 +278,16 @@ class MediaInputTests(unittest.TestCase):
             headers={"Content-Type": mime},
         )
 
-    def send(self, app: Albedo, session: str, words: str, upload: str):
+    def send(self, app: Albedo, session: str, words: str, upload: str) -> Any:
         return app.api(
             f"/sessions/{session}/inputs/{operation_id()}",
             {"kind": "message", "text": words, "images": [{"upload": upload}]},
             method="PUT",
         )
 
-    def send_all(self, app: Albedo, session: str, words: str, uploads: list[str]):
+    def send_all(
+        self, app: Albedo, session: str, words: str, uploads: list[str]
+    ) -> Any:
         return app.api(
             f"/sessions/{session}/inputs/{operation_id()}",
             {
@@ -290,12 +298,12 @@ class MediaInputTests(unittest.TestCase):
             method="PUT",
         )
 
-    def refusal(self, call) -> tuple[int, str]:
+    def refusal(self, call: Callable[[], Any]) -> tuple[int, str]:
         with self.assertRaises(urllib.error.HTTPError) as refused:
             call().close()
         return refused.exception.code, json.load(refused.exception)["code"]
 
-    def problem(self, call) -> dict[str, Any]:
+    def problem(self, call: Callable[[], Any]) -> dict[str, Any]:
         with self.assertRaises(urllib.error.HTTPError) as refused:
             call().close()
         return {"status": refused.exception.code, **json.load(refused.exception)}
@@ -311,7 +319,7 @@ class MediaInputTests(unittest.TestCase):
         behind a running turn."""
         started, release = threading.Event(), threading.Event()
 
-        def hold(request: dict[str, Any]):
+        def hold(request: dict[str, Any]) -> Reply:
             started.set()
             release.wait(timeout=30)
             return text("ok")
@@ -341,7 +349,7 @@ class MediaInputTests(unittest.TestCase):
         with app.api(f"/sessions/{session}/media") as response:
             return json.load(response)
 
-    def shake(self, app: Albedo, session: str, media: str):
+    def shake(self, app: Albedo, session: str, media: str) -> Any:
         return app.api(
             f"/sessions/{session}/media/shake", {"media": media}, method="POST"
         )
@@ -1430,7 +1438,7 @@ class MediaInputTests(unittest.TestCase):
         started, release = threading.Event(), threading.Event()
         attempts = []
 
-        def script(request: dict[str, Any]):
+        def script(request: dict[str, Any]) -> Reply:
             attempts.append(request)
             if len(attempts) == 1:
                 started.set()

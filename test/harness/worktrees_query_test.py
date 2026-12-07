@@ -47,18 +47,24 @@ class Stub:
     """The host's `worktrees.list`, answering `listed` and keeping what it was
     asked."""
 
-    def __init__(self, listed):
+    def __init__(self, listed: dict[str, Any]) -> None:
         self.listed = listed
-        self.asked = []
+        self.asked: list[tuple[str, dict[str, Any]]] = []
 
-    async def __call__(self, name, arguments):
+    async def __call__(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         self.asked.append((name, arguments))
         return self.listed
 
 
-def expected(items, owners, query, kind, repo):
+def expected(
+    items: list[dict[str, Any]],
+    owners: dict[str, dict[str, str]],
+    query: str,
+    kind: str | None,
+    repo: str | None,
+) -> list[str]:
     """The documented filters, applied one at a time."""
-    kept = []
+    kept: list[str] = []
     for item in items:
         if kind is not None and item["kind"].lower() != kind.lower():
             continue
@@ -93,8 +99,13 @@ class WorktreeQueryTest(unittest.TestCase):
         st.none() | st.sampled_from(["albedo", "OTHER", "nowhere"]),
     )
     def test_query_keeps_exactly_the_worktrees_every_filter_matches(
-        self, items, owners, query, kind, repo
-    ):
+        self,
+        items: list[dict[str, Any]],
+        owners: dict[str, dict[str, str]],
+        query: str,
+        kind: str | None,
+        repo: str | None,
+    ) -> None:
         stub = Stub({"worktrees": items, "sessions": owners})
         worktrees.host = stub
         found = asyncio.run(worktrees.worktrees.query(query, kind=kind, repo=repo))
@@ -110,7 +121,7 @@ class WorktreeQueryTest(unittest.TestCase):
         if repo is not None:
             self.assertTrue(stub.asked[0][1].get("all"))
 
-    def test_spawn_refuses_a_worktree_that_is_not_a_worktree_or_bool(self):
+    def test_spawn_refuses_a_worktree_that_is_not_a_worktree_or_bool(self) -> None:
         for bad in ("bad", 1, {"id": "wt-1"}):
             with self.assertRaises(TypeError) as refused:
                 agents._worktree_arg(bad)

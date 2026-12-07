@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from _transfer_support import (
     activate,
@@ -25,7 +26,9 @@ from _transfer_support import (
 )
 from harness import (
     Albedo,
+    Daemon,
     Provider,
+    Reply,
     operation_id,
     peer_daemon,
     python,
@@ -37,12 +40,18 @@ REMINDER = "Before you finish, these checklist items are still open"
 MOVED = "Its open checklist items came with it"
 
 
-def answer(daemon, method, path, body=None, headers=None):
+def answer(
+    daemon: Daemon,
+    method: str,
+    path: str,
+    body: Any = None,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     with daemon.api(path, body, method=method, headers=headers) as response:
         return json.load(response)
 
 
-def outputs(history):
+def outputs(history: dict[str, Any]) -> list[str]:
     """What each python cell of a session printed, oldest first."""
     return [
         json.loads(part["value"])["output"]
@@ -54,11 +63,11 @@ def outputs(history):
 
 
 class ChecklistTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         # Marker in the user's words -> the cell the model answers with.
         self.cells = {}
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("type") == "function_call_output":
                 return text("done")
@@ -76,23 +85,23 @@ class ChecklistTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def session(self):
+    def session(self) -> str:
         session = self.app.session()
         self.app.patch_session(
             session, {"selection": {"extensions": {"checklist": True}}}
         )
         return session
 
-    def say(self, session, words):
+    def say(self, session: str, words: str) -> None:
         self.app.prompt(session, words).close()
         self.app.idle(session)
 
-    def said(self, session, words):
+    def said(self, session: str, words: str) -> str:
         """What the cell the model ran for `words` printed."""
         self.say(session, words)
         return outputs(self.app.history(session))[-1]
 
-    def user_texts(self):
+    def user_texts(self) -> list[str]:
         """Every user message the provider was sent, as JSON text."""
         return [
             json.dumps(item.get("content", ""))
@@ -101,7 +110,7 @@ class ChecklistTests(unittest.TestCase):
             if item.get("role") == "user"
         ]
 
-    def stored(self, home, session):
+    def stored(self, home: Path, session: str) -> list[tuple[str, int]]:
         path = home / "albedo.sqlite"
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
             return db.execute(
@@ -109,7 +118,7 @@ class ChecklistTests(unittest.TestCase):
                 (session,),
             ).fetchall()
 
-    def test_the_model_keeps_its_checklist_from_python(self):
+    def test_the_model_keeps_its_checklist_from_python(self) -> None:
         self.cells = {
             "add two": (
                 "a = await checklist.add('rerun the flaky test')\n"
@@ -143,7 +152,7 @@ class ChecklistTests(unittest.TestCase):
             [("rerun the flaky test", 1), ("bump the version", 0)],
         )
 
-    def test_open_items_hold_the_turn_once(self):
+    def test_open_items_hold_the_turn_once(self) -> None:
         self.cells = {"remember": "await checklist.add('wait for CI')"}
         session = self.session()
         self.say(session, "remember to wait")
@@ -154,7 +163,7 @@ class ChecklistTests(unittest.TestCase):
         # the item is still open, but the hook lets the turn end.
         self.assertEqual(len(self.provider.requests), 3)
 
-    def test_the_command_asks_the_model_to_add_an_item(self):
+    def test_the_command_asks_the_model_to_add_an_item(self) -> None:
         self.cells = {"then carry on:": "await checklist.add('update the changelog')"}
         session = self.session()
         with self.app.api(
@@ -179,7 +188,7 @@ class ChecklistTests(unittest.TestCase):
             self.stored(self.app.home, session), [("update the changelog", 0)]
         )
 
-    def test_deleting_a_session_deletes_its_items(self):
+    def test_deleting_a_session_deletes_its_items(self) -> None:
         self.cells = {"remember": "await checklist.add('a doomed item')"}
         session = self.session()
         kept = self.session()
@@ -187,11 +196,12 @@ class ChecklistTests(unittest.TestCase):
         self.say(kept, "remember that")
         self.assertEqual(len(self.stored(self.app.home, session)), 1)
         outcome = self.app.delete_tree(session)
+        assert outcome is not None
         self.assertEqual(outcome["state"], "complete", outcome)
         self.assertEqual(self.stored(self.app.home, session), [])
         self.assertEqual(self.stored(self.app.home, kept), [("a doomed item", 0)])
 
-    def test_items_move_with_their_session(self):
+    def test_items_move_with_their_session(self) -> None:
         target = self.target()
         destination = Path(tempfile.mkdtemp(prefix="moved-", dir=target.root))
         self.cells = {
@@ -236,7 +246,9 @@ class ChecklistTests(unittest.TestCase):
         self.assertIn("pack the bags", note)
         self.assertNotIn("book the train", note)
 
-    def test_stopping_hook_after_end_turn_resets_quiet_state_for_next_step(self):
+    def test_stopping_hook_after_end_turn_resets_quiet_state_for_next_step(
+        self,
+    ) -> None:
         session = self.session()
         self.cells = {"seed": "await checklist.add('open item')"}
         self.say(session, "seed item")
@@ -244,7 +256,7 @@ class ChecklistTests(unittest.TestCase):
         calls = []
         previous = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             calls.append(request)
             last = request["input"][-1]
             said = json.dumps(last.get("content", ""))
@@ -272,11 +284,11 @@ class ChecklistTests(unittest.TestCase):
 
     # ---- the move ---------------------------------------------------------
 
-    def target(self):
+    def target(self) -> Daemon:
         profile = self.app.profile
         url = self.provider.url
 
-        def configure(daemon):
+        def configure(daemon: Daemon) -> None:
             config = {
                 "providers": {
                     profile: {
@@ -293,7 +305,7 @@ class ChecklistTests(unittest.TestCase):
 
         return peer_daemon("checklist-target", prepare=configure)
 
-    def target_session(self, target, workspace):
+    def target_session(self, target: Daemon, workspace: Path | str) -> str:
         session = operation_id()
         answer(
             target,
@@ -319,10 +331,10 @@ class ChecklistTests(unittest.TestCase):
         )
         return session
 
-    def history_on(self, target, session):
+    def history_on(self, target: Daemon, session: str) -> dict[str, Any]:
         return answer(target, "GET", f"/sessions/{session}/history")
 
-    def say_on(self, target, session, words):
+    def say_on(self, target: Daemon, session: str, words: str) -> None:
         answer(
             target,
             "PUT",
@@ -331,7 +343,7 @@ class ChecklistTests(unittest.TestCase):
         )
         idle(target, session, 30, f"session {session} did not settle on the target")
 
-    def move(self, target, session, destination):
+    def move(self, target: Daemon, session: str, destination: Path | str) -> None:
         """Exports `session` here, stages it into `destination` on the
         target, and activates it there, as the /cd move's transport does."""
         transfer, manifest, segments = exported(self.app.daemon, session)
@@ -342,7 +354,7 @@ class ChecklistTests(unittest.TestCase):
         activate(target, transfer)
         seen = {}
 
-        def settled():
+        def settled() -> bool:
             seen.update(import_status(target, transfer))
             # A refused activation goes back to ready, with its error.
             return seen["state"] == "active" or seen["error"] is not None

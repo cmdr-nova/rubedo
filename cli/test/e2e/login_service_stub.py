@@ -87,7 +87,7 @@ if role == "daemon" or command == "daemon-reload":
     daemon_state = root / "daemon-service-stub.json"
     record = json.loads(daemon_state.read_text()) if daemon_state.exists() else {}
 
-    def live(pid):
+    def live(pid: int | None) -> bool:
         if not pid or not same(record):
             return False
         try:

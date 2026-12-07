@@ -20,8 +20,9 @@ import tarfile
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from unittest.mock import patch
 from urllib.request import build_opener
 
@@ -50,7 +51,7 @@ scratch.claim("harness")
 
 
 class FakeHostError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code, self.message = code, message
 
@@ -79,7 +80,7 @@ FAKE_SSH = fake_ssh_path()
 notices = []  # every jobs.completed notice that reached the daemon
 
 
-async def daemon_host(method, args):
+async def daemon_host(method: str, args: dict[str, Any]) -> Any:
     if method == "jobs.completed":
         notices.append(args)
         return None
@@ -102,7 +103,7 @@ async def daemon_host(method, args):
 
 
 class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         remote.configured.clear()
         remote.connections.clear()
         remote._fallback_done.clear()
@@ -125,7 +126,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.environment.stop)
         self.addCleanup(os.chdir, ROOT)
 
-    async def asyncSetUp(self):
+    async def asyncSetUp(self) -> None:
         self.loop = asyncio.get_running_loop()
         self.events = []
         self.api = PythonApi(
@@ -144,10 +145,10 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         remote.setup(self.api)
         self.remote = remote.Remote()
 
-    async def connect(self, **kwargs):
+    async def connect(self, **kwargs: Any) -> remote.RemoteConnection:
         return await self.remote.connect(python=sys.executable, **kwargs)
 
-    async def test_an_idle_connection_closes_its_channel_and_reader(self):
+    async def test_an_idle_connection_closes_its_channel_and_reader(self) -> None:
         with patch.dict(os.environ, {"ALBEDO_REMOTE_IDLE_SECONDS": "1"}):
             connection = await self.connect(modules=["run"])
         self.addAsyncCleanup(connection.close)
@@ -155,11 +156,12 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(asyncio.shield(connection._idle_watch), 10)
         self.assertTrue(connection.closed)
         self.assertNotIn(connection, remote.connections)
+        assert connection._process is not None
         self.assertIsNotNone(connection._process.returncode)
         with self.assertRaisesRegex(remote.RemoteError, "minutes idle.*connect again"):
             connection.run("echo", "do not run")
 
-    async def test_reader_exits_fail_handshake_and_calls(self):
+    async def test_reader_exits_fail_handshake_and_calls(self) -> None:
         frames = [
             [],
             None,
@@ -223,7 +225,9 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(subprocess.check_output([path]), b"staged-uv\n")
             self.assertEqual(fetch.call_count, 2)
 
-    def reader_connection(self):
+    def reader_connection(
+        self,
+    ) -> tuple[remote.RemoteConnection, asyncio.StreamReader, asyncio.Future[Any]]:
         connection = remote.RemoteConnection({"host": "loopback"})
         stream = asyncio.StreamReader()
         connection._stdout = stream
@@ -232,7 +236,13 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         connection._pending["call"] = call
         return connection, stream, call
 
-    async def assert_reader_lost(self, connection, call, *, cancel=False):
+    async def assert_reader_lost(
+        self,
+        connection: remote.RemoteConnection,
+        call: asyncio.Future[Any],
+        *,
+        cancel: bool = False,
+    ) -> None:
         reader = self.loop.create_task(connection._read_frames())
         if cancel:
             await asyncio.sleep(0)
@@ -241,20 +251,23 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(reader, 1)
         else:
             await asyncio.wait_for(reader, 1)
+        assert connection._handshake is not None
         with self.assertRaises(remote.RemoteBootError):
             await asyncio.wait_for(connection._handshake, 1)
         with self.assertRaises(remote.RemoteLost):
             await asyncio.wait_for(call, 1)
         self.assertTrue(connection.closed)
 
-    async def test_cancellation_and_unexpected_reader_errors_fail_futures(self):
+    async def test_cancellation_and_unexpected_reader_errors_fail_futures(self) -> None:
         connection, _, call = self.reader_connection()
         await self.assert_reader_lost(connection, call, cancel=True)
         connection, stream, call = self.reader_connection()
         stream.set_exception(RuntimeError("unexpected read failure"))
         await self.assert_reader_lost(connection, call)
 
-    async def test_ignored_events_and_extra_fields_allow_a_following_reply(self):
+    async def test_ignored_events_and_extra_fields_allow_a_following_reply(
+        self,
+    ) -> None:
         connection, stream, call = self.reader_connection()
         frames = [
             {"type": "trace", "id": "cell", "trace": None},
@@ -275,9 +288,10 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         stream.feed_eof()
         await asyncio.wait_for(connection._read_frames(), 1)
         self.assertEqual((await call)["value"], [None, True, {"x": 1}])
+        assert connection._handshake is not None
         self.assertEqual((await connection._handshake)["type"], "ready")
 
-    def test_host_defaults_preserve_target_precedence(self):
+    def test_host_defaults_preserve_target_precedence(self) -> None:
         defaults = {
             "host": "settings-host",
             "remoteCwd": "/remote",
@@ -484,7 +498,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(dill.with_suffix(".broken").exists())
         self.assertEqual(probe()["executable"], repaired["executable"])
 
-    async def test_a_host_that_needs_a_sign_in_names_the_command_for_it(self):
+    async def test_a_host_that_needs_a_sign_in_names_the_command_for_it(self) -> None:
         locked = Path(tempfile.mkdtemp(prefix="albedo-locked-ssh-")) / "ssh"
         locked.write_text(
             "#!/bin/sh\necho 'box: Permission denied (publickey).' >&2\nexit 255\n"
@@ -500,7 +514,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ssh -M -fN -o ControlPath=", message)
         self.assertIn(" ssh://box:2222`", message)
 
-    async def test_connect_boots_the_kernel_and_answers_every_tool(self):
+    async def test_connect_boots_the_kernel_and_answers_every_tool(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         self.assertIn("kernel", repr(rem))
@@ -532,7 +546,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         ending = await job.stop  # awaiting an uncalled method runs it
         self.assertTrue(ending.gone)
 
-    async def test_a_job_awaited_here_does_not_wake_the_session(self):
+    async def test_a_job_awaited_here_does_not_wake_the_session(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         # The await crosses a round trip after the call's own reply; over a slow
@@ -540,7 +554,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         # idle session a backgrounded cell's waiting loop leaves behind.
         send = rem._send
 
-        async def slow_link(frame):
+        async def slow_link(frame: dict[str, Any]) -> None:
             if frame.get("await"):
                 await asyncio.sleep(0.5)
             await send(frame)
@@ -562,7 +576,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("rem.output.read(", notice["text"])
         self.assertNotIn("jobs[", notice["text"])
 
-    async def test_an_await_cut_short_leaves_the_job_waking_the_session(self):
+    async def test_an_await_cut_short_leaves_the_job_waking_the_session(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         # A cell deadline cancels the await here; the interrupt must reach the
@@ -581,7 +595,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         [notice] = notices
         self.assertEqual([fact["id"] for fact in notice["jobs"]], [job.id])
 
-    async def test_a_call_that_fails_unawaited_says_so_on_its_reference(self):
+    async def test_a_call_that_fails_unawaited_says_so_on_its_reference(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         # Left to wake the session, a job that never started must not look
@@ -601,7 +615,9 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         ):
             await job
 
-    async def test_a_file_larger_than_a_command_line_writes_and_reads_back(self):
+    async def test_a_file_larger_than_a_command_line_writes_and_reads_back(
+        self,
+    ) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         # Past macOS's whole ARG_MAX and Linux's 128 KiB per argument, so the
@@ -614,7 +630,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(await rem.read("big.lock"), content)
 
-    async def test_binary_stdin_and_bytes_writes_cross_intact(self):
+    async def test_binary_stdin_and_bytes_writes_cross_intact(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         # Vent 9: bytes arguments crossed as {"__bytes__": b64} markers that
@@ -649,7 +665,9 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         # U+FFFD text and the model fell back to base64 through a capped read.
         self.assertEqual(await rem.read("blob.bin"), blob)
 
-    async def test_awaiting_a_non_awaitable_remote_object_keeps_its_reference(self):
+    async def test_awaiting_a_non_awaitable_remote_object_keeps_its_reference(
+        self,
+    ) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         # Vent 9: awaiting a call whose result is a live, non-awaitable object
@@ -663,7 +681,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         found = await live.get(job.id)  # a method call on the live object
         self.assertEqual(found.exit_code, 0)
 
-    async def test_an_unsettled_reference_argument_resolves_in_order(self):
+    async def test_an_unsettled_reference_argument_resolves_in_order(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         # Vent 9, the argument form: a reference still in flight crossed as
@@ -676,7 +694,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(consumer.exit_code, 0)
         self.assertEqual(consumer.tail().strip(), "pending-arg-fed")
 
-    async def test_session_tools_relay_to_this_daemon(self):
+    async def test_session_tools_relay_to_this_daemon(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         items = await rem.work.list()
@@ -685,7 +703,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             await rem.work.get(99)
         self.assertEqual(raised.exception.ename, "WorkError")
 
-    async def test_remote_jobs_pipe_and_read_lines_like_local_ones(self):
+    async def test_remote_jobs_pipe_and_read_lines_like_local_ones(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
 
@@ -701,7 +719,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job.tail(lines=1).split(), ["2", "b"])
         self.assertEqual((await job.head(lines=1)).split(), ["1", "a"])
 
-    async def test_a_whole_read_of_control_bytes_crosses_whole(self):
+    async def test_a_whole_read_of_control_bytes_crosses_whole(self) -> None:
         # A whole read is at most 1 MiB, but JSON escapes a control byte to
         # six: 1 MiB of them was refused as over the remote result ceiling,
         # though the same read works locally.
@@ -715,14 +733,14 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         await job
         self.assertEqual(await job.read(), "\x00" * 1048575)
 
-    async def test_a_job_read_through_text_knows_how_it_ended(self):
+    async def test_a_job_read_through_text_knows_how_it_ended(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         job = rem.run(sys.executable, "-c", "print('out'); raise SystemExit(3)")
         self.assertEqual(await job.text(check=False), "out\n")
         self.assertEqual(job.exit_code, 3)
 
-    async def test_a_cells_running_remote_jobs_are_named_for_its_cancel(self):
+    async def test_a_cells_running_remote_jobs_are_named_for_its_cancel(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         remote.current_cell = lambda: "cell-1"
@@ -737,7 +755,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(remote.cell_jobs("cell-2"), [])
         await job.stop()
 
-    async def test_a_kernel_that_cannot_boot_degrades_with_a_warning(self):
+    async def test_a_kernel_that_cannot_boot_degrades_with_a_warning(self) -> None:
         warning = io.StringIO()
         with contextlib.redirect_stdout(warning):
             rem = await self.connect(modules=["definitely-not-a-module"])
@@ -779,7 +797,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         tools = await rem.tools()
         self.assertIn("degraded", tools)
 
-    async def test_stop_remote_job_routes_to_connection_and_resolves(self):
+    async def test_stop_remote_job_routes_to_connection_and_resolves(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         job = rem.run(sys.executable, "-c", "import time; time.sleep(60)")
@@ -796,7 +814,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.05)
         self.assertNotIn(job.id, rem._live)
 
-    async def job_book(self, **request):
+    async def job_book(self, **request: Any) -> dict[str, Any]:
         """What the daemon's job_list or job_read gets back with only this
         plugin's jobs in the book."""
         answers = []
@@ -813,7 +831,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(record["state"], ("running", "exited"))
         return answer
 
-    async def test_remote_kernel_jobs_are_in_the_job_book(self):
+    async def test_remote_kernel_jobs_are_in_the_job_book(self) -> None:
         rem = await self.connect()
         self.addCleanup(rem.close)
         remote.current_cell = lambda: "cell-1"
@@ -839,9 +857,9 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(missing["code"], "not_found")
         await running.stop()
 
-    async def test_a_silent_host_never_holds_the_job_book(self):
+    async def test_a_silent_host_never_holds_the_job_book(self) -> None:
         connection, stream, _ = self.reader_connection()
-        connection._stdin = SilentPipe()
+        connection._stdin = cast("Any", SilentPipe())
         remote.connections.append(connection)
         reader = self.loop.create_task(connection._read_frames())
         self.addCleanup(reader.cancel)
@@ -869,7 +887,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             connection._used_at, used, "watching jobs is not using the link"
         )
 
-    async def test_ssh_command_mode_jobs_are_in_the_job_book(self):
+    async def test_ssh_command_mode_jobs_are_in_the_job_book(self) -> None:
         rem = await self.connect(modules=["definitely-not-a-module"])
         self.addCleanup(rem.close)
         running = rem.run(sys.executable, "-c", "import time; time.sleep(60)")
@@ -884,11 +902,11 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page["text"], "degraded-book\n")
         await running.stop()
 
-    async def test_stop_remote_job_unknown_returns_none(self):
+    async def test_stop_remote_job_unknown_returns_none(self) -> None:
         result = await remote.stop_remote_job("unknown-id")
         self.assertIsNone(result)
 
-    async def test_lost_connection_clears_live_jobs_and_connections(self):
+    async def test_lost_connection_clears_live_jobs_and_connections(self) -> None:
         connection, stream, call = self.reader_connection()
         remote.connections.append(connection)
         start = {
@@ -920,7 +938,9 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fact["host"], "loopback")
         self.assertIn("ghost-job", notices[0]["text"])
 
-    async def test_a_reference_on_a_lost_connection_says_so_instead_of_running(self):
+    async def test_a_reference_on_a_lost_connection_says_so_instead_of_running(
+        self,
+    ) -> None:
         connection, stream, call = self.reader_connection()
         reference = remote.RemoteRef(connection, handle="h")
         connection._mirrors["h"] = {
@@ -933,7 +953,7 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(remote.RemoteLost):
             reference.poll()
 
-    async def test_stop_remote_job_fallback_job_stops_locally(self):
+    async def test_stop_remote_job_fallback_job_stops_locally(self) -> None:
         rem = await self.connect(modules=["definitely-not-a-module"])
         self.addCleanup(rem.close)
         job = rem.run(sys.executable, "-c", "import time; time.sleep(60)")
@@ -949,7 +969,9 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(job.id, remote._fallback_live)
 
 
-async def outcome(call, *args, **kwargs) -> tuple[str, object]:
+async def outcome(
+    call: Callable[..., Any], *args: Any, **kwargs: Any
+) -> tuple[str, object]:
     """What a job read gave: its value, or the kind of error it refused with."""
     try:
         value = call(*args, **kwargs)
@@ -1044,7 +1066,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
     outcomes. The host is this machine through a loopback ssh."""
 
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         cls.home = tempfile.mkdtemp(prefix="albedo-remote-home-")
         cls.workspace = Path(tempfile.mkdtemp(prefix="albedo-remote-ws-"))
         environment = patch.dict(
@@ -1100,7 +1122,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         }
 
     @classmethod
-    def run_async(cls, coroutine):
+    def run_async(cls, coroutine: Any) -> Any:
         return cls.loop.run_until_complete(coroutine)
 
     def written(self, data: bytes) -> str:
@@ -1108,10 +1130,17 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         path.write_bytes(data)
         return str(path)
 
-    async def observe(self, job, data, reads, previews, label):
+    async def observe(
+        self,
+        job: Any,
+        data: bytes,
+        reads: list[tuple[int, int]],
+        previews: list[tuple[str, int, int | None]],
+        label: str,
+    ) -> dict[str, Any]:
         await job
         saved = Path(await job.save(str(self.workspace / f"saved-{label}")))
-        observed = {
+        observed: dict[str, Any] = {
             "exit": (job.exit_code, job.timed_out),
             "saved": (await asyncio.to_thread(saved.read_bytes)) == data,
             "whole": await outcome(job.read),
@@ -1128,15 +1157,21 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
 
     @settings(max_examples=hypothesis_profiles.cases(15))
     @given(outputs, st.integers(0, 255), reads, previews)
-    def test_a_job_reads_the_same_wherever_it_ran(self, data, code, reads, previews):
+    def test_a_job_reads_the_same_wherever_it_ran(
+        self,
+        data: bytes,
+        code: int,
+        reads: list[tuple[int, int]],
+        previews: list[tuple[str, int, int | None]],
+    ) -> None:
         program = (
             "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read());"
             " sys.stdout.flush(); sys.exit(int(sys.argv[2]))"
         )
         path = self.written(data)
 
-        async def case():
-            seen = {}
+        async def case() -> dict[str, dict[str, Any]]:
+            seen: dict[str, dict[str, Any]] = {}
             for label, start in self.starts.items():
                 job = start(sys.executable, "-c", program, path, str(code))
                 seen[label] = await self.observe(job, data, reads, previews, label)
@@ -1156,8 +1191,8 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         st.binary(max_size=200),
     )
     def test_a_pipeline_ends_the_same_wherever_it_ran(
-        self, data, upstream, downstream, stdin
-    ):
+        self, data: bytes, upstream: int, downstream: int, stdin: bytes
+    ) -> None:
         producer = (
             "import sys; sys.stdin.buffer.read();"
             " sys.stdout.buffer.write(open(sys.argv[1], 'rb').read());"
@@ -1169,8 +1204,8 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         )
         path = self.written(data)
 
-        async def case():
-            seen = {}
+        async def case() -> dict[str, dict[str, Any]]:
+            seen: dict[str, dict[str, Any]] = {}
             for label in ("local", "remote"):
                 start = self.starts[label]
                 job = start(
@@ -1191,14 +1226,14 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         self.assertTrue(seen["local"]["saved"])
         self.assertEqual(seen["remote"], seen["local"])
 
-    def test_a_late_pipe_refuses_past_the_replay_limit_wherever_it_ran(self):
+    def test_a_late_pipe_refuses_past_the_replay_limit_wherever_it_ran(self) -> None:
         program = (
             'import sys; sys.stdout.buffer.write(b"x" * (int(sys.argv[1]) - 1)'
             ' + b"\\xff")'
         )
         count = "import sys; print(len(sys.stdin.buffer.read()))"
 
-        async def case(start):
+        async def case(start: Callable[..., Any]) -> tuple[str, str]:
             exact = start(sys.executable, "-c", program, "1048576")
             await exact
             piped = await exact.pipe(sys.executable, "-c", count).text()
@@ -1217,13 +1252,13 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
                 self.assertIn("pipe replay limit", refusal)
                 self.assertIn("job.save(path)", refusal)
 
-    def test_output_past_the_disk_cap_refuses_the_same_wherever_it_ran(self):
+    def test_output_past_the_disk_cap_refuses_the_same_wherever_it_ran(self) -> None:
         # 16 MiB are kept on disk; past that, reads and saves refuse instead
         # of returning a prefix, and a save leaves its destination alone.
         program = "import sys; sys.stdout.buffer.write(b'c' * (16777216 + 1))"
         cap = 16777216
 
-        async def case(label):
+        async def case(label: str) -> dict[str, tuple[str, object]]:
             destination = self.workspace / f"kept-{label}"
             destination.write_bytes(b"keep me")
             job = self.starts[label](sys.executable, "-c", program)
@@ -1252,7 +1287,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         # another user owns would refuse every spill.
         self.assertTrue(spills.is_dir() and set(spills.iterdir()) - earlier, spills)
 
-    def test_a_pipe_attached_at_once_streams_past_retention(self):
+    def test_a_pipe_attached_at_once_streams_past_retention(self) -> None:
         # Remotely the pipes ride in the run call's frame and are attached
         # before the job's output is read, however the frames cross the
         # channel; a pipe sent on its own could arrive after 1 MiB was read.
@@ -1268,15 +1303,15 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
                 self.assertEqual(self.run_async(job.text()).strip(), "2000000")
                 self.assertEqual(whole.read_bytes(), b"s" * 2000000)
 
-    def test_a_call_chained_on_a_failed_call_fails_with_it(self):
+    def test_a_call_chained_on_a_failed_call_fails_with_it(self) -> None:
         # run() without a program refuses at once; the pipe that rode in its
         # frame must be answered with a failure, not left waiting an hour.
         job = self.rem.run().pipe("cat")
         with self.assertRaises(remote.RemoteError):
             self.run_async(asyncio.wait_for(job, 10))
 
-    def test_a_running_job_and_a_failed_rename_leave_the_destination(self):
-        async def case(label):
+    def test_a_running_job_and_a_failed_rename_leave_the_destination(self) -> None:
+        async def case(label: str) -> tuple[tuple[str, object], tuple[str, object]]:
             start = self.starts[label]
             kept = self.workspace / f"protected-{label}"
             kept.write_bytes(b"keep me")
@@ -1298,7 +1333,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         self.assertEqual(local[1][0], "refused")
         self.assertEqual(self.run_async(case("remote")), local)
 
-    def test_a_fallback_job_keeps_stdin_stderr_and_exit_status(self):
+    def test_a_fallback_job_keeps_stdin_stderr_and_exit_status(self) -> None:
         program = (
             "import hashlib, sys;"
             " print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest());"
@@ -1314,7 +1349,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
                 self.assertIn("stderr preserved", text)
                 self.assertEqual((job.exit_code, job.timed_out), (7, False))
 
-    def test_a_fallback_deadline_ends_while_a_descendant_holds_output(self):
+    def test_a_fallback_deadline_ends_while_a_descendant_holds_output(self) -> None:
         # The loopback ssh's shell leaves its sleep holding stdout after the
         # client is killed: the deadline reports the client's exit instead of
         # waiting for an end of output that never comes.
@@ -1325,11 +1360,13 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         self.assertIsNotNone(job.exit_code)
         self.assertIn("the remote command may still be running", job.tail())
 
-    def test_a_spill_reads_live_and_a_damaged_one_refuses(self):
+    def test_a_spill_reads_live_and_a_damaged_one_refuses(self) -> None:
         # Past 1 MiB a job's output goes to a spill file: pages read it while
         # the job runs, and a spill that failed, shrank or vanished refuses a
         # page or a save rather than answer short.
-        async def refuses(call, *args, message, **kwargs):
+        async def refuses(
+            call: Callable[..., Any], *args: Any, message: str, **kwargs: Any
+        ) -> None:
             try:
                 value = call(*args, **kwargs)
                 if inspect.isawaitable(value):
@@ -1350,7 +1387,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
             " sys.stdout.buffer.write(b'end'); sys.stdout.flush()"
         )
 
-        async def live_spill():
+        async def live_spill() -> None:
             live = local_run.run(sys.executable, "-c", program)
             while live.capture.seen < 2097152:  # noqa: ASYNC110  # polling subprocess output bytes
                 await asyncio.sleep(0.01)
@@ -1375,7 +1412,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
             )
             await refuses(live.save, protected, message="refusing incomplete output")
 
-        async def unopened_spill():
+        async def unopened_spill() -> None:
             blocked = self.workspace / "not-a-spill-directory"
             blocked.write_text("blocked")
             with patch.object(albedo_capture, "SPILL_DIR", str(blocked)):
@@ -1393,7 +1430,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
             )
             await refuses(failed.save, protected, message="refusing incomplete output")
 
-        async def damaged_spill(damage):
+        async def damaged_spill(damage: str) -> None:
             job = local_run.run(sys.executable, "-c", "print('s' * 2097152, end='')")
             await job
             path = captured(job).spill
@@ -1416,7 +1453,7 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
                 self.run_async(damaged_spill(damage))
         self.assertEqual(protected.read_bytes(), b"keep me")
 
-    def test_pruning_removes_only_expired_spill_files(self):
+    def test_pruning_removes_only_expired_spill_files(self) -> None:
         previous = albedo_capture.SPILL_DIR
         self.addCleanup(setattr, albedo_capture, "SPILL_DIR", previous)
         directory = Path(tempfile.mkdtemp(prefix="albedo-prune-"))

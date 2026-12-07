@@ -5,10 +5,12 @@ kernel reattached and the work carried on."""
 import json
 import unittest
 import urllib.error
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     exclusive,
     is_note,
     prompt_text,
@@ -21,7 +23,7 @@ from harness import (
 # exclusive: crashes and restarts the daemon
 @exclusive
 class KernelResetTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         cells = {
             # A live job holds the kernel through the crash, as a user's would.
             "first prompt": "job = run('sleep', '60')\nanswer = 7",
@@ -30,7 +32,7 @@ class KernelResetTests(unittest.TestCase):
             "recover kernel": "print('kernel-ready')",
         }
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("role") == "user" and not is_note(last):
                 code = cells.get(prompt_text(request))
@@ -44,20 +46,22 @@ class KernelResetTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def turn(self, session, prompt):
+    def turn(self, session: str, prompt: str) -> list[str]:
         """The notes the model saw in this turn."""
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
         return turn_notes(self.provider.requests[-1]["request"])
 
-    def outputs(self):
+    def outputs(self) -> list[str]:
         return [
             item.get("output", "")
             for item in self.provider.requests[-1]["request"]["input"]
             if item.get("type") == "function_call_output"
         ]
 
-    def test_kernel_crash_emits_one_shot_reset_notice_and_daemon_crash_reattaches(self):
+    def test_kernel_crash_emits_one_shot_reset_notice_and_daemon_crash_reattaches(
+        self,
+    ) -> None:
         app = self.app
         session = app.session(name="kernel recovery")
         self.assertEqual(self.turn(session, "first prompt"), [])

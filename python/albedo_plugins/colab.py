@@ -15,14 +15,19 @@ import shlex
 import threading
 import urllib.parse
 from pathlib import Path
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, Protocol, cast, override
 
 import albedo_proc
 import albedo_proxy
 import albedo_proxy_http
 import albedo_ssh
 from albedo_api import Host, PythonApi, Record
-from albedo_plugins.remote import RemoteError, remote
+from albedo_plugins.remote import RemoteConnection, RemoteError, remote
+
+if TYPE_CHECKING:
+    import http.client
+
+    from pydantic import ValidationError
 
 API_BASE = "https://colab.research.google.com"
 CONNECT_TIMEOUT = 60.0
@@ -79,7 +84,10 @@ class ColabInstance(Record):
         """Memory size: 'high' or 'standard'."""
         return "high" if self.get("shape") in ("high", "highmem") else "standard"
 
-    async def connect(self, **options: Any) -> Any:
+    async def connect(
+        self,
+        **options: Any,  # noqa: ANN401
+    ) -> RemoteConnection:
         """`colab.connect(self, **options)`."""
         return await connect(self, **options)
 
@@ -124,12 +132,34 @@ class ColabStatus(Record):
 _VARIANTS = {0: "CPU", 1: "GPU", 2: "TPU"}
 _SHAPES = {0: "standard", 1: "highmem"}
 
+
+class _SecretValue(Protocol):
+    def get_secret_value(self) -> str: ...
+
+
+class _RuntimeProxyPayload(Protocol):
+    url: str | None
+    token: _SecretValue | None
+    token_expires_in: int | None
+
+
+class _AssignmentPayloadProto(Protocol):
+    endpoint: str | None
+    id: str | None
+    name: str | None
+    variant: str
+    accelerator: str | None
+    shape: str
+    status: str
+    runtime_proxy_info: _RuntimeProxyPayload | None
+
+
 _models_lock = threading.Lock()
 # `(assignment, assignments, list adapter, ValidationError)` once built.
-_models_cache: tuple[Any, Any, Any, type[Exception]] | None = None
+_models_cache: tuple[Any, Any, Any, type[ValidationError]] | None = None
 
 
-def _assignment_models() -> tuple[Any, Any, Any, type[Exception]]:
+def _assignment_models() -> tuple[Any, Any, Any, type[ValidationError]]:
     """Build the assignment models on first use, once.
 
     Loading this plugin at kernel startup must not pay for Pydantic's import
@@ -229,7 +259,7 @@ def _format_loc(loc: tuple[Any, ...]) -> str:
 
 
 def _validation_error(
-    error: Any, context: str, prefix: tuple[Any, ...] = ()
+    error: ValidationError, context: str, prefix: tuple[Any, ...] = ()
 ) -> ColabError:
     # Never include input values or context: they may carry the proxy token.
     details = "; ".join(
@@ -242,7 +272,10 @@ def _validation_error(
 
 
 def _instance_from_payload(
-    payload: Any, raw: dict[str, Any], *, location: str = "endpoint"
+    payload: _AssignmentPayloadProto,
+    raw: dict[str, Any],
+    *,
+    location: str = "endpoint",
 ) -> ColabInstance:
     endpoint = payload.endpoint or payload.id or ""
     if not endpoint:
@@ -329,7 +362,7 @@ async def _request(
     query: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
     timeout: float = API_TIMEOUT,  # noqa: ASYNC109
-) -> Any:
+) -> object:
     url = f"{API_BASE}{path}?{urllib.parse.urlencode(query or {})}"
     status, body = await asyncio.to_thread(
         _send,
@@ -372,7 +405,7 @@ def _parse_instance(item: dict[str, Any]) -> ColabInstance:
     return _instance_from_payload(payload, item)
 
 
-def _parse_assignments(data: Any) -> list[ColabInstance]:
+def _parse_assignments(data: object) -> list[ColabInstance]:
     if isinstance(data, dict):
         _, assignments_payload, _, validation_error = _assignment_models()
         try:
@@ -565,7 +598,7 @@ async def connect(
     modules: list[str] | None = None,
     timeout: float = CONNECT_TIMEOUT,  # noqa: ASYNC109
     ssh_key: str | None = None,
-) -> Any:
+) -> RemoteConnection:
     """Connect `remote` to a Colab runtime and return the RemoteConnection.
 
     ssh runs `python -m albedo_ws` as its ProxyCommand, bridging stdio to the
@@ -685,7 +718,7 @@ async def _runtime_url(instance: str | ColabInstance, path: str, **query: str) -
 
 def _runtime_open(
     url: str, route: albedo_proxy.Route | None, headers: dict[str, str] | None = None
-) -> Any:
+) -> http.client.HTTPResponse:
     import urllib.error
     import urllib.request
 
@@ -706,7 +739,7 @@ def _runtime_open(
         ) from None
 
 
-def _runtime_json(url: str, route: albedo_proxy.Route | None) -> Any:
+def _runtime_json(url: str, route: albedo_proxy.Route | None) -> dict[str, Any]:
     with _runtime_open(url, route) as response:
         return json.load(response)
 

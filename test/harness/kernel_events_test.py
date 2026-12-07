@@ -74,7 +74,7 @@ class KernelEventsTest(unittest.TestCase):
             if frame["method"] == method:
                 return cast("dict[str, object]", frame["args"])
 
-    def test_the_batch_reaches_the_filter_the_cell_installed(self):
+    def test_the_batch_reaches_the_filter_the_cell_installed(self) -> None:
         done = self.kernel.execute(
             "def specs(event):\n"
             "    return event.data.get('folder') == 'specs'\n"
@@ -87,7 +87,7 @@ class KernelEventsTest(unittest.TestCase):
         self.assertEqual(kept["keep"], ["e1"])
         self.assertEqual(kept["nonce"], "n-1")
 
-    def test_a_filter_defined_in_a_cell_saves_its_source(self):
+    def test_a_filter_defined_in_a_cell_saves_its_source(self) -> None:
         done = self.kernel.execute(
             "def specs(event):\n"
             "    return event.data.get('folder') == 'specs'\n"
@@ -100,7 +100,9 @@ class KernelEventsTest(unittest.TestCase):
             "def specs(event):\n    return event.data.get('folder') == 'specs'\n",
         )
 
-    def test_a_restarted_kernel_reinstalls_the_saved_filter_at_its_next_batch(self):
+    def test_a_restarted_kernel_reinstalls_the_saved_filter_at_its_next_batch(
+        self,
+    ) -> None:
         # The daemon kept the source set_filter sent; the kernel that lost the
         # callable rebuilds it there, against names the session defined.
         self.saved["filter"] = (
@@ -112,13 +114,13 @@ class KernelEventsTest(unittest.TestCase):
         kept = self.host_call("mcp_events.decide")
         self.assertEqual(kept["keep"], ["e1"])
 
-    def test_a_saved_source_that_defines_no_function_is_reported_lost(self):
+    def test_a_saved_source_that_defines_no_function_is_reported_lost(self) -> None:
         self.saved["filter"] = "print('not a filter')\n"
         self.post()
         reported = self.host_call("mcp_events.filter_lost")
         self.assertIn("no filter", cast("str", reported["reason"]))
 
-    def test_a_batch_whose_filter_is_gone_is_reported_lost(self):
+    def test_a_batch_whose_filter_is_gone_is_reported_lost(self) -> None:
         # A restarted kernel has no filter: the daemon must be told, so it
         # pauses the subscription instead of polling into nothing.
         self.post()
@@ -126,7 +128,7 @@ class KernelEventsTest(unittest.TestCase):
         self.assertEqual(reported["id"], "sub-1")
         self.assertIn("restart", cast("str", reported["reason"]))
 
-    def test_a_filter_that_holds_the_loop_is_interrupted_at_its_deadline(self):
+    def test_a_filter_that_holds_the_loop_is_interrupted_at_its_deadline(self) -> None:
         # A synchronous filter never reaches an await, so only the kernel's
         # deadline thread can end it; the loop must be free again afterwards.
         done = self.kernel.execute(
@@ -147,7 +149,7 @@ class KernelEventsTest(unittest.TestCase):
         self.assertEqual(after["status"], "ok", after)
         self.assertEqual(after["output"], "loop is free\n")
 
-    def test_a_filter_deadline_does_not_interrupt_a_running_cell(self):
+    def test_a_filter_deadline_does_not_interrupt_a_running_cell(self) -> None:
         done = self.kernel.execute(
             "import sys\n"
             "sys.modules['albedo_plugins.mcp'].FILTER_TIMEOUT_S = 0.5\n"
@@ -169,7 +171,7 @@ class KernelEventsTest(unittest.TestCase):
             "timed out", cast("str", cast("dict[str, object]", reported)["reason"])
         )
 
-    def test_a_late_deadline_cancel_does_not_cancel_the_next_await(self):
+    def test_a_late_deadline_cancel_does_not_cancel_the_next_await(self) -> None:
         done = self.kernel.execute(
             "import sys, asyncio\n"
             "B = sys.modules['albedo_plugins.mcp']._BOUNDED\n"
@@ -190,7 +192,7 @@ class KernelEventsTest(unittest.TestCase):
         self.assertEqual(done["status"], "ok", done)
         self.assertEqual(done["output"], "survived\n")
 
-    def test_reinstall_runs_inside_the_filter_deadline(self):
+    def test_reinstall_runs_inside_the_filter_deadline(self) -> None:
         self.saved["filter"] = (
             "def specs(event, value=__import__('time').sleep(30)):\n    return True\n"
         )
@@ -202,7 +204,7 @@ class KernelEventsTest(unittest.TestCase):
         reported = self.host_call("mcp_events.filter_lost")
         self.assertIn("reinstalling", cast("str", reported["reason"]))
 
-    def test_an_event_no_plugin_handles_leaves_the_kernel_running(self):
+    def test_an_event_no_plugin_handles_leaves_the_kernel_running(self) -> None:
         self.post(name="nobody_listens")
         done = self.kernel.execute("print('still here')")
         self.assertEqual(done["status"], "ok", done)

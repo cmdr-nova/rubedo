@@ -9,8 +9,18 @@ store, so only a real daemon shows them.
 import json
 import time
 import unittest
+from typing import Any
 
-from harness import Albedo, Provider, cell_result, exclusive, latest_user, python, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    cell_result,
+    exclusive,
+    latest_user,
+    python,
+    text,
+)
 
 SECRETS = ("fixture-access-secret", "fixture-refresh-secret")
 
@@ -37,10 +47,10 @@ CELLS = {
 # exclusive: seeds global credentials
 @exclusive
 class AccountsTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.results = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             if last.get("role") == "tool":
                 self.results.append(cell_result(last["content"]))
@@ -51,7 +61,7 @@ class AccountsTest(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.store_secrets(
                 "accounts",
                 {
@@ -74,7 +84,7 @@ class AccountsTest(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def run_cell(self, prompt):
+    def run_cell(self, prompt: str) -> str:
         session = self.app.session()
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
@@ -82,11 +92,11 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(result["status"], "ok", result["output"])
         return result["output"]
 
-    def test_accounts_lists_the_account_and_no_secret(self):
+    def test_accounts_lists_the_account_and_no_secret(self) -> None:
         output = self.run_cell("list accounts")
         for secret in SECRETS:
             self.assertNotIn(secret, output)
-        account = next(
+        account: Any = next(
             (
                 entry
                 for entry in json.loads(output)
@@ -98,7 +108,7 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(account["project"], "fixture-project")
         self.assertEqual(list(account["limited_meters"]), ["claude"])
 
-    def test_files_tools_refuse_creds_json(self):
+    def test_files_tools_refuse_creds_json(self) -> None:
         output = self.run_cell("read creds")
         for secret in SECRETS:
             self.assertNotIn(secret, output)

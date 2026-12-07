@@ -7,8 +7,10 @@ import statistics
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import resources
 from compare import compare, load, print_summary
@@ -25,7 +27,7 @@ from scenarios import (
 )
 
 
-def summary(values):
+def summary(values: Sequence[float]) -> dict[str, Any]:
     middle = statistics.median(values)
     return {
         "median": middle,
@@ -34,7 +36,7 @@ def summary(values):
     }
 
 
-def slope(points):
+def slope(points: Sequence[tuple[float, float]]) -> float:
     center = statistics.mean(x for x, _ in points)
     average = statistics.mean(y for _, y in points)
     return sum((x - center) * (y - average) for x, y in points) / sum(
@@ -42,7 +44,7 @@ def slope(points):
     )
 
 
-def robust_slope(points):
+def robust_slope(points: Sequence[tuple[float, float]]) -> float:
     """Theil-Sen: the median of every pairwise slope. A binary a socket or
     cache holds across one checkpoint moves BEAM memory 130 KB for that point
     alone, which a least-squares slope over 20 points cannot ignore."""
@@ -54,7 +56,7 @@ def robust_slope(points):
     )
 
 
-def beam_kept(point):
+def beam_kept(point: dict[str, Any]) -> int:
     """BEAM memory at a checkpoint without empty process heap space, which a
     GC resizes in steps, and without binaries no process references
     (albedo_perf_probe:heap_slack/0 and owned_binary/0)."""
@@ -63,7 +65,7 @@ def beam_kept(point):
     return beam["total"] - beam.get("heap_slack", 0) - unowned
 
 
-def memory_metrics(run):
+def memory_metrics(run: dict[str, Any]) -> dict[str, Any]:
     checkpoints = run["checkpoints"]
     if not checkpoints:
         return {}
@@ -95,14 +97,16 @@ DATABASE = "home/albedo.sqlite"
 RELEASE_ATTEMPTS = 3
 
 
-def appended(point):
+def appended(point: dict[str, Any]) -> int:
     """Bytes write calls gave every file but the database, by a checkpoint."""
     return sum(
         size for path, size in point["written_files"].items() if path != DATABASE
     )
 
 
-def write_window(name, run):
+def write_window(
+    name: str, run: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """The checkpoints a scenario's writes are counted between: long after
     warm-up, idle over its hour, any other from boot to the end."""
     points = run["checkpoints"]
@@ -117,7 +121,7 @@ def write_window(name, run):
     return first, points[-1]
 
 
-def written_files(first, last):
+def written_files(first: dict[str, Any], last: dict[str, Any]) -> dict[str, int]:
     """Bytes written per file between two checkpoints."""
     changes = {
         path: size - first["written_files"].get(path, 0)
@@ -126,7 +130,7 @@ def written_files(first, last):
     return {path: size for path, size in changes.items() if size}
 
 
-def write_report(name, runs):
+def write_report(name: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
     """What the tree wrote over the scenario's window, and to which files
     (each file's median over the runs, largest first)."""
     windows = [write_window(name, run) for run in runs]
@@ -148,7 +152,7 @@ def write_report(name, runs):
     }
 
 
-def aggregate(name, runs):
+def aggregate(name: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
     memory = [memory_metrics(run) for run in runs]
     return {
         "runs": len(runs),
@@ -161,10 +165,10 @@ def aggregate(name, runs):
     }
 
 
-def warmup_retained(runs):
+def warmup_retained(runs: list[dict[str, Any]]) -> dict[str, Any]:
     """Memory after the warm-up turns minus before the first turn; not gated."""
 
-    def change(run, value):
+    def change(run: dict[str, Any], value: Callable[[dict[str, Any]], float]) -> float:
         points = {
             (point["label"], point["count"]): point for point in run["checkpoints"]
         }
@@ -177,13 +181,13 @@ def warmup_retained(runs):
     }
 
 
-def held_kernel(point, session):
+def held_kernel(point: dict[str, Any], session: str) -> dict[str, Any]:
     """The process of the kernel a session holds at a checkpoint."""
     pid = point["kernels"][session]
     return next(item for item in point["processes"] if item["pid"] == pid)
 
 
-def checkpoint_at(run, label, count):
+def checkpoint_at(run: dict[str, Any], label: str, count: int) -> dict[str, Any]:
     return next(
         p for p in run["checkpoints"] if (p["label"], p["count"]) == (label, count)
     )
@@ -195,7 +199,7 @@ def checkpoint_at(run, label, count):
 CONTEXT_WORK_MEASUREMENT = "daemon-work-v2"
 
 
-def loop_work(ready, final):
+def loop_work(ready: dict[str, Any], final: dict[str, Any]) -> tuple[int, int, float]:
     """Reductions the daemon did between two checkpoints, and the whole VM's.
 
     Both checkpoints read the counter and the clock in one probe call. The
@@ -212,7 +216,7 @@ def loop_work(ready, final):
     return daemon, total, (after["at_us"] - before["at_us"]) / 1e6
 
 
-def context_metrics(run):
+def context_metrics(run: dict[str, Any]) -> dict[str, Any]:
     """Loop cost per decimal MB of final JSON request body: memory, the daemon's
     work per cell in reductions, and milliseconds per cell."""
     ready = checkpoint_at(run, "ready", 0)
@@ -239,32 +243,32 @@ def context_metrics(run):
     return result
 
 
-def context_report(runs):
+def context_report(runs: list[dict[str, Any]]) -> dict[str, Any]:
     rows = [context_metrics(run) for run in runs]
     return {key: summary([row[key] for row in rows]) for key in rows[0]}
 
 
-def kernel_uss(run, label, count, field="uss"):
+def kernel_uss(run: dict[str, Any], label: str, count: int, field: str = "uss") -> int:
     point = checkpoint_at(run, label, count)
     session = next(iter(point["kernels"]))
     return held_kernel(point, session)[field]
 
 
-def python_anon(run, label, count):
+def python_anon(run: dict[str, Any], label: str, count: int) -> int:
     """Pss_Anon of every Python process at a checkpoint: the session's kernel
     and whatever pool (zygote, spares) it came with."""
     point = checkpoint_at(run, label, count)
     return sum(p["pss_anon"] for p in point["processes"] if p["kind"] != "daemon")
 
 
-def pool_report(runs):
+def pool_report(runs: list[dict[str, Any]]) -> dict[str, Any]:
     """Pool cost when warm, and one session kernel started cold vs adopted; not
     gated."""
 
-    def at(run, label):
+    def at(run: dict[str, Any], label: str) -> dict[str, Any]:
         return next(p for p in run["checkpoints"] if p["label"] == label)
 
-    def kernel(run, label, which):
+    def kernel(run: dict[str, Any], label: str, which: str) -> dict[str, Any]:
         item = held_kernel(at(run, label), run["pool_sessions"][which])
         return item
 
@@ -293,10 +297,10 @@ def pool_report(runs):
     }
 
 
-def derived(runs):
-    metrics = {}
+def derived(runs: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    metrics: dict[str, dict[str, Any]] = {}
 
-    def add(name, values):
+    def add(name: str, values: Sequence[float]) -> None:
         stats = summary(values)
         metrics[name] = {
             "value": stats["median"],
@@ -316,7 +320,7 @@ def derived(runs):
         # process maps the same files (another BEAM on the host moved it 8 MB).
         for label, field in (("tree_uss", "tree_uss"), ("beam", "beam")):
 
-            def value(point, field=field):
+            def value(point: dict[str, Any], field: str = field) -> float:
                 return beam_kept(point) if field == "beam" else point[field]
 
             fit = robust_slope if field == "beam" else slope
@@ -521,7 +525,7 @@ def derived(runs):
     return metrics
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mode",
@@ -569,8 +573,8 @@ def main():
     harness.snapshot_daemon()
     names = list(dict.fromkeys(args.scenario or NAMES))
     baseline = load(args.baseline) if args.baseline and not record else None
-    raw = {}
-    result = {
+    raw: dict[str, list[dict[str, Any]]] = {}
+    result: dict[str, Any] = {
         "schema": 1,
         "commit": os.environ.get("PERF_COMMIT")
         or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -618,7 +622,7 @@ def main():
             )
             started = time.monotonic()
 
-            def repetition(index, name=name):
+            def repetition(index: int, name: str = name) -> dict[str, Any]:
                 for attempt in range(1, RELEASE_ATTEMPTS + 1):
                     try:
                         return run_scenario(
@@ -631,6 +635,7 @@ def main():
                             f"  {name}: repetition {index + 1} rerun: {error}",
                             flush=True,
                         )
+                raise AssertionError("unreachable")
 
             try:
                 with ThreadPoolExecutor(max_workers=scenario_jobs) as pool:

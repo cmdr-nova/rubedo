@@ -10,7 +10,9 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / "python" / "albedo_kernel.py"
@@ -28,7 +30,9 @@ RETRY_WINDOW = 3.2  # NOTICE_RETRY plus slack; must not mistake a retry for sile
 class Owner:
     """A minimal owner that answers host calls and buffers every other frame."""
 
-    def __init__(self, modules, env=None):
+    def __init__(
+        self, modules: Sequence[str], env: Mapping[str, str] | None = None
+    ) -> None:
         self.workspace = tempfile.mkdtemp(prefix="albedo-wake-")
         environment = dict(os.environ)
         environment.update(env or {})
@@ -41,9 +45,9 @@ class Owner:
             env=environment,
             bufsize=0,
         )
-        self.buffered = []
+        self.buffered: list[dict[str, Any]] = []
 
-    def close(self):
+    def close(self) -> None:
         self.send({"type": "shutdown"})
         self.process.wait(timeout=10)
         for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
@@ -51,13 +55,13 @@ class Owner:
             stream.close()
         self.buffered.clear()
 
-    def send(self, message):
+    def send(self, message: dict[str, Any]) -> None:
         data = json.dumps(message).encode()
         assert self.process.stdin is not None
         self.process.stdin.write(struct.pack(">I", len(data)) + data)
         self.process.stdin.flush()
 
-    def recv(self, timeout=0.05):
+    def recv(self, timeout: float = 0.05) -> dict[str, Any] | None:
         """One frame, or None when the kernel stays quiet for the window.
         stdout is unbuffered: a frame read ahead into a buffer is invisible to
         select(), and would stall until the next one arrives."""
@@ -69,7 +73,7 @@ class Owner:
         assert size <= MAX_FRAME, "control frame exceeds the ceiling"
         return json.loads(self.read_exactly(size))
 
-    def read_exactly(self, size):
+    def read_exactly(self, size: int) -> bytes:
         assert self.process.stdout is not None
         data = b""
         while len(data) < size:
@@ -78,7 +82,9 @@ class Owner:
             data += chunk
         return data
 
-    def wait_for(self, predicate, timeout=10.0):
+    def wait_for(
+        self, predicate: Callable[[dict[str, Any]], Any], timeout: float = 10.0
+    ) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
         while True:
             for index, frame in enumerate(self.buffered):
@@ -94,7 +100,7 @@ class Owner:
             f"no matching frame; buffered: {[f.get('type') for f in self.buffered]}"
         )
 
-    def expect_no_call(self, method, window=RETRY_WINDOW):
+    def expect_no_call(self, method: str, window: float = RETRY_WINDOW) -> None:
         deadline = time.monotonic() + window
         while time.monotonic() < deadline:
             try:
@@ -106,7 +112,7 @@ class Owner:
                 return
             raise AssertionError(f"unexpected {method} call: {frame}")
 
-    def invoke(self, call_id, **frame):
+    def invoke(self, call_id: str, **frame: Any) -> dict[str, Any]:
         self.send({"type": "invoke", "id": call_id, **frame})
         while True:
             reply = self.wait_for(
@@ -117,19 +123,19 @@ class Owner:
 
 
 class WakeProtocolTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.owner = Owner(["run"])
         self.addCleanup(self.owner.close)
         self.assertEqual(
             self.owner.wait_for(lambda f: f.get("type") == "ready")["type"], "ready"
         )
 
-    def start_job(self, *argv):
+    def start_job(self, *argv: str) -> Any:
         reply = self.owner.invoke("j1", name="run", args=list(argv))
         self.assertTrue(reply["ok"])
         return reply["handle"]
 
-    def wait_job_done(self):
+    def wait_job_done(self) -> dict[str, Any]:
         """Wait on the raw completion frame; awaiting the job would retire the wake."""
         start = self.owner.wait_for(lambda f: f.get("type") == "job_start")
         done = self.owner.wait_for(
@@ -137,16 +143,18 @@ class WakeProtocolTest(unittest.TestCase):
         )
         return done
 
-    def reply(self, frame, value):
+    def reply(self, frame: dict[str, Any], value: Any) -> None:
         self.owner.send({"type": "reply", "id": frame["id"], "value": value})
 
-    def posted(self, timeout=10.0):
+    def posted(self, timeout: float = 10.0) -> dict[str, Any]:
         return self.owner.wait_for(
             lambda f: f.get("type") == "call" and f.get("method") == "jobs.completed",
             timeout=timeout,
         )
 
-    def test_a_post_cut_off_is_retried_under_its_key_and_a_refusal_gives_up(self):
+    def test_a_post_cut_off_is_retried_under_its_key_and_a_refusal_gives_up(
+        self,
+    ) -> None:
         self.start_job("echo", "retry-echo")
         self.wait_job_done()
         first = self.posted()
@@ -164,7 +172,7 @@ class WakeProtocolTest(unittest.TestCase):
         self.reply(retry, {"ok": False, "code": "unavailable", "message": "no session"})
         self.owner.expect_no_call("jobs.completed")
 
-    def test_a_job_finishing_while_a_notice_posts_gets_the_next_one(self):
+    def test_a_job_finishing_while_a_notice_posts_gets_the_next_one(self) -> None:
         self.start_job("echo", "first-echo")
         self.wait_job_done()
         first = self.posted()
@@ -179,7 +187,7 @@ class WakeProtocolTest(unittest.TestCase):
         self.reply(second, {"ok": True, "value": None})
         self.owner.expect_no_call("jobs.completed")
 
-    def test_reading_the_result_withdraws_its_notice(self):
+    def test_reading_the_result_withdraws_its_notice(self) -> None:
         handle = self.start_job("echo", "read-echo")
         self.wait_job_done()
         posted = self.posted()

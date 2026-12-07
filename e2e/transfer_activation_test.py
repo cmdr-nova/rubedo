@@ -24,9 +24,11 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Collection, Iterator
 from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 
 from _transfer_support import (
     activate,
@@ -44,7 +46,9 @@ from _transfer_support import (
 )
 from harness import (
     Albedo,
+    Daemon,
     Provider,
+    Reply,
     conversation,
     operation_id,
     peer_daemon,
@@ -58,9 +62,10 @@ PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
 NOTE = "a note the target must receive"
 
 
-def cells(data):
+def cells(data: bytes) -> list[Any]:
     """Decodes one exported row's typed cells (the codec's framing)."""
-    values, at = [], 0
+    values: list[Any] = []
+    at = 0
     while at < len(data):
         tag = data[at]
         at += 1
@@ -80,7 +85,7 @@ def cells(data):
     return values
 
 
-def encode(values):
+def encode(values: list[Any]) -> bytes:
     parts = []
     for value in values:
         if value is None:
@@ -97,7 +102,7 @@ def encode(values):
     return struct.pack(">I", len(row)) + row
 
 
-def rows(segment):
+def rows(segment: bytes) -> Iterator[list[Any]]:
     at = 0
     while at < len(segment):
         size = struct.unpack(">I", segment[at : at + 4])[0]
@@ -106,10 +111,10 @@ def rows(segment):
 
 
 class ActivationTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.script = {}
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("type") == "function_call_output":
                 return text("done")
@@ -126,7 +131,7 @@ class ActivationTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         profile = self.app.profile
 
-        def configure(daemon):
+        def configure(daemon: Daemon) -> None:
             config = {
                 "providers": {
                     profile: {
@@ -147,7 +152,7 @@ class ActivationTests(unittest.TestCase):
 
     # ---- helpers -----------------------------------------------------------
 
-    def target_session(self):
+    def target_session(self) -> str:
         session = operation_id()
         answer(
             self.target,
@@ -164,7 +169,7 @@ class ActivationTests(unittest.TestCase):
         self.say(self.target, session, "hello from the target's own session")
         return session
 
-    def say(self, daemon, session, words):
+    def say(self, daemon: Daemon, session: str, words: str) -> float:
         started = time.monotonic()
         answer(
             daemon,
@@ -176,18 +181,18 @@ class ActivationTests(unittest.TestCase):
         self.settle(daemon, session)
         return admitted
 
-    def settle(self, daemon, session):
+    def settle(self, daemon: Daemon, session: str) -> None:
         idle(daemon, session, 30)
 
-    def history(self, daemon, session):
+    def history(self, daemon: Daemon, session: str) -> list[dict[str, Any]]:
         return answer(daemon, "GET", f"/sessions/{session}/history")["items"]
 
-    def shell(self, session, command):
+    def shell(self, session: str, command: str) -> str:
         command_id = operation_id()
         path = f"/sessions/{session}/shell-commands/{command_id}"
         self.app.api(path, {"command": command}, method="PUT").close()
 
-        def done():
+        def done() -> bool:
             with self.app.api(path) as response:
                 shell = json.load(response)["shell_command"]
             return shell["status"] != "running" and shell["history_seq"] is not None
@@ -195,7 +200,7 @@ class ActivationTests(unittest.TestCase):
         wait_until(done, 15, f"shell command {command_id} did not finish")
         return command_id
 
-    def folded_session(self):
+    def folded_session(self) -> str:
         """Images, a cell, a memory note, a shell capture longer than its
         excerpt, and a coding-lcm fold."""
         self.script = {
@@ -231,7 +236,7 @@ class ActivationTests(unittest.TestCase):
         self.app.idle(session)
         return session
 
-    def stage(self, transfer, manifest_text, segments):
+    def stage(self, transfer: str, manifest_text: bytes, segments: list[bytes]) -> None:
         """Stages the manifest into the destination, sends every segment's
         bytes and readies it."""
         status = deliver(
@@ -239,29 +244,31 @@ class ActivationTests(unittest.TestCase):
         )
         self.assertEqual(status["state"], "ready")
 
-    def moved(self, session):
+    def moved(self, session: str) -> tuple[str, dict[str, Any], list[bytes]]:
         """Exports `session`, stages and readies it on the target."""
         transfer, manifest, segments = self.exported(session)
         self.stage(transfer, json.dumps(manifest).encode(), segments)
         return transfer, manifest, segments
 
-    def activate(self, transfer):
+    def activate(self, transfer: str) -> dict[str, Any]:
         return activate(self.target, transfer)
 
-    def status(self, transfer):
+    def status(self, transfer: str) -> dict[str, Any]:
         return import_status(self.target, transfer)
 
-    def until(self, transfer, states, seconds=120):
-        seen = {}
+    def until(
+        self, transfer: str, states: Collection[str], seconds: float = 120
+    ) -> dict[str, Any]:
+        seen: dict[str, Any] = {}
 
-        def reached():
+        def reached() -> bool:
             seen.update(self.status(transfer))
             return seen["state"] in states
 
         wait_until(reached, seconds, f"transfer {transfer} stayed {seen}")
         return seen
 
-    def receipt(self, transfer):
+    def receipt(self, transfer: str) -> dict[str, Any]:
         path = self.target.home / "albedo.sqlite"
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
             return json.loads(
@@ -271,14 +278,16 @@ class ActivationTests(unittest.TestCase):
                 ).fetchone()[0]
             )
 
-    def target_rows(self, table, session):
+    def target_rows(self, table: str, session: str) -> int:
         path = self.target.home / "albedo.sqlite"
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
             return db.execute(
                 f"SELECT count(*) FROM {table} WHERE session=?", (session,)
             ).fetchone()[0]
 
-    def enlarged(self, session, extra):
+    def enlarged(
+        self, session: str, extra: int
+    ) -> tuple[str, dict[str, Any], list[bytes]]:
         """A real export of `session` whose transcript segment is padded with
         `extra` copies of its first row, numbered after its last: an import
         large enough to take many batches."""
@@ -302,10 +311,10 @@ class ActivationTests(unittest.TestCase):
         )
         return transfer, manifest, segments
 
-    def exported(self, session):
+    def exported(self, session: str) -> tuple[str, dict[str, Any], list[bytes]]:
         return exported(self.app.daemon, session)
 
-    def gone(self, path):
+    def gone(self, path: Path) -> None:
         """The staged directory goes in the step after the state commits, so a
         crash between them leaves it to startup; until then a reader can see
         the new state with the directory still there (3-7 ms under load)."""
@@ -313,11 +322,11 @@ class ActivationTests(unittest.TestCase):
 
     # ---- tests -------------------------------------------------------------
 
-    def test_imported_request_history_does_not_count_as_target_usage(self):
+    def test_imported_request_history_does_not_count_as_target_usage(self) -> None:
         # Filter before aggregation: other tests can fill the top-model list.
         query = urllib.parse.urlencode({"provider": f"responses:{self.provider.url}"})
 
-        def calls_on(daemon):
+        def calls_on(daemon: Daemon) -> int:
             summary = answer(daemon, "GET", f"/usage?{query}")
             return sum(day["calls"] for day in summary["days"])
 
@@ -341,7 +350,7 @@ class ActivationTests(unittest.TestCase):
         self.assertEqual(calls_on(self.target), target_calls + 1)
         self.assertEqual(calls_on(self.app.daemon), source_calls)
 
-    def test_activation_preserves_the_targets_existing_inbox_order(self):
+    def test_activation_preserves_the_targets_existing_inbox_order(self) -> None:
         # An attached-only row stays queued without waking the session.
         # A prepended row can have position zero and a later timestamp.
         path = self.target.home / "albedo.sqlite"
@@ -355,7 +364,7 @@ class ActivationTests(unittest.TestCase):
                 ],
             )
 
-        def queue_ids():
+        def queue_ids() -> list[str]:
             queue = answer(
                 self.target, "GET", f"/extensions/mail/sessions/{self.neighbour}/queue"
             )
@@ -370,7 +379,9 @@ class ActivationTests(unittest.TestCase):
         self.assertIsNone(self.until(transfer, {"active"})["error"])
         self.assertEqual(queue_ids(), ["prepended", "earlier"])
 
-    def test_rewind_after_move_does_not_reuse_an_archive_of_replaced_replies(self):
+    def test_rewind_after_move_does_not_reuse_an_archive_of_replaced_replies(
+        self,
+    ) -> None:
         session = self.app.session()
         prompts = [f"snapcompact rewind turn {i} " + "x" * 6000 for i in range(4)]
         for prompt in prompts:
@@ -382,12 +393,12 @@ class ActivationTests(unittest.TestCase):
         self.activate(transfer)
         self.until(transfer, {"active"})
 
-        def request_after(prompt):
+        def request_after(prompt: str) -> list[dict[str, Any]]:
             start = len(self.provider.requests)
             self.say(self.target, session, prompt)
             return self.provider.requests[start]["request"]["input"]
 
-        def has_frame(inputs):
+        def has_frame(inputs: list[dict[str, Any]]) -> bool:
             return any(
                 part.get("type") == "input_image"
                 for item in inputs
@@ -415,7 +426,9 @@ class ActivationTests(unittest.TestCase):
         self.assertFalse(has_frame(replayed), "the old archive came back after replay")
         self.assertIn("replacement reply", json.dumps(replayed))
 
-    def test_moved_rows_still_link_to_the_calls_that_produced_and_sent_them(self):
+    def test_moved_rows_still_link_to_the_calls_that_produced_and_sent_them(
+        self,
+    ) -> None:
         session = self.app.session(name="links transfer")
         self.app.prompt(session, "a call made on the source").close()
         self.app.idle(session)
@@ -439,7 +452,7 @@ class ActivationTests(unittest.TestCase):
         self.assertTrue(linked, links)
         self.assertLessEqual(set(linked), calls, links)
 
-    def test_a_folded_session_goes_live_numbered_after_the_targets_rows(self):
+    def test_a_folded_session_goes_live_numbered_after_the_targets_rows(self) -> None:
         session = self.folded_session()
         before = self.history(self.app.daemon, session)
         original_bytes = b"snapshot from the previous Python interpreter"
@@ -476,10 +489,10 @@ class ActivationTests(unittest.TestCase):
         # History reads the same, at shifted positions.
         after = self.history(self.target, session)
 
-        def shape(items):
+        def shape(items: list[dict[str, Any]]) -> list[tuple[str, list[str]]]:
             # What each item says: its kind and every text in it. Ids, sizes
             # and addresses name positions, which moved.
-            def texts(value):
+            def texts(value: Any) -> list[str]:
                 if isinstance(value, dict):
                     return [
                         t
@@ -552,7 +565,7 @@ class ActivationTests(unittest.TestCase):
         self.assertTrue(any("second" in u for u in users))
         self.assertFalse(any("third" in u for u in users))
 
-    def test_activation_waits_for_ready_and_refuses_a_held_key(self):
+    def test_activation_waits_for_ready_and_refuses_a_held_key(self) -> None:
         session = self.app.session()
         taken = operation_id()
         self.app.api(
@@ -646,7 +659,9 @@ class ActivationTests(unittest.TestCase):
         )
         self.assert_import_live(session, transfer, total)
 
-    def test_an_install_interrupted_before_the_flip_resumes_without_reapplying(self):
+    def test_an_install_interrupted_before_the_flip_resumes_without_reapplying(
+        self,
+    ) -> None:
         session = self.folded_session()
         transfer, manifest, segments = self.moved(session)
         staged = self.target.home / "transfers" / transfer / "import"
@@ -659,7 +674,7 @@ class ActivationTests(unittest.TestCase):
         }
         capture = self.target.home / "shell-output" / session / self.shell_id
 
-        def interrupted(_daemon):
+        def interrupted(_daemon: Daemon) -> None:
             # As a crash after the last batch and before the flip leaves it.
             staged.mkdir(parents=True)
             for name, data in kept.items():
@@ -687,7 +702,7 @@ class ActivationTests(unittest.TestCase):
         self.gone(staged)
         self.say(self.target, session, "still answers after the resumed install")
 
-    def test_moves_carry_receipts_across_daemon_versions(self):
+    def test_moves_carry_receipts_across_daemon_versions(self) -> None:
         """An export carries mail and webhook deliveries in the columns daemons
         before letters were filed carry, so either can import it; and receipts
         an older daemon exported, with letters it posted unfiled, show on this
@@ -775,7 +790,7 @@ class ActivationTests(unittest.TestCase):
             )
         self.assertEqual(json.load(refused.exception)["code"], "invalid_signature")
 
-        def receipts(state):
+        def receipts(state: str) -> list[str]:
             found = answer(self.target, "GET", f"{route}?state={state}")
             return [item["id"] for item in found["items"]]
 

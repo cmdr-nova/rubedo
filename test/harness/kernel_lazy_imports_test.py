@@ -54,7 +54,9 @@ print("\\n".join(failures))
 
 
 class KernelLazyImportTests(unittest.TestCase):
-    def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path(self):
+    def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as workspace:
             result = subprocess.run(
                 [sys.executable, "-c", PROBE, str(PYTHON)],

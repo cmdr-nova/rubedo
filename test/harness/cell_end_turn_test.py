@@ -7,6 +7,8 @@ and confirms real refusals like "no turn is running" do not fall back.
 """
 
 import unittest
+from collections.abc import Callable
+from typing import Any
 
 from kernel_owner_support import OwnerChannel
 from media_capture_support import IMAGE, PNG
@@ -15,12 +17,17 @@ REFUSAL = "end_turn cannot run when the cell has stdout/stderr output or attache
 
 
 class CellEndTurnTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.channel = OwnerChannel([])
         self.addCleanup(self.channel.close)
         self.assertEqual(self.channel.recv()["type"], "ready")
 
-    def run_and_serve(self, id, code, handler=None):
+    def run_and_serve(
+        self,
+        id: str,
+        code: str,
+        handler: Callable[[str], dict[str, Any]] | None = None,
+    ) -> tuple[dict[str, Any], list[str]]:
         self.channel.send({"type": "execute", "id": id, "code": code})
         calls = []
         while True:
@@ -34,8 +41,8 @@ class CellEndTurnTest(unittest.TestCase):
             reply = {"ok": True, "value": None} if handler is None else handler(method)
             self.channel.send({"type": "reply", "id": frame["id"], "value": reply})
 
-    def test_falls_back_to_cells_no_reply_when_daemon_rejects_end_turn(self):
-        def old_daemon(method):
+    def test_falls_back_to_cells_no_reply_when_daemon_rejects_end_turn(self) -> None:
+        def old_daemon(method: str) -> dict[str, Any]:
             if method == "cells.end_turn":
                 return {
                     "ok": False,
@@ -57,8 +64,8 @@ class CellEndTurnTest(unittest.TestCase):
                 self.assertEqual(done["status"], "ok", done)
                 self.assertEqual(calls, ["cells.end_turn", "cells.no_reply"])
 
-    def test_idle_refusal_does_not_retry_legacy_route(self):
-        def idle_daemon(method):
+    def test_idle_refusal_does_not_retry_legacy_route(self) -> None:
+        def idle_daemon(method: str) -> dict[str, Any]:
             self.assertEqual(method, "cells.end_turn")
             return {"ok": False, "code": "cell", "message": "no turn is running"}
 
@@ -67,7 +74,7 @@ class CellEndTurnTest(unittest.TestCase):
         self.assertIn("no turn is running", done["output"])
         self.assertEqual(calls, ["cells.end_turn"])
 
-    def test_silent_cells_can_quiet_the_turn(self):
+    def test_silent_cells_can_quiet_the_turn(self) -> None:
         for name in ("end_turn", "no_reply"):
             with self.subTest(name=name):
                 result, calls = self.run_and_serve(
@@ -77,7 +84,7 @@ class CellEndTurnTest(unittest.TestCase):
                 self.assertEqual(result["output"], "")
                 self.assertEqual(calls, ["cells.end_turn"])
 
-    def test_refusal_returns_output_and_media(self):
+    def test_refusal_returns_output_and_media(self) -> None:
         cases = (
             ("print('printed output')", "printed output\n", []),
             ("import sys; sys.stderr.write('stderr output')", "stderr output", []),
@@ -98,7 +105,7 @@ class CellEndTurnTest(unittest.TestCase):
                     self.assertEqual(result["images"], images)
                     self.assertEqual(calls, [])
 
-    def test_force_quiets_the_turn_with_output_and_media(self):
+    def test_force_quiets_the_turn_with_output_and_media(self) -> None:
         for name in ("end_turn", "no_reply"):
             with self.subTest(name=name):
                 done, calls = self.run_and_serve(

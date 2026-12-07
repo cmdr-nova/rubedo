@@ -12,7 +12,9 @@ if it observes readable data.
 import os
 import subprocess
 import time
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Any, Self
 
 USER = "perf-agent"
 ENV_ALLOWLIST = ("PATH", "TANGLED_REF", "TANGLED_PIPELINE_KIND")
@@ -22,17 +24,17 @@ class IsolationError(RuntimeError):
     pass
 
 
-def sudo(*argv, **kwargs):
+def sudo(*argv: str, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     return subprocess.run(["sudo", "-n", "-u", USER, *argv], **kwargs)
 
 
 class Sandbox:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.closed = False
 
     @classmethod
-    def open(cls, protected_pids):
+    def open(cls, protected_pids: Iterable[int]) -> Self:
         """Probe the uid split and return a sandbox, or raise IsolationError."""
         if sudo("true", capture_output=True).returncode:
             raise IsolationError(f"sudo -n -u {USER} is not available")
@@ -56,7 +58,9 @@ class Sandbox:
             sudo("mkdir", str(path), check=True)
         return cls(directory)
 
-    def run(self, argv, extra_env, timeout):
+    def run(
+        self, argv: Sequence[str], extra_env: Mapping[str, str], timeout: float
+    ) -> subprocess.CompletedProcess[Any]:
         """Run argv as perf-agent with the allowlisted environment plus extra_env."""
         environment = {
             name: os.environ[name] for name in ENV_ALLOWLIST if name in os.environ
@@ -73,15 +77,15 @@ class Sandbox:
         assignments = [f"{name}={value}" for name, value in environment.items()]
         return sudo("env", "-i", *assignments, *argv, timeout=timeout)
 
-    def can_execute(self, path):
+    def can_execute(self, path: str | Path) -> bool:
         return sudo("test", "-x", str(path)).returncode == 0
 
-    def read(self, path: Path):
+    def read(self, path: Path) -> bytes | None:
         """Bytes of a file perf-agent wrote, or None when it does not exist."""
         result = sudo("cat", str(path), capture_output=True)
         return result.stdout if result.returncode == 0 else None
 
-    def close(self):
+    def close(self) -> None:
         """End the model-controlled uid and verify cleanup before publication."""
         if self.closed:
             return

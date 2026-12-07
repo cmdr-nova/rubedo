@@ -30,7 +30,7 @@ SEPARATORS = [
 
 
 class FileModelTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "note"
         self.files = files.Files()
 
@@ -45,7 +45,9 @@ class FileModelTests(unittest.TestCase):
         st.integers(1, 12),
     )
     @settings(max_examples=hypothesis_profiles.cases(100))
-    def test_read_matches_whole_file_decoding(self, pieces, chunk):
+    def test_read_matches_whole_file_decoding(
+        self, pieces: list[bytes], chunk: int
+    ) -> None:
         data = b"".join(pieces)
         self.path.write_bytes(data)
         with patch.object(files, "READ_CHUNK_BYTES", chunk):
@@ -58,7 +60,7 @@ class FileModelTests(unittest.TestCase):
         else:
             self.assertNotIn(" | ", actual)
 
-    def test_unicode_separator_hint_from_read_selects_last_match(self):
+    def test_unicode_separator_hint_from_read_selects_last_match(self) -> None:
         self.path.write_text("ax\u2028bx\u2029cx")
         self.files.edit(self.path, "x", "y", line_hint=3)
         self.assertEqual(self.path.read_text(), "ax\u2028bx\u2029cy")
@@ -71,8 +73,8 @@ class FileModelTests(unittest.TestCase):
     )
     @settings(max_examples=hypothesis_profiles.cases(60))
     def test_hint_selects_only_the_occurrence_containing_its_line(
-        self, gaps, inner, multiline, data
-    ):
+        self, gaps: list[str], inner: str, multiline: bool, data: st.DataObject
+    ) -> None:
         needle = "x" + inner + "y" if multiline else "x"
         parts = [needle + gap for gap in gaps] + [needle]
         selected = data.draw(st.integers(0, len(gaps)))
@@ -87,7 +89,7 @@ class FileModelTests(unittest.TestCase):
         parts[selected] = parts[selected].replace(needle, "changed", 1)
         self.assertEqual(self.path.read_bytes(), "".join(parts).encode())
 
-    def test_batch_edits_commit_together(self):
+    def test_batch_edits_commit_together(self) -> None:
         self.path.write_text("alpha")
         self.files.edit(self.path, [("alpha", "beta"), ("beta", "gamma")])
         self.assertEqual(self.path.read_text(), "gamma")
@@ -95,7 +97,7 @@ class FileModelTests(unittest.TestCase):
             self.files.edit(self.path, [("gamma", "delta"), ("missing", "x")])
         self.assertEqual(self.path.read_text(), "gamma")
 
-    def test_read_validates_ranges_before_opening(self):
+    def test_read_validates_ranges_before_opening(self) -> None:
         for options in (
             {"start_line": 0},
             {"start_line": 2, "end_line": 1},

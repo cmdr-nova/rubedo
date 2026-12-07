@@ -5,10 +5,12 @@ import os
 import time
 import unittest
 import urllib.error
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     latest_user,
     operation_id,
     python,
@@ -21,8 +23,8 @@ CHILDREN = 12 if HEAVY else 4
 
 
 class AgentsSwarmTests(unittest.TestCase):
-    def test_children_boot_without_blocking_actors_or_losing_answers(self):
-        def script(request):
+    def test_children_boot_without_blocking_actors_or_losing_answers(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             if last.get("role") == "user" and 'kind="task"' in latest_user(request):
                 return python("await mail.submit('parent', 'done')\nprint('cell ran')")
@@ -102,7 +104,9 @@ class AgentsSwarmTests(unittest.TestCase):
         finally:
             provider.close()
 
-    def test_explicit_session_provider_binds_and_unknown_profile_is_rejected(self):
+    def test_explicit_session_provider_binds_and_unknown_profile_is_rejected(
+        self,
+    ) -> None:
         provider = Provider(lambda _request: text("ok"))
         try:
             with Albedo(provider) as app:
@@ -130,7 +134,7 @@ class AgentsSwarmTests(unittest.TestCase):
             provider.close()
 
     @staticmethod
-    def answers(app, roots):
+    def answers(app: Albedo, roots: list[str]) -> list[list[str]]:
         answers = []
         for root in roots:
             with app.api(f"/sessions/{root}/history?limit=200") as response:

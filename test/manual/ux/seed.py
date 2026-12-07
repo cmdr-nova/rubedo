@@ -200,7 +200,7 @@ def operation_id() -> str:
     return str(uuid.UUID(int=(bits & ~(3 << 62)) | (2 << 62)))
 
 
-def sh(*argv: str | Path, **kwargs) -> str:
+def sh(*argv: str | Path, **kwargs: Any) -> str:
     try:
         return subprocess.run(
             [str(a) for a in argv], check=True, capture_output=True, text=True, **kwargs
@@ -242,7 +242,7 @@ def workspace(path: Path) -> None:
 class Daemon:
     """The seed's private daemon, reached with the token in its daemon.json."""
 
-    def __init__(self, home: Path, env: dict[str, str], cli: Path = CLI):
+    def __init__(self, home: Path, env: dict[str, str], cli: Path = CLI) -> None:
         self.home, self.env, self.cli = home, env, cli
 
     def start(self) -> None:
@@ -261,7 +261,7 @@ class Daemon:
         path: str,
         body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
-    ):
+    ) -> tuple[Any, Any]:
         request = urllib.request.Request(
             self.base + path,
             data=None if body is None else json.dumps(body).encode(),

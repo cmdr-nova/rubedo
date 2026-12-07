@@ -31,7 +31,9 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 
@@ -43,15 +45,15 @@ CALL = "len(await commands.catalog())"
 ANSWER = "a streamed word " * 200
 
 
-def cell(kilobytes):
+def cell(kilobytes: int) -> str:
     """The cell's source: the host call, after `kilobytes` KiB of padding that
     the kernel's command carries (the daemon once decoded all of it per cell)."""
     pad = f'PAD = "{"x" * 1024 * kilobytes}"\n' if kilobytes else ""
     return pad + CALL
 
 
-def script(calls, code):
-    def reply(request):
+def script(calls: int, code: str) -> Callable[[dict[str, Any]], Any]:
+    def reply(request: dict[str, Any]) -> Any:
         used = sum(
             1 for message in request["messages"] if message.get("role") == "tool"
         )
@@ -60,16 +62,16 @@ def script(calls, code):
     return reply
 
 
-def numbers(output):
+def numbers(output: str) -> list[int]:
     return [int(value) for value in re.findall(r"\d+", output)]
 
 
 class Meter:
-    def __init__(self, inspection, pid):
+    def __init__(self, inspection: Inspection, pid: int | None) -> None:
         self.inspection = inspection
         self.pid = pid
 
-    def read(self):
+    def read(self) -> list[int]:
         return numbers(
             self.inspection.evaluate(
                 "Read = fun() -> {Cpu, _} = erlang:statistics(runtime), "
@@ -80,24 +82,24 @@ class Meter:
             )
         )
 
-    def rss_mb(self):
+    def rss_mb(self) -> float:
         out = subprocess.run(
             ["ps", "-o", "rss=", "-p", str(self.pid)], capture_output=True, text=True
         ).stdout
         return int(out) / 1024 if out.strip() else 0.0
 
 
-def load(app, sessions, meter):
+def load(app: Albedo, sessions: list[str], meter: Meter) -> tuple[float, float]:
     """Run every session at once: the wall time and the highest RSS seen."""
 
-    def run(session):
+    def run(session: str) -> None:
         app.prompt(session, "go").close()
         app.idle(session, timeout=180)
 
     peak = [meter.rss_mb()]
     done = threading.Event()
 
-    def watch():
+    def watch() -> None:
         while not done.wait(0.05):
             peak[0] = max(peak[0], meter.rss_mb())
 
@@ -115,7 +117,7 @@ def load(app, sessions, meter):
     return wall, peak[0]
 
 
-def measure(launcher, args):
+def measure(launcher: str, args: argparse.Namespace) -> list[dict[str, Any]]:
     """Boot one daemon from `launcher` and run the load: one row per run."""
     harness._executable = launcher
     daemon = harness.Daemon("bench")
@@ -149,7 +151,7 @@ def measure(launcher, args):
     return rows
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--sessions", type=int, default=8)
     parser.add_argument("--calls", type=int, default=25)
@@ -196,18 +198,20 @@ def main():
             print(f"{key:>10}: {second} vs {first} {100 * (b - a) / a:+.1f}%")
 
 
-def statistics_of(rows, fold):
+def statistics_of(
+    rows: list[dict[str, Any]], fold: Callable[[Iterable[Any]], Any]
+) -> dict[str, Any]:
     return {key: fold(row[key] for row in rows) for key in rows[0]}
 
 
-def spread(rows):
+def spread(rows: list[dict[str, Any]]) -> str:
     return "  ".join(
         f"{key} {min(r[key] for r in rows):.4g}..{max(r[key] for r in rows):.4g}"
         for key in ("reductions", "gc_words", "cpu_ms", "peak_mb")
     )
 
 
-def format_row(row):
+def format_row(row: dict[str, Any]) -> str:
     return (
         f"wall {row['wall_s']:.2f}s  cpu {row['cpu_ms']:.0f}ms  "
         f"reductions {row['reductions'] / 1e6:.1f}M  "

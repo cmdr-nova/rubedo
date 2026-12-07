@@ -23,6 +23,7 @@ import urllib.error
 import urllib.request
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from _transfer_support import (
     finish_move,
@@ -38,6 +39,7 @@ from harness import (
     Albedo,
     Daemon,
     Provider,
+    Reply,
     current_daemon,
     exclusive_class,
     fresh_prompt,
@@ -57,7 +59,7 @@ _fakes: dict[Daemon, FakeDiscord] = {}
 _fakes_lock = threading.Lock()
 
 
-def daemon_fake():
+def daemon_fake() -> FakeDiscord:
     """The fake Discord of the daemon this test runs on. The tests a class
     daemon serves in turn must prepare the same address for it, and the
     runner runs the class's batches at once, each on a daemon of its own."""
@@ -72,7 +74,7 @@ def daemon_fake():
         return _fakes[daemon]
 
 
-def extensions(home):
+def extensions(home: Path) -> None:
     """The target's extensions.json: webhooks and discord on, offline otherwise."""
     (home / "extensions.json").write_text(
         json.dumps({**OFFLINE, "enabled": {"webhooks": True, "discord": True}})
@@ -87,16 +89,16 @@ class MoveChecklistTests(unittest.TestCase):
     hosts: Path
     down: Path
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.fake = daemon_fake()
 
-        def target_prepare(daemon):
+        def target_prepare(daemon: Daemon) -> None:
             daemon.env["ALBEDO_DISCORD_API"] = self.fake.api_url
             extensions(daemon.home)
 
         self.target = peer_daemon("checklist-target", target_prepare)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             loopback = loopback_ssh(
                 app, Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
             )
@@ -122,8 +124,10 @@ class MoveChecklistTests(unittest.TestCase):
 
     # -- fixtures -------------------------------------------------------
 
-    def schedule(self, kind, prompt, delay, every=None):
-        job = {
+    def schedule(
+        self, kind: str, prompt: str, delay: int, every: int | None = None
+    ) -> None:
+        job: dict[str, Any] = {
             "session_id": self.session,
             "kind": kind,
             "prompt": prompt,
@@ -134,13 +138,13 @@ class MoveChecklistTests(unittest.TestCase):
         with self.app.api("/extensions/schedule/jobs", job) as response:
             self.assertEqual(response.status, 201)
 
-    def jobs(self):
+    def jobs(self) -> list[dict[str, Any]]:
         with self.app.api(
             f"/extensions/schedule/jobs?session_id={self.session}"
         ) as response:
             return json.load(response)["items"]
 
-    def hook(self):
+    def hook(self) -> tuple[str, str]:
         with self.app.api(
             "/extensions/webhooks/hooks",
             {"name": "deploys", "session_id": self.session},
@@ -148,7 +152,9 @@ class MoveChecklistTests(unittest.TestCase):
             created = json.load(response)
         return created["resource"]["value"]["id"], created["secret"]
 
-    def deliver(self, base, hook, secret, event_id):
+    def deliver(
+        self, base: str, hook: str, secret: str, event_id: str
+    ) -> tuple[int, dict[str, Any]]:
         body = b'{"status":"deployed"}'
         signature = (
             "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
@@ -164,7 +170,7 @@ class MoveChecklistTests(unittest.TestCase):
         except urllib.error.HTTPError as refused:
             return refused.code, json.load(refused)
 
-    def bot(self):
+    def bot(self) -> str:
         with self.app.api(
             "/extensions/discord/bots",
             {
@@ -189,29 +195,29 @@ class MoveChecklistTests(unittest.TestCase):
         ).close()
         return route
 
-    def read(self, transfer):
+    def read(self, transfer: str) -> dict[str, Any]:
         return read_move(self.app, transfer)
 
-    def to_checklist(self):
+    def to_checklist(self) -> tuple[str, dict[str, Any]]:
         transfer = operation_id()
         start_move(self.app, self.session, transfer, self.where)
         move = settled_move(self.app, transfer, 90)
         self.assertEqual(move["state"], "checklist", move)
         return transfer, move
 
-    def finish(self, transfer):
+    def finish(self, transfer: str) -> dict[str, Any]:
         return finish_move(self.app, transfer)
 
-    def representation(self):
+    def representation(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             return json.load(response)
 
-    def execute(self, session, source):
+    def execute(self, session: str, source: str) -> None:
         """Runs one python cell in `session` and waits for its turn to end."""
         marker = "checklist cell " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if fresh_prompt(request) == marker:
                 return python(source)
             return answer(request)
@@ -223,14 +229,14 @@ class MoveChecklistTests(unittest.TestCase):
         finally:
             self.provider.script = answer
 
-    def notes(self):
+    def notes(self) -> list[dict[str, Any]]:
         """The refusal notes in the session's latest history."""
         items = self.app.history(self.session)["items"]
         return [item for item in items if REFUSED in json.dumps(item)]
 
     # -- scenarios ------------------------------------------------------
 
-    def test_the_checklist_lists_every_binding_and_finish_disarms_them(self):
+    def test_the_checklist_lists_every_binding_and_finish_disarms_them(self) -> None:
         self.schedule("recurring", "summarise the deploys", 3600, 3600)
         self.schedule("heartbeat", "check the queue", 600, 600)
         hook, _secret = self.hook()
@@ -283,7 +289,9 @@ class MoveChecklistTests(unittest.TestCase):
         # A repeat answers the finished move.
         self.assertEqual(self.finish(transfer)["state"], "active")
 
-    def test_a_moved_session_refuses_what_still_arrives_once_and_runs_nothing(self):
+    def test_a_moved_session_refuses_what_still_arrives_once_and_runs_nothing(
+        self,
+    ) -> None:
         hook, secret = self.hook()
         transfer, move = self.to_checklist()
         [webhook] = [b for b in move["bindings"] if b["kind"] == "webhook"]
@@ -341,7 +349,7 @@ class MoveChecklistTests(unittest.TestCase):
         self.assertNotIn("moves:", later)
         self.assertNotIn(self.session, later)
 
-    def test_mail_to_a_moved_session_goes_on_to_where_it_moved(self):
+    def test_mail_to_a_moved_session_goes_on_to_where_it_moved(self) -> None:
         transfer, _move = self.to_checklist()
         finished = self.finish(transfer)
         self.assertEqual(finished["state"], "active", finished)
@@ -355,7 +363,7 @@ class MoveChecklistTests(unittest.TestCase):
             f"await mail.submit({self.session!r}, 'and a note')",
         )
 
-        def arrived():
+        def arrived() -> list[tuple[str]]:
             with closing(
                 sqlite3.connect(self.target.home / "albedo.sqlite", timeout=10)
             ) as db:
@@ -382,7 +390,7 @@ class MoveChecklistTests(unittest.TestCase):
             )
         self.assertEqual(self.notes(), [])
 
-    def test_a_finish_just_after_the_target_came_back_reaches_it(self):
+    def test_a_finish_just_after_the_target_came_back_reaches_it(self) -> None:
         """A probe that failed seconds before finish, as one the source's
         letter collection makes under load, must not refuse finish once the
         target is back: finish probes again instead of answering the cached
@@ -459,12 +467,12 @@ class MoveChecklistTests(unittest.TestCase):
         self.assertEqual(status, 202)
         self.assertNotEqual(fresh["delivery_id"], accepted["delivery_id"])
 
-    def host_state(self, target):
+    def host_state(self, target: str) -> str:
         with self.app.api(f"/hosts?target={target}") as response:
             [host] = json.load(response)["items"]
         return host["state"]
 
-    def test_a_checklist_left_for_later_survives_a_restart_and_finishes(self):
+    def test_a_checklist_left_for_later_survives_a_restart_and_finishes(self) -> None:
         self.schedule("recurring", "nightly digest", 86400, 86400)
         transfer, move = self.to_checklist()
         self.app.restart()

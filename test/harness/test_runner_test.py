@@ -18,7 +18,7 @@ import beams  # noqa: E402
 
 
 class TestRunnerTests(unittest.TestCase):
-    def test_python_runner_rejects_empty_files_and_preserves_failure_exit(self):
+    def test_python_runner_rejects_empty_files_and_preserves_failure_exit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "example_test.py"
             for source, successful, message in [
@@ -55,7 +55,7 @@ class TestRunnerTests(unittest.TestCase):
                     self.assertEqual(result.returncode == 0, successful, result.stderr)
                     self.assertIn(message, result.stderr)
 
-    def test_e2e_rejects_empty_file_among_valid_files_and_empty_aggregate(self):
+    def test_e2e_rejects_empty_file_among_valid_files_and_empty_aggregate(self) -> None:
         script = """
 import sys, unittest
 from pathlib import Path
@@ -95,7 +95,7 @@ for collect in [
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_erlang_runner_requires_test_exports_but_ignores_support(self):
+    def test_erlang_runner_requires_test_exports_but_ignores_support(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repository = Path(directory)
             root = repository / "apps" / "albedo"

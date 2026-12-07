@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 from contextlib import closing
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from _transfer_support import (
     executable,
@@ -111,7 +111,7 @@ class OldDaemon(http.server.BaseHTTPRequestHandler):
 
     seen: ClassVar[list[str]] = []
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         self.seen.append(f"GET {self.path}")
         body = json.dumps({"protocol": 0}).encode()
         self.send_response(200)
@@ -120,14 +120,14 @@ class OldDaemon(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_PUT(self):
+    def do_PUT(self) -> None:
         self.seen.append(f"PUT {self.path}")
         self.send_response(500)
         self.end_headers()
 
     do_POST = do_PUT
 
-    def log_message(self, *args, **kwargs):
+    def log_message(self, *args: Any, **kwargs: Any) -> None:
         pass
 
 
@@ -143,8 +143,8 @@ class MoveTests(unittest.TestCase):
     stalled: Path
     release: Path
 
-    def setUp(self):
-        def prepare(app):
+    def setUp(self) -> None:
+        def prepare(app: Albedo) -> None:
             # The switches and logs are this test's; the ssh on the daemon's
             # PATH, and the host's home the daemon remembers, stay put for the
             # class's tests and are rewritten to point here.
@@ -209,32 +209,32 @@ class MoveTests(unittest.TestCase):
             (self.hosts / host).write_text(str(self.target.home))
         self.destination = Path(tempfile.mkdtemp(prefix="dest-", dir=self.remote_home))
 
-    def session(self):
+    def session(self) -> str:
         session = self.app.session()
         self.app.prompt(session, "hello").close()
         self.app.idle(session)
         return session
 
-    def preflight(self, session, target):
+    def preflight(self, session: str, target: str) -> dict[str, Any]:
         return preflight(self.app, session, target)
 
-    def move(self, session, transfer, target):
+    def move(self, session: str, transfer: str, target: str) -> dict[str, Any]:
         return start_move(self.app, session, transfer, target)
 
-    def read(self, transfer):
+    def read(self, transfer: str) -> dict[str, Any]:
         return read_move(self.app, transfer)
 
-    def settled(self, transfer, timeout=90):
+    def settled(self, transfer: str, timeout: float = 90) -> dict[str, Any]:
         return settled_move(self.app, transfer, timeout)
 
-    def exported(self, transfer):
+    def exported(self, transfer: str) -> int:
         path = self.app.home / "albedo.sqlite"
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
             return db.execute(
                 "SELECT count(*) FROM transfers WHERE id=?", (transfer,)
             ).fetchone()[0]
 
-    def test_move_keeps_provider_request_counters_local(self):
+    def test_move_keeps_provider_request_counters_local(self) -> None:
         session = self.session()
         trajectory = operation_id()
         with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
@@ -267,7 +267,7 @@ class MoveTests(unittest.TestCase):
                     expected,
                 )
 
-    def test_a_session_moves_and_the_source_copy_refuses_input(self):
+    def test_a_session_moves_and_the_source_copy_refuses_input(self) -> None:
         session = self.session()
         target = f"vassago:{self.destination}"
         found = self.preflight(session, target)
@@ -321,7 +321,7 @@ class MoveTests(unittest.TestCase):
         # The target's token stays on the target: never in an ssh command line.
         self.assertNotIn(self.target.connection["token"], self.ssh_log.read_text())
 
-    def test_a_target_on_another_protocol_is_refused_before_export(self):
+    def test_a_target_on_another_protocol_is_refused_before_export(self) -> None:
         OldDaemon.seen = []
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OldDaemon)
         self.addCleanup(server.server_close)
@@ -354,7 +354,7 @@ class MoveTests(unittest.TestCase):
         with self.app.api(f"/sessions/{session}?tail=0") as response:
             self.assertIsNone(json.load(response)["moved"])
 
-    def test_a_host_without_a_supported_runtime_fails_the_move_saying_so(self):
+    def test_a_host_without_a_supported_runtime_fails_the_move_saying_so(self) -> None:
         session = self.session()
         transfer = operation_id()
         self.move(session, transfer, f"oldpy:{self.destination}")
@@ -370,7 +370,7 @@ class MoveTests(unittest.TestCase):
         )
         self.assertEqual(self.exported(transfer), 0)
 
-    def test_a_move_resumes_its_copy_after_the_source_daemon_restarts(self):
+    def test_a_move_resumes_its_copy_after_the_source_daemon_restarts(self) -> None:
         session = self.session()
         target = f"vassago:{self.destination}"
         self.stall.touch()
@@ -395,7 +395,7 @@ class MoveTests(unittest.TestCase):
         with self.target.api(f"/sessions/{session}?tail=0") as response:
             self.assertEqual(json.load(response)["id"], session)
 
-    def target_profiles(self, **models):
+    def target_profiles(self, **models: str) -> None:
         """Gives the target only these profiles, by name and model."""
         source = json.loads((self.app.home / "config.json").read_text())
         [profile] = source["providers"].values()
@@ -406,14 +406,14 @@ class MoveTests(unittest.TestCase):
             json.dumps({"providers": providers, "active": next(iter(providers))})
         )
 
-    def target_provider(self, session):
+    def target_provider(self, session: str) -> str:
         path = self.target.home / "albedo.sqlite"
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
             return db.execute(
                 "SELECT provider FROM sessions WHERE id=?", (session,)
             ).fetchone()[0]
 
-    def test_a_target_without_the_sessions_profile_is_unavailable(self):
+    def test_a_target_without_the_sessions_profile_is_unavailable(self) -> None:
         session = self.session()
         self.target_profiles(other="other-model")
         found = self.preflight(session, f"vassago:{self.destination}")
@@ -430,7 +430,7 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(run["alternatives"], [])
         self.assertIsInstance(run["name"], str)
 
-    def test_a_relay_slow_to_start_still_reaches_the_target(self):
+    def test_a_relay_slow_to_start_still_reaches_the_target(self) -> None:
         session = self.session()
         self.target_profiles(other="other-model")
         self.slow.touch()
@@ -443,7 +443,7 @@ class MoveTests(unittest.TestCase):
         )
         self.assertEqual(found["code"], "profile_unavailable")
 
-    def test_a_session_moves_onto_another_profile_that_lists_its_model(self):
+    def test_a_session_moves_onto_another_profile_that_lists_its_model(self) -> None:
         session = self.session()
         self.target_profiles(other="fixture-model")
         target = f"vassago:{self.destination}"
@@ -470,7 +470,7 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(moved["state"], "checklist", moved)
         self.assertEqual(self.target_provider(session), "other")
 
-    def test_a_mapping_the_target_cannot_run_fails_the_move(self):
+    def test_a_mapping_the_target_cannot_run_fails_the_move(self) -> None:
         session = self.session()
         target = f"vassago:{self.destination}"
         with self.assertRaises(urllib.error.HTTPError) as outside:

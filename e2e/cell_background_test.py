@@ -3,10 +3,13 @@
 import json
 import time
 import unittest
+from collections.abc import Callable
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     cell_result,
     exclusive_class,
     has_note,
@@ -18,13 +21,13 @@ from harness import (
 )
 
 
-def wait_for(predicate, timeout=40):
+def wait_for(predicate: Callable[[], Any], timeout: float = 40) -> Any:
     return wait_until(predicate, timeout, "background cell did not wake session")
 
 
 @exclusive_class
 class CellBackgroundTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.results = []
         self.read_before_idle = False
         self.with_job = False
@@ -33,7 +36,7 @@ class CellBackgroundTests(unittest.TestCase):
         self.cell_code = None
         self.cell_id = None
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             # A note the kernel's arrival left follows the cell's result.
             last = next(m for m in reversed(request["messages"]) if not is_note(m))
             user = latest_user(request)
@@ -83,7 +86,7 @@ class CellBackgroundTests(unittest.TestCase):
                 )
             return text("done")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             # Every cell still running past this answers as backgrounded, the
             # quick ones too. Those read the journal through the daemon, which
             # took over half a second on a loaded gate; a started cell waits on
@@ -97,18 +100,18 @@ class CellBackgroundTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def prompt(self, session, message):
+    def prompt(self, session: str, message: str) -> None:
         self.app.prompt(session, message).close()
         self.app.idle(session)
 
-    def wakes(self):
+    def wakes(self) -> list[dict[str, Any]]:
         return [
             record
             for record in self.provider.requests
             if "background python cells finished" in latest_user(record["request"])
         ]
 
-    def start(self):
+    def start(self) -> str:
         session = self.app.session()
         self.prompt(session, "start cell")
         result = self.results[0]
@@ -116,7 +119,7 @@ class CellBackgroundTests(unittest.TestCase):
         self.assertIn("before detach", result["output"])
         return session
 
-    def test_a_background_cell_wakes_once_unless_read_or_cancelled(self):
+    def test_a_background_cell_wakes_once_unless_read_or_cancelled(self) -> None:
         # The first cell starts a job, wakes its session once when it ends,
         # and is listed with that job nested under it meanwhile.
         self.with_job = True
@@ -124,6 +127,7 @@ class CellBackgroundTests(unittest.TestCase):
         self.cell_title = "watch CI pipelines"
         session = self.start()
         first = self.cell_id
+        assert first is not None
         self.prompt(session, "inspect cell")
         self.assertIn("'status': 'started'", self.results[-1]["output"])
         self.assertIn("before detach", self.results[-1]["output"])
@@ -179,7 +183,7 @@ class CellBackgroundTests(unittest.TestCase):
         time.sleep(2.5)
         self.assertEqual(len(self.wakes()), 1)
 
-    def check_listed_while_running(self, session, cell):
+    def check_listed_while_running(self, session: str, cell: str) -> dict[str, Any]:
         kernel = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())[
             "kernel"
         ]
@@ -216,7 +220,9 @@ class CellBackgroundTests(unittest.TestCase):
         self.assertIsNone(self.output_page(session, child["id"])["source"])
         return child
 
-    def check_listed_after(self, session, cell, child):
+    def check_listed_after(
+        self, session: str, cell: str, child: dict[str, Any]
+    ) -> None:
         after = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())["kernel"]
         self.assertEqual((after["live_job_count"], after["running_jobs"]), (0, []))
         finished = {
@@ -231,12 +237,12 @@ class CellBackgroundTests(unittest.TestCase):
         self.assertEqual(finished[child["id"]]["parent_id"], cell)
         self.assertEqual(self.output_page(session, cell)["source"], self.cell_code)
 
-    def output_page(self, session, job):
+    def output_page(self, session: str, job: str) -> dict[str, Any]:
         return json.loads(
             self.app.api(f"/extensions/run/sessions/{session}/jobs/{job}/output").read()
         )
 
-    def test_background_cell_survives_idle_reaping_and_daemon_restart(self):
+    def test_background_cell_survives_idle_reaping_and_daemon_restart(self) -> None:
         session = self.start()
         time.sleep(4)
         self.app.restart()

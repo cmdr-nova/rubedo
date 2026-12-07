@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
@@ -22,7 +23,7 @@ import albedo_bridge
 
 
 class BridgeStartupTest(unittest.TestCase):
-    def start_dying_kernel(self):
+    def start_dying_kernel(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             kernel = Path(directory) / "kernel.py"
             kernel.write_text("raise SystemExit(17)\n")
@@ -47,13 +48,13 @@ class BridgeStartupTest(unittest.TestCase):
             self.assertLess(time.monotonic() - began, 2.0)
             self.assertIn("status 17", error.getvalue())
 
-    def test_kernel_exits_before_binding_fails_with_its_reason(self):
+    def test_kernel_exits_before_binding_fails_with_its_reason(self) -> None:
         self.start_dying_kernel()
 
-    def test_kernel_gone_before_its_token_fails_with_its_reason(self):
+    def test_kernel_gone_before_its_token_fails_with_its_reason(self) -> None:
         popen = subprocess.Popen
 
-        def exited(*args, **kwargs):
+        def exited(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
             kernel = popen(*args, **kwargs)
             kernel.wait()
             return kernel

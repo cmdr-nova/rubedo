@@ -14,7 +14,7 @@ import albedo_shims
 
 
 class FallbackPathTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
@@ -40,14 +40,14 @@ class FallbackPathTest(unittest.TestCase):
         assert environment is not None
         return environment["PATH"].split(os.pathsep)
 
-    def test_a_missing_nix_is_found_in_the_first_directory_that_holds_it(self):
+    def test_a_missing_nix_is_found_in_the_first_directory_that_holds_it(self) -> None:
         self.program(self.profile)
         environment = albedo_shims.prepend({"PATH": str(self.thin)})
         entries = self.entries(environment)
         self.assertEqual(entries[1:], [str(self.thin), str(self.profile)])
         self.assertEqual(Path(entries[0]).parent.name, "shims")
 
-    def test_the_fallback_never_shadows_a_nix_the_user_put_on_path(self):
+    def test_the_fallback_never_shadows_a_nix_the_user_put_on_path(self) -> None:
         self.program(self.profile)
         users = self.root / "users"
         users.mkdir()
@@ -55,18 +55,18 @@ class FallbackPathTest(unittest.TestCase):
         entries = self.entries(albedo_shims.prepend({"PATH": str(users)}))
         self.assertEqual(entries[1:], [str(users)])
 
-    def test_nothing_is_added_where_no_directory_holds_nix(self):
+    def test_nothing_is_added_where_no_directory_holds_nix(self) -> None:
         self.assertEqual(
             albedo_shims.prepend({"PATH": str(self.thin)}), {"PATH": str(self.thin)}
         )
 
-    def test_a_directory_without_an_executable_nix_is_not_added(self):
+    def test_a_directory_without_an_executable_nix_is_not_added(self) -> None:
         (self.profile / "nix").write_text("not executable")
         self.assertEqual(
             albedo_shims.prepend({"PATH": str(self.thin)}), {"PATH": str(self.thin)}
         )
 
-    def test_only_the_directory_that_holds_nix_joins_path(self):
+    def test_only_the_directory_that_holds_nix_joins_path(self) -> None:
         other = self.root / "other"
         other.mkdir()
         self.program(other, "unrelated")

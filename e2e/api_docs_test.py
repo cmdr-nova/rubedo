@@ -13,8 +13,9 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
-from harness import Albedo, Provider, cell_output, exclusive, python, text
+from harness import Albedo, Provider, Reply, cell_output, exclusive, python, text
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ROOT / "python/albedo_plugins"
@@ -73,7 +74,7 @@ print(json.dumps({"needed": needed, "loaded": loaded}))
 """
 
 
-def shipped_bindings():
+def shipped_bindings() -> list[str]:
     """Every shipped plugin module with a `setup`: what some extension must
     declare for the kernel to load it."""
     names = []
@@ -92,8 +93,8 @@ def shipped_bindings():
 class ApiDocsTest(unittest.TestCase):
     maxDiff = None
 
-    def setUp(self):
-        def reply(request):
+    def setUp(self) -> None:
+        def reply(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("type") == "function_call_output":
                 return text("done")
@@ -101,7 +102,7 @@ class ApiDocsTest(unittest.TestCase):
                 return python(PROBE)
             return text("ok")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             (app.home / "extensions.json").write_text(
                 json.dumps(
                     {
@@ -125,13 +126,13 @@ class ApiDocsTest(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def catalog(self, session):
+    def catalog(self, session: str) -> dict[str, Any]:
         with self.app.api(
             f"/sessions/{session}/catalog?kind=extensions&limit=200"
         ) as response:
             return json.load(response)
 
-    def extensions(self, catalog):
+    def extensions(self, catalog: dict[str, Any]) -> list[dict[str, Any]]:
         """The installed extensions the daemon runs."""
         return [
             row
@@ -139,7 +140,7 @@ class ApiDocsTest(unittest.TestCase):
             if row["kind"] == "extension" and not row["quarantined"]
         ]
 
-    def test_every_public_call_is_named_for_the_model(self):
+    def test_every_public_call_is_named_for_the_model(self) -> None:
         session = self.app.session()
         # A session runs one compaction strategy; none declares a module.
         enabled = {

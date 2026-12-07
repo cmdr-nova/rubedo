@@ -19,6 +19,7 @@ from collections.abc import Callable
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import harness
 from harness import (
@@ -37,7 +38,7 @@ from inspect_support import Inspection
 CONNECTIONS = 300
 
 
-def kill_listener_supervisor(app, port, *, hold=False):
+def kill_listener_supervisor(app: Albedo, port: int, *, hold: bool = False) -> str:
     """Kill the supervisor of the daemon's listener on `port` over Erlang
     distribution and return its pid: the keeper labels itself
     `albedo_listener` with the port, and the supervisor is its one
@@ -68,22 +69,22 @@ class HeldCatalog:
     release: Callable[[], None]
 
 
-def held_catalog():
+def held_catalog() -> HeldCatalog:
     """A local models catalog whose every request waits until it is released."""
     released = threading.Event()
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *args, **kwargs):
+        def log_message(self, *args: Any, **kwargs: Any) -> None:
             pass
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             released.wait()
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def release():
+    def release() -> None:
         released.set()
         server.shutdown()
         server.server_close()
@@ -91,7 +92,9 @@ def held_catalog():
     return HeldCatalog(f"http://127.0.0.1:{server.server_port}/api.json", release)
 
 
-def read_response_details(connection):
+def read_response_details(
+    connection: socket.socket,
+) -> tuple[int, dict[str, str], bytes]:
     """Read one known-length HTTP response from a raw socket."""
     head = b""
     while b"\r\n\r\n" not in head:
@@ -117,11 +120,13 @@ def read_response_details(connection):
     return int(lines[0].split(b" ")[1]), headers, body
 
 
-def read_response(connection):
+def read_response(connection: socket.socket) -> int:
     return read_response_details(connection)[0]
 
 
-def refused_request(app, path, headers, *, method="PUT"):
+def refused_request(
+    app: Albedo, path: str, headers: dict[str, str], *, method: str = "PUT"
+) -> tuple[int, dict[str, str], bytes]:
     """Send only headers and require a refusal and closure.
 
     Mist waits 15 s for a body; the socket gives up well before that, with
@@ -148,7 +153,9 @@ def refused_request(app, path, headers, *, method="PUT"):
         return result
 
 
-def delayed_request(app, method, path, body, headers):
+def delayed_request(
+    app: Albedo, method: str, path: str, body: bytes, headers: dict[str, str]
+) -> tuple[int, int]:
     """Split the headers and delay the body, then reuse the connection."""
     address = urllib.parse.urlsplit(app.base)
     token = app.connection["token"]
@@ -181,7 +188,7 @@ def delayed_request(app, method, path, body, headers):
 
 class DaemonTest(unittest.TestCase):
     @exclusive
-    def test_a_cold_boot_reports_its_build_and_starts_no_interpreter(self):
+    def test_a_cold_boot_reports_its_build_and_starts_no_interpreter(self) -> None:
         # The sealed snapshot's digest is what /server reports, so a CLI can
         # tell whether this daemon runs its build. With no kernel to resume,
         # neither the boot nor a restart starts Python.
@@ -190,7 +197,7 @@ class DaemonTest(unittest.TestCase):
         expected = stamp.read_text().strip()
         self.assertRegex(expected, r"^[0-9a-f]{64}$")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             original = shutil.which("python3", path=app.env["PATH"])
             assert original is not None, "python3 is required by the E2E harness"
             directory = app.root / "probe-bin"
@@ -222,7 +229,7 @@ class DaemonTest(unittest.TestCase):
                 calls.exists(), calls.read_text() if calls.exists() else ""
             )
 
-    def test_history_pages_recover_older_turns_once(self):
+    def test_history_pages_recover_older_turns_once(self) -> None:
         provider = Provider(lambda _request: text("answer"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -265,7 +272,7 @@ class DaemonTest(unittest.TestCase):
 
     # exclusive: writes an unreadable transcript row and restarts the daemon
     @exclusive
-    def test_an_unreadable_transcript_row_is_healed_at_startup(self):
+    def test_an_unreadable_transcript_row_is_healed_at_startup(self) -> None:
         # Startup indexes and classifies rows saved before those columns
         # existed. One it could not decode stopped the boot, and every later
         # boot at the same row. It now becomes a note, its bytes set aside.
@@ -315,7 +322,7 @@ class DaemonTest(unittest.TestCase):
 
     # exclusive: holds the store's closing, shuts down and restarts the daemon
     @exclusive
-    def test_restarts_under_load_leave_no_crash_loop(self):
+    def test_restarts_under_load_leave_no_crash_loop(self) -> None:
         # Shutdown closes each session and then the store before the VM halts,
         # and work keeps running meanwhile. Each of these once crashed into a
         # loop the log shows:
@@ -330,7 +337,7 @@ class DaemonTest(unittest.TestCase):
         # three seconds so a timer tick lands in the close, and a second
         # shutdown must not start a second drain. A second restart runs with
         # the catalog still held.
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             called = any(
                 message.get("role") == "tool" for message in request["messages"]
             )
@@ -376,8 +383,9 @@ class DaemonTest(unittest.TestCase):
             # daemon drops it: a fresh socket per request exhausts the host's
             # ephemeral ports within seconds, which fails every other
             # connection on the machine, live sessions included.
-            def hammer(base, token):
+            def hammer(base: str, token: str) -> None:
                 address = urllib.parse.urlsplit(base)
+                assert address.hostname is not None
                 headers = {
                     "Authorization": "Bearer " + token,
                     "Content-Type": "application/json",
@@ -429,7 +437,7 @@ class DaemonTest(unittest.TestCase):
             ):
                 self.assertNotIn(marker, tail)
 
-    def test_a_late_request_body_keeps_the_keep_alive_connection(self):
+    def test_a_late_request_body_keeps_the_keep_alive_connection(self) -> None:
         # mist parses every later TCP read as the next keep-alive request, so
         # a route that answers without reading its request body leaves those
         # bytes to that parser: a body arriving after its headers reads as a
@@ -465,7 +473,7 @@ class DaemonTest(unittest.TestCase):
                         (status, 200),
                     )
 
-    def test_pipelined_requests_answer_the_first_and_close(self):
+    def test_pipelined_requests_answer_the_first_and_close(self) -> None:
         # Mist cannot keep bytes read past a request for its next read, so
         # a request sent behind another in one write used to become part of
         # the first body: 400 for GET and chunked, 500 for a fixed length.
@@ -498,7 +506,7 @@ class DaemonTest(unittest.TestCase):
                         self.assertEqual(headers["connection"], "close")
                         self.assertEqual(connection.recv(1), b"")
 
-    def test_empty_and_incomplete_bodies_are_handled_at_ingress(self):
+    def test_empty_and_incomplete_bodies_are_handled_at_ingress(self) -> None:
         with Albedo() as app:
             token = {"Authorization": "Bearer " + app.connection["token"]}
             session = app.session()
@@ -523,7 +531,7 @@ class DaemonTest(unittest.TestCase):
                 self.assertEqual(connection.recv(1), b"")
             self.assertEqual(app.history(session), before)
 
-    def test_core_refuses_before_reading_withheld_bodies(self):
+    def test_core_refuses_before_reading_withheld_bodies(self) -> None:
         provider = Provider(lambda _request: text("answer"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -555,7 +563,7 @@ class DaemonTest(unittest.TestCase):
             self.assertEqual(app.history(session), before)
             self.assertFalse(provider.requests)
 
-    def test_core_rejects_unsupported_and_oversized_body_framing(self):
+    def test_core_rejects_unsupported_and_oversized_body_framing(self) -> None:
         with Albedo() as app:
             session = app.session()
             before = app.history(session)
@@ -608,14 +616,16 @@ class DaemonTest(unittest.TestCase):
 
     # exclusive: changes daemon startup open-file limits
     @exclusive
-    def test_a_daemon_started_from_a_macos_shell_answers_hundreds_of_connections(self):
+    def test_a_daemon_started_from_a_macos_shell_answers_hundreds_of_connections(
+        self,
+    ) -> None:
         # macOS starts a shell at a soft limit of 256 open files. The CLI, like
         # any Go program, lifts its own limit but starts children on the
         # original one, and a few hundred client connections would then run
         # the daemon out of files and take its listener down mid-accept.
         hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.daemon.open_files = (256, hard)
 
         with Albedo(prepare=prepare) as app:
@@ -636,7 +646,9 @@ class DaemonTest(unittest.TestCase):
 
     # exclusive: holds the daemon's store locked while it shuts down
     @exclusive
-    def test_a_shutdown_stopped_by_a_stalled_step_still_ends_by_its_deadline(self):
+    def test_a_shutdown_stopped_by_a_stalled_step_still_ends_by_its_deadline(
+        self,
+    ) -> None:
         # A drain step that cannot finish (here a session that cannot reach the
         # store) once left the daemon serving forever: the stop request's
         # timeout was checked and then never used.
@@ -676,12 +688,12 @@ class DaemonTest(unittest.TestCase):
 
     # exclusive: changes daemon open-file limits and crashes its listener
     @exclusive
-    def test_a_listener_out_of_files_comes_back_on_the_daemons_port(self):
+    def test_a_listener_out_of_files_comes_back_on_the_daemons_port(self) -> None:
         # Accepts past the open-file limit crash glisten's acceptors until mist
         # restarts the whole listener, on the port it was built with. A port
         # the OS picks at each start would bring it back somewhere daemon.json
         # does not say, leaving a live daemon no client can reach.
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.daemon.open_files = (128, 128)
 
         with Albedo(prepare=prepare) as app:
@@ -717,7 +729,7 @@ class DaemonTest(unittest.TestCase):
     # exclusive: runs the daemon on a private Erlang install and deletes it,
     # and overwrites a beam it has not loaded
     @exclusive
-    def test_boot_code_survives_install_changes(self):
+    def test_boot_code_survives_install_changes(self) -> None:
         # Erlang loads modules on first call, so the daemon keeps a copy of
         # the code it booted with (boot_code). Three changes under a running
         # daemon each once broke it:
@@ -739,7 +751,7 @@ class DaemonTest(unittest.TestCase):
             ).stdout
         )
 
-        def compile_probe(app, value):
+        def compile_probe(app: Albedo, value: str) -> None:
             source = app.root / "albedo_lazy_probe.erl"
             source.write_text(
                 f"-module(albedo_lazy_probe). -export([value/0]). value() -> {value}.\n"
@@ -751,7 +763,7 @@ class DaemonTest(unittest.TestCase):
                 (compiled / "albedo_lazy_probe.beam").read_bytes()
             )
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             install = app.root / "erlang"
             shutil.copytree(root, install, symlinks=True)
             # A copy of the nix store keeps its read-only directories.
@@ -876,11 +888,11 @@ class DaemonTest(unittest.TestCase):
             self.assertTrue(app.daemon._stop(timeout=10), "the daemon never halted")
             self.assertFalse((app.home / "code-cache").exists())
 
-    def test_a_thoughts_duration_is_kept_with_the_transcript(self):
+    def test_a_thoughts_duration_is_kept_with_the_transcript(self) -> None:
         # summarized thinking streams once it is written: here the response
         # opens, thinks 0.6s, and its summary comes 0.3s before the answer,
         # so the thought is timed from the opening, not the summary
-        def chunk(delta, finish=None):
+        def chunk(delta: dict[str, Any], finish: str | None = None) -> dict[str, Any]:
             return {
                 "id": "fixture",
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
@@ -936,7 +948,9 @@ class DaemonTest(unittest.TestCase):
             self.assertGreaterEqual(durable["thinking_duration_ms"], 500)
             self.assertEqual(published["id"], durable["id"])
 
-    def test_chunked_input_admission_counts_decoded_body_and_keeps_connection(self):
+    def test_chunked_input_admission_counts_decoded_body_and_keeps_connection(
+        self,
+    ) -> None:
         provider = Provider(lambda _: text("chunked answer"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:

@@ -310,7 +310,7 @@ class KernelMemoryTest(unittest.TestCase):
         self.assertIn("pid ", out, f"{out}\nbefore it: {before}")
         return int(out.split("pid ", 1)[1].split()[0]), out
 
-    def test_output_past_the_preview_is_spilled_whole(self):
+    def test_output_past_the_preview_is_spilled_whole(self) -> None:
         kernel = self.kernel()
         result = self.cell(
             kernel,
@@ -336,7 +336,7 @@ class KernelMemoryTest(unittest.TestCase):
         self.assertIn(f"line {LINES - 1:05d}", read["output"])
         self.assertIn("the last line", read["output"])
 
-    def test_cell_output_pages_its_spill_past_the_memory_prefix(self):
+    def test_cell_output_pages_its_spill_past_the_memory_prefix(self) -> None:
         kernel = self.kernel()
         spilled = self.cell(kernel, "print('p' * 2097152 + 'A€🙂Z', end='')")
         result = self.cell(
@@ -352,7 +352,9 @@ class KernelMemoryTest(unittest.TestCase):
         )
         self.assertIn("cell spill pages verified", result["output"])
 
-    def test_a_cell_past_the_memory_cap_is_interrupted_and_the_namespace_kept(self):
+    def test_a_cell_past_the_memory_cap_is_interrupted_and_the_namespace_kept(
+        self,
+    ) -> None:
         kernel = self.kernel()
         self.cell(kernel, HOG, "interrupted")
         # Over the cap already, a cell that frees memory still runs.
@@ -363,7 +365,7 @@ class KernelMemoryTest(unittest.TestCase):
 
     def test_a_cell_whose_threads_pass_the_cap_is_interrupted_and_the_namespace_kept(
         self,
-    ):
+    ) -> None:
         kernel = self.kernel()
         before, _ = self.pid(kernel, REMEMBER)
         hog = self.cell(kernel, THREAD_HOG, "interrupted")
@@ -371,7 +373,7 @@ class KernelMemoryTest(unittest.TestCase):
         self.assertIn("still here stopped", out, hog["output"])
         self.assertEqual(before, after, out)
 
-    def test_threads_blocked_on_sockets_are_unblocked_and_the_kernel_kept(self):
+    def test_threads_blocked_on_sockets_are_unblocked_and_the_kernel_kept(self) -> None:
         kernel = self.kernel()
         before, _ = self.pid(kernel, REMEMBER)
         blocked = self.cell(kernel, BLOCKED_POOL, "interrupted")
@@ -381,7 +383,7 @@ class KernelMemoryTest(unittest.TestCase):
         self.assertEqual(before, after, out)
         self.assertIn("still here sent 8 cancelled 32 running 0", out)
 
-    def test_a_cell_that_ends_near_the_cap_is_told_once(self):
+    def test_a_cell_that_ends_near_the_cap_is_told_once(self) -> None:
         kernel = self.kernel()
         grown = self.cell(kernel, NEAR_CAP)
         self.assertIn("grown", grown["output"])
@@ -391,18 +393,20 @@ class KernelMemoryTest(unittest.TestCase):
         quiet = self.cell(kernel, ALIVE)
         self.assertEqual(quiet["output"].strip(), "alive 1024")
 
-    def test_a_cell_stopped_while_it_deletes_a_name_is_interrupted(self):
+    def test_a_cell_stopped_while_it_deletes_a_name_is_interrupted(self) -> None:
         self.cell(self.kernel(), DELETE_HOG, "interrupted")
 
     @unittest.skipUnless(sys.platform == "linux", "RLIMIT_DATA counts mappings")
-    def test_a_kernel_left_at_its_allocation_limit_runs_the_next_cell(self):
+    def test_a_kernel_left_at_its_allocation_limit_runs_the_next_cell(self) -> None:
         # The next cell's timers must not need a thread that cannot start.
         kernel = self.kernel()
         self.cell(kernel, AT_LIMIT)
         after = self.cell(kernel, ALIVE)
         self.assertEqual(after["output"].strip(), "alive 1024")
 
-    def test_one_allocation_past_the_cap_raises_and_the_kernel_keeps_answering(self):
+    def test_one_allocation_past_the_cap_raises_and_the_kernel_keeps_answering(
+        self,
+    ) -> None:
         # A single allocation sails past the 100 ms sample; the limit stops it.
         kernel = self.kernel()
         failed = self.cell(kernel, ALLOCATE, "error")
@@ -410,7 +414,7 @@ class KernelMemoryTest(unittest.TestCase):
         alive = self.cell(kernel, ALIVE)
         self.assertEqual(alive["output"].strip(), "alive 1024")
 
-    def test_reading_a_file_past_the_cap_whole_is_refused_with_a_way_out(self):
+    def test_reading_a_file_past_the_cap_whole_is_refused_with_a_way_out(self) -> None:
         result = self.cell(self.kernel(), BIG_READ)
         refusals = [
             line
@@ -424,14 +428,14 @@ class KernelMemoryTest(unittest.TestCase):
         self.assertIn("chunk 1048576", result["output"])
         self.assertIn("small hello", result["output"])
 
-    def test_children_a_cell_starts_are_not_limited_like_the_kernel(self):
+    def test_children_a_cell_starts_are_not_limited_like_the_kernel(self) -> None:
         kernel = self.kernel()
         result = self.cell(kernel, CHILDREN)
         self.assertEqual(result["output"].count("child 402653184"), 2, result["output"])
         again = self.cell(kernel, ALLOCATE, "error")
         self.assertIn("MemoryError", again["output"])
 
-    def test_large_values_move_to_disk_behind_handles_that_page(self):
+    def test_large_values_move_to_disk_behind_handles_that_page(self) -> None:
         kernel = self.kernel()
         self.cell(kernel, BIG_TEXT, None)
         out = self.cell(kernel, PAGE_TEXT)["output"]
@@ -443,7 +447,9 @@ class KernelMemoryTest(unittest.TestCase):
         self.assertIn("load refused: True", out)
         self.assertIn("pickled True 0123", out)
 
-    def test_a_value_whose_size_probe_raises_stays_while_others_move_to_disk(self):
+    def test_a_value_whose_size_probe_raises_stays_while_others_move_to_disk(
+        self,
+    ) -> None:
         kernel = self.kernel()
         built = self.cell(kernel, ODD_SIZE, None)
         # The sampler may land after the text is built and before the cell
@@ -455,7 +461,7 @@ class KernelMemoryTest(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertIn("Closed Paged", out)
 
-    def test_a_cell_stopped_by_the_cap_has_its_partial_list_moved_to_disk(self):
+    def test_a_cell_stopped_by_the_cap_has_its_partial_list_moved_to_disk(self) -> None:
         kernel = self.kernel()
         self.cell(kernel, GROW_ROWS, "interrupted")
         paged = self.cell(kernel, PAGE_ROWS)
@@ -463,7 +469,7 @@ class KernelMemoryTest(unittest.TestCase):
         self.assertIn("head 'row 0\\nrow 1\\n'", paged["output"])
         self.assertIn("iter row 0 5", paged["output"])
 
-    def test_the_kernel_reports_itself_bloated_only_while_over_its_cap(self):
+    def test_the_kernel_reports_itself_bloated_only_while_over_its_cap(self) -> None:
         # The daemon recycles a bloated kernel when its session rests, and
         # keeps a healthy one resident; this is the kernel's half.
         kernel = self.kernel()

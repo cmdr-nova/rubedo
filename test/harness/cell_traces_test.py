@@ -5,6 +5,7 @@ so these checks drive the real kernel through its owner channel.
 """
 
 import unittest
+from typing import Any
 
 from kernel_owner_support import OwnerChannel
 
@@ -26,13 +27,13 @@ EDIT = "open('note.txt', 'w').write('edited\\n')\nopen('note.txt').read()\n"
 
 
 class CellTracesTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.channel = OwnerChannel([])
         self.addCleanup(self.channel.close)
         self.assertEqual(self.channel.recv()["type"], "ready")
         self.execute("setup", INSPECT)
 
-    def execute(self, id, code):
+    def execute(self, id: str, code: str) -> tuple[dict[str, Any], dict[str, Any]]:
         self.channel.send({"type": "execute", "id": id, "code": code})
         trace = self.channel.wait_for(
             lambda frame: frame["type"] == "trace" and frame["id"] == id
@@ -48,17 +49,17 @@ class CellTracesTest(unittest.TestCase):
         )
         return trace["trace"], done
 
-    def state(self, id):
+    def state(self, id: str) -> dict[str, Any]:
         reply = self.channel.invoke("inspect-" + id, name="trace_state", args=[id])
         self.assertTrue(reply["ok"], reply)
         return reply["value"]
 
-    def acknowledge(self, call, value=None):
+    def acknowledge(self, call: dict[str, Any], value: Any = None) -> None:
         self.channel.send(
             {"type": "reply", "id": call["id"], "value": {"ok": True, "value": value}}
         )
 
-    def test_nested_seals_before_ack_and_late_task_cannot_refill(self):
+    def test_nested_seals_before_ack_and_late_task_cannot_refill(self) -> None:
         self.channel.send(
             {"type": "execute", "id": "parent", "code": "await cells.run('saved')"}
         )
@@ -108,7 +109,7 @@ late_task = asyncio.create_task(late_edit())
         )
         self.assertEqual(self.state("child"), expected)
 
-    def test_delivery_failure_keeps_sealed_buffers_and_propagates(self):
+    def test_delivery_failure_keeps_sealed_buffers_and_propagates(self) -> None:
         _, done = self.execute(
             "failures",
             """
@@ -152,7 +153,7 @@ fail_delivery(True)
         )
         self.assertEqual(done["status"], "ok", done)
 
-    def test_payload_is_detached_and_release_is_idempotent(self):
+    def test_payload_is_detached_and_release_is_idempotent(self) -> None:
         _, done = self.execute(
             "detached",
             """

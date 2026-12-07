@@ -15,14 +15,16 @@ import sqlite3
 import subprocess
 import time
 import unittest
+from collections.abc import Callable
 from contextlib import closing, suppress
 from pathlib import Path
+from typing import Any
 
 import harness
-from harness import Albedo, Provider, alive, exclusive, python, text
+from harness import Albedo, Provider, Reply, alive, exclusive, python, text
 
 
-def bridges(home):
+def bridges(home: Path) -> list[int]:
     """Pids of the bridges whose kernel lives under this daemon's home."""
     listing = subprocess.run(
         ["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True
@@ -34,7 +36,7 @@ def bridges(home):
     ]
 
 
-def kill(*pids):
+def kill(*pids: int) -> None:
     for pid in pids:
         with suppress(OSError):
             os.kill(pid, signal.SIGKILL)
@@ -48,11 +50,11 @@ HOLD = "hold = run('sleep', '120')\n"
 # exclusive: restarts the daemon
 @exclusive
 class KernelDetachTests(unittest.TestCase):
-    def setUp(self):
-        self.cells = []
+    def setUp(self) -> None:
+        self.cells: list[str] = []
         self.cell_timeout_ms = 60_000
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0), timeout_ms=self.cell_timeout_ms)
             return text("ok")
@@ -71,7 +73,7 @@ class KernelDetachTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def cell(self, code):
+    def cell(self, code: str) -> dict[str, Any]:
         """Run one cell through a model turn and return its tool result."""
         self.cells.append(code)
         self.app.prompt(self.session, "run it").close()
@@ -86,7 +88,7 @@ class KernelDetachTests(unittest.TestCase):
         return results[-1]
 
     @exclusive
-    def test_a_kernel_carries_on_across_restarts_drops_and_sigterm(self):
+    def test_a_kernel_carries_on_across_restarts_drops_and_sigterm(self) -> None:
         """One kernel, its namespace and its job through every way the daemon
         lets go of it: graceful and crash restarts, a connection dropped
         mid-cell, and SIGTERM. Each restart's first request says what carried
@@ -186,7 +188,9 @@ class KernelDetachTests(unittest.TestCase):
         self.assertFalse([note for note in notes if "variables are gone" in note])
 
     @exclusive
-    def test_a_kernel_working_in_an_albedo_checkout_reattaches_after_a_restart(self):
+    def test_a_kernel_working_in_an_albedo_checkout_reattaches_after_a_restart(
+        self,
+    ) -> None:
         """A workspace with its own, different priv/python (another albedo
         checkout) is not the bundle the kernel runs or is checked against."""
         checkout = Path(self.app.workspace) / "checkout"
@@ -203,7 +207,7 @@ class KernelDetachTests(unittest.TestCase):
         after = self.cell("survivor += 1\n(survivor, os.getpid())")
         self.assertEqual(after["value"], f"(42, {first['value']})")
 
-    def test_stopping_with_kernels_ends_them_instead_of_leaving_them(self):
+    def test_stopping_with_kernels_ends_them_instead_of_leaving_them(self) -> None:
         kernel = int(self.cell("import os\nsurvivor = 41\nos.getpid()")["value"])
         self.app.cli("daemon", "--stop", "--kernels")
         harness.wait_until(
@@ -217,7 +221,9 @@ class KernelDetachTests(unittest.TestCase):
         self.assertNotEqual(pid, kernel)
 
     @exclusive
-    def test_a_daemon_booted_on_a_copy_of_the_database_leaves_its_kernels_alone(self):
+    def test_a_daemon_booted_on_a_copy_of_the_database_leaves_its_kernels_alone(
+        self,
+    ) -> None:
         """The copy carries this daemon's kernel records (socket, token,
         process group); its daemon forgets them instead of attaching."""
         first = self.cell(HOLD + "import os\nsurvivor = 41\nos.getpid()")
@@ -240,7 +246,7 @@ class KernelDetachTests(unittest.TestCase):
         self.assertEqual(after["value"], f"(42, {first['value']})")
 
     @exclusive
-    def test_a_kernel_unreachable_at_restart_is_kept_until_it_answers(self):
+    def test_a_kernel_unreachable_at_restart_is_kept_until_it_answers(self) -> None:
         """Only proof of absence forgets a kernel: a socket that refuses the
         attach for another reason leaves the kernel, its namespace and its
         jobs alone, and the daemon attaches once the socket answers."""
@@ -266,7 +272,7 @@ class KernelDetachTests(unittest.TestCase):
         after = self.cell("survivor += 1\n(survivor, os.getpid())")
         self.assertEqual(after["value"], f"(42, {kernel})")
 
-    def orphaned_and_reaped(self, unreachable):
+    def orphaned_and_reaped(self, unreachable: Callable[[int, Path], Any]) -> None:
         """Restart with the kernel made unreachable by `unreachable(pid,
         run_dir)` and check the whole fallback: the old kernel is orphaned
         once its tries run out, the session gets a fresh kernel that tells the
@@ -285,7 +291,7 @@ class KernelDetachTests(unittest.TestCase):
                 (self.session,),
             ).fetchone()
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             unreachable(kernel, Path(run_dir))
             # 40 tries take about 2 s; the idle limit is 10 s after them.
             app.env.update(ALBEDO_TEST_TIME_SCALE="40", ALBEDO_IDLE_SECONDS="400")
@@ -336,12 +342,12 @@ class KernelDetachTests(unittest.TestCase):
         self.assertNotEqual(int(after["value"]), kernel)
 
     @exclusive
-    def test_a_stopped_kernel_is_replaced_and_reaped(self):
+    def test_a_stopped_kernel_is_replaced_and_reaped(self) -> None:
         # The socket accepts, but a stopped kernel never says hello.
         self.orphaned_and_reaped(lambda pid, _: os.kill(pid, signal.SIGSTOP))
 
     @exclusive
-    def test_a_busy_kernel_at_restart_is_waited_for_not_orphaned(self):
+    def test_a_busy_kernel_at_restart_is_waited_for_not_orphaned(self) -> None:
         """A kernel holding the GIL in C cannot say hello, but it is neither
         stopped nor gone: the daemon waits for it without spending tries,
         tells the person once that it is busy, and attaches to the same
@@ -358,7 +364,7 @@ class KernelDetachTests(unittest.TestCase):
         )
         kernel = int(first["value"])
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             gate.touch()
             # The 40 tries would take about 2 s; the GIL is held for 8.
             app.env.update(ALBEDO_TEST_TIME_SCALE="40", ALBEDO_IDLE_SECONDS="400")
@@ -386,7 +392,7 @@ class KernelDetachTests(unittest.TestCase):
                 db.execute("SELECT count(*) FROM kernel_orphans").fetchone(), (0,)
             )
 
-    def test_concurrent_jobs_keep_running_and_deadlines_count_wall_time(self):
+    def test_concurrent_jobs_keep_running_and_deadlines_count_wall_time(self) -> None:
         # Legacy admission settings must not throttle new kernels.
         self.app.daemon.env.update(
             ALBEDO_MAX_LOCAL_JOBS="1", ALBEDO_JOB_GRACE_SECONDS="0.2"
@@ -421,7 +427,7 @@ class KernelDetachTests(unittest.TestCase):
             # at 21 s; the slack above 7 s is for the kill on a loaded host.
             self.assertLess(duration, 14)
 
-    def last_prompt(self):
+    def last_prompt(self) -> str:
         """The newest model request's user text: where a notice would ride."""
         request = next(
             record["request"]
@@ -435,7 +441,7 @@ class KernelDetachTests(unittest.TestCase):
             item["content"] for item in request["input"] if item.get("role") == "user"
         ][-1]
 
-    def test_a_kernel_killed_while_the_daemon_was_down_has_its_jobs_ended(self):
+    def test_a_kernel_killed_while_the_daemon_was_down_has_its_jobs_ended(self) -> None:
         started = self.cell(
             "import asyncio, os\nj = run('sleep', '300')\n"
             "await asyncio.sleep(0.5)\n(os.getpid(), j.process.pid, j.id)"

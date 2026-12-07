@@ -26,7 +26,7 @@ RUSAGE_INFO_V2 = 2
 DISKIO_WRITTEN = 152
 
 
-def written(libproc, pid):
+def written(libproc: ctypes.CDLL, pid: int) -> int | None:
     """Bytes a live process has written to disk, or None once it is gone."""
     buffer = ctypes.create_string_buffer(160)
     if libproc.proc_pid_rusage(pid, RUSAGE_INFO_V2, buffer) != 0:
@@ -34,7 +34,7 @@ def written(libproc, pid):
     return struct.unpack_from("=Q", buffer.raw, DISKIO_WRITTEN)[0]
 
 
-def tree(daemon):
+def tree(daemon: int) -> dict[int, str]:
     """The daemon and its descendants, as pid to command."""
     rows = [
         line.strip().split(None, 2)
@@ -56,7 +56,7 @@ def tree(daemon):
     return found
 
 
-def files(home):
+def files(home: Path) -> dict[str, tuple[int, int]]:
     """Size and modification time of every file under the home."""
     result = {}
     for directory, _, names in os.walk(home):
@@ -70,14 +70,14 @@ def files(home):
     return result
 
 
-def size(value):
+def size(value: float) -> str:
     for unit, scale in (("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
         if abs(value) >= scale:
             return f"{value / scale:.3g} {unit}"
     return f"{value:.0f} B"
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--minutes", type=float, default=10)
     parser.add_argument("--interval", type=float, default=1)

@@ -12,7 +12,8 @@ import subprocess
 import sys
 import time
 import unittest
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 from unittest import mock
 
 from hypothesis import given, settings
@@ -32,7 +33,7 @@ albedo_proc.reap_stopped_safely(LOOP)
 P_WEXIT = 0x2000
 
 
-def run(coro):
+def run(coro: Any) -> Any:
     return LOOP.run_until_complete(coro)
 
 
@@ -61,10 +62,12 @@ def pack_kinfo_proc(pid: int, p_stat: int, p_flag: int) -> bytes:
     return bytes(buf)
 
 
-def fake_sysctl(records: Sequence[tuple[int, int, int]]):
+def fake_sysctl(records: Sequence[tuple[int, int, int]]) -> Callable[..., int]:
     payload = b"".join(pack_kinfo_proc(pid, stat, flag) for pid, stat, flag in records)
 
-    def _sysctl(mib, namelen, oldp, oldlenp, newp, newlen):
+    def _sysctl(
+        mib: Any, namelen: Any, oldp: Any, oldlenp: Any, newp: Any, newlen: Any
+    ) -> int:
         size_ptr = oldlenp._obj
         if oldp is None:
             size_ptr.value = len(payload)
@@ -93,7 +96,9 @@ class DarwinExitEpermTest(unittest.TestCase):
         )
     )
     @settings(max_examples=hypothesis_profiles.cases(60))
-    def test_darwin_group_marks_szomb_and_p_wexit_as_non_live(self, records):
+    def test_darwin_group_marks_szomb_and_p_wexit_as_non_live(
+        self, records: list[tuple[int, int, int]]
+    ) -> None:
         with mock.patch.object(
             albedo_proc.LIBC, "sysctl", side_effect=fake_sysctl(records), create=True
         ):
@@ -104,7 +109,7 @@ class DarwinExitEpermTest(unittest.TestCase):
         ]
         self.assertEqual(got, expected)
 
-    def test_p_wexit_group_with_eperm_is_treated_as_stopped(self):
+    def test_p_wexit_group_with_eperm_is_treated_as_stopped(self) -> None:
         pgid = 54425
         group = albedo_proc.Group(pgid, leader="1795560000.000000", whole=True)
         with (
@@ -132,7 +137,7 @@ class DarwinExitEpermTest(unittest.TestCase):
             ending = run(albedo_proc.terminate([group], term=0.01, kill=0.02))[0]
         self.assertTrue(ending.gone, ending)
 
-    def test_p_wexit_outlasting_grace_still_terminates_as_non_running(self):
+    def test_p_wexit_outlasting_grace_still_terminates_as_non_running(self) -> None:
         pgid = 31578
         group = albedo_proc.Group(pgid, leader="1795560000.000000", whole=True)
         # First alive() check sees a live member, then it enters P_WEXIT past grace.
@@ -142,7 +147,9 @@ class DarwinExitEpermTest(unittest.TestCase):
         ]
         calls = 0
 
-        def stepped_sysctl(mib, namelen, oldp, oldlenp, newp, newlen):
+        def stepped_sysctl(
+            mib: Any, namelen: Any, oldp: Any, oldlenp: Any, newp: Any, newlen: Any
+        ) -> int:
             nonlocal calls
             fn = seq[0] if calls == 0 else seq[-1]
             if oldp is not None:
@@ -151,7 +158,7 @@ class DarwinExitEpermTest(unittest.TestCase):
 
         kill_calls = 0
 
-        def stepped_killpg(_pgid, _sig):
+        def stepped_killpg(_pgid: int, _sig: int) -> None:
             nonlocal kill_calls
             kill_calls += 1
             if kill_calls <= 2:
@@ -172,7 +179,7 @@ class DarwinExitEpermTest(unittest.TestCase):
         self.assertTrue(ending.gone, ending)
         self.assertEqual(ending.note, "only non-running members remained")
 
-    def test_eperm_with_reused_foreign_leader_is_gone(self):
+    def test_eperm_with_reused_foreign_leader_is_gone(self) -> None:
         pgid = 60483
         group = albedo_proc.Group(pgid, leader="1795560000.000000", whole=True)
         with (
@@ -195,7 +202,7 @@ class DarwinExitEpermTest(unittest.TestCase):
     @unittest.skipUnless(
         sys.platform == "darwin", "tests Darwin single-pid zombie state"
     )
-    def test_single_zombie_pid_with_whole_false_is_not_alive(self):
+    def test_single_zombie_pid_with_whole_false_is_not_alive(self) -> None:
         script = (
             "import os, time\n"
             "pid = os.fork()\n"
@@ -226,7 +233,7 @@ class DarwinExitEpermTest(unittest.TestCase):
 
 
 class LinuxUnixDiagParserTest(unittest.TestCase):
-    def test_parses_unix_diag_peer_and_stops_on_done_or_error(self):
+    def test_parses_unix_diag_peer_and_stops_on_done_or_error(self) -> None:
         # SOCK_DIAG_BY_FAMILY (20) with udiag_ino=101 and UNIX_DIAG_PEER (2) -> 202
         attr = struct.pack("=HHI", 8, 2, 202)
         diag = (
@@ -247,7 +254,9 @@ class LinuxUnixDiagParserTest(unittest.TestCase):
 class ControlPersistReparentTest(unittest.TestCase):
     """Vent 77: OpenSSH control_persist_detach() ProxyCommands stay alive."""
 
-    def test_adopted_keeps_socketpair_proxy_reparented_to_pid_1_and_kills_orphan(self):
+    def test_adopted_keeps_socketpair_proxy_reparented_to_pid_1_and_kills_orphan(
+        self,
+    ) -> None:
         if sys.platform == "linux" and albedo_proc._query_linux_unix_peers() is None:
             self.skipTest("kernel lacks AF_UNIX SOCK_DIAG (unix_diag)")
         script = (
@@ -333,7 +342,7 @@ class ControlPersistReparentTest(unittest.TestCase):
 
     def test_adopted_keeps_pipe_proxy_reparented_to_pid_1_and_kills_shared_stdout_orphan(  # noqa: E501
         self,
-    ):
+    ) -> None:
         script = (
             "import os, sys, time\n"
             "r_in, w_in = os.pipe()\n"

@@ -16,6 +16,8 @@ The catalogue is daemon-wide, so the class is exclusive.
 
 import json
 import unittest
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from harness import Albedo, Provider, Reply, exclusive_class, text
 
@@ -82,7 +84,7 @@ LIMIT_FIELDS = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
 FALLBACK = 65536
 
 
-def limits(context, output):
+def limits(context: int, output: int) -> dict[str, dict[str, int]]:
     return {"limit": {"context": context, "output": output}}
 
 
@@ -120,7 +122,7 @@ MODELS_DEV = {
 }
 
 
-def cut_off(_request):
+def cut_off(_request: dict[str, Any]) -> Reply:
     """A Chat Completions answer that stops at its output limit."""
     chunk = {"id": "fixture", "choices": [{"index": 0, "delta": {"content": "half"}}]}
     stop = {
@@ -132,13 +134,17 @@ def cut_off(_request):
 
 @exclusive_class
 class OutputCeilingTests(unittest.TestCase):
-    def start(self, profiles, script=lambda _request: text("ok")):
+    def start(
+        self,
+        profiles: Sequence[tuple[str, str, str, str]],
+        script: Callable[[dict[str, Any]], Reply] = lambda _request: text("ok"),
+    ) -> tuple[Albedo, dict[str, Provider]]:
         """Profiles `(name, extension, protocol, model)`, one fake provider per
         extension: OpenCode Go pools its profiles' keys, so two of its profiles
         may send to either one's base url."""
-        shared = {}
-        providers = {}
-        configured = {}
+        shared: dict[str, Provider] = {}
+        providers: dict[str, Provider] = {}
+        configured: dict[str, dict[str, Any]] = {}
         models = [{"id": model} for *_, model in profiles]
         for name, extension, protocol, model in profiles:
             if extension not in shared:
@@ -153,7 +159,7 @@ class OutputCeilingTests(unittest.TestCase):
                 "protocol": protocol,
             }
 
-        def offline(app):
+        def offline(app: Albedo) -> None:
             (app.home / "models.json").write_text(json.dumps(MODELS_DEV))
             (app.home / "models.json.index").unlink(missing_ok=True)
             app.write_extensions({"models": {"refreshHours": 0}})
@@ -180,7 +186,7 @@ class OutputCeilingTests(unittest.TestCase):
             if event["type"] == "error"
         ]
 
-    def test_every_provider_sends_the_models_catalogued_ceiling(self):
+    def test_every_provider_sends_the_models_catalogued_ceiling(self) -> None:
         app, providers = self.start([case[:4] for case in CASES])
         for name, _, _, model, field, ceiling in CASES:
             with self.subTest(provider=name):
@@ -194,7 +200,7 @@ class OutputCeilingTests(unittest.TestCase):
                 self.assertEqual(body[field], ceiling)
                 self.assertEqual(LIMIT_FIELDS & body.keys(), {field})
 
-    def test_a_model_without_a_ceiling_is_sent_the_fallback(self):
+    def test_a_model_without_a_ceiling_is_sent_the_fallback(self) -> None:
         app, providers = self.start(
             [
                 ("unknown-chat", "openai", "chat_completions", "unknown-model"),
@@ -214,7 +220,7 @@ class OutputCeilingTests(unittest.TestCase):
                 self.assertEqual(body[field], FALLBACK)
                 self.assertEqual(LIMIT_FIELDS & body.keys(), {field})
 
-    def test_the_fallback_is_clamped_to_a_known_window(self):
+    def test_the_fallback_is_clamped_to_a_known_window(self) -> None:
         app, providers = self.start(
             [("chat", "openai", "chat_completions", "unlimited-chat")]
         )
@@ -224,7 +230,7 @@ class OutputCeilingTests(unittest.TestCase):
         self.assertLessEqual(sent, 60000 - len(LONG_PROMPT) // 3)
         self.assertGreaterEqual(sent, 1024)
 
-    def test_a_turn_cut_off_at_the_fallback_names_it(self):
+    def test_a_turn_cut_off_at_the_fallback_names_it(self) -> None:
         app, _ = self.start(
             [("chat", "openai", "chat_completions", "unknown-model")], script=cut_off
         )
@@ -235,7 +241,7 @@ class OutputCeilingTests(unittest.TestCase):
             failure,
         )
 
-    def test_a_turn_cut_off_at_its_limit_names_the_limit_and_its_source(self):
+    def test_a_turn_cut_off_at_its_limit_names_the_limit_and_its_source(self) -> None:
         app, _ = self.start(
             [("chat", "openai", "chat_completions", "chat-model")], script=cut_off
         )
@@ -245,7 +251,7 @@ class OutputCeilingTests(unittest.TestCase):
         )
         self.assertIn("models.dev catalog", failure)
 
-    def test_a_prompt_near_the_window_clamps_the_limit_to_fit_it(self):
+    def test_a_prompt_near_the_window_clamps_the_limit_to_fit_it(self) -> None:
         app, providers = self.start(
             [
                 ("chat", "openai", "chat_completions", "tight-chat"),
@@ -267,7 +273,7 @@ class OutputCeilingTests(unittest.TestCase):
                 self.assertLessEqual(sent, 60000 - len(LONG_PROMPT) // 3)
                 self.assertGreaterEqual(sent, 1024)
 
-    def test_a_clamped_turn_cut_off_at_its_limit_says_it_was_clamped(self):
+    def test_a_clamped_turn_cut_off_at_its_limit_says_it_was_clamped(self) -> None:
         app, _ = self.start(
             [("chat", "openai", "chat_completions", "tight-chat")], script=cut_off
         )

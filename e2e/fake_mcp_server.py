@@ -12,8 +12,9 @@ import socket
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 TOOLS = [
     {
@@ -53,7 +54,7 @@ if os.environ.get("FAKE_MCP_PIDFILE"):
     Path(os.environ["FAKE_MCP_PIDFILE"]).write_text(str(os.getpid()))
 
 
-def control(name):
+def control(name: str) -> str | None:
     path = CONTROL / name
     return path.read_text() if path.exists() else None
 
@@ -65,7 +66,7 @@ if CONTROL.exists():
     (CONTROL / "pid").write_text(str(os.getpid()))
 
 
-def record(method):
+def record(method: Any) -> None:
     if CONTROL.exists():
         with (CONTROL / "seen").open("a") as seen:
             seen.write(f"{method}\n")
@@ -84,7 +85,9 @@ def capabilities() -> dict[str, Any]:
     }
 
 
-def initialized(params):
+def initialized(
+    params: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """The answer to an initialize, under the opt-in modes above."""
     if REFUSE:
         return None, {"code": -32603, "message": "initialize refused"}
@@ -109,7 +112,7 @@ def initialized(params):
     }, None
 
 
-def pushes(write):
+def pushes(write: Callable[[dict[str, Any]], None]) -> None:
     """Push each `push-*` control file once, as a channel notification."""
     sent = set()
     while True:
@@ -126,16 +129,16 @@ def pushes(write):
         time.sleep(0.1)
 
 
-def serve(lines, out):
+def serve(lines: Iterable[str], out: TextIO) -> None:
     """Answer one connection's requests, read from `lines` and written to `out`."""
     lock = threading.Lock()
 
-    def write(body):
+    def write(body: dict[str, Any]) -> None:
         with lock:
             out.write(json.dumps(body) + chr(10))
             out.flush()
 
-    def reply(id, result=None, error=None):
+    def reply(id: Any, result: Any = None, error: Any = None) -> None:
         body = {"jsonrpc": "2.0", "id": id}
         body["error" if error else "result"] = error or result
         write(body)
@@ -229,7 +232,7 @@ def serve(lines, out):
             reply(id, error={"code": -32601, "message": "method not found"})
 
 
-def listen(path):
+def listen(path: str) -> None:
     """Serve every connection to the unix socket at `path`."""
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(path)

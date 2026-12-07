@@ -12,17 +12,18 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 from safety import SecretScanner
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def checked(*command, **kwargs):
+def checked(*command: str, **kwargs: Any) -> str:
     return subprocess.check_output(command, text=True, **kwargs).strip()
 
 
-def build(directory):
+def build(directory: Path) -> None:
     """Build inside nix develop and retain only runtime executables and their
     closures."""
     snapshot = directory / "daemon"
@@ -89,7 +90,7 @@ def build(directory):
     )
 
 
-def source_snapshot(destination):
+def source_snapshot(destination: Path) -> None:
     paths = checked("git", "ls-files", "-z", cwd=ROOT).split("\0")
     paths += [
         str(path.relative_to(ROOT))
@@ -111,7 +112,7 @@ def source_snapshot(destination):
     (destination / "perf/recordings").mkdir(parents=True, exist_ok=True)
 
 
-def scan_and_copy(source, destination):
+def scan_and_copy(source: Path, destination: Path) -> None:
     scanner = SecretScanner()
     for path in source.rglob("*"):
         if path.is_symlink() or not (path.is_dir() or path.is_file()):
@@ -121,7 +122,7 @@ def scan_and_copy(source, destination):
     shutil.copytree(source, destination)
 
 
-def launch(args):
+def launch(args: argparse.Namespace) -> None:
     if platform.system() != "Linux":
         raise RuntimeError(
             "run on valefar: python3 perf/record_container.py --out <new-directory>"
@@ -342,7 +343,7 @@ def launch(args):
         print(f"scanned recordings: {args.out}", flush=True)
 
 
-def inside(sentinel, gateway):
+def inside(sentinel: str, gateway: str) -> None:
     """Require a real agent cell to fail network and host-file access before
     recording."""
     sys.path.insert(0, str(ROOT / "e2e"))
@@ -369,7 +370,7 @@ assert os.geteuid() != 0
 print(json.dumps(checks))
 """.replace("GATEWAY", repr(gateway)).replace("SENTINEL", repr(sentinel))
 
-    def script(request):
+    def script(request: dict[str, Any]) -> Any:
         if request["messages"][-1].get("role") == "user":
             return harness.python(code)
         return harness.text("isolation checked")
@@ -400,7 +401,7 @@ print(json.dumps(checks))
         harness.shutdown()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path)
     parser.add_argument(

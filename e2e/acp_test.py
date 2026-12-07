@@ -13,7 +13,7 @@ import threading
 import time
 import unittest
 import urllib.error
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 from _imagegen_support import png
 from acp_fault_support import DaemonProxy
-from acp_support import AcpClient, answered
+from acp_support import AcpClient, Exchange, answered
 from fake_mcp_http_server import Server as HttpMcpServer
 from harness import (
     Albedo,
@@ -50,29 +50,29 @@ SECRET = "acp-secret-value"
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 
 
-def tool_names(request):
+def tool_names(request: dict[str, Any]) -> list[str | None]:
     return [
         tool.get("name") or tool.get("function", {}).get("name")
         for tool in request.get("tools", [])
     ]
 
 
-def overlay_operation(request):
+def overlay_operation(request: dict[str, Any]) -> str:
     """The overlay server's first operation in the request's MCP context."""
     return next(name for name in mcp_operations(request) if name.startswith("overlay/"))
 
 
-def user_messages(request):
+def user_messages(request: dict[str, Any]) -> str:
     """The user turns of a request as JSON, so a check can find each block's fields."""
     items = request.get("messages", request.get("input", []))
     return json.dumps([item for item in items if item.get("role") == "user"])
 
 
-def chunks(updates, kind):
+def chunks(updates: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
     return [update for update in updates if update["sessionUpdate"] == kind]
 
 
-def turn_updates(updates):
+def turn_updates(updates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Exclude session snapshots that can arrive independently of turn output."""
     return [
         update
@@ -82,26 +82,26 @@ def turn_updates(updates):
     ]
 
 
-def chunk_text(updates, kind):
+def chunk_text(updates: list[dict[str, Any]], kind: str) -> str:
     return "".join(update["content"]["text"] for update in chunks(updates, kind))
 
 
-def text_block(value):
+def text_block(value: str) -> dict[str, str]:
     return {"type": "text", "text": value}
 
 
-def link_block(uri, name):
+def link_block(uri: str, name: str) -> dict[str, str]:
     return {"type": "resource_link", "uri": uri, "name": name}
 
 
-def position(client, message):
+def position(client: AcpClient, message: dict[str, Any]) -> int:
     """Where a message object sits in the adapter's stdout, by identity."""
     return next(
         index for index, item in enumerate(client.messages()) if item is message
     )
 
 
-def gate_code(started, gate):
+def gate_code(started: Path, gate: Path) -> str:
     """A python cell that announces it started, then blocks until the gate is
     released."""
     return (
@@ -111,14 +111,14 @@ def gate_code(started, gate):
     )
 
 
-def chat_event(delta, finish=None):
+def chat_event(delta: dict[str, Any], finish: str | None = None) -> dict[str, Any]:
     return {
         "id": "fixture",
         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
     }
 
 
-def tool_call(index, call_id, code):
+def tool_call(index: int, call_id: str, code: str) -> dict[str, Any]:
     return {
         "index": index,
         "id": call_id,
@@ -130,7 +130,7 @@ def tool_call(index, call_id, code):
     }
 
 
-def two_tool_calls(first, second):
+def two_tool_calls(first: str, second: str) -> Reply:
     """One assistant message that makes two python tool calls at once."""
     events = [
         chat_event({"tool_calls": [tool_call(0, "call-a", first)]}),
@@ -140,7 +140,7 @@ def two_tool_calls(first, second):
     return Reply("text", "", events=events)
 
 
-def text_then_tool(value, code):
+def text_then_tool(value: str, code: str) -> Reply:
     """One assistant message that says ``value`` and then makes a python tool call."""
     events = [
         chat_event({"content": value}),
@@ -150,7 +150,7 @@ def text_then_tool(value, code):
     return Reply("text", "", events=events)
 
 
-def prompt_message(request_id, session, value):
+def prompt_message(request_id: Any, session: str, value: str) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
         "id": request_id,
@@ -159,7 +159,7 @@ def prompt_message(request_id, session, value):
     }
 
 
-def cancel_message(session):
+def cancel_message(session: str) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
         "method": "session/cancel",
@@ -167,7 +167,7 @@ def cancel_message(session):
     }
 
 
-def wait_until_file(path, timeout):
+def wait_until_file(path: Path, timeout: float) -> str:
     """Read a file once it exists, for a server that writes it as it starts."""
     return wait_until(
         lambda: path.exists() and path.stat().st_size and path.read_text(),
@@ -176,7 +176,7 @@ def wait_until_file(path, timeout):
     )
 
 
-def overlay_server(root):
+def overlay_server(root: Path) -> Path:
     """An absolute executable that records its cwd and env, then runs the fake MCP
     server."""
     record = root / "overlay-record.json"
@@ -196,26 +196,33 @@ def overlay_server(root):
 class AcpCase(unittest.TestCase):
     """Shared helpers: an adapter per test, and the JSON-RPC results it returns."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.daemon = current_daemon()
 
-    def connect(self, env=None):
+    def connect(self, env: dict[str, str] | None = None) -> AcpClient:
         client = AcpClient(self.daemon.env if env is None else env)
         self.addCleanup(client.kill)
         return client
 
-    def initialize(self, client):
+    def initialize(self, client: AcpClient) -> dict[str, Any]:
         return self.result(
             client.request(
                 "initialize", {"protocolVersion": PROTOCOL, "clientCapabilities": {}}
             )
         )
 
-    def result(self, exchange):
+    def result(self, exchange: Exchange) -> dict[str, Any]:
         self.assertNotIn("error", exchange.response, exchange.response)
         return exchange.response["result"]
 
-    def assertError(self, exchange, code, reason=None, *, codes=None):
+    def assertError(
+        self,
+        exchange: Exchange,
+        code: int,
+        reason: str | None = None,
+        *,
+        codes: Sequence[int] | None = None,
+    ) -> dict[str, Any]:
         response = exchange.response
         self.assertNotIn("result", response, response)
         self.assertIn(response["error"]["code"], codes or (code,), response)
@@ -231,7 +238,7 @@ class AcpSessionCase(AcpCase):
 
     albedo_options: Mapping[str, Any] = MappingProxyType({})
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.script = lambda request: text("ok")
         self.provider = Provider(lambda request: self.script(request))
@@ -241,7 +248,13 @@ class AcpSessionCase(AcpCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.workspace = self.app.workspace
 
-    def new_session(self, client, *, servers=(), cwd=None):
+    def new_session(
+        self,
+        client: AcpClient,
+        *,
+        servers: Sequence[dict[str, Any]] = (),
+        cwd: Path | str | None = None,
+    ) -> str:
         result = self.result(
             client.request(
                 "session/new",
@@ -250,42 +263,48 @@ class AcpSessionCase(AcpCase):
         )
         return result["sessionId"]
 
-    def send_prompt(self, client, session, *blocks):
+    def send_prompt(
+        self, client: AcpClient, session: str, *blocks: dict[str, Any]
+    ) -> Any:
         return client.send(
             "session/prompt", {"sessionId": session, "prompt": list(blocks)}
         )
 
-    def prompt(self, client, session, *blocks):
+    def prompt(
+        self, client: AcpClient, session: str, *blocks: dict[str, Any]
+    ) -> Exchange:
         return client.response(self.send_prompt(client, session, *blocks), timeout=60)
 
-    def stop_reason(self, exchange):
+    def stop_reason(self, exchange: Exchange) -> str:
         return self.result(exchange)["stopReason"]
 
-    def snapshot(self, session):
+    def snapshot(self, session: str) -> dict[str, Any]:
         with self.app.api(f"/sessions/{session}?tail=0") as response:
             return json.load(response)
 
-    def acp_state(self, session):
+    def acp_state(self, session: str) -> dict[str, Any]:
         return self.snapshot(session)["acp"]
 
-    def session_ids(self):
+    def session_ids(self) -> set[str]:
         with self.app.api("/sessions?scope=all") as response:
             return {item["id"] for item in json.load(response)["items"]}
 
-    def history_json(self, session):
+    def history_json(self, session: str) -> str:
         return json.dumps(self.app.history(session))
 
-    def wait_requests(self, count):
+    def wait_requests(self, count: int) -> None:
         wait_until(
             lambda: len(self.provider.requests) >= count,
             30,
             f"model request {count}",
         )
 
-    def wait_detached(self, session, timeout=15):
+    def wait_detached(self, session: str, timeout: float = 15) -> dict[str, Any]:
         return self.wait_for_state(session, "detached", timeout)
 
-    def wait_for_state(self, session, attachment, timeout):
+    def wait_for_state(
+        self, session: str, attachment: str, timeout: float
+    ) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
         state = None
         while time.monotonic() < deadline:
@@ -295,7 +314,7 @@ class AcpSessionCase(AcpCase):
             time.sleep(0.1)
         self.fail(f"attachment is {state}, expected {attachment}")
 
-    def hang_then(self, final):
+    def hang_then(self, final: str) -> None:
         """The first model request never answers; later ones answer ``final``."""
         self.script = lambda request: (
             text("stalled", hang=True)
@@ -303,7 +322,7 @@ class AcpSessionCase(AcpCase):
             else text(final)
         )
 
-    def gate_turn(self, final, name="gate"):
+    def gate_turn(self, final: str, name: str = "gate") -> tuple[Path, Path]:
         """A turn whose python tool blocks until the test releases the gate."""
         gate = self.workspace / name
         started = self.workspace / (name + "-started")
@@ -314,10 +333,10 @@ class AcpSessionCase(AcpCase):
         )
         return gate, started
 
-    def release(self, gate):
+    def release(self, gate: Path) -> None:
         wait_until(lambda: release_fifo(gate), 30, "the gated tool to start")
 
-    def interrupt(self, session):
+    def interrupt(self, session: str) -> None:
         """Stop the session's running turn from outside the adapter, as another client
         would."""
         captured = self.snapshot(session)
@@ -329,7 +348,7 @@ class AcpSessionCase(AcpCase):
             },
         ).close()
 
-    def overlay(self, client):
+    def overlay(self, client: AcpClient) -> tuple[str, Path]:
         closed = self.app.root / "overlay-closed"
         script = overlay_server(self.app.root)
         servers = [
@@ -351,14 +370,16 @@ class AcpSessionCase(AcpCase):
         self.overlay_servers = servers
         return session, self.app.root / "overlay-record.json"
 
-    def call_overlay_tool(self):
+    def call_overlay_tool(self) -> None:
         self.script = lambda request: (
             mcp_call(overlay_operation(request), message="fail")
             if not answered(request)
             else text("done")
         )
 
-    def start_gated_prompt(self, client, session, final, name="gate"):
+    def start_gated_prompt(
+        self, client: AcpClient, session: str, final: str, name: str = "gate"
+    ) -> tuple[Path, Any]:
         gate, started = self.gate_turn(final, name)
         prompt_id = self.send_prompt(client, session, text_block("work"))
         wait_until(started.exists, 30, "the tool to start")
@@ -377,7 +398,7 @@ class AcpSessionCase(AcpCase):
 class AcpCreationTests(AcpSessionCase):
     """Validation of session/new: nothing is created when the request is refused."""
 
-    def test_mixed_editor_servers_survive_reopen(self):
+    def test_mixed_editor_servers_survive_reopen(self) -> None:
         configured = {
             "transport": "stdio",
             "command": sys.executable,
@@ -431,7 +452,7 @@ class AcpCreationTests(AcpSessionCase):
         self.initialize(client)
         session = self.new_session(client, servers=servers)
 
-        def call(editor, token, *, expired=False):
+        def call(editor: AcpClient, token: str, *, expired: bool = False) -> None:
             first_request = len(self.provider.requests) + 1
             self.script = lambda request: (
                 mcp_call("remote/echo", message="hello")
@@ -458,7 +479,7 @@ class AcpCreationTests(AcpSessionCase):
                     json.dumps(self.provider.requests[-1]["request"]),
                 )
 
-        def resume(editor, method):
+        def resume(editor: AcpClient, method: str) -> None:
             self.result(
                 editor.request(
                     method,
@@ -470,7 +491,7 @@ class AcpCreationTests(AcpSessionCase):
                 )
             )
 
-        def initializations():
+        def initializations() -> int:
             return sum(
                 (request["message"] or {}).get("method") == "initialize"
                 for request in remote.seen
@@ -523,8 +544,8 @@ class AcpCreationTests(AcpSessionCase):
 class AcpTurnTests(AcpSessionCase):
     """J1: the updates of mixed turns, live and as session/load replays them."""
 
-    def setUp(self):
-        def prepare(app):
+    def setUp(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.provider.catalog = {
                 "data": [{"id": "fixture-model"}, {"id": "other-model"}]
             }
@@ -542,7 +563,7 @@ class AcpTurnTests(AcpSessionCase):
         self.albedo_options = {"prepare": prepare}
         super().setUp()
 
-    def scripted(self, *replies):
+    def scripted(self, *replies: Reply) -> int:
         """The next turn's model requests answer ``replies`` in order, the last
         repeating."""
         start = len(self.provider.requests)
@@ -551,7 +572,9 @@ class AcpTurnTests(AcpSessionCase):
         ]
         return start
 
-    def turn(self, client, session, *blocks):
+    def turn(
+        self, client: AcpClient, session: str, *blocks: dict[str, Any]
+    ) -> tuple[Exchange, list[dict[str, Any]], list[dict[str, Any]]]:
         """Run one prompt; return its new updates and its final tool updates."""
         before = len(client.updates(session))
         response = self.prompt(client, session, *blocks)
@@ -565,7 +588,7 @@ class AcpTurnTests(AcpSessionCase):
         ]
         return response, new, finals
 
-    def test_mixed_turns_stream_in_order_and_load_replays_them(self):
+    def test_mixed_turns_stream_in_order_and_load_replays_them(self) -> None:
         (self.workspace / "notes.txt").write_text("disk text\n")
         (self.workspace / "binary").write_bytes(bytes([0, 255]))
         linked = self.workspace / "with space" / "a+b 100%20.txt"
@@ -575,13 +598,13 @@ class AcpTurnTests(AcpSessionCase):
         hits = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
+            def do_GET(self) -> None:
                 hits.append(self.path)
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"fetched")
 
-            def log_message(self, *args, **kwargs):
+            def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -915,7 +938,7 @@ class AcpTurnTests(AcpSessionCase):
 class AcpCancelTests(AcpSessionCase):
     """Cancellation of a running turn and the successor rule."""
 
-    def test_cancel_ends_the_turn_and_other_clients_only_read_and_stop(self):
+    def test_cancel_ends_the_turn_and_other_clients_only_read_and_stop(self) -> None:
         """J2: session/cancel ends a running turn as cancelled and a successor
         prompt completes; another client cannot submit to the ACP session but
         can read it and interrupt it, which the editor sees as cancelled."""
@@ -956,7 +979,7 @@ class AcpAttachmentTests(AcpSessionCase):
     """Disconnects, the single attachment, resume from a second adapter, and other
     clients."""
 
-    def test_a_turn_outlives_its_adapter_and_resumes_mid_turn(self):
+    def test_a_turn_outlives_its_adapter_and_resumes_mid_turn(self) -> None:
         """J3: an adapter whose stdin closes mid-turn detaches and the turn runs
         on; a second adapter resuming during that turn receives only later
         updates and no synthesized prompt response; an adapter stopped by
@@ -1031,7 +1054,13 @@ class AcpAttachmentTests(AcpSessionCase):
 class AcpResourceTests(AcpSessionCase):
     """J6: the skill catalog, title and plan an attachment reports."""
 
-    def attach(self, client, method, session=None, cwd=None):
+    def attach(
+        self,
+        client: AcpClient,
+        method: str,
+        session: str | None = None,
+        cwd: Path | str | None = None,
+    ) -> str:
         params = {"cwd": str(cwd or self.workspace), "mcpServers": []}
         if session:
             params["sessionId"] = session
@@ -1048,11 +1077,13 @@ class AcpResourceTests(AcpSessionCase):
         )
         return session
 
-    def snapshots(self, client, session, kind, field):
+    def snapshots(
+        self, client: AcpClient, session: str, kind: str, field: str
+    ) -> list[Any]:
         return [update[field] for update in chunks(client.updates(session), kind)]
 
     @exclusive
-    def test_catalog_title_and_plan_follow_their_resources(self):
+    def test_catalog_title_and_plan_follow_their_resources(self) -> None:
         """J6: a session-stream invalidation reaches the adapter, which rereads
         the skill catalog, the title or the checklist plan of that attachment
         only. Skills follow a recomposition (added, edited, removed) and a
@@ -1082,7 +1113,7 @@ class AcpResourceTests(AcpSessionCase):
         fresh_skill = fresh_cwd / ".agents" / "skills" / "discovery-skill" / "SKILL.md"
         fresh_skill.parent.mkdir(parents=True)
 
-        def write_skill(path, name, description):
+        def write_skill(path: Path, name: str, description: str) -> None:
             path.write_text(
                 f"---\nname: {name}\ndescription: {description}\n---\nReview.\n"
             )
@@ -1090,18 +1121,18 @@ class AcpResourceTests(AcpSessionCase):
         write_skill(fresh_skill, "discovery-skill", "Original description")
         fresh = self.attach(client, "session/new", cwd=fresh_cwd)
 
-        def commands(session_id):
+        def commands(session_id: str) -> list[Any]:
             return self.snapshots(
                 client, session_id, "available_commands_update", "availableCommands"
             )
 
-        def titles(client, session):
+        def titles(client: AcpClient, session: str) -> list[Any]:
             return self.snapshots(client, session, "session_info_update", "title")
 
-        def plans(client, session):
+        def plans(client: AcpClient, session: str) -> list[Any]:
             return self.snapshots(client, session, "plan", "entries")
 
-        def described(session_id, name):
+        def described(session_id: str, name: str) -> list[list[str]]:
             return [
                 [
                     command["description"]
@@ -1119,7 +1150,7 @@ class AcpResourceTests(AcpSessionCase):
         skill.parent.mkdir(parents=True)
         headers = {"Albedo-Attachment-Token": proxy.attachments[f"/sessions/{session}"]}
 
-        def recompose():
+        def recompose() -> None:
             self.app.compact(session, {"strategy": "rolling"}, headers=headers)
 
         for description in ("First description", "Edited description"):
@@ -1166,7 +1197,7 @@ class AcpResourceTests(AcpSessionCase):
         self.assertEqual(titles(client, session), titled)
 
         # Plan: snapshots of committed checklist rows, the first one empty.
-        def entry(content, status):
+        def entry(content: str, status: str) -> dict[str, str]:
             return {"content": content, "priority": "medium", "status": status}
 
         self.assertEqual(client.wait_for(lambda: plans(client, session)), [[]])
@@ -1244,7 +1275,7 @@ class AcpResourceTests(AcpSessionCase):
 class AcpMcpTests(AcpSessionCase):
     """The per-session MCP overlay: what the server sees, and what is never stored."""
 
-    def test_overlay_server_lifetime_follows_the_session(self):
+    def test_overlay_server_lifetime_follows_the_session(self) -> None:
         """J5: the overlay server runs in the workspace with the literal env and
         its tool reaches the model; a reattachment with the same servers keeps
         the same process, a reattachment whose server cannot start keeps it
@@ -1281,7 +1312,7 @@ class AcpMcpTests(AcpSessionCase):
         second = self.connect()
         self.initialize(second)
 
-        def resume(servers):
+        def resume(servers: Sequence[dict[str, Any]]) -> Exchange:
             return second.request(
                 "session/resume",
                 {
@@ -1303,7 +1334,9 @@ class AcpMcpTests(AcpSessionCase):
         self.app.idle(session)
         self.assertEqual(stored_with(self.app.home, SECRET), [])
 
-        self.assertEqual(self.app.delete_tree(session)["state"], "complete")
+        outcome = self.app.delete_tree(session)
+        assert outcome is not None
+        self.assertEqual(outcome["state"], "complete")
         wait_until(
             lambda: not alive(pid),
             30,
@@ -1316,7 +1349,7 @@ class AcpMcpTests(AcpSessionCase):
 class AcpRestartTests(AcpSessionCase):
     """Restart: an interrupted prompt is never replayed, and resume attaches again."""
 
-    def test_restart_keeps_threads_and_overlays_but_never_replays(self):
+    def test_restart_keeps_threads_and_overlays_but_never_replays(self) -> None:
         """J4, one crash: an idle editor continues the same thread without
         resuming; a prompt the crash interrupted never runs again, its turn is
         abandoned and the prompt queued behind it is cancelled; the old token
@@ -1363,7 +1396,9 @@ class AcpRestartTests(AcpSessionCase):
         ).close()
         stalling.close()
 
-        def resume(editor, session, servers):
+        def resume(
+            editor: AcpClient, session: str, servers: Sequence[dict[str, Any]]
+        ) -> dict[str, Any]:
             return self.result(
                 editor.request(
                     "session/resume",
@@ -1375,7 +1410,7 @@ class AcpRestartTests(AcpSessionCase):
                 )
             )
 
-        def visible(editor, session):
+        def visible(editor: AcpClient, session: str) -> list[str]:
             first = len(self.provider.requests)
             self.assertEqual(
                 self.stop_reason(self.prompt(editor, session, text_block("check"))),
@@ -1404,7 +1439,7 @@ class AcpRestartTests(AcpSessionCase):
 
         # The restart abandons the stalled turn and cancels the prompt that
         # waited behind it; the editor's old token no longer holds anything.
-        def receipt(input_id):
+        def receipt(input_id: str) -> dict[str, Any]:
             with self.app.api(f"/sessions/{stalled}/inputs/{input_id}") as response:
                 return json.load(response)
 
@@ -1461,7 +1496,7 @@ class AcpMultipleOutputTests(AcpSessionCase):
 
     albedo_options: Mapping[str, Any] = MappingProxyType({"protocol": "responses"})
 
-    def test_hidden_provider_record_does_not_claim_the_streamed_reply(self):
+    def test_hidden_provider_record_does_not_claim_the_streamed_reply(self) -> None:
         reply = "The real reply follows hidden provider state."
         events = list(responses_events(text(reply), "", "", 8))
         for event in events:
@@ -1488,7 +1523,7 @@ class AcpMultipleOutputTests(AcpSessionCase):
             chunk_text(client.updates(session), "agent_message_chunk"), reply
         )
 
-    def test_multiple_messages_in_one_response_are_not_duplicated(self):
+    def test_multiple_messages_in_one_response_are_not_duplicated(self) -> None:
         output = []
         events = []
         for index, value in enumerate(["same", "same"]):
@@ -1533,7 +1568,7 @@ class AcpCompactionTests(AcpSessionCase):
 
     albedo_options: Mapping[str, Any] = MappingProxyType({"protocol": "responses"})
 
-    def initialize_with_compaction(self, client):
+    def initialize_with_compaction(self, client: AcpClient) -> dict[str, Any]:
         return self.result(
             client.request(
                 "initialize",
@@ -1545,7 +1580,7 @@ class AcpCompactionTests(AcpSessionCase):
         )
 
     @exclusive
-    def test_strategy_is_session_scoped_and_compact_reports_an_update(self):
+    def test_strategy_is_session_scoped_and_compact_reports_an_update(self) -> None:
         """J8: the compaction strategy is a session option the editor sets and
         clears, and /compact compacts the session and reports a completed
         compaction_update to an editor that advertised the capability."""
@@ -1558,7 +1593,7 @@ class AcpCompactionTests(AcpSessionCase):
         )
         session = created["sessionId"]
 
-        def strategy(options):
+        def strategy(options: list[dict[str, Any]]) -> dict[str, Any]:
             return next(
                 option for option in options if option["id"] == "compactionStrategy"
             )
@@ -1616,15 +1651,15 @@ class AcpLifecycleTests(AcpSessionCase):
     accepted work. Lease expiry after a killed adapter is the attachments
     model's (acp_attachments_test)."""
 
-    def setUp(self):
-        def prepare(app):
+    def setUp(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_TEST_TIME_SCALE"] = "10"
 
         self.albedo_options = {"prepare": prepare}
         super().setUp()
 
     @exclusive
-    def test_close_delete_and_unused_probe_on_disconnect(self):
+    def test_close_delete_and_unused_probe_on_disconnect(self) -> None:
         client = self.connect()
         self.initialize(client)
         closed = self.new_session(client)

@@ -10,7 +10,7 @@ import sys
 import time
 import unittest
 from collections.abc import Awaitable, Callable, Sequence
-from typing import cast
+from typing import Any, cast
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -49,17 +49,17 @@ def install(on_stop_job: Callable[[StopJob], None] | None = None) -> None:
     )
 
 
-def run(coro):
+def run(coro: Any) -> Any:
     return LOOP.run_until_complete(coro)
 
 
-def start(command: str, timeout: float = 300):
+def start(command: str, timeout: float = 300) -> plugin.Job:
     """Start a shell line as a job without waiting for it; supervision is the
     same for any program, and a shell makes descendants easy to arrange."""
     return plugin.start(["/bin/sh", "-c", command], timeout)
 
 
-def quick(term: float = 0.01, kill: float = 0.02):
+def quick(term: float = 0.01, kill: float = 0.02) -> Any:
     """Patch the ladder windows so a refusing group is tested without real waiting."""
     real = albedo_proc.terminate
     quick_term, quick_kill = term, kill
@@ -73,7 +73,7 @@ def quick(term: float = 0.01, kill: float = 0.02):
     return real
 
 
-def wait(job):
+def wait(job: plugin.Job) -> Any:
     return run(job)
 
 
@@ -97,7 +97,7 @@ def pid_present(pid: int) -> bool:
         return True
 
 
-def ready(job, marker: str = "ready") -> None:
+def ready(job: plugin.Job, marker: str = "ready") -> None:
     """Wait for the job to print `marker`. A shell that has not yet run its
     first line cannot be said to refuse a signal or to have started a child, and
     how soon it runs one depends on the machine's load, not on the code."""
@@ -112,34 +112,38 @@ def pid_from(output: str) -> int:
 
 
 class SupervisionTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         EVENTS.clear()
         install()
 
-    def test_deadline_ends_the_whole_group(self):
+    def test_deadline_ends_the_whole_group(self) -> None:
         # The deadline must outlast the shell's first lines on a loaded machine,
         # so wait for the child's pid before relying on the deadline to end it.
         job = start("sleep 30 & echo $!; wait", timeout=2)
         ready(job, "\n")
         wait(job)
         self.assertTrue(job.timed_out)
+        assert job.termination is not None and job.group is not None
         self.assertTrue(job.termination.gone)
         self.assertFalse(present(job.group.pgid))
         self.assertFalse(pid_present(pid_from(job.tail())))
         self.assertIn("deadline exceeded after 2s", job.tail())
         self.assertIn("terminated", job.tail())
 
-    def test_command_exit_ends_descendants_that_hold_no_output(self):
+    def test_command_exit_ends_descendants_that_hold_no_output(self) -> None:
         started = time.monotonic()
         job = start("sleep 30 >/dev/null 2>&1 & echo $!; exit 0", timeout=30)
         wait(job)
         grandchild = pid_from(job.tail())
         self.assertLess(time.monotonic() - started, 5)  # no wait for the deadline
         self.assertFalse(job.timed_out)
+        assert job.termination is not None
         self.assertTrue(job.termination.gone)
         self.assertFalse(pid_present(grandchild))
 
-    def test_command_exit_leaves_what_a_process_that_left_the_group_parents(self):
+    def test_command_exit_leaves_what_a_process_that_left_the_group_parents(
+        self,
+    ) -> None:
         # Like ssh with ControlPersist: a master forks its proxy, daemonizes out
         # of the job (setsid), and outlives it; the proxy stays in the group.
         # A plain background child is an orphan once the command ends.
@@ -177,7 +181,7 @@ class SupervisionTest(unittest.TestCase):
         self.assertTrue(run(albedo_proc.end(group)).gone)
         self.assertEqual(albedo_proc.live_members(group.pgid), [])
 
-    def test_stop_escalates_and_is_retryable(self):
+    def test_stop_escalates_and_is_retryable(self) -> None:
         job = start("trap '' TERM; echo ready; while :; do sleep 0.2; done", timeout=30)
         self.addCleanup(lambda: run(job.stop()))
         ready(job)  # the trap is installed before the first signal is sent
@@ -189,7 +193,7 @@ class SupervisionTest(unittest.TestCase):
         run(job)
         self.assertIn(job.id, plugin.retained)
 
-    def test_surviving_group_stays_owned_and_is_surfaced(self):
+    def test_surviving_group_stays_owned_and_is_surfaced(self) -> None:
         """A group that outlives KILL stays owned and is reported, not forgotten."""
         real = (
             albedo_proc.alive,
@@ -208,6 +212,7 @@ class SupervisionTest(unittest.TestCase):
         try:
             job = start("true")
             wait(job)
+            assert job.termination is not None
             self.assertFalse(job.termination.gone)
             self.assertIn(job.id, plugin.active)  # surviving work stays owned
             self.assertNotIn(job.id, plugin.retained)
@@ -230,7 +235,7 @@ class SupervisionTest(unittest.TestCase):
             )
         )
 
-    def test_ladder_reports_gone_and_refuses_reuse(self):
+    def test_ladder_reports_gone_and_refuses_reuse(self) -> None:
         # A group this test made and reaped, not a guessed number: a guessed
         # pgid can belong to a live process on a host with a large pid range,
         # and terminate would signal it.
@@ -254,8 +259,8 @@ class SupervisionTest(unittest.TestCase):
             run(albedo_proc.terminate([albedo_proc.Group(leader.pid)]))
             run(leader.wait())
 
-    def test_stop_before_spawn_and_immediate_cancellation_keep_ownership(self):
-        async def check():
+    def test_stop_before_spawn_and_immediate_cancellation_keep_ownership(self) -> None:
+        async def check() -> None:
             job = start("sleep 30")
             ending = await job.stop()
             await job
@@ -273,10 +278,12 @@ class SupervisionTest(unittest.TestCase):
 
         run(check())
 
-    def test_retrying_failed_cleanup_releases_quota(self):
+    def test_retrying_failed_cleanup_releases_quota(self) -> None:
         from unittest.mock import patch
 
-        async def refused(groups, *args, **kwargs):
+        async def refused(
+            groups: Sequence[albedo_proc.Group], *args: Any, **kwargs: Any
+        ) -> list[albedo_proc.Termination]:
             return [
                 albedo_proc.Termination(group.pgid, (), False, ("fixture refusal",))
                 for group in groups
@@ -290,12 +297,14 @@ class SupervisionTest(unittest.TestCase):
         self.assertNotIn(job.id, plugin.active)
         self.assertTrue(cast("dict[str, object]", EVENTS[-1]["cleanup"])["gone"])
 
-    def test_a_stop_request_reports_a_group_that_survived(self):
+    def test_a_stop_request_reports_a_group_that_survived(self) -> None:
         """The daemon asks a kernel to stop a job it cannot reach itself, such as
         one on a remote kernel; a surviving group must not answer as stopped."""
         from unittest.mock import patch
 
-        async def refused(groups, *args, **kwargs):
+        async def refused(
+            groups: Sequence[albedo_proc.Group], *args: Any, **kwargs: Any
+        ) -> list[albedo_proc.Termination]:
             return [
                 albedo_proc.Termination(group.pgid, (), False, ("fixture refusal",))
                 for group in groups
@@ -313,6 +322,7 @@ class SupervisionTest(unittest.TestCase):
         self.assertIn("SURVIVED", answer["error"])
         self.assertIn("fixture refusal", answer["error"])
         self.assertEqual(run(stop(job.id)), {"ok": True})
+        assert job.group is not None
         self.assertFalse(present(job.group.pgid))
 
     def test_helper_watchdog_terminates_native_code_even_if_alarm_was_ignored(
@@ -354,7 +364,7 @@ class SupervisionTest(unittest.TestCase):
             finally:
                 process.kill()
 
-    def test_start_token_reads_a_kernel_stat_line(self):
+    def test_start_token_reads_a_kernel_stat_line(self) -> None:
         line = (
             b"1234 (some cmd) S 1 1234 1234 0 -1 4194560 "
             b"1 0 0 0 5 3 0 0 20 0 3 0 987654 1 2"
@@ -366,7 +376,7 @@ class SupervisionTest(unittest.TestCase):
 class DarwinZombieGroupTest(unittest.TestCase):
     """macOS answers EPERM to a signal for a group that holds only zombies."""
 
-    def test_eperm_with_no_live_member_is_a_gone_group(self):
+    def test_eperm_with_no_live_member_is_a_gone_group(self) -> None:
         group = albedo_proc.Group(1)
         for members, expected in (([], False), ([7], True), (None, True)):
             with (
@@ -378,7 +388,7 @@ class DarwinZombieGroupTest(unittest.TestCase):
                 self.assertEqual(albedo_proc.alive(group), expected)
 
     @unittest.skipUnless(sys.platform == "darwin", "reads Darwin's process list")
-    def test_a_zombie_only_group_ends_without_the_process_table(self):
+    def test_a_zombie_only_group_ends_without_the_process_table(self) -> None:
         script = (
             "import os, time\n"
             "pid = os.fork()\n"

@@ -15,11 +15,13 @@ import unittest
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 from _claude_search_support import HostedSearch
 from harness import (
     Albedo,
     Provider,
+    Reply,
     daemon_resource,
     exclusive,
     exclusive_class,
@@ -58,12 +60,12 @@ FAILING = (
 class FakeExa:
     """Answers /search with RESULTS and records what each request sent."""
 
-    def __init__(self):
-        self.requests = []
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str | None, dict[str, Any]]] = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
+            def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 owner.requests.append((self.path, self.headers["x-api-key"], body))
                 payload = json.dumps({"results": RESULTS}).encode()
@@ -73,22 +75,22 @@ class FakeExa:
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, *args, **kwargs):
+            def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def close(self):
+    def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
 
 
-def scripting(cells):
+def scripting(cells: list[str]) -> Provider:
     """Answers each user turn with the next scripted python cell."""
 
-    def reply(request):
+    def reply(request: dict[str, Any]) -> Reply:
         if request["messages"][-1].get("role") == "user" and cells:
             return python(cells.pop(0))
         return text("done")
@@ -96,7 +98,7 @@ def scripting(cells):
     return Provider(reply)
 
 
-def last_output(app, session):
+def last_output(app: Albedo, session: str) -> str:
     results = [
         json.loads(part["value"])
         for entry in app.history(session)["items"]
@@ -109,15 +111,15 @@ def last_output(app, session):
 
 @exclusive_class
 class WebSearchTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.exa = daemon_resource("exa", FakeExa)
         self.exa.requests.clear()
 
-    def start(self, cells, *, antigravity=False):
+    def start(self, cells: list[str], *, antigravity: bool = False) -> Albedo:
         provider = scripting(cells)
         self.addCleanup(provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.write_extensions(
                 {
                     "enabled": {"antigravity": True} if antigravity else {},
@@ -131,22 +133,22 @@ class WebSearchTests(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app
 
-    def ask(self, app, prompt):
+    def ask(self, app: Albedo, prompt: str) -> tuple[str, str]:
         session = app.session()
         app.prompt(session, prompt).close()
         app.idle(session)
         return session, last_output(app, session)
 
-    def providers(self, app):
+    def providers(self, app: Albedo) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         with app.api(COLLECTION) as response:
             page = json.load(response)
         return [item["value"] for item in page["items"]], page["page"]
 
-    def change(self, app, name, change):
+    def change(self, app: Albedo, name: str, change: str) -> dict[str, Any]:
         with app.api(f"{COLLECTION}/{name}", {"change": change}) as response:
             return json.load(response)["resource"]["value"]
 
-    def patch(self, app, route, body):
+    def patch(self, app: Albedo, route: str, body: dict[str, Any]) -> dict[str, Any]:
         with app.api(route) as response:
             etag = response.headers["ETag"]
         with app.api(
@@ -154,7 +156,7 @@ class WebSearchTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def test_session_provider_selection_is_loaded_and_isolated(self):
+    def test_session_provider_selection_is_loaded_and_isolated(self) -> None:
         app = self.start([FAILING, SEARCH, SEARCH])
         disabled = app.session()
         self.patch(
@@ -181,7 +183,7 @@ class WebSearchTests(unittest.TestCase):
         app.idle(disabled)
         self.assertEqual(len(self.exa.requests), 2)
 
-    def test_search_passes_over_signed_out_providers_to_exa(self):
+    def test_search_passes_over_signed_out_providers_to_exa(self) -> None:
         app = self.start([SEARCH])
         session, output = self.ask(app, "search the web")
         answer, sources = ast.literal_eval(output.splitlines()[0])
@@ -218,13 +220,13 @@ class WebSearchTests(unittest.TestCase):
             (body["query"], body["numResults"]), ("latest gleam release", 2)
         )
 
-    def test_simultaneous_toggles_both_take_effect(self):
+    def test_simultaneous_toggles_both_take_effect(self) -> None:
         app = self.start([])
         with ThreadPoolExecutor(max_workers=2) as pool:
             for _ in range(16):
                 ready = threading.Barrier(2)
 
-                def toggle(ready=ready):
+                def toggle(ready: threading.Barrier = ready) -> bool:
                     ready.wait(timeout=5)
                     return self.change(app, "exa", "toggle")["enabled"]
 
@@ -238,7 +240,7 @@ class WebSearchTests(unittest.TestCase):
         self.assertTrue(exa["enabled"])
 
     @exclusive
-    def test_page_reorders_and_turns_off_providers(self):
+    def test_page_reorders_and_turns_off_providers(self) -> None:
         app = self.start([FAILING], antigravity=True)
         listed, page = self.providers(app)
         names = [entry["name"] for entry in listed]
@@ -284,7 +286,7 @@ class WebSearchTests(unittest.TestCase):
 
 @exclusive
 class ClaudeHostedSearchTests(unittest.TestCase):
-    def test_another_server_tool_cannot_ground_a_search_answer(self):
+    def test_another_server_tool_cannot_ground_a_search_answer(self) -> None:
         hosted = HostedSearch(
             [
                 {

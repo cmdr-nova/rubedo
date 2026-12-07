@@ -43,8 +43,10 @@ finally:
 
 @exclusive  # The CLI's EDITOR and TERM are daemon-fixture environment settings.
 class EditorTest(unittest.TestCase):
-    def test_editor_owns_terminal_and_composer_recovers_after_success_and_failure(self):
-        def prepare(app):
+    def test_editor_owns_terminal_and_composer_recovers_after_success_and_failure(
+        self,
+    ) -> None:
+        def prepare(app: Albedo) -> None:
             editor = app.root / "editor.py"
             editor.write_text(EDITOR)
             app.env.update(EDITOR=f"{sys.executable} {editor}", TERM="xterm-256color")
@@ -59,7 +61,7 @@ class EditorTest(unittest.TestCase):
             os.close(slave)
             output = b""
 
-            def until(marker):
+            def until(marker: bytes) -> None:
                 nonlocal output
                 deadline = time.monotonic() + 15
                 while marker not in output:

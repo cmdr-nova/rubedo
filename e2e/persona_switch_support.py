@@ -3,12 +3,13 @@
 import json
 import urllib.parse
 import urllib.request
+from typing import Any
 
 from harness import operation_id, wait_until
 
 
-def transfer_session(source, target, session):
-    def raw(daemon, method, path, body=None):
+def transfer_session(source: Any, target: Any, session: str) -> None:
+    def raw(daemon: Any, method: str, path: str, body: bytes | None = None) -> bytes:
         request = urllib.request.Request(
             daemon.base + path,
             data=body,

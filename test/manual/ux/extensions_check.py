@@ -5,6 +5,7 @@ The HTTP suite cannot catch accidental session controls in the global view.
 """
 
 from pathlib import Path
+from typing import Any
 
 import kit
 
@@ -15,7 +16,7 @@ async def check(ui: kit.Review) -> None:
     await ui.size(1440, 1000)
     await ui.page.goto(ui.url)
 
-    async def node(role: str, name: str):
+    async def node(role: str, name: str) -> Any:
         await ui.js(
             "() => new Promise(done => "
             "requestAnimationFrame(() => requestAnimationFrame(done)))"
@@ -25,7 +26,7 @@ async def check(ui: kit.Review) -> None:
     async def click(name: str) -> None:
         await ui.page.click(await node("button", name))
 
-    async def api(method: str, path: str, body=None):
+    async def api(method: str, path: str, body: Any = None) -> Any:
         return await ui.js(
             """async (method, path, body) => {
           const headers = {accept:'application/json'};

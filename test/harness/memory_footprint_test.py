@@ -10,6 +10,7 @@ import io
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
@@ -27,10 +28,10 @@ SPLIT_MISSING = b"Name:\tpython3\nVmRSS:\t  6000 kB\n"
 STATM = b"9000 1500 400 1 0 800 0\n"
 
 
-def proc(status: bytes | None):
+def proc(status: bytes | None) -> Any:
     """Path.open() over a fake /proc/self: status as given (None: unreadable)."""
 
-    def fake(self: Path, mode="r", *args, **kwargs):
+    def fake(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> io.BytesIO:
         path = str(self)
         if path == "/proc/self/status":
             if status is None:
@@ -44,19 +45,19 @@ def proc(status: bytes | None):
 
 
 class FootprintTest(unittest.TestCase):
-    def test_the_split_counters_are_summed(self):
+    def test_the_split_counters_are_summed(self) -> None:
         with proc(FULL):
             self.assertEqual(albedo_memory.footprint(), (1000 + 20 + 300) * 1024)
 
-    def test_a_status_without_them_falls_back_to_the_resident_set(self):
+    def test_a_status_without_them_falls_back_to_the_resident_set(self) -> None:
         with proc(SPLIT_MISSING):
             self.assertEqual(albedo_memory.footprint(), 1500 * albedo_memory.PAGE)
 
-    def test_an_unreadable_status_falls_back_to_the_resident_set(self):
+    def test_an_unreadable_status_falls_back_to_the_resident_set(self) -> None:
         with proc(None):
             self.assertEqual(albedo_memory.footprint(), 1500 * albedo_memory.PAGE)
 
-    def test_a_malformed_counter_counts_as_missing(self):
+    def test_a_malformed_counter_counts_as_missing(self) -> None:
         with proc(FULL.replace(b"  300 kB", b"")):
             self.assertEqual(albedo_memory.footprint(), 1500 * albedo_memory.PAGE)
 

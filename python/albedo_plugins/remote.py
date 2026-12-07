@@ -27,7 +27,7 @@ from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict, cast, override
+from typing import Any, Never, NotRequired, TypedDict, cast, override
 
 import albedo_hook as hook
 import albedo_notices
@@ -321,11 +321,11 @@ async def ssh_run(
     return process.returncode, stdout, stderr.decode(errors="replace")
 
 
-async def _raise(error: BaseException) -> Any:
+async def _raise(error: BaseException) -> Never:
     raise error
 
 
-def _revive(value: Any) -> Any:
+def _revive[T](value: T) -> T:
     """Pickle hook target: a reference with a crossed value saves as its value."""
     return value
 
@@ -348,7 +348,7 @@ class RemoteRef:
         connection: RemoteConnection,
         *,
         handle: str | None = None,
-        value: Any = None,
+        value: object = None,
         task: asyncio.Task[Any] | None = None,
         call_id: str | None = None,
         label: str = "",
@@ -470,7 +470,7 @@ class RemoteRef:
 
     __str__ = __repr__
 
-    def _wanted(self) -> Any:
+    def _wanted(self) -> Any:  # noqa: ANN401
         if self._value is None and self._handle is None:
             raise TypeError(
                 f"the remote {self._label or 'result'} is still pending; await it first"
@@ -487,10 +487,10 @@ class RemoteRef:
     def __len__(self) -> int:
         return len(self._wanted())
 
-    def __getitem__(self, key: Any) -> Any:
+    def __getitem__(self, key: object) -> Any:  # noqa: ANN401
         return self._wanted()[key]
 
-    def __contains__(self, key: Any) -> bool:
+    def __contains__(self, key: object) -> bool:
         return key in self._wanted()
 
     @override
@@ -514,7 +514,7 @@ class RemoteRef:
 
     # --- the remote surface ---
 
-    def __getattr__(self, name: str) -> Any:
+    def __getattr__(self, name: str) -> Any:  # noqa: ANN401
         if name.startswith("_"):
             raise AttributeError(name)
         if self._value is not None and hasattr(self._value, name):
@@ -536,7 +536,7 @@ class RemoteRef:
     def __await__(self) -> Generator[object, None, Any]:
         return self._wait().__await__()
 
-    async def _wait(self) -> Any:
+    async def _wait(self) -> object:
         # Counted now, like a local job: the await crosses the connection only
         # after the reply to the call, and a quick job is done before that. An
         # await cut short interrupts the remote one too, so the remote job owes
@@ -549,7 +549,7 @@ class RemoteRef:
             self._waiters -= 1
         return result
 
-    async def _settle(self) -> Any:
+    async def _settle(self) -> object:
         """Resolve the in-flight call; awaiting a live object awaits the object."""
         if self._task is not None:
             task, self._task = self._task, None
@@ -592,7 +592,7 @@ class _RemoteCall:
         self._pending = pending
         self._label = label or name
 
-    def __call__(self, *args: Any, **kwargs: Any) -> RemoteRef:
+    def __call__(self, *args: object, **kwargs: object) -> RemoteRef:
         """Start the call now; the reference it produces settles on first await."""
         return self._connection.start(self, args, kwargs)
 
@@ -600,7 +600,7 @@ class _RemoteCall:
         """Awaiting an uncalled method runs it with no arguments, like a property."""
         return self().__await__()
 
-    def __getattr__(self, name: str) -> Any:
+    def __getattr__(self, name: str) -> _RemoteCall:
         if name.startswith("_"):
             raise AttributeError(name)
         return _RemoteCall(
@@ -696,7 +696,12 @@ class RemoteConnection:
             await self.close()
 
     @override
-    def __reduce__(self):
+    def __reduce__(
+        self,
+    ) -> tuple[
+        Callable[[dict[str, str | None], str | None], RemoteConnection],
+        tuple[dict[str, str | None], str | None],
+    ]:
         if not self.closed:
             raise TypeError("a live remote connection cannot be saved; close it first")
         return _closed_connection, (self.target, self.lost)
@@ -873,7 +878,7 @@ class RemoteConnection:
             }
         await self._send({"type": "reply", "id": frame["id"], "value": reply})
 
-    async def _wake(self, args: Any) -> Any:
+    async def _wake(self, args: dict[str, Any]) -> object:
         """Pass on a remote job's wake unless a reference here already awaited
         or read the job, which the remote kernel may not have heard yet."""
         facts = [
@@ -972,7 +977,7 @@ class RemoteConnection:
     # --- calls ---
 
     def start(
-        self, call: _RemoteCall, args: tuple[Any, ...], kwargs: dict[str, Any]
+        self, call: _RemoteCall, args: tuple[object, ...], kwargs: dict[str, object]
     ) -> RemoteRef:
         """Fire one call and return its reference immediately; it settles on await.
 
@@ -1034,13 +1039,13 @@ class RemoteConnection:
         *,
         handle: str | None = None,
         pending: str | None = None,
-        args: tuple[Any, ...] = (),
-        kwargs: dict[str, Any] | None = None,
+        args: tuple[object, ...] = (),
+        kwargs: dict[str, object] | None = None,
         wait: bool = False,
         timeout: float = INVOKE_TIMEOUT,  # noqa: ASYNC109
         call_id: str | None = None,
         placeholder: RemoteRef | None = None,
-    ) -> Any:
+    ) -> object:
         """One remote call; the answer is a value, or a reference to the live object.
 
         A `pending` target names an earlier call whose result this one uses, so
@@ -1069,8 +1074,8 @@ class RemoteConnection:
         name: str,
         handle: str | None,
         pending: str | None,
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
     ) -> dict[str, Any]:
         """An invoke frame without its id."""
         if self.degraded is not None:
@@ -1105,7 +1110,7 @@ class RemoteConnection:
         handle: str | None,
         timeout: float,  # noqa: ASYNC109
         placeholder: RemoteRef | None,
-    ) -> Any:
+    ) -> object:
         """Write `frame`, unless this call rides in another's, and await the
         reply to `call_id`. A frame that never goes out fails every call it
         carries, so none waits for a reply that cannot come."""
@@ -1144,7 +1149,7 @@ class RemoteConnection:
 
     def _result(
         self, reply: dict[str, Any], placeholder: RemoteRef | None = None
-    ) -> Any:
+    ) -> object:
         """One reply into a value or a reference, or the error it names."""
         if reply.get("ok") is not True:
             error = reply.get("error") or {}
@@ -1421,7 +1426,7 @@ class RemoteConnection:
     # --- degraded mode ---
 
     @property
-    def run(self) -> Any:
+    def run(self) -> Any:  # noqa: ANN401
         """rem.run: the remote binding in kernel mode, command mode otherwise."""
         self._require_open()
         if self.degraded is None:
@@ -1456,7 +1461,7 @@ class RemoteConnection:
         return run
 
     @property
-    def shell(self) -> Any:
+    def shell(self) -> Callable[..., FallbackJob]:
         """A shell escape hatch only when the remote kernel could not boot."""
         if self.degraded is None:
             raise AttributeError(SHELL_ONLY_DEGRADED)
@@ -1493,7 +1498,7 @@ class RemoteConnection:
 
     # --- surface ---
 
-    def __getattr__(self, name: str) -> Any:
+    def __getattr__(self, name: str) -> _RemoteCall:
         if name.startswith("_"):
             raise AttributeError(name)
         if name == "shell" and self.degraded is None:
@@ -1560,7 +1565,7 @@ class RemoteConnection:
     async def __aenter__(self) -> RemoteConnection:
         return self
 
-    async def __aexit__(self, *_: Any) -> None:
+    async def __aexit__(self, *_: object) -> None:
         await self.close()
 
     @property
@@ -1574,7 +1579,7 @@ _ARG_MARKERS = {
 }
 
 
-def _encode_arg(value: Any) -> Any:
+def _encode_arg(value: object) -> object:
     """References pass as references; everything else must already be wire data."""
     if isinstance(value, RemoteRef):
         if value._connection.closed:

@@ -1,7 +1,10 @@
 """Native Gemini HTTP assertions on the harness's scripted provider server."""
 
+import http.server
 import json
 import urllib.parse
+from collections.abc import Callable
+from typing import Any
 
 from harness import Provider
 
@@ -9,13 +12,20 @@ from harness import Provider
 class GoogleAIStudioProvider(Provider):
     """Keep native endpoint, credential and catalog state on one provider route."""
 
-    def __init__(self, script, *, key, model="gemini-fixture", count=None):
+    def __init__(
+        self,
+        script: Callable[..., Any],
+        *,
+        key: str,
+        model: str = "gemini-fixture",
+        count: Callable[..., Any] | None = None,
+    ) -> None:
         super().__init__(script, chunk_size=4, count=count)
         self.key = key
         self.model = model
         self.base_url = self.url + "/v1beta"
         # One page; the paging rules are a property in the extension's tests.
-        self.pages = {
+        self.pages: dict[str, dict[str, Any]] = {
             "": {
                 "models": [
                     {
@@ -25,11 +35,15 @@ class GoogleAIStudioProvider(Provider):
                 ]
             }
         }
-        self.http_requests = []
-        self.catalog_requests = []
-        self.violations = []
+        self.http_requests: list[dict[str, Any]] = []
+        self.catalog_requests: list[str] = []
+        self.violations: list[str] = []
 
-    def _checked(self, handler, check):
+    def _checked(
+        self,
+        handler: http.server.BaseHTTPRequestHandler,
+        check: Callable[[], None],
+    ) -> bool:
         try:
             check()
         except (AssertionError, KeyError, TypeError, ValueError) as failure:
@@ -39,14 +53,16 @@ class GoogleAIStudioProvider(Provider):
             return False
         return True
 
-    def _transport(self, handler):
-        record = {
+    def _transport(
+        self, handler: http.server.BaseHTTPRequestHandler
+    ) -> tuple[urllib.parse.SplitResult, dict[str, list[str]]]:
+        headers = {key.lower(): value for key, value in handler.headers.items()}
+        record: dict[str, Any] = {
             "path": handler.path,
-            "headers": {key.lower(): value for key, value in handler.headers.items()},
+            "headers": headers,
         }
         with self._lock:
             self.http_requests.append(record)
-        headers = record["headers"]
         assert headers.get("x-goog-api-key") == self.key, "missing native API key"
         assert "authorization" not in headers, "API key sent as Authorization"
         url = urllib.parse.urlsplit(handler.path)
@@ -57,15 +73,17 @@ class GoogleAIStudioProvider(Provider):
         return url, query
 
     @staticmethod
-    def _json(handler, value, status=200):
+    def _json(
+        handler: http.server.BaseHTTPRequestHandler, value: Any, status: int = 200
+    ) -> None:
         payload = json.dumps(value).encode()
         handler.send_response(status)
         handler.send_header("Content-Type", "application/json")
         handler.end_headers()
         handler.wfile.write(payload)
 
-    def _get(owner, self):
-        def serve():
+    def _get(owner, self: http.server.BaseHTTPRequestHandler) -> None:
+        def serve() -> None:
             url, query = owner._transport(self)
             assert url.path == f"/t/{owner.route}/v1beta/models", url.path
             assert set(query) <= {"pageToken", "pageSize"}, query
@@ -77,8 +95,8 @@ class GoogleAIStudioProvider(Provider):
 
         owner._checked(self, serve)
 
-    def _post(owner, self):
-        def check():
+    def _post(owner, self: http.server.BaseHTTPRequestHandler) -> None:
+        def check() -> None:
             url, query = owner._transport(self)
             model_path = f"/t/{owner.route}/v1beta/models/{owner.model}"
             if url.path.endswith(":countTokens"):
@@ -91,8 +109,10 @@ class GoogleAIStudioProvider(Provider):
         if owner._checked(self, check):
             super()._post(self)
 
-    def _count(owner, self, request):
-        def check():
+    def _count(
+        owner, self: http.server.BaseHTTPRequestHandler, request: dict[str, Any]
+    ) -> None:
+        def check() -> None:
             assert set(request) == {"generateContentRequest"}, request
             content = request["generateContentRequest"]
             assert content["model"] == f"models/{owner.model}", content

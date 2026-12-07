@@ -86,7 +86,7 @@ class Out:
         return True
 
 
-def number(value: Any, fallback: float) -> float:
+def number(value: object, fallback: float) -> float:
     """A finite number the client sent, or `fallback`."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return fallback
@@ -96,13 +96,13 @@ def number(value: Any, fallback: float) -> float:
     return result
 
 
-def integer(value: Any, fallback: int) -> int:
+def integer(value: object, fallback: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return fallback
     return value
 
 
-def canvas_size(size: Any, dpr: Any, fallback: int) -> int:
+def canvas_size(size: object, dpr: object, fallback: int) -> int:
     """A screencast bound in device pixels: the viewer's CSS size at `dpr`."""
     if size is None:
         return fallback
@@ -675,7 +675,7 @@ class View:
         await self.call("Page.reload", session=session)
 
 
-def navigate_url(value: Any) -> str | None:
+def navigate_url(value: object) -> str | None:
     """An http(s) address, a bare host made https, or about:blank."""
     if not isinstance(value, str):
         return None

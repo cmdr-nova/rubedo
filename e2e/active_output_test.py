@@ -11,6 +11,8 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
+from collections.abc import Iterator
+from typing import Any
 
 from harness import (
     ROOT,
@@ -27,7 +29,7 @@ from inspect_support import Inspection
 from tool_progress_test import current_progress, tool_events
 
 
-def delta(text, thinking=False):
+def delta(text: str, thinking: bool = False) -> dict[str, Any]:
     return {
         "id": "fixture",
         "choices": [
@@ -40,7 +42,7 @@ def delta(text, thinking=False):
     }
 
 
-def reference_text(app, reference):
+def reference_text(app: Albedo, reference: dict[str, Any]) -> str:
     pieces = []
     token = None
     while True:
@@ -65,7 +67,7 @@ def reference_text(app, reference):
             return b"".join(pieces).decode()
 
 
-def active_text(app, descriptor):
+def active_text(app: Albedo, descriptor: dict[str, Any]) -> str:
     return (
         descriptor["text"]
         if descriptor["text"] is not None
@@ -76,10 +78,10 @@ def active_text(app, descriptor):
 class ActiveOutputProbe:
     """Inspect actor memory or age a retired lease without advancing wall time."""
 
-    def __init__(self, app):
+    def __init__(self, app: Albedo) -> None:
         self.inspection = Inspection(app, ROOT / "e2e/albedo_active_output_probe.erl")
 
-    def call(self, function, *arguments):
+    def call(self, function: str, *arguments: Any) -> Any:
         values = ",".join(f"<<{json.dumps(str(argument))}>>" for argument in arguments)
         return self.inspection.call_json(function, f"[{values}]")
 
@@ -87,7 +89,16 @@ class ActiveOutputProbe:
 class PausedOutput:
     """One scripted response, with an actor-observed barrier and cleanup release."""
 
-    def __init__(self, test, app, provider, chunks, thinking="", *, session=None):
+    def __init__(
+        self,
+        test: unittest.TestCase,
+        app: Albedo,
+        provider: Provider,
+        chunks: list[str],
+        thinking: str = "",
+        *,
+        session: str | None = None,
+    ) -> None:
         self.app, self.prefix, self.thinking = app, "".join(chunks), thinking
         self.suffix = "FINAL_SUFFIX"
         self.release, self.ready, self.observed = (threading.Event() for _ in range(3))
@@ -95,7 +106,7 @@ class PausedOutput:
         self.first_text_at = self.prefix_at = None
         test.addCleanup(self.release.set)
 
-        def response():
+        def response() -> Iterator[dict[str, Any]]:
             if thinking:
                 yield delta(thinking, True)
             for chunk in chunks:
@@ -112,7 +123,7 @@ class PausedOutput:
         self.session = session or app.session()
         self.input_id = operation_id()
 
-        def observe():
+        def observe() -> None:
             text_chars = 0
             try:
                 with app.api(
@@ -159,11 +170,11 @@ class PausedOutput:
         test.assertTrue(self.observed.wait(20), "actor did not emit complete prefix")
         test.assertFalse(self.errors)
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}?tail=20") as response:
             return json.load(response)
 
-    def finish(self, test):
+    def finish(self, test: unittest.TestCase) -> None:
         self.release.set()
         self.app.idle(self.session)
         self.thread.join(10)
@@ -177,12 +188,14 @@ class PausedOutput:
 
 
 class ActiveOutputTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _: Reply("text", value="unused"))
         self.addCleanup(self.provider.close)
         self.app = self.enterContext(Albedo(self.provider))
 
-    def assert_prefix(self, paused, snapshot):
+    def assert_prefix(
+        self, paused: PausedOutput, snapshot: dict[str, Any]
+    ) -> list[dict[str, Any]]:
         descriptors = snapshot["active_output"]
         by_kind = {item["kind"]: item for item in descriptors}
         self.assertEqual(active_text(self.app, by_kind["text"]), paused.prefix)
@@ -196,7 +209,9 @@ class ActiveOutputTest(unittest.TestCase):
         )
         return descriptors
 
-    def test_fresh_attachment_restores_text_and_thinking_before_future_deltas(self):
+    def test_fresh_attachment_restores_text_and_thinking_before_future_deltas(
+        self,
+    ) -> None:
         paused = PausedOutput(
             self, self.app, self.provider, ["prefix α🙂"], "reasoning β"
         )
@@ -214,7 +229,7 @@ class ActiveOutputTest(unittest.TestCase):
         self.assertTrue({item["message_id"] for item in descriptors} <= replaced)
         self.assertEqual(paused.snapshot()["active_output"], [])
 
-    def test_evicted_cursor_restores_large_prefix_and_unflushed_tail(self):
+    def test_evicted_cursor_restores_large_prefix_and_unflushed_tail(self) -> None:
         chunks = [str(index).zfill(6) + "x" * 250 for index in range(4096)] + [
             "small tail α🙂"
         ]
@@ -225,7 +240,7 @@ class ActiveOutputTest(unittest.TestCase):
         self.assertTrue(any(item["reference"] is not None for item in descriptors))
         paused.finish(self)
 
-    def test_snapshot_lease_remains_readable_after_commit(self):
+    def test_snapshot_lease_remains_readable_after_commit(self) -> None:
         paused = PausedOutput(self, self.app, self.provider, ["large α🙂" * 20000])
         descriptors = paused.snapshot()["active_output"]
         reference = next(
@@ -239,7 +254,7 @@ class ActiveOutputTest(unittest.TestCase):
         paused.finish(self)
         self.assertEqual(reference_text(self.app, reference), paused.prefix)
 
-    def test_cancellation_clears_prefix_before_next_run(self):
+    def test_cancellation_clears_prefix_before_next_run(self) -> None:
         paused = PausedOutput(self, self.app, self.provider, ["cancelled prefix α🙂"])
         old_ids = {item["message_id"] for item in paused.snapshot()["active_output"]}
         self.app.api(
@@ -255,13 +270,13 @@ class ActiveOutputTest(unittest.TestCase):
         self.assertTrue(old_ids.isdisjoint(item["message_id"] for item in descriptors))
         next_run.finish(self)
 
-    def gated_model_steps(self, *, first_completes):
+    def gated_model_steps(self, *, first_completes: bool) -> None:
         gates = [threading.Event(), threading.Event()]
         ready = [threading.Event(), threading.Event()]
         for gate in gates:
             self.addCleanup(gate.set)
 
-        def model_events(index):
+        def model_events(index: int) -> Iterator[dict[str, Any]]:
             for event in [
                 delta(f"step {index} prefix α🙂"),
                 delta(f"step {index} thinking β", True),
@@ -314,16 +329,16 @@ class ActiveOutputTest(unittest.TestCase):
         with self.app.api(f"/sessions/{session}?tail=20") as response:
             self.assertEqual(json.load(response)["active_output"], [])
 
-    def test_retry_replaces_failed_attempt_output_before_reusing_indices(self):
+    def test_retry_replaces_failed_attempt_output_before_reusing_indices(self) -> None:
         self.gated_model_steps(first_completes=False)
 
-    def test_later_model_step_contains_only_its_own_output_segments(self):
+    def test_later_model_step_contains_only_its_own_output_segments(self) -> None:
         self.gated_model_steps(first_completes=True)
 
 
 @exclusive
 class ActiveOutputFailureTest(unittest.TestCase):
-    def test_daemon_restart_removes_spill_owned_by_crashed_incarnation(self):
+    def test_daemon_restart_removes_spill_owned_by_crashed_incarnation(self) -> None:
         provider = Provider(lambda _: Reply("text", value="unused"))
         self.addCleanup(provider.close)
         with Albedo(
@@ -347,7 +362,7 @@ class ActiveOutputFailureTest(unittest.TestCase):
             probe.call("sweep", app.home)
             self.assertEqual(list((app.home / "active-output").glob("*.data")), [])
 
-    def test_deleted_session_revokes_snapshot_and_removes_spill(self):
+    def test_deleted_session_revokes_snapshot_and_removes_spill(self) -> None:
         provider = Provider(lambda _: Reply("text", value="unused"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -376,7 +391,7 @@ class ActiveOutputFailureTest(unittest.TestCase):
             self.assertEqual(caught.exception.code, 410)
             self.assertEqual(list((app.home / "active-output").glob("*.data")), [])
 
-    def test_spill_read_failure_is_visible_but_durable_commit_survives(self):
+    def test_spill_read_failure_is_visible_but_durable_commit_survives(self) -> None:
         provider = Provider(lambda _: Reply("text", value="unused"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -399,7 +414,7 @@ class ActiveOutputFailureTest(unittest.TestCase):
                 any(event["type"] == "committed" for event in paused.events)
             )
 
-    def test_crashed_daemon_recovers_inline_draft_text_output(self):
+    def test_crashed_daemon_recovers_inline_draft_text_output(self) -> None:
         provider = Provider(lambda _: Reply("text", value="unused"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -414,7 +429,7 @@ class ActiveOutputFailureTest(unittest.TestCase):
             self.assertIn("inline crash prefix α🙂", history)
             self.assertFalse(draft.exists())
 
-    def test_crashed_daemon_recovers_spilled_text_output(self):
+    def test_crashed_daemon_recovers_spilled_text_output(self) -> None:
         provider = Provider(lambda _: Reply("text", value="unused"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -442,12 +457,12 @@ class ActiveOutputFailureTest(unittest.TestCase):
             self.assertIn("spilled crash prefix ", json.dumps(body))
             self.assertEqual(list((app.home / "active-output").glob("*.data")), [])
 
-    def test_crashed_daemon_recovers_text_streamed_after_tool_call(self):
+    def test_crashed_daemon_recovers_text_streamed_after_tool_call(self) -> None:
         release = threading.Event()
         self.addCleanup(release.set)
         step = 0
 
-        def after_tool_events():
+        def after_tool_events() -> Iterator[dict[str, Any]]:
             yield delta("after tool prefix α🙂")
             if not release.wait(30):
                 raise AssertionError("paused after-tool response was not released")
@@ -457,7 +472,7 @@ class ActiveOutputFailureTest(unittest.TestCase):
                 "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
             }
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             nonlocal step
             step += 1
             if step == 1:
@@ -480,7 +495,9 @@ class ActiveOutputFailureTest(unittest.TestCase):
             self.assertIn("after tool prefix α🙂", history)
             self.assertFalse(draft.exists())
 
-    def test_spilled_text_with_tail_survives_graceful_stop_and_corrupt_meta(self):
+    def test_spilled_text_with_tail_survives_graceful_stop_and_corrupt_meta(
+        self,
+    ) -> None:
         provider = Provider(lambda _: Reply("text", value="unused"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:

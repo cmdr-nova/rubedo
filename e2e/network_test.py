@@ -3,6 +3,7 @@ through the proxy a service resolves to, and fail rather than go direct."""
 
 import unittest
 import urllib.parse
+from typing import Any
 
 from harness import Albedo, Provider, exclusive, text
 from network_support import TunnelProxy, patch_network
@@ -11,7 +12,7 @@ from network_support import TunnelProxy, patch_network
 # exclusive: the network section lives in the shared extensions.json
 @exclusive
 class NetworkTests(unittest.TestCase):
-    def start(self, host="provider.invalid"):
+    def start(self, host: str = "provider.invalid") -> None:
         """Serves the profile from `host`, which only a proxy that resolves
         names itself can reach unless it is the provider's own address."""
         self.provider = Provider(lambda _request: text("routed"))
@@ -30,19 +31,21 @@ class NetworkTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def proxy(self, protocol="socks5"):
+    def proxy(self, protocol: str = "socks5") -> TunnelProxy:
         proxy = TunnelProxy(protocol, targets=self.origin)
         self.addCleanup(proxy.close)
         return proxy
 
-    def turn(self, prompt="hello"):
+    def turn(self, prompt: str = "hello") -> dict[str, Any]:
         self.app.prompt(self.session, prompt).close()
         return self.app.idle(self.session)
 
-    def replied(self):
+    def replied(self) -> bool:
         return "routed" in str(self.app.history(self.session))
 
-    def test_the_default_proxy_carries_provider_calls_and_resolves_their_host(self):
+    def test_the_default_proxy_carries_provider_calls_and_resolves_their_host(
+        self,
+    ) -> None:
         self.start()
         socks = self.proxy()
         patch_network(
@@ -54,7 +57,7 @@ class NetworkTests(unittest.TestCase):
         self.assertIn("provider.invalid", {host for host, _port in socks.requests})
         self.assertTrue(self.provider.requests)
 
-    def test_a_refusing_proxy_never_falls_back_to_a_direct_call(self):
+    def test_a_refusing_proxy_never_falls_back_to_a_direct_call(self) -> None:
         self.start("127.0.0.1")
         connect = self.proxy("http")
         connect.reject = True

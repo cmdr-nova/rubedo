@@ -13,8 +13,9 @@ import os
 import shutil
 import subprocess
 import unittest
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, Reply, exclusive, python, text
 
 ENVRC = "export ALBEDO_DIRENV_PROBE=from-envrc\nPATH_add bin\n"
 PROBE = '#!/bin/sh\necho "probe:${ALBEDO_DIRENV_PROBE-unset}"\n'
@@ -23,15 +24,15 @@ PROBE = '#!/bin/sh\necho "probe:${ALBEDO_DIRENV_PROBE-unset}"\n'
 @exclusive
 @unittest.skipUnless(shutil.which("direnv"), "needs direnv")
 class DirenvTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.cells = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
             return text("ok")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             # direnv's allow list and config live here, never the developer's
             for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
                 app.env[name] = str(app.root / name.lower())
@@ -42,12 +43,12 @@ class DirenvTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def direnv(self, *args):
+    def direnv(self, *args: str) -> None:
         subprocess.run(
             ["direnv", *args], env=self.app.env, check=True, capture_output=True
         )
 
-    def cell(self, session, code):
+    def cell(self, session: str, code: str) -> str:
         self.cells.append(code)
         self.app.prompt(session, "run it").close()
         self.app.idle(session)
@@ -61,12 +62,12 @@ class DirenvTests(unittest.TestCase):
         self.assertEqual(results[-1]["status"], "ok", results[-1])
         return results[-1]["output"].strip()
 
-    def job(self, session, program):
+    def job(self, session: str, program: str) -> str:
         return self.cell(
             session, f"job = run({program!r})\nawait job\nprint(job.tail().strip())"
         )
 
-    def test_jobs_load_the_envrc_direnv_allows(self):
+    def test_jobs_load_the_envrc_direnv_allows(self) -> None:
         workspace = self.app.root / "project"
         (workspace / "bin").mkdir(parents=True)
         envrc = workspace / ".envrc"

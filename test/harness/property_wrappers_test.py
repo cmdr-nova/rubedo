@@ -51,12 +51,12 @@ ACCEPTED = {
 
 
 class PropertyWrappersTest(unittest.TestCase):
-    def test_each_bypass_is_refused(self):
+    def test_each_bypass_is_refused(self) -> None:
         for path, text in REFUSED.items():
             with self.subTest(path=path):
                 self.assertTrue(list(violations(path, text)))
 
-    def test_wrapped_properties_pass(self):
+    def test_wrapped_properties_pass(self) -> None:
         for path, text in ACCEPTED.items():
             with self.subTest(path=path):
                 self.assertEqual(list(violations(path, text)), [])

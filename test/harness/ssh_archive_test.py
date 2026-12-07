@@ -17,7 +17,7 @@ import albedo_ssh
 
 
 class ArchiveTest(unittest.TestCase):
-    def test_read_only_source_directories_can_be_staged(self):
+    def test_read_only_source_directories_can_be_staged(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch) / "bundle"
             plugins = root / "plugins"
@@ -40,7 +40,7 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual((destination / "plugins/example.py").read_text(), "x")
             self.assertTrue((destination / "plugins").stat().st_mode & 0o200)
 
-    def test_sources_travel_and_caches_do_not(self):
+    def test_sources_travel_and_caches_do_not(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             for name in (

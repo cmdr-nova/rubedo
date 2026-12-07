@@ -40,7 +40,7 @@ esac
 
 
 class CheckoutBuildTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.checkout = Path(scratch.name).resolve() / "checkout"
@@ -69,7 +69,9 @@ class CheckoutBuildTest(unittest.TestCase):
         beam.touch()
         return beam
 
-    def run_launcher(self, name: str, **environment: str):
+    def run_launcher(
+        self, name: str, **environment: str
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(self.checkout / "priv" / "bin" / name)],
             env={**self.environment, **environment},
@@ -78,7 +80,9 @@ class CheckoutBuildTest(unittest.TestCase):
             timeout=60,
         )
 
-    def test_the_launcher_starts_the_daemon_without_a_moved_modules_stale_beam(self):
+    def test_the_launcher_starts_the_daemon_without_a_moved_modules_stale_beam(
+        self,
+    ) -> None:
         self.beam("albedo", "albedo_http")
         result = self.run_launcher("albedo-daemon")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -86,7 +90,7 @@ class CheckoutBuildTest(unittest.TestCase):
         self.assertIn("albedo_http", result.stderr)
         self.assertTrue(self.beam("albedo_http", "albedo_http").exists())
 
-    def test_a_build_with_no_shared_module_is_left_as_it_is(self):
+    def test_a_build_with_no_shared_module_is_left_as_it_is(self) -> None:
         kept = self.beam("albedo", "albedo@lifecycle@server")
         result = self.run_launcher("albedo-build")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -94,7 +98,7 @@ class CheckoutBuildTest(unittest.TestCase):
         # A storage helper's stdout is its JSON answer, so the build stays off it.
         self.assertEqual(result.stdout, "")
 
-    def test_a_module_a_rebuild_still_shares_refuses_the_launch(self):
+    def test_a_module_a_rebuild_still_shares_refuses_the_launch(self) -> None:
         self.beam("albedo", "albedo_http")
         result = self.run_launcher("albedo-daemon", FAKE_STILL_STALE="1")
         self.assertNotEqual(result.returncode, 0)

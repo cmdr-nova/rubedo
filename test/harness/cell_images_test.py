@@ -5,6 +5,7 @@ these checks use the real kernel through the shared owner channel.
 """
 
 import unittest
+from typing import Any
 
 from kernel_owner_support import OwnerChannel
 from media_capture_support import IMAGE, PNG
@@ -22,24 +23,26 @@ def finished_images():
 
 
 class CellImagesTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.channel = OwnerChannel([])
         self.addCleanup(self.channel.close)
         self.assertEqual(self.channel.recv()["type"], "ready")
         self.execute("setup", INSPECT)
 
-    def execute(self, id, code):
+    def execute(self, id: str, code: str) -> dict[str, Any]:
         self.channel.send({"type": "execute", "id": id, "code": code})
         return self.channel.wait_for(
             lambda frame: frame["type"] == "done" and frame["id"] == id
         )
 
-    def state(self, id):
+    def state(self, id: str) -> dict[str, Any]:
         reply = self.channel.invoke("inspect-" + id, name="capture_state", args=[id])
         self.assertTrue(reply["ok"])
         return reply["value"]
 
-    def acknowledge(self, call, value=None, refused=False):
+    def acknowledge(
+        self, call: dict[str, Any], value: Any = None, refused: bool = False
+    ) -> None:
         answer = (
             {"ok": False, "code": "refused", "message": "finish refused"}
             if refused
@@ -47,7 +50,7 @@ class CellImagesTest(unittest.TestCase):
         )
         self.channel.send({"type": "reply", "id": call["id"], "value": answer})
 
-    def finish_call(self):
+    def finish_call(self) -> dict[str, Any]:
         started = self.channel.wait_for(
             lambda frame: frame.get("method") == "cells.started"
         )
@@ -56,7 +59,7 @@ class CellImagesTest(unittest.TestCase):
             lambda frame: frame.get("method") == "cells.finish"
         )
 
-    def test_delivered_success_error_and_cancellation_release_images(self):
+    def test_delivered_success_error_and_cancellation_release_images(self) -> None:
         for status, ending in (
             ("ok", ""),
             ("error", "raise ValueError('execution failed')"),
@@ -70,7 +73,7 @@ class CellImagesTest(unittest.TestCase):
                 self.assertEqual(state["images"], 0)
                 self.assertIn("retained text", state["text"])
 
-    def test_nested_images_wait_for_acknowledgement_and_survive_refusal(self):
+    def test_nested_images_wait_for_acknowledgement_and_survive_refusal(self) -> None:
         for refused in (False, True):
             with self.subTest(refused=refused):
                 child = f"child-{refused}"
@@ -104,7 +107,7 @@ class CellImagesTest(unittest.TestCase):
                 self.assertEqual(self.state(child)["images"], int(refused))
                 self.assertEqual(self.state(parent)["images"], 0)
 
-    def test_replays_keep_images_within_a_budget_newest_first(self):
+    def test_replays_keep_images_within_a_budget_newest_first(self) -> None:
         self.execute("budget", f"kernel.FINISHED_IMAGE_BYTES = {len(PNG) * 2}")
         for id in ("first", "second", "third"):
             self.assertEqual(self.execute(id, IMAGE)["images"], [PNG])

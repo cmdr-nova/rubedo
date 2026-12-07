@@ -6,7 +6,9 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote
 
 SECRET_NAME = re.compile(
@@ -23,7 +25,7 @@ KEY_PATTERNS = (
 
 
 class SecretScanner:
-    def __init__(self, extra=()):
+    def __init__(self, extra: Iterable[str] = ()) -> None:
         self.values = {
             value
             for key, value in os.environ.items()
@@ -31,8 +33,8 @@ class SecretScanner:
         }
         self.values.update(value for value in extra if value and len(value) >= 8)
 
-    def check(self, content, *, label="output"):
-        def check_text(text):
+    def check(self, content: Any, *, label: str = "output") -> None:
+        def check_text(text: str) -> None:
             for candidate in (text, html.unescape(text), unquote(text)):
                 if any(value in candidate for value in self.values):
                     raise ValueError(
@@ -43,7 +45,7 @@ class SecretScanner:
                         f"secret scan rejected {label}: credential-shaped string"
                     )
 
-        def walk(value):
+        def walk(value: Any) -> None:
             if isinstance(value, dict):
                 if "body" in value and "status" in value:
                     body = base64.b64decode(value["body"]).decode()
@@ -82,7 +84,7 @@ class SecretScanner:
 
         walk(content)
 
-    def write_json(self, path, data):
+    def write_json(self, path: str | Path, data: Any) -> None:
         path = Path(path)
         self.check(data, label=str(path))
         text = json.dumps(data, indent=2) + "\n"

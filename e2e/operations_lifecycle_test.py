@@ -7,7 +7,9 @@ import sqlite3
 import struct
 import urllib.error
 import zlib
+from collections.abc import Generator
 from contextlib import closing, contextmanager
+from typing import Any
 
 from harness import exclusive, operation_id
 from image_limits_test import png
@@ -16,14 +18,14 @@ from operations_test import InputScenario
 
 class OperationLifecycleTests(InputScenario):
     @contextmanager
-    def database(self):
+    def database(self) -> Generator[sqlite3.Connection]:
         with (
             closing(sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)) as db,
             db,
         ):
             yield db
 
-    def create(self, session_id, intent):
+    def create(self, session_id: str, intent: dict[str, Any]) -> dict[str, Any]:
         with self.app.api(
             f"/sessions/{session_id}",
             intent,
@@ -33,7 +35,7 @@ class OperationLifecycleTests(InputScenario):
             return json.load(response)
 
     @exclusive
-    def test_creation_failure_rolls_back_session_and_receipt(self):
+    def test_creation_failure_rolls_back_session_and_receipt(self) -> None:
         session_id = operation_id()
         intent = {
             "kind": "new",
@@ -65,7 +67,9 @@ class OperationLifecycleTests(InputScenario):
             self.assertEqual(json.load(response)["creation"], created["creation"])
 
     @exclusive
-    def test_consumption_failure_keeps_pending_input_until_storage_recovers(self):
+    def test_consumption_failure_keeps_pending_input_until_storage_recovers(
+        self,
+    ) -> None:
         session = self.app.session()
         input_id = operation_id()
         intent = {
@@ -130,11 +134,11 @@ class OperationLifecycleTests(InputScenario):
         )
 
     @exclusive
-    def test_repeated_image_commits_grow_only_compact_metadata(self):
+    def test_repeated_image_commits_grow_only_compact_metadata(self) -> None:
         session = self.app.session()
         width, height = 256, 256
 
-        def chunk(kind, data):
+        def chunk(kind: bytes, data: bytes) -> bytes:
             body = kind + data
             return (
                 struct.pack(">I", len(data))
@@ -158,7 +162,7 @@ class OperationLifecycleTests(InputScenario):
             "data": base64.b64encode(image).decode(),
         }
 
-        def durable_bytes():
+        def durable_bytes() -> int:
             with self.database() as database:
                 return sum(
                     database.execute(
@@ -214,7 +218,7 @@ class OperationLifecycleTests(InputScenario):
         )
 
     @exclusive
-    def test_rejected_creation_replays_after_workspace_is_repaired(self):
+    def test_rejected_creation_replays_after_workspace_is_repaired(self) -> None:
         session_id = operation_id()
         workspace = self.app.workspace / "missing"
         intent = {
@@ -242,7 +246,7 @@ class OperationLifecycleTests(InputScenario):
             )
 
     @exclusive
-    def test_cancel_while_turn_opens_waits_for_its_commit(self):
+    def test_cancel_while_turn_opens_waits_for_its_commit(self) -> None:
         session = self.app.session()
         input_id = operation_id()
         with self.database() as database:

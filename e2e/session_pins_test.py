@@ -11,6 +11,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.parse
+from typing import Any
 
 from harness import Albedo, Provider, exclusive, text, wait_until
 
@@ -18,7 +19,7 @@ _pin_lock = threading.Lock()
 
 
 class SessionPinsTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         _pin_lock.acquire()
         self.addCleanup(_pin_lock.release)
         provider = Provider(lambda _request: text("done"))
@@ -27,7 +28,12 @@ class SessionPinsTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.sessions = [self.app.session() for _ in range(3)]
 
-    def patch(self, session, preferences, etag=None):
+    def patch(
+        self,
+        session: str,
+        preferences: dict[str, Any],
+        etag: str | None = None,
+    ) -> dict[str, Any]:
         route = f"/sessions/{session}/configuration"
         if etag is None:
             with self.app.api(route) as response:
@@ -41,21 +47,21 @@ class SessionPinsTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def rejected(self, session, preferences):
+    def rejected(self, session: str, preferences: dict[str, Any]) -> tuple[int, str]:
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.patch(session, preferences)
         return caught.exception.code, json.load(caught.exception)["code"]
 
-    def listen(self):
+    def listen(self) -> list[dict[str, Any]]:
         """The events the daemon-wide sessions stream carries from now on."""
-        heard = []
+        heard: list[dict[str, Any]] = []
         ready, stopped = threading.Event(), threading.Event()
         address = urllib.parse.urlsplit(self.app.base)
         connection = http.client.HTTPConnection(
             address.hostname, address.port, timeout=30
         )
 
-        def consume():
+        def consume() -> None:
             try:
                 connection.request(
                     "GET",
@@ -78,7 +84,7 @@ class SessionPinsTests(unittest.TestCase):
         thread.start()
         self.assertTrue(ready.wait(timeout=5), "sessions stream did not send ready")
 
-        def close():
+        def close() -> None:
             stopped.set()
             if connection.sock is not None:
                 connection.sock.shutdown(socket.SHUT_RDWR)
@@ -88,7 +94,7 @@ class SessionPinsTests(unittest.TestCase):
         self.addCleanup(close)
         return heard
 
-    def pinned(self):
+    def pinned(self) -> list[str]:
         """Our sessions, pinned, in the order the daemon lists them."""
         with self.app.api("/sessions?scope=roots&limit=200") as response:
             items = json.load(response)["items"]
@@ -99,7 +105,7 @@ class SessionPinsTests(unittest.TestCase):
         )
         return [item["id"] for item in ranked]
 
-    def test_a_move_is_refused_unless_both_sessions_are_pinned(self):
+    def test_a_move_is_refused_unless_both_sessions_are_pinned(self) -> None:
         first, second, _ = self.sessions
         self.assertEqual(
             self.rejected(first, {"pin_before": second}),
@@ -112,7 +118,7 @@ class SessionPinsTests(unittest.TestCase):
         )
         self.assertEqual(self.pinned(), [first])
 
-    def test_a_pin_and_its_place_arrive_together(self):
+    def test_a_pin_and_its_place_arrive_together(self) -> None:
         first, second, _ = self.sessions
         self.patch(first, {"pinned": True})
         self.patch(second, {"pinned": True, "pin_before": first})
@@ -121,14 +127,14 @@ class SessionPinsTests(unittest.TestCase):
     # Pin numbers are daemon-wide: on the shared daemon another test's pins can
     # leave a free number before ours, and the move would need no renumbering.
     @exclusive
-    def test_a_move_announces_the_sessions_it_renumbered(self):
+    def test_a_move_announces_the_sessions_it_renumbered(self) -> None:
         first, second, third = self.sessions
         for session in self.sessions:
             self.patch(session, {"pinned": True})
         heard = self.listen()
         self.patch(second, {"pin_before": first})
 
-        def announced():
+        def announced() -> set[str]:
             return {
                 session
                 for event in list(heard)
@@ -145,7 +151,7 @@ class SessionPinsTests(unittest.TestCase):
         self.assertNotIn(third, announced())
 
     @exclusive
-    def test_a_move_renumbers_the_pins_other_clients_read(self):
+    def test_a_move_renumbers_the_pins_other_clients_read(self) -> None:
         first, second, _ = self.sessions
         self.patch(first, {"pinned": True})
         self.patch(second, {"pinned": True})

@@ -9,8 +9,9 @@ import hashlib
 import json
 import sqlite3
 import unittest
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, Reply, exclusive, python, text
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAA0AAAAD"
 # term_to_binary({1, {user_image, <<"legacy image">>, Image}}), where Image
@@ -28,7 +29,7 @@ LEGACY_CELL = base64.b64decode(
 )
 
 
-def legacy_cell(cell_id):
+def legacy_cell(cell_id: str) -> bytes:
     # Replace only this fixture's ETF binary field, including its length.
     original = b"legacy-cell-00"
     encoded = cell_id.encode()
@@ -41,7 +42,9 @@ def legacy_cell(cell_id):
 # exclusive: seeds legacy global schema and restarts the daemon
 @exclusive
 class MigrationsTest(unittest.TestCase):
-    def test_installed_extensions_upgrade_legacy_tables_before_their_routes_run(self):
+    def test_installed_extensions_upgrade_legacy_tables_before_their_routes_run(
+        self,
+    ) -> None:
         provider = Provider(
             lambda request: (
                 python(
@@ -68,7 +71,7 @@ class MigrationsTest(unittest.TestCase):
             previous_cwds, previous_titles = [], []
             legacy_work = None
 
-            def prepare(_app):
+            def prepare(_app: Albedo) -> None:
                 nonlocal legacy_work
                 with sqlite3.connect(database) as db:
                     previous_cwds.extend(db.execute("SELECT cwd,id FROM work"))
@@ -102,7 +105,7 @@ class MigrationsTest(unittest.TestCase):
                 settings.setdefault("enabled", {}).update(work=False, paperclips=False)
                 settings_path.write_text(json.dumps(settings))
 
-            def restore(_app):
+            def restore(_app: Albedo) -> None:
                 with sqlite3.connect(database) as db:
                     db.executemany("UPDATE work SET cwd=? WHERE id=?", previous_cwds)
                     db.executemany(
@@ -158,10 +161,10 @@ class MigrationsTest(unittest.TestCase):
                 # Restore other fixtures' fields erased by the legacy schema seed.
                 app.restart(prepare=restore)
 
-    def test_startup_migrates_legacy_images_once_with_a_consistent_backup(self):
+    def test_startup_migrates_legacy_images_once_with_a_consistent_backup(self) -> None:
         probe = ""
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user" and probe:
                 return python(probe)
             return text("done")
@@ -178,7 +181,7 @@ class MigrationsTest(unittest.TestCase):
                 app.home.glob("backups/albedo-before-image-store-*.sqlite")
             )
 
-            def prepare(_app):
+            def prepare(_app: Albedo) -> None:
                 with sqlite3.connect(database) as db:
                     db.execute(
                         "DELETE FROM migrations WHERE name IN "
@@ -242,7 +245,7 @@ class MigrationsTest(unittest.TestCase):
                     ],
                 )
 
-            def migrated_state():
+            def migrated_state() -> tuple[list[Any], list[Any], list[Any]]:
                 with sqlite3.connect(database) as db:
                     self.assertEqual(
                         db.execute("PRAGMA integrity_check").fetchone()[0], "ok"

@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Collection
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +42,7 @@ IGNORED_TOKENS = {
 }
 
 
-def changed():
+def changed() -> list[str]:
     if (ROOT / ".jj").is_dir() and not (ROOT / ".git").exists():
         jj = [
             "jj",
@@ -68,7 +69,7 @@ def changed():
     return sorted(paths)
 
 
-def tokens(path):
+def tokens(path: str) -> set[str]:
     return {
         token.lower()
         for token in re.findall(r"[a-zA-Z0-9]+", path)
@@ -76,12 +77,12 @@ def tokens(path):
     }
 
 
-def durations():
+def durations() -> dict[str, float]:
     try:
         data = json.loads(DURATIONS.read_text())
     except OSError, ValueError:
         return {}
-    result = {}
+    result: dict[str, float] = {}
     for name in E2E.glob("*_test.py"):
         prefix = name.stem + "."
         result[name.name] = sum(
@@ -93,7 +94,7 @@ def durations():
     return result
 
 
-def select(paths):
+def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
     rules = tomllib.loads((E2E / "areas.toml").read_text())["areas"]
     reasons = dict.fromkeys(SMOKE, "required smoke coverage")
     candidates = {}
@@ -157,7 +158,7 @@ def select(paths):
     return sorted(selected), reasons
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--print-reasons", action="store_true")
     args = parser.parse_args()

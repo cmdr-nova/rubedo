@@ -147,7 +147,7 @@ def expected_path(fixture: Path) -> Path:
 
 
 class PersistedTermsTest(unittest.TestCase):
-    def test_each_fixture_decodes_first_in_a_fresh_vm(self):
+    def test_each_fixture_decodes_first_in_a_fresh_vm(self) -> None:
         cases = fixtures()
         self.assertTrue(cases, "no persisted-term fixtures")
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:

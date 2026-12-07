@@ -18,49 +18,51 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 
 import harness
 from harness import Albedo, Provider, alive, text, wait_until
 
 
-def snapshot():
+def snapshot() -> Path:
     assert harness._executable is not None, "the runner snapshots the daemon first"
     return Path(harness._executable).parent
 
 
-def snapshot_digest():
+def snapshot_digest() -> str:
     return (snapshot() / "albedo" / ".build-digest-v2").read_text().strip()
 
 
 class Standbys:
     """A private standby directory, so no other test takes this test's standby."""
 
-    def __init__(self, test):
+    def __init__(self, test: unittest.TestCase) -> None:
         self.test = test
         self.dir = Path(tempfile.mkdtemp(prefix="sb-", dir="/tmp"))
         test.addCleanup(self.stop)
 
-    def daemon(self, name, **env):
+    def daemon(self, name: str, **env: str) -> harness.Daemon:
         daemon = harness.Daemon(name)
         daemon.env["ALBEDO_STANDBY_DIR"] = str(self.dir)
         daemon.env.update(env)
         self.test.addCleanup(daemon.shutdown)
         return daemon
 
-    def records(self):
+    def records(self) -> list[dict[str, Any]]:
         records = []
         for path in self.dir.glob("*.json"):
             with contextlib.suppress(OSError, ValueError):
                 records.append(json.loads(path.read_text()))
         return records
 
-    def ready(self, other_than=()):
+    def ready(self, other_than: Collection[int] = ()) -> dict[str, Any]:
         """The live standby of a build once its socket is up."""
         digest = snapshot_digest()
-        found = {}
+        found: dict[str, Any] = {}
 
-        def listening():
+        def listening() -> bool:
             for record in self.records():
                 if (
                     record["digest"] == digest
@@ -75,22 +77,22 @@ class Standbys:
         wait_until(listening, 30, "no standby came up")
         return found
 
-    def stop(self):
+    def stop(self) -> None:
         for record in self.records():
             with contextlib.suppress(ProcessLookupError):
                 os.kill(record["pid"], signal.SIGKILL)
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-def pid(daemon):
+def pid(daemon: harness.Daemon) -> int:
     return json.loads((daemon.home / "daemon.json").read_text())["pid"]
 
 
 class StandbyTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.standbys = Standbys(self)
 
-    def test_a_boot_through_a_standby_keeps_its_sessions_like_a_cold_one(self):
+    def test_a_boot_through_a_standby_keeps_its_sessions_like_a_cold_one(self) -> None:
         first = self.standbys.daemon("first")
         first.boot()
         standby = self.standbys.ready()
@@ -104,9 +106,9 @@ class StandbyTests(unittest.TestCase):
         # launches racing for it exactly one takes it.
         left = self.standbys.ready(other_than={standby["pid"]})
         racers = [self.standbys.daemon(f"racer-{n}") for n in range(2)]
-        failures = []
+        failures: list[BaseException] = []
 
-        def boot(daemon):
+        def boot(daemon: harness.Daemon) -> None:
             try:
                 daemon.boot()
             except BaseException as error:  # noqa: BLE001
@@ -140,7 +142,7 @@ class StandbyTests(unittest.TestCase):
         self.assertTrue(log)
         self.assertNotIn(b"\0", log)
 
-    def test_a_launch_without_a_usable_standby_boots_cold(self):
+    def test_a_launch_without_a_usable_standby_boots_cold(self) -> None:
         digest = snapshot_digest()
         # A record whose standby died: its pid is gone and nothing listens.
         gone = subprocess.Popen(["true"])
@@ -165,7 +167,7 @@ class StandbyTests(unittest.TestCase):
             pid(missing), {record["pid"] for record in self.standbys.records()}
         )
 
-    def test_a_standby_ends_with_the_process_that_started_it(self):
+    def test_a_standby_ends_with_the_process_that_started_it(self) -> None:
         parent = subprocess.Popen(["sleep", "120"])
         self.addCleanup(parent.kill)
         daemon = self.standbys.daemon("parented", ALBEDO_PARENT_PID=str(parent.pid))

@@ -16,6 +16,8 @@ import socket
 import threading
 import time
 import unittest
+from collections.abc import Sequence
+from typing import Any
 
 from harness import Albedo, Provider, exclusive, operation_id, text
 
@@ -32,15 +34,15 @@ CEILING_SECONDS = 16
 class Listing(Provider):
     """A provider whose /models lists `ids` after `delay` seconds, counting asks."""
 
-    def __init__(self, ids):
+    def __init__(self, ids: Sequence[str]) -> None:
         super().__init__(
             lambda _request: text("ok"), catalog={"data": [{"id": i} for i in ids]}
         )
-        self.delay = 0
+        self.delay: float = 0
         self.asked = 0
-        self.answered_at = None
+        self.answered_at: float | None = None
 
-    def _get(owner, self):
+    def _get(owner, self: Any) -> None:
         owner.asked += 1
         time.sleep(owner.delay)
         owner.answered_at = time.monotonic()
@@ -48,11 +50,11 @@ class Listing(Provider):
 
 
 class StalledEndpointsTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
-        self.held = []
-        self.accepted = []
+        self.held: list[list[socket.socket]] = []
+        self.accepted: list[list[float]] = []
         route = self.provider.route
         self.shared = f"shared-{route}"
         self.parent = Listing([f"fixture-alpha-{route}", self.shared])
@@ -75,7 +77,7 @@ class StalledEndpointsTests(unittest.TestCase):
         self.app = Albedo(self.provider, providers=profiles).__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def profile(self, url, model):
+    def profile(self, url: str, model: str) -> dict[str, str]:
         return {
             "extension": "openai",
             "baseUrl": url,
@@ -84,13 +86,13 @@ class StalledEndpointsTests(unittest.TestCase):
             "protocol": "chat_completions",
         }
 
-    def stall(self):
+    def stall(self) -> str:
         """An endpoint url whose server accepts connections and never answers."""
         server = socket.create_server(("127.0.0.1", 0))
-        connections = []
-        accepted = []
+        connections: list[socket.socket] = []
+        accepted: list[float] = []
 
-        def hold():
+        def hold() -> None:
             while True:
                 try:
                     connections.append(server.accept()[0])
@@ -105,7 +107,7 @@ class StalledEndpointsTests(unittest.TestCase):
         self.addCleanup(server.close)
         return f"http://127.0.0.1:{server.getsockname()[1]}/v1"
 
-    def spawn(self, parent, name, model=None):
+    def spawn(self, parent: str, name: str, model: str | None = None) -> dict[str, Any]:
         session = operation_id()
         body = {
             "kind": "child",
@@ -121,7 +123,7 @@ class StalledEndpointsTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def asked_together(self):
+    def asked_together(self) -> list[float]:
         """When the stalled endpoints were first reached, after checking
         they were reached within one window of each other."""
         self.assertEqual([len(c) for c in self.held], [1] * STALLED)
@@ -129,7 +131,7 @@ class StalledEndpointsTests(unittest.TestCase):
         self.assertLess(max(first) - min(first), WINDOW_SECONDS)
         return first
 
-    def test_stalled_endpoints_are_asked_together_not_in_sequence(self):
+    def test_stalled_endpoints_are_asked_together_not_in_sequence(self) -> None:
         parent = self.app.session()
         began = time.monotonic()
         made = self.spawn(parent, "scout")
@@ -141,7 +143,7 @@ class StalledEndpointsTests(unittest.TestCase):
     # exclusive: another test's spawn on the shared daemon asks this parent's
     # endpoint before its delay is set, so it answers at once
     @exclusive
-    def test_a_slow_parent_endpoint_is_asked_with_the_stalled_ones(self):
+    def test_a_slow_parent_endpoint_is_asked_with_the_stalled_ones(self) -> None:
         parent = self.app.session()
         self.parent.delay = 3
         began = time.monotonic()
@@ -151,13 +153,14 @@ class StalledEndpointsTests(unittest.TestCase):
         self.assertEqual(self.parent.asked, 1)
         # The stalled endpoints were reached while the parent's was still
         # answering, not after it.
+        assert self.parent.answered_at is not None
         self.assertLess(max(self.asked_together()), self.parent.answered_at)
         self.assertLess(elapsed, CEILING_SECONDS)
 
     # exclusive: on the shared daemon, other tests' spawns ask every saved
     # profile, these stalled ones included
     @exclusive
-    def test_a_parent_list_at_hand_asks_no_other_endpoint(self):
+    def test_a_parent_list_at_hand_asks_no_other_endpoint(self) -> None:
         parent = self.app.session()
         with self.app.api(f"/models?provider_profile={self.alpha}") as response:
             listed = [item["id"] for item in json.load(response)["items"]]
@@ -167,7 +170,9 @@ class StalledEndpointsTests(unittest.TestCase):
         self.assertEqual(self.parent.asked, 1)
         self.assertEqual([len(c) for c in self.held], [0] * STALLED)
 
-    def test_spawns_that_arrive_together_share_one_connection_per_endpoint(self):
+    def test_spawns_that_arrive_together_share_one_connection_per_endpoint(
+        self,
+    ) -> None:
         parent = self.app.session()
         made = []
         threads = [

@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -58,7 +59,9 @@ class BotProcess:
         for line in self.proc.stdout:
             self.lines.put(json.loads(line))
 
-    def take(self, match, timeout: float = 10) -> dict[str, Any]:
+    def take(
+        self, match: Callable[[dict[str, Any]], Any], timeout: float = 10
+    ) -> dict[str, Any]:
         """The first line (new or already seen) satisfying `match`."""
         for line in self.seen:
             if match(line):
@@ -77,7 +80,7 @@ class BotProcess:
     def online(self) -> dict[str, Any]:
         return self.take(lambda x: x["type"] == "status" and x["state"] == "online")
 
-    def ask(self, op: str, **fields) -> dict[str, Any]:
+    def ask(self, op: str, **fields: Any) -> dict[str, Any]:
         self.next_id += 1
         assert self.proc.stdin is not None
         request = {"id": self.next_id, "op": op, **fields}
@@ -96,7 +99,7 @@ class BotProcess:
 
 
 class DiscordMediaTest(unittest.IsolatedAsyncioTestCase):
-    async def test_apng_sticker_and_emote_use_the_expected_cdn_assets(self):
+    async def test_apng_sticker_and_emote_use_the_expected_cdn_assets(self) -> None:
         apng = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACGFjVEwAAAACAAAAAPON"
             "k3AAAAAaZmNUTAAAAAAAAAABAAAAAQAAAAAAAAAAAAEAAQAAVirfMQAAAA1JREFUeJxj"
@@ -141,7 +144,7 @@ class DiscordMediaTest(unittest.IsolatedAsyncioTestCase):
                 )
         self.assertEqual(reply["data"], png)
 
-    async def test_the_pages_of_one_file_download_it_once(self):
+    async def test_the_pages_of_one_file_download_it_once(self) -> None:
         """A page burst asks the helper again for the same ref; the download it
         already has answers, so Discord's CDN serves the file once."""
         with FakeDiscord() as fake:
@@ -169,7 +172,7 @@ class DiscordMediaTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first, second)
         self.assertEqual(base64.b64decode(second["data"]), b"movie")
 
-    async def test_attachment_is_bounded_by_metadata_headers_and_body(self):
+    async def test_attachment_is_bounded_by_metadata_headers_and_body(self) -> None:
         limit = 4
         with FakeDiscord() as fake:
             channel_id = fake.dm_channel(ALICE["id"])
@@ -246,7 +249,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.addCleanup(self.bot.close)
         return self.bot
 
-    def test_connects_and_reports_online_with_user_and_application(self):
+    def test_connects_and_reports_online_with_user_and_application(self) -> None:
         bot = self.start()
         status = bot.online()
         self.assertEqual(status["user"]["id"], self.fake.bot["id"])
@@ -259,7 +262,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(enabled & ~((1 << 11) | (1 << 14)), 46593)
         self.fake.wait_for(lambda: self.fake.heartbeats > 0, 5, "a heartbeat")
 
-    def test_guild_message_is_normalized_from_the_cache(self):
+    def test_guild_message_is_normalized_from_the_cache(self) -> None:
         bot = self.start()
         bot.online()
         self.fake.wait_for_gateway()
@@ -302,7 +305,7 @@ class DiscordGatewayTest(unittest.TestCase):
         history = bot.ask("history", channel_id="300", limit=1)["result"]
         self.assertEqual(history[0]["sticker_items"], [sticker])
 
-    def test_mention_ids_render_readable_names(self):
+    def test_mention_ids_render_readable_names(self) -> None:
         bot = self.start()
         bot.online()
         bot.ask("guilds")
@@ -323,7 +326,7 @@ class DiscordGatewayTest(unittest.TestCase):
             " <@&Mod:500> <@&600> <#general:300> <#400>",
         )
 
-    def test_the_bots_own_id_renders_even_without_a_mention(self):
+    def test_the_bots_own_id_renders_even_without_a_mention(self) -> None:
         bot = self.start()
         bot.online()
         self.fake.post("300", "<@900000000000000001> typed, not pinged", author=ALICE)
@@ -333,7 +336,7 @@ class DiscordGatewayTest(unittest.TestCase):
             "<@albedo-bot:900000000000000001> typed, not pinged",
         )
 
-    def test_history_renders_mentions_the_same_way(self):
+    def test_history_renders_mentions_the_same_way(self) -> None:
         bot = self.start()
         bot.online()
         bot.ask("guilds")
@@ -352,7 +355,7 @@ class DiscordGatewayTest(unittest.TestCase):
             ],
         )
 
-    def test_role_events_keep_role_mentions_current(self):
+    def test_role_events_keep_role_mentions_current(self) -> None:
         bot = self.start()
         bot.online()
         bot.ask("guilds")
@@ -365,7 +368,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.fake.post("300", "who is <@&700>", author=ALICE)
         self.assertEqual(bot.message()["content"], "who is <@&700>")
 
-    def test_thread_message_has_the_parent_channel(self):
+    def test_thread_message_has_the_parent_channel(self) -> None:
         bot = self.start()
         bot.online()
         bot.ask("guilds")
@@ -375,7 +378,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(message["channel_name"], "a-thread")
         self.assertFalse(message["mentions_me"])
 
-    def test_thread_system_messages_are_dropped_but_replies_arrive(self):
+    def test_thread_system_messages_are_dropped_but_replies_arrive(self) -> None:
         bot = self.start()
         bot.online()
         bot.ask("guilds")
@@ -391,7 +394,7 @@ class DiscordGatewayTest(unittest.TestCase):
         caught_up = bot.ask("catch_up", channels=[{"channel_id": "300", "after": "0"}])
         self.assertEqual(caught_up["result"], {"messages": 0})
 
-    def test_catch_up_pages_past_a_burst_of_system_messages(self):
+    def test_catch_up_pages_past_a_burst_of_system_messages(self) -> None:
         old = self.fake.post("300", "old", author=ALICE, guild_id="200")
         for _ in range(60):
             self.fake.post("300", "", author=ALICE, message_type=7)
@@ -403,7 +406,7 @@ class DiscordGatewayTest(unittest.TestCase):
         got = [bot.message(backfill=True) for _ in range(2)]
         self.assertEqual([m["id"] for m in got], wanted)
 
-    def test_dm_arrives_as_a_dm(self):
+    def test_dm_arrives_as_a_dm(self) -> None:
         bot = self.start()
         bot.online()
         self.fake.wait_for_gateway()
@@ -413,7 +416,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertTrue(message["is_dm"])
         self.assertIsNone(message["guild_id"])
 
-    def test_send_splits_long_content_and_only_the_first_part_replies(self):
+    def test_send_splits_long_content_and_only_the_first_part_replies(self) -> None:
         bot = self.start()
         bot.online()
         text = "\n".join(["x" * 900] * 5) + "\n" + "y" * 2500
@@ -429,7 +432,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertTrue(all(s["message_reference"] is None for s in sent[1:]))
         self.assertEqual(sent[-1]["attachments"], [])
 
-    def test_send_attaches_files_on_the_last_part(self):
+    def test_send_attaches_files_on_the_last_part(self) -> None:
         bot = self.start()
         bot.online()
         with tempfile.TemporaryDirectory() as tmp:
@@ -462,7 +465,7 @@ class DiscordGatewayTest(unittest.TestCase):
         echoed = bot.message()  # the bot's own message comes back from the gateway
         self.assertTrue(echoed["author"]["bot"])
 
-    def test_dm_opens_a_channel_then_sends(self):
+    def test_dm_opens_a_channel_then_sends(self) -> None:
         bot = self.start()
         bot.online()
         reply = bot.ask("dm", user_id=ALICE["id"], content="hi alice")
@@ -501,7 +504,7 @@ class DiscordGatewayTest(unittest.TestCase):
         )
         return channel, reply["result"]["id"]
 
-    def test_a_card_is_a_components_only_message_that_pings_nobody(self):
+    def test_a_card_is_a_components_only_message_that_pings_nobody(self) -> None:
         bot = self.start()
         bot.online()
         channel, message = self.card(bot)
@@ -512,7 +515,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(sent["allowed_mentions"], {"parse": []})
         self.assertEqual(self.fake.custom_ids(channel, message), ["q:q_1:send"])
 
-    def test_a_click_reaches_the_daemon_and_its_reply_is_the_callback(self):
+    def test_a_click_reaches_the_daemon_and_its_reply_is_the_callback(self) -> None:
         bot = self.start()
         bot.online()
         self.fake.wait_for_gateway()
@@ -543,7 +546,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(self.fake.callbacks[0]["type"], 7)
         self.assertEqual(self.fake.card_text(channel, message), "picked")
 
-    def test_a_modal_submit_carries_the_text_typed(self):
+    def test_a_modal_submit_carries_the_text_typed(self) -> None:
         bot = self.start()
         bot.online()
         self.fake.wait_for_gateway()
@@ -556,7 +559,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(seen["text"], "in the label wrapper")
         self.assertEqual(seen["values"], [])
 
-    def test_a_click_the_daemon_is_slow_on_is_acknowledged_then_edited(self):
+    def test_a_click_the_daemon_is_slow_on_is_acknowledged_then_edited(self) -> None:
         # Discord fails an interaction left unanswered for three seconds, and
         # the person sees "This interaction failed" on a click that worked.
         bot = self.start()
@@ -582,7 +585,7 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(self.fake.edits[0]["via"], "webhook")
         self.assertEqual(self.fake.card_text(channel, message), "answered here")
 
-    def test_a_card_redraws_in_place_and_a_deleted_one_is_reported_gone(self):
+    def test_a_card_redraws_in_place_and_a_deleted_one_is_reported_gone(self) -> None:
         bot = self.start()
         bot.online()
         channel, message = self.card(bot)
@@ -600,7 +603,7 @@ class DiscordGatewayTest(unittest.TestCase):
         )
         self.assertEqual(reply["result"], {"gone": True}, reply)
 
-    def test_history_guilds_user_and_react(self):
+    def test_history_guilds_user_and_react(self) -> None:
         bot = self.start()
         bot.online()
         self.fake.wait_for_gateway()
@@ -631,7 +634,9 @@ class DiscordGatewayTest(unittest.TestCase):
         )
         self.assertEqual(self.fake.wait_for_reaction()[0]["emoji"], "👍")
 
-    def test_attachment_lookup_redirects_proxy_and_refuses_untrusted_hosts(self):
+    def test_attachment_lookup_redirects_proxy_and_refuses_untrusted_hosts(
+        self,
+    ) -> None:
         proxy = TunnelProxy(
             "http", targets={"127.0.0.1": ("127.0.0.1", self.fake.port)}
         )
@@ -707,7 +712,9 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(len(self.fake.requests), start)
         self.assertEqual(len(self.fake.asset_requests), 3)
 
-    def test_stickers_require_message_membership_and_cdn_assets_use_the_proxy(self):
+    def test_stickers_require_message_membership_and_cdn_assets_use_the_proxy(
+        self,
+    ) -> None:
         proxy = TunnelProxy(
             "http", targets={"127.0.0.1": ("127.0.0.1", self.fake.port)}
         )
@@ -736,7 +743,7 @@ class DiscordGatewayTest(unittest.TestCase):
         )
         self.assertEqual(proxy.requests.count(cdn), 2)
 
-    def test_catch_up_emits_backfill_messages_oldest_first(self):
+    def test_catch_up_emits_backfill_messages_oldest_first(self) -> None:
         bot = self.start()
         bot.online()
         bot.ask("guilds")
@@ -750,14 +757,14 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(got[0]["channel_name"], "general")
         self.assertFalse(got[0]["is_dm"])
 
-    def test_rate_limited_requests_are_retried(self):
+    def test_rate_limited_requests_are_retried(self) -> None:
         bot = self.start()
         bot.online()
         self.fake.throttle(2, retry_after=0.1)
         reply = bot.ask("user", user_id=self.fake.bot["id"])
         self.assertTrue(reply["ok"], reply)
 
-    def test_forced_close_resumes_the_session_without_a_new_identify(self):
+    def test_forced_close_resumes_the_session_without_a_new_identify(self) -> None:
         bot = self.start()
         bot.online()
         self.fake.wait_for_gateway()
@@ -772,7 +779,7 @@ class DiscordGatewayTest(unittest.TestCase):
         bot.online()
         self.assertEqual(len(self.fake.identifies), 1)
 
-    def test_reconnect_op_resumes(self):
+    def test_reconnect_op_resumes(self) -> None:
         bot = self.start()
         bot.online()
         self.fake.wait_for_gateway()
@@ -781,28 +788,28 @@ class DiscordGatewayTest(unittest.TestCase):
         bot.online()
         self.assertEqual(len(self.fake.identifies), 1)
 
-    def test_rejected_token_is_fatal_and_exits_2(self):
+    def test_rejected_token_is_fatal_and_exits_2(self) -> None:
         self.fake.reject_token()
         bot = self.start()
         fatal = bot.take(lambda x: x["type"] == "fatal")
         self.assertIn("token", fatal["detail"])
         self.assertEqual(bot.proc.wait(10), 2)
 
-    def test_disallowed_intents_names_the_message_content_intent(self):
+    def test_disallowed_intents_names_the_message_content_intent(self) -> None:
         self.fake.reject_intents()
         bot = self.start()
         fatal = bot.take(lambda x: x["type"] == "fatal")
         self.assertIn("Message Content", fatal["detail"])
         self.assertEqual(bot.proc.wait(10), 2)
 
-    def test_stdin_eof_exits_cleanly(self):
+    def test_stdin_eof_exits_cleanly(self) -> None:
         bot = self.start()
         bot.online()
         assert bot.proc.stdin is not None
         bot.proc.stdin.close()
         self.assertEqual(bot.proc.wait(10), 0)
 
-    def test_token_is_never_printed(self):
+    def test_token_is_never_printed(self) -> None:
         bot = self.start()
         bot.online()
         bot.ask("guilds")
@@ -812,7 +819,7 @@ class DiscordGatewayTest(unittest.TestCase):
 class MediaCacheTest(unittest.TestCase):
     """The kept downloads behind a page burst, with time passed in."""
 
-    def test_a_download_lives_for_a_burst_and_then_leaves_memory(self):
+    def test_a_download_lives_for_a_burst_and_then_leaves_memory(self) -> None:
         with patch.object(albedo_discord, "MEDIA_CACHE_SECONDS", 60.0):
             cache = albedo_discord.MediaCache()
             cache.put("a", b"bytes", 0.0)
@@ -823,7 +830,7 @@ class MediaCacheTest(unittest.TestCase):
             cache.prune(61.0)
             self.assertEqual(cache.files, {})
 
-    def test_the_download_not_asked_for_since_leaves_at_the_bound(self):
+    def test_the_download_not_asked_for_since_leaves_at_the_bound(self) -> None:
         with patch.object(albedo_discord, "MEDIA_CACHE_FILES", 2):
             cache = albedo_discord.MediaCache()
             cache.put("a", b"a", 0.0)

@@ -20,7 +20,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / "python" / "albedo_kernel.py"  # --kernel-dir points elsewhere
@@ -81,7 +83,7 @@ print(_json.dumps(_result))
 """
 
 
-def rss_kib(pid):
+def rss_kib(pid: int) -> int:
     out = subprocess.run(
         ["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True
     )
@@ -89,7 +91,7 @@ def rss_kib(pid):
 
 
 class Kernel:
-    def __init__(self, modules, cwd, kernel=KERNEL):
+    def __init__(self, modules: list[str], cwd: str, kernel: Path = KERNEL) -> None:
         self.process = subprocess.Popen(
             [sys.executable, "-u", str(kernel), json.dumps(modules)],
             stdin=subprocess.PIPE,
@@ -101,15 +103,15 @@ class Kernel:
         assert self.process.stdin is not None and self.process.stdout is not None
         self.stdin = self.process.stdin
         self.stdout = self.process.stdout
-        self.buffered = []
+        self.buffered: list[dict[str, Any]] = []
         self.cells = 0
 
-    def send(self, message):
+    def send(self, message: dict[str, Any]) -> None:
         data = json.dumps(message).encode()
         self.stdin.write(struct.pack(">I", len(data)) + data)
         self.stdin.flush()
 
-    def read_exactly(self, size):
+    def read_exactly(self, size: int) -> bytes:
         data = b""
         while len(data) < size:
             chunk = self.stdout.read(size - len(data))
@@ -121,7 +123,7 @@ class Kernel:
             data += chunk
         return data
 
-    def recv(self, timeout):
+    def recv(self, timeout: float) -> dict[str, Any] | None:
         ready, _, _ = select.select([self.stdout], [], [], timeout)
         if not ready:
             return None
@@ -129,7 +131,9 @@ class Kernel:
         assert size <= MAX_FRAME
         return json.loads(self.read_exactly(size))
 
-    def wait_for(self, predicate, timeout=120.0):
+    def wait_for(
+        self, predicate: Callable[[dict[str, Any]], Any], timeout: float = 120.0
+    ) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             for index, frame in enumerate(self.buffered):
@@ -154,7 +158,7 @@ class Kernel:
             f"no matching frame; buffered: {[f.get('type') for f in self.buffered]}"
         )
 
-    def execute(self, code, timeout_ms=600_000):
+    def execute(self, code: str, timeout_ms: int = 600_000) -> dict[str, Any]:
         self.cells += 1
         cell = f"bench-{self.cells}"
         self.send(
@@ -165,28 +169,28 @@ class Kernel:
             raise RuntimeError(f"cell {cell} failed: {done['output'][-2000:]}")
         return done
 
-    def accounting(self):
+    def accounting(self) -> dict[str, Any]:
         return json.loads(self.execute(ACCOUNTING)["output"])
 
-    def close(self):
+    def close(self) -> None:
         self.send({"type": "shutdown"})
         self.process.wait(timeout=10)
         self.stdin.close()
         self.stdout.close()
 
 
-def prints(kernel, scale, workspace):
+def prints(kernel: Kernel, scale: int, workspace: str) -> None:
     kernel.execute(
         f"for i in range({20_000 * scale}):\n"
         "    print('line', i, 'of output that is fairly ordinary')"
     )
 
 
-def big_print(kernel, scale, workspace):
+def big_print(kernel: Kernel, scale: int, workspace: str) -> None:
     kernel.execute(f"print('x' * {2 * 1024 * 1024 * scale})")
 
 
-def jobs_output(kernel, scale, workspace):
+def jobs_output(kernel: Kernel, scale: int, workspace: str) -> None:
     kernel.execute(
         f"for _ in range({scale}):\n"
         f"    batch = [run('head', '-c', '{256 * 1024}', '/dev/zero') "
@@ -195,17 +199,17 @@ def jobs_output(kernel, scale, workspace):
     )
 
 
-def cells(kernel, scale, workspace):
+def cells(kernel: Kernel, scale: int, workspace: str) -> None:
     for i in range(50 * scale):
         kernel.execute(f"x{i} = {i}\nprint('cell', x{i})")
 
 
-def defs(kernel, scale, workspace):
+def defs(kernel: Kernel, scale: int, workspace: str) -> None:
     for i in range(50 * scale):
         kernel.execute(f"def helper_{i}(a, b):\n    return a + b + {i}\n")
 
 
-def audit_opens(kernel, scale, workspace):
+def audit_opens(kernel: Kernel, scale: int, workspace: str) -> None:
     kernel.execute(
         "import os\n"
         f"paths = [os.path.join({workspace!r}, f'f{{i}}.txt') "
@@ -222,7 +226,7 @@ WORKLOADS = {
 }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

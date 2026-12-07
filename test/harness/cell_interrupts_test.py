@@ -7,6 +7,7 @@ record was dropped with it.
 """
 
 import unittest
+from typing import Any
 
 from kernel_owner_support import OwnerChannel
 
@@ -20,12 +21,12 @@ INSPECT = "print('pending', sorted(kernel.INTERRUPTS))\n"
 
 
 class CellInterruptsTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.channel = OwnerChannel([])
         self.addCleanup(self.channel.close)
         self.assertEqual(self.channel.recv()["type"], "ready")
 
-    def done(self, id, code):
+    def done(self, id: str, code: str) -> dict[str, Any]:
         self.channel.send({"type": "execute", "id": id, "code": code})
         return self.channel.wait_for(
             lambda frame: (
@@ -35,7 +36,9 @@ class CellInterruptsTest(unittest.TestCase):
             )
         )
 
-    def test_an_interrupted_cell_refused_at_the_cell_limit_leaves_no_record(self):
+    def test_an_interrupted_cell_refused_at_the_cell_limit_leaves_no_record(
+        self,
+    ) -> None:
         self.assertEqual(self.done("limit", LIMIT_ONE)["status"], "ok")
         self.channel.send({"type": "execute", "id": "hold", "code": HOLD})
         # The serving loop waits on "hold" until it is backgrounded, so the

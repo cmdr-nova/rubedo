@@ -22,11 +22,11 @@ from job_wake_test import Owner  # noqa: E402
 
 
 class FilesPluginTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.cells = 0
         self.owner = self.start()
 
-    def start(self, env=None) -> Owner:
+    def start(self, env: dict[str, str] | None = None) -> Owner:
         """A kernel with the files plugin, in a fresh workspace."""
         owner = Owner(["files", "run"], env)
         self.addCleanup(owner.close)
@@ -34,7 +34,7 @@ class FilesPluginTests(unittest.TestCase):
         self.workspace = Path(owner.workspace)
         return owner
 
-    def execute(self, code):
+    def execute(self, code: str) -> str:
         """What the cell printed; it must succeed."""
         self.cells += 1
         id = f"c{self.cells}"
@@ -45,7 +45,7 @@ class FilesPluginTests(unittest.TestCase):
         self.assertEqual(done["status"], "ok", done)
         return done["output"]
 
-    def test_a_clipped_search_returns_truncated_rows(self):
+    def test_a_clipped_search_returns_truncated_rows(self) -> None:
         """A search whose output exceeds one preview page returns the rows
         it kept and says it was truncated, instead of raising."""
         (self.workspace / "note.txt").write_text(
@@ -57,7 +57,7 @@ class FilesPluginTests(unittest.TestCase):
         )
         self.assertEqual(output.strip(), "[1] True")
 
-    def test_an_edit_miss_says_when_only_whitespace_differs(self):
+    def test_an_edit_miss_says_when_only_whitespace_differs(self) -> None:
         (self.workspace / "note.txt").write_text("if ok:\n    run()\n")
         output = self.execute(
             "for old in ('if ok:\\n\\trun()', 'absent'):\n"
@@ -68,7 +68,7 @@ class FilesPluginTests(unittest.TestCase):
         self.assertIn("whitespace differs", lines[0])
         self.assertNotIn("whitespace differs", lines[1])
 
-    def test_find_searches_workspace_and_returns_context(self):
+    def test_find_searches_workspace_and_returns_context(self) -> None:
         (self.workspace / "note.txt").write_text("before\nneedle\nafter\n")
         output = self.execute(
             "rows = await files.find('needle', '.', context=1)\n"
@@ -79,7 +79,7 @@ class FilesPluginTests(unittest.TestCase):
         self.assertIn("before", output)
         self.assertIn("after", output)
 
-    def test_an_empty_find_says_what_was_searched_and_skipped(self):
+    def test_an_empty_find_says_what_was_searched_and_skipped(self) -> None:
         (self.workspace / ".ignore").write_text("ignored.txt\n")
         (self.workspace / "ignored.txt").write_text("needle\n")
         (self.workspace / ".dot.txt").write_text("needle\n")
@@ -95,14 +95,14 @@ class FilesPluginTests(unittest.TestCase):
         self.assertIn("rerun with hidden=True and/or ignored=True", output)
         self.assertEqual(output.count("no matches"), 1, output)
 
-    def test_find_in_a_missing_root_raises_instead_of_returning_nothing(self):
+    def test_find_in_a_missing_root_raises_instead_of_returning_nothing(self) -> None:
         self.execute(
             "try:\n    await files.find('needle', 'nowhere')\n"
             "except FileNotFoundError:\n    pass\n"
             "else:\n    raise AssertionError('missing search root accepted')"
         )
 
-    def test_cat_round_trips_text_and_write_refuses_a_read_listing(self):
+    def test_cat_round_trips_text_and_write_refuses_a_read_listing(self) -> None:
         (self.workspace / "note.txt").write_bytes(b"a\r\n\nb\n")
         (self.workspace / "latin.txt").write_bytes(b"caf\xe9\n")
         output = self.execute(
@@ -123,7 +123,7 @@ class FilesPluginTests(unittest.TestCase):
         self.assertEqual((self.workspace / "note.txt").read_bytes(), b"a\r\n\nc\n")
         self.assertEqual((self.workspace / "table.md").read_text(), "1 | a\n2 | b\n")
 
-    def test_a_file_result_is_awaitable_and_offers_content_and_text(self):
+    def test_a_file_result_is_awaitable_and_offers_content_and_text(self) -> None:
         (self.workspace / "note.txt").write_text("hello\n")
         output = self.execute(
             "text = await files.read('note.txt')\n"
@@ -135,7 +135,7 @@ class FilesPluginTests(unittest.TestCase):
         self.assertIn("content: 1 | hello", output)
         self.assertIn("text: 1 | hello", output)
 
-    def test_paths_searches_a_list_of_directories_with_a_list_of_globs(self):
+    def test_paths_searches_a_list_of_directories_with_a_list_of_globs(self) -> None:
         for directory, name in [("a", "one.md"), ("b", "two.txt"), ("c", "three.md")]:
             (self.workspace / directory).mkdir()
             (self.workspace / directory / name).write_text("x")
@@ -147,7 +147,7 @@ class FilesPluginTests(unittest.TestCase):
         self.assertIn("two.txt", output)
         self.assertNotIn("three.md", output)
 
-    def test_paths_globs_with_color_enabled_in_ripgrep_config(self):
+    def test_paths_globs_with_color_enabled_in_ripgrep_config(self) -> None:
         config = Path(self.enterContext(tempfile.TemporaryDirectory())) / "ripgrep.conf"
         config.write_text("--pretty\n")
         self.owner = self.start({"RIPGREP_CONFIG_PATH": str(config)})
@@ -159,7 +159,7 @@ class FilesPluginTests(unittest.TestCase):
         )
         self.assertEqual(output.count("['src/deep/stream_test.go']"), 2, output)
 
-    def test_file_reads_enforce_budgets_and_character_limit_precedence(self):
+    def test_file_reads_enforce_budgets_and_character_limit_precedence(self) -> None:
         (self.workspace / "budget.txt").write_text("a\nbb\nc\nd\n")
         (self.workspace / "numbered.txt").write_text("\n" * 999_999 + "x\nz")
         output = self.execute(
@@ -225,7 +225,7 @@ class FilesPluginTests(unittest.TestCase):
         )
         self.assertEqual(output.strip(), "budgets and numbering checked")
 
-    def test_file_reads_count_requested_windows_and_eof_exactly(self):
+    def test_file_reads_count_requested_windows_and_eof_exactly(self) -> None:
         (self.workspace / "window.txt").write_text("a\nb\nc\nd")
         pattern = "a\r\nb\rc\nd\ve\ff\x1cg\x1dh\x1ei\x85j\u2028k\u2029last\n".encode()
         (self.workspace / "bulk.txt").write_bytes(
@@ -298,7 +298,7 @@ class FilesPluginTests(unittest.TestCase):
         )
         self.assertEqual(output.strip(), "window counts checked")
 
-    def test_file_reads_count_giant_lines_without_shortening_them(self):
+    def test_file_reads_count_giant_lines_without_shortening_them(self) -> None:
         (self.workspace / "giant.txt").write_text(
             "head\n" + "x" * 1_048_576 + "\ntail\n"
         )

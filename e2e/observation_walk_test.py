@@ -21,11 +21,11 @@ from inspect_support import Inspection
 
 @exclusive
 class ObservationWalkTests(unittest.TestCase):
-    def test_a_new_session_walks_its_sources_no_more_than_three_times(self):
+    def test_a_new_session_walks_its_sources_no_more_than_three_times(self) -> None:
         provider = Provider(lambda request: text("ok"))
         self.addCleanup(provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(provider, prepare=prepare) as app:

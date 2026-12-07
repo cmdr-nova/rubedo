@@ -7,7 +7,7 @@ from harness import Albedo, Provider, python, text
 
 
 class WorkTests(unittest.TestCase):
-    def test_python_work_is_scoped_to_session_workspace(self):
+    def test_python_work_is_scoped_to_session_workspace(self) -> None:
         provider = Provider(
             lambda request: (
                 python(

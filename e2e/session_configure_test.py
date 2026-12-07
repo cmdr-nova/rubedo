@@ -9,6 +9,7 @@ across a model switch and a restart, and a summary asks for medium.
 
 import json
 import unittest
+from typing import Any
 
 from harness import Albedo, Provider, exclusive_class, text
 
@@ -17,11 +18,11 @@ from harness import Albedo, Provider, exclusive_class, text
 class SessionConfigureTest(unittest.TestCase):
     """Isolated global defaults, catalog, and inspection."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("done"))
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             catalog = {
                 "fixture-cloud": {
                     "api": self.provider.url,
@@ -60,18 +61,20 @@ class SessionConfigureTest(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def read(self, path):
+    def read(self, path: str) -> dict[str, Any]:
         with self.app.api(path) as response:
             return json.load(response)
 
-    def configuration(self):
+    def configuration(self) -> dict[str, Any]:
         return self.read(f"/sessions/{self.session}/configuration")
 
-    def turn(self):
+    def turn(self) -> None:
         self.app.prompt(self.session, "prepare a request").close()
         self.app.idle(self.session)
 
-    def test_default_intent_reaches_the_wire_across_a_switch_and_a_restart(self):
+    def test_default_intent_reaches_the_wire_across_a_switch_and_a_restart(
+        self,
+    ) -> None:
         # A profile override applies to inheritance, but never to an explicit
         # request for the model's own default. Unknown defaults omit the wire
         # control instead of guessing from the catalog's effort order.
@@ -111,7 +114,7 @@ class SessionConfigureTest(unittest.TestCase):
             "effort", self.provider.requests[-1]["request"].get("reasoning", {})
         )
 
-    def summary_effort(self, user_text):
+    def summary_effort(self, user_text: str) -> str | None:
         """Rewinds to `user_text` with a summary and returns the effort the
         summarizer's request sent."""
         items = self.read(f"/sessions/{self.session}/history?view=checkpoints")["items"]
@@ -134,7 +137,9 @@ class SessionConfigureTest(unittest.TestCase):
         )
         return asked["reasoning"].get("effort")
 
-    def test_a_summary_asks_for_medium_at_the_nearest_level_the_model_lists(self):
+    def test_a_summary_asks_for_medium_at_the_nearest_level_the_model_lists(
+        self,
+    ) -> None:
         # Turns keep the session's effort; a summary of its own asks for
         # medium, which a model without it gets as its nearest lower level.
         self.app.prompt(self.session, "first question").close()

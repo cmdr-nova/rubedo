@@ -13,15 +13,17 @@ import threading
 import time
 import unittest
 import urllib.error
+from collections.abc import Generator
 from contextlib import closing, contextmanager
+from typing import Any
 
 from _imagegen_support import png
 from discord_fake_support import FakeDiscord
-from harness import Albedo, Provider, exclusive, python, text, wait_until
+from harness import Albedo, Provider, Reply, exclusive, python, text, wait_until
 from network_support import TunnelProxy, patch_network
 
 
-def local_zone():
+def local_zone() -> str:
     """This machine's UTC offset as the daemon writes it: UTC-4, UTC+5:30, UTC."""
     minutes = time.localtime().tm_gmtoff // 60
     if minutes == 0:
@@ -60,11 +62,11 @@ CARD_QUESTIONS = """[
 SPEECHLESS = "your previous response ended with no reply and no tool call"
 
 
-def visible(item):
+def visible(item: Any) -> str:
     return json.dumps(item, ensure_ascii=False)
 
 
-def shown(text):
+def shown(text: str) -> str:
     """`text` as it reads inside a JSON string, which `visible` produces."""
     return json.dumps(text, ensure_ascii=False)[1:-1]
 
@@ -73,7 +75,7 @@ def shown(text):
 # (ALBEDO_DISCORD_API), and the discord extension is enabled globally.
 @exclusive
 class DiscordTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fake = FakeDiscord()
         self.addCleanup(self.fake.stop)
         self.fake.add_user(OWNER, "ana", global_name="Ana")
@@ -93,7 +95,7 @@ class DiscordTests(unittest.TestCase):
         self.provider = Provider(self.script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_DISCORD_API"] = self.fake.api_url
             app.daemon.env["ALBEDO_INSPECT"] = "1"
             app.write_extensions({"enabled": {"discord": True}})
@@ -105,7 +107,7 @@ class DiscordTests(unittest.TestCase):
         self.gate = self.app.root / "hold-gate"
         self.session = self.app.session()
 
-    def script(self, request):
+    def script(self, request: dict[str, Any]) -> Reply:
         last = request["input"][-1]
         seen = visible(last)
         if last.get("type") == "function_call_output":
@@ -190,7 +192,7 @@ class DiscordTests(unittest.TestCase):
 
     # -- fixtures -------------------------------------------------------
 
-    def create_bot(self):
+    def create_bot(self) -> dict[str, Any]:
         with self.app.api(
             "/extensions/discord/bots",
             {
@@ -208,17 +210,19 @@ class DiscordTests(unittest.TestCase):
         self.fake.wait_for_gateway(timeout=10)
         return self.bot()
 
-    def wait_state(self, state):
+    def wait_state(self, state: str) -> None:
         deadline = time.monotonic() + 30
         while (bot := self.bot())["state"] != state:
             self.assertLess(time.monotonic(), deadline, f"never {state}: {bot}")
             time.sleep(0.1)
 
-    def bot(self):
+    def bot(self) -> dict[str, Any]:
         with self.app.api(self.route) as response:
             return json.load(response)
 
-    def put_channel(self, channel, delivery, mentions_only=False):
+    def put_channel(
+        self, channel: str, delivery: str, mentions_only: bool = False
+    ) -> dict[str, Any]:
         with self.app.api(
             f"{self.route}/channels/{channel}",
             {
@@ -233,14 +237,14 @@ class DiscordTests(unittest.TestCase):
             return json.load(response)
 
     @contextmanager
-    def database(self):
+    def database(self) -> Generator[sqlite3.Connection]:
         with (
             closing(sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)) as db,
             db,
         ):
             yield db
 
-    def letters(self, bot, *messages):
+    def letters(self, bot: str, *messages: str) -> int:
         ids = [f"discord-{bot}-{message}" for message in messages]
         with self.database() as database:
             return database.execute(
@@ -248,30 +252,36 @@ class DiscordTests(unittest.TestCase):
                 ids,
             ).fetchone()[0]
 
-    def requests(self):
+    def requests(self) -> list[dict[str, Any]]:
         return [entry["request"] for entry in self.provider.requests]
 
-    def first_seen(self, needle):
+    def first_seen(self, needle: str) -> Any:
         """The index of the provider request that first carried `needle`."""
         for index, request in enumerate(self.requests()):
             if needle in visible(request):
                 return index
         return None
 
-    def wait_seen(self, needle, seconds=40):
+    def wait_seen(self, needle: str, seconds: float = 40) -> None:
         wait_until(
             lambda: self.first_seen(needle) is not None,
             seconds,
             f"the model never saw {needle!r}",
         )
 
-    def post(self, channel, content, author=None, **extra):
+    def post(
+        self,
+        channel: str,
+        content: str,
+        author: dict[str, Any] | None = None,
+        **extra: Any,
+    ) -> str:
         author = author or {"id": OWNER, "username": "ana", "global_name": "Ana"}
         return self.fake.post(channel, content, author=author, **extra)
 
     # -- scenarios ------------------------------------------------------
 
-    def test_a_typing_hint_holds_the_burst_but_never_starts_a_turn(self):
+    def test_a_typing_hint_holds_the_burst_but_never_starts_a_turn(self) -> None:
         bot = self.create_bot()["id"]
         channel = self.fake.dm_channel(OWNER)
         self.fake.typing(channel, OWNER)
@@ -279,7 +289,7 @@ class DiscordTests(unittest.TestCase):
         self.post(channel, "burst line two")
         self.fake.typing(channel, OWNER)
 
-        def typing_landed():
+        def typing_landed() -> bool:
             with self.database() as database:
                 row = database.execute(
                     "SELECT held_until - created_at FROM mail WHERE id = ?",
@@ -297,14 +307,14 @@ class DiscordTests(unittest.TestCase):
         self.assertEqual(self.first_seen("burst line two"), 0)
         self.assertEqual(len(self.requests()), 1)
 
-    def test_a_message_cancels_a_silent_provider_request_before_output(self):
+    def test_a_message_cancels_a_silent_provider_request_before_output(self) -> None:
         channel = self.fake.dm_channel(OWNER)
         release = threading.Event()
         self.addCleanup(release.set)
         first = "request waiting without output"
         second = "replacement message"
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             latest = visible(request["input"][-1])
             if second in latest:
                 return text("kept replacement reply")
@@ -327,7 +337,7 @@ class DiscordTests(unittest.TestCase):
         self.assertNotIn("discarded original reply", history)
         self.assertIn("kept replacement reply", history)
 
-    def test_media_and_discord_traffic_follow_the_route_and_fail_closed(self):
+    def test_media_and_discord_traffic_follow_the_route_and_fail_closed(self) -> None:
         targets = {"127.0.0.1": ("127.0.0.1", self.fake.port)}
         socks = TunnelProxy(targets=targets)
         self.addCleanup(socks.close)
@@ -342,7 +352,7 @@ class DiscordTests(unittest.TestCase):
         url = self.fake.add_asset("/attachments/diagram.png", image)
         called = "inspect the attachment"
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             latest = visible(request["input"][-1])
             if called in latest:
                 assert self.fake.asset_requests == []
@@ -405,7 +415,9 @@ class DiscordTests(unittest.TestCase):
         with self.app.api(self.route + "/guilds") as response:
             self.assertEqual(json.load(response)["guilds"][0]["id"], GUILD)
 
-    def test_an_oversized_image_attachment_is_scaled_to_fit_the_image_limit(self):
+    def test_an_oversized_image_attachment_is_scaled_to_fit_the_image_limit(
+        self,
+    ) -> None:
         self.create_bot()
         self.put_channel(TOOL, "tool")
         image = png(1800, 1200, noise=True)
@@ -414,7 +426,7 @@ class DiscordTests(unittest.TestCase):
         url = self.fake.add_asset("/attachments/big.png", image)
         called = "inspect the oversized attachment"
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             latest = visible(request["input"][-1])
             if called in latest:
                 ref = re.search(
@@ -452,7 +464,7 @@ class DiscordTests(unittest.TestCase):
         self.assertLess(width, 1800)
         self.assertLessEqual(abs(width * 2 - height * 3), 3)
 
-    def test_a_message_that_needs_no_answer_ends_the_turn_quietly(self):
+    def test_a_message_that_needs_no_answer_ends_the_turn_quietly(self) -> None:
         self.create_bot()
         sent = len(self.fake.sent)
         for message in (END_TURN, NO_REPLY):
@@ -476,7 +488,7 @@ class DiscordTests(unittest.TestCase):
                 self.assertEqual(errors, [])
                 self.assertEqual(len(self.fake.sent), sent)
 
-    def test_dms_are_whitelisted_and_the_owner_wakes_the_session(self):
+    def test_dms_are_whitelisted_and_the_owner_wakes_the_session(self) -> None:
         bot = self.create_bot()
         self.assertEqual(
             bot["user"], {"id": self.fake.bot["id"], "username": "albedo-bot"}
@@ -527,7 +539,7 @@ class DiscordTests(unittest.TestCase):
         stranger = {"id": STRANGER, "username": "bob", "global_name": "Bob"}
         refused = self.post(stranger_dm, "let me in", author=stranger)
 
-        def requests():
+        def requests() -> dict[str, Any]:
             with self.app.api(self.route + "/dms") as response:
                 return json.load(response)
 
@@ -578,13 +590,15 @@ class DiscordTests(unittest.TestCase):
             self.app.api(self.route)
         self.assertEqual(gone.exception.code, 404)
 
-    def question_sets(self, status="open"):
+    def question_sets(self, status: str = "open") -> list[dict[str, Any]]:
         with self.app.api(
             f"/extensions/questions/sessions/{self.session}?status={status}"
         ) as response:
             return json.load(response)["sets"]
 
-    def click(self, card, suffix, user=OWNER, **how):
+    def click(
+        self, card: tuple[str, str], suffix: str, user: str = OWNER, **how: Any
+    ) -> dict[str, Any]:
         """Use the component of `card` whose custom id ends with `suffix`, and
         return the callback the bot answered with."""
         channel, message = card
@@ -595,7 +609,9 @@ class DiscordTests(unittest.TestCase):
         ]
         return self.interact(card, custom_id, user, **how)
 
-    def interact(self, card, custom_id, user=OWNER, **how):
+    def interact(
+        self, card: tuple[str, str], custom_id: str, user: str = OWNER, **how: Any
+    ) -> dict[str, Any]:
         before = len(self.fake.callbacks)
         clicked = self.fake.interact(
             *card, custom_id, {"id": user, "username": "someone"}, **how
@@ -607,7 +623,7 @@ class DiscordTests(unittest.TestCase):
         self.assertEqual(callback["id"], clicked)
         return callback
 
-    def test_a_question_card_is_answered_in_the_owner_dm_as_the_person(self):
+    def test_a_question_card_is_answered_in_the_owner_dm_as_the_person(self) -> None:
         self.create_bot()
         self.app.prompt(self.session, ASK_CARD).close()
         self.app.idle(self.session)
@@ -679,7 +695,7 @@ class DiscordTests(unittest.TestCase):
         history = visible(self.app.history(self.session))
         self.assertIn("answered Deploy plan in Discord", history)
 
-    def test_a_card_follows_a_set_settled_somewhere_else(self):
+    def test_a_card_follows_a_set_settled_somewhere_else(self) -> None:
         self.create_bot()
         self.app.prompt(self.session, ASK_SIDE).close()
         self.app.idle(self.session)
@@ -705,7 +721,7 @@ class DiscordTests(unittest.TestCase):
         time.sleep(5)
         self.assertEqual(len(self.fake.edits), 1)
 
-    def test_a_card_discord_refuses_leaves_no_set_open(self):
+    def test_a_card_discord_refuses_leaves_no_set_open(self) -> None:
         self.create_bot()
         # Past the bot process's retries: the card never posts.
         self.fake.throttle(count=8, retry_after=0.05)
@@ -719,7 +735,7 @@ class DiscordTests(unittest.TestCase):
         # The turn was not told to wait for a set nobody can see.
         self.assertIn("tool done", visible(self.app.history(self.session)))
 
-    def test_channel_messages_follow_each_channel_delivery(self):
+    def test_channel_messages_follow_each_channel_delivery(self) -> None:
         bot = self.create_bot()
         with self.app.api(self.route + "/guilds") as response:
             guilds = json.load(response)["guilds"]
@@ -799,7 +815,7 @@ class DiscordTests(unittest.TestCase):
         )
         self.assertNotIn("first queued", visible(self.requests()[steered]))
 
-    def test_channels_and_messages_are_named_by_handle_and_number(self):
+    def test_channels_and_messages_are_named_by_handle_and_number(self) -> None:
         self.create_bot()
         self.put_channel(TOOL, "tool")
         hello = self.post(
@@ -847,7 +863,7 @@ class DiscordTests(unittest.TestCase):
             visible(self.requests()[self.first_seen("reacted 👍")]),
         )
 
-    def test_the_manager_restarts_with_the_store_after_a_daemon_restart(self):
+    def test_the_manager_restarts_with_the_store_after_a_daemon_restart(self) -> None:
         # A graceful restart closes the store, which stops the manager it
         # registered with, and boots a new store whose startup registers a
         # new manager. The saved bot comes back online on the new manager

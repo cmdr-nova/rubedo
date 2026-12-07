@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Never, cast
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -115,7 +115,7 @@ class Storage:
 
 
 class Saving:
-    def __init__(self, file, failure: str) -> None:
+    def __init__(self, file: Any, failure: str) -> None:
         self.file = file
         self.failure = failure
 
@@ -135,10 +135,10 @@ class Saving:
         if self.failure == "flush":
             raise OSError(5, "injected flush failure")
 
-    def __enter__(self):
+    def __enter__(self) -> Saving:
         return self
 
-    def __exit__(self, kind, value, trace):
+    def __exit__(self, kind: Any, value: Any, trace: Any) -> Any:
         result = self.file.__exit__(kind, value, trace)
         if kind is None and self.failure == "close":
             raise OSError(5, "injected close failure")
@@ -168,10 +168,10 @@ def files(root: Path) -> dict[str, bytes]:
     }
 
 
-def run(host: FakeHost, call):
+def run(host: FakeHost, call: Callable[[Imagegen], Awaitable[Any]]) -> Any:
     """`call(imagegen)` with hooks answered by `host` too."""
 
-    async def body():
+    async def body() -> Any:
         # A cancelled generation prints its advice; keep the log quiet.
         with patch.object(hook, "host", host), redirect_stdout(io.StringIO()):
             return await call(Imagegen(host))
@@ -208,8 +208,8 @@ class PublicationTests(unittest.TestCase):
         st.lists(st.sampled_from(["a.txt", "keep.png"]), max_size=2, unique=True),
     )
     def test_a_generation_publishes_one_complete_image_or_nothing(
-        self, point, output, others
-    ):
+        self, point: str, output: str | None, others: list[str]
+    ) -> None:
         host = FakeHost()
         if point in ("imagegen.begin", "imagegen.generate"):
             host.fail_at = point
@@ -231,12 +231,12 @@ class PublicationTests(unittest.TestCase):
             before = files(root)
             destination = None if output is None else (root / output).absolute()
 
-            async def race():
+            async def race() -> None:
                 assert destination is not None
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(b"competing writer")
 
-            async def cancel():
+            async def cancel() -> Never:
                 raise asyncio.CancelledError
 
             if point == "raced" and destination is not None:
@@ -244,7 +244,7 @@ class PublicationTests(unittest.TestCase):
             if point == "cancelled":
                 host.during = cancel
 
-            async def generate(imagegen):
+            async def generate(imagegen: Imagegen) -> Any:
                 return await imagegen.generate(
                     "an image", output=None if output is None else str(destination)
                 )
@@ -321,15 +321,19 @@ class RefusalTests(unittest.TestCase):
     """Arguments that never reach the host: checked before the hooks are
     asked, and again after a hook rewrote them."""
 
-    def refused_before_host(self, call, host=None):
+    def refused_before_host(
+        self,
+        call: Callable[[Imagegen], Awaitable[Any]],
+        host: FakeHost | None = None,
+    ) -> FakeHost:
         host = host or FakeHost()
         with self.assertRaises((ValueError, TypeError, FileExistsError, OSError)):
             run(host, call)
         self.assertEqual(host.routes(), [])
         return host
 
-    def test_bad_arguments_never_reach_the_host_or_the_hooks(self):
-        invalid = [
+    def test_bad_arguments_never_reach_the_host_or_the_hooks(self) -> None:
+        invalid: list[dict[str, Any]] = [
             {"prompt": "x", "references": ["transcript:" + "1" * 30 + ":0"]},
             {"prompt": "x", "references": ["transcript:9223372036854775808:0"]},
             {"prompt": "x", "references": ["transcript:1:9223372036854775808"]},
@@ -359,20 +363,21 @@ class RefusalTests(unittest.TestCase):
                 )
                 self.assertEqual(host.calls, [])
 
-    def test_files_that_cannot_be_used_are_refused_before_generation(self):
+    def test_files_that_cannot_be_used_are_refused_before_generation(self) -> None:
         with Workspace() as root:
             (root / "existing.png").write_bytes(b"keep me")
             fifo = root / "pipe.png"
             os.mkfifo(fifo)
             (root / "dangling.png").symlink_to(root / "missing.png")
             (root / "not-image.png").write_bytes(b"not an image")
-            for kwargs in [
+            cases: list[dict[str, Any]] = [
                 {"output": str(root / "existing.png")},
                 {"output": str(root / "dangling.png")},
                 {"output": str(root / "image.jpg")},
                 {"references": [str(fifo)]},
                 {"references": [str(root / "not-image.png")]},
-            ]:
+            ]
+            for kwargs in cases:
                 with self.subTest(kwargs=kwargs):
                     self.refused_before_host(
                         lambda imagegen, kwargs=kwargs: imagegen.generate("x", **kwargs)
@@ -381,7 +386,7 @@ class RefusalTests(unittest.TestCase):
             self.assertFalse((root / "missing.png").exists())
             self.assertEqual(list(root.glob(".imagegen-*")), [])
 
-    def test_combined_local_references_over_five_mib_are_refused(self):
+    def test_combined_local_references_over_five_mib_are_refused(self) -> None:
         with Workspace() as root:
             # A valid PNG of about 3 MiB: incompressible pixel data.
             rows = os.urandom(1024 * 1024 * 3)
@@ -391,7 +396,7 @@ class RefusalTests(unittest.TestCase):
                 b"\0" + rows[y * width * 3 : (y + 1) * width * 3] for y in range(height)
             )
 
-            def chunk(kind, data):
+            def chunk(kind: bytes, data: bytes) -> bytes:
                 body = kind + data
                 return (
                     struct.pack(">I", len(data))
@@ -424,7 +429,7 @@ class RefusalTests(unittest.TestCase):
             [reference] = cast("list[dict[str, str]]", generate["references"])
             self.assertEqual(base64.b64decode(reference["data"]), image)
 
-    def test_a_generated_png_over_five_mib_is_not_published(self):
+    def test_a_generated_png_over_five_mib_is_not_published(self) -> None:
         host = FakeHost()
         host.reply = {
             "data": base64.b64encode(IMAGE + b"\0" * (5 * 1024 * 1024)).decode(),
@@ -435,11 +440,11 @@ class RefusalTests(unittest.TestCase):
                 run(host, lambda imagegen: imagegen.generate("x", output="big.png"))
             self.assertEqual(files(root), {})
 
-    def test_hook_rewrites_are_checked_before_the_image_routes(self):
+    def test_hook_rewrites_are_checked_before_the_image_routes(self) -> None:
         rewrite: dict[str, object] = {}
 
         class Rewriting(FakeHost):
-            async def __call__(self, route, args):
+            async def __call__(self, route: str, args: dict[str, Any]) -> object:
                 if route == "hook.call":
                     self.calls.append((route, args))
                     changed = json.loads(args["arguments"])

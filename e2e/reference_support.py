@@ -7,12 +7,13 @@ test/reference-daemon.sh pins, builds, and caches it; robot-docs/testing.md
 import functools
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from harness import ROOT
 
 
 @functools.cache
-def reference():
+def reference() -> Path:
     """The reference build's directory, built on first use."""
     built = subprocess.run(
         [str(ROOT / "test/reference-daemon.sh")], text=True, capture_output=True
@@ -22,7 +23,7 @@ def reference():
     return Path(built.stdout.strip().splitlines()[-1])
 
 
-def run_reference(daemon):
+def run_reference(daemon: Any) -> None:
     """Point `daemon`'s environment at the reference daemon and its CLI, so
     its next boot runs the older build on the same home."""
     build = reference()
@@ -31,7 +32,7 @@ def run_reference(daemon):
     daemon.env["ALBEDO_ROOT"] = str(build / "src")
 
 
-def run_current(daemon):
+def run_current(daemon: Any) -> None:
     """Undo `run_reference`: `daemon`'s next boot runs this checkout again."""
     for key in ("ALBEDO_DAEMON", "ALBEDO_TEST_CLI", "ALBEDO_ROOT"):
         if key in daemon.pristine_env:

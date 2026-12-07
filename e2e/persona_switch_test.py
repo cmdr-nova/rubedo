@@ -2,9 +2,11 @@
 
 import json
 import unittest
+from typing import Any
 
 from harness import (
     Albedo,
+    Daemon,
     Provider,
     exclusive,
     operation_id,
@@ -16,7 +18,7 @@ from persona_switch_support import transfer_session
 
 
 class PromptValueSwitchTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(
             lambda _request: text("prompt value fixture answer"),
             catalog={"data": [{"id": "fixture-model"}]},
@@ -25,13 +27,19 @@ class PromptValueSwitchTest(unittest.TestCase):
         self.app = Albedo(self.provider).__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def api(self, path, body=None, **options):
+    def api(
+        self, path: str, body: dict[str, Any] | None = None, **options: Any
+    ) -> dict[str, Any]:
         with self.app.api(path, body, **options) as response:
             return json.load(response)
 
-    def create(self, prompts=None, assistant_name=None):
+    def create(
+        self,
+        prompts: dict[str, Any] | None = None,
+        assistant_name: str | None = None,
+    ) -> tuple[str, dict[str, Any]]:
         session = operation_id()
-        body = {
+        body: dict[str, Any] = {
             "kind": "new",
             "workspace": str(self.app.workspace),
             "provider_profile": self.app.profile,
@@ -45,11 +53,13 @@ class PromptValueSwitchTest(unittest.TestCase):
         )
         return session, created
 
-    def configuration(self, session):
+    def configuration(self, session: str) -> tuple[dict[str, Any], str]:
         with self.app.api(f"/sessions/{session}/configuration") as response:
             return json.load(response), response.headers["ETag"]
 
-    def patch(self, session, body, *, etag=None):
+    def patch(
+        self, session: str, body: dict[str, Any], *, etag: str | None = None
+    ) -> dict[str, Any]:
         if etag is None:
             _, etag = self.configuration(session)
         return self.api(
@@ -59,7 +69,7 @@ class PromptValueSwitchTest(unittest.TestCase):
             headers={"If-Match": etag},
         )["resource"]["value"]
 
-    def turn(self, session, prompt="prompt value probe"):
+    def turn(self, session: str, prompt: str = "prompt value probe") -> dict[str, Any]:
         before = len(self.provider.requests)
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
@@ -71,7 +81,7 @@ class PromptValueSwitchTest(unittest.TestCase):
         self.assertTrue(requests, self.provider.requests[before:])
         return requests[-1]
 
-    def system(self, request):
+    def system(self, request: dict[str, Any]) -> str:
         if request.get("instructions") is not None:
             return request["instructions"]
         return "\n".join(
@@ -80,7 +90,7 @@ class PromptValueSwitchTest(unittest.TestCase):
             if item.get("role") in ("system", "developer")
         )
 
-    def speakers(self, entries):
+    def speakers(self, entries: list[dict[str, Any]]) -> list[str]:
         return [
             next(
                 (
@@ -94,14 +104,14 @@ class PromptValueSwitchTest(unittest.TestCase):
             if entry["kind"] == "assistant"
         ]
 
-    def checkpoint(self, session):
+    def checkpoint(self, session: str) -> str:
         return next(
             item["checkpoint_id"]
             for item in reversed(self.app.history(session)["items"])
             if item["kind"] == "assistant" and item["checkpoint_id"]
         )
 
-    def fork(self, source, checkpoint):
+    def fork(self, source: str, checkpoint: str) -> tuple[str, dict[str, Any]]:
         target = operation_id()
         result = self.api(
             f"/sessions/{target}",
@@ -111,7 +121,14 @@ class PromptValueSwitchTest(unittest.TestCase):
         )
         return target, result
 
-    def prompt_set(self, system, *, mode=None, instructions=None, source=None):
+    def prompt_set(
+        self,
+        system: str | None,
+        *,
+        mode: str | None = None,
+        instructions: str | None = None,
+        source: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         compaction = None
         if mode is not None:
             compaction = {"mode": mode, "instructions": instructions}
@@ -121,7 +138,9 @@ class PromptValueSwitchTest(unittest.TestCase):
             "sources": [] if source is None else [source],
         }
 
-    def test_prompt_and_identity_patch_independently_without_model_side_effects(self):
+    def test_prompt_and_identity_patch_independently_without_model_side_effects(
+        self,
+    ) -> None:
         first = self.prompt_set("FIRST_PROMPT_MARKER")
         session, created = self.create(first, "Moss")
         self.assertEqual(created["assistant_name"], "Moss")
@@ -167,7 +186,7 @@ class PromptValueSwitchTest(unittest.TestCase):
             self.system(self.turn(session, "identity cleared independently")),
         )
 
-    def test_compaction_only_prompt_keeps_legacy_main_files_separate(self):
+    def test_compaction_only_prompt_keeps_legacy_main_files_separate(self) -> None:
         (self.app.workspace / "SYSTEM.md").write_text("LEGACY_MAIN_FILE")
         session, created = self.create(
             self.prompt_set(None, mode="augment", instructions="SUMMARY_ONLY_MARKER"),
@@ -181,7 +200,7 @@ class PromptValueSwitchTest(unittest.TestCase):
 
     # exclusive: restarts the daemon to verify persisted prompt snapshots survive.
     @exclusive
-    def test_prompt_snapshots_survive_restart_and_historical_forks(self):
+    def test_prompt_snapshots_survive_restart_and_historical_forks(self) -> None:
         first = self.prompt_set("PINNED_FIRST_MARKER")
         session, _ = self.create(first, "Guide")
         self.turn(session, "old prompt checkpoint")
@@ -206,7 +225,9 @@ class PromptValueSwitchTest(unittest.TestCase):
             self.speakers(self.app.history(branch)["items"]), ["Guide", "Guide"]
         )
 
-    def test_compaction_policy_is_pinned_and_replacement_keeps_sources_and_task(self):
+    def test_compaction_policy_is_pinned_and_replacement_keeps_sources_and_task(
+        self,
+    ) -> None:
         main = "ORDINARY_SYSTEM_ONLY_MARKER"
         augment = "AUGMENTED_SUMMARY_ONLY_MARKER"
         replacement = "REPLACEMENT_SUMMARIZER_ONLY_MARKER"
@@ -218,7 +239,7 @@ class PromptValueSwitchTest(unittest.TestCase):
             "revision": 4,
         }
 
-        def compact(session, marker):
+        def compact(session: str, marker: str) -> list[dict[str, Any]]:
             for index in range(3):
                 request = self.turn(session, f"{marker} {index} " + "z" * 6000)
                 self.assertIn(main, self.system(request))
@@ -277,7 +298,7 @@ class PromptValueSwitchTest(unittest.TestCase):
             )
             self.assertNotIn(main, self.system(call))
 
-    def test_transfer_preserves_current_and_historical_prompt_snapshots(self):
+    def test_transfer_preserves_current_and_historical_prompt_snapshots(self) -> None:
         first = self.prompt_set("TRANSFER_FIRST_MARKER")
         session, _ = self.create(first, "Transfer Guide")
         self.turn(session, "source old checkpoint")
@@ -285,7 +306,7 @@ class PromptValueSwitchTest(unittest.TestCase):
         self.patch(session, {"assistant_name": "Transfer Guide 2"})
         self.turn(session, "source new checkpoint")
 
-        def configure(daemon):
+        def configure(daemon: Daemon) -> None:
             (daemon.home / "config.json").write_text(
                 json.dumps(
                     {
@@ -305,18 +326,20 @@ class PromptValueSwitchTest(unittest.TestCase):
 
         target = peer_daemon("prompt-value-transfer-target", prepare=configure)
 
-        def api(path, body=None, **options):
+        def api(
+            path: str, body: dict[str, Any] | None = None, **options: Any
+        ) -> dict[str, Any]:
             with target.api(path, body, **options) as response:
                 return json.load(response)
 
-        def target_turn(target_session, prompt):
+        def target_turn(target_session: str, prompt: str) -> dict[str, Any]:
             api(
                 f"/sessions/{target_session}/inputs/{operation_id()}",
                 {"kind": "message", "text": prompt},
                 method="PUT",
             )
 
-            def settled():
+            def settled() -> bool:
                 snapshot = api(f"/sessions/{target_session}?tail=0")
                 return (
                     snapshot["status"]["phase"] == "idle"
@@ -369,7 +392,7 @@ class PromptValueSwitchTest(unittest.TestCase):
             json.dumps(target_turn(branch, "transferred historical prompt")),
         )
 
-    def test_rewind_restores_kept_prompt_and_archives_discarded_timeline(self):
+    def test_rewind_restores_kept_prompt_and_archives_discarded_timeline(self) -> None:
         session, _ = self.create(self.prompt_set("REWIND_FIRST_MARKER"), "First Guide")
         self.turn(session, "keep this first-prompt turn")
         self.turn(session, "cut before this first-prompt turn")

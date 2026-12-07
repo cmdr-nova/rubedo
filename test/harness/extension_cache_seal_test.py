@@ -32,7 +32,7 @@ FUNCTIONS = (
 
 
 class ExtensionCacheSealTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.out = Path(tempfile.mkdtemp(prefix="cache-seal-"))
         self.addCleanup(shutil.rmtree, self.out)
         found = [
@@ -81,7 +81,7 @@ class ExtensionCacheSealTest(unittest.TestCase):
         )
         return (self.albedo / ".build-digest-v2").read_text()
 
-    def test_a_sealed_build_boots_from_its_cache_and_its_functions_run(self):
+    def test_a_sealed_build_boots_from_its_cache_and_its_functions_run(self) -> None:
         self.seal()
         self.vm(
             FUNCTIONS + " {ok, Cached} = 'albedo@composition@extension_cache':load(),"
@@ -106,7 +106,9 @@ class ExtensionCacheSealTest(unittest.TestCase):
             "   {ok, nil} -> true; {error, _} -> true end end, Checks),"
         )
 
-    def test_a_sealed_build_boots_from_its_cache_through_the_code_snapshot(self):
+    def test_a_sealed_build_boots_from_its_cache_through_the_code_snapshot(
+        self,
+    ) -> None:
         # The daemon copies its mutable applications into code-cache before
         # it reads its extension declarations, so the copy must carry the
         # sealed cache and its key, or a sealed build that is not a pinned
@@ -140,7 +142,7 @@ class ExtensionCacheSealTest(unittest.TestCase):
             f" true = lists:prefix({json.dumps(str(home))}, Albedo),"
         )
 
-    def test_a_changed_dependency_leaves_the_old_cache_unread(self):
+    def test_a_changed_dependency_leaves_the_old_cache_unread(self) -> None:
         digest, key = self.seal()
         stale = (self.albedo / ".extensions.etf").read_bytes()
         # The SDK changes and albedo's own application does not.
@@ -157,7 +159,7 @@ class ExtensionCacheSealTest(unittest.TestCase):
             " Declared = 'albedo@composition@extensions':defaults(),"
         )
 
-    def test_a_seal_that_writes_no_cache_removes_the_old_one(self):
+    def test_a_seal_that_writes_no_cache_removes_the_old_one(self) -> None:
         self.seal()
         # An application whose files cannot be read, so the seal cannot key
         # a cache. Albedo's own application still reads.

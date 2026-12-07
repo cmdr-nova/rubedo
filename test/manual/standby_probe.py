@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 
-def main():
+def main() -> None:
     launcher, cli, output = sys.argv[1:4]
     repetitions = int(sys.argv[4]) if len(sys.argv) > 4 else 10
     root = Path(tempfile.mkdtemp(prefix="standby-probe-"))
@@ -41,7 +41,7 @@ def main():
     )
     homes = []
 
-    def boot(name, **extra):
+    def boot(name: str, **extra: str) -> tuple[float, int, dict[str, str]]:
         home = root / name
         home.mkdir()
         homes.append(home)
@@ -62,7 +62,7 @@ def main():
         pid = json.loads((home / "daemon.json").read_text())["pid"]
         return elapsed * 1000, pid, env
 
-    def stop(env):
+    def stop(env: dict[str, str]) -> None:
         subprocess.run(
             [cli, "daemon", "--stop"],
             env=dict(env, ALBEDO_STANDBY="0"),
@@ -70,7 +70,7 @@ def main():
             timeout=60,
         )
 
-    def standby(timeout=30):
+    def standby(timeout: float = 30) -> int:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             for path in standbys.glob("*.json"):

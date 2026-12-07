@@ -13,7 +13,9 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 DID = "did:plc:3rwz3xfw2crswgifqgc3g7zh"
 HANDLE = "okami.mom"
@@ -23,13 +25,18 @@ SITE_URL = f"https://sites.wisp.place/{HANDLE}/{SITE}/"
 USER_AGENT = "albedo-perf (+https://tangled.org/okami.mom/albedo)"
 
 
-def run_url(rkey):
+def run_url(rkey: str) -> str:
     """The run's page: the short commit plus the rkey's rerun suffix, if any."""
     commit, _, rerun = rkey.partition("-")
     return f"{SITE_URL}{commit[:7]}{'-' + rerun if rerun else ''}/"
 
 
-def http(url, body=None, headers=None, method=None):
+def http(
+    url: str,
+    body: bytes | None = None,
+    headers: Mapping[str, str] | None = None,
+    method: str | None = None,
+) -> bytes:
     request = urllib.request.Request(
         url,
         data=body,
@@ -40,7 +47,7 @@ def http(url, body=None, headers=None, method=None):
         return response.read()
 
 
-def pds():
+def pds() -> str:
     """The PDS endpoint named in okami.mom's DID document."""
     document = json.loads(http(f"https://plc.directory/{DID}"))
     return next(
@@ -50,19 +57,21 @@ def pds():
     )
 
 
-def is_main_push(record):
+def is_main_push(record: Mapping[str, Any]) -> bool:
     return record["event"] == "push" and record["ref"] in ("main", "refs/heads/main")
 
 
 ACCEPTED = Path(__file__).parents[1] / "accepted.toml"
 
 
-def accepted(path=ACCEPTED):
+def accepted(path: str | Path = ACCEPTED) -> dict[str, Any]:
     """accepted.toml as {metric: {commit: {value, reason}}}."""
     return tomllib.loads(Path(path).read_text())
 
 
-def baseline(records, accepted):
+def baseline(
+    records: Iterable[Mapping[str, Any]], accepted: Mapping[str, Any]
+) -> dict[str, Any] | None:
     """Each gated metric's baseline: the metric from the newest of `records`
     (main ancestors, newest first) that passed it, or that accepted.toml names
     for it with the value it measured. An in-budget advisory increase can supply the
@@ -70,7 +79,10 @@ def baseline(records, accepted):
     reading needs confirmation from the next newer record, even when the drop was inside
     the noise floor and reported pass.
     None when no record has a usable metric."""
-    gated, base, wanted, newer = {}, None, None, {}
+    gated: dict[str, Any] = {}
+    base: str | None = None
+    wanted: set[str] | None = None
+    newer: dict[str, str | None] = {}
     for record in records:
         metrics = json.loads(record["summary"])["gated"]
         wanted = wanted or set(metrics)
@@ -101,9 +113,9 @@ def baseline(records, accepted):
 
 
 class Repo:
-    def __init__(self, password=None):
+    def __init__(self, password: str | None = None) -> None:
         self.endpoint = pds()
-        self.token = None
+        self.token: str | None = None
         if password is not None:
             session = self.call(
                 "com.atproto.server.createSession",
@@ -111,10 +123,10 @@ class Repo:
             )
             self.token = session["accessJwt"]
 
-    def url(self, method, **params):
+    def url(self, method: str, **params: Any) -> str:
         return f"{self.endpoint}/xrpc/{method}?{urllib.parse.urlencode(params)}"
 
-    def call(self, method, payload):
+    def call(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
         headers = {"Content-Type": "application/json"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
@@ -123,11 +135,16 @@ class Repo:
             http(f"{self.endpoint}/xrpc/{method}", body, headers) or b"{}"
         )
 
-    def runs(self):
+    def runs(self) -> list[dict[str, Any]]:
         """Every run record's value with its rkey, in repo order."""
-        runs, cursor = [], None
+        runs: list[dict[str, Any]] = []
+        cursor: str | None = None
         while True:
-            params = {"repo": DID, "collection": COLLECTION, "limit": 100}
+            params: dict[str, Any] = {
+                "repo": DID,
+                "collection": COLLECTION,
+                "limit": 100,
+            }
             if cursor:
                 params["cursor"] = cursor
             page = json.loads(http(self.url("com.atproto.repo.listRecords", **params)))
@@ -137,7 +154,7 @@ class Repo:
             if not cursor or not page["records"]:
                 return runs
 
-    def exists(self, rkey):
+    def exists(self, rkey: str) -> bool:
         try:
             http(
                 self.url(
@@ -153,11 +170,11 @@ class Repo:
             raise
         return True
 
-    def blob(self, reference):
+    def blob(self, reference: dict[str, Any]) -> bytes:
         cid = reference["ref"]["$link"]
         return http(self.url("com.atproto.sync.getBlob", did=DID, cid=cid))
 
-    def upload(self, data):
+    def upload(self, data: bytes) -> dict[str, Any]:
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.token}",
@@ -167,7 +184,7 @@ class Repo:
         )
         return json.loads(response)["blob"]
 
-    def claim(self, commit, make_value):
+    def claim(self, commit: str, make_value: Callable[[str], dict[str, Any]]) -> str:
         """Create a record under the first free rkey and return the rkey.
 
         createRecord with an explicit rkey fails when the record exists, so two

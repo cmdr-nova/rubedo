@@ -10,7 +10,9 @@ from harness import Albedo, Provider, text
 
 
 class ExtensionServiceTests(unittest.TestCase):
-    def test_json_services_keep_authentication_limits_and_route_validation(self):
+    def test_json_services_keep_authentication_limits_and_route_validation(
+        self,
+    ) -> None:
         provider = Provider(lambda _: text("unused"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -52,7 +54,7 @@ class ExtensionServiceTests(unittest.TestCase):
                         app.api(route, {"title": "x" * body_limit}, method="POST")
                     self.assertEqual(caught.exception.code, 413)
 
-    def test_skills_agents_and_search_negotiate_json(self):
+    def test_skills_agents_and_search_negotiate_json(self) -> None:
         provider = Provider(lambda _: text("unused"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:

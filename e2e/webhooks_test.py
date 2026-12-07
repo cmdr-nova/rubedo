@@ -11,14 +11,15 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from typing import Any
 
 from daemon_test import delayed_request, kill_listener_supervisor, refused_request
-from harness import Albedo, Daemon, Provider, exclusive, python, text
+from harness import Albedo, Daemon, Provider, Reply, exclusive, python, text
 
 
 class WebhookTests(unittest.TestCase):
-    def setUp(self):
-        def script(request):
+    def setUp(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             latest = request["input"][-1]
             if latest.get("role") == "user" and "probe webhook binding" in str(
                 latest.get("content", "")
@@ -57,7 +58,7 @@ class WebhookTests(unittest.TestCase):
             + self.delivery_path
         )
 
-    def delete_hook(self):
+    def delete_hook(self) -> None:
         with self.app.api(self.hook_route + "?view=configuration") as response:
             json.load(response)
             revision = response.headers["ETag"]
@@ -67,7 +68,7 @@ class WebhookTests(unittest.TestCase):
             headers={"If-Match": revision},
         ).close()
 
-    def allow_agent(self):
+    def allow_agent(self) -> None:
         route = f"/extensions/webhooks/permissions/{self.session}"
         with self.app.api(route) as response:
             json.load(response)
@@ -79,7 +80,7 @@ class WebhookTests(unittest.TestCase):
             headers={"If-Match": revision},
         ).close()
 
-    def delivery_count(self):
+    def delivery_count(self) -> int:
         with sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10) as database:
             return database.execute(
                 "SELECT count(*) FROM webhook_deliveries WHERE hook = ?",
@@ -87,8 +88,14 @@ class WebhookTests(unittest.TestCase):
             ).fetchone()[0]
 
     def send(
-        self, body=None, *, signature=None, event_id="alert-1", origin=None, token=None
-    ):
+        self,
+        body: bytes | None = None,
+        *,
+        signature: str | None = None,
+        event_id: str = "alert-1",
+        origin: str | None = None,
+        token: str | None = None,
+    ) -> Any:
         body = self.payload if body is None else body
         signature = (
             signature
@@ -103,7 +110,9 @@ class WebhookTests(unittest.TestCase):
         request = urllib.request.Request(self.url, data=body, headers=headers)
         return urllib.request.urlopen(request, timeout=25)
 
-    def test_hook_configuration_is_conditional_and_never_discloses_the_secret(self):
+    def test_hook_configuration_is_conditional_and_never_discloses_the_secret(
+        self,
+    ) -> None:
         not_requested = {"state": "not_requested", "code": None, "detail": None}
         resource = self.hook_route + "?view=configuration"
         with self.app.api(resource) as response:
@@ -147,7 +156,7 @@ class WebhookTests(unittest.TestCase):
         self.assertEqual(rejected.exception.code, 409)
         self.assertFalse(self.provider.requests)
 
-    def test_intake_listens_on_its_own_port_for_deliveries_only(self):
+    def test_intake_listens_on_its_own_port_for_deliveries_only(self) -> None:
         intake = f"http://127.0.0.1:{self.app.connection['webhook_port']}"
         signature = (
             "sha256="
@@ -171,7 +180,7 @@ class WebhookTests(unittest.TestCase):
             urllib.request.urlopen(intake + self.hook_route, timeout=25)
         self.assertEqual(refused.exception.code, 404)
 
-    def test_signature_origin_and_idempotency_are_enforced(self):
+    def test_signature_origin_and_idempotency_are_enforced(self) -> None:
         with self.assertRaises(urllib.error.HTTPError) as rejected:
             self.send(signature="sha256=wrong", token=self.app.connection["token"])
         self.assertEqual(rejected.exception.code, 403)
@@ -206,7 +215,7 @@ class WebhookTests(unittest.TestCase):
             [item["configuration_resource"]["value"]["id"] for item in hooks],
         )
 
-    def test_ingress_framing_refusals_do_not_admit_a_delivery(self):
+    def test_ingress_framing_refusals_do_not_admit_a_delivery(self) -> None:
         path = self.delivery_path
         signature = (
             "sha256="
@@ -239,7 +248,9 @@ class WebhookTests(unittest.TestCase):
         with self.send() as response:
             self.assertEqual(response.status, 202)
 
-    def test_signed_delayed_body_and_unknown_bodies_keep_connection_usable(self):
+    def test_signed_delayed_body_and_unknown_bodies_keep_connection_usable(
+        self,
+    ) -> None:
         signature = (
             "sha256="
             + hmac.new(self.secret.encode(), self.payload, hashlib.sha256).hexdigest()
@@ -278,7 +289,7 @@ class WebhookTests(unittest.TestCase):
                     (404, 200),
                 )
 
-    def test_agent_binding_reads_hook_and_delivery(self):
+    def test_agent_binding_reads_hook_and_delivery(self) -> None:
         with self.send() as response:
             self.delivery = json.load(response)["delivery_id"]
         deadline = time.monotonic() + 40
@@ -304,7 +315,7 @@ class WebhookTests(unittest.TestCase):
 # exclusive: boots a daemon whose intake port a foreign socket already holds
 @exclusive
 class WebhookIntakeWalkUpTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.held = held_run_below_a_free_port()
         for sock in self.held:
             self.addCleanup(sock.close)
@@ -316,7 +327,7 @@ class WebhookIntakeWalkUpTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.app.daemon.install_shared_features()
 
-    def test_intake_walks_up_past_a_taken_port(self):
+    def test_intake_walks_up_past_a_taken_port(self) -> None:
         intake_port = self.app.connection["webhook_port"]
         self.assertEqual(intake_port, self.taken + len(self.held))
         with self.app.api(
@@ -331,7 +342,7 @@ class WebhookIntakeWalkUpTests(unittest.TestCase):
             "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
         )
 
-        def deliver(port):
+        def deliver(port: int) -> Any:
             request = urllib.request.Request(
                 f"http://127.0.0.1:{port}{path}",
                 data=body,
@@ -366,7 +377,7 @@ class WebhookIntakeWalkUpTests(unittest.TestCase):
 # exclusive: boots daemons without ALBEDO_WEBHOOK_PORT and restarts one
 @exclusive
 class WebhookIntakeHomeTests(unittest.TestCase):
-    def test_daemons_on_their_own_homes_keep_their_own_intake_ports(self):
+    def test_daemons_on_their_own_homes_keep_their_own_intake_ports(self) -> None:
         with Albedo(prepare=lambda app: app.env.pop("ALBEDO_WEBHOOK_PORT")) as app:
             other = Daemon("second-home")
             self.addCleanup(other.shutdown)
@@ -391,7 +402,9 @@ class WebhookIntakeHomeTests(unittest.TestCase):
 # exclusive: boots daemons whose intake cannot bind, and crashes the intake
 @exclusive
 class WebhookIntakeFailureTests(unittest.TestCase):
-    def test_a_port_refused_for_another_reason_ends_boot_without_walking_up(self):
+    def test_a_port_refused_for_another_reason_ends_boot_without_walking_up(
+        self,
+    ) -> None:
         # Port 1023 needs privileges and 1024 does not: a walk past any failure
         # would come up on 1024.
         for port, usable in ((1023, False), (1024, True)):
@@ -407,7 +420,7 @@ class WebhookIntakeFailureTests(unittest.TestCase):
                 self.skipTest(f"port {port} is {'free' if bound else 'taken'} here")
         boot = {}
 
-        def refused_start(daemon):
+        def refused_start(daemon: Daemon) -> None:
             daemon.env["ALBEDO_WEBHOOK_PORT"] = "1023"
             process = daemon.start_launcher()
             try:
@@ -417,7 +430,7 @@ class WebhookIntakeFailureTests(unittest.TestCase):
                 boot["exit"] = None
             daemon.env["ALBEDO_WEBHOOK_PORT"] = "0"
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.daemon.boot_action = refused_start
 
         with Albedo(prepare=prepare) as app:
@@ -425,7 +438,7 @@ class WebhookIntakeFailureTests(unittest.TestCase):
             log = (app.home / "daemon.log").read_text(errors="replace")
             self.assertIn("webhook intake on 127.0.0.1:1023: permission denied", log)
 
-    def test_an_intake_that_cannot_rebind_stops_while_the_daemon_runs(self):
+    def test_an_intake_that_cannot_rebind_stops_while_the_daemon_runs(self) -> None:
         with Albedo(
             prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1")
         ) as app:
@@ -452,7 +465,7 @@ class WebhookIntakeFailureTests(unittest.TestCase):
             self.assertIn("webhook intake stopped", log)
 
 
-def held_run_below_a_free_port(length=3):
+def held_run_below_a_free_port(length: int = 3) -> list[socket.socket]:
     """Listening sockets on `length` consecutive ports below the OS's
     ephemeral range, where daemons on port 0 never land, with the next port
     up free: a daemon told to start at the first must walk up past them all."""

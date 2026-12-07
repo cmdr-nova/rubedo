@@ -21,6 +21,7 @@ import shutil
 import sqlite3
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "apps/albedo/test/fixtures/reference-store/albedo.sqlite"
@@ -50,7 +51,7 @@ def main() -> None:
         "second question": {"input_tokens": 300, "output_tokens": 40},
     }
 
-    def reply(request):
+    def reply(request: dict[str, Any]) -> Reply:
         items = request.get("input", [])
         asked = latest_user(request)
         if items and items[-1].get("type") == "function_call_output":
@@ -101,7 +102,7 @@ def main() -> None:
                 with app.api(path, intent, method="PUT") as response:
                     assert json.load(response)["delivery"] == "pending"
 
-            def copy(_app):
+            def copy(_app: Albedo) -> None:
                 OUT.parent.mkdir(parents=True, exist_ok=True)
                 OUT.unlink(missing_ok=True)
                 with sqlite3.connect(app.home / "albedo.sqlite") as db:

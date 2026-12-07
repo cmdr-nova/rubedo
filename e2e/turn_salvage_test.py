@@ -9,12 +9,13 @@ import json
 import threading
 import time
 import unittest
+from pathlib import Path
 
 from harness import Albedo, Provider, Reply, python, text
 from tool_progress_test import tool_events
 
 
-def interrupt(app, session):
+def interrupt(app: Albedo, session: str) -> None:
     with app.api(f"/sessions/{session}?tail=0") as response:
         state = json.load(response)
     app.api(
@@ -26,7 +27,7 @@ def interrupt(app, session):
     ).close()
 
 
-def wait_for(path, seconds=20):
+def wait_for(path: Path, seconds: float = 20) -> None:
     deadline = time.monotonic() + seconds
     while not path.exists():
         if time.monotonic() > deadline:
@@ -34,7 +35,7 @@ def wait_for(path, seconds=20):
         time.sleep(0.02)
 
 
-def history(app, session):
+def history(app: Albedo, session: str) -> list[tuple[str, str]]:
     """(kind, text of the item's content) for every history item."""
     return [
         (item["kind"], json.dumps(item["content"]))
@@ -42,12 +43,12 @@ def history(app, session):
     ]
 
 
-def results(app, session):
+def results(app: Albedo, session: str) -> list[str]:
     return [text for kind, text in history(app, session) if kind == "tool_result"]
 
 
 class TurnSalvageTest(unittest.TestCase):
-    def test_a_cell_that_outlives_the_stop_still_gets_a_result(self):
+    def test_a_cell_that_outlives_the_stop_still_gets_a_result(self) -> None:
         code = (
             "from pathlib import Path\nimport time\n"
             "Path('stubborn-started').write_text('x')\n"
@@ -67,7 +68,7 @@ class TurnSalvageTest(unittest.TestCase):
             self.assertIn("may have had effects", result)
             self.assertEqual([kind for kind, _ in history(app, session)][-1], "note")
 
-    def test_calls_the_stop_kept_from_starting_are_answered_as_not_run(self):
+    def test_calls_the_stop_kept_from_starting_are_answered_as_not_run(self) -> None:
         first = (
             "from pathlib import Path\nimport time\n"
             "Path('first-started').write_text('x')\n"

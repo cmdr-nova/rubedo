@@ -54,7 +54,7 @@ class CuaError(RuntimeError):
         message: str,
         *,
         code: str = "cua_error",
-        **details: Any,
+        **details: object,
     ) -> None:
         super().__init__(message)
         self.code = code
@@ -82,7 +82,7 @@ class Observation(Record):
         enabled: bool | None = None,
         selected: bool | None = None,
         exact: bool = True,
-        **fields: Any,
+        **fields: object,
     ) -> list[Record]:
         return find(
             self,
@@ -97,7 +97,7 @@ class Observation(Record):
             **fields,
         )
 
-    def one(self, **query: Any) -> Record:
+    def one(self, **query: Any) -> Record:  # noqa: ANN401
         return one(self, **query)
 
 
@@ -168,7 +168,7 @@ class Window(Record):
 
     async def click(
         self,
-        element_or_x: Any = None,
+        element_or_x: object = None,
         y: float | None = None,
         *,
         element_token: str | None = None,
@@ -176,7 +176,7 @@ class Window(Record):
         count: int | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         return await cua.click(
             self,
@@ -192,13 +192,13 @@ class Window(Record):
 
     async def double_click(
         self,
-        element_or_x: Any = None,
+        element_or_x: object = None,
         y: float | None = None,
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         return await cua.double_click(
             self,
@@ -212,13 +212,13 @@ class Window(Record):
 
     async def right_click(
         self,
-        element_or_x: Any = None,
+        element_or_x: object = None,
         y: float | None = None,
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         return await cua.right_click(
             self,
@@ -236,7 +236,7 @@ class Window(Record):
         y: float,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         return await cua.move(self, x, y, timeout=timeout, **options)
 
@@ -252,7 +252,7 @@ class Window(Record):
         steps: int | None = None,
         button: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         return await cua.drag(
             self,
@@ -278,7 +278,7 @@ class Window(Record):
         by: str | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         return await cua.scroll(
             self,
@@ -294,16 +294,16 @@ class Window(Record):
 
     async def type_text(
         self,
-        text_or_element: Any,
+        text_or_element: object,
         text: str | None = None,
         *,
-        element: Any = None,
+        element: object = None,
         element_token: str | None = None,
         x: float | None = None,
         y: float | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         if text is not None and element is None and element_token is None:
             actual_text = text
@@ -325,13 +325,13 @@ class Window(Record):
 
     async def set_value(
         self,
-        value_or_element: Any,
+        value_or_element: object,
         value: str | None = None,
         *,
-        element: Any = None,
+        element: object = None,
         element_token: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         if value is not None and element is None and element_token is None:
             actual_value = value
@@ -355,7 +355,7 @@ class Window(Record):
         modifiers: list[str] | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         return await cua.press_key(
             self,
@@ -371,7 +371,7 @@ class Window(Record):
         *keys: str | list[str] | tuple[str, ...],
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         return await cua.hotkey(
             self,
@@ -553,7 +553,7 @@ def _resolve_config(
 
 
 def _target_spec(
-    target: Any,
+    target: object,
     window_id: int | None = None,
 ) -> dict[str, Any]:
     """Normalize a target into cua-driver's tagged `{kind, ...}` union."""
@@ -618,7 +618,7 @@ def _target_spec(
     )
 
 
-def _window_ids(target: Any, window_id: int | None = None) -> tuple[int, int]:
+def _window_ids(target: object, window_id: int | None = None) -> tuple[int, int]:
     """Extract exact `(pid, window_id)` for window-only tools."""
     spec = _target_spec(target, window_id)
     if spec.get("kind") != "window":
@@ -629,7 +629,7 @@ def _window_ids(target: Any, window_id: int | None = None) -> tuple[int, int]:
 
 
 def _pid_and_optional_wid(
-    target: Any, window_id: int | None = None
+    target: object, window_id: int | None = None
 ) -> tuple[int, int | None]:
     """Extract `pid` and optional `window_id` from a pid, window, app, or snapshot."""
     if isinstance(target, (tuple, list)) and len(target) == 2:
@@ -666,7 +666,7 @@ def _pid_and_optional_wid(
     raise ValueError("target must be a positive pid or a record with a positive pid")
 
 
-def _element_token(value: Any) -> str | None:
+def _element_token(value: object) -> str | None:
     if isinstance(value, str) and value.strip():
         return value.strip()
     if isinstance(value, dict):
@@ -1063,7 +1063,7 @@ def find(
     enabled: bool | None = None,
     selected: bool | None = None,
     exact: bool = True,
-    **fields: Any,
+    **fields: object,
 ) -> list[Record]:
     """Filter `observation.elements` by role, label/name, text substring,
     value, or state."""
@@ -1106,7 +1106,7 @@ def find(
     return matches
 
 
-def one(observation: dict[str, Any], **query: Any) -> Record:
+def one(observation: dict[str, Any], **query: Any) -> Record:  # noqa: ANN401
     """Return the single matching element from `observation`, or raise CuaError."""
     matches = find(observation, **query)
     if len(matches) != 1:
@@ -1251,7 +1251,7 @@ class Cua:
         arguments: dict[str, Any] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **kwargs: Any,
+        **kwargs: object,
     ) -> Record:
         """Call any `cua-driver` tool by name; keyword arguments merge into
         `arguments`."""
@@ -1304,7 +1304,7 @@ class Cua:
 
     async def window(
         self,
-        target: Any = None,
+        target: object = None,
         window_id: int | None = None,
         *,
         app: str | None = None,
@@ -1383,7 +1383,7 @@ class Cua:
         creates_new_application_instance: bool | None = None,
         additional_arguments: list[str] | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Launch an application in the background without stealing focus
         (`launch_app`)."""
@@ -1429,7 +1429,7 @@ class Cua:
 
     async def observe(
         self,
-        window_or_pid: Any,
+        window_or_pid: object,
         window_id: int | None = None,
         *,
         query: str | None = None,
@@ -1529,7 +1529,7 @@ class Cua:
 
     async def zoom(
         self,
-        target: Any,
+        target: object,
         x1: float,
         y1: float,
         x2: float,
@@ -1558,7 +1558,7 @@ class Cua:
 
     async def focus(
         self,
-        target: Any,
+        target: object,
         *,
         window_id: int | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
@@ -1573,7 +1573,7 @@ class Cua:
 
     async def kill(
         self,
-        target: Any,
+        target: object,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
@@ -1702,19 +1702,27 @@ class Cua:
         """Render an observation's accessibility elements as bounded text."""
         return render(observation, max_chars=max_chars)
 
-    def find(self, observation: dict[str, Any], **query: Any) -> list[Record]:
+    def find(
+        self,
+        observation: dict[str, Any],
+        **query: Any,  # noqa: ANN401
+    ) -> list[Record]:
         """Find matching accessibility elements in a window observation."""
         return find(observation, **query)
 
-    def one(self, observation: dict[str, Any], **query: Any) -> Record:
+    def one(
+        self,
+        observation: dict[str, Any],
+        **query: Any,  # noqa: ANN401
+    ) -> Record:
         """Require exactly one matching accessibility element in a window
         observation."""
         return one(observation, **query)
 
     async def click(
         self,
-        target: Any,
-        element_or_x: Any = None,
+        target: object,
+        element_or_x: object = None,
         y: float | None = None,
         *,
         element_token: str | None = None,
@@ -1722,7 +1730,7 @@ class Cua:
         count: int | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Click an `element_token` (or element record) or `(x, y)` on `target`."""
         spec = _target_spec(target)
@@ -1736,7 +1744,11 @@ class Cua:
             if y is not None:
                 raise ValueError("cannot combine an element token with a y coordinate")
             args["element_token"] = token
-        elif element_or_x is not None and y is not None:
+        elif (
+            isinstance(element_or_x, (int, float))
+            and not isinstance(element_or_x, bool)
+            and y is not None
+        ):
             args["x"] = float(element_or_x)
             args["y"] = float(y)
         elif "x" in args and "y" in args:
@@ -1757,14 +1769,14 @@ class Cua:
     async def _secondary_click(
         self,
         tool: str,
-        target: Any,
-        element_or_x: Any = None,
+        target: object,
+        element_or_x: object = None,
         y: float | None = None,
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         spec = _target_spec(target)
         if spec.get("kind") == "desktop":
@@ -1789,7 +1801,11 @@ class Cua:
             if y is not None:
                 raise ValueError("cannot combine an element token with a y coordinate")
             args["element_token"] = token
-        elif element_or_x is not None and y is not None:
+        elif (
+            isinstance(element_or_x, (int, float))
+            and not isinstance(element_or_x, bool)
+            and y is not None
+        ):
             args["window_id"] = int(spec["window_id"])
             args["x"] = float(element_or_x)
             args["y"] = float(y)
@@ -1807,14 +1823,14 @@ class Cua:
 
     async def double_click(
         self,
-        target: Any,
-        element_or_x: Any = None,
+        target: object,
+        element_or_x: object = None,
         y: float | None = None,
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Double-click an element or `(x, y)` on `target` (`double_click`)."""
         return await self._secondary_click(
@@ -1830,14 +1846,14 @@ class Cua:
 
     async def right_click(
         self,
-        target: Any,
-        element_or_x: Any = None,
+        target: object,
+        element_or_x: object = None,
         y: float | None = None,
         *,
         element_token: str | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Right-click an element or `(x, y)` on `target` (`right_click`)."""
         return await self._secondary_click(
@@ -1853,12 +1869,12 @@ class Cua:
 
     async def move(
         self,
-        target: Any,
+        target: object,
         x: float,
         y: float,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Move the agent cursor to `(x, y)` on `target` (`move_cursor`)."""
         spec = _target_spec(target)
@@ -1873,7 +1889,7 @@ class Cua:
 
     async def drag(
         self,
-        target: Any,
+        target: object,
         from_x: float,
         from_y: float,
         to_x: float,
@@ -1884,7 +1900,7 @@ class Cua:
         steps: int | None = None,
         button: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Drag from `(from_x, from_y)` to `(to_x, to_y)` on `target` (`drag`)."""
         spec = _target_spec(target)
@@ -1909,7 +1925,7 @@ class Cua:
 
     async def scroll(
         self,
-        target: Any,
+        target: object,
         x: float,
         y: float,
         direction: str = "down",
@@ -1918,7 +1934,7 @@ class Cua:
         by: str | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Scroll `up`, `down`, `left`, or `right` at `(x, y)` on `target`
         (`scroll`)."""
@@ -1941,16 +1957,16 @@ class Cua:
 
     async def type_text(
         self,
-        target: Any,
+        target: object,
         text: str,
         *,
-        element: Any = None,
+        element: object = None,
         element_token: str | None = None,
         x: float | None = None,
         y: float | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Insert `text` into `target` (optionally addressing `element` or `(x, y)`)."""
         spec = _target_spec(target)
@@ -1972,13 +1988,13 @@ class Cua:
 
     async def set_value(
         self,
-        target: Any,
+        target: object,
         value: str,
         *,
-        element: Any = None,
+        element: object = None,
         element_token: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Set a native control's value by `element_token` (`set_value`)."""
         args: dict[str, Any] = {
@@ -2004,13 +2020,13 @@ class Cua:
 
     async def press_key(
         self,
-        target: Any,
+        target: object,
         key: str,
         *,
         modifiers: list[str] | None = None,
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Send one key press to `target` (`press_key`)."""
         spec = _target_spec(target)
@@ -2028,11 +2044,11 @@ class Cua:
 
     async def hotkey(
         self,
-        target: Any,
+        target: object,
         *keys: str | list[str] | tuple[str, ...],
         delivery_mode: str | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **options: Any,
+        **options: object,
     ) -> Record:
         """Send a multi-key chord (at least 2 keys, e.g. `'cmd', 's'`) to
         `target` (`hotkey`)."""
@@ -2057,7 +2073,7 @@ class Cua:
 
     async def menu(
         self,
-        target: Any,
+        target: object,
         *path: str | list[str] | tuple[str, ...],
         window_id: int | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
@@ -2085,7 +2101,7 @@ class Cua:
 
     async def frame(
         self,
-        target: Any,
+        target: object,
         x: float,
         y: float,
         width: float,
@@ -2112,7 +2128,7 @@ class Cua:
 
     async def verify(
         self,
-        target: Any,
+        target: object,
         expect: list[dict[str, Any]] | dict[str, Any],
         *,
         window_id: int | None = None,

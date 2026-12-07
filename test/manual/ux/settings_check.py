@@ -31,7 +31,7 @@ async def check(ui: kit.Review) -> None:
             "requestAnimationFrame(() => requestAnimationFrame(done)))"
         )
 
-    async def node(role: str, name: str):
+    async def node(role: str, name: str) -> Any:
         await frame()
         if name == "extensions" and await ui.js(
             "!!document.querySelector('.settings nav .draft')"
@@ -50,7 +50,7 @@ async def check(ui: kit.Review) -> None:
             text,
         )
 
-    async def read(group: str):
+    async def read(group: str) -> Any:
         return await ui.js(
             """async (group) => {
               const r = await fetch('/api/settings/' + group);

@@ -34,8 +34,8 @@ class PromptValueTests(unittest.TestCase):
         )
     )
     def test_composition_keeps_text_order_and_inputs_but_marks_sources_derived(
-        self, suffixes
-    ):
+        self, suffixes: list[str]
+    ) -> None:
         pieces = [" \nkeep: " + suffix + "\t" for suffix in suffixes]
         source = prompt_module.PromptSource(
             "Reviewer", "/reviewer.md", "/workspace", "reviewer", 3
@@ -59,7 +59,9 @@ class PromptValueTests(unittest.TestCase):
 
     @settings(max_examples=hypothesis_profiles.cases(40))
     @given(st.text(alphabet=st.characters(blacklist_categories=("Cs",)), max_size=30))
-    def test_compaction_conflicts_do_not_choose_or_mutate_a_policy(self, suffix):
+    def test_compaction_conflicts_do_not_choose_or_mutate_a_policy(
+        self, suffix: str
+    ) -> None:
         first = prompt_module.PromptSet(
             compaction=prompt_module.CompactionPolicy("augment", "keep " + suffix)
         )
@@ -82,8 +84,8 @@ class PromptValueTests(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(12))
     @given(st.sampled_from(["x", "é", "\n", "\u0000", "\\", '"']), st.integers(-2, 2))
     def test_encoded_budget_counts_escaped_text_and_the_value_envelope(
-        self, character, adjustment
-    ):
+        self, character: str, adjustment: int
+    ) -> None:
         limit = 1_048_576
         empty = {"system": "body", "compaction": None, "sources": []}
 
@@ -104,7 +106,9 @@ class PromptValueTests(unittest.TestCase):
 
     @settings(max_examples=hypothesis_profiles.cases(40))
     @given(st.integers(min_value=1800, max_value=4095))
-    def test_metadata_budget_rejects_oversized_sources_with_short_system(self, size):
+    def test_metadata_budget_rejects_oversized_sources_with_short_system(
+        self, size: int
+    ) -> None:
         source = prompt_module.PromptSource("source", "/" + "p" * size)
         with self.assertRaises(ValueError):
             prompt_module.PromptSet(system="short", sources=(source,) * 5)
@@ -114,7 +118,9 @@ class PromptValueTests(unittest.TestCase):
         st.integers(min_value=0, max_value=32),
         st.integers(min_value=1, max_value=128),
     )
-    def test_metadata_budget_accepts_bounded_source_sets(self, count, size):
+    def test_metadata_budget_accepts_bounded_source_sets(
+        self, count: int, size: int
+    ) -> None:
         source = prompt_module.PromptSource("source", "/" + "p" * size)
         value = prompt_module.PromptSet(system="short", sources=(source,) * count)
         encoded = json.dumps(
@@ -123,7 +129,7 @@ class PromptValueTests(unittest.TestCase):
         self.assertLessEqual(len(encoded), prompt_module.PROMPT_METADATA_LIMIT)
         self.assertEqual(value.system, "short")
 
-    def test_plugin_exports_and_named_load_produce_the_same_prompt_unit(self):
+    def test_plugin_exports_and_named_load_produce_the_same_prompt_unit(self) -> None:
         self.calls = []
         expected_text = "  Keep exact text.\n"
         expected = prompt_module.PromptSet(system=expected_text)
@@ -132,7 +138,7 @@ class PromptValueTests(unittest.TestCase):
             self.calls.append((method, arguments))
             return expected.encode()
 
-        async def journey():
+        async def journey() -> None:
             api = cast("PythonApi", SimpleNamespace(host=host))
             prompt_exports = await prompt_module.setup(api)
             persona_exports = await persona_module.setup(api)
@@ -153,7 +159,7 @@ class PromptValueTests(unittest.TestCase):
             asyncio.run(journey())
         self.assertEqual(self.calls, [("personas.load", {"id": "reviewer"})])
 
-    def test_compose_rejects_oversized_repetition_before_joining(self):
+    def test_compose_rejects_oversized_repetition_before_joining(self) -> None:
         if sys.platform != "linux":
             self.skipTest("the memory oracle uses Linux address-space accounting")
         try:

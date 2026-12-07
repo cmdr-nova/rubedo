@@ -88,7 +88,9 @@ def nested(depth: int) -> object:
 class RemoteValuePropertyTests(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(300))
     @given(values)
-    def test_a_value_crosses_the_link_unchanged_or_stays_a_reference(self, value):
+    def test_a_value_crosses_the_link_unchanged_or_stays_a_reference(
+        self, value: object
+    ) -> None:
         try:
             wire = encode(value)
         except Unencodable:
@@ -106,7 +108,7 @@ class RemoteValuePropertyTests(unittest.TestCase):
             max_leaves=12,
         )
     )
-    def test_whatever_a_peer_sends_decodes_or_is_invalid(self, wire):
+    def test_whatever_a_peer_sends_decodes_or_is_invalid(self, wire: object) -> None:
         with contextlib.suppress(InvalidValue):
             decode(wire)
 

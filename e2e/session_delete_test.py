@@ -13,10 +13,12 @@ import urllib.error
 import urllib.parse
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     alive,
     exclusive,
     operation_id,
@@ -29,24 +31,24 @@ from harness import (
 KEPT = {"paperclips", "input_turns"}
 
 
-def reply(request):
+def reply(request: dict[str, Any]) -> Reply:
     return text("older conversation summary")
 
 
 class SessionDeleteTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(reply)
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider, protocol="responses")
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def database(self):
+    def database(self) -> closing[sqlite3.Connection]:
         return closing(
             sqlite3.connect(f"file:{self.app.home / 'albedo.sqlite'}?mode=ro", uri=True)
         )
 
-    def keyed_tables(self, db):
+    def keyed_tables(self, db: sqlite3.Connection) -> list[str]:
         tables = [
             row[0]
             for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -61,12 +63,12 @@ class SessionDeleteTests(unittest.TestCase):
             )
         ]
 
-    def rows(self, db, table, session):
+    def rows(self, db: sqlite3.Connection, table: str, session: str) -> int:
         return db.execute(
             f"SELECT count(*) FROM {table} WHERE session=?", (session,)
         ).fetchone()[0]
 
-    def compacted_session(self, strategy):
+    def compacted_session(self, strategy: str) -> str:
         session = self.app.session()
         # Long enough that a forced compaction has something to evict.
         for prompt in ("first", "second", "third", "fourth"):
@@ -75,12 +77,12 @@ class SessionDeleteTests(unittest.TestCase):
         self.compact(session, strategy)
         return session
 
-    def compact(self, session, strategy):
+    def compact(self, session: str, strategy: str) -> None:
         response = self.app.compact(session, {"strategy": strategy})
         self.assertEqual(response["state"], "compacted")
         self.app.idle(session)
 
-    def delete_session(self, session):
+    def delete_session(self, session: str) -> None:
         resource = f"/sessions/{session}/configuration"
         with self.app.api(resource) as response:
             validator = response.getheader("ETag")
@@ -92,7 +94,9 @@ class SessionDeleteTests(unittest.TestCase):
         ) as response:
             self.assertEqual(json.load(response)["state"], "complete")
 
-    def assert_delete_clears(self, strategy, table, then=None):
+    def assert_delete_clears(
+        self, strategy: str, table: str, then: str | None = None
+    ) -> None:
         session = self.compacted_session(strategy)
         with self.app.api(
             "/extensions/schedule/jobs",
@@ -134,11 +138,11 @@ class SessionDeleteTests(unittest.TestCase):
             for owned_table in ("work", "schedules"):
                 self.assertEqual(self.rows(db, owned_table, session), 0, owned_table)
 
-    def test_leaf_deletion_refuses_busy_and_stale_observations(self):
+    def test_leaf_deletion_refuses_busy_and_stale_observations(self) -> None:
         entered, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
 
-        def held(request):
+        def held(request: dict[str, Any]) -> Reply:
             entered.set()
             release.wait(30)
             return text("completed before deletion")
@@ -198,7 +202,7 @@ class SessionDeleteTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 410)
         self.assertEqual(json.load(caught.exception)["code"], "session_deleted")
 
-    def test_deletion_clears_compaction_work_and_schedule_rows(self):
+    def test_deletion_clears_compaction_work_and_schedule_rows(self) -> None:
         for strategy, table, then in (
             ("rolling", "compaction_notes", None),
             ("coding-lcm", "lcm_compaction_node", None),
@@ -209,16 +213,18 @@ class SessionDeleteTests(unittest.TestCase):
                 self.assert_delete_clears(strategy, table, then=then)
 
     @exclusive
-    def test_snapcompact_selection_keeps_archive_across_switch_and_restart(self):
+    def test_snapcompact_selection_keeps_archive_across_switch_and_restart(
+        self,
+    ) -> None:
         self.app.write_extensions({"snapcompact": {"enabled": False}})
         self.app.restart()
         session = self.compacted_session("snapcompact")
 
-        def selected():
+        def selected() -> Any:
             with self.app.api(f"/sessions/{session}?tail=0") as response:
                 return json.load(response)["selection"]["effective"]["extensions"]
 
-        def archive():
+        def archive() -> list[tuple[Any, ...]]:
             with self.database() as db:
                 return db.execute(
                     "SELECT * FROM snapcompact_archive WHERE session=?", (session,)
@@ -266,7 +272,7 @@ class KernelDeleteTests(unittest.TestCase):
     gate: Path
     code: str
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(
             lambda request: (
                 text("done")
@@ -276,7 +282,7 @@ class KernelDeleteTests(unittest.TestCase):
         )
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             hooks = app.root / "boot-hook"
             hooks.mkdir()
             (hooks / "sitecustomize.py").write_text(BOOT_GATE)
@@ -293,15 +299,17 @@ class KernelDeleteTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_deleting_a_session_whose_kernel_is_booting_waits_for_the_boot(self):
+    def test_deleting_a_session_whose_kernel_is_booting_waits_for_the_boot(
+        self,
+    ) -> None:
         self.code = "print('never needed')"
         session = self.app.session()
         self.app.prompt(session, "start the kernel").close()
         pidfile = self.gate.with_suffix(".pid")
         wait_until(pidfile.exists, 30, "the kernel never started booting")
-        outcome = {}
+        outcome: dict[str, Any] = {}
         deleting = threading.Thread(
-            target=lambda: outcome.update(self.app.delete_tree(session))
+            target=lambda: outcome.update(self.app.delete_tree(session) or {})
         )
         deleting.start()
         deleting.join(1)
@@ -312,7 +320,7 @@ class KernelDeleteTests(unittest.TestCase):
         kernel = int(pidfile.read_text())
         wait_until(lambda: not alive(kernel), 15, "the booted kernel survived")
 
-    def test_deleting_right_after_a_forced_cell_stop_succeeds(self):
+    def test_deleting_right_after_a_forced_cell_stop_succeeds(self) -> None:
         self.gate.unlink()
         self.code = STUBBORN
         session = self.app.session()
@@ -331,6 +339,7 @@ class KernelDeleteTests(unittest.TestCase):
         ).close()
         self.app.idle(session)
         outcome = self.app.delete_tree(session)
+        assert outcome is not None
         self.assertEqual(outcome["state"], "complete", outcome)
 
 

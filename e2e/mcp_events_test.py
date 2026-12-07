@@ -14,13 +14,13 @@ from harness import Albedo, Provider, Reply, cell_output, exclusive, text, wait_
 # exclusive: fixture configures global MCP servers
 @exclusive
 class McpEventsTests(unittest.TestCase):
-    def setUp(self):
-        self.cells = []
+    def setUp(self) -> None:
+        self.cells: list[str] = []
         self.server = Server(modern=True, events=True).start()
         self.server.events_next_poll_ms = 1000
         self.addCleanup(self.server.stop)
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if self.cells and last.get("role") == "user" and "run:" in last["content"]:
                 return Reply("python", tool_arguments={"code": self.cells.pop(0)})
@@ -29,7 +29,7 @@ class McpEventsTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             path = app.home / "extensions.json"
             settings: dict[str, Any] = (
                 json.loads(path.read_text())
@@ -56,7 +56,7 @@ class McpEventsTests(unittest.TestCase):
             headers={"If-Match": etag},
         ).close()
 
-    def run_cell(self, code):
+    def run_cell(self, code: str) -> str:
         """Run one cell in the session and return what it printed."""
         self.cells.append(code)
         before = len(self.provider.requests)
@@ -70,7 +70,7 @@ class McpEventsTests(unittest.TestCase):
         ]
         return cell_output(outputs[-1])
 
-    def emit(self, id, severity):
+    def emit(self, id: str, severity: str) -> None:
         now = datetime.datetime.now(datetime.UTC)
         self.server.emit_event(
             {
@@ -81,21 +81,21 @@ class McpEventsTests(unittest.TestCase):
             }
         )
 
-    def read(self):
+    def read(self) -> str:
         """Everything the model was sent, as text to search. The transcript
         shows an event letter by its title, so the ids are only here."""
         return json.dumps(
             [entry["request"]["input"] for entry in self.provider.requests]
         )
 
-    def subscription(self):
+    def subscription(self) -> dict[str, Any]:
         listed = self.run_cell(
             "print(json.dumps([dict(s) for s in await mcp.events.subscriptions()]))"
         )
         [subscription] = json.loads(listed)
         return subscription
 
-    def test_a_filter_decides_which_occurrences_start_a_turn(self):
+    def test_a_filter_decides_which_occurrences_start_a_turn(self) -> None:
         installed = self.run_cell(
             'sub = await mcp.events.subscribe("web", "incident.created")\n'
             "def urgent(event):\n"

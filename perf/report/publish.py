@@ -15,22 +15,23 @@ import time
 import urllib.error
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from records import SITE, SITE_URL, Repo, http, run_url
 from render import SCANNER, build_site, read_result, summary
 
 
-def committed_at(commit):
+def committed_at(commit: str) -> str:
     return subprocess.check_output(
         ["git", "show", "-s", "--format=%cI", commit], text=True
     ).strip()
 
 
-def now():
+def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def served_version():
+def served_version() -> str | None:
     """The version the site serves now, or None when it serves none."""
     try:
         # The query keeps any cache between here and the site out of the answer.
@@ -41,13 +42,13 @@ def served_version():
     return served.get("version") if isinstance(served, dict) else None
 
 
-def should_deploy(event, ref, served, built):
+def should_deploy(event: str, ref: str, served: str | None, built: str) -> bool:
     """Deploy only a changed app, and only from a push or manual run on main."""
     on_main = ref in ("main", "refs/heads/main")
     return on_main and event in ("push", "manual") and served != built
 
 
-def deploy(directory, password):
+def deploy(directory: str | Path, password: str) -> None:
     try:
         deployment = subprocess.run(
             [
@@ -72,7 +73,7 @@ def deploy(directory, password):
         raise RuntimeError(f"wisp deploy exited {deployment.returncode}")
 
 
-def update_site(event, ref, password):
+def update_site(event: str, ref: str, password: str) -> None:
     """Deploy the site if this checkout's app differs from the served one."""
     with tempfile.TemporaryDirectory(prefix="albedo-perf-site-") as scratch:
         built = build_site(scratch)
@@ -91,7 +92,7 @@ def update_site(event, ref, password):
     raise RuntimeError(f"{SITE_URL} did not serve version {built[:12]} in two minutes")
 
 
-def publish(result_path, password):
+def publish(result_path: str | Path, password: str) -> str:
     """Record one replay run and return its page URL."""
     result = read_result(result_path)
     if (
@@ -105,7 +106,7 @@ def publish(result_path, password):
     blobs = {"result": repo.upload(Path(result_path).read_bytes())}
     created = now()
 
-    def value(rkey):
+    def value(rkey: str) -> dict[str, Any]:
         record = {
             "commit": result["commit"],
             "baseCommit": result["base_commit"] or "",

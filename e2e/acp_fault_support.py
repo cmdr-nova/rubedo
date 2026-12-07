@@ -7,23 +7,24 @@ import tempfile
 import threading
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 
 class DaemonProxy:
-    def __init__(self, daemon, *, capture_attachment=False):
+    def __init__(self, daemon: Any, *, capture_attachment: bool = False) -> None:
         self._lock = threading.Lock()
-        self._fault = None
-        self.requests = []
-        self.attachments = {}
+        self._fault: list[Any] | None = None
+        self.requests: list[tuple[str, str]] = []
+        self.attachments: dict[str, str] = {}
         self.failed = 0
         self._home = tempfile.TemporaryDirectory(prefix="acp-proxy-")
         proxy = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *args, **kwargs):
+            def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 
-            def forward(self):
+            def forward(self) -> None:
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 with proxy._lock:
                     proxy.requests.append((self.command, self.path))
@@ -90,12 +91,14 @@ class DaemonProxy:
         Path(self._home.name, "daemon.json").write_text(json.dumps(connection))
         self.env = dict(daemon.env, ALBEDO_HOME=self._home.name)
 
-    def fail(self, method, path, *, skip=0, after_write=False):
+    def fail(
+        self, method: str, path: str, *, skip: int = 0, after_write: bool = False
+    ) -> None:
         """Fail one matching response, optionally after forwarding its write."""
         with self._lock:
             self._fault = [method, path, skip, after_write]
 
-    def close(self):
+    def close(self) -> None:
         self._server.shutdown()
         self._server.server_close()
         self._thread.join()

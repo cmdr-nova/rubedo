@@ -5,7 +5,8 @@ import ipaddress
 import json
 import socket
 import urllib.parse
-from typing import Any, Literal, NamedTuple
+from collections.abc import Mapping
+from typing import Literal, NamedTuple
 
 
 class ProxyError(OSError):
@@ -21,12 +22,17 @@ class Route(NamedTuple):
     port: int
 
     @classmethod
-    def parse(cls, value: Any) -> Route | None:
+    def parse(cls, value: object) -> Route | None:
         """The route the daemon encoded: null for direct, else {"url": ...}."""
         if value is None:
             return None
+        if not isinstance(value, Mapping):
+            raise ValueError("invalid outbound proxy route")
+        raw_url = value.get("url")
+        if not isinstance(raw_url, str):
+            raise ValueError("invalid outbound proxy route")
         try:
-            url = urllib.parse.urlsplit(value["url"])
+            url = urllib.parse.urlsplit(raw_url)
             host, port = url.hostname or "", url.port or 0
         except TypeError, KeyError, ValueError:
             raise ValueError("invalid outbound proxy route") from None

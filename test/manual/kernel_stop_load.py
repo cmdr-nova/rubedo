@@ -19,6 +19,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 from harness import ROOT, Albedo, Provider, exclusive, python, text
@@ -30,8 +31,8 @@ BURNERS = int(os.environ.get("STOP_LOAD_BURNERS", str(os.cpu_count() or 4)))
 
 @exclusive
 class StopUnderLoadTests(unittest.TestCase):
-    def test_a_burst_of_stops_on_a_busy_machine_confirms_every_kernel(self):
-        def script(request):
+    def test_a_burst_of_stops_on_a_busy_machine_confirms_every_kernel(self) -> None:
+        def script(request: dict[str, Any]) -> Any:
             if request["messages"][-1].get("role") == "tool":
                 return text("ready")
             return python("sentinel = 1")
@@ -39,7 +40,7 @@ class StopUnderLoadTests(unittest.TestCase):
         provider = Provider(script)
         self.addCleanup(provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(provider, prepare=prepare) as app:

@@ -20,6 +20,7 @@ import subprocess
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
 from harness import Albedo, Provider, exclusive_class, fresh_prompt, python, text
 
@@ -90,10 +91,10 @@ READ_BACK = "import json\nprint(json.dumps(await artifacts.state({id!r})))"
 
 @exclusive_class
 class PairedArtifactTest(unittest.TestCase):
-    def test_a_paired_browser_shows_an_artifact_with_its_files(self):
+    def test_a_paired_browser_shows_an_artifact_with_its_files(self) -> None:
         made = {}
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Any:
             if fresh_prompt(request) == "make":
                 return python(f"PAGE = {PAGE!r}\n" + MAKE)
             if fresh_prompt(request) == "read back":
@@ -113,7 +114,7 @@ class PairedArtifactTest(unittest.TestCase):
                 item["id"] for item in listed["items"] if item["title"] == TITLE
             )
 
-            def saved():
+            def saved() -> Any:
                 """The page's storage as the daemon has it."""
                 app.prompt(session, "read back").close()
                 app.idle(session)

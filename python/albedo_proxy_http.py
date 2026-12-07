@@ -10,7 +10,12 @@ from albedo_proxy import Route, open_socket
 
 
 class HTTPConnection(http.client.HTTPConnection):
-    def __init__(self, *args: Any, route: Route | None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,  # noqa: ANN401
+        route: Route | None,
+        **kwargs: Any,  # noqa: ANN401
+    ) -> None:
         super().__init__(*args, **kwargs)
         self.route = route
 
@@ -44,7 +49,7 @@ class _Handler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
 
 def urlopen(
     request: urllib.request.Request, route: Route | None, timeout: float
-) -> Any:
+) -> http.client.HTTPResponse:
     """urlopen through route, redirects included, ignoring *_proxy variables."""
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), _Handler(route)

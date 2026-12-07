@@ -5,18 +5,20 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
+from collections.abc import Callable, Iterable
+from typing import Any
 
-from harness import Albedo, Provider, operation_id, python, text
+from harness import Albedo, Provider, Reply, operation_id, python, text
 
 
-def contents(item):
+def contents(item: dict[str, Any]) -> str:
     content = item.get("content", "")
     if isinstance(content, str):
         return content
     return " ".join(part.get("text", "") for part in content if isinstance(part, dict))
 
 
-def script(request):
+def script(request: dict[str, Any]) -> Reply:
     inputs = request.get("messages", request.get("input", []))
     user = next(
         (contents(item) for item in reversed(inputs) if item.get("role") == "user"), ""
@@ -67,11 +69,17 @@ def script(request):
 
 
 class IntegrationScenario(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-    def app_for(self, protocol, *, prepare=None, providers=None):
+    def app_for(
+        self,
+        protocol: str,
+        *,
+        prepare: Callable[[Albedo], Any] | None = None,
+        providers: dict[str, Any] | None = None,
+    ) -> Albedo:
         app = Albedo(
             self.provider, protocol=protocol, prepare=prepare, providers=providers
         )
@@ -79,11 +87,11 @@ class IntegrationScenario(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app
 
-    def read(self, app, path):
+    def read(self, app: Albedo, path: str) -> Any:
         with app.api(path) as response:
             return json.load(response)
 
-    def change(self, app, session, fields):
+    def change(self, app: Albedo, session: str, fields: dict[str, Any]) -> Any:
         with app.api(f"/sessions/{session}/configuration") as response:
             response.read()
             etag = response.headers["ETag"]
@@ -102,7 +110,7 @@ class IntegrationScenario(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def history(self, app, session):
+    def history(self, app: Albedo, session: str) -> list[dict[str, Any]]:
         page = app.history(session)
         entries = page["items"]
         while page["older"]:
@@ -116,16 +124,18 @@ class IntegrationScenario(unittest.TestCase):
             entries = page["items"] + entries
         return entries
 
-    def entry_text(self, entry):
+    def entry_text(self, entry: dict[str, Any]) -> str:
         return "".join(
             part["text"] for part in entry["content"] if part["kind"] == "text"
         )
 
-    def send(self, app, session, message):
+    def send(self, app: Albedo, session: str, message: str) -> None:
         app.prompt(session, message).close()
         app.idle(session, timeout=90)
 
-    def settings(self, app, protocol, active="alpha", **models):
+    def settings(
+        self, app: Albedo, protocol: str, active: str = "alpha", **models: str
+    ) -> None:
         other = "responses" if protocol == "chat_completions" else "chat_completions"
         configured = {
             "alpha": ("alpha-2", models.get("alpha", "fixture-alpha"), protocol),
@@ -145,7 +155,7 @@ class IntegrationScenario(unittest.TestCase):
             json.dumps({"active": active, "providers": providers})
         )
 
-    def default_session(self, app):
+    def default_session(self, app: Albedo) -> str:
         identity = operation_id()
         with app.api(
             f"/sessions/{identity}",
@@ -156,16 +166,18 @@ class IntegrationScenario(unittest.TestCase):
             self.assertEqual(json.load(response)["id"], identity)
         return identity
 
-    def records(self, start):
+    def records(self, start: int) -> list[dict[str, Any]]:
         return self.provider.requests[start:]
 
-    def wait_for_request(self, start):
+    def wait_for_request(self, start: int) -> None:
         deadline = time.monotonic() + 15
         while len(self.provider.requests) <= start and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertGreater(len(self.provider.requests), start)
 
-    def assert_projected(self, record, protocol, users):
+    def assert_projected(
+        self, record: dict[str, Any], protocol: str, users: Iterable[str]
+    ) -> None:
         items = record["request"][
             "messages" if protocol == "chat_completions" else "input"
         ]
@@ -195,5 +207,5 @@ class IntegrationScenario(unittest.TestCase):
         self.assertTrue(any(call.startswith("fixture-call-") for call in calls))
         self.assertTrue(set(calls) & set(outputs))
 
-    def restart(self, app):
+    def restart(self, app: Albedo) -> None:
         app.restart(crash=True)

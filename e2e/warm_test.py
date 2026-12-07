@@ -30,11 +30,15 @@ import sqlite3
 import threading
 import time
 import unittest
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from harness import (
     LOOPBACK_REMOTE,
     Albedo,
     Provider,
+    Reply,
     exclusive,
     operation_id,
     python,
@@ -107,20 +111,20 @@ TIME_SCALE = 5
 RESTART_TIME_SCALE = 10
 
 
-def fast_seconds(seconds):
+def fast_seconds(seconds: float) -> float:
     return seconds / TIME_SCALE
 
 
-def release(gate):
+def release(gate: Path) -> None:
     wait_for(lambda: release_fifo(gate))
 
 
-def wait_for(predicate, timeout=30):
+def wait_for(predicate: Callable[[], Any], timeout: float = 30) -> Any:
     return wait_until(predicate, timeout, "warming never arrived")
 
 
 class WarmTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         # The child's turn blocks here until the test releases it, so the
         # parent sits idle on work that will wake it.
         self.gate = threading.Event()
@@ -141,7 +145,7 @@ class WarmTest(unittest.TestCase):
             },
         }
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_TEST_TIME_SCALE"] = "5"
             (app.home / "cache-ttl.json").write_text(json.dumps(CACHE_TTL))
             app.write_extensions(
@@ -157,7 +161,7 @@ class WarmTest(unittest.TestCase):
         # A failed test must not leave the scout's request blocked.
         self.addCleanup(self.gate.set)
 
-    def reply(self, request):
+    def reply(self, request: dict[str, Any]) -> Reply:
         sent = json.dumps(request)
         if TASK in sent:
             self.gate.wait(timeout=90)
@@ -166,30 +170,36 @@ class WarmTest(unittest.TestCase):
             return python(self.job_code)
         return text("orchestrator reply", usage=PARENT_USAGE)
 
-    def api(self, path, body=None, method=None):
+    def api(
+        self,
+        path: str,
+        body: dict[str, Any] | None = None,
+        method: str | None = None,
+    ) -> Any:
         with self.app.api(path, body, method=method) as response:
             return json.load(response)
 
-    def requests(self, fragment):
+    def requests(self, fragment: str) -> list[dict[str, Any]]:
         return [
             record["request"]
             for record in self.provider.requests
             if fragment in record["path"]
         ]
 
-    def pings(self, session_requests):
+    def pings(self, session_requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [
             request
             for request in session_requests
             if request.get("max_output_tokens") == PING_TOKENS
         ]
 
-    def rows(self, session):
+    def rows(self, session: str) -> list[dict[str, Any]]:
         with self.app.api(f"/sessions/{session}/requests") as response:
             return json.load(response)["items"]
 
-    def history(self, session):
-        items, after = [], 0
+    def history(self, session: str) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        after = 0
         while True:
             with self.app.api(
                 f"/sessions/{session}/history?after={after}&limit=100"
@@ -200,7 +210,7 @@ class WarmTest(unittest.TestCase):
                 return items
             after = items[-1]["position"]
 
-    def spawn(self, parent, task):
+    def spawn(self, parent: str, task: str) -> str:
         """The parent's scout, started on `task`."""
         child = operation_id()
         self.app.api(
@@ -219,7 +229,7 @@ class WarmTest(unittest.TestCase):
         ).close()
         return child
 
-    def swarm(self, parent=None):
+    def swarm(self, parent: str | None = None) -> tuple[str, str]:
         """A parent whose turn has run while its scout is still working."""
         parent = parent or self.app.session(name="warm test")
         child = self.spawn(parent, TASK)
@@ -228,7 +238,7 @@ class WarmTest(unittest.TestCase):
         self.app.idle(parent)
         return parent, child
 
-    def job_gate(self, service, remote=False):
+    def job_gate(self, service: bool, remote: bool = False) -> Path:
         """The fifo a job started by `self.job_code` runs until. A remote job
         runs on a loopback host: the parent's kernel cannot list it, only hear
         its remote kernel count it."""
@@ -255,7 +265,7 @@ job.id"""
         self.addCleanup(release_fifo, gate)
         return gate
 
-    def job(self, service, remote=False):
+    def job(self, service: bool, remote: bool = False) -> tuple[str, Path]:
         """A parent whose turn started a job that runs until released, and
         then went idle waiting on it."""
         gate = self.job_gate(service, remote)
@@ -264,7 +274,7 @@ job.id"""
         self.app.idle(parent)
         return parent, gate
 
-    def turns(self, fragment):
+    def turns(self, fragment: str) -> list[dict[str, Any]]:
         return [
             request
             for request in self.requests(fragment)
@@ -273,7 +283,7 @@ job.id"""
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
-    def test_the_warmer_survives_a_kernel_restart_and_ends_when_disabled(self):
+    def test_the_warmer_survives_a_kernel_restart_and_ends_when_disabled(self) -> None:
         # The warm worker is a BEAM process, so no pid records it; its
         # pings are the observable effect. A kernel restart drops the
         # kernel and keeps the composition, so pings must continue.
@@ -331,12 +341,12 @@ job.id"""
             self.pings(self.requests("/parent/")),
         )
 
-    def settle_pings(self, parent, turn):
+    def settle_pings(self, parent: str, turn: dict[str, Any]) -> None:
         """Wait until `turn` has had its two pings and every ping's request
         row is written, so none still holds the session."""
         ping = {**turn, "max_output_tokens": PING_TOKENS}
 
-        def settled():
+        def settled() -> bool:
             pings = self.pings(self.requests("/parent/"))
             rows = self.rows(parent)
             background = [row for row in rows if row["kind"] == "background"]
@@ -346,7 +356,9 @@ job.id"""
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
-    def test_a_submit_during_warming_answers_and_warming_ends_with_the_children(self):
+    def test_a_submit_during_warming_answers_and_warming_ends_with_the_children(
+        self,
+    ) -> None:
         parent, child = self.swarm()
 
         first = wait_for(lambda: self.pings(self.requests("/parent/")) or None)
@@ -381,7 +393,7 @@ job.id"""
                 [{**repeated, "max_output_tokens": PING_TOKENS} for repeated in turns],
             )
 
-    def assert_warm_until_the_job_ends(self, remote):
+    def assert_warm_until_the_job_ends(self, remote: bool) -> None:
         parent, gate = self.job(service=False, remote=remote)
         before = self.history(parent)
         pings = wait_for(lambda: self.pings(self.requests("/parent/")) or None)
@@ -428,17 +440,17 @@ job.id"""
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
-    def test_a_running_job_keeps_the_cache_warm_until_it_finishes(self):
+    def test_a_running_job_keeps_the_cache_warm_until_it_finishes(self) -> None:
         self.assert_warm_until_the_job_ends(remote=False)
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
-    def test_a_remote_job_keeps_the_cache_warm_until_it_finishes(self):
+    def test_a_remote_job_keeps_the_cache_warm_until_it_finishes(self) -> None:
         self.assert_warm_until_the_job_ends(remote=True)
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
-    def test_a_remote_service_job_does_not_keep_the_cache_warm(self):
+    def test_a_remote_service_job_does_not_keep_the_cache_warm(self) -> None:
         # The remote kernel counts the jobs its session awaits; a service is
         # not one of them.
         parent, _ = self.job(service=True, remote=True)
@@ -448,7 +460,7 @@ job.id"""
 
     # exclusive: writes daemon-wide cache TTL and warmer settings, restarts
     @exclusive
-    def test_a_restart_keeps_warming_a_session_waiting_on_a_job(self):
+    def test_a_restart_keeps_warming_a_session_waiting_on_a_job(self) -> None:
         (self.app.home / "cache-ttl.json").write_text(json.dumps(RESTART_TTL))
         parent, gate = self.job(service=False)
         turn = self.turns("/parent/")[-1]
@@ -459,7 +471,7 @@ job.id"""
         )
         before = len(self.provider.requests)
 
-        def pings():
+        def pings() -> list[dict[str, Any]]:
             return self.pings(
                 [
                     record["request"]
@@ -491,7 +503,7 @@ job.id"""
 
     # exclusive: shortens the daemon's idle and unload limits, restarts
     @exclusive
-    def test_a_parent_waiting_on_its_child_keeps_warming_once_released(self):
+    def test_a_parent_waiting_on_its_child_keeps_warming_once_released(self) -> None:
         (self.app.home / "cache-ttl.json").write_text(json.dumps(RESTART_TTL))
         self.app.restart(
             prepare=lambda app: app.env.update(
@@ -502,7 +514,7 @@ job.id"""
         )
         parent, child = self.swarm()
 
-        def released():
+        def released() -> bool:
             with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
                 return not database.execute(
                     "SELECT pid FROM kernel_links WHERE session=?", (parent,)

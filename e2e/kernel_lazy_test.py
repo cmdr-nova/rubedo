@@ -5,11 +5,14 @@ import subprocess
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     exclusive,
     exclusive_class,
     has_note,
@@ -23,7 +26,7 @@ from kernel_support import editable_daemon
 IDLE_SECONDS = 2
 
 
-def kernels(home):
+def kernels(home: Path) -> list[int]:
     """Pids of the kernels whose run directory is under this daemon's home."""
     listing = subprocess.run(
         ["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True
@@ -35,7 +38,7 @@ def kernels(home):
     ]
 
 
-def wait_until(predicate, timeout=20):
+def wait_until(predicate: Callable[[], object], timeout: float = 20) -> object:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -44,7 +47,7 @@ def wait_until(predicate, timeout=20):
     return predicate()
 
 
-def inputs(record):
+def inputs(record: dict[str, Any]) -> list[dict[str, Any]]:
     return record["request"]["input"]
 
 
@@ -56,15 +59,15 @@ class KernelLazyTests(unittest.TestCase):
     launch_waiting: Path
     launch_release: int
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.model_gate = threading.Event()
         self.model_waiting = threading.Event()
-        self.cells = {}
-        self.follow = {}
-        self.call_id = None
-        self.cell_timeout_ms = None
+        self.cells: dict[str, str] = {}
+        self.follow: dict[str, list[tuple[bool, str]]] = {}
+        self.call_id: str | None = None
+        self.cell_timeout_ms: int | None = None
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             prompt = prompt_text(request)
             if last.get("role") == "user" and not is_note(last):
@@ -95,8 +98,13 @@ class KernelLazyTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-    def start(self, slow_marker=None, crash_marker=None, **env):
-        def prepare(app):
+    def start(
+        self,
+        slow_marker: Path | None = None,
+        crash_marker: Path | None = None,
+        **env: str,
+    ) -> Albedo:
+        def prepare(app: Albedo) -> None:
             # The spare pool stays off unless a test asks for it: the edited
             # kernel scripts below run only in a kernel booted cold, and the
             # idle reap counts kernel processes.
@@ -134,11 +142,11 @@ class KernelLazyTests(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app
 
-    def turn(self, app, session, prompt):
+    def turn(self, app: Albedo, session: str, prompt: str) -> None:
         app.prompt(session, prompt).close()
         app.idle(session)
 
-    def test_text_turns_and_model_waits_hold_no_kernel(self):
+    def test_text_turns_and_model_waits_hold_no_kernel(self) -> None:
         app = self.start()
         existing = set(kernels(app.home))
         session = app.session()
@@ -198,7 +206,7 @@ class KernelLazyTests(unittest.TestCase):
 
     # exclusive: boots with the sweep's idle release pushed back
     @exclusive
-    def test_a_watched_session_still_releases_its_idle_kernel(self):
+    def test_a_watched_session_still_releases_its_idle_kernel(self) -> None:
         # An open TUI or web view streams the session; a turn ending while it
         # watches still starts the idle wait. The sweep's own idle release is
         # pushed past the test so only that wait can release.
@@ -220,7 +228,7 @@ class KernelLazyTests(unittest.TestCase):
         self.assertFalse(stream.isclosed())
         self.assertTrue((app.home / "kernels" / f"{session}.state").exists())
 
-    def test_a_kernel_whose_workspace_was_removed_is_still_released(self):
+    def test_a_kernel_whose_workspace_was_removed_is_still_released(self) -> None:
         # A worktree deleted under an idle session: saving the namespace
         # before the release must not need the kernel's working directory.
         app = self.start()
@@ -238,14 +246,14 @@ class KernelLazyTests(unittest.TestCase):
 
     # exclusive: boots with a kernel budget of 0
     @exclusive
-    def test_a_restore_with_no_variables_says_nothing_unless_it_lost_one(self):
+    def test_a_restore_with_no_variables_says_nothing_unless_it_lost_one(self) -> None:
         # Pressed (a budget of 0), so the idle sweep releases the kernel that
         # holds a generator it cannot save; unpressed it would keep that kernel.
         app = self.start(ALBEDO_KERNEL_BUDGET_MB="0")
         existing = set(kernels(app.home))
         session = app.session()
 
-        def released_then(prompt, code):
+        def released_then(prompt: str, code: str) -> list[str]:
             self.assertTrue(
                 wait_until(lambda: not set(kernels(app.home)) - existing),
                 "idle kernel outlived its limit",
@@ -271,7 +279,7 @@ class KernelLazyTests(unittest.TestCase):
 
     # exclusive: boots an edited kernel bundle
     @exclusive
-    def test_interrupt_while_the_kernel_starts_runs_no_cell(self):
+    def test_interrupt_while_the_kernel_starts_runs_no_cell(self) -> None:
         slow = Path("/tmp") / f"albedo-slow-{time.monotonic_ns()}"
         self.addCleanup(lambda: slow.unlink(missing_ok=True))
         app = self.start(slow_marker=slow)
@@ -295,7 +303,7 @@ class KernelLazyTests(unittest.TestCase):
             },
         ).close()
 
-        def receipt():
+        def receipt() -> dict[str, Any]:
             with app.api(f"/sessions/{session}/inputs/{input_id}") as response:
                 return json.load(response).get("turn") or {}
 
@@ -323,7 +331,7 @@ class KernelLazyTests(unittest.TestCase):
 
     # exclusive: boots with the spare pool on
     @exclusive
-    def test_a_long_model_wait_mid_turn_releases_and_restores_the_kernel(self):
+    def test_a_long_model_wait_mid_turn_releases_and_restores_the_kernel(self) -> None:
         # A zero memory budget is constant pressure, under which a long model
         # wait releases the kernel; the time scale makes the 3 s rest 30 ms.
         app = self.start(ALBEDO_KERNEL_BUDGET_MB="0", ALBEDO_KERNEL_SPARES="1")
@@ -358,7 +366,7 @@ class KernelLazyTests(unittest.TestCase):
             (False, "print('again', answer)"),
         ]
 
-        def kernel_state():
+        def kernel_state() -> str:
             with app.api(f"/sessions/{session}?tail=0") as response:
                 return json.load(response)["kernel"]["state"]
 
@@ -395,7 +403,9 @@ class KernelLazyTests(unittest.TestCase):
             outputs,
         )
 
-    def test_an_unsavable_value_keeps_the_kernel_during_model_and_idle_waits(self):
+    def test_an_unsavable_value_keeps_the_kernel_during_model_and_idle_waits(
+        self,
+    ) -> None:
         app = self.start()
         session = app.session()
         self.cells["keep a generator"] = (
@@ -427,7 +437,7 @@ class KernelLazyTests(unittest.TestCase):
 
     # exclusive: boots an edited kernel bundle
     @exclusive
-    def test_a_kernel_that_dies_while_starting_fails_only_its_call(self):
+    def test_a_kernel_that_dies_while_starting_fails_only_its_call(self) -> None:
         crash = Path("/tmp") / f"albedo-crash-{time.monotonic_ns()}"
         self.addCleanup(lambda: crash.unlink(missing_ok=True))
         app = self.start(crash_marker=crash)
@@ -453,7 +463,7 @@ class KernelLazyTests(unittest.TestCase):
             )
         )
 
-    def test_a_kernel_lost_mid_turn_is_replaced_at_the_next_call(self):
+    def test_a_kernel_lost_mid_turn_is_replaced_at_the_next_call(self) -> None:
         app = self.start()
         session = app.session()
         self.cells["die"] = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"

@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +44,9 @@ class OwnerChannel:
     ``ALBEDO_KERNEL_MEMORY_BYTES``.
     """
 
-    def __init__(self, modules, env: Mapping[str, str] | None = None):
+    def __init__(
+        self, modules: Sequence[str], env: Mapping[str, str] | None = None
+    ) -> None:
         self.workspace = tempfile.mkdtemp(prefix="albedo-owner-")
         self.process = subprocess.Popen(
             [sys.executable, "-u", str(KERNEL), json.dumps(modules)],
@@ -55,9 +57,9 @@ class OwnerChannel:
             cwd=self.workspace,
             env={**os.environ, **(env or {})},
         )
-        self.buffered = []
+        self.buffered: list[Frame] = []
 
-    def close(self):
+    def close(self) -> None:
         if self.process.poll() is None:
             self.send({"type": "shutdown"})
         self.process.wait(timeout=10)
@@ -69,13 +71,13 @@ class OwnerChannel:
         self.process.stderr.close()
         self.buffered.clear()
 
-    def send(self, message):
+    def send(self, message: Frame) -> None:
         data = json.dumps(message).encode()
         assert self.process.stdin is not None
         self.process.stdin.write(struct.pack(">I", len(data)) + data)
         self.process.stdin.flush()
 
-    def recv(self, timeout=30.0):
+    def recv(self, timeout: float = 30.0) -> Frame:
         assert self.process.stdout is not None
         # Local startup is ~70 ms, but a contended VM can delay a process for
         # much longer; the protocol has no useful progress frame before ready.
@@ -86,7 +88,7 @@ class OwnerChannel:
         assert size <= MAX_FRAME, "control frame exceeds the ceiling"
         return json.loads(self.read_exact(size))
 
-    def read_exact(self, size):
+    def read_exact(self, size: int) -> bytes:
         assert self.process.stdout is not None
         data = bytearray()
         while len(data) < size:
@@ -96,7 +98,9 @@ class OwnerChannel:
             data.extend(chunk)
         return bytes(data)
 
-    def wait_for(self, predicate, timeout=10.0):
+    def wait_for(
+        self, predicate: Callable[[Frame], Any], timeout: float = 10.0
+    ) -> Frame:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             for index, frame in enumerate(self.buffered):
@@ -107,14 +111,14 @@ class OwnerChannel:
             f"no matching frame; buffered: {[f.get('type') for f in self.buffered]}"
         )
 
-    def recv_reply(self, call_id):
+    def recv_reply(self, call_id: str) -> Frame:
         return self.wait_for(
             lambda f: (
                 f.get("id") == call_id and f["type"] in ("invoked", "introspected")
             )
         )
 
-    def invoke(self, call_id, **frame):
+    def invoke(self, call_id: str, **frame: Any) -> Frame:
         self.send({"type": "invoke", "id": call_id, **frame})
         return self.recv_reply(call_id)
 
@@ -130,10 +134,10 @@ class Kernel(OwnerChannel):
 
     def __init__(
         self,
-        modules=("run", "files"),
+        modules: Sequence[str] = ("run", "files"),
         env: Mapping[str, str] | None = None,
         host: Host | None = None,
-    ):
+    ) -> None:
         super().__init__(list(modules), env)
         self.host = host or (lambda method, args: None)
         self.cells = 0
@@ -147,7 +151,7 @@ class Kernel(OwnerChannel):
             self.answer(ready)
         self.pid = ready["pid"]
 
-    def execute(self, code: str, timeout: float = 30.0, **fields) -> Frame:
+    def execute(self, code: str, timeout: float = 30.0, **fields: Any) -> Frame:
         """Run `code` as one cell and return its done frame."""
         self.cells += 1
         cell = f"s/c{self.cells}"
@@ -182,6 +186,6 @@ class Kernel(OwnerChannel):
 
 
 class HostError(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code

@@ -18,10 +18,13 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     alive,
     before_note,
     exclusive,
@@ -38,10 +41,10 @@ IDLE_SECONDS = 1
 # exclusive: requires the daemon-wide idle-kernel timing knob
 @exclusive
 class KernelStateTests(unittest.TestCase):
-    def setUp(self):
-        self.cells = {}
+    def setUp(self) -> None:
+        self.cells: dict[str, str] = {}
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user":
                 prompt = before_note(latest_user(request))
                 if prompt in self.cells:
@@ -62,14 +65,14 @@ class KernelStateTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def state(self, session):
+    def state(self, session: str) -> Path:
         return self.app.home / "kernels" / f"{session}.state"
 
-    def turn(self, session, prompt):
+    def turn(self, session: str, prompt: str) -> None:
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
 
-    def released(self, session):
+    def released(self, session: str) -> None:
         """Wait for the pressed sweep to stop the session's kernel."""
         with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
             row = database.execute(
@@ -80,14 +83,16 @@ class KernelStateTests(unittest.TestCase):
             wait_until(lambda: not alive(row[0]), 15, "the kernel was not released")
         self.assertTrue(self.state(session).exists())
 
-    def outputs(self):
+    def outputs(self) -> str:
         return "".join(
             item.get("output", "")
             for item in self.provider.requests[-1]["request"]["input"]
         )
 
     @exclusive
-    def test_upgrade_recovers_source_and_preserves_the_original_after_checkpoint(self):
+    def test_upgrade_recovers_source_and_preserves_the_original_after_checkpoint(
+        self,
+    ) -> None:
         self.cells.update(
             {
                 "seed": (
@@ -121,9 +126,9 @@ class KernelStateTests(unittest.TestCase):
         tag = subprocess.check_output(
             [reader, "-c", "import sys; print(sys.implementation.cache_tag)"], text=True
         ).strip()
-        originals = {}
+        originals: dict[str, bytes] = {}
 
-        def upgrade(app):
+        def upgrade(app: Albedo) -> None:
             app.env["ALBEDO_KERNEL_PYTHON"] = reader
             app.env["ALBEDO_IDLE_SECONDS"] = "600"
             app.env["ALBEDO_KERNEL_BUDGET_MB"] = "1024"
@@ -169,8 +174,8 @@ class KernelStateTests(unittest.TestCase):
 
 @exclusive
 class KernelCheckpointTests(unittest.TestCase):
-    def test_resting_kernel_checkpoints_state_before_release(self):
-        def script(request):
+    def test_resting_kernel_checkpoints_state_before_release(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user":
                 prompt = before_note(latest_user(request))
                 if prompt == "remember":
@@ -211,8 +216,8 @@ class KernelCheckpointTests(unittest.TestCase):
 
     def test_cell_starting_during_resting_checkpoint_parks_instead_of_failing_busy(
         self,
-    ):
-        def script(request):
+    ) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user":
                 prompt = before_note(latest_user(request))
                 if prompt == "define slow":

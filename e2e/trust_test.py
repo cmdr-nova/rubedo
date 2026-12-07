@@ -5,8 +5,9 @@ NIX_SSL_CERT_FILE, which Nix's OpenSSL reads first."""
 import ast
 import json
 import unittest
+from typing import Any
 
-from harness import Albedo, Provider, python, text
+from harness import Albedo, Provider, Reply, python, text
 
 PROBE = (
     "import os, ssl\n"
@@ -18,14 +19,14 @@ PROBE = (
 )
 
 
-def reply(request):
+def reply(request: dict[str, Any]) -> Reply:
     if request["messages"][-1].get("role") == "user":
         return python(PROBE)
     return text("probed")
 
 
 class TrustTests(unittest.TestCase):
-    def test_kernel_openssl_reads_the_filtered_bundle(self):
+    def test_kernel_openssl_reads_the_filtered_bundle(self) -> None:
         provider = Provider(reply)
         self.addCleanup(provider.close)
         with Albedo(provider) as app:

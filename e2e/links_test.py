@@ -13,10 +13,14 @@ import subprocess
 import unittest
 import urllib.error
 import urllib.parse
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     conversation,
     exclusive,
     python,
@@ -27,10 +31,10 @@ from memory_support import memory_dir
 
 
 class LinkTests(unittest.TestCase):
-    def setUp(self):
-        self.cells = []
+    def setUp(self) -> None:
+        self.cells: list[str] = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
             return text("ok")
@@ -41,7 +45,7 @@ class LinkTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def cell(self, session, code):
+    def cell(self, session: str, code: str) -> dict[str, Any]:
         self.cells.append(code)
         self.app.prompt(session, "run it").close()
         self.app.idle(session)
@@ -55,12 +59,12 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(results[-1]["status"], "ok", results[-1])
         return results[-1]
 
-    def group(self, workspace):
+    def group(self, workspace: Path | str) -> dict[str, Any]:
         query = urllib.parse.urlencode({"workspace": str(workspace)})
         with self.app.api(f"/extensions/links/groups?{query}") as response:
             return json.load(response)
 
-    def merge(self, workspace, other):
+    def merge(self, workspace: Path | str, other: Path | str) -> dict[str, Any]:
         group = self.group(workspace)["configuration_resource"]
         other_group = self.group(other)["configuration_resource"]
         with self.app.api(
@@ -70,7 +74,7 @@ class LinkTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def unlink(self, workspace, member):
+    def unlink(self, workspace: Path | str, member: Path | str) -> dict[str, Any]:
         group = self.group(workspace)["configuration_resource"]
         with self.app.api(
             group["url"] + "&" + urllib.parse.urlencode({"member": str(member)}),
@@ -79,14 +83,14 @@ class LinkTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def next_request(self, session):
+    def next_request(self, session: str) -> tuple[str, str]:
         """The input and instructions of the session's next model request."""
         self.app.prompt(session, "hi").close()
         self.app.idle(session)
         request = self.provider.requests[-1]["request"]
         return json.dumps(conversation(request)), system_prompt(request)
 
-    def select(self, session, extensions):
+    def select(self, session: str, extensions: dict[str, bool]) -> dict[str, Any]:
         route = f"/sessions/{session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -99,10 +103,10 @@ class LinkTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def memory_file(self, workspace):
+    def memory_file(self, workspace: Path | str) -> Path:
         return memory_dir(self.app.home, str(workspace)) / "memory.md"
 
-    def test_linked_workspaces_read_each_other_and_write_their_own(self):
+    def test_linked_workspaces_read_each_other_and_write_their_own(self) -> None:
         laptop, server = self.app.root / "laptop", self.app.root / "server"
         laptop.mkdir()
         server.mkdir()
@@ -178,7 +182,9 @@ class LinkTests(unittest.TestCase):
         self.assertNotIn("ship the picker", alone["output"])
         self.assertTrue(self.memory_file(laptop).exists())
 
-    def test_open_sessions_in_the_group_are_told_with_the_memory_they_now_read(self):
+    def test_open_sessions_in_the_group_are_told_with_the_memory_they_now_read(
+        self,
+    ) -> None:
         laptop, server = self.app.root / "desk", self.app.root / "rack"
         laptop.mkdir()
         server.mkdir()
@@ -222,7 +228,9 @@ class LinkTests(unittest.TestCase):
         told, _ = self.next_request(beside)
         self.assertIn("The user unlinked " + str(laptop), told)
 
-    def test_the_memory_in_a_link_note_follows_each_session_s_own_extensions(self):
+    def test_the_memory_in_a_link_note_follows_each_session_s_own_extensions(
+        self,
+    ) -> None:
         laptop, server = self.app.root / "notebook", self.app.root / "tower"
         laptop.mkdir()
         server.mkdir()
@@ -246,7 +254,7 @@ class LinkTests(unittest.TestCase):
         self.assertIn("linked this workspace with " + str(laptop), told)
         self.assertNotIn("the cache key", told)
 
-    def make_worktree(self):
+    def make_worktree(self) -> tuple[Path, Path]:
         origin = self.app.workspace
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=origin, check=True)
         subprocess.run(
@@ -274,7 +282,9 @@ class LinkTests(unittest.TestCase):
         return origin, self.app.home / created["output"].strip()
 
     @exclusive
-    def test_a_loaded_worktree_session_hears_when_its_origin_group_changes(self):
+    def test_a_loaded_worktree_session_hears_when_its_origin_group_changes(
+        self,
+    ) -> None:
         origin, worktree = self.make_worktree()
         peer = self.app.root / "peer"
         peer.mkdir()
@@ -294,7 +304,7 @@ class LinkTests(unittest.TestCase):
         self.assertIn("The user unlinked " + str(peer), told)
 
     @exclusive
-    def test_managed_paths_edit_the_origin_group_with_its_validator(self):
+    def test_managed_paths_edit_the_origin_group_with_its_validator(self) -> None:
         origin, checkout = self.make_worktree()
         nested = checkout / "nested"
         nested.mkdir()
@@ -350,9 +360,9 @@ class LinkTests(unittest.TestCase):
             {str(peer), str(third)},
         )
 
-    def legacy_memberships(self, *groups):
+    def legacy_memberships(self, *groups: Sequence[Path | str]) -> None:
         # Seed rows produced by the old API while the daemon is stopped.
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             with sqlite3.connect(app.home / "albedo.sqlite") as db:
                 db.executemany(
                     "INSERT INTO workspace_links(workspace,grp) VALUES(?,?)",
@@ -366,7 +376,7 @@ class LinkTests(unittest.TestCase):
         self.app.restart(prepare=prepare)
 
     @exclusive
-    def test_legacy_conflict_preserves_both_groups_and_refuses_edits(self):
+    def test_legacy_conflict_preserves_both_groups_and_refuses_edits(self) -> None:
         origin, checkout = self.make_worktree()
         first, second, unrelated = (self.app.root / name for name in ("a", "b", "c"))
         for path in (first, second, unrelated):
@@ -400,7 +410,9 @@ class LinkTests(unittest.TestCase):
             )
 
     @exclusive
-    def test_recording_a_worktree_reconciles_a_preexisting_path_membership(self):
+    def test_recording_a_worktree_reconciles_a_preexisting_path_membership(
+        self,
+    ) -> None:
         origin, checkout = self.make_worktree()
         peer = self.app.root / "peer"
         peer.mkdir()
@@ -416,7 +428,7 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(resource["value"]["members"], [str(origin), str(peer)])
         self.assertNotEqual(resource["etag"], path_resource["etag"])
 
-    def test_a_link_is_refused_for_this_workspace_and_missing_folders(self):
+    def test_a_link_is_refused_for_this_workspace_and_missing_folders(self) -> None:
         workspace = self.app.root / "alone"
         workspace.mkdir()
         self.app.session(workspace)

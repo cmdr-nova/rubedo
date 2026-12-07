@@ -15,11 +15,14 @@ import ast
 import json
 import threading
 import unittest
+from collections.abc import Callable, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     daemon_resource,
     exclusive,
     exclusive_class,
@@ -118,12 +121,12 @@ FAILING = (
 class FakeSearch:
     """Answers /search with RESULTS and records what each request sent."""
 
-    def __init__(self):
-        self.requests = []
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str | None, dict[str, Any]]] = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
+            def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 owner.requests.append((self.path, self.headers["authorization"], body))
                 payload = json.dumps({"results": RESULTS, "id": "fixture"}).encode()
@@ -133,22 +136,22 @@ class FakeSearch:
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, *args, **kwargs):
+            def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def close(self):
+    def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
 
 
-def scripting(replies):
+def scripting(replies: list[Reply]) -> Callable[[dict[str, Any]], Reply]:
     """Answers each request with the next scripted reply."""
 
-    def reply(request):
+    def reply(request: dict[str, Any]) -> Reply:
         return replies.pop(0) if replies else text("done")
 
     return reply
@@ -156,17 +159,23 @@ def scripting(replies):
 
 @exclusive_class
 class PerplexityTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.search = daemon_resource("search", FakeSearch)
         self.search.requests.clear()
 
-    def start(self, replies, *, key=True, prepare=None):
+    def start(
+        self,
+        replies: Sequence[Reply],
+        *,
+        key: bool = True,
+        prepare: Callable[[Albedo], None] | None = None,
+    ) -> tuple[Albedo, Provider]:
         provider = Provider(
             scripting(list(replies)),
             catalog=AGENT_MODELS,
         )
         self.addCleanup(provider.close)
-        profile = {
+        profile: dict[str, Any] = {
             "extension": "perplexity",
             "baseUrl": provider.url,
             "model": MODEL,
@@ -175,7 +184,7 @@ class PerplexityTests(unittest.TestCase):
         if key:
             profile["apiKey"] = KEY
 
-        def offline(app):
+        def offline(app: Albedo) -> None:
             (app.home / "models.json").write_text(json.dumps(MODELS_DEV))
             app.write_extensions({"perplexity": {"searchEndpoint": self.search.url}})
             if prepare:
@@ -186,7 +195,9 @@ class PerplexityTests(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app, provider
 
-    def put_key(self, app, endpoint="https://api.perplexity.ai/v1"):
+    def put_key(
+        self, app: Albedo, endpoint: str = "https://api.perplexity.ai/v1"
+    ) -> str:
         """Saves a key account the way /login does, and returns its id."""
         account = operation_id()
         with app.api(
@@ -203,13 +214,13 @@ class PerplexityTests(unittest.TestCase):
         self.assertEqual(saved["kind"], "key")
         return account
 
-    def ask(self, app, prompt="hello"):
+    def ask(self, app: Albedo, prompt: str = "hello") -> str:
         session = app.session()
         app.prompt(session, prompt).close()
         app.idle(session)
         return session
 
-    def output(self, app, session):
+    def output(self, app: Albedo, session: str) -> str:
         """What the last python cell printed."""
         results = [
             json.loads(part["value"])
@@ -220,7 +231,7 @@ class PerplexityTests(unittest.TestCase):
         ]
         return results[-1]["output"]
 
-    def test_an_anthropic_model_gets_the_cap_its_agent_api_requires(self):
+    def test_an_anthropic_model_gets_the_cap_its_agent_api_requires(self) -> None:
         app, provider = self.start([text("capped")])
         # Perplexity answers 400 to an anthropic/* request without a cap, so
         # that family gets its model's published maximum instead.
@@ -246,8 +257,8 @@ class PerplexityTests(unittest.TestCase):
 
     # exclusive: the daemon environment and profile have no saved key
     @exclusive
-    def test_direct_environment_fallback_attributes_a_lasting_limit(self):
-        def prepare(app):
+    def test_direct_environment_fallback_attributes_a_lasting_limit(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.env["PERPLEXITY_API_KEY"] = "  environment-fixture-key  "
 
         app, provider = self.start([quota_error()], key=False, prepare=prepare)
@@ -294,8 +305,8 @@ class PerplexityTests(unittest.TestCase):
 
     # exclusive: prepares its own web-search settings
     @exclusive
-    def test_search_answers_with_the_search_apis_sources(self):
-        def prepare(app):
+    def test_search_answers_with_the_search_apis_sources(self) -> None:
+        def prepare(app: Albedo) -> None:
             (app.home / "models.json").write_text(json.dumps(MODELS_DEV))
             app.write_extensions(
                 {

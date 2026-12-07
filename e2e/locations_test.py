@@ -12,6 +12,7 @@ apps/albedo/test/albedo/session/workspace_move_test.gleam.
 import json
 import unittest
 import urllib.error
+from typing import Any
 
 from harness import Albedo
 
@@ -19,15 +20,15 @@ HOST = "albedo-e2e-nowhere"
 
 
 class LocationsTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.app = Albedo().__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def api(self, path, body=None, **options):
+    def api(self, path: str, body: Any = None, **options: Any) -> dict[str, Any]:
         with self.app.api(path, body, **options) as response:
             return json.load(response)
 
-    def move(self, session, workspace):
+    def move(self, session: str, workspace: str) -> dict[str, Any]:
         snapshot = self.api(f"/sessions/{session}?tail=0")
         resource = snapshot["configuration_resource"]
         return self.api(
@@ -37,7 +38,7 @@ class LocationsTest(unittest.TestCase):
             headers={"If-Match": resource["etag"]},
         )["session"]
 
-    def test_a_session_moves_to_a_remote_location_and_back(self):
+    def test_a_session_moves_to_a_remote_location_and_back(self) -> None:
         session = self.app.session()
         moved = self.move(session, f"{HOST}:/srv//app/")
         self.assertEqual(moved["workspace"], f"{HOST}:/srv/app")

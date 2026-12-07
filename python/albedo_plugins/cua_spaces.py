@@ -18,15 +18,18 @@ import struct
 import time
 import urllib.parse
 import warnings
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
-from typing import Any, Protocol, override
+from typing import TYPE_CHECKING, Any, Protocol, override
 
 from albedo_api import Record, check_timeout
 from albedo_api import nested_record as _record
 from albedo_ws import ConnectionClosed, SimpleWebSocketClient
+
+if TYPE_CHECKING:
+    from albedo_plugins.cua import CuaError as _CuaError
 
 CALL_TIMEOUT = 60.0
 DEFAULT_PACKAGE = "cua.env.v1"
@@ -76,14 +79,24 @@ GRPC_CODES = dict(
 )
 
 
-def _cua() -> Any:
+class _CuaModule(Protocol):
+    @property
+    def CuaError(self) -> type[_CuaError]: ...
+
+    @property
+    def attach_media(self) -> Callable[[bytes], str] | None: ...
+
+    def _section(self) -> dict[str, Any]: ...
+
+
+def _cua() -> _CuaModule:
     """The cua binding module. It imports this one, so it is looked up at call time."""
     from albedo_plugins import cua
 
     return cua
 
 
-def _error(message: str, *, code: str, **details: Any) -> Exception:
+def _error(message: str, *, code: str, **details: object) -> Exception:
     return _cua().CuaError(message, code=code, **details)
 
 
@@ -288,7 +301,7 @@ class _Schema:
             items.append(self._value(spec, 0, raw))
         return items
 
-    def _value(self, spec: _Field, wire: int, value: int | bytes) -> Any:
+    def _value(self, spec: _Field, wire: int, value: int | bytes) -> object:
         kind = spec.type
         if isinstance(value, int):
             if kind == BOOL:
@@ -350,7 +363,7 @@ class _Schema:
                     ) from error
         return bytes(out)
 
-    def _encode_field(self, spec: _Field, value: Any) -> bytes:
+    def _encode_field(self, spec: _Field, value: object) -> bytes:
         kind = spec.type
         if kind in _DELIMITED:
             if kind == MESSAGE:
@@ -375,16 +388,18 @@ class _Schema:
                 spec.number << 3 | (1 if struct.calcsize(fmt) == 8 else 5)
             ) + struct.pack(fmt, value)
         if kind == ENUM:
-            value = self._enum_number(spec.type_name, value)
-        elif kind in (SINT32, SINT64):
-            value = (value << 1) ^ (value >> 63)
+            encoded = self._enum_number(spec.type_name, value)
         elif kind == BOOL:
-            value = int(bool(value))
+            encoded = int(bool(value))
         elif not isinstance(value, int):
             raise TypeError(f"expected an int, got {type(value).__name__}")
-        return _varint(spec.number << 3) + _varint(value)
+        elif kind in (SINT32, SINT64):
+            encoded = (value << 1) ^ (value >> 63)
+        else:
+            encoded = value
+        return _varint(spec.number << 3) + _varint(encoded)
 
-    def _enum_number(self, type_name: str, value: Any) -> int:
+    def _enum_number(self, type_name: str, value: object) -> int:
         if isinstance(value, int):
             return value
         names = self.enums.get(type_name, {})
@@ -397,7 +412,7 @@ class _Schema:
         raise ValueError(f"{value!r} is not one of {', '.join(names)}")
 
 
-def _default(spec: _Field) -> Any:
+def _default(spec: _Field) -> object:
     if spec.type == STRING:
         return ""
     if spec.type == BYTES:
@@ -1051,7 +1066,7 @@ def normalize_url(target: str) -> str:
     return f"{parts.scheme}://{host}:{parts.port or DEFAULT_PORT}"
 
 
-def parse_computers(table: Any) -> dict[str, str]:
+def parse_computers(table: object) -> dict[str, str]:
     """The `cua.computers` table of extensions.json as normalized URLs by name."""
     if not isinstance(table, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in table.items()
@@ -1072,7 +1087,7 @@ def _configured() -> dict[str, str]:
     return parse_computers(_cua()._section().get("computers") or {})
 
 
-def _space_ref(space: Any) -> str:
+def _space_ref(space: Space | str) -> str:
     if isinstance(space, Space):
         return space.id
     text = str(space)
@@ -1145,8 +1160,8 @@ class Space(Record):
         request: Mapping[str, Any] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **fields: Any,
-    ) -> Any:
+        **fields: object,
+    ) -> Any:  # noqa: ANN401
         """Call any cua.env.v1 RPC (`'ComputerService/Screenshot'`) with proto
         field names."""
         answers = await self._reach().call(
@@ -1507,8 +1522,8 @@ class Computer(Record):
         request: Mapping[str, Any] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-        **fields: Any,
-    ) -> Any:
+        **fields: object,
+    ) -> Any:  # noqa: ANN401
         """Call any cua.env.v1 RPC on the computer itself (its own desktop,
         shell and host services)."""
         answers = await self._endpoint.call(

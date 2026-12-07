@@ -27,7 +27,7 @@ import albedo_shims
 
 @unittest.skipUnless(shutil.which("nix"), "needs nix for its flag table")
 class RewriteTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.workspace = Path(scratch.name).resolve() / "ws"
@@ -52,7 +52,7 @@ class RewriteTest(unittest.TestCase):
         lock = str(self.workspace / "flake.lock")
         return " ".join(result[0]).replace(lock, "LOCK")
 
-    def test_the_workspace_lock_is_written_only_for_the_workspace_flake(self):
+    def test_the_workspace_lock_is_written_only_for_the_workspace_flake(self) -> None:
         cases = {
             "build": "build --output-lock-file LOCK REF",
             "-L build .#x": "-L build --output-lock-file LOCK REF#x",
@@ -75,7 +75,7 @@ class RewriteTest(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(self.rewrite(line), expected)
 
-    def test_commands_that_name_no_local_flake_are_left_alone(self):
+    def test_commands_that_name_no_local_flake_are_left_alone(self) -> None:
         for line in [
             "build nixpkgs#hello",
             "eval --expr 1",
@@ -88,7 +88,7 @@ class RewriteTest(unittest.TestCase):
             with self.subTest(line):
                 self.assertIsNone(self.rewrite(line))
 
-    def test_the_formatter_runs_from_the_commit_at_the_flake_root(self):
+    def test_the_formatter_runs_from_the_commit_at_the_flake_root(self) -> None:
         command = self.read("fmt --impure src")
         result = albedo_nix.rewritten(command, self.workspace)
         assert result is not None
@@ -107,18 +107,18 @@ class RewriteTest(unittest.TestCase):
         )
         self.assertEqual(environment, {"PRJ_ROOT": str(self.workspace)})
 
-    def test_committing_a_lock_into_the_main_checkout_is_refused(self):
+    def test_committing_a_lock_into_the_main_checkout_is_refused(self) -> None:
         with self.assertRaises(albedo_nix.NixError):
             self.rewrite("flake lock --commit-lock-file")
 
-    def test_unknown_commands_and_flags_go_to_nix_to_refuse(self):
+    def test_unknown_commands_and_flags_go_to_nix_to_refuse(self) -> None:
         for line in ["frobnicate .", "build --frobnicate"]:
             with self.subTest(line), self.assertRaises(albedo_nix.Unreadable):
                 self.read(line)
 
 
 class CommandNamesTest(unittest.TestCase):
-    def test_an_advertised_name_takes_priority_over_its_alias(self):
+    def test_an_advertised_name_takes_priority_over_its_alias(self) -> None:
         leaf = albedo_nix.FlagTable(flags={}, short={}, args=[], commands={})
         table: albedo_nix.FlagTable = {
             **leaf,
@@ -132,7 +132,9 @@ class CommandNamesTest(unittest.TestCase):
             with self.subTest(words):
                 self.assertEqual(albedo_nix.read(words, table).path, words)
 
-    def test_known_aliases_work_when_only_the_alternate_paths_are_advertised(self):
+    def test_known_aliases_work_when_only_the_alternate_paths_are_advertised(
+        self,
+    ) -> None:
         install = albedo_nix.FlagTable(
             flags={}, short={}, args=["installables"], commands={}
         )
@@ -159,7 +161,7 @@ class CommandNamesTest(unittest.TestCase):
 
 
 class ShimProcessTest(unittest.TestCase):
-    def test_symlinked_home_and_second_shim_reach_real_nix_once(self):
+    def test_symlinked_home_and_second_shim_reach_real_nix_once(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             first, second, real = (
@@ -215,7 +217,7 @@ class ShimProcessTest(unittest.TestCase):
             self.assertIn("REAL-NIX --version", result.stdout)
             self.assertEqual(launches.read_text(), "x")
 
-    def test_a_timed_out_helper_does_not_leave_its_child_running(self):
+    def test_a_timed_out_helper_does_not_leave_its_child_running(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             pidfile = Path(temporary) / "pids"
             script = (
@@ -262,7 +264,7 @@ class ShimProcessTest(unittest.TestCase):
 
 
 class ExportTest(unittest.TestCase):
-    def test_exports_are_the_scripts_own(self):
+    def test_exports_are_the_scripts_own(self) -> None:
         script = (
             'nix_saved_PATH="$PATH"\n'
             "PATH=''\n"
@@ -283,7 +285,7 @@ class ExportTest(unittest.TestCase):
 
 
 class DeltaTest(unittest.TestCase):
-    def test_a_matching_value_is_kept_only_when_the_shell_provides_it(self):
+    def test_a_matching_value_is_kept_only_when_the_shell_provides_it(self) -> None:
         change = albedo_nix.delta(
             {"CGO_ENABLED": "1", "TERM": "xterm"},
             {"CGO_ENABLED": "1", "TERM": "xterm"},
@@ -324,7 +326,7 @@ JSON
 cat <<'RC'
 """
 
-    def test_a_capture_inside_the_shell_still_carries_its_exports(self):
+    def test_a_capture_inside_the_shell_still_carries_its_exports(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             fake = Path(scratch, "nix")
             fake.write_text(self.FAKE + self.SCRIPT + "RC\n")

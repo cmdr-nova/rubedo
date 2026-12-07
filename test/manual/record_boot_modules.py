@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
@@ -20,7 +21,7 @@ from harness import Albedo, Daemon, Provider, text  # noqa: E402
 from inspect_support import Inspection  # noqa: E402
 
 
-def loaded(app):
+def loaded(app: Any) -> set[str]:
     return set(
         json.loads(
             Inspection(app).evaluate(
@@ -31,7 +32,7 @@ def loaded(app):
     )
 
 
-def record(protocol):
+def record(protocol: str) -> tuple[set[str], set[str]]:
     daemon = Daemon("boot-modules")
     # A standby would have loaded more than the boot itself does.
     daemon.env.update(ALBEDO_INSPECT="1", ALBEDO_PRELOAD="0", ALBEDO_STANDBY="0")
@@ -63,7 +64,7 @@ def record(protocol):
             raise AssertionError(remaining)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--output", type=Path, default=ROOT / "apps/albedo/priv/boot-modules.txt"

@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from inspect_support import Inspection, inspection_node  # noqa: E402
 from manual.agent_density import linux_home, processes  # noqa: E402
 
 
-def tree(app, *, others=False):
+def tree(app: Any, *, others: bool = False) -> list[dict[str, Any]]:
     items = processes(app, others)
     items.extend(
         {"pid": command.pid, "kind": "cli"}
@@ -58,7 +59,7 @@ def tree(app, *, others=False):
     return items
 
 
-def exited(pid):
+def exited(pid: int) -> bool:
     """Whether a process has exited: gone, or a zombie awaiting its reaper."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
@@ -73,7 +74,11 @@ def exited(pid):
 STOP_SETTLE_SECONDS = 10
 
 
-def exited_kernels(kernels, measured, has_exited):
+def exited_kernels(
+    kernels: Mapping[str, int],
+    measured: set[int],
+    has_exited: Callable[[int], bool],
+) -> list[int]:
     """Held kernels that have exited, which a release is still stopping.
 
     The daemon reports a kernel as held until the stop that releases it
@@ -90,7 +95,9 @@ def exited_kernels(kernels, measured, has_exited):
     return stopping
 
 
-def split(items):
+def split(
+    items: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The gated tree, and the daemon's other descendants (helpers, jobs)."""
     other = [item["kind"].startswith("other:") for item in items]
     return (
@@ -99,14 +106,14 @@ def split(items):
     )
 
 
-def uss_by_kind(items):
-    kinds = {}
+def uss_by_kind(items: list[dict[str, Any]]) -> dict[str, int]:
+    kinds: dict[str, int] = {}
     for item in items:
         kinds[item["kind"]] = kinds.get(item["kind"], 0) + item["uss"]
     return kinds
 
 
-def dump_smaps(directory, items):
+def dump_smaps(directory: Path, items: list[dict[str, Any]]) -> None:
     """Diagnostic: each measured process's smaps, numbered by checkpoint."""
     directory.mkdir(parents=True, exist_ok=True)
     count = len(list(directory.iterdir()))
@@ -123,7 +130,7 @@ LIBC = ctypes.CDLL(None, use_errno=True)
 
 
 @functools.cache
-def write_shim():
+def write_shim() -> Path:
     """writes_shim.c built once per run, for LD_PRELOAD."""
     directory = Path(tempfile.mkdtemp(prefix="albedo-perf-shim-"))
     library = directory / "writes_shim.so"
@@ -143,7 +150,7 @@ def write_shim():
     return library
 
 
-def proc_io(pid):
+def proc_io(pid: int | str) -> dict[str, int] | None:
     """A process's /proc/<pid>/io counters, or None once it is gone or while
     it is unreadable (mid-exec of a program with other credentials); its
     bytes reach its parent when it is reaped."""
@@ -179,7 +186,7 @@ class Writes:
     SLOT = struct.Struct("=QQQQQ216s")
     SLOTS = 2048
 
-    def __init__(self):
+    def __init__(self) -> None:
         # tmpfs: the table is written through a shared mapping, which on a
         # disk-backed file would count as the tree's own writes.
         handle, name = tempfile.mkstemp(
@@ -192,11 +199,11 @@ class Writes:
         self.env = {"LD_PRELOAD": str(write_shim()), "ALBEDO_PERF_WRITES": name}
         # The fixture, once attach() has a booted daemon to count.
         self.app: Any = None
-        self.seen = {}
+        self.seen: dict[int, tuple[int, dict[str, int]]] = {}
         self.departed = {"write_bytes": 0, "cancelled_write_bytes": 0}
         self.lock = threading.Lock()
 
-    def attach(self, app):
+    def attach(self, app: Any) -> None:
         """Start counting for a booted daemon whose home accounts writes."""
         self.app = app
         calibration = app.root / "write-calibration"
@@ -217,7 +224,7 @@ class Writes:
             )
         self.sample()
 
-    def ours(self):
+    def ours(self) -> dict[int, int]:
         """Pid to parent pid for every process of the measured tree."""
         parents, names = {}, {}
         for entry in os.scandir("/proc"):
@@ -236,10 +243,11 @@ class Writes:
             for pid, name in names.items()
             if name.startswith("albedo-") and linux_home(pid) == str(self.app.home)
         )
-        children = {}
+        children: dict[int, list[int]] = {}
         for pid, parent in parents.items():
             children.setdefault(parent, []).append(pid)
-        found, frontier = set(), list(roots)
+        found: set[int] = set()
+        frontier = list(roots)
         while frontier:
             pid = frontier.pop()
             if pid in found or pid not in parents:
@@ -248,9 +256,9 @@ class Writes:
             frontier.extend(children.get(pid, []))
         return {pid: parents[pid] for pid in found}
 
-    def sample(self):
+    def sample(self) -> dict[str, int]:
         with self.lock:
-            current = {}
+            current: dict[int, tuple[int, dict[str, int]]] = {}
             for pid, parent in self.ours().items():
                 counters = proc_io(pid)
                 if counters is not None:
@@ -268,10 +276,10 @@ class Writes:
             totals["written"] = totals["write_bytes"] - totals["cancelled_write_bytes"]
             return totals
 
-    def files(self):
+    def files(self) -> dict[str, int]:
         """Bytes written per file, by path relative to the fixture root."""
         app = self.app
-        inodes = {}
+        inodes: dict[tuple[int, int], Path] = {}
         for directory, _, names in os.walk(app.root):
             for name in names:
                 path = Path(directory, name)
@@ -281,7 +289,7 @@ class Writes:
                     continue
                 inodes[(info.st_dev, info.st_ino)] = path
         data = self.table.read_bytes()
-        result = {}
+        result: dict[str, int] = {}
         for offset in range(0, len(data), self.SLOT.size):
             key, size, _, device, inode, raw = self.SLOT.unpack_from(data, offset)
             if not key or not size:
@@ -295,7 +303,7 @@ class Writes:
             result[name] = result.get(name, 0) + size
         return result
 
-    def backfilled(self, timeout=60):
+    def backfilled(self, timeout: float = 60) -> None:
         """Wait until the store's checkpoint worker has copied every WAL frame
         into the database, read from the wal-index in -shm: the backfilled
         frame count (nBackfill) equals the last committed frame (mxFrame).
@@ -315,7 +323,7 @@ class Writes:
                 raise AssertionError(f"WAL not backfilled after {timeout} s")
             time.sleep(0.1)
 
-    def flush(self):
+    def flush(self) -> None:
         """Write back the home filesystem's dirty pages (syncfs)."""
         handle = os.open(self.app.home, os.O_RDONLY)
         try:
@@ -324,7 +332,7 @@ class Writes:
         finally:
             os.close(handle)
 
-    def close(self):
+    def close(self) -> None:
         self.table.unlink(missing_ok=True)
 
 
@@ -334,7 +342,7 @@ class Probe:
 
     MARK = "<<albedo-perf-end>>"
 
-    def __init__(self, app):
+    def __init__(self, app: Any) -> None:
         source = Path(__file__).with_name("albedo_perf_probe.erl")
         Inspection(app, source)  # compiles the probe into app.root
         node = inspection_node(app.home, app.daemon._pid)
@@ -372,7 +380,7 @@ class Probe:
         )
         self.lock = threading.Lock()
 
-    def call_json(self, function):
+    def call_json(self, function: str) -> Any:
         assert self.process.stdin and self.process.stdout
         with self.lock:
             self.process.stdin.write(function + "\n")
@@ -387,7 +395,7 @@ class Probe:
             raise AssertionError(f"probe {function} failed: {output}")
         return json.loads(output)
 
-    def close(self):
+    def close(self) -> None:
         if self.process.stdin:
             self.process.stdin.close()
         try:
@@ -398,7 +406,7 @@ class Probe:
 
 
 class Measurement:
-    def __init__(self, app, writes):
+    def __init__(self, app: Any, writes: Writes) -> None:
         self.app = app
         self.writes = writes
         writes.attach(app)
@@ -406,10 +414,10 @@ class Measurement:
         self.probe.call_json("start")
         self.peak_pss = 0
         self.peak_uss = 0
-        self.peak_kinds = {}
-        self.at_peak = {}
+        self.peak_kinds: dict[str, int] = {}
+        self.at_peak: dict[str, int] = {}
         self.samples = 0
-        self.errors = []
+        self.errors: list[str] = []
         self.done = threading.Event()
         self.lock = threading.Lock()
         self.thread = threading.Thread(target=self.sample, daemon=True)
@@ -419,7 +427,7 @@ class Measurement:
         self.write_thread = threading.Thread(target=self.sample_writes, daemon=True)
         self.write_thread.start()
 
-    def sample_writes(self):
+    def sample_writes(self) -> None:
         # Often enough to see a reparented helper before it exits.
         while not self.done.wait(0.5):
             try:
@@ -428,7 +436,7 @@ class Measurement:
                 self.errors.append(str(error))
                 return
 
-    def sample(self):
+    def sample(self) -> None:
         while not self.done.is_set():
             started = time.monotonic()
             try:
@@ -450,7 +458,7 @@ class Measurement:
                 return
             self.done.wait(max(0, 0.05 - (time.monotonic() - started)))
 
-    def retained(self):
+    def retained(self) -> dict[str, Any]:
         # Session actors hibernate after two quiet 100 ms ticks. No adaptive
         # settling or minimum selection: every checkpoint follows the same rule.
         time.sleep(0.3)
@@ -486,24 +494,24 @@ class Measurement:
             ] = by_pid[pid]["uss"]
         return snapshot
 
-    def written(self):
+    def written(self) -> int:
         """Bytes the tree has written so far, net of cancelled writes."""
         return self.writes.sample()["written"]
 
-    def flush(self):
+    def flush(self) -> None:
         self.writes.flush()
 
-    def backfilled(self):
+    def backfilled(self) -> None:
         self.writes.backfilled()
 
-    def load_code(self):
+    def load_code(self) -> None:
         self.probe.call_json("load_code")
 
-    def kernels(self):
+    def kernels(self) -> tuple[dict[str, int], list[dict[str, Any]]]:
         """Held session kernels by session id, and the tree's processes."""
         return self.probe.call_json("kernels"), tree(self.app)
 
-    def peaks(self):
+    def peaks(self) -> dict[str, Any]:
         beam = self.probe.call_json("peak")
         with self.lock:
             values = {
@@ -519,7 +527,7 @@ class Measurement:
             self.peak_kinds, self.at_peak = {}, {}
         return values
 
-    def close(self):
+    def close(self) -> None:
         self.done.set()
         self.thread.join()
         self.write_thread.join()

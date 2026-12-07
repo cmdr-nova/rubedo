@@ -2,6 +2,7 @@ import importlib.util
 import random
 import sys
 import unittest
+from collections.abc import Iterable
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
@@ -12,11 +13,11 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 
-def points(intervals):
+def points(intervals: Iterable[tuple[int, ...]]) -> set[int]:
     return {x for a, b in intervals for x in range(a, b)}
 
 
-def canonical(values):
+def canonical(values: Iterable[int]) -> list[tuple[int, int]]:
     out = []
     for value in sorted(values):
         if out and out[-1][1] == value:
@@ -27,7 +28,7 @@ def canonical(values):
 
 
 class IndependentTests(unittest.TestCase):
-    def test_boundaries(self):
+    def test_boundaries(self) -> None:
         self.assertEqual(
             m.normalize([(5, 5), (2, 4), (0, 2), (1, 3), (0, 2)]), [(0, 4)]
         )
@@ -38,13 +39,13 @@ class IndependentTests(unittest.TestCase):
         self.assertEqual(m.difference([(0, 10)], [(-1, 11)]), [])
         self.assertEqual(m.union([], []), [])
 
-    def test_huge_endpoints(self):
+    def test_huge_endpoints(self) -> None:
         h = 10**100
         self.assertEqual(m.union([(-h, 0)], [(0, h)]), [(-h, h)])
         self.assertEqual(m.difference([(-h, h)], [(-1, 1)]), [(-h, -1), (1, h)])
         self.assertEqual(m.intersection([(-h, h)], [(h - 1, h + 1)]), [(h - 1, h)])
 
-    def test_reversed_rejected(self):
+    def test_reversed_rejected(self) -> None:
         with self.assertRaises(ValueError):
             m.normalize([(2, 1)])
         for fn in (m.union, m.intersection, m.difference):
@@ -53,7 +54,7 @@ class IndependentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fn([(2, 1)], [])
 
-    def test_inputs_not_mutated(self):
+    def test_inputs_not_mutated(self) -> None:
         a = [(3, 5), (0, 2), (1, 4)]
         b = [(2, 3), (7, 8)]
         for fn in (m.union, m.intersection, m.difference):
@@ -63,7 +64,7 @@ class IndependentTests(unittest.TestCase):
         m.normalize(a)
         self.assertEqual(a, [(3, 5), (0, 2), (1, 4)])
 
-    def test_2000_random_pairs_and_generators(self):
+    def test_2000_random_pairs_and_generators(self) -> None:
         rng = random.Random(947120)
         for _ in range(2000):
             a = [

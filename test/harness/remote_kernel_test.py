@@ -17,19 +17,19 @@ sys.path.insert(0, str(ROOT / "python"))
 from albedo_plugins.remote import _encode_arg
 
 
-def python(source):
+def python(source: str) -> list[str]:
     """run() arguments for a few steps of Python in a child interpreter."""
     return [sys.executable, "-c", source]
 
 
 class KernelInvokeTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.channel = OwnerChannel(["run", "files"])
         self.addCleanup(self.channel.close)
         ready = self.channel.recv()
         self.assertEqual(ready["type"], "ready")
 
-    def test_malformed_frames_shutdown_and_clean_up_a_child(self):
+    def test_malformed_frames_shutdown_and_clean_up_a_child(self) -> None:
         frames = [
             [],
             None,
@@ -77,7 +77,7 @@ class KernelInvokeTest(unittest.TestCase):
                 finally:
                     channel.close()
 
-    def test_extra_fields_and_missing_methods_keep_the_channel_open(self):
+    def test_extra_fields_and_missing_methods_keep_the_channel_open(self) -> None:
         reply = self.channel.invoke(
             "extra", name="files.read", args=["missing"], extra=True
         )
@@ -86,7 +86,7 @@ class KernelInvokeTest(unittest.TestCase):
         self.channel.send({"type": "introspect", "id": "still-open", "extra": []})
         self.assertIn("run", self.channel.recv_reply("still-open")["names"])
 
-    def test_a_dict_argument_arrives_as_the_dict_it_was(self):
+    def test_a_dict_argument_arrives_as_the_dict_it_was(self) -> None:
         # Keys came back as strings, and a dict shaped like a reference, a
         # pending call or bytes was read as one.
         self.channel.send(
@@ -112,7 +112,7 @@ class KernelInvokeTest(unittest.TestCase):
                 self.assertTrue(reply["ok"], reply)
                 self.assertEqual(reply["value"], repr(value))
 
-    def test_pending_targets_resolve_calls_raced_ahead_of_their_reply(self):
+    def test_pending_targets_resolve_calls_raced_ahead_of_their_reply(self) -> None:
         self.channel.send(
             {
                 "type": "invoke",
@@ -135,7 +135,7 @@ class KernelInvokeTest(unittest.TestCase):
         )
         self.assertEqual(done["state"]["tail"], "raced\ndone\n")
 
-    def test_interrupt_cancels_an_await_without_losing_the_reference(self):
+    def test_interrupt_cancels_an_await_without_losing_the_reference(self) -> None:
         reply = self.channel.invoke(
             "job",
             name="run",
@@ -162,7 +162,7 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertTrue(finished["ok"])
         self.assertEqual(finished["state"]["tail"], "finished\n")
 
-    def test_delayed_sigint_preserves_an_interrupted_job_await_note(self):
+    def test_delayed_sigint_preserves_an_interrupted_job_await_note(self) -> None:
         # A signal delayed until the deadline's cancellation reaches a job
         # await must not replace that cancellation. The owner sends the
         # deadline after job_start, when the cell is in that await; a short
@@ -191,7 +191,7 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertRegex(result["output"], r"job [0-9a-f]+ is still running")
         self.assertRegex(result["output"], r"jobs\['[0-9a-f]+'\]")
 
-    def test_a_deadline_landing_in_a_job_step_leaves_the_job_running(self):
+    def test_a_deadline_landing_in_a_job_step_leaves_the_job_running(self) -> None:
         # The deadline's SIGINT runs in whatever task holds the main thread. A
         # job's own step there (claiming its group, slowed here as by a loaded
         # machine) must not take the interrupt meant for the cell.
@@ -238,7 +238,7 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertEqual(state["value"], "([True], None)", state)
         self.assertRegex(result["output"], r"job [0-9a-f]+ is still running", result)
 
-    def test_interrupt_for_a_queued_cell_lands_when_it_starts(self):
+    def test_interrupt_for_a_queued_cell_lands_when_it_starts(self) -> None:
         self.channel.send(
             {"type": "execute", "id": "busy", "code": "import time; time.sleep(0.5)"}
         )
@@ -253,13 +253,13 @@ class KernelInvokeTest(unittest.TestCase):
         check = self.channel.wait_for(lambda f: f["type"] == "done")
         self.assertEqual(check["value"], "False")
 
-    def test_a_failing_pending_call_propagates_its_error(self):
+    def test_a_failing_pending_call_propagates_its_error(self) -> None:
         self.channel.send({"type": "invoke", "id": "f1", "name": "nope"})
         failure = self.channel.invoke("f2", target={"pending": "f1"}, name="tail")
         self.assertFalse(failure["ok"])
         self.assertEqual(failure["error"]["ename"], "LookupError")
 
-    def test_typed_composites_carry_a_reference_and_their_value(self):
+    def test_typed_composites_carry_a_reference_and_their_value(self) -> None:
         Path(self.channel.workspace, "note.txt").write_text(
             "needle one\nplain\nneedle two\n"
         )
@@ -272,7 +272,7 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertEqual(value["items"][0]["fields"]["line"], 1)
         self.assertEqual(len(value["items"]), 2)
 
-    def test_reference_arguments_resolve_back_to_live_objects(self):
+    def test_reference_arguments_resolve_back_to_live_objects(self) -> None:
         reply = self.channel.invoke("i1", name="run", args=["echo", "ref-roundtrip"])
         handle = reply["handle"]
         bad = self.channel.invoke(
@@ -288,14 +288,14 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertFalse(answered["ok"])
         self.assertNotEqual(answered["error"]["ename"], "LookupError")
 
-    def test_release_forgets_the_reference(self):
+    def test_release_forgets_the_reference(self) -> None:
         reply = self.channel.invoke("i1", name="run", args=["true"])
         handle = reply["handle"]
         self.channel.send({"type": "release", "handle": handle})
         gone = self.channel.invoke("i2", target={"handle": handle}, name="poll")
         self.assertFalse(gone["ok"])
 
-    def test_job_stop_unknown_job_answers_not_found(self):
+    def test_job_stop_unknown_job_answers_not_found(self) -> None:
         self.channel.send({"type": "job_stop", "id": "unknown-job"})
         reply = self.channel.wait_for(lambda f: f["type"] == "job_stop")
         self.assertEqual(
@@ -309,7 +309,7 @@ class KernelInvokeTest(unittest.TestCase):
             },
         )
 
-    def test_job_stop_running_job_stops_and_confirms(self):
+    def test_job_stop_running_job_stops_and_confirms(self) -> None:
         self.channel.invoke(
             "child", name="run", args=python("import time; time.sleep(60)")
         )

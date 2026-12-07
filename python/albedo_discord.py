@@ -336,7 +336,7 @@ class Rest:
         self,
         method: str,
         path: str,
-        body: Any,
+        body: dict[str, Any] | None,
         files: list[str] | None = None,
     ) -> tuple[int, Any, dict[str, str]]:
         if files:
@@ -371,9 +371,9 @@ class Rest:
         self,
         method: str,
         path: str,
-        body: Any = None,
+        body: dict[str, Any] | None = None,
         files: list[str] | None = None,
-    ) -> Any:
+    ) -> Any:  # noqa: ANN401
         for _ in range(6):
             status, parsed, headers = await asyncio.to_thread(
                 self._once, method, path, body, files

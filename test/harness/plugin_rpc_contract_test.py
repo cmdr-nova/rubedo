@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, Never, cast
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
@@ -24,15 +24,15 @@ from albedo_api import HostError, PythonApi, Record
 from albedo_plugins import artifacts, cua, files, mail, paperclips, remote, webhooks
 
 
-def api(host):
+def api(host: Any) -> PythonApi:
     return cast("PythonApi", SimpleNamespace(host=host))
 
 
 class PluginRpcContracts(unittest.TestCase):
     @given(message=st.text())
     @settings(max_examples=hypothesis_profiles.cases(30))
-    def test_host_failures_keep_their_code_and_plugin_type(self, message):
-        async def host(method, args):
+    def test_host_failures_keep_their_code_and_plugin_type(self, message: str) -> None:
+        async def host(method: str, args: dict[str, Any]) -> Never:
             raise HostError("unavailable", message)
 
         with (
@@ -49,7 +49,9 @@ class PluginRpcContracts(unittest.TestCase):
 
     @given(hook_id=st.integers(min_value=1), vent_id=st.integers(min_value=1))
     @settings(max_examples=hypothesis_profiles.cases(20))
-    def test_webhook_keys_and_paperclip_namespace(self, hook_id, vent_id):
+    def test_webhook_keys_and_paperclip_namespace(
+        self, hook_id: int, vent_id: int
+    ) -> None:
         data = {
             "intake_url": f"http://localhost/hooks/{hook_id}",
             "signature_header": "X-Sig",
@@ -79,7 +81,7 @@ class PluginRpcContracts(unittest.TestCase):
             ],
         )
 
-    def test_artifact_url_uses_daemon_origin(self):
+    def test_artifact_url_uses_daemon_origin(self) -> None:
         host = AsyncMock(side_effect=[{"path": "/frame"}, "http://localhost:8765/"])
         with patch.object(artifacts, "host", None, create=True):
             binding = cast(
@@ -90,7 +92,7 @@ class PluginRpcContracts(unittest.TestCase):
             )
         self.assertEqual(host.await_args_list[-1].args, ("artifacts.web_origin", {}))
 
-    def test_find_reports_status_two_even_with_clipped_output(self):
+    def test_find_reports_status_two_even_with_clipped_output(self) -> None:
         with (
             patch.object(files.shutil, "which", return_value="/bin/rg"),
             patch.object(
@@ -99,19 +101,24 @@ class PluginRpcContracts(unittest.TestCase):
             self.assertRaisesRegex(files.FilesError, "exit status 2"),
         ):
 
-            async def find():
+            async def find() -> Any:
                 return await files.Files().find("needle")
 
             asyncio.run(find())
 
-    def test_cua_and_remote_use_only_host_settings(self):
+    def test_cua_and_remote_use_only_host_settings(self) -> None:
         for plugin, value in (
             (cua, {"socket": "/tmp/driver.sock"}),
             (remote, {"host": "remote.example"}),
         ):
             with self.subTest(plugin=plugin.__name__):
 
-                def host(method, args, plugin=plugin, value=value):
+                def host(
+                    method: str,
+                    args: dict[str, Any],
+                    plugin: Any = plugin,
+                    value: dict[str, str] = value,
+                ) -> dict[str, str]:
                     self.assertEqual(
                         method, f"{plugin.__name__.split('.')[-1]}.settings"
                     )
@@ -127,7 +134,7 @@ class PluginRpcContracts(unittest.TestCase):
                 ):
                     self.assertEqual(plugin._settings(), value)
 
-    def test_edit_refuses_an_oversized_file(self):
+    def test_edit_refuses_an_oversized_file(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "large"
             with path.open("wb") as stream:
@@ -141,12 +148,12 @@ class PluginRpcContracts(unittest.TestCase):
                 files.Files().edit(path, "old", "new")
             self.assertEqual(path.stat().st_size, files._MAX_EDIT_BYTES + 1)
 
-    def test_spare_imports_the_relocated_hook_module(self):
+    def test_spare_imports_the_relocated_hook_module(self) -> None:
         modules = albedo_spare.preload(['["hook"]'])
         self.assertEqual(modules, ["albedo_hook"])
         self.assertTrue(albedo_spare.preimport(modules))
 
-    def test_driver_control_eof_reaps_the_process_group(self):
+    def test_driver_control_eof_reaps_the_process_group(self) -> None:
         reading, writing = os.pipe()
         with subprocess.Popen(
             [

@@ -21,7 +21,7 @@ from ws_support import handshake, read_frame, server_frame  # noqa: E402
 
 
 class BrowserPreloadTest(unittest.TestCase):
-    def test_browser_preload_leaves_http_client_unloaded(self):
+    def test_browser_preload_leaves_http_client_unloaded(self) -> None:
         subprocess.run(
             [
                 sys.executable,
@@ -39,12 +39,14 @@ class BrowserPreloadTest(unittest.TestCase):
 
 
 class WebSocketClientTest(unittest.IsolatedAsyncioTestCase):
-    async def test_text_and_binary_messages(self):
+    async def test_text_and_binary_messages(self) -> None:
         received: list[tuple[int, bytes]] = []
         answered = asyncio.Event()
         big = os.urandom(70_000)
 
-        async def handler(reader, writer):
+        async def handler(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
             await handshake(reader, writer)
             received.append(await read_frame(reader))
             received.append(await read_frame(reader))
@@ -80,10 +82,14 @@ class WebSocketClientTest(unittest.IsolatedAsyncioTestCase):
 
 
 class BridgeTest(unittest.IsolatedAsyncioTestCase):
-    async def test_stdio_is_copied_both_ways_with_headers_from_the_environment(self):
+    async def test_stdio_is_copied_both_ways_with_headers_from_the_environment(
+        self,
+    ) -> None:
         seen: dict[str, str] = {}
 
-        async def handler(reader, writer):
+        async def handler(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
             seen.update(await handshake(reader, writer))
             while True:
                 opcode, payload = await read_frame(reader)
@@ -121,7 +127,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen["x-test"], "yes")
         self.assertEqual(process.returncode, 0)
 
-    async def test_missing_url_fails_with_a_message(self):
+    async def test_missing_url_fails_with_a_message(self) -> None:
         environment = {k: v for k, v in os.environ.items() if k != "ALBEDO_WS_URL"}
         process = await asyncio.create_subprocess_exec(
             sys.executable,

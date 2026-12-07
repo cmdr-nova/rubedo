@@ -11,22 +11,22 @@ import harness
 
 
 class WaitUntilTests(unittest.TestCase):
-    def test_a_condition_met_while_the_waiter_was_starved_is_seen(self):
+    def test_a_condition_met_while_the_waiter_was_starved_is_seen(self) -> None:
         # The waiter checks once, then is not scheduled again until past its
         # deadline; the condition came true meanwhile.
         now = [0.0]
 
-        def starved(_seconds):
+        def starved(_seconds: float) -> None:
             now[0] += 11
 
         clock = SimpleNamespace(monotonic=lambda: now[0], sleep=starved)
         with patch.object(harness, "time", clock):
             harness.wait_until(lambda: now[0] > 0, 10, "never seen")
 
-    def test_a_condition_never_met_fails_at_the_deadline(self):
+    def test_a_condition_never_met_fails_at_the_deadline(self) -> None:
         now = [0.0]
 
-        def sleep(seconds):
+        def sleep(seconds: float) -> None:
             now[0] += seconds
 
         clock = SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)

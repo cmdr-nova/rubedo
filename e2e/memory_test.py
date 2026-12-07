@@ -6,16 +6,25 @@ apps/albedo/test/albedo/composition/memory_journal_test.gleam."""
 
 import json
 import unittest
+from typing import Any
 
-from harness import Albedo, Provider, python, strip_timestamp, system_prompt, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    python,
+    strip_timestamp,
+    system_prompt,
+    text,
+)
 from memory_support import memory_dir
 
 
 class MemoryTests(unittest.TestCase):
     def test_project_memory_and_journal_are_searchable_and_loaded_into_new_sessions(
         self,
-    ):
-        def script(request):
+    ) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("role") == "user" and "save notes" in str(last.get("content")):
                 return python(

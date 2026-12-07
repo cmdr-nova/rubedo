@@ -29,7 +29,7 @@ from kernel_owner_support import OwnerChannel  # noqa: E402
 class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):
     """End-to-end integration tests using local Chromium if present."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.has_chrome = (
             shutil.which("chrome-headless-shell") is not None
             or shutil.which("chromium") is not None
@@ -40,7 +40,7 @@ class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):
             ).exists()
         )
 
-    async def test_spawn_navigate_observe_interact_close(self):
+    async def test_spawn_navigate_observe_interact_close(self) -> None:
         if not self.has_chrome:
             self.skipTest("No Chrome or Chromium installed on this system")
 
@@ -123,7 +123,9 @@ class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):
         finally:
             await b.close()
 
-    async def test_prerender_takes_the_opt_in_and_the_page_follows_activation(self):
+    async def test_prerender_takes_the_opt_in_and_the_page_follows_activation(
+        self,
+    ) -> None:
         if not self.has_chrome:
             self.skipTest("No Chrome or Chromium installed on this system")
 
@@ -193,7 +195,7 @@ PROFILE = Path("/tmp/profile")
 class LaunchCommandTest(unittest.TestCase):
     """The argv albedo hands Chrome, read without starting one."""
 
-    def test_macos_launches_stay_out_of_the_login_keychain(self):
+    def test_macos_launches_stay_out_of_the_login_keychain(self) -> None:
         # Chrome raises a blocking "Keychain Not Found" panel when it cannot
         # resolve a default keychain for its own process.
         command = _command(
@@ -205,7 +207,7 @@ class LaunchCommandTest(unittest.TestCase):
 class ScreenshotCacheTest(unittest.TestCase):
     """Default screenshots live under the albedo home and are not kept forever."""
 
-    def test_only_old_screenshots_are_pruned(self):
+    def test_only_old_screenshots_are_pruned(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             old, fresh, other = (
@@ -228,7 +230,7 @@ class ScreenshotCacheTest(unittest.TestCase):
 class BookkeepingTest(unittest.TestCase):
     """The browser's own files stay out of a cell's file-change trace."""
 
-    def test_profile_setup_leaves_no_change_in_the_cells_trace(self):
+    def test_profile_setup_leaves_no_change_in_the_cells_trace(self) -> None:
         channel = OwnerChannel(["browser"])
         self.addCleanup(channel.close)
         self.assertEqual(channel.recv()["type"], "ready")

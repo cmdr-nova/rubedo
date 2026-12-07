@@ -21,7 +21,9 @@ from albedo_plugins import remote  # noqa: E402
 class RemoteIdleTests(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(100))
     @given(st.lists(st.booleans(), min_size=6, max_size=6), st.integers(1, 604800))
-    def test_every_live_resource_restarts_the_idle_interval(self, held, limit):
+    def test_every_live_resource_restarts_the_idle_interval(
+        self, held: list[bool], limit: int
+    ) -> None:
         loop = asyncio.new_event_loop()
         try:
             with patch.object(remote, "loop", loop, create=True):
@@ -64,7 +66,7 @@ class RemoteIdleTests(unittest.TestCase):
         finally:
             loop.close()
 
-    def test_an_idle_closed_connection_saves_only_its_target_and_reason(self):
+    def test_an_idle_closed_connection_saves_only_its_target_and_reason(self) -> None:
         loop = asyncio.new_event_loop()
         try:
             with patch.object(remote, "loop", loop, create=True):

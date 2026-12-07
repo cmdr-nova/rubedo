@@ -6,6 +6,7 @@ import json
 import sqlite3
 import unittest
 import uuid
+from typing import Any
 
 from harness import (
     Albedo,
@@ -28,8 +29,8 @@ MARKER = "image elided and is no longer available"
 
 
 class ImageToolOutputTest(unittest.TestCase):
-    def test_python_image_is_attached_and_invalid_image_is_reported(self):
-        def reply(request):
+    def test_python_image_is_attached_and_invalid_image_is_reported(self) -> None:
+        def reply(request: dict[str, Any]) -> Reply:
             inputs = request["input"]
             if inputs[-1].get("type") == "function_call_output":
                 return text("done")
@@ -40,7 +41,7 @@ class ImageToolOutputTest(unittest.TestCase):
                 )
             return python("show_image(b'\\x89PNG\\r\\n\\x1a\\nnot a header')")
 
-        def tool_output(provider):
+        def tool_output(provider: Provider) -> dict[str, Any]:
             inputs = provider.requests[-1]["request"]["input"]
             return next(
                 item for item in inputs if item.get("type") == "function_call_output"
@@ -68,10 +69,10 @@ class ImageToolOutputTest(unittest.TestCase):
 
     # exclusive: restarts the daemon
     @exclusive
-    def test_top_level_and_nested_images_survive_restart(self):
+    def test_top_level_and_nested_images_survive_restart(self) -> None:
         code = ""
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 return text("done")
             return python(code) if code else text("history restored")
@@ -81,7 +82,7 @@ class ImageToolOutputTest(unittest.TestCase):
             with Albedo(provider, protocol="responses") as app:
                 session = app.session()
 
-                def run(source):
+                def run(source: str) -> dict[str, Any]:
                     nonlocal code
                     code = source
                     app.prompt(session, "run image scenario").close()
@@ -113,13 +114,13 @@ class ImageToolOutputTest(unittest.TestCase):
         finally:
             provider.close()
 
-    def test_compaction_elides_evicted_tool_images_only(self):
+    def test_compaction_elides_evicted_tool_images_only(self) -> None:
         # Unique hashes keep global image reclamation assertions fixture-local.
         suffix = uuid.uuid4().bytes
         shown_image = base64.b64encode(base64.b64decode(SHOWN) + suffix).decode()
         uploaded_image = base64.b64encode(base64.b64decode(UPLOADED) + suffix).decode()
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             inputs = request["input"]
             user = latest_user(request)
             if "<newly-evicted-history>" in user:
@@ -137,7 +138,7 @@ class ImageToolOutputTest(unittest.TestCase):
                 uploaded = hashlib.sha256(uploaded_image.encode()).hexdigest()
                 database = f"file:{app.home / 'albedo.sqlite'}?mode=ro"
 
-                def converse(sid, prompts):
+                def converse(sid: str, prompts: list[str]) -> None:
                     for prompt in prompts:
                         app.prompt(sid, prompt).close()
                         app.idle(sid)
@@ -145,7 +146,7 @@ class ImageToolOutputTest(unittest.TestCase):
                     self.assertEqual(response["state"], "compacted")
                     app.idle(sid)
 
-                def rows(sid, table, needle):
+                def rows(sid: str, table: str, needle: str) -> int:
                     with sqlite3.connect(database, uri=True) as db:
                         return db.execute(
                             f"SELECT count(*) FROM {table} WHERE session=? "
@@ -208,12 +209,12 @@ class ImageToolOutputTest(unittest.TestCase):
 
     # exclusive: shortens the daemon's sweep, unload and image retention
     @exclusive
-    def test_tool_images_past_the_retention_are_elided_and_uploads_stay(self):
+    def test_tool_images_past_the_retention_are_elided_and_uploads_stay(self) -> None:
         suffix = uuid.uuid4().bytes
         shown_image = base64.b64encode(base64.b64decode(SHOWN) + suffix).decode()
         uploaded_image = base64.b64encode(base64.b64decode(UPLOADED) + suffix).decode()
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             inputs = request["input"]
             if inputs[-1].get("type") != "function_call_output" and "show" in str(
                 inputs[-1].get("content", "")
@@ -251,7 +252,7 @@ class ImageToolOutputTest(unittest.TestCase):
                 app.prompt(sid, "show").close()
                 app.idle(sid)
 
-                def stored():
+                def stored() -> set[str]:
                     with sqlite3.connect(database, uri=True) as db:
                         return {row[0] for row in db.execute("SELECT hash FROM images")}
 
@@ -284,12 +285,12 @@ class ImageToolOutputTest(unittest.TestCase):
 
     # exclusive: changes global rolling settings and restarts the daemon
     @exclusive
-    def test_automatic_compaction_elides_evicted_tool_images(self):
+    def test_automatic_compaction_elides_evicted_tool_images(self) -> None:
         fail_summary = True
         attempts = []
         cleaned_before_request = []
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             inputs = request["input"]
             user = latest_user(request)
             if "<newly-evicted-history>" in user:
@@ -314,7 +315,7 @@ class ImageToolOutputTest(unittest.TestCase):
                 settings_path = app.home / "extensions.json"
                 original = settings_path.read_text()
 
-                def restore():
+                def restore() -> None:
                     settings_path.write_text(original)
                     app.restart()
 
@@ -327,7 +328,7 @@ class ImageToolOutputTest(unittest.TestCase):
                 shown = hashlib.sha256(SHOWN.encode()).hexdigest()
                 database = f"file:{app.home / 'albedo.sqlite'}?mode=ro"
 
-                def rows(table, needle):
+                def rows(table: str, needle: str) -> int:
                     with sqlite3.connect(database, uri=True) as db:
                         return db.execute(
                             f"SELECT count(*) FROM {table} WHERE session=? "
@@ -374,8 +375,10 @@ class ImageToolOutputTest(unittest.TestCase):
 
 
 class ContextOverflowTest(unittest.TestCase):
-    def test_a_request_the_provider_finds_too_long_is_compacted_and_sent_again(self):
-        def reply(request):
+    def test_a_request_the_provider_finds_too_long_is_compacted_and_sent_again(
+        self,
+    ) -> None:
+        def reply(request: dict[str, Any]) -> Reply:
             user = latest_user(request)
             if "<newly-evicted-history>" in user:
                 return text("older conversation summary")

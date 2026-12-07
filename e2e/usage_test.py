@@ -21,7 +21,9 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
+from collections.abc import Mapping
 from datetime import datetime
+from typing import Any
 
 from harness import Albedo, Provider, Reply, exclusive, latest_user, text, wait_until
 
@@ -44,13 +46,13 @@ OPENAI = "responses:https://api.openai.com/v1"
 GEMINI = "gemini:https://generativelanguage.googleapis.com"
 
 
-def encode(parameters):
+def encode(parameters: Mapping[str, Any]) -> str:
     """A query the daemon reads back unchanged: `+` is a space to its query
     decoder, so a literal plus travels as `%2B`, never as a form-encoded `+`."""
     return "?" + urllib.parse.urlencode(parameters, quote_via=urllib.parse.quote)
 
 
-def reply(request):
+def reply(request: dict[str, Any]) -> Reply:
     user = latest_user(request)
     # A non-retryable error isolates one failed attempt. Upstream now treats
     # 429 as account rotation/backoff, not an immediate terminal response.
@@ -59,29 +61,29 @@ def reply(request):
     return text("done", usage=SECOND if user == "second" else FIRST)
 
 
-def instant(timestamp):
+def instant(timestamp: str) -> datetime:
     return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
 
 
-def millis(timestamp):
+def millis(timestamp: str) -> int:
     return int(instant(timestamp).timestamp() * 1000)
 
 
 # exclusive: it reads totals across the whole daemon
 @exclusive
 class UsageSummaryTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(reply)
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider, protocol="responses")
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def usage(self, query=""):
+    def usage(self, query: str = "") -> dict[str, Any]:
         with self.app.api(f"/usage{query}") as response:
             return json.load(response)
 
-    def run_prompts(self, *prompts):
+    def run_prompts(self, *prompts: str) -> list[str]:
         sessions = []
         for prompt in prompts:
             session = self.app.session(name="usage fixture")
@@ -90,7 +92,7 @@ class UsageSummaryTests(unittest.TestCase):
             sessions.append(session)
         return sessions
 
-    def delete_session(self, session):
+    def delete_session(self, session: str) -> None:
         resource = f"/sessions/{session}/configuration"
         with self.app.api(resource) as response:
             validator = response.getheader("ETag")
@@ -102,7 +104,7 @@ class UsageSummaryTests(unittest.TestCase):
         ) as response:
             self.assertEqual(json.load(response)["state"], "complete")
 
-    def seed(self, *rows, hour=None):
+    def seed(self, *rows: tuple[Any, ...], hour: int | None = None) -> None:
         """Writes one hour of call totals, each row being `(provider, account,
         model, calls, input_tokens, output_tokens)`.
 
@@ -128,7 +130,7 @@ class UsageSummaryTests(unittest.TestCase):
             )
             db.commit()
 
-    def totals(self, summary):
+    def totals(self, summary: dict[str, Any]) -> dict[str, Any]:
         (line,) = summary["lines"]
         return {
             key: line[key]
@@ -145,7 +147,7 @@ class UsageSummaryTests(unittest.TestCase):
 
     def test_calls_are_totalled_by_day_and_by_model_and_a_failed_attempt_is_an_error(
         self,
-    ):
+    ) -> None:
         self.run_prompts("first", "second", "fail this request")
         summary = self.usage("?days=3")
         expected = {
@@ -175,7 +177,7 @@ class UsageSummaryTests(unittest.TestCase):
             [0, DAY_MS, 2 * DAY_MS],
         )
 
-    def test_title_generation_counts_alongside_the_main_turn(self):
+    def test_title_generation_counts_alongside_the_main_turn(self) -> None:
         self.provider.title_script = lambda request: text(
             "Generated title", usage=SECOND
         )
@@ -200,7 +202,7 @@ class UsageSummaryTests(unittest.TestCase):
             },
         )
 
-    def test_a_deleted_session_keeps_what_it_used(self):
+    def test_a_deleted_session_keeps_what_it_used(self) -> None:
         first, second = self.run_prompts("first", "second")
         before = self.totals(self.usage())
         self.assertEqual(before["calls"], 2)
@@ -217,7 +219,7 @@ class UsageSummaryTests(unittest.TestCase):
         self.delete_session(second)
         self.assertEqual(self.totals(self.usage()), before)
 
-    def test_the_window_is_bounded_and_checked(self):
+    def test_the_window_is_bounded_and_checked(self) -> None:
         self.assertEqual(len(self.usage()["days"]), 7)
         self.assertEqual(len(self.usage("?days=90")["days"]), 90)
         for query in (
@@ -241,7 +243,7 @@ class UsageSummaryTests(unittest.TestCase):
 
     def test_scope_values_are_matched_exactly_even_with_an_ampersand_a_quote_or_a_plus(
         self,
-    ):
+    ) -> None:
         provider = "custom:https://api.example.com/v1?model='a'&flag=x+y"
         account = "ada+albedo@example.com"
         self.seed(

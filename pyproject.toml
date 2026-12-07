@@ -18,6 +18,7 @@ select = [
   "B",
   "RUF013",
   "RUF100",
+  "ANN",
   "PIE",
   "G",
   "LOG",
@@ -52,8 +53,9 @@ select = [
 external = ["AL"]
 
 [tool.ruff.lint.per-file-ignores]
-"test/**" = ["FBT", "PLR0917"]
-"e2e/**" = ["FBT", "PLR0917"]
+"test/**" = ["ANN401", "FBT", "PLR0917"]
+"e2e/**" = ["ANN401", "FBT", "PLR0917"]
+"perf/**" = ["ANN401"]
 
 [tool.ruff.lint.flake8-builtins]
 builtins-ignorelist = ["id"]

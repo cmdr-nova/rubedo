@@ -8,13 +8,14 @@ turn's first request, once each.
 
 import json
 import unittest
+from typing import Any
 from urllib.parse import urlencode
 
-from harness import Albedo, Provider, cell_output, conversation, python, text
+from harness import Albedo, Provider, Reply, cell_output, conversation, python, text
 
 
 class TurnHistoryTests(unittest.TestCase):
-    def test_inputs_queued_before_the_turn_are_in_its_first_request(self):
+    def test_inputs_queued_before_the_turn_are_in_its_first_request(self) -> None:
         requests = []
         provider = Provider(lambda request: requests.append(request) or text("noted"))
         self.addCleanup(provider.close)
@@ -46,10 +47,10 @@ class TurnHistoryTests(unittest.TestCase):
                 sent.index("queued-note-5520"), sent.index("second-turn-9183")
             )
 
-    def test_a_turn_after_a_rewind_pairs_every_call_with_its_output(self):
+    def test_a_turn_after_a_rewind_pairs_every_call_with_its_output(self) -> None:
         requests = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             requests.append(request)
             outputs = [
                 i for i in request["input"] if i.get("type") == "function_call_output"

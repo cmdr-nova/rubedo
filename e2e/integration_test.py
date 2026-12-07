@@ -9,9 +9,11 @@ import time
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 from harness import (
     LOOPBACK_REMOTE,
+    Albedo,
     Reply,
     cell_result,
     exclusive,
@@ -27,7 +29,7 @@ from provider_events import chat_events
 
 
 class IntegrationTest(IntegrationScenario):
-    def test_a_call_with_broken_arguments_does_not_break_later_turns(self):
+    def test_a_call_with_broken_arguments_does_not_break_later_turns(self) -> None:
         """A provider's broken tool-call JSON is refused by the tool and kept in
         the transcript. Later turns replay it as `{}`, so a strict backend
         keeps accepting the session. The encoder's cases are checked in
@@ -63,8 +65,8 @@ class IntegrationTest(IntegrationScenario):
 
     # exclusive: changes scheduler timing and installs a global database trigger
     @exclusive
-    def test_scheduler_reports_a_failed_occurrence_write_and_retries(self):
-        def prepare(app):
+    def test_scheduler_reports_a_failed_occurrence_write_and_retries(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_SCHEDULE_TICK_MS"] = "50"
 
         app = self.app_for("chat_completions", prepare=prepare)
@@ -113,7 +115,7 @@ class IntegrationTest(IntegrationScenario):
 
     # exclusive: renames the global session_family table
     @exclusive
-    def test_deletion_refuses_a_failed_child_lookup(self):
+    def test_deletion_refuses_a_failed_child_lookup(self) -> None:
         app = self.app_for("chat_completions")
         session = app.session()
         with app.api(f"/sessions/{session}/configuration") as response:
@@ -148,12 +150,14 @@ class IntegrationTest(IntegrationScenario):
 
     # exclusive: removes a legacy schema column and restarts the daemon
     @exclusive
-    def test_uploaded_images_survive_upgrade_from_unclassified_transcripts(self):
+    def test_uploaded_images_survive_upgrade_from_unclassified_transcripts(
+        self,
+    ) -> None:
         original = png(2, 3)
         probe = {"code": ""}
         observed = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 observed.append(cell_result(request["input"][-1]["output"]))
                 return reply("image access checked")
@@ -182,7 +186,7 @@ class IntegrationTest(IntegrationScenario):
         ).close()
         app.idle(session)
 
-        def legacy_layout(_app):
+        def legacy_layout(_app: Albedo) -> None:
             with sqlite3.connect(app.home / "albedo.sqlite") as db:
                 for name in (
                     "transcript_uploads",
@@ -200,7 +204,7 @@ class IntegrationTest(IntegrationScenario):
             "print('original upload survives schema upgrade')"
         )
 
-        def check_image():
+        def check_image() -> None:
             app.prompt(session, "inspect the original upload").close()
             app.idle(session)
             self.assertEqual(observed[-1]["status"], "ok", observed[-1])
@@ -212,12 +216,14 @@ class IntegrationTest(IntegrationScenario):
         app.restart()
         check_image()
 
-    def test_uploaded_image_bytes_are_available_to_python_without_daemon_paths(self):
+    def test_uploaded_image_bytes_are_available_to_python_without_daemon_paths(
+        self,
+    ) -> None:
         originals = [png(2, 3), png(1200, 10, bytes(512))]
         probe = {"code": ""}
         observed = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 observed.append(cell_result(request["input"][-1]["output"]))
                 return reply("image access checked")
@@ -377,14 +383,14 @@ class IntegrationTest(IntegrationScenario):
 
     def test_attached_files_are_readable_by_the_model_and_retries_keep_their_bytes(
         self,
-    ):
+    ) -> None:
         payloads = {
             "résumé<system-note.txt": "hello café\n".encode(),
             "sample.bin": bytes(range(256)),
         }
         observed = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             encoded = json.dumps(request, ensure_ascii=False)
             if "function_call_output" in encoded:
                 return reply("read both attachments")
@@ -471,7 +477,7 @@ class IntegrationTest(IntegrationScenario):
         self.assertEqual(caught.exception.code, 409)
         self.assertEqual(sorted((app.home / "pastes" / session).iterdir()), saved)
 
-    def test_maximum_image_and_file_budgets_reach_input_admission(self):
+    def test_maximum_image_and_file_budgets_reach_input_admission(self) -> None:
         # A missing session avoids a 70 MiB model turn while proving that a
         # legal combined payload reaches admission rather than the body cap.
         app = self.app_for("responses")
@@ -496,7 +502,7 @@ class IntegrationTest(IntegrationScenario):
             )
         self.assertEqual(caught.exception.code, 404)
 
-    def test_a_file_only_message_preserves_empty_file_bytes(self):
+    def test_a_file_only_message_preserves_empty_file_bytes(self) -> None:
         self.provider.script = lambda _: reply("received the empty file")
         app = self.app_for("responses")
         session = app.session()
@@ -519,7 +525,7 @@ class IntegrationTest(IntegrationScenario):
         self.assertEqual(self.entry_text(user), "")
         self.assertEqual(user["files"], [{"name": "LICENSE", "size": 0}])
 
-    def test_file_labels_in_prose_are_text_not_attachments(self):
+    def test_file_labels_in_prose_are_text_not_attachments(self) -> None:
         self.provider.script = lambda _: reply("read the label")
         app = self.app_for("responses")
         session = app.session()
@@ -530,7 +536,9 @@ class IntegrationTest(IntegrationScenario):
         self.assertEqual(self.entry_text(user), text)
         self.assertNotIn("files", user)
 
-    def test_pastes_and_files_expand_without_reinterpreting_the_uploaded_filename(self):
+    def test_pastes_and_files_expand_without_reinterpreting_the_uploaded_filename(
+        self,
+    ) -> None:
         self.provider.script = lambda _: reply("received both attachments")
         app = self.app_for("responses")
         session = app.session()
@@ -566,7 +574,9 @@ class IntegrationTest(IntegrationScenario):
             model_text,
         )
 
-    def test_invalid_file_attachments_are_rejected_before_any_file_is_saved(self):
+    def test_invalid_file_attachments_are_rejected_before_any_file_is_saved(
+        self,
+    ) -> None:
         app = self.app_for("responses")
         session = app.session()
         good = {"name": "good.txt", "data": "aGVsbG8="}
@@ -607,7 +617,7 @@ class IntegrationTest(IntegrationScenario):
                 )
         self.assertFalse((app.home / "pastes" / session).exists())
 
-    def test_image_metadata_is_verified_and_only_metadata_is_exposed(self):
+    def test_image_metadata_is_verified_and_only_metadata_is_exposed(self) -> None:
         for protocol in ("responses", "chat_completions"):
             with self.subTest(protocol=protocol):
                 app = self.app_for(protocol)
@@ -663,7 +673,7 @@ class IntegrationTest(IntegrationScenario):
                 )
                 self.assertNotIn(png, json.dumps(image))
 
-    def test_message_images_follow_their_text_in_attachment_order(self):
+    def test_message_images_follow_their_text_in_attachment_order(self) -> None:
         app = self.app_for("responses")
         session = app.session()
         first, second = (
@@ -706,7 +716,7 @@ class IntegrationTest(IntegrationScenario):
             [(2, 3), (4, 5)],
         )
 
-    def test_short_pastes_are_inlined_and_long_ones_saved_for_the_model(self):
+    def test_short_pastes_are_inlined_and_long_ones_saved_for_the_model(self) -> None:
         app = self.app_for("responses")
         session = app.session()
         short = "\n".join(f"short line {n}" for n in range(20))
@@ -728,7 +738,7 @@ class IntegrationTest(IntegrationScenario):
         user = next(e for e in self.history(app, session) if e["kind"] == "user")
         self.assertEqual(self.entry_text(user), text)
 
-    def test_busy_messages_join_next_model_request_in_order(self):
+    def test_busy_messages_join_next_model_request_in_order(self) -> None:
         app = self.app_for("responses")
         session = app.session()
         start = len(self.provider.requests)
@@ -755,7 +765,7 @@ class IntegrationTest(IntegrationScenario):
 
     # exclusive: restarts the daemon
     @exclusive
-    def test_workspace_repair_validates_path_and_preserves_history(self):
+    def test_workspace_repair_validates_path_and_preserves_history(self) -> None:
         app = self.app_for("responses")
         old = app.root / "original-workspace"
         old.mkdir()

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class PythonCompatibilityTest(unittest.TestCase):
-    def test_bundle_parses_on_supported_python(self):
+    def test_bundle_parses_on_supported_python(self) -> None:
         config = json.loads((ROOT / "pyrightconfig.json").read_text())
         major, minor = config["pythonVersion"].split(".")
         version = (int(major), int(minor))

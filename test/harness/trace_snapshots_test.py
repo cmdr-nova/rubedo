@@ -68,7 +68,9 @@ def readable(content: bytes | None) -> bool:
 class TraceSnapshotsTest(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(60))
     @given(st.lists(st.builds(File, CONTENT, CONTENT), min_size=2, max_size=5))
-    def test_snapshots_follow_write_order_within_the_budget(self, files):
+    def test_snapshots_follow_write_order_within_the_budget(
+        self, files: list[File]
+    ) -> None:
         with tempfile.TemporaryDirectory() as root:
             # A checkout, so writes under the temporary directory are edits.
             os.mkdir(os.path.join(root, ".git"))

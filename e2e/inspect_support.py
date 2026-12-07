@@ -5,9 +5,11 @@ import os
 import re
 import subprocess
 import uuid
+from pathlib import Path
+from typing import Any
 
 
-def inspection_node(home, pid):
+def inspection_node(home: Path, pid: int) -> str:
     """Find the newest matching announcement, scanning backwards in bounded blocks."""
     pattern = re.compile(rf"inspect: node (albedo_{pid}@[^\s]+)")
     with (home / "daemon.log").open("rb") as log:
@@ -30,7 +32,7 @@ def inspection_node(home, pid):
 
 
 class Inspection:
-    def __init__(self, app, source=None):
+    def __init__(self, app: Any, source: Path | None = None) -> None:
         self.app = app
         self.module = source.stem if source is not None else None
         if source is not None:
@@ -46,7 +48,7 @@ class Inspection:
                     f"{result.stdout}{result.stderr}"
                 )
 
-    def evaluate(self, expression, *, timeout=40):
+    def evaluate(self, expression: str, *, timeout: float = 40) -> str:
         app = self.app
         node = inspection_node(app.home, app.daemon._pid)
         cookie = (app.home / "inspect.cookie").read_text().strip()
@@ -96,14 +98,14 @@ class Inspection:
             )
         return result.stdout
 
-    def call(self, function, arguments="[]"):
+    def call(self, function: str, arguments: str = "[]") -> str:
         if self.module is None:
             raise ValueError("calling a probe requires its source module")
         return self.evaluate(
             f"io:put_chars(Call({self.module}, {function}, {arguments}))"
         )
 
-    def call_json(self, function, arguments="[]"):
+    def call_json(self, function: str, arguments: str = "[]") -> Any:
         output = self.call(function, arguments)
         try:
             return json.loads(output)

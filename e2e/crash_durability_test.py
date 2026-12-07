@@ -10,8 +10,18 @@ import http.client
 import json
 import time
 import unittest
+from typing import Any
 
-from harness import ROOT, Albedo, Provider, alive, exclusive_class, python, text
+from harness import (
+    ROOT,
+    Albedo,
+    Provider,
+    Reply,
+    alive,
+    exclusive_class,
+    python,
+    text,
+)
 from inspect_support import Inspection
 
 CONVERSATION = "'albedo@history@conversation'"
@@ -20,11 +30,11 @@ CELLS = "'albedo@kernel@journal'"
 
 @exclusive_class
 class CrashDurabilityTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(self.reply)
         self.addCleanup(self.provider.close)
 
-    def reply(self, request):
+    def reply(self, request: dict[str, Any]) -> Reply:
         messages = request.get("messages") or []
         last_user = max(
             (i for i, m in enumerate(messages) if m.get("role") == "user"), default=0
@@ -39,8 +49,8 @@ class CrashDurabilityTest(unittest.TestCase):
             )
         return text("turn finished")
 
-    def crash_at(self, module, function, nth):
-        def prepare(app):
+    def crash_at(self, module: str, function: str, nth: int) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -49,6 +59,7 @@ class CrashDurabilityTest(unittest.TestCase):
             probe.call("arm", f"[{module}, {function}, {nth}]")
             app.prompt(session, "crash turn").close()
             seen, pid = [], app.daemon._pid
+            assert pid is not None
             deadline = time.monotonic() + 20
             while alive(pid):
                 self.assertLess(
@@ -74,15 +85,15 @@ class CrashDurabilityTest(unittest.TestCase):
                 runs = ran.read_text().count("ran") if ran.exists() else 0
                 self.assertLessEqual(runs, 1, f"cell {cell} ran {runs} times")
 
-    def test_after_the_response_that_calls_the_tool(self):
+    def test_after_the_response_that_calls_the_tool(self) -> None:
         # The first commit is the user input, the second the response.
         self.crash_at(CONVERSATION, "commit_with_letters", 2)
 
-    def test_after_the_cell_is_marked_started(self):
+    def test_after_the_cell_is_marked_started(self) -> None:
         self.crash_at(CELLS, "mark_started", 1)
 
-    def test_after_the_cell_result_is_saved(self):
+    def test_after_the_cell_result_is_saved(self) -> None:
         self.crash_at(CELLS, "settle", 1)
 
-    def test_after_the_first_tool_result_commit(self):
+    def test_after_the_first_tool_result_commit(self) -> None:
         self.crash_at(CONVERSATION, "commit_with_letters", 3)

@@ -4,12 +4,14 @@ import json
 import os
 import unittest
 import urllib.error
+from pathlib import Path
+from typing import Any
 
 from harness import Albedo, Provider, exclusive, system_prompt, text
 
 
 class CatalogTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider, protocol="responses")
@@ -18,26 +20,28 @@ class CatalogTest(unittest.TestCase):
         self.session = self.app.session()
         self.route = f"/sessions/{self.session}/catalog"
 
-    def request(self, path, body=None, **options):
+    def request(self, path: str, body: Any = None, **options: Any) -> dict[str, Any]:
         with self.app.api(path, body, **options) as response:
             return json.load(response)
 
-    def discovery(self, session=None):
+    def discovery(self, session: str | None = None) -> dict[str, Any]:
         # One page holds every candidate: the default page of 50 is smaller
         # than the installed extensions plus the shipped skills.
         return self.request(f"/sessions/{session or self.session}/catalog?limit=200")[
             "discovery"
         ]
 
-    def commands(self, session=None):
+    def commands(self, session: str | None = None) -> list[dict[str, Any]]:
         return self.request(f"/sessions/{session or self.session}/catalog")["loaded"][
             "commands"
         ]
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         return self.request(f"/sessions/{self.session}?tail=0")
 
-    def change(self, patch, session=None):
+    def change(
+        self, patch: dict[str, Any], session: str | None = None
+    ) -> dict[str, Any]:
         route = f"/sessions/{session or self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -52,7 +56,7 @@ class CatalogTest(unittest.TestCase):
             headers={"If-Match": revision},
         )
 
-    def test_reappearing_skill_replaces_its_missing_candidate_choice(self):
+    def test_reappearing_skill_replaces_its_missing_candidate_choice(self) -> None:
         first = self.write_skill(
             self.app.workspace / ".albedo/skills", "returning", "FIRST_SOURCE"
         )
@@ -106,19 +110,21 @@ class CatalogTest(unittest.TestCase):
         self.reload()
         self.assertIn("/returning", {row["slash_name"] for row in self.commands()})
 
-    def write_skill(self, base, name, description):
+    def write_skill(self, base: Path, name: str, description: str) -> Path:
         path = base / name / "SKILL.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"---\nname: {name}\ndescription: {description}\n---\nbody\n")
         return path
 
-    def reload(self):
+    def reload(self) -> None:
         self.request(
             f"/sessions/{self.session}/reload",
             {"target": "session"},
         )
 
-    def test_rejected_and_shadowed_candidates_do_not_hide_valid_runtime_winners(self):
+    def test_rejected_and_shadowed_candidates_do_not_hide_valid_runtime_winners(
+        self,
+    ) -> None:
         high = self.app.workspace / ".albedo/skills"
         low = self.app.workspace / ".agents/skills"
         malformed = self.write_skill(high, "fallback", "invalid")
@@ -202,7 +208,9 @@ class CatalogTest(unittest.TestCase):
             "REPAIRED_WINNER",
         )
 
-    def test_instruction_links_follow_daemon_policy_and_exclude_system_files(self):
+    def test_instruction_links_follow_daemon_policy_and_exclude_system_files(
+        self,
+    ) -> None:
         directory = self.app.workspace / ".agents"
         directory.mkdir()
         external = self.app.workspace.with_name(
@@ -236,8 +244,8 @@ class CatalogTest(unittest.TestCase):
             "LINKED_INSTRUCTION", system_prompt(self.provider.requests[-1]["request"])
         )
 
-    def test_a_builtin_instruction_loads_unless_turned_off(self):
-        def builtin(catalog):
+    def test_a_builtin_instruction_loads_unless_turned_off(self) -> None:
+        def builtin(catalog: dict[str, Any]) -> dict[str, Any]:
             return next(
                 row
                 for row in catalog["candidates"]
@@ -245,7 +253,7 @@ class CatalogTest(unittest.TestCase):
                 and row["title"] == "albedo/python-cells.md"
             )
 
-        def instructions(session, prompt):
+        def instructions(session: str, prompt: str) -> str:
             self.app.prompt(session, prompt).close()
             self.app.idle(session)
             return system_prompt(self.provider.requests[-1]["request"])
@@ -274,7 +282,9 @@ class CatalogTest(unittest.TestCase):
     # exclusive: GET /settings validates every profile, so it fails while any concurrent
     # test holds an invalid one
     @exclusive
-    def test_workspace_move_changes_catalog_without_using_client_workspace(self):
+    def test_workspace_move_changes_catalog_without_using_client_workspace(
+        self,
+    ) -> None:
         first = self.write_skill(
             self.app.workspace / ".albedo/skills", "first", "FIRST_WORKSPACE"
         )
@@ -328,7 +338,9 @@ class CatalogTest(unittest.TestCase):
 
     # exclusive: writes global preferences and asserts unchanged global file bytes
     @exclusive
-    def test_stale_updates_do_not_write_preferences_or_reload_disk_changes(self):
+    def test_stale_updates_do_not_write_preferences_or_reload_disk_changes(
+        self,
+    ) -> None:
         skill = self.write_skill(
             self.app.workspace / ".albedo/skills", "stale", "PREPARED_DESCRIPTION"
         )
@@ -343,7 +355,7 @@ class CatalogTest(unittest.TestCase):
         }
         settings_file = self.app.home / "capabilities.json"
 
-        def assert_stale_without_side_effects():
+        def assert_stale_without_side_effects() -> None:
             before = settings_file.read_bytes() if settings_file.exists() else None
             configuration = self.request(f"/sessions/{self.session}/configuration")
             with self.assertRaises(urllib.error.HTTPError) as failure:
@@ -428,7 +440,9 @@ class CatalogTest(unittest.TestCase):
     # exclusive: GET /settings validates every profile, so it fails while any concurrent
     # test holds an invalid one
     @exclusive
-    def test_instruction_content_change_rejects_stale_save_with_restored_mtime(self):
+    def test_instruction_content_change_rejects_stale_save_with_restored_mtime(
+        self,
+    ) -> None:
         instruction = self.app.workspace / "AGENTS.md"
         instruction.write_text("FIRST_INSTRUCTION")
         self.reload()
@@ -474,7 +488,7 @@ class CatalogTest(unittest.TestCase):
     @exclusive
     def test_session_in_daemon_home_has_unique_rows_and_distinct_instruction_choices(
         self,
-    ):
+    ) -> None:
         home = self.app.root / "user-home"
         skill = self.write_skill(home / ".albedo/skills", "home-skill", "HOME_SKILL")
         instruction = home / ".agents/shared.md"

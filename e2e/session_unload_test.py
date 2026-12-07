@@ -4,6 +4,8 @@ import http.client
 import json
 import time
 import unittest
+from collections.abc import Callable
+from typing import Any
 
 from harness import Albedo, Provider, exclusive_class, text
 
@@ -11,14 +13,14 @@ from harness import Albedo, Provider, exclusive_class, text
 UNLOAD_SECONDS = 2
 
 
-def loaded(app):
+def loaded(app: Albedo) -> dict[str, bool]:
     with app.api("/sessions?scope=all") as response:
         return {
             row["id"]: row["cursor"] is not None for row in json.load(response)["items"]
         }
 
 
-def wait_for(condition, message):
+def wait_for(condition: Callable[[], object], message: str) -> None:
     deadline = time.monotonic() + UNLOAD_SECONDS * 5
     while time.monotonic() < deadline:
         if condition():
@@ -30,7 +32,7 @@ def wait_for(condition, message):
 # exclusive: shortens the daemon's unload limit
 @exclusive_class
 class SessionUnloadTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
         self.app = Albedo(
@@ -42,11 +44,11 @@ class SessionUnloadTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def turn(self, session, prompt):
+    def turn(self, session: str, prompt: str) -> None:
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
 
-    def test_quiet_session_unloads_unless_watched(self):
+    def test_quiet_session_unloads_unless_watched(self) -> None:
         app = self.app
         quiet, watched = app.session(), app.session()
         self.turn(quiet, "hello")
@@ -80,11 +82,11 @@ class SessionUnloadTests(unittest.TestCase):
         stream.close()
         wait_for(lambda: not loaded(app)[watched], "a detached session stayed loaded")
 
-    def test_session_reads_reuse_discovery_until_reload(self):
+    def test_session_reads_reuse_discovery_until_reload(self) -> None:
         app = self.app
         session = app.session()
 
-        def skills():
+        def skills() -> Any:
             with app.api(f"/sessions/{session}?tail=0") as response:
                 return json.load(response)["selection"]["effective"]["skills"]
 

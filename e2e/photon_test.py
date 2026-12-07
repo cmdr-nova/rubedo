@@ -10,9 +10,10 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from typing import Any
 
 from _imagegen_support import png
-from harness import Albedo, Provider, error, exclusive, python, text, wait_until
+from harness import Albedo, Provider, Reply, error, exclusive, python, text, wait_until
 
 FIXTURE = Path(__file__).parent.resolve() / "fixtures" / "photon"
 RECIPIENT = "+15550101111"
@@ -21,7 +22,7 @@ ASSIGNED_NUMBER = "+15550101122"
 
 @exclusive
 class PhotonTests(unittest.TestCase):
-    def respond(self, request):
+    def respond(self, request: dict[str, Any]) -> Reply:
         last = request["input"][-1]
         if last.get("type") != "function_call_output":
             # The first answer threads under its text; the second does not.
@@ -50,7 +51,7 @@ class PhotonTests(unittest.TestCase):
                     )
         return text("done")
 
-    def calls(self):
+    def calls(self) -> list[dict[str, Any]]:
         log = self.app.root / "calls"
         return (
             [json.loads(line) for line in log.read_text().splitlines()]
@@ -58,14 +59,14 @@ class PhotonTests(unittest.TestCase):
             else []
         )
 
-    def publish(self, *events):
+    def publish(self, *events: dict[str, Any]) -> None:
         self.events.extend(events)
         path = self.app.root / "events"
         temporary = path.with_suffix(".new")
         temporary.write_text(json.dumps(self.events))
         temporary.replace(path)
 
-    def start_provider_fixture(self, app):
+    def start_provider_fixture(self, app: Albedo) -> tuple[str, str]:
         helper = shutil.which("albedo-photon")
         assert helper is not None, "the development shell must provide albedo-photon"
         server = subprocess.Popen(
@@ -97,19 +98,19 @@ class PhotonTests(unittest.TestCase):
         )
         return bound["address"], bound["cloud"]
 
-    def test_text_and_resume(self):
+    def test_text_and_resume(self) -> None:
         provider = Provider(self.respond)
         self.addCleanup(provider.close)
         with Albedo(provider, protocol="responses") as self.app:
             session = self.app.session()
-            self.events = []
+            self.events: list[dict[str, Any]] = []
             self.publish({"guid": "old", "text": "before pairing"})
             address, _ = self.start_provider_fixture(self.app)
             token_file = self.app.root / "photon-token"
             token_file.write_text("local-fixture-token\n")
             token_file.chmod(0o600)
 
-            def pair(app):
+            def pair(app: Albedo) -> None:
                 app.write_extensions({"enabled": {"photon": True}})
                 app.env.update(
                     ALBEDO_PHOTON_ADDRESS=address,
@@ -159,7 +160,7 @@ class PhotonTests(unittest.TestCase):
             self.assertNotIn("iMessage [old]", prompts)
             self.assertNotIn("iMessage [echo]", prompts)
 
-    def test_spectrum_setup_and_automatic_replies(self):
+    def test_spectrum_setup_and_automatic_replies(self) -> None:
         local_turn_started = threading.Event()
         release_local_turn = threading.Event()
         release_answer = threading.Event()
@@ -169,7 +170,7 @@ class PhotonTests(unittest.TestCase):
         release_earlier = threading.Event()
         explicit_mark = []
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             self.app = app
             self.events = []
             self.publish({"guid": "previous", "text": "before managed pairing"})
@@ -182,7 +183,7 @@ class PhotonTests(unittest.TestCase):
                 PHOTON_PROJECT_SECRET="fixture-secret",
             )
 
-        def respond(request):
+        def respond(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("type") == "function_call_output":
                 # Typing stops once the explicit reply is sent, while the
@@ -457,7 +458,7 @@ class PhotonTests(unittest.TestCase):
                 release_disconnect.set()
             self.app.idle(session)
 
-    def test_heic_photo_reaches_session(self):
+    def test_heic_photo_reaches_session(self) -> None:
         photo = (FIXTURE / "rotated.heic").read_bytes()
         attachment = {
             "guid": "fixture-photo",
@@ -466,7 +467,7 @@ class PhotonTests(unittest.TestCase):
             "transferState": 5,
         }
 
-        def respond(request):
+        def respond(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("type") == "function_call_output":
                 return text("done")
@@ -488,7 +489,7 @@ class PhotonTests(unittest.TestCase):
                 "Path('jpeg-retrieved').touch()"
             )
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             self.app = app
             self.events = []
             self.publish()
@@ -533,7 +534,7 @@ class PhotonTests(unittest.TestCase):
                 ["truncated", "fixture-photo"],
             )
 
-    def test_pending_photo_waits_for_the_transfer(self):
+    def test_pending_photo_waits_for_the_transfer(self) -> None:
         photo = png(200, 200, noise=True)
         attachment = {
             "guid": "fixture-photo",
@@ -543,14 +544,14 @@ class PhotonTests(unittest.TestCase):
         }
         data_url = "data:image/png;base64," + base64.b64encode(photo).decode()
 
-        def respond(request):
+        def respond(request: dict[str, Any]) -> Reply:
             parts = request["input"][-1]["content"]
             images = [
                 part["image_url"] for part in parts if part["type"] == "input_image"
             ]
             return text("photo only" if images == [data_url] else "missing image")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             self.app = app
             self.events = []
             (app.root / "transfer").write_text(json.dumps("pending"))
@@ -588,12 +589,12 @@ class PhotonTests(unittest.TestCase):
                 ["fixture-photo"],
             )
 
-    def test_scheduled_turn_and_unsolicited_send(self):
+    def test_scheduled_turn_and_unsolicited_send(self) -> None:
         """A scheduled turn warns that final text stays local, never auto-sends
         to iMessage, and can notify via photon.send without any inbound text."""
         seen_prompts = []
 
-        def respond(request):
+        def respond(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("type") == "function_call_output":
                 return text("scheduled turn finished locally")
@@ -650,7 +651,7 @@ class PhotonTests(unittest.TestCase):
                 )
             return text("ok")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             self.app = app
             self.events = []
             self.publish()
@@ -772,7 +773,7 @@ class PhotonTests(unittest.TestCase):
                 [{"type": "bold", "start": 0, "length": 6}],
             )
 
-    def photon_captions(self, session):
+    def photon_captions(self, session: str) -> list[str]:
         with self.app.api(f"/sessions/{session}/history") as response:
             items = json.load(response)["items"]
         return [
@@ -784,7 +785,7 @@ class PhotonTests(unittest.TestCase):
             if part.get("kind") == "text"
         ]
 
-    def wait_send(self, text):
+    def wait_send(self, text: str) -> None:
         wait_until(
             lambda: any(
                 c["kind"] == "send" and c["text"] == text for c in self.calls()
@@ -793,18 +794,18 @@ class PhotonTests(unittest.TestCase):
             f"no iMessage with text {text!r}",
         )
 
-    def typing_since(self, mark):
+    def typing_since(self, mark: int) -> list[bool]:
         """The typing states Photon was told after the first `mark` calls."""
         return [c["on"] for c in self.calls()[mark:] if c["kind"] == "typing"]
 
-    def wait_typing(self, mark, expected):
+    def wait_typing(self, mark: int, expected: list[bool]) -> None:
         wait_until(
             lambda: self.typing_since(mark) == expected,
             30,
             f"typing after call {mark} was not {expected}",
         )
 
-    def wait_reply(self, guid):
+    def wait_reply(self, guid: str) -> None:
         wait_until(
             lambda: (self.app.workspace / guid).exists(),
             45,

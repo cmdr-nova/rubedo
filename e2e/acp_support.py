@@ -10,6 +10,7 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 from harness import ROOT
@@ -44,7 +45,7 @@ def _problem(message: Any) -> str | None:
 
 
 class AcpClient:
-    def __init__(self, env: dict[str, str]):
+    def __init__(self, env: dict[str, str]) -> None:
         self.env = env
         # One condition guards every list below. It is an RLock, so helpers
         # that hold it may call each other.
@@ -178,7 +179,12 @@ class AcpClient:
             if "method" in message and "id" in message
         ]
 
-    def wait_for(self, predicate, timeout: float = 30, message: str = "condition"):
+    def wait_for(
+        self,
+        predicate: Callable[[], Any],
+        timeout: float = 30,
+        message: str = "condition",
+    ) -> Any:
         """Poll ``predicate`` until it returns a truthy value, and return that."""
         deadline = time.monotonic() + timeout
         while True:
@@ -298,7 +304,7 @@ class AcpClient:
             thread.join(timeout=2)
 
 
-def answered(request):
+def answered(request: dict[str, Any]) -> bool:
     """Whether a request carries a tool result, so the scripted turn is past its tool
     call."""
     return any(

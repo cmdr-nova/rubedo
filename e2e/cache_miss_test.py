@@ -11,11 +11,12 @@ of its own.
 
 import json
 import unittest
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, latest_user, text
+from harness import Albedo, Provider, Reply, exclusive, latest_user, text
 
 
-def usage(prompt, cached):
+def usage(prompt: int, cached: int) -> dict[str, Any]:
     return {
         "input_tokens": prompt,
         "output_tokens": 20,
@@ -38,7 +39,7 @@ CALLS = {
 }
 
 
-def reply(request):
+def reply(request: dict[str, Any]) -> Reply:
     user = latest_user(request)
     prompt, cached, _ = CALLS.get(user, (1000, 0, None))
     return text(f"reply to {user}", usage=usage(prompt, cached))
@@ -46,7 +47,7 @@ def reply(request):
 
 @exclusive
 class CacheMissTests(unittest.TestCase):
-    def test_a_turn_names_the_cache_it_lost_and_only_that(self):
+    def test_a_turn_names_the_cache_it_lost_and_only_that(self) -> None:
         provider = Provider(reply)
         try:
             with Albedo(provider, protocol="responses") as app:

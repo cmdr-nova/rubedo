@@ -19,14 +19,14 @@ import harness  # noqa: E402
 
 
 class ResetTest(unittest.TestCase):
-    def reset_server(self):
+    def reset_server(self) -> int:
         """Returns the port of a listener that resets each connection."""
         server = socket.socket()
         server.bind(("127.0.0.1", 0))
         server.listen()
         self.addCleanup(server.close)
 
-        def reset_each_request():
+        def reset_each_request() -> None:
             while True:
                 try:
                     peer, _ = server.accept()
@@ -41,7 +41,7 @@ class ResetTest(unittest.TestCase):
         threading.Thread(target=reset_each_request, daemon=True).start()
         return server.getsockname()[1]
 
-    def test_a_reset_before_the_status_line_is_raised_as_the_reset(self):
+    def test_a_reset_before_the_status_line_is_raised_as_the_reset(self) -> None:
         connection = harness._Connection(self.reset_server(), "token")
         self.addCleanup(connection.close)
         connection.request("GET", "/server")

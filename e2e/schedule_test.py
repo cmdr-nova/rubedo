@@ -5,8 +5,9 @@ import json
 import sqlite3
 import unittest
 import urllib.error
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, Reply, exclusive, python, text
 
 SCHEDULE = (
     "await commands.schedule('add', 'in:5400 rebuild the index')\n"
@@ -14,14 +15,14 @@ SCHEDULE = (
 )
 
 
-def reply(request):
+def reply(request: dict[str, Any]) -> Reply:
     if request["messages"][-1].get("role") == "user":
         return python(SCHEDULE)
     return text("scheduled")
 
 
 class ScheduleTests(unittest.TestCase):
-    def test_http_refusals_preserve_status_code_and_detail(self):
+    def test_http_refusals_preserve_status_code_and_detail(self) -> None:
         provider = Provider(lambda _: text("unused"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -80,7 +81,7 @@ class ScheduleTests(unittest.TestCase):
 
     # exclusive: installs a global schedule write trigger
     @exclusive
-    def test_storage_refusal_is_not_reclassified_as_a_missing_schedule(self):
+    def test_storage_refusal_is_not_reclassified_as_a_missing_schedule(self) -> None:
         provider = Provider(lambda _: text("unused"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -106,7 +107,7 @@ class ScheduleTests(unittest.TestCase):
             with app.api(f"/extensions/schedule/jobs?session_id={session}") as response:
                 self.assertEqual(json.load(response)["items"], [])
 
-    def test_model_schedules_show_in_the_sidebar(self):
+    def test_model_schedules_show_in_the_sidebar(self) -> None:
         provider = Provider(reply)
         self.addCleanup(provider.close)
         with Albedo(provider) as app:

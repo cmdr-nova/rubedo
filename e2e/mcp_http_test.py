@@ -12,12 +12,14 @@ the client against this module's fake server.
 import json
 import time
 import unittest
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from fake_mcp_http_server import MODERN, SESSION, Server
 from harness import (
     Albedo,
     Provider,
+    Reply,
     cell_output,
     exclusive,
     mcp_call,
@@ -33,14 +35,14 @@ class HttpFixture(unittest.TestCase):
 
     server_options: ClassVar[dict[str, Any]] = {}
 
-    def setUp(self):
-        self.cell = None
+    def setUp(self) -> None:
+        self.cell: str | None = None
         self.message = "hi"
         self.calls = 1
         self.server = Server(**self.server_options).start()
         self.addCleanup(self.server.stop)
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             answered = (
                 sum(
                     item.get("type") == "function_call_output"
@@ -57,7 +59,7 @@ class HttpFixture(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_MCP_TOKEN"] = "configured-token"
             self.configure(app, call_timeout=15000)
             app.store_secrets(
@@ -69,7 +71,7 @@ class HttpFixture(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def configure(self, app, call_timeout):
+    def configure(self, app: Albedo, call_timeout: int) -> None:
         path = app.home / "extensions.json"
         settings = json.loads(path.read_text()) if path.exists() else {}
         settings.setdefault("models", {"refreshHours": 0})
@@ -89,7 +91,7 @@ class HttpFixture(unittest.TestCase):
         }
         path.write_text(json.dumps(settings))
 
-    def output(self, requests):
+    def output(self, requests: list[dict[str, Any]]) -> str:
         return cell_output(
             [
                 item["output"]
@@ -98,15 +100,15 @@ class HttpFixture(unittest.TestCase):
             ][-1]
         )
 
-    def echoed(self, requests):
+    def echoed(self, requests: list[dict[str, Any]]) -> dict[str, Any]:
         return json.loads(json.loads(self.output(requests))["content"][0]["text"])
 
-    def tools(self, requests):
+    def tools(self, requests: list[dict[str, Any]]) -> list[str]:
         """The operations the first request lists; none is a model tool."""
         self.assertEqual([tool["name"] for tool in requests[0]["tools"]], ["python"])
         return mcp_operations(requests[0])
 
-    def set_mcp(self, enabled):
+    def set_mcp(self, enabled: bool) -> dict[str, Any]:
         route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -122,22 +124,24 @@ class HttpFixture(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def turn(self, prompt):
+    def turn(self, prompt: str) -> list[dict[str, Any]]:
         before = len(self.provider.requests)
         self.app.prompt(self.session, prompt).close()
         self.app.idle(self.session, timeout=60)
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    def seen(self, verb):
+    def seen(self, verb: str) -> list[dict[str, Any]]:
         return [entry for entry in self.server.seen if entry["verb"] == verb]
 
-    def wait_until(self, check, message, timeout=10):
+    def wait_until(
+        self, check: Callable[[], Any], message: str, timeout: float = 10
+    ) -> None:
         deadline = time.monotonic() + timeout
         while not check():
             self.assertLess(time.monotonic(), deadline, message)
             time.sleep(0.05)
 
-    def push_changed_tools(self, tools):
+    def push_changed_tools(self, tools: list[dict[str, Any]]) -> list[str]:
         """Changes the server's tools, says so on its stream, and waits for
         the session to advertise them."""
         self.assertTrue(self.server.wait_for_stream(), "no stream was opened")
@@ -146,7 +150,7 @@ class HttpFixture(unittest.TestCase):
             {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}
         )
         deadline = time.monotonic() + 20
-        advertised = []
+        advertised: list[str] = []
         while len(advertised) != len(tools):
             self.assertLess(time.monotonic(), deadline, "the session never refreshed")
             time.sleep(0.2)
@@ -160,7 +164,7 @@ class HttpFixture(unittest.TestCase):
 # exclusive: fixture configures global MCP servers and credentials
 @exclusive
 class McpHttpTests(HttpFixture):
-    def test_session_pages_and_a_server_request_during_a_call(self):
+    def test_session_pages_and_a_server_request_during_a_call(self) -> None:
         self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
         requests = self.turn("use the http server")
         advertised = self.tools(requests)

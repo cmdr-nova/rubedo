@@ -13,10 +13,12 @@ import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     cell_output,
     conversation,
     exclusive,
@@ -33,7 +35,7 @@ SKILL = (
 )
 
 
-def scripted(request):
+def scripted(request: dict[str, Any]) -> Reply:
     messages = request["input"]
     prompt = next(
         (
@@ -99,7 +101,9 @@ def scripted(request):
     return text("older conversation summary")
 
 
-def assert_result_follows_call(test, request):
+def assert_result_follows_call(
+    test: unittest.TestCase, request: dict[str, Any]
+) -> None:
     """The call's result comes right after it, and the capability note saved
     while the call ran comes after that."""
     items = request["input"]
@@ -118,7 +122,7 @@ def assert_result_follows_call(test, request):
 
 
 class ExtensionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(scripted)
         self.addCleanup(self.provider.close)
         self.app = Albedo(
@@ -141,30 +145,32 @@ class ExtensionTests(unittest.TestCase):
         self.skill.write_text(SKILL)
         self.sid = self.app.session()
 
-    def get(self, path):
+    def get(self, path: str) -> dict[str, Any]:
         with self.app.api(path) as response:
             return json.load(response)
 
-    def post(self, path, body):
+    def post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.app.api(path, body) as response:
             return json.load(response)
 
-    def catalog(self):
+    def catalog(self) -> dict[str, Any]:
         return self.get(f"/sessions/{self.sid}/catalog")
 
-    def commands(self):
+    def commands(self) -> list[dict[str, Any]]:
         return self.catalog()["loaded"]["commands"]
 
-    def reload(self):
+    def reload(self) -> dict[str, Any]:
         return self.post(f"/sessions/{self.sid}/reload", {"target": "session"})
 
-    def compact(self, strategy=None):
+    def compact(self, strategy: str | None = None) -> dict[str, Any]:
         return self.app.compact(
             self.sid,
             {"strategy": strategy} if strategy else {},
         )
 
-    def change(self, fields, session=None):
+    def change(
+        self, fields: dict[str, Any], session: str | None = None
+    ) -> dict[str, Any]:
         route = f"/sessions/{session or self.sid}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -174,13 +180,15 @@ class ExtensionTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         return self.get(f"/sessions/{self.sid}?tail=0")
 
-    def extensions(self):
+    def extensions(self) -> dict[str, Any]:
         return self.snapshot()["selection"]["effective"]["extensions"]
 
-    def activate(self, name, *, arguments="", client_id=None):
+    def activate(
+        self, name: str, *, arguments: str = "", client_id: str | None = None
+    ) -> dict[str, Any]:
         catalog = self.get(f"/sessions/{self.sid}/catalog?kind=skills")["discovery"]
         candidate = next(
             row
@@ -201,7 +209,9 @@ class ExtensionTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def turn(self, prompt, session=None, *, expected=1):
+    def turn(
+        self, prompt: str, session: str | None = None, *, expected: int = 1
+    ) -> list[dict[str, Any]]:
         sid = session or self.sid
         before = len(self.provider.requests)
         self.app.prompt(sid, prompt).close()
@@ -209,10 +219,10 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(len(self.provider.requests) - before, expected)
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    def restart(self):
+    def restart(self) -> None:
         self.app.restart()
 
-    def output(self, request):
+    def output(self, request: dict[str, Any]) -> str:
         return next(
             item["output"]
             for item in reversed(request["input"])
@@ -221,7 +231,7 @@ class ExtensionTests(unittest.TestCase):
 
     def test_workspace_system_files_replace_base_and_append_before_project_instructions(
         self,
-    ):
+    ) -> None:
         (self.app.workspace / "SYSTEM.md").write_text("CUSTOM_BASE_ONLY")
         (self.app.workspace / "APPEND_SYSTEM.md").write_text("CUSTOM_APPEND_ONLY")
         (self.app.workspace / "AGENTS.md").write_text("PROJECT_CONVENTION_ONLY")
@@ -263,7 +273,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertIn("NEW_APPEND_ONLY", system_prompt(current))
         self.assertNotIn("CUSTOM_APPEND_ONLY", system_prompt(current))
 
-    def test_catalog_is_lazy_and_activation_submits_one_turn(self):
+    def test_catalog_is_lazy_and_activation_submits_one_turn(self) -> None:
         initial = self.catalog()
         self.assertFalse(self.provider.requests)
         self.assertIsNone(self.get(f"/sessions/{self.sid}/context")["snapshot_id"])
@@ -317,7 +327,7 @@ class ExtensionTests(unittest.TestCase):
         )
         self.assertIn("BODY_MUST_NOT_AUTOLOAD", activation["instructions"])
 
-    def test_discord_binding_is_discoverable_and_follows_reloads(self):
+    def test_discord_binding_is_discoverable_and_follows_reloads(self) -> None:
         # Native discovery is lazy: before any turn or prepared kernel it
         # already reports Discord's Python module. A managed declaration
         # would only expose that module after preparation, so this fails
@@ -363,7 +373,7 @@ class ExtensionTests(unittest.TestCase):
     # exclusive: writes models.json and /model saves global defaults
     # exclusive: model catalog seeded on disk
     @exclusive
-    def test_python_activation_and_user_only_model_switch(self):
+    def test_python_activation_and_user_only_model_switch(self) -> None:
         (self.app.home / "models.json").write_text("{}")
         requests = self.turn("activate demo via python", expected=2)
         self.assertIn("SKILL_PYTHON_ACTIVATION_OK", self.output(requests[-1]))
@@ -401,8 +411,8 @@ class ExtensionTests(unittest.TestCase):
 
     def test_builtin_skill_is_listed_and_yields_to_a_workspace_skill_of_the_same_name(
         self,
-    ):
-        def description():
+    ) -> None:
+        def description() -> str:
             return next(
                 c["description"]
                 for c in self.commands()
@@ -443,7 +453,7 @@ class ExtensionTests(unittest.TestCase):
 
     # exclusive: crashes and restarts the daemon
     @exclusive
-    def test_a_capability_note_saved_during_a_call_follows_its_result(self):
+    def test_a_capability_note_saved_during_a_call_follows_its_result(self) -> None:
         self.app.prompt(self.sid, "hold a cell across a crash").close()
         started = self.app.workspace / "held-cell-started"
         deadline = time.monotonic() + 15
@@ -463,7 +473,7 @@ class ExtensionTests(unittest.TestCase):
         (request,) = self.turn("after a clean restart")
         assert_result_follows_call(self, request)
 
-        def follows_call(db):
+        def follows_call(db: sqlite3.Connection) -> list[int]:
             (call,) = db.execute(
                 "SELECT seq FROM transcript_calls WHERE session=?", (self.sid,)
             ).fetchone()
@@ -479,7 +489,7 @@ class ExtensionTests(unittest.TestCase):
             ]
 
         # A transcript saved before this fix keeps the note between them.
-        def unsettle(app):
+        def unsettle(app: Albedo) -> None:
             columns = (
                 "payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,"
                 "summary_indexed"
@@ -512,7 +522,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(classes, ["other", "user"])
 
     @exclusive
-    def test_failed_snapshot_retains_kernel_and_saved_choice_for_retry(self):
+    def test_failed_snapshot_retains_kernel_and_saved_choice_for_retry(self) -> None:
         self.turn("hot probe before reload", expected=2)
         before = self.snapshot()["kernel"]["instance_id"]
         with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
@@ -536,14 +546,14 @@ class ExtensionTests(unittest.TestCase):
 
     # exclusive: writes global defaults and restarts the daemon
     @exclusive
-    def test_python_is_in_every_session_whatever_a_saved_selection_says(self):
+    def test_python_is_in_every_session_whatever_a_saved_selection_says(self) -> None:
         """python was a deselectable extension. Choices an earlier release saved
         for it, omitting it or listing it, still give the session the python
         tool and a kernel. selection_test checks that a new global default
         for it is accepted and changes nothing."""
         omits, lists = self.sid, self.app.session()
 
-        def saved(app):
+        def saved(app: Albedo) -> None:
             path = app.home / "extensions.json"
             settings = json.loads(path.read_text())
             settings.setdefault("enabled", {})["python"] = False
@@ -559,7 +569,7 @@ class ExtensionTests(unittest.TestCase):
 
         self.app.restart(prepare=saved)
 
-        def runs_python(session):
+        def runs_python(session: str) -> None:
             first, second = self.turn("hot probe before reload", session, expected=2)
             self.assertEqual([tool["name"] for tool in first["tools"]], ["python"])
             self.assertIn("BEFORE_RELOAD_OK", self.output(second))
@@ -586,7 +596,7 @@ class ExtensionTests(unittest.TestCase):
 
     # exclusive: restarts the daemon
     @exclusive
-    def test_live_toggles_guard_dependencies_busy_turns_and_persist(self):
+    def test_live_toggles_guard_dependencies_busy_turns_and_persist(self) -> None:
         self.turn("first turn")
         installed = self.extensions()
         with self.assertRaises(urllib.error.HTTPError):
@@ -607,7 +617,7 @@ class ExtensionTests(unittest.TestCase):
         entered, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
 
-        def held(_request):
+        def held(_request: dict[str, Any]) -> Reply:
             entered.set()
             release.wait(30)
             return text("done")
@@ -647,7 +657,9 @@ class ExtensionTests(unittest.TestCase):
 
     # exclusive: restarts the daemon
     @exclusive
-    def test_compaction_strategies_preserve_lcm_folds_across_switch_and_restart(self):
+    def test_compaction_strategies_preserve_lcm_folds_across_switch_and_restart(
+        self,
+    ) -> None:
         for prompt in ("first turn", "second turn", "third turn", "fourth turn"):
             self.turn(prompt)
         refused = self.compact("skills")
@@ -706,7 +718,9 @@ class ExtensionTests(unittest.TestCase):
         (request,) = self.turn("folded after restart")
         self.assertIn("LCM summary node #", json.dumps(conversation(request)))
 
-    def test_rest_extension_edits_compare_the_displayed_resource_at_commit(self):
+    def test_rest_extension_edits_compare_the_displayed_resource_at_commit(
+        self,
+    ) -> None:
         """Concurrent clients cannot overwrite a newer edit or delete its row."""
         cases = [
             (
@@ -774,16 +788,16 @@ class ExtensionTests(unittest.TestCase):
                     self.assertEqual(self.get(route), original)
 
                     barrier = threading.Barrier(3)
-                    outcomes = []
+                    outcomes: list[tuple[int, dict[str, Any]]] = []
 
                     def edit(
-                        value,
-                        barrier=barrier,
-                        route=route,
-                        field=field,
-                        observed=observed,
-                        outcomes=outcomes,
-                    ):
+                        value: str,
+                        barrier: threading.Barrier = barrier,
+                        route: str = route,
+                        field: str = field,
+                        observed: str = observed,
+                        outcomes: list[tuple[int, dict[str, Any]]] = outcomes,
+                    ) -> None:
                         barrier.wait()
                         try:
                             with self.app.api(
@@ -833,7 +847,7 @@ class ExtensionTests(unittest.TestCase):
                     )
         self.assertEqual(len(self.provider.requests), before)
 
-    def test_links_validator_does_not_reappear_after_link_and_unlink(self):
+    def test_links_validator_does_not_reappear_after_link_and_unlink(self) -> None:
         """An old singleton observation stays stale after membership returns."""
         other = self.app.root / "linked-rest-peer"
         other.mkdir()

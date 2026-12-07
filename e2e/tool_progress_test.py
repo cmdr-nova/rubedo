@@ -5,20 +5,22 @@ import threading
 import time
 import unittest
 import urllib.parse
+from collections.abc import Callable, Iterator, Sequence
+from typing import Any
 
 from harness import Albedo, Provider, Reply, exclusive, text
 from stream_replay_test import restart_actor
 
 
 def tool_events(
-    protocol,
-    calls,
-    ready,
-    release,
+    protocol: str,
+    calls: Sequence[tuple[int, str, str]],
+    ready: threading.Event,
+    release: threading.Event,
     *,
-    chunk_size=7,
-    complete=True,
-):
+    chunk_size: int = 7,
+    complete: bool = True,
+) -> Iterator[dict[str, Any]]:
     """Pause the actual provider after argument fragments, before execution."""
     arguments = {index: json.dumps({"code": code}) for index, _, code in calls}
     if protocol == "responses":
@@ -98,7 +100,9 @@ def tool_events(
         }
 
 
-def current_progress(app, session, predicate):
+def current_progress(
+    app: Albedo, session: str, predicate: Callable[[Any], object]
+) -> dict[str, Any]:
     deadline = time.monotonic() + 20
     page = None
     while time.monotonic() < deadline:
@@ -110,7 +114,9 @@ def current_progress(app, session, predicate):
 
 
 class ToolProgressTests(unittest.TestCase):
-    def gated_reply(self, calls, **options):
+    def gated_reply(
+        self, calls: Sequence[tuple[int, str, str]], **options: Any
+    ) -> tuple[Reply, threading.Event, threading.Event]:
         ready, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
         reply = Reply(
@@ -119,7 +125,7 @@ class ToolProgressTests(unittest.TestCase):
         )
         return reply, ready, release
 
-    def assert_bounds(self, progress):
+    def assert_bounds(self, progress: dict[str, Any]) -> None:
         self.assertLessEqual(
             len(
                 json.dumps(
@@ -138,7 +144,9 @@ class ToolProgressTests(unittest.TestCase):
             self.assertLessEqual(len(progress["preview"]["text"]), 512)
             self.assertLessEqual(len(progress["preview"]["text"].encode()), 2048)
 
-    def durable_arguments(self, app, session, tool_call_id):
+    def durable_arguments(
+        self, app: Albedo, session: str, tool_call_id: str
+    ) -> dict[str, Any]:
         [entry] = [
             entry
             for entry in app.history(session)["items"]
@@ -174,7 +182,9 @@ class ToolProgressTests(unittest.TestCase):
                 return json.loads("".join(pieces))
         self.fail("durable tool arguments did not finish paging")
 
-    def test_fragment_burst_flushes_latest_preview_without_more_provider_events(self):
+    def test_fragment_burst_flushes_latest_preview_without_more_provider_events(
+        self,
+    ) -> None:
         code = ("# " + "x" * 1000 + "\n") * 128 + "print('quiet provider')"
         reply, ready, release = self.gated_reply(
             [(0, "quiet-call", code)], chunk_size=64
@@ -239,7 +249,9 @@ class ToolProgressTests(unittest.TestCase):
                 self.durable_arguments(app, session, "quiet-call")["code"], code
             )
 
-    def test_retry_discards_failed_attempt_progress_before_reusing_output_index(self):
+    def test_retry_discards_failed_attempt_progress_before_reusing_output_index(
+        self,
+    ) -> None:
         failed, first_ready, first_release = self.gated_reply(
             [(0, "discarded", "print('old attempt')")], complete=False
         )
@@ -284,7 +296,7 @@ class ToolProgressTests(unittest.TestCase):
                 app.stream_page(session)["snapshot"]["current_progress"], []
             )
 
-    def test_interrupt_clears_progress_and_prevents_delayed_execution(self):
+    def test_interrupt_clears_progress_and_prevents_delayed_execution(self) -> None:
         code = "from pathlib import Path\nPath('must-not-exist').write_text('bad')"
         reply, ready, release = self.gated_reply([(0, "cancelled", code)])
         provider = Provider(lambda _: [reply, text("later turn")])
@@ -317,7 +329,7 @@ class ToolProgressTests(unittest.TestCase):
 
     # exclusive: enables daemon inspection at startup and replaces a session actor
     @exclusive
-    def test_replacement_actor_drops_old_live_progress(self):
+    def test_replacement_actor_drops_old_live_progress(self) -> None:
         code = "from pathlib import Path\nPath('stale-call').write_text('bad')"
         reply, ready, release = self.gated_reply([(0, "stale-call", code)])
         provider = Provider(lambda _: [reply, text("clean turn")])
@@ -344,7 +356,7 @@ class ToolProgressTests(unittest.TestCase):
                 app.stream_page(session)["snapshot"]["current_progress"], []
             )
 
-    def test_late_attachment_restores_running_progress_until_result(self):
+    def test_late_attachment_restores_running_progress_until_result(self) -> None:
         code = (
             "from pathlib import Path\nimport asyncio\n"
             "Path('running-ready').write_text('ready')\n"

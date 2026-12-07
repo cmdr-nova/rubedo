@@ -7,8 +7,19 @@ import sqlite3
 import time
 import unittest
 import uuid
+from collections.abc import Callable
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, latest_user, python, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    exclusive,
+    latest_user,
+    python,
+    text,
+    wait_until,
+)
 
 LEAD = """try:
     await agents.self.spawn('guess', name='guess', model='alpha/fixture-guessed')
@@ -143,7 +154,7 @@ print('GONE', len([p for p in remaining if p.name == 'sleep']))
 """
 
 
-def wait_for(predicate, timeout=60):
+def wait_for(predicate: Callable[[], Any], timeout: float = 60) -> Any:
     return wait_until(
         predicate, timeout, f"agent Python turn never arrived within {timeout}s"
     )
@@ -151,13 +162,15 @@ def wait_for(predicate, timeout=60):
 
 class AgentsPythonTests(unittest.TestCase):
     @exclusive
-    def test_session_filters_page_eligible_idle_roots_before_limit_and_offset(self):
+    def test_session_filters_page_eligible_idle_roots_before_limit_and_offset(
+        self,
+    ) -> None:
         # Seed only this harness-owned daemon while stopped. More than 200 of
         # each excluded kind precede the idle roots, so filtering a raw page
         # (or limiting discovery to running agents) cannot pass this scenario.
         script_source = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user":
                 return python(script_source[0])
             return text("checked")
@@ -182,7 +195,7 @@ class AgentsPythonTests(unittest.TestCase):
                 closed = [str(uuid.uuid4()) for _ in range(205)]
                 children = [str(uuid.uuid4()) for _ in range(205)]
 
-                def fill(app):
+                def fill(app: Albedo) -> None:
                     with sqlite3.connect(app.home / "albedo.sqlite") as db:
                         columns = [
                             row[1] for row in db.execute("PRAGMA table_info(sessions)")
@@ -191,7 +204,13 @@ class AgentsPythonTests(unittest.TestCase):
                             "SELECT * FROM sessions WHERE id=?", (seed,)
                         ).fetchone()
 
-                        def insert(session, activity, *, closed=False, elsewhere=False):
+                        def insert(
+                            session: str,
+                            activity: int,
+                            *,
+                            closed: bool = False,
+                            elsewhere: bool = False,
+                        ) -> None:
                             row = dict(zip(columns, template, strict=True))
                             row.update(
                                 id=session,
@@ -317,8 +336,8 @@ class AgentsPythonTests(unittest.TestCase):
         finally:
             provider.close()
 
-    def test_python_spawn_identity_refusals_and_explicit_answer(self):
-        def script(request):
+    def test_python_spawn_identity_refusals_and_explicit_answer(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             user = latest_user(request)
             peek = re.search(r"peek ([0-9a-f]+)", user)
@@ -347,7 +366,7 @@ class AgentsPythonTests(unittest.TestCase):
                 lead = app.session(name="lead")
                 app.prompt(lead, "spawn a scout").close()
 
-                def observed():
+                def observed() -> list[dict[str, Any]]:
                     records = []
                     for item in provider.requests:
                         messages = item["request"]["messages"]
@@ -441,8 +460,8 @@ class AgentsPythonTests(unittest.TestCase):
             provider.close()
 
     @exclusive
-    def test_agent_creation_uses_requested_supported_efforts(self):
-        def script(request):
+    def test_agent_creation_uses_requested_supported_efforts(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if latest_user(request) == "set agent efforts":
                 return python(
                     "models = await agents.models()\n"
@@ -504,7 +523,7 @@ class AgentsPythonTests(unittest.TestCase):
             }
         }
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             (app.home / "models.json").write_text(
                 json.dumps(
                     {
@@ -532,13 +551,13 @@ class AgentsPythonTests(unittest.TestCase):
                 app.prompt(lead, "set agent efforts").close()
                 app.idle(lead, timeout=60)
 
-                def efforts_seen():
+                def efforts_seen() -> set[str | None]:
                     return {
                         item["request"].get("reasoning_effort")
                         for item in provider.requests
                     }
 
-                def efforts_for_task(task):
+                def efforts_for_task(task: str) -> set[str | None]:
                     return {
                         item["request"].get("reasoning_effort")
                         for item in provider.requests
@@ -560,7 +579,7 @@ class AgentsPythonTests(unittest.TestCase):
                     timeout=60,
                 )
 
-                def outputs():
+                def outputs() -> list[str]:
                     return [
                         str(message.get("content", ""))
                         for item in provider.requests
@@ -606,7 +625,7 @@ class AgentsPythonTests(unittest.TestCase):
 
     def test_spawn_verifier_gates_parent_mail_and_stopping_until_command_exits_zero(
         self,
-    ):
+    ) -> None:
         lead_code = (
             "models = await agents.models()\n"
             "buddy = await agents.self.spawn('wait', name='buddy', model=models[0])\n"
@@ -642,7 +661,7 @@ class AgentsPythonTests(unittest.TestCase):
             "print('GATE_PASSED', receipt.status)\n"
         )
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             user = latest_user(request)
             if last.get("role") == "user" and user == "verify worker":
@@ -669,7 +688,7 @@ class AgentsPythonTests(unittest.TestCase):
                 lead = app.session()
                 app.prompt(lead, "verify worker").close()
 
-                def observed():
+                def observed() -> list[dict[str, Any]]:
                     records = []
                     for item in provider.requests:
                         messages = item["request"]["messages"]
@@ -747,7 +766,7 @@ class AgentsPythonTests(unittest.TestCase):
         finally:
             provider.close()
 
-    def test_parent_clears_a_failing_verifier_and_only_the_parent_may(self):
+    def test_parent_clears_a_failing_verifier_and_only_the_parent_may(self) -> None:
         lead_code = (
             "models = await agents.models()\n"
             "worker = await agents.self.spawn('finish up', name='worker', "
@@ -782,7 +801,7 @@ class AgentsPythonTests(unittest.TestCase):
             "    print('PEER_REFUSED', error)\n"
         )
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             user = latest_user(request)
             tool = str(last.get("content", ""))
@@ -810,7 +829,7 @@ class AgentsPythonTests(unittest.TestCase):
                 lead = app.session()
                 app.prompt(lead, "gate worker").close()
 
-                def tools():
+                def tools() -> str:
                     return " ".join(
                         str(m.get("content", ""))
                         for item in provider.requests
@@ -840,8 +859,8 @@ class AgentsPythonTests(unittest.TestCase):
         finally:
             provider.close()
 
-    def test_resources_attribute_a_sessions_processes_to_its_jobs(self):
-        def script(request):
+    def test_resources_attribute_a_sessions_processes_to_its_jobs(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user":
                 return python(RESOURCES)
             return text("ok")

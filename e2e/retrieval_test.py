@@ -6,16 +6,17 @@ import hashlib
 import json
 import re
 import unittest
+from typing import Any
 
-from harness import Albedo, Provider, cell_output, operation_id, python, text
+from harness import Albedo, Provider, Reply, cell_output, operation_id, python, text
 from image_limits_test import png
 
 
 class RetrievalTests(unittest.TestCase):
-    def setUp(self):
-        self.code = None
+    def setUp(self) -> None:
+        self.code: str | None = None
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("type") == "function_call_output":
                 return text("done")
@@ -32,13 +33,13 @@ class RetrievalTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def turn(self, session, prompt):
+    def turn(self, session: str, prompt: str) -> list[dict[str, Any]]:
         before = len(self.provider.requests)
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    def retrieve(self, call, arguments):
+    def retrieve(self, call: str, arguments: dict[str, Any]) -> Any:
         """What `await <call>(**arguments)` returns in a cell, e.g. lcm.list."""
         self.code = f"import json\nprint(json.dumps(await {call}(**{arguments!r})))"
         requests = self.turn(self.session, "retrieve fixture")
@@ -50,7 +51,7 @@ class RetrievalTests(unittest.TestCase):
         )
         return json.loads(cell_output(output))
 
-    def test_transcript_pages_count_matches_and_preserve_grapheme_offsets(self):
+    def test_transcript_pages_count_matches_and_preserve_grapheme_offsets(self) -> None:
         target = self.app.session()
         for prompt in ["é👩‍💻tail Café\r", "second Café", "third Café"]:
             self.turn(target, prompt)
@@ -95,7 +96,7 @@ print('RETRIEVAL_PAGES_OK')
         )
         self.assertIn("RETRIEVAL_PAGES_OK", output)
 
-    def test_a_repeated_image_reads_back_with_the_same_identity(self):
+    def test_a_repeated_image_reads_back_with_the_same_identity(self) -> None:
         target = self.app.session()
         same, other = (
             base64.b64encode(png(width, height)).decode()
@@ -131,7 +132,9 @@ print('RETRIEVAL_PAGES_OK')
         self.assertEqual(len(labels), 3, output)
         self.assertNotEqual(labels[2], expected)
 
-    def test_assistant_rows_read_as_text_and_reads_and_searches_take_bounds(self):
+    def test_assistant_rows_read_as_text_and_reads_and_searches_take_bounds(
+        self,
+    ) -> None:
         # The code has quotes and a newline, which a provider's JSON escapes.
         self.code = 'print("ROWMARK")\nprint(2)'
         self.turn(self.session, "run the marker")
@@ -178,7 +181,7 @@ print('RETRIEVAL_PAGES_OK')
         )
         self.assertEqual([item["seq"] for item in within["rows"]], [seq], within)
 
-    def test_python_reads_and_searches_take_the_same_bounds(self):
+    def test_python_reads_and_searches_take_the_same_bounds(self) -> None:
         target = self.app.session()
         for prompt in ["first marker", "second marker", "third marker"]:
             self.turn(target, prompt)
@@ -214,7 +217,7 @@ print('RETRIEVAL_BOUNDS_OK')
 
     def test_lcm_search_pages_sources_and_nodes_independently_inside_selected_range(
         self,
-    ):
+    ) -> None:
         for prompt in ["first Café", "second Café", "third Café", "fourth Café"]:
             self.turn(self.session, prompt)
         response = self.app.compact(self.session, {"strategy": "coding-lcm"})

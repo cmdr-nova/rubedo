@@ -8,9 +8,10 @@ import json
 import unittest
 import urllib.error
 from datetime import datetime
+from typing import Any
 from urllib.parse import urlencode
 
-from harness import Albedo, Provider, latest_user, quota_error, text
+from harness import Albedo, Provider, Reply, latest_user, quota_error, text
 
 FIRST = {
     "input_tokens": 100,
@@ -26,7 +27,7 @@ THIRD = {
 }
 
 
-def reply(request):
+def reply(request: dict[str, Any]) -> Reply:
     user = latest_user(request)
     if user == "hit the limit":
         # A spent quota fails at once; a brief limit would wait out the backoff.
@@ -36,16 +37,16 @@ def reply(request):
     return text("first reply", usage=FIRST)
 
 
-def instant(timestamp):
+def instant(timestamp: str) -> datetime:
     return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
 
 
 class ProviderRequestsTest(unittest.TestCase):
-    def rows(self, app, session, query=""):
+    def rows(self, app: Albedo, session: str, query: str = "") -> dict[str, Any]:
         with app.api(f"/sessions/{session}/requests?{query.lstrip('&')}") as response:
             return json.load(response)
 
-    def test_since_ms_filters_finished_attempts_and_binds_pagination(self):
+    def test_since_ms_filters_finished_attempts_and_binds_pagination(self) -> None:
         provider = Provider(reply)
         try:
             with Albedo(provider, protocol="responses") as app:
@@ -97,7 +98,7 @@ class ProviderRequestsTest(unittest.TestCase):
         finally:
             provider.close()
 
-    def test_the_latest_usage_reports_its_calls_span_and_rate(self):
+    def test_the_latest_usage_reports_its_calls_span_and_rate(self) -> None:
         provider = Provider(reply)
         try:
             with Albedo(provider, protocol="responses") as app:

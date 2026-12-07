@@ -30,7 +30,7 @@ import re
 import select
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -187,28 +187,28 @@ def quota_error() -> Reply:
 _config_lock = threading.RLock()
 
 
-_providers = {}
+_providers: dict[str, Provider] = {}
 _provider_ids = itertools.count(1)
-_server = None
+_server: http.server.ThreadingHTTPServer | None = None
 
 
-def _provider_server(port: int = 0):
+def _provider_server(port: int = 0) -> http.server.ThreadingHTTPServer:
     global _server
     if _server is None:
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *args, **kwargs):
+            def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 
-            def do_GET(self):
+            def do_GET(self) -> None:
                 if provider := self.provider():
                     provider._get(self)
 
-            def do_POST(self):
+            def do_POST(self) -> None:
                 if provider := self.provider():
                     provider._post(self)
 
-            def provider(self):
+            def provider(self) -> Provider | None:
                 with _config_lock:
                     provider = _providers.get(self.path.split("/", 3)[2])
                 if provider is None:
@@ -224,14 +224,14 @@ def _provider_server(port: int = 0):
     return _server
 
 
-def count_path(path):
+def count_path(path: str) -> bool:
     """Whether `path` asks a provider's count endpoint rather than a model."""
     return path.endswith(
         ("/responses/input_tokens", "/messages/count_tokens", ":countTokens")
     )
 
 
-def title_input(request):
+def title_input(request: dict[str, Any]) -> dict[str, Any] | None:
     """Recognize the title task envelope without matching its instruction prose."""
     if request.get("tools"):
         return None
@@ -262,14 +262,14 @@ class Provider:
 
     def __init__(
         self,
-        script,
+        script: Callable[..., Any],
         *,
         chunk_size: int = 20,
-        catalog=None,
+        catalog: Any = None,
         port: int = 0,
-        count=None,
+        count: Callable[..., Any] | None = None,
         usage: Literal["flat", "proportional"] = "flat",
-    ):
+    ) -> None:
         self.catalog = catalog
         self.script = script
         # "flat" leaves a reply that names no usage at 10 in / 20 out, whatever
@@ -284,7 +284,7 @@ class Provider:
         self.chunk_size = chunk_size
         self.requests: list[dict[str, Any]] = []
         self.title_requests: list[dict[str, Any]] = []
-        self.title_script = lambda request: error(
+        self.title_script: Callable[..., Any] = lambda request: error(
             400, "title generation not configured"
         )
         self._lock = threading.Lock()
@@ -295,7 +295,9 @@ class Provider:
             self.server = _provider_server(port)
         self.url = f"http://127.0.0.1:{self.server.server_port}/t/{self.route}"
 
-    def _count(owner, self, request):
+    def _count(
+        owner, self: http.server.BaseHTTPRequestHandler, request: dict[str, Any]
+    ) -> None:
         with owner._lock:
             owner.counts.append({"path": self.path, "request": request})
         if owner.count is None:
@@ -309,14 +311,14 @@ class Provider:
         self.end_headers()
         self.wfile.write(payload)
 
-    def _get(owner, self):
+    def _get(owner, self: http.server.BaseHTTPRequestHandler) -> None:
         payload = json.dumps(owner.catalog).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(payload)
 
-    def _post(owner, self):
+    def _post(owner, self: http.server.BaseHTTPRequestHandler) -> None:
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         request = json.loads(raw)
         if count_path(self.path):
@@ -360,7 +362,7 @@ class Provider:
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
 
-        def emit(value):
+        def emit(value: dict[str, Any]) -> None:
             if reply.delay:
                 time.sleep(reply.delay)
             # Anthropic names each event, and repeats the name as its type.
@@ -400,11 +402,11 @@ class Provider:
         except BrokenPipeError, ConnectionResetError:
             pass
 
-    def close(self):
+    def close(self) -> None:
         # The runner releases routes after stopping this test's sessions.
         pass
 
-    def release(self):
+    def release(self) -> None:
         self._closed.set()
         with _config_lock:
             _providers.pop(self.route, None)
@@ -413,7 +415,7 @@ class Provider:
             self.script = lambda _: text("fixture closed")
 
 
-def close():
+def close() -> None:
     """Stop the shared server and forget every provider."""
     global _server
     if _server is not None:
@@ -424,7 +426,7 @@ def close():
         _providers.clear()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Serve a scripted fake model provider."
     )

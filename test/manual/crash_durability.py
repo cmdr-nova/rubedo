@@ -14,13 +14,14 @@ import random
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import harness
 from harness import Albedo, Provider, python, text
 
 
-def reply(request):
+def reply(request: dict[str, Any]) -> Any:
     messages = request.get("messages") or []
     last_user = max(
         (i for i, m in enumerate(messages) if m.get("role") == "user"), default=0
@@ -35,13 +36,13 @@ def reply(request):
     return text("turn finished")
 
 
-def items(app, session):
+def items(app: Albedo, session: str) -> list[str]:
     """What the daemon has acknowledged: every history item, as JSON."""
     history = app.history(session)["items"]
     return [json.dumps(item, sort_keys=True) for item in history]
 
 
-def key(item):
+def key(item: str) -> str:
     data = json.loads(item)
     data.pop("elapsed_ms", None)
     return json.dumps(
@@ -54,7 +55,7 @@ def key(item):
     )
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=12)
     args = parser.parse_args()

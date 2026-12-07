@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import harness
 from harness import Albedo, Provider, prompt_text, turn_notes
@@ -12,7 +13,7 @@ from harness import Albedo, Provider, prompt_text, turn_notes
 MARKER = '\nMARKER = "new bundle"\n'
 
 
-def process_name(pid):
+def process_name(pid: int) -> str:
     """The OS name shown by process viewers, without the executable directory."""
     return Path(
         subprocess.check_output(
@@ -21,7 +22,7 @@ def process_name(pid):
     ).name
 
 
-def editable_daemon(root):
+def editable_daemon(root: str | Path) -> tuple[Path, Path]:
     """A copy of the test daemon whose python bundle is ours to edit: every
     package links back to the snapshot except albedo's priv/python."""
     assert harness._executable is not None, "the runner snapshots the daemon first"
@@ -52,7 +53,7 @@ def editable_daemon(root):
     return launcher, albedo / "priv" / "python"
 
 
-def linked_daemon(root):
+def linked_daemon(root: str | Path) -> tuple[Path, Path]:
     """A copy of the test daemon whose albedo/priv is a link to the snapshot's
     priv, as a checkout's build tree links it to the source priv. Returns the
     launcher and that link."""
@@ -83,7 +84,7 @@ class ModelCells:
     provider: Provider
     session: str
 
-    def cell(self, code):
+    def cell(self, code: str) -> tuple[Any, str]:
         """Run one cell through a model turn; its result, and the turn's prompt
         followed by the notes the model saw with it or after the cell."""
         self.cells.append(code)

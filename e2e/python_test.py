@@ -7,16 +7,17 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 from harness import Albedo, Provider, Reply, cell_result, exclusive, python, text
 
 
 class PythonToolsTests(unittest.TestCase):
-    def setUp(self):
-        self.arguments = None
+    def setUp(self) -> None:
+        self.arguments: dict[str, Any] | None = None
         self.tool = "python"
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user":
                 if self.arguments is not None:
                     return Reply(
@@ -31,7 +32,7 @@ class PythonToolsTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def run_cell(self, code, session):
+    def run_cell(self, code: str, session: str) -> dict[str, Any]:
         """The result of one prompt's cell, the latest in the session."""
         self.code = code
         self.app.prompt(session, "use the Python tools").close()
@@ -46,7 +47,7 @@ class PythonToolsTests(unittest.TestCase):
         self.assertEqual(results[-1]["status"], "ok", results[-1])
         return results[-1]
 
-    def test_large_file_edit_keeps_live_result_inline_without_snapshots(self):
+    def test_large_file_edit_keeps_live_result_inline_without_snapshots(self) -> None:
         original = "".join(
             f"line {index:04d}: existing source text\n" for index in range(1300)
         )
@@ -72,7 +73,7 @@ class PythonToolsTests(unittest.TestCase):
         self.assertNotIn("old_text", change)
         self.assertNotIn("new_text", change)
 
-    def test_bundled_pydantic_v2_is_available_in_cells(self):
+    def test_bundled_pydantic_v2_is_available_in_cells(self) -> None:
         session = self.app.session()
         output = self.run_cell(
             "import sys\n"
@@ -104,15 +105,15 @@ class PythonToolsTests(unittest.TestCase):
         )["output"]
         self.assertIn("widget 3 Item", reused)
 
-    def test_interrupted_cell_reports_failure_live_and_in_history(self):
+    def test_interrupted_cell_reports_failure_live_and_in_history(self) -> None:
         self.assert_cell_failure({"code": "raise KeyboardInterrupt()"})
 
-    def test_deadline_cell_reports_failure_live_and_in_history(self):
+    def test_deadline_cell_reports_failure_live_and_in_history(self) -> None:
         self.assert_cell_failure(
             {"code": "await asyncio.Event().wait()", "timeout_ms": 25}
         )
 
-    def assert_cell_failure(self, arguments):
+    def assert_cell_failure(self, arguments: dict[str, Any]) -> None:
         session = self.app.session()
         self.arguments = arguments
         before = self.app.stream_page(session)
@@ -120,7 +121,7 @@ class PythonToolsTests(unittest.TestCase):
         self.app.idle(session)
         self.assert_failed_tool(session, before)
 
-    def assert_failed_tool(self, session, before):
+    def assert_failed_tool(self, session: str, before: dict[str, Any]) -> None:
         live = next(
             event["data"]
             for event in self.app.stream_page(session, before)["events"]
@@ -135,11 +136,11 @@ class PythonToolsTests(unittest.TestCase):
         self.assertEqual(live["status"], "failed")
         self.assertEqual(history["tool"]["status"], "failed")
 
-    def execute(self, code):
+    def execute(self, code: str) -> str:
         return self.run_cell(code, self.app.session())["output"]
 
     @exclusive
-    def test_host_replies_preserve_escaped_call_ids_and_argument_errors(self):
+    def test_host_replies_preserve_escaped_call_ids_and_argument_errors(self) -> None:
         output = self.execute(
             "kernel = sys.modules['albedo_cells']\n"
             "key = 'host reply \" \\\\ λ\\n'\n"
@@ -162,7 +163,7 @@ class PythonToolsTests(unittest.TestCase):
 
     def test_shadowing_injected_tools_is_refused_while_locals_and_stdlib_recovery_work(
         self,
-    ):
+    ) -> None:
         (self.app.workspace / "note.txt").write_text("recovered\n")
         session = self.app.session()
         for bad in (
@@ -200,7 +201,7 @@ class PythonToolsTests(unittest.TestCase):
         )["output"]
         self.assertIn("recovered", output)
 
-    def sent(self):
+    def sent(self) -> dict[str, Any]:
         """The latest python result as the provider received it."""
         return next(
             cell_result(message["content"])
@@ -209,7 +210,7 @@ class PythonToolsTests(unittest.TestCase):
             if message.get("role") == "tool"
         )
 
-    def test_results_reach_the_model_as_a_json_line_then_the_output(self):
+    def test_results_reach_the_model_as_a_json_line_then_the_output(self) -> None:
         session = self.app.session()
         self.run_cell("print('one\\n\\t\"two\"')\n41 + 1", session)
         ok = self.sent()
@@ -244,7 +245,9 @@ class PythonToolsTests(unittest.TestCase):
         self.assertIn("check=True)", failed["repair"])
         self.assertNotIn("cell_id", failed)
 
-    def call(self, arguments, session, tool="python"):
+    def call(
+        self, arguments: dict[str, Any], session: str, tool: str = "python"
+    ) -> dict[str, Any]:
         """The result of one call to `tool` made with exactly these arguments."""
         self.arguments, self.tool = arguments, tool
         self.app.prompt(session, "call the Python tool").close()
@@ -258,7 +261,7 @@ class PythonToolsTests(unittest.TestCase):
             if part["kind"] == "json" and part["field"] == "result"
         ][-1]
 
-    def test_a_call_naming_a_binding_runs_as_its_cell(self):
+    def test_a_call_naming_a_binding_runs_as_its_cell(self) -> None:
         session = self.app.session()
         (self.app.workspace / "note.txt").write_text("from the binding\n")
         read = self.call({"path": "note.txt"}, session, tool="files.read")
@@ -267,12 +270,12 @@ class PythonToolsTests(unittest.TestCase):
         missing = self.call({}, session, tool="nothing.here")
         self.assertIn("NameError", missing["output"], missing)
 
-    def test_timeout_is_optional(self):
+    def test_timeout_is_optional(self) -> None:
         result = self.call({"code": "print('no timeout')"}, self.app.session())
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(result["output"].strip(), "no timeout")
 
-    def test_an_unusable_timeout_keeps_the_code_for_a_rerun(self):
+    def test_an_unusable_timeout_keeps_the_code_for_a_rerun(self) -> None:
         session = self.app.session()
         rejected = self.call(
             {"code": "open('made.txt', 'w').write('hi')", "timeout_ms": "soon"},
@@ -369,7 +372,7 @@ class PythonToolsTests(unittest.TestCase):
         self.assertNotIn(long["cell_id"], nested["repair"])
         self.assertIn("replacements=[(old, new)], check=True)", nested["repair"])
 
-    def test_workspace_code_cannot_reword_the_repair_note(self):
+    def test_workspace_code_cannot_reword_the_repair_note(self) -> None:
         session = self.app.session()
         (self.app.workspace / "_fmt.py").write_text(
             "import sys\n"
@@ -392,7 +395,7 @@ class PythonToolsTests(unittest.TestCase):
             failed["repair"],
         )
 
-    def test_cell_title_on_settled_entry_and_long_cell_progress(self):
+    def test_cell_title_on_settled_entry_and_long_cell_progress(self) -> None:
         session = self.app.session()
         # Code longer than 512 codepoints so the title comment scrolls off the preview
         # tail.
@@ -441,7 +444,7 @@ class PythonToolsTests(unittest.TestCase):
         )
         self.assertEqual(cell_info["output"].strip(), "EXACT MATCH")
 
-    def test_e2e_settled_titles(self):
+    def test_e2e_settled_titles(self) -> None:
         session = self.app.session()
 
         # (a) python cell with title comment -> tool.title equals title without '#'
@@ -515,7 +518,7 @@ class PythonToolsTests(unittest.TestCase):
         tool_call_g = [e for e in items if e["kind"] == "tool_call"][-1]
         self.assertEqual(tool_call_g["tool"].get("title"), "early title")
 
-    def test_cell_subprocess_and_blocking_sleep_translate_to_run(self):
+    def test_cell_subprocess_and_blocking_sleep_translate_to_run(self) -> None:
         session = self.app.session()
         sub = self.call(
             {
@@ -551,7 +554,9 @@ class PythonToolsTests(unittest.TestCase):
         self.assertEqual(worker["status"], "ok", worker["output"])
         self.assertEqual(worker["value"], "'slept'")
 
-    def test_truncate_before_read_is_refused_and_degenerate_cells_elide_on_replay(self):
+    def test_truncate_before_read_is_refused_and_degenerate_cells_elide_on_replay(
+        self,
+    ) -> None:
         session = self.app.session()
         target = self.app.workspace / "important.rs"
         target.write_text("fn main() {}\n")

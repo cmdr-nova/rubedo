@@ -1,9 +1,10 @@
 """A stream connection that reads its first batch and then stops reading."""
 
 import socket
+from typing import Any
 
 
-def unread_stream(app, path):
+def unread_stream(app: Any, path: str) -> socket.socket:
     connection = socket.socket()
     connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
     connection.settimeout(15)

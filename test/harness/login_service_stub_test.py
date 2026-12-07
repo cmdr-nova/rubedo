@@ -19,7 +19,7 @@ STUB = ROOT / "cli/test/e2e/login_service_stub.py"
 
 
 class LoginServiceStubTests(unittest.TestCase):
-    def test_a_stop_leaves_a_process_that_reused_the_services_pid(self):
+    def test_a_stop_leaves_a_process_that_reused_the_services_pid(self) -> None:
         with tempfile.TemporaryDirectory() as home:
             # A live process that is not the service: the record's start
             # belongs to an earlier process with the same pid.

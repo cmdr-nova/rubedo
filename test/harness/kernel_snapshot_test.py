@@ -133,7 +133,9 @@ def probe(kernel: Kernel) -> dict[str, str]:
 class SnapshotRoundTripTest(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(10))
     @given(st.lists(statements(), min_size=1, max_size=6))
-    def test_a_restored_kernel_holds_what_the_saved_one_held(self, program):
+    def test_a_restored_kernel_holds_what_the_saved_one_held(
+        self, program: list[tuple[str, str, str]]
+    ) -> None:
         path = os.path.join(tempfile.mkdtemp(), "session.state")
         saved = Kernel()
         try:

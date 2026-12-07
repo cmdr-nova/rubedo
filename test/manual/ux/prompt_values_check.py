@@ -10,7 +10,13 @@ from kit import Review, tools
 
 
 async def check(ui: Review) -> dict[str, Any]:
-    async def api(path: str, body=None, *, method="GET", headers=None):
+    async def api(
+        path: str,
+        body: Any = None,
+        *,
+        method: str = "GET",
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         media = (
             "application/merge-patch+json" if method == "PATCH" else "application/json"
         )

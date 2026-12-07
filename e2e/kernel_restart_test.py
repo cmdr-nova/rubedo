@@ -14,10 +14,12 @@ import os
 import re
 import signal
 import unittest
+from collections.abc import Callable
 from contextlib import suppress
+from typing import Any
 
 import harness
-from harness import Albedo, Provider, alive, exclusive, latest_user, python, text
+from harness import Albedo, Provider, Reply, alive, exclusive, latest_user, python, text
 from kernel_support import ModelCells
 
 # Writes its marker, then ignores every interrupt the daemon sends.
@@ -36,16 +38,16 @@ PROBE = "import os\n(globals().get('survivor'), os.getpid())"
 NOTICE = "The user restarted the python kernel with /kernel restart"
 
 
-def end(pid):
+def end(pid: int) -> None:
     with suppress(OSError):
         os.kill(pid, signal.SIGKILL)
 
 
 class Restarts(ModelCells, unittest.TestCase):
-    def boot(self, prepare=None):
+    def boot(self, prepare: Callable[[Albedo], Any] | None = None) -> None:
         self.cells = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
             return text("ok")
@@ -57,18 +59,18 @@ class Restarts(ModelCells, unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def restart_kernel(self):
+    def restart_kernel(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}/kernel/restart", {}) as response:
             return json.load(response)
 
-    def assert_ended(self, *pids):
+    def assert_ended(self, *pids: int) -> None:
         harness.wait_until(
             lambda: not any(alive(pid) for pid in pids),
             15,
             "the old kernel or its job outlived the restart",
         )
 
-    def assert_empty(self, *old):
+    def assert_empty(self, *old: int) -> str:
         after, prompt = self.cell(PROBE)
         survivor, pid = ast.literal_eval(after["value"])
         self.assertIsNone(survivor, "the restart kept or restored a variable")
@@ -78,10 +80,10 @@ class Restarts(ModelCells, unittest.TestCase):
 
 
 class KernelRestartTests(Restarts):
-    def setUp(self):
+    def setUp(self) -> None:
         self.boot()
 
-    def test_restart_stops_a_turn_whose_cell_ignores_interrupts(self):
+    def test_restart_stops_a_turn_whose_cell_ignores_interrupts(self) -> None:
         first, _ = self.cell(
             "import asyncio, os\nsurvivor = 41\nhold = run('sleep', '120')\n"
             "while hold.process is None:\n    await asyncio.sleep(0.01)\n"
@@ -109,10 +111,10 @@ class KernelRestartTests(Restarts):
 # exclusive: restarts the daemon
 @exclusive
 class KernelRestartAfterDaemonRestartTests(Restarts):
-    def setUp(self):
+    def setUp(self) -> None:
         self.boot()
 
-    def test_restart_discards_variables_saved_to_disk(self):
+    def test_restart_discards_variables_saved_to_disk(self) -> None:
         first, _ = self.cell("import os\nsurvivor = 41\nos.getpid()")
         kernel = int(first["value"])
         # Closing sessions save their variables; the next kernel would restore them.
@@ -125,7 +127,7 @@ class KernelRestartAfterDaemonRestartTests(Restarts):
         self.assertIsNone(result["old_kernel_id"], result)
         self.assert_empty(kernel)
 
-    def test_restart_ends_a_kernel_busy_since_the_daemon_restarted(self):
+    def test_restart_ends_a_kernel_busy_since_the_daemon_restarted(self) -> None:
         """The daemon waits for a busy kernel indefinitely and never ends it
         itself; the restart does, without the kernel ever answering."""
         gate = self.app.workspace / "busy-gate"
@@ -169,8 +171,8 @@ except CommandsError as error:
 
 
 class ParentRestartTests(unittest.TestCase):
-    def test_a_parent_restarts_its_childs_kernel_and_no_one_else_may(self):
-        def script(request):
+    def test_a_parent_restarts_its_childs_kernel_and_no_one_else_may(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             if last.get("role") != "user":
                 return text("ok")
@@ -232,10 +234,10 @@ class ParentRestartTests(unittest.TestCase):
             )
 
 
-def tool_output(provider, marker, missing):
+def tool_output(provider: Provider, marker: str, missing: str) -> str:
     """The first tool result any session sent that holds `marker`, once one has."""
 
-    def found():
+    def found() -> str | None:
         for record in provider.requests:
             for message in record["request"]["messages"]:
                 content = str(message.get("content", ""))
@@ -252,4 +254,6 @@ def tool_output(provider, marker, missing):
             for message in record["request"]["messages"][-2:]
         ]
         raise AssertionError(f"{missing}; requests ended with: {seen[-6:]}") from None
-    return found()
+    result = found()
+    assert result is not None
+    return result

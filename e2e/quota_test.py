@@ -19,13 +19,15 @@ import tempfile
 import time
 import unittest
 import urllib.error
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from harness import Albedo, Provider, exclusive, text
 
 
-def milliseconds(timestamp):
+def milliseconds(timestamp: str) -> int:
     return round(
         datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp() * 1000
     )
@@ -152,7 +154,7 @@ except Exception:
 # exclusive: configures global quota cadence, credentials, and usage-core environment
 @exclusive
 class QuotaTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.claude_reset = int(time.time() * 1000) + 518_400_000
         self.gpt_oss_reset = self.claude_reset - 999_000
         self.provider = Provider(lambda _request: text("ok"))
@@ -164,7 +166,7 @@ class QuotaTests(unittest.TestCase):
             out.write(FAKE_USAGE)
         os.chmod(self.usage, os.stat(self.usage).st_mode | stat.S_IEXEC)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_TEST_TIME_SCALE"] = "100"
             # The poller resolves the core through the daemon's environment.
             app.env["ALBEDO_USAGE_CORE"] = self.usage
@@ -257,13 +259,14 @@ class QuotaTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def readings(self):
+    def readings(self) -> list[dict[str, Any]]:
         with self.app.api("/server") as response:
             return json.load(response)["quota"]
 
-    def samples(self):
+    def samples(self) -> list[dict[str, Any]]:
         """Every stored sample, newest first, through the history pages."""
-        rows, token = [], None
+        rows: list[dict[str, Any]] = []
+        token: str | None = None
         while len(rows) < 1000:
             query = "&next=" + token if token else ""
             with self.app.api(
@@ -276,7 +279,7 @@ class QuotaTests(unittest.TestCase):
             token = page["next"]
         return rows
 
-    def observed(self, account):
+    def observed(self, account: str) -> list[int]:
         """One timestamp per poll of one account since the boot, oldest first."""
         return sorted(
             {
@@ -287,14 +290,16 @@ class QuotaTests(unittest.TestCase):
             }
         )
 
-    def fake_errors(self):
+    def fake_errors(self) -> str:
         try:
             with (Path(self.core.name) / "fake-error.txt").open() as errors:
                 return errors.read()
         except FileNotFoundError:
             return ""
 
-    def wait_for(self, condition, timeout, message):
+    def wait_for(
+        self, condition: Callable[[], object], timeout: float, message: str
+    ) -> None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if condition():
@@ -302,7 +307,7 @@ class QuotaTests(unittest.TestCase):
             time.sleep(0.25)
         self.fail(message)
 
-    def test_readings_land_raw_heal_marks_and_poll_again(self):
+    def test_readings_land_raw_heal_marks_and_poll_again(self) -> None:
         # Readings land for every account: the OAuth account from creds.json,
         # the hyper-charm profile, and the deepseek profile.
         wanted = {
@@ -387,7 +392,7 @@ class QuotaTests(unittest.TestCase):
         # left behind has to go.
         creds_path = self.app.home / "creds.json"
 
-        def meters():
+        def meters() -> dict[str, Any]:
             if not creds_path.exists():
                 return {}
             data = (
@@ -400,7 +405,7 @@ class QuotaTests(unittest.TestCase):
                 return data
             return data[0] if data else {}
 
-        def reconciled():
+        def reconciled() -> bool:
             account = meters()
             return (
                 "limitedUntil" not in account

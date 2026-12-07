@@ -12,7 +12,9 @@ from integration_support import IntegrationScenario, contents
 class ProviderBindingTests(IntegrationScenario):
     # exclusive: changes global provider settings and restarts the daemon
     @exclusive
-    def test_provider_switch_projects_history_across_protocols_and_restart(self):
+    def test_provider_switch_projects_history_across_protocols_and_restart(
+        self,
+    ) -> None:
         for protocol in ("responses", "chat_completions"):
             with self.subTest(protocol=protocol):
                 app = self.app_for(protocol)
@@ -101,7 +103,7 @@ class ProviderBindingTests(IntegrationScenario):
 
     # exclusive: changes global provider settings and restarts the daemon
     @exclusive
-    def test_provider_config_reload_and_interrupt_recovery(self):
+    def test_provider_config_reload_and_interrupt_recovery(self) -> None:
         for protocol in ("responses", "chat_completions"):
             with self.subTest(protocol=protocol):
                 app = self.app_for(protocol)

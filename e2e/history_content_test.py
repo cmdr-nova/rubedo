@@ -8,13 +8,15 @@ import struct
 import urllib.error
 import urllib.parse
 import zlib
+from collections.abc import Sequence
+from typing import Any
 
 from harness import Albedo, Provider, Reply, exclusive, operation_id, python, text
 from integration_support import IntegrationScenario
 
 
 class HistoryContentTests(IntegrationScenario):
-    def test_raw_reasoning_reads_once_as_thinking_and_not_as_the_answer(self):
+    def test_raw_reasoning_reads_once_as_thinking_and_not_as_the_answer(self) -> None:
         # Servers such as DeepSeek's stream raw reasoning_text, which the item
         # keeps in `content`, where an answer's text also lives.
         reasoning = "weighing the two routes"
@@ -64,7 +66,7 @@ class HistoryContentTests(IntegrationScenario):
 
     # exclusive: restarts the daemon
     @exclusive
-    def test_tool_checkpoint_forks_without_executing_its_pending_call(self):
+    def test_tool_checkpoint_forks_without_executing_its_pending_call(self) -> None:
         for protocol in ("responses", "chat_completions"):
             with self.subTest(protocol=protocol):
                 app = self.app_for(protocol)
@@ -264,7 +266,7 @@ class HistoryContentTests(IntegrationScenario):
 
     # exclusive: restarts the daemon
     @exclusive
-    def test_unicode_history_pages_preserve_content_and_timestamps(self):
+    def test_unicode_history_pages_preserve_content_and_timestamps(self) -> None:
         for protocol in ("responses", "chat_completions"):
             with self.subTest(protocol=protocol):
                 app = self.app_for(protocol)
@@ -303,7 +305,12 @@ class HistoryContentTests(IntegrationScenario):
                     app.idle(session, timeout=90)
                     large_inputs[identity] = body
 
-                def traverse(path, direction, app=app, session=session):
+                def traverse(
+                    path: str,
+                    direction: str,
+                    app: Albedo = app,
+                    session: str = session,
+                ) -> list[dict[str, Any]]:
                     collected, tokens = [], set()
                     for _ in range(100):
                         with app.api(path) as response:
@@ -372,7 +379,9 @@ class HistoryContentTests(IntegrationScenario):
                     )
                 self.assertEqual(large_inputs, {})
 
-    def test_batched_content_reads_a_page_of_oversized_entries_in_one_walk(self):
+    def test_batched_content_reads_a_page_of_oversized_entries_in_one_walk(
+        self,
+    ) -> None:
         # Opening a session used to cost one content request per oversized
         # entry, three pages each; the batch route serves the whole page.
         app = self.app_for("responses")
@@ -405,7 +414,7 @@ class HistoryContentTests(IntegrationScenario):
             },
         )
 
-        def content(entries, token=None):
+        def content(entries: Sequence[str], token: str | None = None) -> dict[str, Any]:
             query = {"entries": ",".join(entries)}
             if token is not None:
                 query["next"] = token
@@ -457,7 +466,7 @@ class HistoryContentTests(IntegrationScenario):
                 self.read(app, path)
             self.assertIn(caught.exception.code, (400, 404))
 
-    def test_fork_retains_continuation_and_trace_after_source_deletion(self):
+    def test_fork_retains_continuation_and_trace_after_source_deletion(self) -> None:
         for protocol in ("responses", "chat_completions"):
             with self.subTest(protocol=protocol):
                 app = self.app_for(protocol)
@@ -511,12 +520,12 @@ class HistoryContentTests(IntegrationScenario):
                     json.load(response)
 
                 def retained_trace(
-                    app=app,
-                    retained_id=retained_id,
-                    continuation_id=continuation_id,
-                    continuation=continuation,
-                    tool=tool,
-                ):
+                    app: Albedo = app,
+                    retained_id: str = retained_id,
+                    continuation_id: str = continuation_id,
+                    continuation: dict[str, Any] = continuation,
+                    tool: dict[str, Any] = tool,
+                ) -> dict[str, Any]:
                     history = self.history(app, retained_id)
                     marker = next(
                         entry
@@ -552,8 +561,8 @@ class HistoryContentTests(IntegrationScenario):
                     self.assertEqual(json.load(response)["state"], "complete")
                 self.assertEqual(retained_trace(), trace)
 
-    def test_model_requests_and_transcript_read_include_utc_timestamps(self):
-        def script(request):
+    def test_model_requests_and_transcript_read_include_utc_timestamps(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             items = request.get("input", [])
             if items and items[-1].get("type") == "function_call_output":
                 return text("done")
@@ -615,9 +624,11 @@ class HistoryContentTests(IntegrationScenario):
             self.assertEqual(reloaded_user, first_user)
             self.assertEqual(reloaded_tool, tool_out)
 
-    def test_history_image_edge_resizes_larger_images_and_rejects_invalid_values(self):
-        def make_png(width, height):
-            def chunk(kind, data):
+    def test_history_image_edge_resizes_larger_images_and_rejects_invalid_values(
+        self,
+    ) -> None:
+        def make_png(width: int, height: int) -> bytes:
+            def chunk(kind: bytes, data: bytes) -> bytes:
                 body = kind + data
                 return (
                     struct.pack(">I", len(data))
@@ -633,7 +644,7 @@ class HistoryContentTests(IntegrationScenario):
                 + chunk(b"IEND", b"")
             )
 
-        def webp_size(data):
+        def webp_size(data: bytes) -> tuple[int, int]:
             self.assertEqual(data[:4], b"RIFF")
             self.assertEqual(data[8:12], b"WEBP")
             chunk = data[12:16]
@@ -714,9 +725,9 @@ class HistoryContentTests(IntegrationScenario):
             self.assertEqual(ctx.exception.code, 400)
 
     @exclusive
-    def test_history_image_edge_thumbnail_persists_across_daemon_restart(self):
-        def make_png(width, height):
-            def chunk(kind, data):
+    def test_history_image_edge_thumbnail_persists_across_daemon_restart(self) -> None:
+        def make_png(width: int, height: int) -> bytes:
+            def chunk(kind: bytes, data: bytes) -> bytes:
                 body = kind + data
                 return (
                     struct.pack(">I", len(data))

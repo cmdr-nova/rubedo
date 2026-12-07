@@ -10,7 +10,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import cast
+from typing import Any, Self, cast
 
 ACCESS_TOKEN = "opencode-fixture-access"
 REFRESH_TOKEN = "opencode-fixture-refresh"
@@ -20,21 +20,21 @@ ORG = {"id": "org-1", "name": "Fixture Workspace"}
 class Console(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, interval=1):
+    def __init__(self, interval: int | float = 1) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.interval = interval
         self.authorized = False
-        self.seen = []
+        self.seen: list[dict[str, Any]] = []
         self.lock = threading.Lock()
         self.org_requested = threading.Event()
         self.org_release = threading.Event()
         self.org_release.set()
 
     @property
-    def url(self):
+    def url(self) -> str:
         return f"http://127.0.0.1:{self.server_address[1]}"
 
-    def start(self):
+    def start(self) -> Self:
         threading.Thread(target=self.serve_forever, daemon=True).start()
         return self
 
@@ -42,11 +42,11 @@ class Console(ThreadingHTTPServer):
         self.shutdown()
         self.server_close()
 
-    def authorize(self):
+    def authorize(self) -> None:
         with self.lock:
             self.authorized = True
 
-    def requests(self, path):
+    def requests(self, path: str) -> list[dict[str, Any]]:
         with self.lock:
             return [entry for entry in self.seen if entry["path"] == path]
 
@@ -58,16 +58,16 @@ class Handler(BaseHTTPRequestHandler):
     def console(self) -> Console:
         return cast("Console", self.server)
 
-    def log_message(self, *args, **kwargs):
+    def log_message(self, *args: Any, **kwargs: Any) -> None:
         pass
 
-    def record(self, body=None):
+    def record(self, body: Any = None) -> None:
         with self.console.lock:
             self.console.seen.append(
                 {"path": self.path, "body": body or {}, "at": time.time()}
             )
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         self.record()
         if self.path == "/api/user":
             return self.json(200, {"id": "user-1", "email": "ana@example.com"})
@@ -78,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, [ORG])
         self.json(404, {"error": "not_found"})
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         form = json.loads(body or b"{}")
         self.record(form)
@@ -111,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         self.json(404, {"error": "not_found"})
 
-    def json(self, status, value):
+    def json(self, status: int, value: Any) -> None:
         body = json.dumps(value).encode()
         self.send_response(status)
         self.send_header("content-type", "application/json")

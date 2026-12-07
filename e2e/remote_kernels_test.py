@@ -25,6 +25,7 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from harness import (
     ROOT,
     Albedo,
     Provider,
+    Reply,
     alive,
     exclusive,
     exclusive_class,
@@ -167,7 +169,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 """
 
 
-def write(path, content):
+def write(path: Path, content: str) -> None:
     """Install an executable script, replacing any earlier one atomically.
 
     The wrappers under the class's shared local-bin are rewritten for each
@@ -180,7 +182,7 @@ def write(path, content):
     os.replace(staged, path)
 
 
-def processes(*needles, script=None):
+def processes(*needles: str, script: str | None = None) -> list[int]:
     """Pids whose command line holds every needle, optionally running a script."""
     listing = subprocess.run(
         ["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True
@@ -207,7 +209,11 @@ def processes(*needles, script=None):
     ]
 
 
-def wait_for(predicate, timeout=15, message="condition not met"):
+def wait_for(
+    predicate: Callable[[], Any],
+    timeout: float = 15,
+    message: str = "condition not met",
+) -> Any:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = predicate()
@@ -244,7 +250,9 @@ class RemoteKernelTests(unittest.TestCase):
     release_probe: Path
     probe_started: Path
 
-    def test_remote_workspaces_refuse_files_before_saving_but_still_accept_images(self):
+    def test_remote_workspaces_refuse_files_before_saving_but_still_accept_images(
+        self,
+    ) -> None:
         session = self.create(f"fakehost:{self.project}")["id"]
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.app.api(
@@ -279,15 +287,15 @@ class RemoteKernelTests(unittest.TestCase):
         self.app.idle(session)
         self.assertTrue(self.app.provider.requests)
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.cells = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
             return text("ok")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             # The fake host's logs and switches are this test's; the
             # wrappers on the daemon's PATH are rewritten to point here.
             root = Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
@@ -377,7 +385,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.project = Path(tempfile.mkdtemp(prefix="proj-", dir=self.remote_home))
 
     @exclusive
-    def test_an_idle_remote_visit_saves_and_releases_its_local_kernel(self):
+    def test_an_idle_remote_visit_saves_and_releases_its_local_kernel(self) -> None:
         self.app.restart(
             prepare=lambda app: app.env.update(
                 ALBEDO_REMOTE_IDLE_SECONDS="3",
@@ -407,7 +415,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertEqual(closed["status"], "error")
         self.assertIn("minutes idle; connect again", closed["output"])
 
-    def create(self, workspace):
+    def create(self, workspace: str) -> dict[str, Any]:
         session = operation_id()
         with self.app.api(
             f"/sessions/{session}",
@@ -421,19 +429,19 @@ class RemoteKernelTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def host(self, target):
+    def host(self, target: str) -> dict[str, Any]:
         query = urllib.parse.urlencode({"target": target})
         with self.app.api("/hosts?" + query) as response:
             [host] = json.load(response)["items"]
         self.assertEqual(host["target"], target)
         return host
 
-    def group(self, workspace):
+    def group(self, workspace: Path | str) -> dict[str, Any]:
         query = urllib.parse.urlencode({"workspace": str(workspace)})
         with self.app.api(f"/extensions/links/groups?{query}") as response:
             return json.load(response)
 
-    def merge(self, workspace, other):
+    def merge(self, workspace: Path | str, other: Path | str) -> dict[str, Any]:
         group = self.group(workspace)["configuration_resource"]
         target = self.group(other)["configuration_resource"]
         with self.app.api(
@@ -443,7 +451,9 @@ class RemoteKernelTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def cell(self, session, code, *, during=None):
+    def cell(
+        self, session: str, code: str, *, during: Callable[[], Any] | None = None
+    ) -> dict[str, Any]:
         """Run one cell through a model turn and return its tool result."""
         self.cells.append(code)
         self.app.prompt(session, "run it").close()
@@ -459,7 +469,7 @@ class RemoteKernelTests(unittest.TestCase):
         ]
         return results[-1]
 
-    def test_capture_answers_while_remote_readiness_probe_is_held(self):
+    def test_capture_answers_while_remote_readiness_probe_is_held(self) -> None:
         session = self.create(f"held:{self.project}")["id"]
         submitted = time.monotonic()
         self.app.prompt(session, "run it").close()
@@ -480,7 +490,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.release_probe.touch()
         self.app.idle(session, timeout=60)
 
-    def test_remote_calls_reach_the_session_hooks(self):
+    def test_remote_calls_reach_the_session_hooks(self) -> None:
         with self.app.api("/settings/extensions") as response:
             validator = response.getheader("ETag")
             response.read()
@@ -515,7 +525,9 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertIn("DENIED", result["output"], result)
         self.assertFalse((self.project / "written").exists())
 
-    def test_a_remote_kernel_runs_in_the_remote_folder_from_the_staged_bundle(self):
+    def test_a_remote_kernel_runs_in_the_remote_folder_from_the_staged_bundle(
+        self,
+    ) -> None:
         session = self.create(f"fakehost:{self.project}")["id"]
         result = self.cell(
             session,
@@ -593,12 +605,12 @@ class RemoteKernelTests(unittest.TestCase):
 
     # exclusive: needs the daemon's first visit to the host
     @exclusive
-    def test_a_first_visit_says_it_is_copying_the_kernel(self):
+    def test_a_first_visit_says_it_is_copying_the_kernel(self) -> None:
         self.slow_stage.touch()  # each copy of the bundle takes 3 s
         session = self.create(f"fakehost:{self.project}")["id"]
         seen = set()
 
-        def watch():
+        def watch() -> None:
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
                 with self.app.api(f"/sessions/{session}?tail=0") as response:
@@ -613,7 +625,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertIn("staging", seen)
 
     @exclusive
-    def test_a_remote_kernel_outlives_a_daemon_restart(self):
+    def test_a_remote_kernel_outlives_a_daemon_restart(self) -> None:
         session = self.create(f"bootstrap:{self.project}")["id"]
         first = self.cell(
             session,
@@ -622,7 +634,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertEqual(first["status"], "ok", first)
         executable, pid = ast.literal_eval(first["value"])
 
-        def lose_preparation_cache(_app):
+        def lose_preparation_cache(_app: Albedo) -> None:
             # The recorded interpreter can still serve the live kernel. A
             # fresh probe cannot recover it through the environment selector.
             (Path(executable).parent.parent / ".ready").unlink()
@@ -639,8 +651,8 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertNotIn("albedo_remote_env.py", self.ssh_log.read_text())
 
     @exclusive
-    def test_an_ssh_upgrade_archives_the_original_in_the_daemon_home(self):
-        def legacy_writer(app):
+    def test_an_ssh_upgrade_archives_the_original_in_the_daemon_home(self) -> None:
+        def legacy_writer(app: Albedo) -> None:
             launcher, bundle = editable_daemon(app.root)
             app.env["ALBEDO_DAEMON"] = str(launcher)
             self.writer = bundle / "albedo_state.py"
@@ -691,8 +703,10 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertIn("f", envelope["names"])
 
     @exclusive
-    def test_a_legacy_kernel_survives_failed_provisioning_and_can_be_deleted(self):
-        def prepare_legacy(app):
+    def test_a_legacy_kernel_survives_failed_provisioning_and_can_be_deleted(
+        self,
+    ) -> None:
+        def prepare_legacy(app: Albedo) -> None:
             launcher, bundle = editable_daemon(app.root)
             app.env["ALBEDO_DAEMON"] = str(launcher)
             # The staged bundle carries a marker the daemon's bundle is
@@ -720,7 +734,7 @@ class RemoteKernelTests(unittest.TestCase):
         (legacy_environment,) = staged.glob("*.env")
         (run_dir,) = (staged / "run").iterdir()
 
-        def deny_provisioning(_app):
+        def deny_provisioning(_app: Albedo) -> None:
             # The legacy shape: no prepared environment to reuse and no
             # recorded launch to reattach through, and provisioning a new
             # environment is refused (the fixture uv release is down). The
@@ -766,14 +780,14 @@ class RemoteKernelTests(unittest.TestCase):
     @exclusive
     def test_a_remote_kernel_survives_its_bridge_dying_then_a_restart_with_ssh_down(
         self,
-    ):
+    ) -> None:
         session = self.create(f"fakehost:{self.project}")["id"]
         first = self.cell(session, HOLD + "import os\nsurvivor = 41\nos.getpid()")
         (bridge,) = processes(
             f"{self.remote_home}/.albedo-remote/", script="albedo_bridge.py"
         )
 
-        def kill_bridge():
+        def kill_bridge() -> None:
             time.sleep(1)
             os.kill(bridge, signal.SIGKILL)
 
@@ -808,7 +822,9 @@ class RemoteKernelTests(unittest.TestCase):
 
     # exclusive: asserts the host's home has no ~/.albedo, which other tests leave
     @exclusive
-    def test_a_remote_sessions_memory_is_the_daemons_and_links_with_a_local_one(self):
+    def test_a_remote_sessions_memory_is_the_daemons_and_links_with_a_local_one(
+        self,
+    ) -> None:
         remote = f"fakehost:{self.project}"
         session = self.create(remote)["id"]
         result = self.cell(
@@ -832,12 +848,12 @@ class RemoteKernelTests(unittest.TestCase):
         found = self.cell(local, "print(memory.grep('gate'))")
         self.assertIn(f"[{remote}] memory.md:1: the gate runs", found["output"])
 
-    def test_a_linked_remote_folder_is_checked_on_its_host(self):
+    def test_a_linked_remote_folder_is_checked_on_its_host(self) -> None:
         checkout = self.project.parent / f"checkout-{self.project.name}"
         checkout.mkdir()
         self.create(str(checkout))
 
-        def presence():
+        def presence() -> dict[str, dict[str, Any]]:
             return {
                 item["workspace"]: item for item in self.group(checkout)["presence"]
             }
@@ -885,7 +901,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertIn(f"{missing} (its folder is gone)", instructions)
         self.assertNotIn(f"{present} (its folder is gone)", instructions)
 
-    def test_linked_hosts_are_checked_side_by_side(self):
+    def test_linked_hosts_are_checked_side_by_side(self) -> None:
         checkout = self.project.parent / f"quick-checkout-{self.project.name}"
         checkout.mkdir()
         self.create(str(checkout))
@@ -914,7 +930,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertLess(max(starts), min(ends), events)
         self.assertEqual([row["host"]["state"] for row in rows], ["unreachable"] * 2)
 
-    def test_a_remote_home_is_resolved_and_stored_absolute(self):
+    def test_a_remote_home_is_resolved_and_stored_absolute(self) -> None:
         created = self.create(f"fakehost:~/{self.project.name}")
         self.assertEqual(created["workspace"], f"fakehost:{self.project}")
         with self.assertRaises(urllib.error.HTTPError) as refused:
@@ -922,7 +938,9 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertEqual(refused.exception.code, 503)
         self.assertIn("Connection refused", refused.exception.read().decode())
 
-    def test_an_old_remote_python_boots_a_kernel_using_the_managed_environment(self):
+    def test_an_old_remote_python_boots_a_kernel_using_the_managed_environment(
+        self,
+    ) -> None:
         session = self.create(f"bootstrap:{self.project}")["id"]
         result = self.cell(
             session,
@@ -949,7 +967,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertNotEqual(observation["state"], "probing", observation)
         return observation
 
-    def test_hosts_report_what_ssh_found(self):
+    def test_hosts_report_what_ssh_found(self) -> None:
         ready = self.warm("fakehost")
         self.assertEqual(ready["state"], "ready", ready)
         self.assertEqual(ready["home"], str(self.remote_home))
@@ -1002,7 +1020,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertTrue(host["authentication"]["control_path"].endswith("/%C"), host)
 
     @exclusive
-    def test_a_remote_kernel_is_ended_on_its_host_never_here(self):
+    def test_a_remote_kernel_is_ended_on_its_host_never_here(self) -> None:
         session = self.create(f"fakehost:{self.project}")["id"]
         started = self.cell(
             session,
@@ -1062,7 +1080,9 @@ class RemoteKernelTests(unittest.TestCase):
                     request,
                 )
 
-    def test_jobs_started_over_a_remote_connection_are_listed_like_local_ones(self):
+    def test_jobs_started_over_a_remote_connection_are_listed_like_local_ones(
+        self,
+    ) -> None:
         session = self.create(str(self.app.workspace))["id"]
         started = self.cell(
             session,
@@ -1094,7 +1114,7 @@ class RemoteKernelTests(unittest.TestCase):
             "sleep 8881", [job["command"] for job in kernel["running_jobs"]]
         )
 
-    def test_remote_background_jobs_can_be_stopped_through_run_api(self):
+    def test_remote_background_jobs_can_be_stopped_through_run_api(self) -> None:
         session = self.create(str(self.app.workspace))["id"]
         started = self.cell(
             session,
@@ -1107,7 +1127,7 @@ class RemoteKernelTests(unittest.TestCase):
         )
         self.assertEqual(started["status"], "ok", started)
 
-        def cleanup():
+        def cleanup() -> None:
             with contextlib.suppress(Exception):
                 self.cell(
                     session,
@@ -1172,7 +1192,7 @@ class RemoteKernelTests(unittest.TestCase):
             message="remote sleep 8892 process did not terminate after stop",
         )
 
-        def rem_cleared_from_kernel():
+        def rem_cleared_from_kernel() -> bool:
             with self.app.api(f"/sessions/{session}?tail=0") as resp:
                 k = json.load(resp)["kernel"]
             ids = [job["id"] for job in k["running_jobs"]]
@@ -1184,7 +1204,7 @@ class RemoteKernelTests(unittest.TestCase):
             message="kernel observation did not drop stopped remote job",
         )
 
-        def rem_cleared_from_page():
+        def rem_cleared_from_page() -> bool:
             with self.app.api(f"/extensions/run/sessions/{session}/jobs") as resp:
                 p = json.load(resp)["page"]
             ids = [row["id"] for row in p["rows"]]
@@ -1204,7 +1224,7 @@ class RemoteKernelTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             self.assertEqual(json.load(response), {"stopped": fallback_job_id})
 
-        def fallback_cleared_from_kernel():
+        def fallback_cleared_from_kernel() -> bool:
             with self.app.api(f"/sessions/{session}?tail=0") as resp:
                 k = json.load(resp)["kernel"]
             ids = [job["id"] for job in k["running_jobs"]]
@@ -1216,7 +1236,7 @@ class RemoteKernelTests(unittest.TestCase):
             message="kernel observation did not drop stopped fallback job",
         )
 
-        def fallback_cleared_from_page():
+        def fallback_cleared_from_page() -> bool:
             with self.app.api(f"/extensions/run/sessions/{session}/jobs") as resp:
                 p = json.load(resp)["page"]
             ids = [row["id"] for row in p["rows"]]
@@ -1241,7 +1261,7 @@ class RemoteKernelTests(unittest.TestCase):
         )
         self.assertEqual(ended["status"], "ok", ended)
 
-    def test_hosts_list_recent_and_configured_hosts_without_probing(self):
+    def test_hosts_list_recent_and_configured_hosts_without_probing(self) -> None:
         self.create(f"fakehost:{self.project}")
         with self.app.api("/hosts") as response:
             hosts = json.load(response)["items"]
@@ -1257,7 +1277,13 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertEqual(by_host["configured-box"]["state"], "unknown")
         self.assertIsNone(by_host["configured-box"]["observed_at"])
 
-    def browse(self, location, *, preview=False, include=None):
+    def browse(
+        self,
+        location: Path | str,
+        *,
+        preview: bool = False,
+        include: str | None = None,
+    ) -> dict[str, Any]:
         query = {"location": str(location)}
         if preview:
             query["include"] = "preview"
@@ -1266,7 +1292,7 @@ class RemoteKernelTests(unittest.TestCase):
         with self.app.api("/workspaces?" + urllib.parse.urlencode(query)) as response:
             return json.load(response)
 
-    def assert_same_answers(self, tree):
+    def assert_same_answers(self, tree: Path) -> None:
         """Remote and local inspection preserve the same filesystem facts."""
         remote = self.browse(f"fakehost:{tree}", preview=True)
         local = self.browse(tree, preview=True)
@@ -1334,7 +1360,7 @@ class RemoteKernelTests(unittest.TestCase):
                 {key: value for key, value in local_repo.items() if key != "root"},
             )
 
-    def make_tree(self, name):
+    def make_tree(self, name: str) -> Path:
         tree = self.remote_home / f"{name}-{self.project.name}"
         (tree / "src" / "deep").mkdir(parents=True)
         (tree / "docs").mkdir()
@@ -1344,7 +1370,7 @@ class RemoteKernelTests(unittest.TestCase):
         (tree / ".hidden").mkdir()
         return tree
 
-    def test_a_remote_git_repo_browses_like_a_local_one(self):
+    def test_a_remote_git_repo_browses_like_a_local_one(self) -> None:
         if not shutil.which("git"):
             self.skipTest("git is not installed")
         tree = self.make_tree("git-tree")
@@ -1362,7 +1388,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.assert_same_answers(tree)
         self.assert_same_answers(tree / "src")
 
-    def test_a_remote_folder_answers_with_the_hosts_state(self):
+    def test_a_remote_folder_answers_with_the_hosts_state(self) -> None:
         query = urllib.parse.urlencode({"location": "gone:/srv"})
         with self.assertRaises(urllib.error.HTTPError) as refused:
             self.app.api(f"/workspaces?{query}").close()
@@ -1380,17 +1406,17 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertEqual(listed["directory"], f"fakehost:{self.remote_home}")
         self.assertIn(self.project.name, [entry["name"] for entry in listed["items"]])
 
-    def read_file(self, session, path):
+    def read_file(self, session: str, path: str) -> dict[str, Any]:
         query = urllib.parse.urlencode({"path": path})
         with self.app.api(f"/sessions/{session}/files?{query}") as response:
             return json.load(response)
 
-    def refused_file(self, session, path):
+    def refused_file(self, session: str, path: str) -> tuple[int, str]:
         with self.assertRaises(urllib.error.HTTPError) as refused:
             self.read_file(session, path)
         return refused.exception.code, json.load(refused.exception)["code"]
 
-    def test_files_read_on_the_host_like_local_ones(self):
+    def test_files_read_on_the_host_like_local_ones(self) -> None:
         with self.app.api("/server") as response:
             self.assertEqual(json.load(response)["capabilities"]["file_reading"], 1)
         (self.project / "src").mkdir()
@@ -1424,7 +1450,7 @@ class RemoteKernelTests(unittest.TestCase):
             )
         self.assertEqual(self.refused_file(operation_id(), "src/main.py")[0], 404)
 
-    def test_changes_and_file_listings_come_from_the_host(self):
+    def test_changes_and_file_listings_come_from_the_host(self) -> None:
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@e"]
         subprocess.run([*git, "init", "-q", "-b", "main"], cwd=self.project, check=True)
         (self.project / "kept.txt").write_text("one\n")
@@ -1438,7 +1464,7 @@ class RemoteKernelTests(unittest.TestCase):
         local = self.create(str(self.project))["id"]
         remote = self.create(f"fakehost:{self.project}")["id"]
 
-        def changes(session):
+        def changes(session: str) -> dict[str, Any]:
             with self.app.api(f"/sessions/{session}/changes") as response:
                 return json.load(response)
 
@@ -1463,7 +1489,7 @@ class RemoteKernelTests(unittest.TestCase):
         ignored = {row["name"]: row["ignored"] for row in local_items}
         self.assertEqual((ignored["run.log"], ignored["new.txt"]), (True, False))
 
-    def test_project_instructions_and_skills_come_from_the_host(self):
+    def test_project_instructions_and_skills_come_from_the_host(self) -> None:
         (self.project / "AGENTS.md").write_text("remote rule: always say banana\n")
         skill = self.project / ".agents" / "skills" / "far-skill"
         skill.mkdir(parents=True)

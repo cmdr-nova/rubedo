@@ -16,25 +16,34 @@ import time
 import unittest
 import urllib.error
 from contextlib import closing
+from pathlib import Path
+from typing import Any
 
-from harness import Provider, alive, operation_id, peer_daemon, text
+from harness import Daemon, Provider, alive, operation_id, peer_daemon, text
 from reference_support import run_current, run_reference
 
 PROFILE = "downgrade"
 FUTURE = "from_a_newer_build"
 
 
-def body(daemon, path, payload=None, *, method=None, headers=None):
+def body(
+    daemon: Daemon,
+    path: str,
+    payload: Any = None,
+    *,
+    method: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     with daemon.api(path, payload, method=method, headers=headers) as response:
         return json.load(response)
 
 
-def recorded(database):
+def recorded(database: Path) -> list[str]:
     with closing(sqlite3.connect(database)) as db:
         return [name for (name,) in db.execute("SELECT name FROM breaking_migrations")]
 
 
-def stop(daemon):
+def stop(daemon: Daemon) -> None:
     """Stops the daemon through its CLI and waits until its process is gone."""
     pid = json.loads((daemon.home / "daemon.json").read_text())["pid"]
     daemon.cli("daemon", "--stop")
@@ -45,13 +54,13 @@ def stop(daemon):
         time.sleep(0.05)
 
 
-def published_record(daemon):
+def published_record(daemon: Daemon) -> str | None:
     """The daemon record a ready daemon publishes, if any is there."""
     path = daemon.home / "daemon.json"
     return path.read_text() if path.exists() else None
 
 
-def snapshot(database):
+def snapshot(database: Path) -> tuple[str, list[str]]:
     """The database file's bytes and logical content, with nothing left in a
     write-ahead log: what a refused start must leave as it was."""
     with closing(sqlite3.connect(database)) as db:
@@ -61,11 +70,11 @@ def snapshot(database):
 
 
 class Downgrades(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("noted"))
         self.addCleanup(self.provider.close)
 
-    def prepare(self, daemon):
+    def prepare(self, daemon: Daemon) -> None:
         config = {
             "providers": {
                 PROFILE: {
@@ -80,7 +89,7 @@ class Downgrades(unittest.TestCase):
         }
         (daemon.home / "config.json").write_text(json.dumps(config))
 
-    def converse(self, daemon, words):
+    def converse(self, daemon: Daemon, words: str) -> str:
         session = operation_id()
         workspace = tempfile.mkdtemp(prefix="downgrade-workspace-")
         self.addCleanup(shutil.rmtree, workspace, True)
@@ -103,7 +112,7 @@ class Downgrades(unittest.TestCase):
             time.sleep(0.1)
         return session
 
-    def said(self, daemon, session, words):
+    def said(self, daemon: Daemon, session: str, words: str) -> bool:
         try:
             items = body(daemon, f"/sessions/{session}/history")["items"]
         except urllib.error.HTTPError as failure:
@@ -112,7 +121,7 @@ class Downgrades(unittest.TestCase):
             raise
         return any(words in json.dumps(item) for item in items)
 
-    def test_an_older_build_opens_a_home_this_build_upgraded(self):
+    def test_an_older_build_opens_a_home_this_build_upgraded(self) -> None:
         daemon = peer_daemon("downgrade-older", self.prepare)
         session = self.converse(daemon, "kept across the rollback")
         # This build recorded the breaking migrations it ran; the older one
@@ -134,7 +143,9 @@ class Downgrades(unittest.TestCase):
         self.assertTrue(self.said(daemon, session, "kept across the rollback"))
         self.assertTrue(self.said(daemon, written, "written by the older build"))
 
-    def test_a_home_with_an_unknown_breaking_migration_is_refused_unwritten(self):
+    def test_a_home_with_an_unknown_breaking_migration_is_refused_unwritten(
+        self,
+    ) -> None:
         daemon = peer_daemon("downgrade-refused", self.prepare)
         database = daemon.home / "albedo.sqlite"
         stop(daemon)

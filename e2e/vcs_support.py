@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 
-def sh(cwd, *args):
+def sh(cwd: str | os.PathLike[str], *args: str) -> str:
     # Clear repository discovery, config injection, signing and identity overrides.
     # Keep PATH and the Nix toolchain environment so the real binaries still run.
     env = {

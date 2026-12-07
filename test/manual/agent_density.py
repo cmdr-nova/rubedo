@@ -20,6 +20,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
@@ -37,7 +38,7 @@ print('DENSITY_READY')
 RECALL = "assert helper(21) == 3 and rows == [1, 2, 3]; print('DENSITY_OK')"
 
 
-def process_bytes(pid):
+def process_bytes(pid: int) -> int:
     """Physical footprint on Darwin, proportional resident bytes on Linux."""
     if sys.platform == "darwin":
         buffer = ctypes.create_string_buffer(96)
@@ -51,7 +52,7 @@ def process_bytes(pid):
     raise RuntimeError(f"no PSS for pid {pid}")
 
 
-def processes(app, others=False):
+def processes(app: Albedo, others: bool = False) -> list[dict[str, Any]]:
     """The daemon and its Python processes: kernels, spares, bridges, the
     zygote, and the children it forked (they keep the zygote's command line;
     PSS apportions the pages they share with it). With others, the daemon's
@@ -112,7 +113,7 @@ def processes(app, others=False):
     return result
 
 
-def linux_role(pid):
+def linux_role(pid: int) -> str | None:
     """The role a helper names itself on Linux (albedo-<role>), else None."""
     try:
         name = Path(f"/proc/{pid}/comm").read_text().strip()
@@ -121,7 +122,7 @@ def linux_role(pid):
     return name.removeprefix("albedo-") if name.startswith("albedo-") else None
 
 
-def linux_home(pid):
+def linux_home(pid: int) -> str | None:
     """ALBEDO_HOME in a process's environment, or None when unreadable."""
     try:
         environ = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
@@ -136,7 +137,7 @@ def linux_home(pid):
 _TIMEBASE = None
 
 
-def process_cpu(pid):
+def process_cpu(pid: int) -> float | None:
     """User plus system CPU seconds a live process has used, or None if gone."""
     global _TIMEBASE
     if sys.platform == "darwin":
@@ -158,7 +159,7 @@ def process_cpu(pid):
     return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
 
 
-def cpu_snapshot(app):
+def cpu_snapshot(app: Albedo) -> dict[int, tuple[str, float]]:
     """CPU seconds of the daemon and its Python processes, by pid and kind."""
     snapshot = {}
     for item in processes(app):
@@ -168,7 +169,9 @@ def cpu_snapshot(app):
     return snapshot
 
 
-def cpu_spent(before, after):
+def cpu_spent(
+    before: dict[int, tuple[str, float]], after: dict[int, tuple[str, float]]
+) -> dict[str, float]:
     """CPU used between two snapshots, by kind; a process that started in
     between counts from zero, one that ended in between is lost."""
     spent = {}
@@ -178,7 +181,9 @@ def cpu_spent(before, after):
     return spent
 
 
-def measure(app, label, count, baseline, window=0.0):
+def measure(
+    app: Albedo, label: str, count: int, baseline: int, window: float = 0.0
+) -> dict[str, Any]:
     items = processes(app)
     for item in items:
         item["bytes"] = process_bytes(item["pid"])
@@ -186,7 +191,7 @@ def measure(app, label, count, baseline, window=0.0):
     memory = Inspection(app).evaluate(
         "io:put_chars(json:encode(maps:from_list(Call(erlang, memory, []))))"
     )
-    result = {
+    result: dict[str, Any] = {
         "state": label,
         "agents": count,
         "total_bytes": total,
@@ -224,7 +229,7 @@ def measure(app, label, count, baseline, window=0.0):
     return result
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agents", type=int, default=1)
     parser.add_argument("--samples", type=int, default=10)
@@ -263,7 +268,7 @@ def main():
     recipient = ""
     gate = daemon.root / "cell-gate"
 
-    def script(request):
+    def script(request: dict[str, Any]) -> Any:
         # Notes (a restored namespace, hook context) arrive as their own user
         # items; neither is the prompt nor starts a fresh turn.
         users = [
@@ -304,7 +309,7 @@ def main():
             condition.notify_all()
         return text("ok")
 
-    def prepare(app):
+    def prepare(app: Albedo) -> None:
         app.env.update(
             ALBEDO_INSPECT="1",
             ALBEDO_IDLE_SECONDS=str(args.idle_seconds),
@@ -350,12 +355,12 @@ def main():
                 measure(app, "created", args.agents, baseline, args.idle_window)
             )
 
-            def turn(pair):
+            def turn(pair: tuple[str, str]) -> None:
                 session, prompt = pair
                 app.prompt(session, prompt).close()
                 app.idle(session, timeout=180)
 
-            def turns(state):
+            def turns(state: str) -> None:
                 with ThreadPoolExecutor(max_workers=min(8, args.agents)) as pool:
                     list(
                         pool.map(
@@ -369,7 +374,9 @@ def main():
 
             phase_cpu = result["phase_cpu"] = {}
 
-            def charge(name, operations, before):
+            def charge(
+                name: str, operations: int, before: dict[int, tuple[str, float]]
+            ) -> None:
                 spent = cpu_spent(before, cpu_snapshot(app))
                 total = sum(spent.values())
                 phase_cpu[name] = {

@@ -397,12 +397,12 @@ class LazyNamespace(dict[str, object]):
         return dict.__len__(self) + len(self.pending.keys() - dict.keys(self))
 
     @override
-    def items(self):
+    def items(self) -> Any:
         self.materialise()
         return dict.items(self)
 
     @override
-    def values(self):
+    def values(self) -> Any:
         self.materialise()
         return dict.values(self)
 

@@ -3,12 +3,13 @@
 import json
 import unittest
 import urllib.parse
+from typing import Any
 
 from harness import Albedo, Provider, exclusive, python, text
 
 
 class TracesTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.code = ""
         self.provider = Provider(
             lambda request: (
@@ -23,7 +24,9 @@ class TracesTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def run_cell(self, code, status="ok"):
+    def run_cell(
+        self, code: str, status: str = "ok"
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         self.code = code
         self.app.prompt(self.session, "execute this cell").close()
         self.app.idle(self.session)
@@ -33,7 +36,7 @@ class TracesTests(unittest.TestCase):
             if entry["kind"] == "tool_result" and entry["tool"]["name"] == "python"
         ][-1]
 
-        def referenced_json(field):
+        def referenced_json(field: str) -> Any:
             [reference] = [
                 part["reference"]
                 for part in entry["content"]
@@ -72,13 +75,15 @@ class TracesTests(unittest.TestCase):
         self.assertEqual(result["status"], status, result)
         return result, trace
 
-    def read_trace(self, id):
+    def read_trace(self, id: str) -> dict[str, Any]:
         result, _ = self.run_cell(
             f"import json\nprint(json.dumps(await cells.trace({id!r})))"
         )
         return json.loads(result["output"])
 
-    def test_top_level_and_nested_traces_preserve_changes_for_all_outcomes(self):
+    def test_top_level_and_nested_traces_preserve_changes_for_all_outcomes(
+        self,
+    ) -> None:
         for status, ending in (
             ("ok", ""),
             ("error", "raise ValueError('failed')"),
@@ -116,7 +121,7 @@ open('binary.dat', 'wb').write(b'\\0binary')
                 )
                 self.assertEqual(parent_trace["changes"], [])
 
-    def test_scratch_files_in_temporary_directories_stay_out_of_changes(self):
+    def test_scratch_files_in_temporary_directories_stay_out_of_changes(self) -> None:
         _, trace = self.run_cell(
             """
 import os, tempfile
@@ -131,7 +136,7 @@ open('here.txt', 'w').write('work\\n')
         changed = {change["path"].split("/")[-1] for change in trace["changes"]}
         self.assertEqual(changed, {"kept.txt", "here.txt"})
 
-    def assert_changes(self, trace):
+    def assert_changes(self, trace: dict[str, Any]) -> None:
         changes = {change["path"].split("/")[-1]: change for change in trace["changes"]}
         self.assertNotIn("temporary.txt", changes)
         self.assertIn("-before", changes["note.txt"]["diff"])
@@ -145,7 +150,7 @@ open('here.txt', 'w').write('work\\n')
         )
 
     @exclusive
-    def test_many_edit_heavy_cells_release_buffers_and_keep_old_traces(self):
+    def test_many_edit_heavy_cells_release_buffers_and_keep_old_traces(self) -> None:
         oldest = None
         oldest_trace = None
         for index in range(18):
@@ -172,7 +177,9 @@ print('released')
         self.assertEqual(self.read_trace(oldest), oldest_trace)
 
     @exclusive
-    def test_late_background_edits_execute_without_changing_finalized_trace(self):
+    def test_late_background_edits_execute_without_changing_finalized_trace(
+        self,
+    ) -> None:
         result, trace = self.run_cell("""
 import asyncio
 import albedo_cells as kernel

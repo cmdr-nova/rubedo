@@ -19,6 +19,7 @@ import shutil
 import time
 import unittest
 import urllib.parse
+from typing import Any
 
 from harness import Albedo, Provider, exclusive, operation_id, text, wait_until
 
@@ -113,7 +114,7 @@ ANTIGRAVITY_MODELS = {
 # exclusive: writes global model caches/settings and reloads provider catalogs
 @exclusive
 class ModelCatalogReloadTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("ok"), catalog=FIXTURE_MODELS)
         self.addCleanup(self.provider.close)
         self.catalog = Provider(lambda _request: text("ok"), catalog=MODELS_CATALOG)
@@ -127,7 +128,7 @@ class ModelCatalogReloadTests(unittest.TestCase):
         )
         self.addCleanup(self.opencode_zen.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             (app.home / "claude-models.json").write_text(json.dumps(CLAUDE_MODELS))
             (app.home / "antigravity.json").write_text(json.dumps(ANTIGRAVITY_MODELS))
             (app.home / "models.json").unlink(missing_ok=True)
@@ -167,14 +168,14 @@ class ModelCatalogReloadTests(unittest.TestCase):
         )
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def listed(self, provider, endpoint=""):
+    def listed(self, provider: str, endpoint: str = "") -> list[dict[str, Any]]:
         query = urllib.parse.urlencode(
             {"provider": provider, **({"endpoint": endpoint} if endpoint else {})}
         )
         with self.app.api(f"/models?{query}") as response:
             return json.load(response)["items"]
 
-    def reload(self, target):
+    def reload(self, target: str) -> dict[str, Any]:
         session = self.app.session()
         with self.app.api(
             f"/sessions/{session}/reload",
@@ -182,14 +183,14 @@ class ModelCatalogReloadTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def opencode_go_listed(self):
+    def opencode_go_listed(self) -> list[dict[str, Any]]:
         return self.listed("opencode-go", self.opencode_go.url)
 
-    def opencode_zen_listed(self):
+    def opencode_zen_listed(self) -> list[dict[str, Any]]:
         return self.listed("opencode-zen", self.opencode_zen.url)
 
-    def test_reload_models_refetches_provider_lists_and_names_failures(self):
-        def ids(items):
+    def test_reload_models_refetches_provider_lists_and_names_failures(self) -> None:
+        def ids(items: list[dict[str, Any]]) -> list[str]:
             return [item["id"] for item in items]
 
         # Non-chat entitlements stay filtered, as on any other fetch.
@@ -242,7 +243,7 @@ class ModelCatalogReloadTests(unittest.TestCase):
             ids(self.listed("claude")), ["claude-fixture-6", "claude-fixture-small"]
         )
 
-    def test_generic_openai_endpoint_lists_its_own_models(self):
+    def test_generic_openai_endpoint_lists_its_own_models(self) -> None:
         gateway = Provider(lambda _request: text("ok"), catalog=GATEWAY_MODELS)
         self.addCleanup(gateway.close)
         self.reload("models")
@@ -257,7 +258,7 @@ class ModelCatalogReloadTests(unittest.TestCase):
             ["local-a", "local-b"],
         )
 
-    def test_generic_openai_refresh_drops_unreported_input_modalities(self):
+    def test_generic_openai_refresh_drops_unreported_input_modalities(self) -> None:
         endpoint = self.provider.url
         [unreported] = self.listed("openai", endpoint)
         self.provider.catalog = {
@@ -283,11 +284,11 @@ class ModelCatalogReloadTests(unittest.TestCase):
             unreported["input_modalities"],
         )
 
-    def test_generic_openai_endpoint_answers_from_its_saved_list(self):
+    def test_generic_openai_endpoint_answers_from_its_saved_list(self) -> None:
         gateway = Provider(lambda _request: text("ok"), catalog=GATEWAY_MODELS)
         self.addCleanup(gateway.close)
 
-        def listed():
+        def listed() -> list[str]:
             return [item["id"] for item in self.listed("openai", gateway.url)]
 
         self.assertEqual(listed(), ["local-a", "local-b"])
@@ -303,7 +304,7 @@ class ModelCatalogReloadTests(unittest.TestCase):
             lambda: listed() == ["local-c"], 10, "the saved list was never refreshed"
         )
 
-    def test_claude_picker_offers_the_api_list_with_its_facts(self):
+    def test_claude_picker_offers_the_api_list_with_its_facts(self) -> None:
         self.reload("models")
         newest, small = self.listed("claude")
         self.assertEqual(
@@ -330,11 +331,11 @@ class ModelCatalogReloadTests(unittest.TestCase):
 # exclusive: boots a fresh home whose settings name a loopback catalog
 @exclusive
 class ModelCatalogWarmTests(unittest.TestCase):
-    def test_a_fresh_home_fetches_the_catalog_on_its_first_boot(self):
+    def test_a_fresh_home_fetches_the_catalog_on_its_first_boot(self) -> None:
         catalog = Provider(lambda _request: text("ok"), catalog=MODELS_CATALOG)
         self.addCleanup(catalog.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.write_extensions(
                 {"models": {"url": catalog.url + "/models.json", "refreshHours": 24}}
             )
@@ -352,10 +353,10 @@ class ModelCatalogWarmTests(unittest.TestCase):
 class ModelCatalogSelectionTests(unittest.TestCase):
     """Disputed gateway facts must not borrow one provider's larger limits."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
-        catalog = {
+        catalog: dict[str, Any] = {
             "openai": {
                 "api": "https://api.openai.example/v1",
                 "models": {
@@ -401,7 +402,7 @@ class ModelCatalogSelectionTests(unittest.TestCase):
         catalog["openai"]["models"]["shared-model"]["cost"] = {"input": 10}
         catalog["openai"]["models"]["shared-model"]["name"] = "Shared Model"
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             (app.home / "models.json").write_text(json.dumps(catalog))
             os.utime(app.home / "models.json", (self.catalog_mtime, self.catalog_mtime))
             (app.home / "models.json.index").unlink(missing_ok=True)
@@ -411,14 +412,16 @@ class ModelCatalogSelectionTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def listed(self, provider, endpoint=""):
+    def listed(self, provider: str, endpoint: str = "") -> list[dict[str, Any]]:
         query = urllib.parse.urlencode(
             {"provider": provider, **({"endpoint": endpoint} if endpoint else {})}
         )
         with self.app.api(f"/models?{query}") as response:
             return json.load(response)["items"]
 
-    def test_gateway_uses_smallest_window_and_shared_reported_capabilities(self):
+    def test_gateway_uses_smallest_window_and_shared_reported_capabilities(
+        self,
+    ) -> None:
         gateway = "https://gateway.example/v1"
         [shared] = self.listed("openai", gateway)
         self.assertEqual(shared["default_context_tokens"], 200000)
@@ -446,7 +449,9 @@ class ModelCatalogSelectionTests(unittest.TestCase):
         self.app.restart()
         self.assertEqual(self.listed("openai", gateway), [shared])
 
-    def test_efforts_are_inferred_only_for_a_model_absent_from_a_valid_catalog(self):
+    def test_efforts_are_inferred_only_for_a_model_absent_from_a_valid_catalog(
+        self,
+    ) -> None:
         session = operation_id()
         self.app.api(
             f"/sessions/{session}",
@@ -478,7 +483,7 @@ class ModelCatalogSelectionTests(unittest.TestCase):
 class CodexCachedCatalogTests(unittest.TestCase):
     """Account caches keep picker precedence and facts across restart."""
 
-    def test_cache_deduplicates_before_visibility_and_survives_restart(self):
+    def test_cache_deduplicates_before_visibility_and_survives_restart(self) -> None:
         provider = Provider(lambda _request: text("ok"))
         self.addCleanup(provider.close)
         # The list is fresh for the selected account's token, so nothing is
@@ -515,7 +520,7 @@ class CodexCachedCatalogTests(unittest.TestCase):
             },
         }
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.store_secrets(
                 "accounts",
                 {
@@ -538,7 +543,7 @@ class CodexCachedCatalogTests(unittest.TestCase):
 
         with Albedo(provider, prepare=prepare) as app:
 
-            def listed():
+            def listed() -> list[dict[str, Any]]:
                 with app.api("/models?provider=codex") as response:
                     return json.load(response)["items"]
 

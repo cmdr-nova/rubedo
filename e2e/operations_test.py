@@ -8,34 +8,39 @@ import threading
 import time
 import unittest
 import urllib.error
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, operation_id, python, text
+from harness import Albedo, Provider, Reply, exclusive, operation_id, python, text
 from image_limits_test import png
 
 INBOX_LIMIT = 1000  # rows one session's inbox holds waiting (`mail.pending_limit`)
 
 
 class InputScenario(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _: text("done"))
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider, protocol="responses")
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def put_input(self, session, input_id, intent):
+    def put_input(
+        self, session: str, input_id: str, intent: dict[str, Any]
+    ) -> dict[str, Any]:
         with self.app.api(
             f"/sessions/{session}/inputs/{input_id}", intent, method="PUT"
         ) as response:
             return json.load(response)
 
-    def receipt(self, session, input_id):
+    def receipt(self, session: str, input_id: str) -> dict[str, Any]:
         with self.app.api(f"/sessions/{session}/inputs/{input_id}") as response:
             return json.load(response)
 
-    def fill_inbox(self, session):
+    def fill_inbox(self, session: str) -> list[str]:
         """Fill `session`'s inbox to its limit with notes the daemon never
         offers (they only ride with a turn), so the next input finds it full.
         Returns their ids for `empty_inbox`."""
@@ -63,14 +68,14 @@ class InputScenario(unittest.TestCase):
             )
         return ids
 
-    def empty_inbox(self, ids):
+    def empty_inbox(self, ids: list[str]) -> None:
         with (
             closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as database,
             database,
         ):
             database.executemany("DELETE FROM mail WHERE id=?", [(id,) for id in ids])
 
-    def committed(self, session, input_id):
+    def committed(self, session: str, input_id: str) -> dict[str, Any]:
         receipt = None
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -80,7 +85,9 @@ class InputScenario(unittest.TestCase):
             time.sleep(0.03)
         self.fail(f"input remained pending: {receipt}")
 
-    def duplicates(self, session, input_id, intent):
+    def duplicates(
+        self, session: str, input_id: str, intent: dict[str, Any]
+    ) -> dict[str, Any]:
         with ThreadPoolExecutor(max_workers=6) as executor:
             results = list(
                 executor.map(
@@ -96,20 +103,20 @@ class InputScenario(unittest.TestCase):
         self.assertEqual(len({result["acceptance_order"] for result in results}), 1)
         return results[0]
 
-    def conflict(self, session, input_id, intent):
+    def conflict(self, session: str, input_id: str, intent: dict[str, Any]) -> None:
         with self.assertRaises(urllib.error.HTTPError) as failure:
             self.put_input(session, input_id, intent)
         self.assertEqual(failure.exception.code, 409)
         self.assertEqual(json.load(failure.exception)["code"], "input_conflict")
 
-    def users(self, session):
+    def users(self, session: str) -> list[dict[str, Any]]:
         return [
             entry
             for entry in self.app.history(session)["items"]
             if entry["kind"] == "user"
         ]
 
-    def skill_intent(self, session, arguments):
+    def skill_intent(self, session: str, arguments: str) -> dict[str, Any]:
         with self.app.api(f"/sessions/{session}/catalog?kind=skills") as response:
             discovery = json.load(response)["discovery"]
         candidate = next(
@@ -122,7 +129,7 @@ class InputScenario(unittest.TestCase):
             "arguments": arguments,
         }
 
-    def write_skill(self):
+    def write_skill(self) -> Path:
         skill = self.app.workspace / ".agents/skills/retry-skill/SKILL.md"
         skill.parent.mkdir(parents=True)
         skill.write_text(
@@ -131,7 +138,9 @@ class InputScenario(unittest.TestCase):
         )
         return skill
 
-    def assert_user_order(self, session, inputs):
+    def assert_user_order(
+        self, session: str, inputs: Sequence[tuple[str, dict[str, Any]]]
+    ) -> None:
         users = self.users(session)
         self.assertEqual(
             [entry["input_id"] for entry in users], [input_id for input_id, _ in inputs]
@@ -148,7 +157,7 @@ class InputScenario(unittest.TestCase):
 
 
 class OperationsTests(InputScenario):
-    def test_observed_answer_admits_one_simultaneous_reply(self):
+    def test_observed_answer_admits_one_simultaneous_reply(self) -> None:
         session = self.app.session()
         self.app.prompt(session, "first turn").close()
         self.app.idle(session)
@@ -159,7 +168,7 @@ class OperationsTests(InputScenario):
         ids = [operation_id(), operation_id()]
         start = threading.Barrier(len(ids))
 
-        def reply(input_id):
+        def reply(input_id: str) -> dict[str, Any]:
             start.wait(timeout=10)
             try:
                 return self.put_input(session, input_id, intent)
@@ -198,7 +207,7 @@ class OperationsTests(InputScenario):
 
     def test_targeted_cancel_preserves_shared_turn_and_cannot_interrupt_a_later_turn(
         self,
-    ):
+    ) -> None:
         first_entered, second_entered, later_entered = [
             threading.Event() for _ in range(3)
         ]
@@ -209,7 +218,7 @@ class OperationsTests(InputScenario):
             self.addCleanup(gate.set)
         calls = 0
 
-        def reply(_request):
+        def reply(_request: dict[str, Any]) -> Reply:
             nonlocal calls
             calls += 1
             entered, release = [
@@ -274,7 +283,9 @@ class OperationsTests(InputScenario):
         self.app.idle(session)
         self.assertEqual(self.receipt(session, later)["turn"]["state"], "completed")
 
-    def test_concurrent_creation_has_one_resource_and_immutable_provenance(self):
+    def test_concurrent_creation_has_one_resource_and_immutable_provenance(
+        self,
+    ) -> None:
         session_id = operation_id()
         resource = f"/sessions/{session_id}"
         intent = {
@@ -283,7 +294,7 @@ class OperationsTests(InputScenario):
             "provider_profile": self.app.profile,
         }
 
-        def create(_):
+        def create(_: int) -> tuple[int, dict[str, Any] | None]:
             try:
                 with self.app.api(
                     resource, intent, method="PUT", headers={"If-None-Match": "*"}
@@ -326,7 +337,7 @@ class OperationsTests(InputScenario):
             ]
         self.assertEqual(len(matches), 1)
 
-    def test_submission_identity_and_durable_echo(self):
+    def test_submission_identity_and_durable_echo(self) -> None:
         session = self.app.session()
         first = operation_id()
         intent = {"kind": "message", "text": "same message", "client_id": "first"}
@@ -343,7 +354,7 @@ class OperationsTests(InputScenario):
         self.app.idle(session)
         self.assert_user_order(session, [(first, intent), (second, intent)])
 
-    def test_image_duplicates_and_changed_image_conflict(self):
+    def test_image_duplicates_and_changed_image_conflict(self) -> None:
         session = self.app.session()
         input_id = operation_id()
         intent = {
@@ -379,7 +390,7 @@ class OperationsTests(InputScenario):
         )
         self.assertEqual(image["width"], 2)
 
-    def test_continue_is_one_admission_without_an_extra_user_row(self):
+    def test_continue_is_one_admission_without_an_extra_user_row(self) -> None:
         session = self.app.session()
         self.app.prompt(session, "start").close()
         self.app.idle(session)
@@ -391,7 +402,7 @@ class OperationsTests(InputScenario):
         self.assertEqual(len(self.provider.requests), 2)
         self.assertIsNotNone(self.receipt(session, input_id)["transcript_position"])
 
-    def test_the_turn_after_a_continue_repeats_what_the_continue_sent(self):
+    def test_the_turn_after_a_continue_repeats_what_the_continue_sent(self) -> None:
         # The continue prompt is history the model read: dropping it from the
         # next request changed that request's prefix, and the provider read
         # the whole conversation again uncached.
@@ -414,7 +425,7 @@ class OperationsTests(InputScenario):
             ["start", "after"],
         )
 
-    def test_skill_admission_uses_resolved_content_once(self):
+    def test_skill_admission_uses_resolved_content_once(self) -> None:
         skill = self.write_skill()
         session = self.app.session()
         input_id = operation_id()
@@ -436,12 +447,12 @@ class OperationsTests(InputScenario):
 
 @exclusive
 class WaitingOperationsTests(InputScenario):
-    def setUp(self):
+    def setUp(self) -> None:
         self.gate = threading.Event()
         self.started = threading.Event()
         self.first = True
 
-        def reply(_):
+        def reply(_: dict[str, Any]) -> Reply:
             if self.first:
                 self.first = False
                 self.started.set()
@@ -455,7 +466,7 @@ class WaitingOperationsTests(InputScenario):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_full_queue_duplicate_bypasses_limit_and_interrupt_cancels(self):
+    def test_full_queue_duplicate_bypasses_limit_and_interrupt_cancels(self) -> None:
         session = self.app.session()
         self.app.prompt(session, "hold active generation").close()
         self.assertTrue(self.started.wait(10))
@@ -497,7 +508,7 @@ class WaitingOperationsTests(InputScenario):
                 accepted["acceptance_order"],
             )
 
-    def test_crash_recovers_order_images_and_resolved_skill_content(self):
+    def test_crash_recovers_order_images_and_resolved_skill_content(self) -> None:
         skill = self.write_skill()
         session = self.app.session()
         with self.app.prompt(session, "hold active generation") as response:
@@ -563,7 +574,7 @@ class WaitingOperationsTests(InputScenario):
 
 @exclusive
 class BlockedOperationsTests(InputScenario):
-    def test_full_blocked_queue_survives_restart_and_replays_rejection(self):
+    def test_full_blocked_queue_survives_restart_and_replays_rejection(self) -> None:
         session = self.app.session()
         inputs = [
             (operation_id(), {"kind": "message", "text": f"blocked {index}"})

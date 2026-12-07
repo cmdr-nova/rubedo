@@ -22,7 +22,7 @@ MIB = resources.MIB
 FLOOR = resources.E2E_LANE_MEMORY * 8 // 3
 
 
-def plan_or_none(cpus, memory, quota):
+def plan_or_none(cpus: int, memory: int, quota: int) -> dict[str, int] | None:
     try:
         return resources.plan(cpus, memory, quota)
     except ValueError as error:
@@ -45,7 +45,9 @@ hosts = st.integers(1, 512).flatmap(
 
 class ResourceTests(unittest.TestCase):
     @given(hosts, st.integers(0, 131072).map(lambda mib: mib * MIB))
-    def test_lanes_follow_memory_and_cpus_and_fit_the_budget(self, host, more):
+    def test_lanes_follow_memory_and_cpus_and_fit_the_budget(
+        self, host: tuple[int, int, int], more: int
+    ) -> None:
         cpus, memory, quota = host
         workers = plan_or_none(cpus, memory, quota)
         # Too little memory for one E2E lane is refused, never a zero plan.
@@ -79,7 +81,7 @@ class ResourceTests(unittest.TestCase):
         for field in resources.FIELDS:
             self.assertGreaterEqual(richer[field], workers[field])
 
-    def test_a_frozen_plan_is_not_rediscovered(self):
+    def test_a_frozen_plan_is_not_rediscovered(self) -> None:
         frozen = dict.fromkeys(resources.ENVIRONMENT, "1")
         with (
             mock.patch.dict(os.environ, frozen),
@@ -87,7 +89,7 @@ class ResourceTests(unittest.TestCase):
         ):
             self.assertEqual(set(resources.limits().values()), {1})
 
-    def test_cgroup_headroom_includes_parent_usage(self):
+    def test_cgroup_headroom_includes_parent_usage(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             parent = Path(root)
             child = parent / "child"
@@ -98,7 +100,7 @@ class ResourceTests(unittest.TestCase):
             with mock.patch.object(resources, "cgroups", return_value=[child, parent]):
                 self.assertEqual(resources.available_memory(), 100 * resources.MIB)
 
-    def test_cpu_quota_limits_builds_but_not_waiting_scenarios(self):
+    def test_cpu_quota_limits_builds_but_not_waiting_scenarios(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             directory = Path(root)
             (directory / "cpu.max").write_text("150000 100000")

@@ -13,7 +13,7 @@ from harness import Albedo, Provider, text
 
 
 class OpenAIIdentityTest(unittest.TestCase):
-    def test_turn_and_title_requests_name_albedo_and_their_session(self):
+    def test_turn_and_title_requests_name_albedo_and_their_session(self) -> None:
         for protocol in ("chat_completions", "responses"):
             with self.subTest(protocol=protocol):
                 provider = Provider(lambda _request: text("ok"))

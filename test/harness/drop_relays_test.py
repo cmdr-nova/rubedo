@@ -21,7 +21,7 @@ from _transfer_support import drop_relays  # noqa: E402
 
 
 class DropRelaysTest(unittest.TestCase):
-    def relay(self, home):
+    def relay(self, home: Path) -> subprocess.Popen[bytes]:
         """A stand-in relay under `home`, started and ready."""
         script = home / ".albedo-remote" / "albedo_transfer_relay.py"
         script.parent.mkdir(parents=True)
@@ -36,7 +36,7 @@ class DropRelaysTest(unittest.TestCase):
         process.stdout.close()
         return process
 
-    def test_only_the_named_host_s_relays_end(self):
+    def test_only_the_named_host_s_relays_end(self) -> None:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         mine = self.relay(root / "mine" / "remote-home")

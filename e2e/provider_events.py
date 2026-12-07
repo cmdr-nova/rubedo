@@ -1,13 +1,16 @@
 """Scripted upstream events for real-daemon workflows. No daemon wire fixtures."""
 
 import json
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    pass
+    from fake_provider import Reply
 
 
-def chat_events(reply, arguments, call_id, chunk_size):
+def chat_events(
+    reply: Reply, arguments: str, call_id: str, chunk_size: int
+) -> Iterator[dict[str, Any]]:
     if reply.reasoning:
         yield (
             {
@@ -75,9 +78,11 @@ def chat_events(reply, arguments, call_id, chunk_size):
         )
 
 
-def responses_events(reply, arguments, call_id, chunk_size):
+def responses_events(
+    reply: Reply, arguments: str, call_id: str, chunk_size: int
+) -> Iterator[dict[str, Any]]:
     yield ({"type": "response.created", "response": {"id": "fixture"}})
-    output = []
+    output: list[dict[str, Any]] = []
     if reply.reasoning:
         yield (
             {
@@ -150,26 +155,34 @@ def responses_events(reply, arguments, call_id, chunk_size):
                 ],
             }
         )
-    completed = {"id": "fixture", "status": "completed", "output": output}
+    completed: dict[str, Any] = {
+        "id": "fixture",
+        "status": "completed",
+        "output": output,
+    }
     if reply.usage is not None:
         completed["usage"] = reply.usage
     yield ({"type": "response.completed", "response": completed})
 
 
-def messages_events(reply, arguments, call_id, chunk_size):
+def messages_events(
+    reply: Reply, arguments: str, call_id: str, chunk_size: int
+) -> Iterator[dict[str, Any]]:
     """Emit one Messages reply, including incremental tool arguments.
 
     Output usage starts at 1 and is updated at message_delta, so tests can
     detect a reducer that misses the final count.
     """
 
-    def block(index, start, deltas):
+    def block(
+        index: int, start: dict[str, Any], deltas: Iterable[dict[str, Any]]
+    ) -> Iterator[dict[str, Any]]:
         yield {"type": "content_block_start", "index": index, "content_block": start}
         for delta in deltas:
             yield {"type": "content_block_delta", "index": index, "delta": delta}
         yield {"type": "content_block_stop", "index": index}
 
-    message = {
+    message: dict[str, Any] = {
         "id": "msg_fixture",
         "model": "fixture-model",
         "stop_reason": None,
@@ -219,7 +232,7 @@ def messages_events(reply, arguments, call_id, chunk_size):
                 for offset in range(0, len(reply.value), chunk_size)
             ],
         )
-    stop = {
+    stop: dict[str, Any] = {
         "type": "message_delta",
         "delta": {
             "stop_reason": "tool_use" if reply.kind == "python" else "end_turn",
@@ -232,21 +245,23 @@ def messages_events(reply, arguments, call_id, chunk_size):
     yield {"type": "message_stop"}
 
 
-def gemini_events(reply, arguments, call_id, chunk_size):
+def gemini_events(
+    reply: Reply, arguments: str, call_id: str, chunk_size: int
+) -> Iterator[dict[str, Any]]:
     """Emit one Gemini reply with whole tool arguments and final usage.
 
     Omit generated call ids to exercise the reducer's id allocation. An
     explicit reply.call_id is preserved.
     """
 
-    def chunk(part):
+    def chunk(part: dict[str, Any]) -> dict[str, Any]:
         content = {"role": "model", "parts": [part]}
         return {"candidates": [{"content": content, "index": 0}]}
 
     if reply.reasoning:
         yield chunk({"text": reply.reasoning, "thought": True})
     if reply.kind == "python":
-        call = {
+        call: dict[str, Any] = {
             "name": reply.tool_name,
             "args": json.loads(arguments) if arguments else {},
         }
@@ -258,7 +273,7 @@ def gemini_events(reply, arguments, call_id, chunk_size):
     else:
         for offset in range(0, len(reply.value), chunk_size):
             yield chunk({"text": reply.value[offset : offset + chunk_size]})
-    last = {"candidates": [{"finishReason": "STOP", "index": 0}]}
+    last: dict[str, Any] = {"candidates": [{"finishReason": "STOP", "index": 0}]}
     if reply.usage is not None:
         prompt = reply.usage.get("input_tokens", 0)
         answer = reply.usage.get("output_tokens", 0)

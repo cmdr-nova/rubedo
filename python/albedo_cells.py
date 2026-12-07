@@ -28,7 +28,7 @@ import time
 import traceback
 import warnings
 import weakref
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from types import CodeType, FrameType, ModuleType
 from typing import NamedTuple, cast, override
 
@@ -1260,7 +1260,9 @@ def _guard_truncate_before_read(source: str, tree: ast.Module, filename: str) ->
                 if read == target:
                     _raise_syntax(source, filename, call, TRUNCATION_GUIDANCE)
 
-    def write_calls(node: ast.AST, writers: dict[str, str], readers: dict[str, str]):
+    def write_calls(
+        node: ast.AST, writers: dict[str, str], readers: dict[str, str]
+    ) -> Iterator[tuple[ast.Call, str | None]]:
         for call in ast.walk(node):
             if not (
                 isinstance(call, ast.Call)

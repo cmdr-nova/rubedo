@@ -78,7 +78,7 @@ IDLE_TIME_SCALE = 60
 MEASURE_EVERY = 5
 
 
-def measured_turn(name, ordinal):
+def measured_turn(name: str, ordinal: int) -> bool:
     """Whether a turn of this scenario gets a memory checkpoint."""
     if name == "long":
         start = WARMUP_TURNS
@@ -108,7 +108,7 @@ class ReleaseLog:
     `kernel released: session <id> pid <pid>` to daemon.log when it lets a
     kernel go (session_namespace.log_release)."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self.path = path
         self.start = 0
 
@@ -170,7 +170,7 @@ def retained_kernel_pid(
     return current
 
 
-def cell(code):
+def cell(code: str) -> str:
     return (
         "Execute exactly this Python cell once using your python tool, then reply "
         "done. Do not do anything else:\n```python\n" + code + "\n```"
@@ -178,12 +178,12 @@ def cell(code):
 
 
 def await_pool(
-    meter,
-    condition,
-    what,
+    meter: Any,
+    condition: Callable[[Mapping[str, int], list[dict[str, Any]]], bool],
+    what: str,
     releases: ReleaseLog | None = None,
     holding: tuple[str, ...] = (),
-):
+) -> None:
     """Wait for the kernel pool to reach a state the product promises.
 
     A state in which the `holding` sessions hold kernels cannot be reached
@@ -208,7 +208,9 @@ def await_pool(
         time.sleep(0.2)
 
 
-def peak_breakdown(peak, retained, start):
+def peak_breakdown(
+    peak: dict[str, Any], retained: dict[str, Any], start: dict[str, Any]
+) -> dict[str, Any]:
     """Diagnostic, not gated: what each process kind and BEAM memory category
     reached during a turn over its retained value before it. "kinds" is each
     kind's own maximum, "at_peak" the kinds at the sample where the gated tree
@@ -235,7 +237,9 @@ def peak_breakdown(peak, retained, start):
     }
 
 
-def pool_processes(held, processes):
+def pool_processes(
+    held: Mapping[str, int], processes: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     """Zygote, spares and forks that no session holds."""
     kernels = set(held.values())
     return [
@@ -259,7 +263,7 @@ def pool_cohort_ready(
     )
 
 
-def measured_read(app, proxy, path):
+def measured_read(app: Albedo, proxy: TCPProxy, path: str) -> dict[str, int]:
     before = proxy.totals()
     connection = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=30)
     try:
@@ -281,7 +285,9 @@ def measured_read(app, proxy, path):
     return {key: after[key] - before[key] for key in before}
 
 
-def run_scenario(name, upstream=None, *, recordings_dir=None):
+def run_scenario(
+    name: str, upstream: str | None = None, *, recordings_dir: Path | None = None
+) -> dict[str, Any]:
     """Replay one scenario, or record it from upstream when one is given."""
     recording = Recordings(
         (recordings_dir or Path(__file__).with_name("recordings")) / (name + ".json"),
@@ -296,13 +302,17 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
         cleanup.callback(writes.close)
     cleanup.push(lambda failure, *_: recording.close(complete=failure is None))
     cleanup.callback(daemon.shutdown)
-    meter = api = None
-    checkpoints, turns, wire, requests = [], [], {}, []
-    pool_sessions = {}
-    idle = {}
+    meter: Measurement | None = None
+    api: TCPProxy | None = None
+    checkpoints: list[dict[str, Any]] = []
+    turns: list[dict[str, Any]] = []
+    wire: dict[str, Any] = {}
+    requests: list[dict[str, Any]] = []
+    pool_sessions: dict[str, str] = {}
+    idle: dict[str, Any] = {}
     started = time.monotonic()
 
-    def prepare(app):
+    def prepare(app: Albedo) -> None:
         executable = app.env.get("ALBEDO_DAEMON")
         cli = app.env.get("ALBEDO_TEST_CLI")
         service_manager = app.env["ALBEDO_SYSTEMCTL"]
@@ -338,11 +348,19 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             app.env["ALBEDO_TEST_CLI"] = cli
         app.write_extensions({})
 
-    def checkpoint(label, count):
+    def checkpoint(label: str, count: int) -> None:
         if meter:
             checkpoints.append({"label": label, "count": count, **meter.retained()})
 
-    def turn(session, prompt, ordinal, *, measure=True, timeout=180, replies=None):
+    def turn(
+        session: str,
+        prompt: str,
+        ordinal: int,
+        *,
+        measure: bool = True,
+        timeout: float = 180,
+        replies: int | None = None,
+    ) -> None:
         """One prompt to idle. Wire bytes are counted for every turn; memory
         (a full GC before and after, and the peak between) only when measured.
         With `replies`, the turn waits until the replay has sent that many
@@ -362,7 +380,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
         retained = meter.retained() if measure and meter else None
         start = meter.peaks() if measure and meter else None
         tracing = measure and meter and os.environ.get("PERF_TRACE_GC")
-        if tracing:
+        if tracing and meter:
             meter.probe.call_json("trace_start")
         begun = time.monotonic()
         app.prompt(session, prompt).close()
@@ -373,12 +391,13 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             time.sleep(0.05)
         app.idle(session, timeout=max(1, deadline - time.monotonic()))
         wall_ms = (time.monotonic() - begun) * 1000
-        gc_trace = meter.probe.call_json("trace_stop") if tracing else None
+        gc_trace = meter.probe.call_json("trace_stop") if tracing and meter else None
         after_wire = recording.proxy.totals()
         delta = {key: after_wire[key] - before_wire[key] for key in before_wire}
         peak = meter.peaks() if measure and meter else None
+        assert api is not None
         client = measured_read(app, api, f"/sessions/{session}?tail=1")
-        item = {
+        item: dict[str, Any] = {
             "turn": ordinal,
             **delta,
             "wall_ms": wall_ms,
@@ -387,6 +406,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
         if flushed:
             flushed.flush()
         if meter:
+            assert before_written is not None
             item["written"] = meter.written() - before_written
         if measure:
             assert peak is not None and retained is not None

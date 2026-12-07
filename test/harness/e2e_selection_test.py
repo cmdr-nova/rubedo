@@ -34,7 +34,7 @@ PROMPT_VALUE_OWNERS = (
 
 
 class E2ESelectionTests(unittest.TestCase):
-    def test_prompt_value_owners_select_their_suites_first_and_keep_them(self):
+    def test_prompt_value_owners_select_their_suites_first_and_keep_them(self) -> None:
         for path, required in PROMPT_VALUE_OWNERS:
             with (
                 self.subTest(path=path),
@@ -49,7 +49,7 @@ class E2ESelectionTests(unittest.TestCase):
                     self.assertIn(name, selected)
                     self.assertEqual(reasons[name], f"{path} matches {path}")
 
-    def test_every_smoke_method_exists(self):
+    def test_every_smoke_method_exists(self) -> None:
         # A renamed or moved scenario left in SMOKE fails only the default
         # local gate, which --full and CI never run.
         for target in e2e_select.SMOKE:
@@ -60,7 +60,7 @@ class E2ESelectionTests(unittest.TestCase):
                 self.assertRegex(source, rf"(?m)^class {cls}\b")
                 self.assertRegex(source, rf"(?m)^    def {method}\(")
 
-    def test_changed_file_supersedes_its_smoke_method_at_any_budget(self):
+    def test_changed_file_supersedes_its_smoke_method_at_any_budget(self) -> None:
         module = "daemon_test.py"
         smoke = next(name for name in e2e_select.SMOKE if name.startswith(module + ":"))
         for duration in (1, 120):
@@ -72,7 +72,7 @@ class E2ESelectionTests(unittest.TestCase):
                 self.assertIn(module, selected)
                 self.assertNotIn(smoke, selected)
 
-    def test_smoke_method_charges_only_its_own_duration(self):
+    def test_smoke_method_charges_only_its_own_duration(self) -> None:
         module = "daemon_test.py"
         smoke = next(name for name in e2e_select.SMOKE if name.startswith(module + ":"))
         optional = "schedule_test.py"
@@ -83,6 +83,6 @@ class E2ESelectionTests(unittest.TestCase):
         self.assertIn(smoke, selected)
         self.assertIn(optional, selected)
 
-    def test_deleted_test_file_is_not_requested_from_runner(self):
+    def test_deleted_test_file_is_not_requested_from_runner(self) -> None:
         selected, _ = e2e_select.select(["e2e/retired_scenario_test.py"])
         self.assertNotIn("retired_scenario_test.py", selected)

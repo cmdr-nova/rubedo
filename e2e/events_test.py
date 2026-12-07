@@ -9,7 +9,8 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Callable, Container, Mapping
+from typing import Any
 
 from _ws_support import WebSocketClient
 from harness import Albedo, Provider, exclusive, operation_id, text
@@ -18,17 +19,17 @@ from harness import Albedo, Provider, exclusive, operation_id, text
 class WebSocket(WebSocketClient):
     """A masked stdlib client for the daemon's JSON event socket."""
 
-    def __init__(self, app):
+    def __init__(self, app: Albedo) -> None:
         super().__init__(app, "/events")
 
-    def send(self, **message):
+    def send(self, **message: Any) -> None:
         self.send_json(**message)
 
-    def receive(self):
+    def receive(self) -> dict[str, Any]:
         return self.receive_json()
 
 
-def user_texts(batch):
+def user_texts(batch: dict[str, Any]) -> list[str]:
     return [
         part["text"]
         for event in batch["events"]
@@ -39,16 +40,22 @@ def user_texts(batch):
 
 
 class EventsTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _: text("socket answer"))
         self.addCleanup(self.provider.close)
 
-    def connect(self, app):
+    def connect(self, app: Albedo) -> WebSocket:
         connection = WebSocket(app)
         self.addCleanup(connection.close)
         return connection
 
-    def until(self, connection, predicate, *, reject=()):
+    def until(
+        self,
+        connection: WebSocket,
+        predicate: Callable[[dict[str, Any]], Any],
+        *,
+        reject: Container[str] = (),
+    ) -> dict[str, Any]:
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             reply = connection.receive()
@@ -58,7 +65,9 @@ class EventsTest(unittest.TestCase):
                 return reply
         self.fail("event socket did not deliver the expected reply")
 
-    def test_multiplexes_sessions_and_list_and_ends_only_the_deleted_subscription(self):
+    def test_multiplexes_sessions_and_list_and_ends_only_the_deleted_subscription(
+        self,
+    ) -> None:
         with Albedo(self.provider) as app:
             sessions = {"left": app.session(), "right": app.session()}
             connection = self.connect(app)
@@ -83,7 +92,7 @@ class EventsTest(unittest.TestCase):
             completed = set()
             listed = set()
 
-            def both_completed(reply):
+            def both_completed(reply: dict[str, Any]) -> bool:
                 key = reply["key"]
                 if key in sessions:
                     batch = reply["batch"]
@@ -140,7 +149,7 @@ class EventsTest(unittest.TestCase):
                 reject=("left", "right"),
             )
 
-    def test_list_of_every_session_includes_child_sessions(self):
+    def test_list_of_every_session_includes_child_sessions(self) -> None:
         with Albedo(self.provider) as app:
             parent = app.session()
             # The child exists before either list follows, so what announces
@@ -186,7 +195,7 @@ class EventsTest(unittest.TestCase):
             seen = {"all": set(), "roots": set()}
             parent_sequence = {"roots": 0}
 
-            def record(reply):
+            def record(reply: dict[str, Any]) -> None:
                 if reply.get("key") not in seen:
                     return
                 for event in reply["batch"]["events"]:
@@ -214,7 +223,9 @@ class EventsTest(unittest.TestCase):
             )
             self.assertNotIn(child, seen["roots"])
 
-    def test_resume_uses_the_same_cursor_without_reset_or_duplicate_messages(self):
+    def test_resume_uses_the_same_cursor_without_reset_or_duplicate_messages(
+        self,
+    ) -> None:
         with Albedo(self.provider) as app:
             session = app.session()
             app.prompt(session, "already consumed").close()
@@ -240,7 +251,7 @@ class EventsTest(unittest.TestCase):
             consumed = before["cursor"]
             observed = []
 
-            def completed(reply):
+            def completed(reply: dict[str, Any]) -> bool:
                 nonlocal consumed
                 self.assertEqual(reply["key"], "after")
                 batch = reply["batch"]
@@ -262,7 +273,9 @@ class EventsTest(unittest.TestCase):
             self.until(resumed, completed)
             self.assertEqual(observed, ["while disconnected"])
 
-    def test_subscription_limits_and_cursor_failures_leave_other_keys_live(self):
+    def test_subscription_limits_and_cursor_failures_leave_other_keys_live(
+        self,
+    ) -> None:
         with Albedo(self.provider) as app:
             session = app.session()
             connection = self.connect(app)
@@ -299,7 +312,7 @@ class EventsTest(unittest.TestCase):
                 connection.send(key=key, type="session", session_id=session, tail=0)
             ready = set()
 
-            def all_ready(reply):
+            def all_ready(reply: dict[str, Any]) -> bool:
                 self.assertIn(reply["key"], others)
                 self.assertEqual(reply["batch"]["snapshot"]["id"], session)
                 ready.add(reply["key"])
@@ -318,7 +331,7 @@ class EventsTest(unittest.TestCase):
                 connection.send(key=key, type="stop")
             stopped = set()
 
-            def all_stopped(reply):
+            def all_stopped(reply: dict[str, Any]) -> bool:
                 self.assertEqual(reply, {"key": reply["key"], "end": True})
                 self.assertIn(reply["key"], others)
                 stopped.add(reply["key"])
@@ -336,7 +349,7 @@ class EventsTest(unittest.TestCase):
             app.prompt(session, "survives per-key failures and unsubscribe").close()
             observed = set()
 
-            def both_live(reply):
+            def both_live(reply: dict[str, Any]) -> bool:
                 self.assertIn(reply["key"], {"keep", "replacement"})
                 if "survives per-key failures and unsubscribe" in user_texts(
                     reply["batch"]
@@ -347,7 +360,9 @@ class EventsTest(unittest.TestCase):
             self.until(connection, both_live, reject=others)
             app.idle(session)
 
-    def test_upgrade_requires_authentication_allowed_origin_and_websocket_headers(self):
+    def test_upgrade_requires_authentication_allowed_origin_and_websocket_headers(
+        self,
+    ) -> None:
         with Albedo(self.provider) as app:
             address = urllib.parse.urlsplit(app.base)
             token = {"Authorization": "Bearer " + app.connection["token"]}

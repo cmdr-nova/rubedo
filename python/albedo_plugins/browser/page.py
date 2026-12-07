@@ -657,7 +657,7 @@ class Page:
         function: str,
         *,
         arguments: list[JSON] | None = None,
-    ) -> Any:
+    ) -> Any:  # noqa: ANN401
         response = await cdp.send(
             "Runtime.callFunctionOn",
             {
@@ -671,7 +671,7 @@ class Page:
         return self._value(response)
 
     @staticmethod
-    def _value(response: JSON) -> Any:
+    def _value(response: JSON) -> Any:  # noqa: ANN401
         if "exceptionDetails" in response:
             detail = response["exceptionDetails"]
             raise JavaScriptError(
@@ -804,7 +804,7 @@ class Page:
         *,
         frame_id: str | None = None,
         timeout: float | None = None,  # noqa: ASYNC109
-    ) -> Any:
+    ) -> Any:  # noqa: ANN401
         """Evaluate an expression, function, or statement body; await promises;
         return data.
 
@@ -897,7 +897,7 @@ class Page:
         timeout: float = 10,  # noqa: ASYNC109
         interval: float = 0.15,
         state: str = "present",
-        **query: Any,
+        **query: Any,  # noqa: ANN401
     ) -> Node | None:
         """Poll semantic state; no input is dispatched. 'absent' requires full
         coverage."""

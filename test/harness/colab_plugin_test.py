@@ -14,9 +14,11 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+from collections.abc import Generator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, Never
 from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,7 +37,7 @@ REAL_ACCOUNT = colab._account
 ACCOUNT = {"access": "test-token", "email": "user@example.com"}
 
 
-def instance(**fields) -> colab.ColabInstance:
+def instance(**fields: Any) -> colab.ColabInstance:
     return colab.ColabInstance(
         {
             "id": "gpu-t4-1",
@@ -55,11 +57,13 @@ def instance(**fields) -> colab.ColabInstance:
 
 
 @contextmanager
-def runtime_proxy(status, body, headers=None):
+def runtime_proxy(
+    status: int, body: bytes, headers: dict[str, str] | None = None
+) -> Generator[tuple[str, list[tuple[str, Any]]]]:
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
+        def do_GET(self) -> None:
             requests.append((self.path, self.headers))
             self.send_response(status)
             for key, value in (headers or {}).items():
@@ -67,7 +71,7 @@ def runtime_proxy(status, body, headers=None):
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, format, *args):  # noqa: A002
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -84,7 +88,7 @@ def runtime_proxy(status, body, headers=None):
 
 
 class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.home = tempfile.mkdtemp(prefix="albedo-colab-home-")
         (Path(self.home) / ".ssh").mkdir()
         env = patch.dict(os.environ, {"HOME": self.home})
@@ -98,13 +102,15 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(route.stop)
         self.addCleanup(albedo_ssh.ALIASES.clear)
 
-    async def test_account_comes_from_the_daemon_and_its_refusal_is_a_colab_error(self):
+    async def test_account_comes_from_the_daemon_and_its_refusal_is_a_colab_error(
+        self,
+    ) -> None:
         class Refused(Exception):
             pass
 
         calls = []
 
-        async def host(method, args):
+        async def host(method: str, args: Any) -> Never:
             calls.append(method)
             raise Refused("Google Colab is not authenticated; run /login")
 
@@ -117,7 +123,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, ["colab.account"])
         self.assertIn("not authenticated", str(cm.exception))
 
-    async def test_instances_query(self):
+    async def test_instances_query(self) -> None:
         body = (
             b")]}'\n"
             + json.dumps(
@@ -154,7 +160,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(headers["Authorization"], "Bearer test-token")
         self.assertEqual(headers["X-Colab-Tunnel"], "Google")
 
-    async def test_status_summary_and_single_lookup(self):
+    async def test_status_summary_and_single_lookup(self) -> None:
         with patch.object(colab, "instances", AsyncMock(return_value=[instance()])):
             overall = await colab.status()
             self.assertTrue(overall.authenticated)
@@ -166,7 +172,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(colab.ColabError):
                 await colab.status("missing-instance")
 
-    async def test_launch_provisions_with_the_xsrf_token(self):
+    async def test_launch_provisions_with_the_xsrf_token(self) -> None:
         xsrf = b')]}\'\n{"token": "xsrf-token-123"}'
         assigned = json.dumps(
             {
@@ -207,7 +213,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(h2["X-Goog-Colab-Token"], "xsrf-token-123")
         self.assertIsNone(b2)
 
-    async def test_launch_returns_an_existing_assignment(self):
+    async def test_launch_returns_an_existing_assignment(self) -> None:
         existing = json.dumps(
             {
                 "endpoint": "gpu-t4-existing-111",
@@ -221,7 +227,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inst.id, "gpu-t4-existing-111")
         self.assertEqual(send.call_count, 1)
 
-    async def test_launch_capacity_exhausted(self):
+    async def test_launch_capacity_exhausted(self) -> None:
         with (
             patch.object(colab, "_send", return_value=(503, b"Resource exhausted")),
             self.assertRaises(colab.ColabError) as cm,
@@ -230,7 +236,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("capacity exhausted", str(cm.exception))
         self.assertEqual(cm.exception.status, 503)
 
-    async def test_stop_instance_and_already_stopped(self):
+    async def test_stop_instance_and_already_stopped(self) -> None:
         xsrf = b')]}\'\n{"token": "unassign-xsrf-456"}'
         with patch.object(
             colab, "_send", side_effect=[(200, xsrf), (204, b"")]
@@ -248,7 +254,9 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.success)
         self.assertIn("not found or already stopped", str(result.message))
 
-    async def test_connect_names_the_host_in_memory_and_leaves_ssh_config_alone(self):
+    async def test_connect_names_the_host_in_memory_and_leaves_ssh_config_alone(
+        self,
+    ) -> None:
         ssh = Path(self.home) / ".ssh"
         (ssh / "id_ed25519.pub").write_text("ssh-ed25519 AAAA test@box\n")
         live = instance(
@@ -298,7 +306,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             await colab.stop(live)
         self.assertNotIn("colab-gpu-t4-1", albedo_ssh.ALIASES)
 
-    async def test_connect_needs_a_runtime_proxy_and_a_public_key(self):
+    async def test_connect_needs_a_runtime_proxy_and_a_public_key(self) -> None:
         waiting = instance()
         with (
             patch.object(colab, "instances", AsyncMock(return_value=[waiting])),
@@ -314,7 +322,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             await colab.connect("gpu-t4-1")
         self.assertEqual(albedo_ssh.ALIASES, {})
 
-    def test_importing_the_plugin_does_not_import_pydantic(self):
+    def test_importing_the_plugin_does_not_import_pydantic(self) -> None:
         # Loading the plugin at kernel startup must not pay for Pydantic;
         # its models build lazily on the first assignment parse.
         code = (
@@ -331,7 +339,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_parse_instance_preserves_aliases_defaults_and_raw(self):
+    def test_parse_instance_preserves_aliases_defaults_and_raw(self) -> None:
         full = colab._parse_instance(
             {
                 "endpoint": "gpu-1",
@@ -369,7 +377,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             "fallback",
         )
 
-    def test_malformed_assignment_is_field_specific_and_never_leaks_token(self):
+    def test_malformed_assignment_is_field_specific_and_never_leaks_token(self) -> None:
         secret = "proxy-secret-never-in-error"
         cases = (
             ({"endpoint": 123}, "endpoint"),
@@ -405,7 +413,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(field, str(cm.exception))
                 self.assertNotIn(secret, str(cm.exception))
 
-    async def test_instances_reject_malformed_payloads(self):
+    async def test_instances_reject_malformed_payloads(self) -> None:
         bodies = (
             ({"assignments": "not-a-list"}, "assignments"),
             ({"noAssignments": []}, "assignments"),
@@ -432,7 +440,9 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([inst.id for inst in found], ["bare-1"])
         self.assertEqual(found[0].variant, "GPU")
 
-    async def test_launch_rejects_malformed_assignment_without_leaking_token(self):
+    async def test_launch_rejects_malformed_assignment_without_leaking_token(
+        self,
+    ) -> None:
         secret = "launch-secret-never-in-error"
         assigned = json.dumps(
             {
@@ -453,7 +463,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("runtimeProxyInfo.tokenExpiresInSeconds", str(cm.exception))
         self.assertNotIn(secret, str(cm.exception))
 
-    def test_setup_exports(self):
+    def test_setup_exports(self) -> None:
         loop = asyncio.new_event_loop()
         api = PythonApi(
             loop,
@@ -483,7 +493,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIs(exports["colab"], colab.colab)
 
-    async def test_failed_connect_classifies_only_the_specific_refusal(self):
+    async def test_failed_connect_classifies_only_the_specific_refusal(self) -> None:
         (Path(self.home) / ".ssh" / "id_ed25519.pub").write_text(
             "ssh-ed25519 AAAA test"
         )
@@ -522,7 +532,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(headers["X-Colab-Ssh-Pubkey"], "ssh-ed25519 AAAA test")
                 self.assertEqual(headers["Sec-WebSocket-Version"], "13")
 
-    async def test_probe_network_failure_preserves_original_error(self):
+    async def test_probe_network_failure_preserves_original_error(self) -> None:
         (Path(self.home) / ".ssh" / "id_ed25519.pub").write_text(
             "ssh-ed25519 AAAA test"
         )
@@ -539,7 +549,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             await colab.connect(live)
         self.assertIs(caught.exception, original)
 
-    async def test_success_does_not_probe(self):
+    async def test_success_does_not_probe(self) -> None:
         (Path(self.home) / ".ssh" / "id_ed25519.pub").write_text(
             "ssh-ed25519 AAAA test"
         )
@@ -554,7 +564,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await colab.connect(live), "connection")
         self.assertEqual(requests, [])
 
-    async def test_runtime_helpers_refresh_and_quote_paths_without_ssh(self):
+    async def test_runtime_helpers_refresh_and_quote_paths_without_ssh(self) -> None:
         response = {"type": "file", "content": "hello"}
         for name, path, route in (
             ("status", "", "/api/status"),
@@ -580,7 +590,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 ssh.assert_not_called()
                 self.assertEqual(urllib.parse.urlsplit(requests[0][0]).path, route)
 
-    async def test_pull_resume_and_ignored_range(self):
+    async def test_pull_resume_and_ignored_range(self) -> None:
         for status, body, headers in (
             (206, b"def", {"Content-Range": "bytes 3-5/6"}),
             (200, b"abcdef", {"Content-Length": "6"}),
@@ -599,7 +609,9 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(requests[0][1]["Range"], "bytes=3-")
                 self.assertIn("/files/remote%20%3F%23?", requests[0][0])
 
-    async def test_pull_rejects_bad_ranges_and_http_errors_without_overwriting(self):
+    async def test_pull_rejects_bad_ranges_and_http_errors_without_overwriting(
+        self,
+    ) -> None:
         for status, headers in (
             (206, {"Content-Range": "bytes 0-2/3"}),
             (206, {"Content-Range": "garbage"}),
@@ -619,7 +631,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(local.read_bytes(), b"abc")
                 self.assertNotIn("secret", str(caught.exception))
 
-    async def test_pull_detects_truncation_and_keeps_partial_file(self):
+    async def test_pull_detects_truncation_and_keeps_partial_file(self) -> None:
         with runtime_proxy(206, b"d", {"Content-Range": "bytes 3-5/6"}) as (url, _):
             local = Path(self.home) / "download"
             local.write_bytes(b"abc")
@@ -627,7 +639,9 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.to_thread(colab._pull, url, local, True, None)
             self.assertEqual(local.read_bytes(), b"abcd")
 
-    async def test_pull_fresh_multichunk_file_replaces_local_when_resume_disabled(self):
+    async def test_pull_fresh_multichunk_file_replaces_local_when_resume_disabled(
+        self,
+    ) -> None:
         body = b"x" * ((2 << 20) + 17)
         with runtime_proxy(200, body, {"Content-Length": str(len(body))}) as (
             url,

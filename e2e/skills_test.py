@@ -6,11 +6,13 @@ import os
 import shutil
 import unittest
 from pathlib import Path
+from typing import Any
 
 from fake_provider import title_input
 from harness import (
     Albedo,
     Provider,
+    Reply,
     exclusive,
     operation_id,
     python,
@@ -21,7 +23,7 @@ from harness import (
 
 
 class SkillSymlinkTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.code = ""
         self.provider = Provider(self.reply)
         self.addCleanup(self.provider.close)
@@ -36,29 +38,31 @@ class SkillSymlinkTests(unittest.TestCase):
         self.session = self.app.session()
         self.route = f"/sessions/{self.session}/catalog?kind=skills"
 
-    def reply(self, request):
+    def reply(self, request: dict[str, Any]) -> Reply:
         if request["input"][-1].get("type") == "function_call_output":
             return text("done")
         return python(self.code) if self.code else text("ok")
 
-    def request(self, path, body=None):
+    def request(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         with self.app.api(path, body) as response:
             return json.load(response)
 
-    def skill(self, directory, name, body="INSTRUCTIONS", named=True):
+    def skill(
+        self, directory: Path, name: str, body: str = "INSTRUCTIONS", named: bool = True
+    ) -> Path:
         directory.mkdir(parents=True, exist_ok=True)
         source = directory / "SKILL.md"
         field = f"name: {name}\n" if named else ""
         source.write_text(f"---\n{field}description: {name}\n---\n{body}\n")
         return source
 
-    def reload(self):
+    def reload(self) -> None:
         self.request(
             f"/sessions/{self.session}/reload",
             {"target": "session"},
         )
 
-    def probe(self, code):
+    def probe(self, code: str) -> dict[str, Any]:
         self.code = code + "\nprint('SKILL_PROBE_OK')"
         before = len(self.provider.requests)
         self.app.prompt(self.session, "probe installed skills").close()
@@ -72,7 +76,7 @@ class SkillSymlinkTests(unittest.TestCase):
         self.assertIn("SKILL_PROBE_OK", output, output)
         return requests[0]
 
-    def test_imagegen_skill_activates_and_keeps_its_attributed_resources(self):
+    def test_imagegen_skill_activates_and_keeps_its_attributed_resources(self) -> None:
         source = (
             Path(__file__).resolve().parents[1] / "apps/albedo/priv/skills/imagegen"
         )
@@ -89,7 +93,9 @@ class SkillSymlinkTests(unittest.TestCase):
         )
         self.assertIn("imagegen", system_prompt(request))
 
-    def test_external_directory_links_discover_activate_and_read_resources(self):
+    def test_external_directory_links_discover_activate_and_read_resources(
+        self,
+    ) -> None:
         for name, relative in [("absolute", False), ("relative", True)]:
             source = self.skill(
                 self.external / f"hash-{name}-package", name, f"BODY_{name}"
@@ -131,7 +137,7 @@ class SkillSymlinkTests(unittest.TestCase):
                 str(self.installed / name / "SKILL.md"), system_prompt(request)
             )
 
-    def test_a_skill_without_a_name_takes_its_directory_name(self):
+    def test_a_skill_without_a_name_takes_its_directory_name(self) -> None:
         self.skill(self.installed / "unnamed", "unnamed", "BODY_unnamed", named=False)
         self.skill(self.installed / "Not_A_Name", "x", named=False)
         catalog = self.request(self.route)
@@ -150,7 +156,7 @@ class SkillSymlinkTests(unittest.TestCase):
             details,
         )
 
-    def test_metadata_edits_require_reload_without_replacing_the_file(self):
+    def test_metadata_edits_require_reload_without_replacing_the_file(self) -> None:
         source = self.skill(self.installed / "metadata", "metadata")
         self.reload()
         original_inode = source.stat().st_ino
@@ -175,7 +181,7 @@ class SkillSymlinkTests(unittest.TestCase):
 
     def test_linked_instructions_keep_installed_siblings_and_follow_resource_links(
         self,
-    ):
+    ) -> None:
         source = self.skill(self.external / "hash-instructions", "file-linked")
         renamed = source.with_name("package-instructions.md")
         source.rename(renamed)
@@ -225,7 +231,7 @@ class SkillSymlinkTests(unittest.TestCase):
             "resource='asset.txt')).content == 'UPDATED_RESOURCE'"
         )
 
-    def test_changed_selections_require_reload(self):
+    def test_changed_selections_require_reload(self) -> None:
         for change in ("directory", "instructions", "replacement"):
             with self.subTest(change=change):
                 name = f"pinned-{change}"
@@ -294,7 +300,7 @@ class SkillLoadTests(unittest.TestCase):
     names it in its trace, a user's slash activation names it in its entry,
     and the session's list of loads survives a restart."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.codes: list[str] = []
         self.provider = Provider(self.reply)
         self.addCleanup(self.provider.close)
@@ -307,17 +313,17 @@ class SkillLoadTests(unittest.TestCase):
         (self.source.parent / "notes.txt").write_text("NOTES")
         self.session = self.app.session()
 
-    def reply(self, request):
+    def reply(self, request: dict[str, Any]) -> Reply:
         if request["input"][-1].get("type") == "function_call_output":
             return text("done")
         return python(self.codes.pop(0)) if self.codes else text("ok")
 
-    def cell(self, code):
+    def cell(self, code: str) -> None:
         self.codes.append(code + "\nprint('LOAD_PROBE_OK')")
         self.app.prompt(self.session, "use the demo skill").close()
         self.app.idle(self.session)
 
-    def activate(self, arguments):
+    def activate(self, arguments: str) -> None:
         """Runs /demo as the person would, through a skill input."""
         with self.app.api(f"/sessions/{self.session}/catalog?kind=skills") as response:
             discovery = json.load(response)["discovery"]
@@ -335,7 +341,7 @@ class SkillLoadTests(unittest.TestCase):
             pass
         self.app.idle(self.session)
 
-    def traces(self):
+    def traces(self) -> list[dict[str, Any]]:
         return [
             part["trace"]
             for entry in self.app.history(self.session)["items"]
@@ -344,20 +350,20 @@ class SkillLoadTests(unittest.TestCase):
             if part["kind"] == "trace"
         ]
 
-    def skill_activities(self, trace):
+    def skill_activities(self, trace: dict[str, Any]) -> list[dict[str, Any]]:
         return [a for a in trace["activities"] if a["kind"] == "skill"]
 
-    def loads(self):
+    def loads(self) -> list[dict[str, Any]]:
         path = f"/extensions/skills/loads?session_id={self.session}"
         with self.app.api(path) as response:
             return json.load(response)["items"]
 
-    def glance(self):
+    def glance(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}/status") as response:
             glances = json.load(response)["glances"]
         return next(g for g in glances if g["title"] == "skills")
 
-    def test_loads_are_traced_listed_and_survive_a_restart(self):
+    def test_loads_are_traced_listed_and_survive_a_restart(self) -> None:
         expected = {"scope": "workspace", "source": str(self.source)}
         # a resource, or a later page of SKILL.md, is no load
         self.cell(
@@ -388,7 +394,7 @@ class SkillLoadTests(unittest.TestCase):
         # a user's slash activation names the skill in its own entry
         self.activate("go")
 
-        def user_skill():
+        def user_skill() -> list[dict[str, Any]]:
             return [
                 part["value"]
                 for entry in self.app.history(self.session)["items"]
@@ -412,7 +418,9 @@ class SkillLoadTests(unittest.TestCase):
         self.assertEqual(user_skill(), [{"name": "demo", **expected}])
         self.assertEqual([row["name"] for row in self.loads()], ["demo"])
 
-    def test_inline_mentions_load_each_available_skill_once_and_keep_the_message(self):
+    def test_inline_mentions_load_each_available_skill_once_and_keep_the_message(
+        self,
+    ) -> None:
         for name, body in [
             ("second", "SECOND_BODY"),
             ("late", "LATE_BODY"),
@@ -462,7 +470,9 @@ class SkillLoadTests(unittest.TestCase):
             [("demo", 2), ("late", 1), ("second", 1)],
         )
 
-    def test_attached_filenames_do_not_activate_skills_but_prose_still_does(self):
+    def test_attached_filenames_do_not_activate_skills_but_prose_still_does(
+        self,
+    ) -> None:
         for message, expected in [
             ("Read the report.", []),
             ("Use $demo to read the report.", [("demo", 1)]),
@@ -489,13 +499,15 @@ class SkillLoadTests(unittest.TestCase):
                 )
                 self.assertEqual("DEMO_BODY" in forwarded, bool(expected))
 
-    def test_a_slash_activation_names_the_session_by_its_command(self):
+    def test_a_slash_activation_names_the_session_by_its_command(self) -> None:
         self.activate("how other daemons stream zstd")
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             session = json.load(response)
         self.assertEqual(session["name"], "/demo how other daemons stream zstd")
         wait_until(lambda: self.provider.title_requests, 5, "no title request arrived")
+        prompt = title_input(self.provider.title_requests[0]["request"])
+        assert prompt is not None
         self.assertEqual(
-            title_input(self.provider.title_requests[0]["request"])["message"],
+            prompt["message"],
             "/demo how other daemons stream zstd",
         )

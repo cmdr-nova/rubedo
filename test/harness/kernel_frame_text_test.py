@@ -52,7 +52,7 @@ class KernelFrameTextTest(unittest.TestCase):
         targets = [a["target"] for a in trace["trace"]["activities"]]
         self.assertIn("/nonexistent/\ufffd", targets)
 
-    def test_a_remote_result_holding_nan_or_a_lone_surrogate_is_answered(self):
+    def test_a_remote_result_holding_nan_or_a_lone_surrogate_is_answered(self) -> None:
         self.assertEqual(self.kernel.execute(FUNCTIONS)["status"], "ok")
         nan = self.kernel.invoke("nan", name="nan")
         self.assertTrue(nan["ok"], nan)

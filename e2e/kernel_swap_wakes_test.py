@@ -15,9 +15,10 @@ import os
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
 import harness
-from harness import Provider, exclusive, latest_user, python, text
+from harness import Albedo, Provider, Reply, exclusive, latest_user, python, text
 from kernel_support import MARKER, ModelCells, editable_daemon
 
 
@@ -26,10 +27,10 @@ from kernel_support import MARKER, ModelCells, editable_daemon
 class SwapWakeTests(ModelCells, unittest.TestCase):
     bundle: Path
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.cells = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             user = latest_user(request)
             if "background python cells finished" in user:
                 return text("wake seen")
@@ -39,7 +40,7 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
                 return python(self.cells.pop(0))
             return text("ok")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             launcher, self.bundle = editable_daemon(app.root)
             app.env["ALBEDO_DAEMON"] = str(launcher)
             app.env["ALBEDO_CELL_BACKGROUND_SECONDS"] = "0.5"
@@ -51,17 +52,17 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def kernel(self):
+    def kernel(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             return json.load(response)["kernel"]
 
-    def gate(self):
+    def gate(self) -> Path:
         gate = self.app.workspace / "cell-gate"
         os.mkfifo(gate)
         self.addCleanup(harness.release_fifo, gate)
         return gate
 
-    def held_cell(self, *, protocol_skew=False):
+    def held_cell(self, *, protocol_skew: bool = False) -> tuple[Path, str]:
         """Cell code whose backgrounded job runs until the gate is released:
         the cell finishes only when the test decides, like the incident's
         build, and the kernel's loop stays free to answer the daemon."""
@@ -79,7 +80,7 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
         )
         return gate, code
 
-    def wait_for_wake(self):
+    def wait_for_wake(self) -> str:
         deadline = time.monotonic() + 40
         while time.monotonic() < deadline:
             for record in reversed(self.provider.requests):
@@ -89,7 +90,7 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
         self.fail("the cell completion wake never reached the model")
 
     @exclusive
-    def test_a_pending_cell_wake_survives_the_idle_kernel_swap(self):
+    def test_a_pending_cell_wake_survives_the_idle_kernel_swap(self) -> None:
         gate, code = self.held_cell()
         first, _ = self.cell(code)
         self.assertEqual(first["status"], "backgrounded", first)
@@ -134,7 +135,7 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
         self.assertEqual((survivor, marker), ("41", "'new bundle'"), swapped)
         self.assertFalse(self.kernel()["stale"])
 
-    def test_a_swap_past_a_running_cell_ends_it_as_interrupted(self):
+    def test_a_swap_past_a_running_cell_ends_it_as_interrupted(self) -> None:
         # A kernel on another protocol is swapped regardless of live work, so
         # the swap ends the running cell: it must be journaled interrupted and
         # named, not left `started` with its effects unknown. (The explicit

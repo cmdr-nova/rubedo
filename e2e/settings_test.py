@@ -10,14 +10,15 @@ import unittest
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, operation_id, text
+from harness import Albedo, Provider, Reply, exclusive, operation_id, text
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 
 
 class SettingsTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider).__enter__()
@@ -26,7 +27,7 @@ class SettingsTest(unittest.TestCase):
 
     # exclusive: changes daemon-wide extension and capability defaults
     @exclusive
-    def test_a_settings_save_reaches_sessions(self):
+    def test_a_settings_save_reaches_sessions(self) -> None:
         """A save reaches loaded sessions only by the paths settings.md names:
         a declared setting at the session's next request, and a composition
         or capability change once the session reloads, which the needs-reload
@@ -42,13 +43,13 @@ class SettingsTest(unittest.TestCase):
         self.assertIn(skill, contexts[0])
         before = self.read(f"/sessions/{self.session}")
 
-        def pending():
+        def pending() -> set[str]:
             return {
                 row["id"]
                 for row in self.read("/sessions?scope=all&needs_reload=true")["items"]
             }
 
-        def commands():
+        def commands() -> set[str]:
             return {row["slash_name"] for row in self.commands()}
 
         # A group that never feeds composition reports no change.
@@ -139,14 +140,16 @@ class SettingsTest(unittest.TestCase):
         compaction = self.read(f"/sessions/{self.session}/context")["compaction"]
         self.assertEqual(compaction["input_limit_tokens"], 120000)
 
-    def read(self, path):
+    def read(self, path: str) -> dict[str, Any]:
         with self.app.api(path) as response:
             return json.load(response)
 
-    def group(self, group):
+    def group(self, group: str) -> dict[str, Any]:
         return self.read("/settings/" + group)
 
-    def patch(self, group, fields, *, etag=None):
+    def patch(
+        self, group: str, fields: dict[str, Any], *, etag: str | None = None
+    ) -> dict[str, Any]:
         route = "/settings/" + group
         if etag is None:
             with self.app.api(route) as response:
@@ -157,7 +160,9 @@ class SettingsTest(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def change(self, fields, session=None):
+    def change(
+        self, fields: dict[str, Any], session: str | None = None
+    ) -> dict[str, Any]:
         route = f"/sessions/{session or self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -167,7 +172,7 @@ class SettingsTest(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def profile(self, **fields):
+    def profile(self, **fields: Any) -> dict[str, Any]:
         return {
             "extension": "openai",
             "endpoint": self.provider.url,
@@ -176,17 +181,26 @@ class SettingsTest(unittest.TestCase):
             **fields,
         }
 
-    def discovery(self, session=None, kind=None):
+    def discovery(
+        self, session: str | None = None, kind: str | None = None
+    ) -> dict[str, Any]:
         # One section is one page here; the whole discovery is longer than one.
         query = f"?kind={kind}" if kind else ""
         return self.read(f"/sessions/{session or self.session}/catalog{query}")[
             "discovery"
         ]
 
-    def commands(self):
+    def commands(self) -> list[dict[str, Any]]:
         return self.read(f"/sessions/{self.session}/catalog")["loaded"]["commands"]
 
-    def choice(self, name, *, kind="instructions", enabled=False, global_default=False):
+    def choice(
+        self,
+        name: str,
+        *,
+        kind: str = "instructions",
+        enabled: bool | None = False,
+        global_default: bool = False,
+    ) -> dict[str, Any]:
         catalog = self.discovery(kind=kind)
         row = next(
             row for row in catalog["candidates"] if row["preference_key"] == name
@@ -207,24 +221,26 @@ class SettingsTest(unittest.TestCase):
             }
         )
 
-    def reload(self, *, session=None):
+    def reload(self, *, session: str | None = None) -> dict[str, Any]:
         with self.app.api(
             f"/sessions/{session or self.session}/reload", {"target": "session"}
         ) as response:
             return json.load(response)
 
-    def turn(self, prompt="inspect settings", *, session=None):
+    def turn(
+        self, prompt: str = "inspect settings", *, session: str | None = None
+    ) -> str:
         self.app.prompt(session or self.session, prompt).close()
         self.app.idle(session or self.session)
         return json.dumps(self.provider.requests[-1]["request"])
 
-    def write_skill(self, name, description):
+    def write_skill(self, name: str, description: str) -> Path:
         path = self.app.workspace / ".albedo" / "skills" / name / "SKILL.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"---\nname: {name}\ndescription: {description}\n---\nbody\n")
         return path
 
-    def declared(self, name, key):
+    def declared(self, name: str, key: str) -> tuple[dict[str, Any], dict[str, Any]]:
         section = next(
             section
             for section in self.group("extension_settings")["sections"]
@@ -236,7 +252,7 @@ class SettingsTest(unittest.TestCase):
 
     # exclusive: saves extensions.json
     @exclusive
-    def test_declared_settings_save_beside_other_keys(self):
+    def test_declared_settings_save_beside_other_keys(self) -> None:
         path = self.app.home / "extensions.json"
         path.write_text(
             json.dumps({"rolling": {"note": "kept"}, "web-search": {"order": ["exa"]}})
@@ -301,7 +317,7 @@ class SettingsTest(unittest.TestCase):
     @exclusive
     def test_declared_settings_refuse_what_the_extension_cannot_use_and_save_nothing(
         self,
-    ):
+    ) -> None:
         path = self.app.home / "extensions.json"
         path.write_text(json.dumps({"rolling": {"tailPercent": 30}}))
         before = path.read_bytes()
@@ -377,7 +393,7 @@ class SettingsTest(unittest.TestCase):
     @exclusive
     def test_failed_reload_keeps_loaded_commands_and_does_not_overwrite_malformed_preferences(  # noqa: E501
         self,
-    ):
+    ) -> None:
         skill = self.write_skill("validated-choice", "PREPARED_CHOICE")
         self.choice("validated-choice", kind="skills", enabled=True)
         self.reload()
@@ -408,7 +424,7 @@ class SettingsTest(unittest.TestCase):
 
     # exclusive: disabled invalid instructions must not enter model context
     @exclusive
-    def test_disabled_instruction_is_not_read_until_enabled(self):
+    def test_disabled_instruction_is_not_read_until_enabled(self) -> None:
         (self.app.workspace / "AGENTS.md").write_bytes(b"\xff")
         (self.app.workspace / "CLAUDE.md").write_text("READABLE_INSTRUCTION")
         self.choice("project:AGENTS.md", global_default=True)
@@ -428,7 +444,7 @@ class SettingsTest(unittest.TestCase):
 
     # exclusive: checks the persisted capability document byte boundary
     @exclusive
-    def test_capability_size_limit_accepts_boundary_and_rejects_growth(self):
+    def test_capability_size_limit_accepts_boundary_and_rejects_growth(self) -> None:
         (self.app.workspace / "AGENTS.md").write_text("bounded preference")
         self.write_skill("new-choice", "size boundary")
         path = self.app.home / "capabilities.json"
@@ -469,7 +485,7 @@ class SettingsTest(unittest.TestCase):
     @exclusive
     def test_mcp_failed_candidate_keeps_configuration_credentials_and_loaded_tools(
         self,
-    ):
+    ) -> None:
         self.change({"selection": {"extensions": {"mcp": True}}})
         server = {
             "enabled": True,
@@ -518,7 +534,7 @@ class SettingsTest(unittest.TestCase):
     @exclusive
     def test_slow_mcp_validation_and_independent_ui_save_complete_when_overlapping(
         self,
-    ):
+    ) -> None:
         marker = self.app.workspace / "mcp-started"
         gate = self.app.workspace / "mcp-release"
         os.mkfifo(gate)
@@ -598,7 +614,7 @@ class SettingsTest(unittest.TestCase):
 
     # exclusive: corrupt vs missing config.json errors
     @exclusive
-    def test_corrupt_and_missing_config_file_errors(self):
+    def test_corrupt_and_missing_config_file_errors(self) -> None:
         config_path = self.app.home / "config.json"
         prior = config_path.read_bytes()
         route = f"/sessions/{operation_id()}"
@@ -650,10 +666,10 @@ class SettingsTest(unittest.TestCase):
         finally:
             config_path.write_bytes(prior)
 
-    def test_busy_session_rejects_settings_before_persistence(self):
+    def test_busy_session_rejects_settings_before_persistence(self) -> None:
         entered, release = threading.Event(), threading.Event()
 
-        def script(_request):
+        def script(_request: dict[str, Any]) -> Reply:
             entered.set()
             release.wait(10)
             return text("finished")

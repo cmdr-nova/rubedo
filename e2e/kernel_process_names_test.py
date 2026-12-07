@@ -3,17 +3,19 @@
 import ast
 import subprocess
 import unittest
+from collections.abc import Callable
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, Reply, exclusive, python, text
 from kernel_support import ModelCells, process_name
 
 
 @exclusive
 class ProcessNameTests(ModelCells, unittest.TestCase):
-    def boot(self, prepare):
+    def boot(self, prepare: Callable[[Albedo], Any]) -> None:
         self.cells = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
             return text("ok")
@@ -25,13 +27,13 @@ class ProcessNameTests(ModelCells, unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def kernel_pid(self):
+    def kernel_pid(self) -> int:
         result, _ = self.cell("hold = run('sleep', '120')\nos.getpid()")
         self.assertEqual(result["status"], "ok", result)
         return ast.literal_eval(result["value"])
 
-    def test_kernel_and_signal_helper_have_role_names(self):
-        def prepare(app):
+    def test_kernel_and_signal_helper_have_role_names(self) -> None:
+        def prepare(app: Albedo) -> None:
             directory = app.home / "bin"
             directory.mkdir()
             for role in ("kernel", "signal"):
@@ -73,8 +75,8 @@ class ProcessNameTests(ModelCells, unittest.TestCase):
         self.assertEqual(process_name(helpers[0]), "albedo-signal")
         print("signal comm:", process_name(helpers[0]))
 
-    def test_unwritable_alias_directory_keeps_kernel_launch_working(self):
-        def prepare(app):
+    def test_unwritable_alias_directory_keeps_kernel_launch_working(self) -> None:
+        def prepare(app: Albedo) -> None:
             (app.home / "bin").write_text("not a directory")
 
         self.boot(prepare)

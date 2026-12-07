@@ -14,6 +14,7 @@ import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 from harness import Albedo, Provider, operation_id, text
 from vcs_support import sh
@@ -21,12 +22,12 @@ from vcs_support import sh
 KIB = 1024
 
 
-def lines(count, width=99):
+def lines(count: int, width: int = 99) -> str:
     return "".join(f"{index:0{width}d}\n" for index in range(count))
 
 
 class ChangesTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda request: text("ok"))
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider).__enter__()
@@ -34,7 +35,7 @@ class ChangesTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="albedo-changes-", dir=self.app.root))
         self.addCleanup(shutil.rmtree, self.root, True)
 
-    def session(self, workspace):
+    def session(self, workspace: Path | str) -> str:
         session = operation_id()
         with self.app.api(
             f"/sessions/{session}",
@@ -49,7 +50,9 @@ class ChangesTest(unittest.TestCase):
             json.load(response)
         return session
 
-    def changes(self, session, base=None, etag=None):
+    def changes(
+        self, session: str, base: str | None = None, etag: str | None = None
+    ) -> tuple[int, str, bytes]:
         query = "" if base is None else "?base=" + base
         headers = {} if etag is None else {"If-None-Match": etag}
         with self.app.api(
@@ -58,24 +61,26 @@ class ChangesTest(unittest.TestCase):
             body = response.read()
             return response.status, response.headers["ETag"], body
 
-    def answer(self, session, base=None):
+    def answer(self, session: str, base: str | None = None) -> dict[str, Any]:
         status, _, body = self.changes(session, base)
         self.assertEqual(status, 200)
         return json.loads(body)
 
-    def refused(self, session, base=None):
+    def refused(self, session: str, base: str | None = None) -> tuple[int, str]:
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.changes(session, base)
         return caught.exception.code, json.load(caught.exception)["code"]
 
-    def listing(self, location, include=None):
+    def listing(
+        self, location: Path | str, include: str | None = None
+    ) -> dict[str, Any]:
         query = {"location": str(location)}
         if include:
             query["include"] = include
         with self.app.api("/workspaces?" + urllib.parse.urlencode(query)) as response:
             return json.load(response)
 
-    def git_project(self):
+    def git_project(self) -> Path:
         """A clone of a bare remote, one local commit ahead of origin/main."""
         remote = self.root / "remote.git"
         sh(self.root, "git", "init", "-q", "--bare", "-b", "main", str(remote))
@@ -109,7 +114,7 @@ class ChangesTest(unittest.TestCase):
         (repo / "run.log").write_text("ignored\n")
         return repo
 
-    def test_git_changes_against_head_and_upstream(self):
+    def test_git_changes_against_head_and_upstream(self) -> None:
         repo = self.git_project()
         index = (repo / ".git" / "index").read_bytes()
         session = self.session(repo)
@@ -194,7 +199,7 @@ class ChangesTest(unittest.TestCase):
         # Reading never wrote the index.
         self.assertEqual((repo / ".git" / "index").read_bytes(), index)
 
-    def test_untracked_file_limit_reports_more_files(self):
+    def test_untracked_file_limit_reports_more_files(self) -> None:
         sh(self.root, "git", "init", "-q", "-b", "main")
         for index in range(1001):
             (self.root / f"file-{index:04}.txt").touch()
@@ -206,7 +211,7 @@ class ChangesTest(unittest.TestCase):
         )
         self.assertTrue(found["truncated"])
 
-    def test_diffs_past_the_budget_are_left_out_in_order(self):
+    def test_diffs_past_the_budget_are_left_out_in_order(self) -> None:
         repo = self.git_project()
         for name in "abcde":
             (repo / f"page-{name}.txt").write_text(lines(2000))
@@ -242,7 +247,7 @@ class ChangesTest(unittest.TestCase):
             {2000},
         )
 
-    def test_refusals(self):
+    def test_refusals(self) -> None:
         plain = self.root / "plain"
         plain.mkdir()
         self.assertEqual(self.refused(self.session(plain)), (409, "not_a_repository"))
@@ -271,7 +276,7 @@ class ChangesTest(unittest.TestCase):
             [("draft.md", "untracked")],
         )
 
-    def test_untracked_diff_limit_includes_patch_overhead(self):
+    def test_untracked_diff_limit_includes_patch_overhead(self) -> None:
         sh(self.root, "git", "init", "-q", "-b", "main")
         (self.root / "new.txt").write_text(lines(2600))
 
@@ -281,7 +286,7 @@ class ChangesTest(unittest.TestCase):
         self.assertEqual((file["added"], file["removed"]), (2600, 0))
         self.assertEqual((file["omitted"], file["diff"]), ("too_large", None))
 
-    def test_listing_with_files_marks_what_git_ignores(self):
+    def test_listing_with_files_marks_what_git_ignores(self) -> None:
         repo = self.git_project()
         (repo / "linked").symlink_to(repo / "build")
         plain = self.listing(repo)
@@ -346,7 +351,7 @@ class ChangesTest(unittest.TestCase):
         )
 
     @unittest.skipUnless(shutil.which("jj"), "jj is not installed")
-    def test_jj_changes_without_writing_an_operation(self):
+    def test_jj_changes_without_writing_an_operation(self) -> None:
         colocated = self.root / "colocated"
         colocated.mkdir()
         sh(colocated, "jj", "git", "init", "--colocate")
@@ -416,7 +421,7 @@ class ChangesTest(unittest.TestCase):
         self.assertEqual(self.operations(alone), operations)
 
     @staticmethod
-    def operations(repo):
+    def operations(repo: Path) -> str:
         return sh(
             repo,
             "jj",

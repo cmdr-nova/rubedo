@@ -35,7 +35,7 @@ F = spaces._Field
 
 
 class PreloadTest(unittest.TestCase):
-    def test_a_kernel_loads_cua_spaces_only_when_spaces_is_used(self):
+    def test_a_kernel_loads_cua_spaces_only_when_spaces_is_used(self) -> None:
         """Importing cua_spaces with the cua plugin cost each kernel that loads
         the plugin about 350 KB of heap, whether or not it uses Spaces."""
         kernel = Kernel(modules=("cua",))
@@ -350,7 +350,7 @@ class _Scripted(spaces.Endpoint):
         super().__init__("http://127.0.0.1:9", None)
         self.channels, self.opened = channels, 0
 
-    async def _open(self, timeout: float):  # noqa: ASYNC109
+    async def _open(self, timeout: float) -> Any:  # noqa: ASYNC109
         self.opened += 1
         return self.channels.pop(0)
 

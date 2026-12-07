@@ -14,6 +14,7 @@ import sys
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -74,7 +75,7 @@ class Scene:
 
 
 @st.composite
-def scenes(draw):
+def scenes(draw: st.DrawFn) -> Scene:
     blocks = draw(st.integers(4, 40))
     calibration = draw(st.integers(0, 5))
     floor = draw(st.integers(1, 4))
@@ -88,7 +89,7 @@ def scenes(draw):
         )
     )
 
-    def having(role):
+    def having(role: str) -> frozenset[int]:
         return frozenset(b for b, r in enumerate(roles) if r == role)
 
     # Flicker is learned as noise from a calibration frame, and random noise
@@ -113,7 +114,7 @@ def scenes(draw):
     )
 
 
-def run(scene, horizon):
+def run(scene: Scene, horizon: int) -> tuple[int | None, Any, ChangeDetector]:
     """Feed frames until the detector answers; the frame index and fraction,
     or None and the detector after `horizon` frames."""
     detector = ChangeDetector(
@@ -130,15 +131,17 @@ def run(scene, horizon):
 class ChangeDetectorTests(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(400))
     @given(scenes())
-    def test_a_change_counts_only_above_the_noise_floor(self, scene):
+    def test_a_change_counts_only_above_the_noise_floor(self, scene: Scene) -> None:
         floor = len(scene.drift) / scene.blocks
         changed = len(scene.change) / scene.blocks
         horizon = scene.start + 6
         found, fraction, detector = run(scene, horizon)
+        assert detector.floor is not None
         self.assertAlmostEqual(detector.floor, floor)
         if changed >= scene.min_change:
             # Seen on the frame it happened, with the floor's blocks counted.
             self.assertEqual(found, scene.start)
+            assert fraction is not None
             self.assertAlmostEqual(fraction, changed + floor)
         else:
             self.assertIsNone(found)
@@ -149,12 +152,12 @@ class ChangeDetectorTests(unittest.TestCase):
                 f" noise floor {floor:.1%}, wanted {scene.min_change:.1%}.",
             )
 
-    def test_a_timeout_during_calibration_reports_an_unmeasured_floor(self):
+    def test_a_timeout_during_calibration_reports_an_unmeasured_floor(self) -> None:
         detector = ChangeDetector(0.02, 24, 4, 3)
         detector.feed([(0.0,)])
         self.assertIn("noise floor unmeasured", detector.shortfall())
 
-    def test_half_the_region_holds_to_min_change(self):
+    def test_half_the_region_holds_to_min_change(self) -> None:
         """The old browser case: half of a quiet region turns blue."""
         quiet: Frame = [(0.0,)] * 8
         half: Frame = [(200.0,)] * 4 + [(0.0,)] * 4

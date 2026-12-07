@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from typing import Any, Never
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
@@ -33,30 +34,32 @@ DEFINITIONS = {
 
 
 class LazyStateTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = str(Path(self.directory.name) / "session.state")
 
-    def save(self, values, definitions=None):
+    def save(
+        self, values: dict[str, Any], definitions: dict[str, str] | None = None
+    ) -> dict[str, Any]:
         report = state.save_state(self.path, values, definitions or {}, set())
         self.assertNotIn("error", report)
         return report
 
-    def load(self, lazy=True):
+    def load(self, lazy: bool = True) -> tuple[Any, dict[str, str], dict[str, Any]]:
         namespace: dict[str, object] = (
             state.LazyNamespace({"__name__": "__main__"})
             if lazy
             else {"__name__": "__main__"}
         )
-        definitions = {}
+        definitions: dict[str, str] = {}
         report = state.load_state(self.path, namespace, definitions)
         self.assertNotIn("error", report)
         self.assertEqual(report["failed"], [], report)
         return namespace, definitions, report
 
     @staticmethod
-    def execute(namespace, source):
+    def execute(namespace: dict[str, Any], source: str) -> tuple[str, Any]:
         code = compile(source, "<model-cell>", "exec")
         try:
             if isinstance(namespace, state.LazyNamespace):
@@ -93,7 +96,9 @@ class LazyStateTest(unittest.TestCase):
             max_size=20,
         )
     )
-    def test_generated_cells_match_eager_restore(self, operations):
+    def test_generated_cells_match_eager_restore(
+        self, operations: list[tuple[str, str, int]]
+    ) -> None:
         initial = {"__name__": "__main__", "a": 1, "b": [2], "c": 3}
         for source in DEFINITIONS.values():
             exec(source, initial)
@@ -123,7 +128,9 @@ class LazyStateTest(unittest.TestCase):
             if name in eager:
                 self.assertEqual(again[name], eager[name], operations)
 
-    def test_untouched_bytes_survive_repeated_replacement_without_decoding(self):
+    def test_untouched_bytes_survive_repeated_replacement_without_decoding(
+        self,
+    ) -> None:
         self.save({"cold": bytes(1024 * 1024), "small": 3})
         original = pickle.loads(Path(self.path).read_bytes())["names"]["cold"]
         namespace, _, report = self.load()
@@ -139,7 +146,7 @@ class LazyStateTest(unittest.TestCase):
         )
         self.assertEqual(len(namespace["cold"]), 1024 * 1024)
 
-    def test_saving_a_replayed_function_keeps_its_cold_global_lazy(self):
+    def test_saving_a_replayed_function_keeps_its_cold_global_lazy(self) -> None:
         definitions = {"read_cold": "def read_cold():\n    return cold"}
         initial = {"__name__": "__main__", "cold": bytes(100000)}
         exec(definitions["read_cold"], initial)
@@ -153,12 +160,12 @@ class LazyStateTest(unittest.TestCase):
         restored, _, _ = self.load(False)
         self.assertEqual(restored["read_cold"](), bytes(100000))
 
-    def test_index_failure_keeps_every_name_lazy_via_standard_pickle(self):
+    def test_index_failure_keeps_every_name_lazy_via_standard_pickle(self) -> None:
         values = {"cold": bytes(100000), "small": [1, 2], "module": os}
         self.save(values)
         notices = []
 
-        def broken_load(loader):
+        def broken_load(loader: Any) -> Never:
             loader.file.read(128)
             loader.file.close()
             raise AttributeError("changed pickle frame internals")
@@ -177,13 +184,13 @@ class LazyStateTest(unittest.TestCase):
             self.assertEqual(namespace[name], value)
         self.assertEqual(self.save(namespace)["saved"], sorted(values))
 
-    def test_stream_failure_saves_every_name_with_standard_pickle(self):
+    def test_stream_failure_saves_every_name_with_standard_pickle(self) -> None:
         values = {"cold": bytes(100000), "small": [1, 2], "module": os}
         self.save(values)
         namespace, _, _ = self.load()
         notices = []
 
-        def broken_dump(writer, snapshot):
+        def broken_dump(writer: Any, snapshot: Any) -> Never:
             writer.framer.file_write(b"stale partial streamed file" * 8192)
             raise AttributeError("changed pickle writer internals")
 
@@ -214,7 +221,7 @@ class LazyStateTest(unittest.TestCase):
         for name, value in values.items():
             self.assertEqual(restored[name], value)
 
-    def test_cpython_private_pickle_contract(self):
+    def test_cpython_private_pickle_contract(self) -> None:
         self.assertIs(state._IndexBase, pickle._Unpickler)
         self.assertIs(state._StreamBase, pickle._Pickler)
         self.assertIsInstance(getattr(state._IndexBase, "dispatch", None), dict)
@@ -243,7 +250,7 @@ class LazyStateTest(unittest.TestCase):
         standard = pickle.loads(output.getvalue())
         self.assertEqual(standard, pickle.loads(Path(self.path).read_bytes()))
 
-    def test_a_user_reducer_can_read_a_still_pending_global(self):
+    def test_a_user_reducer_can_read_a_still_pending_global(self) -> None:
         self.save({"cold": [1, 2, 3]})
         namespace, _, _ = self.load()
         exec(
@@ -260,7 +267,9 @@ class LazyStateTest(unittest.TestCase):
         restored, _, _ = self.load()
         self.assertEqual(restored["reader"].size, 3)
 
-    def test_a_failed_value_is_named_once_and_skipped_by_the_next_snapshot(self):
+    def test_a_failed_value_is_named_once_and_skipped_by_the_next_snapshot(
+        self,
+    ) -> None:
         self.save({"broken": 4})
         saved = pickle.loads(Path(self.path).read_bytes())
         saved["names"]["broken"] = b"invalid pickle"
@@ -273,17 +282,17 @@ class LazyStateTest(unittest.TestCase):
         report = self.save(namespace)
         self.assertEqual([item["name"] for item in report["skipped"]], ["broken"])
 
-    def test_concurrent_first_read_decodes_one_object(self):
+    def test_concurrent_first_read_decodes_one_object(self) -> None:
         self.save({"value": [1, 2, 3]})
         namespace, _, _ = self.load()
         barrier = threading.Barrier(8)
         original = state.loads_shared
 
-        def slow_load(*args):
+        def slow_load(*args: Any) -> Any:
             time.sleep(0.02)
             return original(*args)
 
-        def read(_):
+        def read(_: int) -> Any:
             barrier.wait(timeout=5)
             return namespace["value"]
 
@@ -295,7 +304,7 @@ class LazyStateTest(unittest.TestCase):
         self.assertEqual(loader.call_count, 1)
         self.assertTrue(all(value is values[0] for value in values))
 
-    def test_namespace_views_include_cold_names_and_keys_stay_live(self):
+    def test_namespace_views_include_cold_names_and_keys_stay_live(self) -> None:
         self.save({"cold": 1})
         namespace, _, _ = self.load()
         keys = namespace.keys()
@@ -308,7 +317,7 @@ class LazyStateTest(unittest.TestCase):
         self.assertEqual(namespace.get("cold"), 1)
         self.assertNotIn("cold", namespace.pending)
 
-    def test_foreign_restore_is_eager_then_saves_a_current_lazy_snapshot(self):
+    def test_foreign_restore_is_eager_then_saves_a_current_lazy_snapshot(self) -> None:
         self.save({"data": [1, 2], "module": os})
         saved = pickle.loads(Path(self.path).read_bytes())
         saved["writer_python"] = "cpython-foreign"
@@ -328,7 +337,7 @@ class LazyStateTest(unittest.TestCase):
         (copy,) = Path(self.path + ".originals").glob("*.state")
         self.assertEqual(copy.read_bytes(), original)
 
-    def test_saved_modules_import_once_at_first_use(self):
+    def test_saved_modules_import_once_at_first_use(self) -> None:
         self.save({"module": os}, {"module": "import os as module"})
         with patch.object(
             state.importlib, "import_module", wraps=state.importlib.import_module
@@ -340,7 +349,9 @@ class LazyStateTest(unittest.TestCase):
             self.assertIs(namespace["module"], os)
             importer.assert_called_once_with("os")
 
-    def test_kernel_dynamic_reads_and_static_global_deletes_match_live_names(self):
+    def test_kernel_dynamic_reads_and_static_global_deletes_match_live_names(
+        self,
+    ) -> None:
         kernel = Kernel()
         try:
             self.assertEqual(
@@ -377,7 +388,7 @@ class LazyStateTest(unittest.TestCase):
         finally:
             kernel.close()
 
-    def test_unchanged_kernel_snapshot_after_restore_writes_nothing(self):
+    def test_unchanged_kernel_snapshot_after_restore_writes_nothing(self) -> None:
         self.save({"cold": bytes(100000)})
         kernel = Kernel()
         try:
@@ -399,7 +410,7 @@ class LazyStateTest(unittest.TestCase):
         finally:
             kernel.close()
 
-    def test_an_unread_snapshot_is_the_kernels_own_descriptor(self):
+    def test_an_unread_snapshot_is_the_kernels_own_descriptor(self) -> None:
         # The daemon releases only a quiescent kernel, and a descriptor the
         # kernel does not name as its own counts as work it holds. A restored
         # kernel with one unread value was never released again.

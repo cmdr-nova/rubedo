@@ -4,7 +4,9 @@ import json
 import queue
 import threading
 import unittest
+from collections.abc import Iterator
 from datetime import datetime
+from typing import Any
 
 from harness import (
     Albedo,
@@ -20,7 +22,7 @@ from provider_events import responses_events
 
 
 class CompactionProgressTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.armed = False
         self.reject_replay = False
         self.fail_summaries = False
@@ -63,7 +65,7 @@ class CompactionProgressTests(unittest.TestCase):
         self.armed = True
 
     @staticmethod
-    def helper(request):
+    def helper(request: dict[str, Any]) -> tuple[str | None, bool]:
         encoded = json.dumps(request)
         if (
             "Rewrite your compaction notes now" in encoded
@@ -81,7 +83,7 @@ class CompactionProgressTests(unittest.TestCase):
             return "summarizing", False
         return None, False
 
-    def reply(self, request):
+    def reply(self, request: dict[str, Any]) -> Reply:
         stage, replay = self.helper(request)
         if stage is not None:
             if not self.armed:
@@ -96,7 +98,7 @@ class CompactionProgressTests(unittest.TestCase):
                 raise AssertionError(f"{stage} helper was not released")
             response = text("compressed memory")
 
-            def events():
+            def events() -> Iterator[dict[str, Any]]:
                 try:
                     yield from responses_events(response, "", "", 64_000)
                 finally:
@@ -116,32 +118,32 @@ class CompactionProgressTests(unittest.TestCase):
             )
         return text("ordinary answer")
 
-    def release_all(self):
+    def release_all(self) -> None:
         self.armed = False
         self.hold_main = False
         for release in self.releases:
             release.set()
         self.main_release.set()
 
-    def read(self):
+    def read(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             return json.load(response)
 
-    def configure(self, fields):
+    def configure(self, fields: dict[str, Any]) -> None:
         route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             response.read()
             etag = response.headers["ETag"]
         self.app.api(route, fields, method="PATCH", headers={"If-Match": etag}).close()
 
-    def reload(self):
+    def reload(self) -> None:
         self.app.api(f"/sessions/{self.session}/reload", {"target": "session"}).close()
 
-    def turn(self, prompt):
+    def turn(self, prompt: str) -> dict[str, Any]:
         self.app.prompt(self.session, prompt).close()
         return self.app.idle(self.session)
 
-    def gate(self, stage):
+    def gate(self, stage: str) -> tuple[threading.Event, threading.Event]:
         try:
             actual, release, returned = self.gates.get(timeout=20)
         except queue.Empty:
@@ -150,8 +152,15 @@ class CompactionProgressTests(unittest.TestCase):
         self.addCleanup(release.set)
         return release, returned
 
-    def progress(self, stage, completed, total, started=None, active=None):
-        def matches():
+    def progress(
+        self,
+        stage: str,
+        completed: int,
+        total: int,
+        started: str | None = None,
+        active: int | None = None,
+    ) -> dict[str, Any]:
+        def matches() -> bool:
             status = self.read()["status"]
             progress = status.get("compaction")
             return (
@@ -172,7 +181,7 @@ class CompactionProgressTests(unittest.TestCase):
             self.assertEqual(progress["started_at"], started)
         return status
 
-    def restore_rolling(self):
+    def restore_rolling(self) -> None:
         self.configure(
             {
                 "context_window": 2_000_000,
@@ -181,7 +190,9 @@ class CompactionProgressTests(unittest.TestCase):
         )
         self.reload()
 
-    def test_automatic_switch_reports_chunks_merge_notes_then_main_generation(self):
+    def test_automatic_switch_reports_chunks_merge_notes_then_main_generation(
+        self,
+    ) -> None:
         # Reject the cache-replay optimization so this turn exercises the real
         # source chunk path, including its concurrent summaries and final merge.
         self.reject_replay = True
@@ -217,7 +228,9 @@ class CompactionProgressTests(unittest.TestCase):
         final = self.app.idle(self.session)
         self.assertIsNone(final["status"].get("compaction"))
 
-    def test_stop_clears_progress_and_late_summary_cannot_claim_the_next_run(self):
+    def test_stop_clears_progress_and_late_summary_cannot_claim_the_next_run(
+        self,
+    ) -> None:
         self.app.prompt(self.session, "compact then stop").close()
         release, returned = self.gate("summarizing")
         second, second_returned = self.gate("summarizing")
@@ -255,7 +268,7 @@ class CompactionProgressTests(unittest.TestCase):
 
     def test_nonretryable_summary_failure_preserves_history_and_rolling_projection(
         self,
-    ):
+    ) -> None:
         history = self.app.history(self.session)["items"]
         self.fail_summaries = True
         self.app.prompt(self.session, "a summary provider failure").close()

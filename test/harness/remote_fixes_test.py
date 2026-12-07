@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 from urllib.request import build_opener
 
@@ -130,8 +131,8 @@ class FallbackTextParityTest(unittest.TestCase):
             "sys.exit(int(sys.argv[2]))"
         )
 
-        async def run_both():
-            results = {}
+        async def run_both() -> dict[str, tuple[Any, ...]]:
+            results: dict[str, tuple[Any, ...]] = {}
             for kind, start in (
                 ("local", local_run.run),
                 ("fallback", self.fallback.run),
@@ -162,14 +163,14 @@ class FallbackTextParityTest(unittest.TestCase):
             sys.executable, "-c", "import sys; sys.stdout.write('a' * 1048577)"
         )
 
-        async def check():
+        async def check() -> None:
             with self.assertRaisesRegex(ValueError, "1048576|1 MiB"):
                 await job.text()
 
         self.loop.run_until_complete(check())
 
     def test_fallback_text_handles_timeouts(self) -> None:
-        async def check():
+        async def check() -> None:
             timed = self.fallback.shell(
                 "printf 'partial\\n'; sleep 5",
                 timeout=0.3,
@@ -317,7 +318,7 @@ class NixosPythonDiscoveryTest(unittest.TestCase):
         self.sys_py = self.root / "sw-bin-python3"
         self.prof_py = self.root / "prof-bin-python3"
 
-    def _run_probe(self, **kwargs):
+    def _run_probe(self, **kwargs: Any) -> Any:
         with (
             patch.dict(
                 os.environ,

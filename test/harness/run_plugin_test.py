@@ -6,6 +6,7 @@ The daemon E2E suite cannot drive these reliably.
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
@@ -13,13 +14,13 @@ from job_wake_test import Owner
 
 
 class RunTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.owner = Owner(["run"])
         self.addCleanup(self.owner.close)
         self.owner.wait_for(lambda f: f.get("type") == "ready")
         self.cells = 0
 
-    def cell(self, code):
+    def cell(self, code: str) -> dict[str, Any]:
         self.cells += 1
         id = f"c{self.cells}"
         self.owner.send({"type": "execute", "id": id, "code": code})
@@ -28,7 +29,7 @@ class RunTest(unittest.TestCase):
         )
         return done
 
-    def test_a_pipe_carries_bytes_exactly_and_past_the_retention_cap(self):
+    def test_a_pipe_carries_bytes_exactly_and_past_the_retention_cap(self) -> None:
         done = self.cell(
             "import hashlib, sys\n"
             "blob = bytes(range(256)) * 20000\n"
@@ -40,7 +41,7 @@ class RunTest(unittest.TestCase):
         )
         self.assertEqual(done["value"], "True")
 
-    def test_late_pipe_preserves_non_utf8_bytes(self):
+    def test_late_pipe_preserves_non_utf8_bytes(self) -> None:
         done = self.cell(
             "import sys\n"
             "writer = run(sys.executable, '-c', "
@@ -52,7 +53,7 @@ class RunTest(unittest.TestCase):
         )
         self.assertEqual(done["value"], "'[0, 255, 254, 10]'")
 
-    def test_a_reader_that_stops_ends_the_writer(self):
+    def test_a_reader_that_stops_ends_the_writer(self) -> None:
         done = self.cell(
             "import asyncio\n"
             "writer = run('yes')\n"
@@ -62,14 +63,14 @@ class RunTest(unittest.TestCase):
         )
         self.assertEqual(done["value"], "('y\\ny\\n', True)")
 
-    def test_a_pipe_stage_keeps_the_deadline_of_the_job_it_reads(self):
+    def test_a_pipe_stage_keeps_the_deadline_of_the_job_it_reads(self) -> None:
         done = self.cell(
             "reader = await run('true', timeout=1).pipe('sleep', '5')\n"
             "(reader.timed_out, reader.duration < 4)"
         )
         self.assertEqual(done["value"], "(True, True)")
 
-    def test_a_finished_job_feeds_what_it_retained(self):
+    def test_a_finished_job_feeds_what_it_retained(self) -> None:
         done = self.cell(
             "out = await run('printf', 'x\\ny\\n')\n"
             "(await run('wc', '-l', stdin=out)).tail().strip()"

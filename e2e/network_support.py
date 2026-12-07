@@ -8,9 +8,10 @@ import socketserver
 import struct
 import threading
 import urllib.parse
+from typing import Any
 
 
-def patch_network(app, values):
+def patch_network(app: Any, values: dict[str, Any]) -> Any:
     """Saves fields of the declared `network` settings section; None clears one."""
     route = "/settings/extension_settings"
     with app.api(route) as response:
@@ -21,7 +22,7 @@ def patch_network(app, values):
         return json.load(response)
 
 
-def _read(sock, size):
+def _read(sock: socket.socket, size: int) -> bytes:
     data = bytearray()
     while len(data) < size:
         chunk = sock.recv(size - len(data))
@@ -36,17 +37,19 @@ class TunnelProxy:
     (host, port) and tunnels it to the loopback origin `targets` maps the host
     to. It refuses a host it has no target for, and every host while `reject`."""
 
-    def __init__(self, protocol="socks5", *, targets=None):
+    def __init__(
+        self, protocol: str = "socks5", *, targets: dict[Any, Any] | None = None
+    ) -> None:
         self.protocol = protocol
-        self.targets = targets or {}
+        self.targets: dict[Any, Any] = targets or {}
         self.reject = False
-        self.requests = []
+        self.requests: list[tuple[str | None, int | None]] = []
         self._condition = threading.Condition()
         self._closed = threading.Event()
         proxy = self
 
         class Handler(socketserver.BaseRequestHandler):
-            def handle(self):
+            def handle(self) -> None:
                 self.request.settimeout(10)
                 with contextlib.suppress(OSError, EOFError, ValueError):
                     proxy._handle(self.request)
@@ -61,7 +64,9 @@ class TunnelProxy:
         )
         self._thread.start()
 
-    def wait_for_requests(self, count, timeout=10):
+    def wait_for_requests(
+        self, count: int, timeout: float = 10
+    ) -> list[tuple[str | None, int | None]]:
         with self._condition:
             if not self._condition.wait_for(
                 lambda: len(self.requests) >= count, timeout
@@ -71,7 +76,7 @@ class TunnelProxy:
                 )
             return list(self.requests)
 
-    def _socks(self, client):
+    def _socks(self, client: socket.socket) -> tuple[str, int]:
         version, count = _read(client, 2)
         if version != 5 or 0 not in _read(client, count):
             raise ValueError("not an unauthenticated SOCKS5 greeting")
@@ -86,7 +91,7 @@ class TunnelProxy:
             host = socket.inet_ntop(family, _read(client, size))
         return host, struct.unpack("!H", _read(client, 2))[0]
 
-    def _connect(self, client):
+    def _connect(self, client: socket.socket) -> tuple[str | None, int | None]:
         head = bytearray()
         while not head.endswith(b"\r\n\r\n"):
             head.extend(_read(client, 1))
@@ -96,14 +101,14 @@ class TunnelProxy:
         destination = urllib.parse.urlsplit("//" + authority)
         return destination.hostname, destination.port
 
-    def _reply(self, client, success):
+    def _reply(self, client: socket.socket, success: bool) -> None:
         if self.protocol == "socks5":
             client.sendall(bytes([5, 0 if success else 5, 0, 1]) + bytes(6))
         else:
             status = "200 Connection Established" if success else "502 Bad Gateway"
             client.sendall(f"HTTP/1.1 {status}\r\n\r\n".encode())
 
-    def _handle(self, client):
+    def _handle(self, client: socket.socket) -> None:
         host, port = (
             self._socks(client) if self.protocol == "socks5" else self._connect(client)
         )
@@ -124,7 +129,7 @@ class TunnelProxy:
                         return
                     (origin if source is client else client).sendall(chunk)
 
-    def close(self):
+    def close(self) -> None:
         self._closed.set()
         self._server.shutdown()
         self._server.server_close()

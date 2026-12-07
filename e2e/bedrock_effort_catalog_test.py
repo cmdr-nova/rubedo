@@ -10,6 +10,7 @@ import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 from harness import Albedo, Provider, exclusive_class, operation_id, text
 
@@ -31,11 +32,11 @@ VERIFIED = ["low", "medium", "high", "max"]
 class BedrockEffortCatalogTests(unittest.TestCase):
     calls: Path
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             catalog = {
                 "bedrock": {
                     "api": ENDPOINT,
@@ -76,7 +77,9 @@ class BedrockEffortCatalogTests(unittest.TestCase):
                 AWS_BEARER_TOKEN_BEDROCK="",
             )
 
-        def profile(extension="bedrock", api=None):
+        def profile(
+            extension: str = "bedrock", api: str | None = None
+        ) -> dict[str, Any]:
             return {
                 "extension": extension,
                 "baseUrl": ENDPOINT,
@@ -97,17 +100,17 @@ class BedrockEffortCatalogTests(unittest.TestCase):
         ).__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def read(self, path):
+    def read(self, path: str) -> dict[str, Any]:
         with self.app.api(path) as response:
             return json.load(response)
 
-    def models(self, **query):
+    def models(self, **query: Any) -> list[dict[str, Any]]:
         return self.read("/models?" + urllib.parse.urlencode(query))["items"]
 
-    def efforts(self, model):
+    def efforts(self, model: dict[str, Any]) -> list[str]:
         return [row["id"] for row in model["efforts"]]
 
-    def session(self, profile, model):
+    def session(self, profile: str, model: str) -> str:
         identity = operation_id()
         with self.app.api(
             f"/sessions/{identity}",
@@ -122,7 +125,7 @@ class BedrockEffortCatalogTests(unittest.TestCase):
         ) as response:
             return json.load(response)["id"]
 
-    def change(self, identity, fields):
+    def change(self, identity: str, fields: dict[str, Any]) -> dict[str, Any]:
         route = f"/sessions/{identity}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -132,7 +135,7 @@ class BedrockEffortCatalogTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def test_profile_catalog_list_manual_and_legacy_are_consistent(self):
+    def test_profile_catalog_list_manual_and_legacy_are_consistent(self) -> None:
         [generic] = self.models(provider="bedrock", model=KNOWN)
         self.assertEqual(self.efforts(generic), LISTED)
         self.assertEqual(generic["cyber_access"]["status"], "unsupported")
@@ -166,7 +169,7 @@ class BedrockEffortCatalogTests(unittest.TestCase):
         self.assertEqual(unknown["efforts"], [])
         self.assertFalse(self.calls.exists(), "metadata must not authenticate")
 
-    def test_session_defaults_validation_and_model_changes_match_catalog(self):
+    def test_session_defaults_validation_and_model_changes_match_catalog(self) -> None:
         identity = self.session("converse", KNOWN)
         route = f"/sessions/{identity}/configuration"
         self.assertEqual(self.read(route)["effort"], "inherit")
@@ -201,7 +204,7 @@ class BedrockEffortCatalogTests(unittest.TestCase):
             )
         self.assertFalse(self.calls.exists(), "local selection must not authenticate")
 
-    def test_settings_keep_api_mode_and_invalid_mode_cannot_advertise(self):
+    def test_settings_keep_api_mode_and_invalid_mode_cannot_advertise(self) -> None:
         profiles = self.read("/settings/providers")["profiles"]
         self.assertEqual(profiles["converse"]["api"], "converse")
         self.assertEqual(profiles["messages"]["api"], "messages")

@@ -4,25 +4,26 @@ import json
 import subprocess
 import tempfile
 import unittest
+from typing import Any
 
 from acp_support import answered
-from harness import ROOT, Albedo, Provider, exclusive, latest_user, python, text
+from harness import ROOT, Albedo, Provider, Reply, exclusive, latest_user, python, text
 from scratch import ROOT as REPORT_DIR
 
 
 class AcpCompatibilityTests(unittest.TestCase):
     @exclusive
-    def test_upstream_v1(self):
+    def test_upstream_v1(self) -> None:
         self.run_kit(1)
 
     @exclusive
-    def test_upstream_v2(self):
+    def test_upstream_v2(self) -> None:
         self.run_kit(2)
 
-    def run_kit(self, version):
+    def run_kit(self, version: int) -> None:
         cancel_prompt = "Keep this turn open for the compatibility test."
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if cancel_prompt in str(latest_user(request)):
                 return text("ok", delay=1)
             if version == 2 and not answered(request):

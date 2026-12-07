@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from typing import Any
 from urllib.parse import urlsplit
 
 from _honcho_support import Honcho
@@ -21,7 +22,7 @@ from network_support import TunnelProxy
 
 @exclusive
 class HonchoTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.honcho = Honcho()
         self.addCleanup(self.honcho.close)
         port = urlsplit(self.honcho.url).port
@@ -33,7 +34,9 @@ class HonchoTests(unittest.TestCase):
         )
         self.addCleanup(self.provider.close)
 
-    def configure(self, app, *, enabled=True, discord=None):
+    def configure(
+        self, app: Albedo, *, enabled: bool = True, discord: FakeDiscord | None = None
+    ) -> None:
         if discord is not None:
             app.env["ALBEDO_DISCORD_API"] = discord.api_url
         app.write_extensions(
@@ -53,11 +56,11 @@ class HonchoTests(unittest.TestCase):
         )
         app.store_secrets("honcho", {"apiKey": "fixture-key"})
 
-    def test_ask_only_creates_a_missing_session_before_first_delivery(self):
+    def test_ask_only_creates_a_missing_session_before_first_delivery(self) -> None:
         with Albedo(self.provider, prepare=self.configure, protocol="responses") as app:
             session = app.session()
 
-            def ask():
+            def ask() -> str:
                 self.replies.append(
                     python('print("answered", await honcho.ask("Recall this session"))')
                 )
@@ -72,10 +75,10 @@ class HonchoTests(unittest.TestCase):
 
             self.assertIn("answered", ask())
 
-            def delivered():
+            def delivered() -> bool:
                 with app.api(f"/extensions/honcho/sessions/{session}") as response:
                     status = json.load(response)["status"]
-                return status["last_delivery_ms"] and status["pending"] == 0
+                return bool(status["last_delivery_ms"]) and status["pending"] == 0
 
             wait_until(delivered, 30, "initial delivery did not drain")
             self.honcho.delete_session(self.honcho.chats[-1][2])
@@ -83,11 +86,13 @@ class HonchoTests(unittest.TestCase):
             self.assertIn("HTTP 404", ask())
             self.assertEqual(len(self.honcho.chats), attempts + 1)
 
-    def select(self, app, session, choice):
+    def select(self, app: Albedo, session: str, choice: bool | None) -> None:
         app.patch_session(session, {"selection": {"extensions": {"honcho": choice}}})
         app.api(f"/sessions/{session}/reload", {"target": "session"}).close()
 
-    def test_fork_copies_only_confirmed_prefix_even_when_parent_is_offline(self):
+    def test_fork_copies_only_confirmed_prefix_even_when_parent_is_offline(
+        self,
+    ) -> None:
         with Albedo(self.provider, prepare=self.configure, protocol="responses") as app:
             parent = app.session()
             app.prompt(parent, "first prompt").close()
@@ -102,7 +107,7 @@ class HonchoTests(unittest.TestCase):
             app.prompt(parent, "checkpoint prompt").close()
             app.idle(parent)
 
-            def fork_at_checkpoint(source):
+            def fork_at_checkpoint(source: str) -> tuple[str, str]:
                 checkpoint = next(
                     entry["checkpoint_id"]
                     for entry in app.history(source)["items"]
@@ -160,11 +165,13 @@ class HonchoTests(unittest.TestCase):
                     [(m["peer_id"], m["created_at"]) for m in self.honcho.messages[:3]],
                 )
 
-    def test_committed_conversation_survives_restart_and_informs_another_session(self):
+    def test_committed_conversation_survives_restart_and_informs_another_session(
+        self,
+    ) -> None:
         self.honcho.offline.set()
         self.honcho.lose_next_receipt = True
 
-        def enable_default(app):
+        def enable_default(app: Albedo) -> None:
             self.configure(app)
             self.honcho.offline.clear()
 
@@ -242,7 +249,7 @@ class HonchoTests(unittest.TestCase):
                 app.idle(session)
                 self.assertEqual(self.honcho.chats[-1], ("person", question, remote))
 
-    def test_default_off_revokes_queued_work_before_default_on_again(self):
+    def test_default_off_revokes_queued_work_before_default_on_again(self) -> None:
         self.honcho.offline.set()
         with Albedo(self.provider, prepare=self.configure, protocol="responses") as app:
             session = app.session()
@@ -254,7 +261,7 @@ class HonchoTests(unittest.TestCase):
             # must still retire the old delivery grant across both restarts.
             app.restart(prepare=lambda app: self.configure(app, enabled=False))
 
-            def enable_default(app):
+            def enable_default(app: Albedo) -> None:
                 self.configure(app)
                 self.honcho.offline.clear()
 
@@ -273,13 +280,13 @@ class HonchoTests(unittest.TestCase):
                 [m["content"] for m in self.honcho.messages],
             )
 
-    def test_chat_while_the_live_default_is_off_stays_out_of_honcho(self):
+    def test_chat_while_the_live_default_is_off_stays_out_of_honcho(self) -> None:
         with Albedo(self.provider, prepare=self.configure, protocol="responses") as app:
             session = app.session()
             app.prompt(session, "Before opt-out.").close()
             app.idle(session)
 
-            def delivered():
+            def delivered() -> bool:
                 with app.api(f"/extensions/honcho/sessions/{session}") as response:
                     status = json.load(response)["status"]
                 return len(self.honcho.messages) == 2 and status["pending"] == 0
@@ -300,7 +307,9 @@ class HonchoTests(unittest.TestCase):
                 ["Before opt-out.", "Understood.", "After opt-in.", "Understood."],
             )
 
-    def test_discord_owner_memory_requires_opt_in_and_current_attachment_binding(self):
+    def test_discord_owner_memory_requires_opt_in_and_current_attachment_binding(
+        self,
+    ) -> None:
         discord = FakeDiscord()
         self.addCleanup(discord.stop)
         owner = discord.add_user("100000000000000010", "owner")
@@ -327,11 +336,11 @@ class HonchoTests(unittest.TestCase):
             ) as response:
                 json.load(response)
 
-            def status():
+            def status() -> dict[str, Any]:
                 with app.api(route) as response:
                     return json.load(response)["status"]
 
-            def setting(value):
+            def setting(value: bool | None) -> None:
                 path = "/settings/extension_settings"
                 with app.api(path) as response:
                     json.load(response)
@@ -344,7 +353,7 @@ class HonchoTests(unittest.TestCase):
                 ) as response:
                     json.load(response)
 
-            def ask(query):
+            def ask(query: str) -> str:
                 self.replies.append(
                     python(f'print("OwnerAnswer", await honcho.ask({query!r}))')
                 )
@@ -400,7 +409,7 @@ class HonchoTests(unittest.TestCase):
             self.select(app, session, True)
             self.assertIsNone(status()["paused"])
 
-    def test_discord_recall_is_scoped_to_its_sender_and_reply_channel(self):
+    def test_discord_recall_is_scoped_to_its_sender_and_reply_channel(self) -> None:
         discord = FakeDiscord()
         self.addCleanup(discord.stop)
         ana = discord.add_user("100000000000000010", "ana")

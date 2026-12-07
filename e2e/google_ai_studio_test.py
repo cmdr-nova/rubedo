@@ -11,6 +11,8 @@ own tests. Model traffic uses per-test loopback provider routes.
 import json
 import unittest
 import urllib.parse
+from collections.abc import Callable
+from typing import Any
 
 from google_ai_studio_support import GoogleAIStudioProvider
 from harness import (
@@ -31,12 +33,12 @@ CODE = "studio_answer = 6 * 7\nprint(studio_answer)"
 class GoogleAIStudioTests(unittest.TestCase):
     def start(
         self,
-        script=None,
+        script: Callable[[dict[str, Any]], Any] | None = None,
         *,
-        key="studio-secret",
-        count=None,
-        prepare=None,
-    ):
+        key: str = "studio-secret",
+        count: Callable[[dict[str, Any]], int] | None = None,
+        prepare: Callable[[Albedo], Any] | None = None,
+    ) -> tuple[Albedo, GoogleAIStudioProvider]:
         provider = GoogleAIStudioProvider(
             script or (lambda _request: text("native answer")),
             key=key,
@@ -45,7 +47,7 @@ class GoogleAIStudioTests(unittest.TestCase):
         )
         self.addCleanup(provider.close)
 
-        def offline(app):
+        def offline(app: Albedo) -> None:
             (app.home / "models.json").write_text(
                 json.dumps(
                     {
@@ -78,11 +80,18 @@ class GoogleAIStudioTests(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app, provider
 
-    def read(self, app, path):
+    def read(self, app: Albedo, path: str) -> dict[str, Any]:
         with app.api(path) as response:
             return json.load(response)
 
-    def save_key(self, app, provider, key, *, label="studio"):
+    def save_key(
+        self,
+        app: Albedo,
+        provider: GoogleAIStudioProvider,
+        key: str,
+        *,
+        label: str = "studio",
+    ) -> dict[str, Any]:
         with app.api(
             f"/auth/keys/{operation_id()}",
             {
@@ -96,7 +105,7 @@ class GoogleAIStudioTests(unittest.TestCase):
             self.assertEqual(response.status, 201)
             return json.load(response)
 
-    def patch_profile(self, app, **fields):
+    def patch_profile(self, app: Albedo, **fields: Any) -> dict[str, Any]:
         route = "/settings/providers"
         with app.api(route) as response:
             response.read()
@@ -109,7 +118,9 @@ class GoogleAIStudioTests(unittest.TestCase):
         ) as response:
             return json.load(response)["resource"]["value"]["profiles"][app.profile]
 
-    def turn(self, app, session, prompt="say hello"):
+    def turn(
+        self, app: Albedo, session: str, prompt: str = "say hello"
+    ) -> dict[str, Any]:
         app.prompt(session, prompt).close()
         state = app.idle(session)
         errors = [
@@ -118,12 +129,16 @@ class GoogleAIStudioTests(unittest.TestCase):
         self.assertEqual(errors, [])
         return state
 
-    def requests(self, app, session):
+    def requests(self, app: Albedo, session: str) -> list[dict[str, Any]]:
         rows = self.read(app, f"/sessions/{session}/requests")["items"]
         return [row for row in rows if row["kind"] == "turn"]
 
-    def assert_public_secrets_absent(self, app, *secrets, session=None):
-        public = [self.read(app, path) for path in ("/auth", "/settings/providers")]
+    def assert_public_secrets_absent(
+        self, app: Albedo, *secrets: str, session: str | None = None
+    ) -> None:
+        public: list[Any] = [
+            self.read(app, path) for path in ("/auth", "/settings/providers")
+        ]
         if session is not None:
             public.append(self.requests(app, session))
             public.append(self.read(app, f"/sessions/{session}/configuration"))
@@ -133,7 +148,9 @@ class GoogleAIStudioTests(unittest.TestCase):
             self.assertNotIn(secret, rendered)
             self.assertNotIn(secret, config)
 
-    def test_saved_key_streams_a_tool_turn_and_counts_the_full_native_request(self):
+    def test_saved_key_streams_a_tool_turn_and_counts_the_full_native_request(
+        self,
+    ) -> None:
         replies = [
             python(CODE, reasoning="multiply with Python"),
             text("the answer is 42", usage={"input_tokens": 1200, "output_tokens": 34}),
@@ -195,8 +212,10 @@ class GoogleAIStudioTests(unittest.TestCase):
         self.assert_public_secrets_absent(app, "studio-secret", session=session)
         self.assertEqual(provider.violations, [])
 
-    def test_studio_endpoint_facts_do_not_leak_into_an_unrelated_model_picker(self):
-        def prepare(app):
+    def test_studio_endpoint_facts_do_not_leak_into_an_unrelated_model_picker(
+        self,
+    ) -> None:
+        def prepare(app: Albedo) -> None:
             # No credential permits default-host discovery; only this cached
             # catalog may answer the picker.
             app.env.pop("GEMINI_API_KEY", None)
@@ -247,12 +266,14 @@ class GoogleAIStudioTests(unittest.TestCase):
         self.assertEqual(vertex["efforts"], [])
         self.assertEqual(provider.http_requests, [])
 
-    def test_environment_account_is_discovered_and_pinned_at_its_native_endpoint(self):
+    def test_environment_account_is_discovered_and_pinned_at_its_native_endpoint(
+        self,
+    ) -> None:
         secret = "native-projection-studio-secret"
         endpoint = "https://generativelanguage.googleapis.com/v1beta"
         env_id = "env:GOOGLE_API_KEY"
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env.pop("GEMINI_API_KEY", None)
             app.env["GOOGLE_API_KEY"] = secret
 
@@ -278,7 +299,9 @@ class GoogleAIStudioTests(unittest.TestCase):
         self.assertEqual(provider.http_requests, [])
         self.assert_public_secrets_absent(app, secret)
 
-    def test_native_quota_rotates_explicit_keys_and_uses_the_account_endpoint(self):
+    def test_native_quota_rotates_explicit_keys_and_uses_the_account_endpoint(
+        self,
+    ) -> None:
         exhausted = Reply(
             "error",
             status=429,

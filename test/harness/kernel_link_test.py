@@ -21,6 +21,7 @@ import threading
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
@@ -67,7 +68,9 @@ class OutboxTest(unittest.TestCase):
 
     @settings(max_examples=hypothesis_profiles.cases(200))
     @given(st.integers(1, 5), st.integers(20, 400), outbox_operations)
-    def test_the_outbox_keeps_what_the_model_keeps(self, frames, size, operations):
+    def test_the_outbox_keeps_what_the_model_keeps(
+        self, frames: int, size: int, operations: list[tuple[str, Any, int]]
+    ) -> None:
         outbox = albedo_link.Outbox(frames, size)
         model: list[tuple[int, object, int]] = []  # seq, coalescing key, bytes
         seq = dropped = 0
@@ -91,7 +94,7 @@ class OutboxTest(unittest.TestCase):
                 )
                 model.append((seq, key, cost))
 
-                def over(current=model):
+                def over(current: list[tuple[int, object, int]] = model) -> bool:
                     total = sum(entry[2] for entry in current)
                     return len(current) > frames or total > size
 
@@ -108,14 +111,14 @@ class OutboxTest(unittest.TestCase):
             )
             self.assertEqual(outbox.dropped, dropped)
 
-    def test_a_replayed_daemon_frame_is_not_applied_twice(self):
+    def test_a_replayed_daemon_frame_is_not_applied_twice(self) -> None:
         inbound = albedo_link.Inbound()
         self.assertEqual(
             [inbound.accept(seq) for seq in (1, 2, 2, 1, 3)],
             [True, True, False, False, True],
         )
 
-    def test_job_book_follows_started_and_proven_gone_jobs(self):
+    def test_job_book_follows_started_and_proven_gone_jobs(self) -> None:
         book = albedo_link.JobBook()
         book.observe({"type": "job_start", "id": "a", "pgid": 4242})
         book.observe({"type": "job_start", "id": "b", "pgid": 4243})
@@ -125,7 +128,7 @@ class OutboxTest(unittest.TestCase):
         self.assertEqual(sorted(book.started), ["a"])
         self.assertEqual(book.live(), 3)
 
-    def test_job_book_keeps_the_remote_jobs_a_frame_lists(self):
+    def test_job_book_keeps_the_remote_jobs_a_frame_lists(self) -> None:
         book = albedo_link.JobBook()
         item = {"id": "r", "command": "sleep 9", "service": False, "started": 1}
         book.observe({"type": "jobs", "live": 1, "awaited": 1, "items": [item]})
@@ -147,18 +150,18 @@ class UnreadableFrameTest(unittest.TestCase):
         b"/tmp/\xff".decode("utf-8", "surrogateescape"),
     )
 
-    def test_the_encoder_refuses_what_the_daemon_cannot_read(self):
+    def test_the_encoder_refuses_what_the_daemon_cannot_read(self) -> None:
         for value in self.UNREADABLE:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 albedo_link.encode({"type": "call", "id": "c", "args": {"x": value}})
 
-    def test_text_outside_ascii_still_crosses(self):
+    def test_text_outside_ascii_still_crosses(self) -> None:
         frame = {"type": "call", "id": "c", "args": {"x": "é\u2028😀"}}
         self.assertEqual(json.loads(albedo_link.encode(frame)), frame)
 
 
 class DeepFrameTest(unittest.TestCase):
-    def test_a_frame_nested_past_the_reader_is_refused_as_invalid(self):
+    def test_a_frame_nested_past_the_reader_is_refused_as_invalid(self) -> None:
         """A host reply holding deeply nested data is valid JSON the daemon
         writes, but Python's reader recurses on it. Its RecursionError would
         escape the session, which handles only the errors of a bad stream."""
@@ -171,7 +174,7 @@ class DeepFrameTest(unittest.TestCase):
 
 
 class SocketLinkTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.run_dir = tempfile.mkdtemp(prefix="link-")
         self.received = []
         self.link = albedo_link.SocketLink(
@@ -183,15 +186,15 @@ class SocketLinkTest(unittest.TestCase):
         )
         threading.Thread(target=self.serve, daemon=True).start()
 
-    def serve(self):
+    def serve(self) -> None:
         with contextlib.suppress(OSError):
             self.link.serve(self.received.append)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.link.listener.close()
         shutil.rmtree(self.run_dir, ignore_errors=True)
 
-    def attach(self, token="secret", ack=0):
+    def attach(self, token: str = "secret", ack: int = 0) -> tuple[socket.socket, Any]:
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         connection.settimeout(5)
         connection.connect(os.path.join(self.run_dir, albedo_link.SOCKET))
@@ -200,15 +203,15 @@ class SocketLinkTest(unittest.TestCase):
         albedo_link.write_frame(connection.send, albedo_link.encode(attach))
         return connection, albedo_link.read_frame(connection.recv)
 
-    def frames(self, connection, count):
+    def frames(self, connection: socket.socket, count: int) -> list[Any]:
         return [albedo_link.read_frame(connection.recv) for _ in range(count)]
 
-    def test_a_wrong_token_is_refused(self):
+    def test_a_wrong_token_is_refused(self) -> None:
         _, answer = self.attach(token="guess")
         self.assertEqual(answer, {"refused": "wrong token"})
         self.assertFalse(self.link.attached())
 
-    def test_reattach_resends_only_what_was_not_acknowledged(self):
+    def test_reattach_resends_only_what_was_not_acknowledged(self) -> None:
         first, hello = self.attach()
         self.assertEqual((hello["hello"]["epoch"], hello["hello"]["ack"]), (1, 0))
         self.assertEqual(self.link.grace, 30)
@@ -235,7 +238,7 @@ class SocketLinkTest(unittest.TestCase):
         self.assertEqual(len(self.received), 1)
         self.assertEqual(self.link.outbox.pending(), [])
 
-    def test_a_clip_crosses_in_raw_parts_that_a_reattach_resends(self):
+    def test_a_clip_crosses_in_raw_parts_that_a_reattach_resends(self) -> None:
         clip = os.urandom(albedo_link.MAX_PART * 2 + 12345)
         first, _ = self.attach()
         digests = []
@@ -260,7 +263,7 @@ class SocketLinkTest(unittest.TestCase):
         resent = [(e["seq"], data) for e, data in parts_after(second, 2)]
         self.assertEqual(resent, [(e["seq"], data) for e, data in sent[1:]])
 
-    def test_a_kept_clip_goes_again_until_newer_ones_push_it_out(self):
+    def test_a_kept_clip_goes_again_until_newer_ones_push_it_out(self) -> None:
         old, new = os.urandom(300), os.urandom(200)
         with patch.object(albedo_link, "KEPT_CLIP_BYTES", 400):
             old_digest = self.link.send_blob("c1", old)
@@ -273,7 +276,7 @@ class SocketLinkTest(unittest.TestCase):
         self.assertEqual(sent, [(2, old), (3, new)])
         self.assertEqual(os.listdir(os.path.join(self.run_dir, "clips")), [new_digest])
 
-    def test_frames_sent_while_detached_wait_for_the_next_attach(self):
+    def test_frames_sent_while_detached_wait_for_the_next_attach(self) -> None:
         self.link.send({"type": "done", "id": "c1"})
         self.assertGreater(self.link.idle_for(), 0)
         connection, _ = self.attach()
@@ -282,9 +285,11 @@ class SocketLinkTest(unittest.TestCase):
         self.assertEqual(self.link.idle_for(), 0)
 
 
-def parts_after(connection, count):
+def parts_after(
+    connection: socket.socket, count: int
+) -> list[tuple[dict[str, Any], bytes]]:
     """`count` binary packets: each envelope and the bytes it carries."""
-    read = []
+    read: list[tuple[dict[str, Any], bytes]] = []
     for _ in range(count):
         size = struct.unpack(">I", albedo_link.read_exact(connection.recv, 4))[0]
         packet = albedo_link.read_exact(connection.recv, size)
@@ -300,7 +305,7 @@ class LivenessProbeTest(unittest.TestCase):
     blocking the loop. The owner's wedge verdicts rest on that distinction,
     and no E2E scenario can hold the GIL from outside the kernel to check it."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.run_dir = tempfile.mkdtemp(prefix="link-")
         self.handler: Callable[[object], None] = lambda _frame: None
         self.link = albedo_link.SocketLink(
@@ -312,11 +317,11 @@ class LivenessProbeTest(unittest.TestCase):
         )
         threading.Thread(target=self.serve, daemon=True).start()
 
-    def serve(self):
+    def serve(self) -> None:
         with contextlib.suppress(OSError):
             self.link.serve(lambda frame: self.handler(frame))
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.link.listener.close()
         shutil.rmtree(self.run_dir, ignore_errors=True)
 

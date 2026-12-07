@@ -183,7 +183,7 @@ def to_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
     """value in proto3 JSON, what the SDK's call_json takes."""
     fields = {f[NAME]: f for f in _fields(type_name)}
 
-    def one(field: list[Any], item):
+    def one(field: list[Any], item: Any) -> Any:
         kind = field[TYPE]
         if kind == spaces.MESSAGE:
             if field[TYPE_NAME] == DURATION:
@@ -218,7 +218,7 @@ def from_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
         f[NAME]: f for f in _fields(type_name)
     }
 
-    def one(field: list[Any], item):
+    def one(field: list[Any], item: Any) -> Any:
         kind = field[TYPE]
         if kind == spaces.MESSAGE:
             if field[TYPE_NAME] == DURATION:
@@ -262,7 +262,7 @@ def normal(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
         item = value[field[NAME]]
         entry = FIXTURE["messages"].get(field[TYPE_NAME], {})
 
-        def one(f: list[Any], x):
+        def one(f: list[Any], x: Any) -> Any:
             if f[TYPE] == spaces.MESSAGE:
                 return normal(f[TYPE_NAME], x)
             if f[TYPE] == spaces.FLOAT:

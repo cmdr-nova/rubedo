@@ -6,7 +6,7 @@ import inspect
 import keyword
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol, Self, TypedDict, TypeVar, cast
+from typing import Any, Protocol, Self, TypedDict, TypeVar, cast, overload
 
 from albedo_protocol import (
     CellClaim as CellClaim,
@@ -159,7 +159,19 @@ class Record(dict[str, Any]):
         return _ready(self)
 
 
-def nested_record(value: Any) -> Any:
+@overload
+def nested_record(value: dict[str, Any]) -> Record: ...
+
+
+@overload
+def nested_record(value: list[Any]) -> list[object]: ...
+
+
+@overload
+def nested_record(value: object) -> object: ...
+
+
+def nested_record(value: object) -> object:
     """Convert dictionaries inside lists and records to attribute-accessible records."""
     if isinstance(value, dict):
         return Record({key: nested_record(item) for key, item in value.items()})

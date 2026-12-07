@@ -2,10 +2,12 @@
 
 import argparse
 import asyncio
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
+from typing import Never
 
 
-async def relay(reader, writer):
+async def relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     try:
         while data := await reader.read(65536):
             writer.write(data)
@@ -16,7 +18,11 @@ async def relay(reader, writer):
         pass
 
 
-async def bridge(reader, writer, connect):
+async def bridge(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    connect: Callable[[], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]],
+) -> None:
     upstream = None
     try:
         other, upstream = await connect()
@@ -29,7 +35,7 @@ async def bridge(reader, writer, connect):
             upstream.close()
 
 
-async def serve(path, command):
+async def serve(path: str, command: Sequence[str]) -> int | None:
     if command:
         server = await asyncio.start_server(
             lambda r, w: bridge(r, w, lambda: asyncio.open_unix_connection(path)),
@@ -48,7 +54,7 @@ async def serve(path, command):
         await server.serve_forever()
 
 
-def main():
+def main() -> Never:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("socket")
     parser.add_argument("command", nargs=argparse.REMAINDER)

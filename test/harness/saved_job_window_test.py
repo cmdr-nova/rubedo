@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +57,7 @@ def erlang_windows(cases: list[dict[str, Any]]) -> list[object]:
     return json.loads(result.stdout)
 
 
-def outcome(read, capture: Capture) -> object:
+def outcome(read: Callable[[Ended], object], capture: Capture) -> object:
     try:
         return read(Ended(capture))
     except ValueError as error:
@@ -64,7 +65,7 @@ def outcome(read, capture: Capture) -> object:
 
 
 class SavedJobWindowTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         if shutil.which("erl") is None:
             self.skipTest("needs erl")
         self.spills = tempfile.mkdtemp(prefix="saved-window-")
@@ -144,23 +145,23 @@ class SavedJobWindowTest(unittest.TestCase):
             ):
                 self.assertEqual(outcome(read, revived), outcome(read, live))
 
-    def test_text_with_multibyte_characters(self):
+    def test_text_with_multibyte_characters(self) -> None:
         self.compare(("héllo wörld — ✓ 漢字 🙂\n" * 40).encode())
 
-    def test_output_that_spilled_past_retention(self):
+    def test_output_that_spilled_past_retention(self) -> None:
         self.compare(("é" * (RETAIN // 2 + 3 * PREVIEW) + "漢\n").encode())
 
-    def test_output_whose_middle_was_lost(self):
+    def test_output_whose_middle_was_lost(self) -> None:
         # Without a spill file only the first RETAIN bytes and the tail survive.
         self.compare(b"x" * RETAIN + "漢".encode() * (PREVIEW // 2), spills=False)
 
-    def test_invalid_utf8_is_replaced_the_same_way(self):
+    def test_invalid_utf8_is_replaced_the_same_way(self) -> None:
         self.compare(
             b"ok \xff\xfe a\xe0\x80b \xed\xa0\x80 c\xf0\x90\x80d "
             b"\xf4\x90 e\xc0\xafz\xe6\xbc"
         )
 
-    def test_empty_output(self):
+    def test_empty_output(self) -> None:
         self.compare(b"")
 
 

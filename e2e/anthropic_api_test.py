@@ -10,10 +10,13 @@ import os
 import unittest
 import urllib.error
 import urllib.parse
+from collections.abc import Callable
+from typing import Any
 
 from _anthropic_api_support import Gateway, cached_messages, redacted_tool
 from harness import (
     Albedo,
+    Reply,
     cell_output,
     exclusive,
     python,
@@ -83,12 +86,14 @@ LISTED = ["anthropic/" + MODEL, MODEL, "claude-z-fixture", "gemini-other", "gpt-
 
 @exclusive
 class AnthropicApiTests(unittest.TestCase):
-    def gateway(self, script=None):
+    def gateway(self, script: Callable[[dict[str, Any]], Any] | None = None) -> Gateway:
         provider = Gateway(script or (lambda _request: text("ok")), catalog=CATALOG)
         self.addCleanup(provider.close)
         return provider
 
-    def profile(self, provider, *, key="gateway-key", **fields):
+    def profile(
+        self, provider: Gateway, *, key: str | None = "gateway-key", **fields: Any
+    ) -> dict[str, Any]:
         return {
             "extension": "anthropic-api",
             "baseUrl": provider.url + "/v1",
@@ -98,11 +103,17 @@ class AnthropicApiTests(unittest.TestCase):
             **fields,
         }
 
-    def start(self, provider, *, profiles=None, prepare=None):
+    def start(
+        self,
+        provider: Gateway,
+        *,
+        profiles: dict[str, Any] | None = None,
+        prepare: Callable[[Albedo], Any] | None = None,
+    ) -> Albedo:
         catalog = self.gateway()
         catalog.catalog = MODELS_DEV
 
-        def offline(app):
+        def offline(app: Albedo) -> None:
             (app.home / "models.json").write_text(json.dumps(MODELS_DEV))
             (app.home / "models.json.index").unlink(missing_ok=True)
             app.write_extensions({"models": {"url": catalog.url + "/models.json"}})
@@ -117,11 +128,13 @@ class AnthropicApiTests(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app
 
-    def read(self, app, path):
+    def read(self, app: Albedo, path: str) -> dict[str, Any]:
         with app.api(path) as response:
             return json.load(response)
 
-    def turn(self, app, session=None):
+    def turn(
+        self, app: Albedo, session: str | None = None
+    ) -> tuple[str, dict[str, Any]]:
         session = session or app.session(name="gateway regression")
         app.prompt(session, "calculate six times seven").close()
         snapshot = app.idle(session)
@@ -132,18 +145,20 @@ class AnthropicApiTests(unittest.TestCase):
         )
         return session, snapshot
 
-    def listed(self, app, endpoint):
+    def listed(self, app: Albedo, endpoint: str) -> list[dict[str, Any]]:
         query = urllib.parse.urlencode(
             {"provider": "anthropic-api", "endpoint": endpoint}
         )
         return self.read(app, "/models?" + query)["items"]
 
-    def reload(self, app):
+    def reload(self, app: Albedo) -> dict[str, Any]:
         session = app.session(name="catalog refresh")
         with app.api(f"/sessions/{session}/reload", {"target": "models"}) as response:
             return json.load(response)
 
-    def test_messages_tool_turn_preserves_thinking_usage_and_restart_replay(self):
+    def test_messages_tool_turn_preserves_thinking_usage_and_restart_replay(
+        self,
+    ) -> None:
         code = "print(6 * 7)"
         replies = [
             redacted_tool(python(code, reasoning="multiply first")),
@@ -188,7 +203,7 @@ class AnthropicApiTests(unittest.TestCase):
             self.assertNotIn("claude-code", json.dumps(record).lower())
             self.assertNotIn("oauth", record["headers"].get("anthropic-beta", ""))
 
-        def replayed(record):
+        def replayed(record: dict[str, Any]) -> None:
             blocks = [
                 block
                 for message in record["request"]["messages"]
@@ -214,7 +229,7 @@ class AnthropicApiTests(unittest.TestCase):
         self.turn(app, session)
         replayed(provider.requests[-1])
 
-    def assert_portable_replay(self, source_extension):
+    def assert_portable_replay(self, source_extension: str) -> None:
         provider = self.gateway(
             lambda _request: [
                 redacted_tool(python("print(42)", reasoning="signed thought")),
@@ -245,17 +260,17 @@ class AnthropicApiTests(unittest.TestCase):
         self.assertEqual(result["tool_use_id"], call["id"])
         self.assertEqual(cell_output(result["content"][0]["text"]), "42\n")
 
-    def test_foreign_model_uses_portable_tool_replay(self):
+    def test_foreign_model_uses_portable_tool_replay(self) -> None:
         self.assert_portable_replay("anthropic-api")
 
-    def test_foreign_detail_tag_uses_portable_tool_replay(self):
+    def test_foreign_detail_tag_uses_portable_tool_replay(self) -> None:
         self.assert_portable_replay("opencode-go")
 
-    def test_cache_warming_preserves_budgeted_and_adaptive_thinking(self):
+    def test_cache_warming_preserves_budgeted_and_adaptive_thinking(self) -> None:
         codes = {}
 
-        def reply(name):
-            def script(request):
+        def reply(name: str) -> Callable[[dict[str, Any]], Reply]:
+            def script(request: dict[str, Any]) -> Reply:
                 blocks = [
                     block
                     for message in request["messages"]
@@ -275,7 +290,7 @@ class AnthropicApiTests(unittest.TestCase):
             "adaptive": self.profile(providers["adaptive"], effort="low"),
         }
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             # Explicit Messages marks last 300 seconds. Scale that clock, not the marks.
             app.env["ALBEDO_TEST_TIME_SCALE"] = "100"
             (app.home / "cache-ttl.json").write_text(
@@ -324,7 +339,7 @@ class AnthropicApiTests(unittest.TestCase):
                 "cache_control", providers[name].requests[-1]["request"]["tools"][-1]
             )
 
-        def warm_rows(name):
+        def warm_rows(name: str) -> list[dict[str, Any]]:
             rows = self.read(app, f"/sessions/{sessions[name]}/requests")["items"]
             return [row for row in rows if row["kind"] == "background"]
 
@@ -356,7 +371,7 @@ class AnthropicApiTests(unittest.TestCase):
             )
             app.idle(sessions[name])
 
-    def test_budget_thinking_obeys_the_model_limit_and_effort_capability(self):
+    def test_budget_thinking_obeys_the_model_limit_and_effort_capability(self) -> None:
         cases = {
             "claude-haiku-4-5": (6500, 2500, None),
             "claude-opus-4-5": (CEILING, CEILING - 4000, {"effort": "high"}),
@@ -383,7 +398,7 @@ class AnthropicApiTests(unittest.TestCase):
                 else:
                     self.assertEqual(body["output_config"], effort)
 
-    def test_proxy_rejects_forced_tools_only_for_budgeted_thinking(self):
+    def test_proxy_rejects_forced_tools_only_for_budgeted_thinking(self) -> None:
         provider = self.gateway()
         app = self.start(
             provider,
@@ -394,6 +409,7 @@ class AnthropicApiTests(unittest.TestCase):
             },
         )
         app.write_extensions({"enabled": {"proxy": True}})
+        assert app.profile is not None
         body = {
             "model": app.profile + "/claude-haiku-4-5",
             "messages": [{"role": "user", "content": "Use the tool"}],
@@ -437,7 +453,7 @@ class AnthropicApiTests(unittest.TestCase):
             {"type": "tool", "name": "demo"},
         )
 
-    def test_catalogued_adaptive_models_accept_the_efforts_they_advertise(self):
+    def test_catalogued_adaptive_models_accept_the_efforts_they_advertise(self) -> None:
         models = [
             "claude-mythos-preview",
             "claude-mythos-5-2",
@@ -466,7 +482,7 @@ class AnthropicApiTests(unittest.TestCase):
                 self.assertNotIn("budget_tokens", body["thinking"])
                 self.assertEqual(body["output_config"]["effort"], "high")
 
-    def test_unknown_alias_explicit_effort_fails_before_inference(self):
+    def test_unknown_alias_explicit_effort_fails_before_inference(self) -> None:
         provider = self.gateway()
         provider.catalog = {"data": [{"id": "claude-unknown-fixture"}]}
         app = self.start(
@@ -491,7 +507,7 @@ class AnthropicApiTests(unittest.TestCase):
 
     def test_models_discovery_uses_profile_key_lists_every_model_and_keeps_failed_cache(
         self,
-    ):
+    ) -> None:
         provider = self.gateway()
         app = self.start(provider)
         endpoint = provider.url + "/v1"
@@ -526,7 +542,7 @@ class AnthropicApiTests(unittest.TestCase):
         app.restart()
         self.assertEqual(self.listed(app, endpoint), items)
 
-    def test_unconfigured_gateway_discovers_models_without_credentials(self):
+    def test_unconfigured_gateway_discovers_models_without_credentials(self) -> None:
         provider = self.gateway()
         app = self.start(
             provider, profiles={"gateway": self.profile(provider, key=None)}
@@ -538,7 +554,9 @@ class AnthropicApiTests(unittest.TestCase):
             all(record["authorization"] is None for record in provider.model_requests)
         )
 
-    def test_model_discovery_does_not_follow_redirects_or_send_credentials(self):
+    def test_model_discovery_does_not_follow_redirects_or_send_credentials(
+        self,
+    ) -> None:
         provider = self.gateway()
         target = self.gateway()
         app = self.start(provider)
@@ -553,7 +571,9 @@ class AnthropicApiTests(unittest.TestCase):
         self.assertEqual(self.listed(app, endpoint), items)
         self.assertEqual(target.model_requests, [])
 
-    def test_missing_or_invalid_credentials_fail_locally_without_inference(self):
+    def test_missing_or_invalid_credentials_fail_locally_without_inference(
+        self,
+    ) -> None:
         provider = self.gateway()
         profiles = {
             name: self.profile(provider, key=key)
@@ -569,7 +589,7 @@ class AnthropicApiTests(unittest.TestCase):
                 session = app.session(name="invalid credential regression")
                 app.prompt(session, "say ok").close()
 
-                def failed(session=session):
+                def failed(session: str = session) -> Any:
                     snapshot = self.read(app, f"/sessions/{session}?tail=0")
                     return snapshot["status"]["blocking_reason"] or [
                         line

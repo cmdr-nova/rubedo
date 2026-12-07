@@ -14,7 +14,9 @@ import re
 import secrets
 import sys
 import unittest
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
@@ -31,7 +33,7 @@ SERVER = Path(__file__).with_name("fake_mcp_server.py")
 SENTENCE = 60
 
 
-def strings(value):
+def strings(value: Any) -> Iterator[str]:
     """Every string in a decoded request, depth first."""
     if isinstance(value, str):
         yield value
@@ -43,7 +45,7 @@ def strings(value):
             yield from strings(item)
 
 
-def repeated(texts):
+def repeated(texts: Iterable[str]) -> list[str]:
     """Sentences of SENTENCE characters or more that appear more than once."""
     seen, twice = set(), set()
     for value in texts:
@@ -56,24 +58,24 @@ def repeated(texts):
 
 
 class PromptTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda request: text("done"))
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider, protocol="responses")
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def request(self):
+    def request(self) -> dict[str, Any]:
         session = self.app.session()
         self.app.prompt(session, "PROMPT_TEST_TURN").close()
         self.app.idle(session)
         return self.provider.requests[-1]["request"]
 
-    def test_python_is_the_only_tool(self):
+    def test_python_is_the_only_tool(self) -> None:
         request = self.request()
         self.assertEqual([tool["name"] for tool in request["tools"]], ["python"])
 
-    def test_a_strict_tool_requires_every_property_it_declares(self):
+    def test_a_strict_tool_requires_every_property_it_declares(self) -> None:
         for tool in self.request()["tools"]:
             schema = tool["parameters"]
             if tool["strict"]:
@@ -81,7 +83,7 @@ class PromptTest(unittest.TestCase):
                     sorted(schema["required"]), sorted(schema["properties"]), tool
                 )
 
-    def test_no_sentence_is_sent_twice(self):
+    def test_no_sentence_is_sent_twice(self) -> None:
         request = self.request()
         texts = [value for value in strings(request) if "PROMPT_TEST_TURN" not in value]
         self.assertEqual(repeated(texts), [])
@@ -93,11 +95,11 @@ class EditorPromptTest(unittest.TestCase):
     """An ACP editor's MCP servers beside configured ones: still python only,
     and the binding both MCP extensions describe is described once."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda request: text("done"))
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.write_extensions(
                 {
                     "enabled": {"mcp": True},
@@ -117,7 +119,7 @@ class EditorPromptTest(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_an_editor_s_servers_join_the_binding_not_the_tools(self):
+    def test_an_editor_s_servers_join_the_binding_not_the_tools(self) -> None:
         token = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=")
         headers = {"Albedo-Attachment-Token": token.decode()}
         session = operation_id()

@@ -8,20 +8,30 @@ import json
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
 from _imagegen_support import ImageService, png
-from harness import Albedo, Provider, exclusive, latest_user, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    exclusive,
+    latest_user,
+    operation_id,
+    python,
+    text,
+)
 
 
 @exclusive
 class ImagegenTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.service = ImageService()
         self.addCleanup(self.service.close)
         self.code = ""
         self.pending_cell = False
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if (
                 self.pending_cell
                 and request["messages"][-1].get("role") == "user"
@@ -34,7 +44,7 @@ class ImagegenTest(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_TEST_CODEX_IMAGE_ENDPOINT"] = self.service.url
             app.store_secrets(
                 "accounts",
@@ -57,7 +67,9 @@ class ImagegenTest(unittest.TestCase):
         self.select_extensions({"imagegen": True})
         self.reload()
 
-    def select_extensions(self, choices, session=None):
+    def select_extensions(
+        self, choices: dict[str, bool], session: str | None = None
+    ) -> dict[str, Any]:
         route = f"/sessions/{session or self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -70,14 +82,14 @@ class ImagegenTest(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def reload(self, session=None):
+    def reload(self, session: str | None = None) -> None:
         with self.app.api(
             f"/sessions/{session or self.session}/reload", {"target": "session"}
         ) as response:
             result = json.load(response)
         self.assertEqual(result["session"]["state"], "applied", result)
 
-    def test_unknown_provider_is_refused_without_network_or_fallback(self):
+    def test_unknown_provider_is_refused_without_network_or_fallback(self) -> None:
         output = self.refused(
             "imagegen.generate('must not fallback', provider='missing-driver')"
         )
@@ -85,7 +97,7 @@ class ImagegenTest(unittest.TestCase):
         self.assertEqual(self.service.requests, [])
         self.assertFalse(list(self.app.workspace.glob("output/imagegen/*.png")))
 
-    def test_driver_selection_tracks_loaded_composition_after_reload(self):
+    def test_driver_selection_tracks_loaded_composition_after_reload(self) -> None:
         output, _ = self.cell("print(json.dumps(await imagegen.providers()))")
         drivers = json.loads(output)
         self.assertEqual([driver["name"] for driver in drivers], ["codex"])
@@ -107,7 +119,7 @@ class ImagegenTest(unittest.TestCase):
         self.cell("await imagegen.generate('explicit active driver', provider='codex')")
         self.assertEqual(len(self.service.requests), 1)
 
-    def test_imagegen_can_be_disabled_and_reenabled_independently(self):
+    def test_imagegen_can_be_disabled_and_reenabled_independently(self) -> None:
         self.select_extensions({"imagegen": False})
         self.reload()
         output, _ = self.cell("print('imagegen' in globals())")
@@ -118,7 +130,7 @@ class ImagegenTest(unittest.TestCase):
         self.assertEqual([driver["name"] for driver in json.loads(output)], ["codex"])
         self.assertEqual(self.service.requests, [])
 
-    def cell(self, code, session=None):
+    def cell(self, code: str, session: str | None = None) -> tuple[str, dict[str, Any]]:
         self.code = code
         self.pending_cell = True
         session = session or self.session
@@ -144,7 +156,7 @@ class ImagegenTest(unittest.TestCase):
         self.assertEqual(result["status"], "ok", result)
         return result["output"].strip(), tool
 
-    def refused(self, expression, session=None):
+    def refused(self, expression: str, session: str | None = None) -> str:
         output, _ = self.cell(
             f"""try:
     await {expression}
@@ -157,7 +169,9 @@ else:
         )
         return output
 
-    def test_generation_saves_metadata_and_explicit_preview_attaches_image(self):
+    def test_generation_saves_metadata_and_explicit_preview_attaches_image(
+        self,
+    ) -> None:
         output, tool = self.cell(
             "r = await imagegen.generate('draw an amber square', "
             "transparent_background=True)\nprint(json.dumps(r))\nshow_image(r.path)"
@@ -185,7 +199,7 @@ else:
         self.assertEqual(request["body"]["size"], "auto")
         self.assertEqual(request["body"]["quality"], "auto")
 
-    def test_local_reference_is_validated_and_sent_to_edits(self):
+    def test_local_reference_is_validated_and_sent_to_edits(self) -> None:
         local = self.app.workspace / "reference.png"
         local.write_bytes(png(2, 4))
         self.cell(
@@ -206,7 +220,7 @@ else:
 
     def test_five_mixed_references_preserve_order_and_transcript_images_stay_in_session(
         self,
-    ):
+    ) -> None:
         images = [png(2, 3), png(4, 5)]
         self.app.api(
             f"/sessions/{self.session}/inputs/{operation_id()}",
@@ -280,7 +294,7 @@ else:
         output, _ = self.cell("print(json.dumps(await imagegen.references()))", other)
         self.assertEqual(json.loads(output)["images"], [])
 
-    def test_reference_pagination_advances_across_rows_without_images(self):
+    def test_reference_pagination_advances_across_rows_without_images(self) -> None:
         for _ in range(3):
             self.app.prompt(self.session, "plain row").close()
             self.app.idle(self.session)
@@ -292,7 +306,9 @@ else:
         self.assertGreater(page["next_after"], 0)
         self.assertTrue(page["has_more"])
 
-    def test_auth_and_rate_errors_retain_request_id_and_never_retry_or_fallback(self):
+    def test_auth_and_rate_errors_retain_request_id_and_never_retry_or_fallback(
+        self,
+    ) -> None:
         for status in (401, 403, 429):
             with self.subTest(status=status):
                 self.service.status = status
@@ -303,7 +319,7 @@ else:
                 self.assertIn("request-fixture", output)
                 self.assertEqual(len(self.service.requests), before + 1)
 
-    def test_malformed_response_or_invalid_image_never_publishes_output(self):
+    def test_malformed_response_or_invalid_image_never_publishes_output(self) -> None:
         for body in (
             b"not json",
             {"data": []},
@@ -333,7 +349,9 @@ else:
                 self.assertFalse(destination.exists())
                 self.assertEqual(len(self.service.requests), before + 1)
 
-    def test_large_valid_output_saves_and_previews_within_host_frame_limit(self):
+    def test_large_valid_output_saves_and_previews_within_host_frame_limit(
+        self,
+    ) -> None:
         self.service.image = png(1200, 1200, noise=True)
         self.assertGreater(len(self.service.image), 4 * 1024 * 1024)
         self.assertLess(len(self.service.image), 5 * 1024 * 1024)
@@ -350,7 +368,7 @@ else:
         self.assertTrue(any(part["kind"] == "image" for part in tool["content"]))
         self.assertEqual(len(self.service.requests), 1)
 
-    def test_oversized_response_never_publishes_output_or_retries(self):
+    def test_oversized_response_never_publishes_output_or_retries(self) -> None:
         self.service.body = (
             b'{"data":[{"b64_json":"' + b"A" * (29 * 1024 * 1024) + b'"}]}'
         )
@@ -361,7 +379,7 @@ else:
         self.assertFalse(destination.exists())
         self.assertEqual(len(self.service.requests), 1)
 
-    def test_cancelled_accepted_request_is_not_replayed(self):
+    def test_cancelled_accepted_request_is_not_replayed(self) -> None:
         self.service.block = True
         self.code = "await imagegen.generate('cancel after acceptance')"
         self.pending_cell = True
@@ -393,7 +411,7 @@ else:
         finally:
             self.service.release.set()
 
-    def background(self, prompt):
+    def background(self, prompt: str) -> tuple[Path, str]:
         """Start a blocked generation in a cell that detaches, and return the
         file its outcome is written to and the backgrounded cell's ID."""
         self.app.restart(
@@ -429,7 +447,7 @@ pathlib.Path({str(outcome)!r}).write_text(json.dumps(outcome))
         self.assertEqual(result["status"], "backgrounded", result)
         return outcome, result["cell_id"]
 
-    def outcome(self, path):
+    def outcome(self, path: Path) -> dict[str, Any]:
         deadline = time.monotonic() + 30
         while not path.exists():
             if time.monotonic() > deadline:
@@ -437,7 +455,7 @@ pathlib.Path({str(outcome)!r}).write_text(json.dumps(outcome))
             time.sleep(0.1)
         return json.loads(path.read_text())
 
-    def test_running_generation_survives_a_reload_that_keeps_imagegen(self):
+    def test_running_generation_survives_a_reload_that_keeps_imagegen(self) -> None:
         outcome, _ = self.background("survive reload")
         self.reload()
         self.assert_running(outcome)
@@ -447,7 +465,7 @@ pathlib.Path({str(outcome)!r}).write_text(json.dumps(outcome))
         self.assertTrue(Path(result["path"]).is_file())
         self.assertEqual(len(self.service.requests), 1)
 
-    def test_cancelling_after_a_reload_reaches_the_running_generation(self):
+    def test_cancelling_after_a_reload_reaches_the_running_generation(self) -> None:
         outcome, cell_id = self.background("cancel after reload")
         self.reload()
         self.assert_running(outcome)
@@ -461,7 +479,7 @@ pathlib.Path({str(outcome)!r}).write_text(json.dumps(outcome))
         self.assertEqual(len(self.service.requests), 1)
         self.assertFalse(list(self.app.workspace.glob("output/imagegen/*.png")))
 
-    def assert_running(self, outcome):
+    def assert_running(self, outcome: Path) -> None:
         """The generation still runs: a turn after the reload finishes while
         the fixture holds its request, and the request's socket stays open."""
         self.cell("print('after reload')")
@@ -469,7 +487,7 @@ pathlib.Path({str(outcome)!r}).write_text(json.dumps(outcome))
             self.fail(f"reload ended the running generation: {outcome.read_text()}")
         self.assertFalse(self.service.disconnected.is_set())
 
-    def test_disabling_imagegen_stops_a_generation_outliving_its_cell(self):
+    def test_disabling_imagegen_stops_a_generation_outliving_its_cell(self) -> None:
         self.service.block = True
         self.addCleanup(self.service.release.set)
         # The task outlives its cell, so no running cell holds the kernel and
@@ -489,7 +507,9 @@ pathlib.Path({str(outcome)!r}).write_text(json.dumps(outcome))
         self.assertEqual(len(self.service.requests), 1)
         self.assertFalse(list(self.app.workspace.glob("output/imagegen/generated-*")))
 
-    def test_cancel_while_awaiting_begin_removes_admission_and_temporary_file(self):
+    def test_cancel_while_awaiting_begin_removes_admission_and_temporary_file(
+        self,
+    ) -> None:
         output, _ = self.cell("""from unittest.mock import patch
 original_host = imagegen._host
 begun = asyncio.Event()
@@ -529,7 +549,9 @@ print(json.dumps(image_calls[0][1]))
         self.cell("r = await imagegen.generate('fresh call after begin cancellation')")
         self.assertEqual(len(self.service.requests), 1)
 
-    def test_cancel_before_generate_and_missing_begin_never_start_upstream(self):
+    def test_cancel_before_generate_and_missing_begin_never_start_upstream(
+        self,
+    ) -> None:
         self.cell(
             "await imagegen._host("
             "'imagegen.begin', {'call_id': 'cancel-before-start'})\n"
@@ -548,8 +570,8 @@ print(json.dumps(image_calls[0][1]))
         )
         self.assertEqual(len(self.service.requests), 1)
 
-    def test_missing_sign_in_fails_without_an_upstream_request(self):
-        def remove_image_sign_in(app):
+    def test_missing_sign_in_fails_without_an_upstream_request(self) -> None:
+        def remove_image_sign_in(app: Albedo) -> None:
             # Keep the reasoning provider's migrated account: otherwise input
             # admission blocks the model before it can exercise imagegen auth.
             accounts = json.loads((app.home / "creds.json").read_text())["accounts"]
@@ -563,7 +585,7 @@ print(json.dumps(image_calls[0][1]))
         self.assertTrue("sign" in output.lower() or "/login" in output, output)
         self.assertEqual(self.service.requests, [])
 
-    def test_connection_loss_after_acceptance_is_not_replayed(self):
+    def test_connection_loss_after_acceptance_is_not_replayed(self) -> None:
         self.service.drop = True
         self.refused("imagegen.generate('accepted but outcome unknown')")
         self.assertEqual(len(self.service.requests), 1)

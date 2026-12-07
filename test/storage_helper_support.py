@@ -6,7 +6,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def maintenance_command(home, executable=None, *, operation=None, gate=""):
+def maintenance_command(
+    home: str | Path,
+    executable: str | None = None,
+    *,
+    operation: str | None = None,
+    gate: str = "",
+) -> list[str]:
     executable = executable or os.environ["ALBEDO_TEST_DAEMON"]
     if operation is None:
         return [executable, "storage", "maintain", str(home)]

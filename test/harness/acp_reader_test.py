@@ -15,7 +15,9 @@ from acp_support import AcpClient
 
 
 class AcpReaderTests(unittest.TestCase):
-    def test_wait_for_rejects_malformed_stdout_before_matching_notification(self):
+    def test_wait_for_rejects_malformed_stdout_before_matching_notification(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory, "peer")
             executable.write_text(

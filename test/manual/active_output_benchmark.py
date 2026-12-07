@@ -20,13 +20,14 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import harness
 from active_output_test import ActiveOutputProbe, PausedOutput, active_text
 
 
-def summary(values):
+def summary(values: list[float]) -> dict[str, Any]:
     ordered = sorted(values)
     return {
         "samples": len(values),
@@ -37,12 +38,12 @@ def summary(values):
 
 
 class MemorySampler:
-    def __init__(self, pid):
+    def __init__(self, pid: int | None) -> None:
         self.pid, self.peak_kib = pid, 0
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.sample, daemon=True)
 
-    def sample(self):
+    def sample(self) -> None:
         while not self.stop.is_set():
             status = Path(f"/proc/{self.pid}/status").read_text()
             rss = next(
@@ -54,7 +55,7 @@ class MemorySampler:
             self.stop.wait(0.005)
 
 
-def capture(app, paused):
+def capture(app: harness.Albedo, paused: PausedOutput) -> tuple[float, float, bool]:
     started = time.perf_counter()
     batch = app.stream_page(paused.session)
     captured = time.perf_counter()
@@ -67,7 +68,7 @@ def capture(app, paused):
     return ((captured - started) * 1000, (complete - started) * 1000, available)
 
 
-def delete_session(app, session):
+def delete_session(app: harness.Albedo, session: str) -> None:
     resource = f"/sessions/{session}/configuration"
     with app.api(resource) as response:
         revision = response.getheader("ETag")
@@ -75,7 +76,7 @@ def delete_session(app, session):
     app.api(resource, method="DELETE", headers={"If-Match": revision}).close()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--candidate", required=True)

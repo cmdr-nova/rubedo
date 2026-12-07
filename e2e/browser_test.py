@@ -10,21 +10,24 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
-from harness import Albedo, Provider, cell_result, exclusive, python, text
+from harness import Albedo, Provider, Reply, cell_result, exclusive, python, text
 
 
 @exclusive
 class BrowserTests(unittest.TestCase):
-    def test_headless_shell_preserves_overrides_headed_launches_and_fallback(self):
+    def test_headless_shell_preserves_overrides_headed_launches_and_fallback(
+        self,
+    ) -> None:
         code = ""
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user":
                 return python(code)
             return text("done")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             nonlocal code
             bin_dir = app.workspace / "bin"
             bin_dir.mkdir()
@@ -92,7 +95,7 @@ Path({str(app.workspace / "passed")!r}).write_text('passed')
             self.assertTrue((app.workspace / "passed").exists(), app.history(session))
 
 
-def require_chrome(test):
+def require_chrome(test: unittest.TestCase) -> None:
     if not (
         shutil.which("chromium")
         or shutil.which("google-chrome")
@@ -104,11 +107,11 @@ def require_chrome(test):
 
 
 class BrowserLifetimeTests(unittest.TestCase):
-    def test_a_kernel_killed_outright_takes_its_browser_with_it(self):
+    def test_a_kernel_killed_outright_takes_its_browser_with_it(self) -> None:
         require_chrome(self)
         found = None
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user":
                 return python(
                     f"""
@@ -147,7 +150,7 @@ Path({str(found)!r}).write_text(json.dumps(
             self.assertFalse(Path(spawned["profile"]).exists())
 
 
-def running(pid):
+def running(pid: int) -> bool:
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -156,11 +159,11 @@ def running(pid):
 
 
 class BrowserGestureTests(unittest.TestCase):
-    def test_gestures_and_statement_bodies_in_a_real_browser(self):
+    def test_gestures_and_statement_bodies_in_a_real_browser(self) -> None:
         require_chrome(self)
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
+            def do_GET(self) -> None:
                 body = b"<!doctype html><title>CSP test</title>"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
@@ -169,7 +172,7 @@ class BrowserGestureTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
-            def log_message(self, *args, **kwargs):
+            def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -250,7 +253,7 @@ finally:
     await b.close()
 """
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user":
                 return python(
                     code.replace(
@@ -294,7 +297,7 @@ document.querySelector('canvas').onmousemove = e => {
 
 
 class BrowserCanvasTests(unittest.TestCase):
-    def browse(self, code, html=CANVAS):
+    def browse(self, code: str, html: str = CANVAS) -> dict[str, Any]:
         """Run code against a fresh page on html; it prints 'passed' when done."""
         require_chrome(self)
         cell = f"""
@@ -311,7 +314,7 @@ finally:
 
         sent = []
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             # An image the cell attached arrives as a user message after it.
             if not any(m.get("role") == "tool" for m in request["messages"]):
                 return python(cell)
@@ -331,7 +334,7 @@ finally:
         )
         return sent[0]
 
-    def test_type_inserts_at_the_focus_or_into_a_node(self):
+    def test_type_inserts_at_the_focus_or_into_a_node(self) -> None:
         self.browse("""
 await page.click((50, 50))
 await page.type('hi dawn')
@@ -341,7 +344,7 @@ await page.type('mallow', ref=field)
 assert await page.evaluate("document.querySelector('input').value") == 'mallow'
 """)
 
-    def test_hover_moves_the_pointer_onto_a_point_or_a_node(self):
+    def test_hover_moves_the_pointer_onto_a_point_or_a_node(self) -> None:
         self.browse("""
 await page.hover((120, 80))
 assert await page.evaluate('window.pointer') == [120, 80]
@@ -349,7 +352,7 @@ await page.hover(browser.one(await page.observe(), role='button', name='Hint'))
 assert await page.evaluate('window.entered') is True
 """)
 
-    def test_press_repeats_a_key(self):
+    def test_press_repeats_a_key(self) -> None:
         self.browse("""
 await page.click((50, 50))
 await page.type('hi dawn')
@@ -357,7 +360,7 @@ await page.press('Backspace', count=5)
 assert await page.evaluate('window.drawn') == 'hi'
 """)
 
-    def test_screenshot_clips_the_viewport_and_scales(self):
+    def test_screenshot_clips_the_viewport_and_scales(self) -> None:
         self.browse("""
 import struct
 await page.evaluate('scrollTo(0, 100)')
@@ -373,7 +376,7 @@ centre = await page.evaluate(
 assert centre == [255, 0, 0, 255], centre
 """)
 
-    def test_wait_for_change_sees_a_small_change_in_a_quiet_region(self):
+    def test_wait_for_change_sees_a_small_change_in_a_quiet_region(self) -> None:
         self.browse("""
 waiting = asyncio.create_task(page.wait_for_change((0, 0, 120, 80), timeout=30))
 await asyncio.sleep(8)
@@ -382,7 +385,7 @@ result = await waiting
 assert 0.02 <= result['changed'] < 0.1, result
 """)
 
-    def test_a_screenshot_shown_again_attaches_once(self):
+    def test_a_screenshot_shown_again_attaches_once(self) -> None:
         request = self.browse("""
 notice = str(show_image(await page.screenshot()))
 assert notice.startswith('already attached'), notice

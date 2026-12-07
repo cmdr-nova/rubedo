@@ -12,10 +12,13 @@ settles the claim.
 import json
 import unittest
 import urllib.error
+from collections.abc import Callable
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     conversation,
     operation_id,
     text,
@@ -24,8 +27,8 @@ from harness import (
 
 
 class SideQuestionTests(unittest.TestCase):
-    def setUp(self):
-        def script(request):
+    def setUp(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if "side-question" in json.dumps(request["input"][-1]):
                 return text("side answer")
             return text("parent answer")
@@ -37,7 +40,7 @@ class SideQuestionTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def put(self, identity, question="side question"):
+    def put(self, identity: str, question: str = "side question") -> dict[str, Any]:
         with self.app.api(
             f"/sessions/{self.session}/side-questions/{identity}",
             {"question": question},
@@ -45,16 +48,16 @@ class SideQuestionTests(unittest.TestCase):
         ) as response:
             return json.load(response)["side_question"]
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             return json.load(response)
 
-    def done(self, identity):
-        observed = []
+    def done(self, identity: str) -> dict[str, Any]:
+        observed: list[Any] = []
 
-        def finished():
+        def finished() -> bool:
             observed[:] = [self.snapshot()["side_question"]]
-            return (
+            return bool(
                 observed[0]
                 and observed[0]["id"] == identity
                 and observed[0]["status"] != "running"
@@ -63,16 +66,16 @@ class SideQuestionTests(unittest.TestCase):
         wait_until(finished, 15, "side question did not settle")
         return observed[0]
 
-    def prepared(self):
+    def prepared(self) -> None:
         self.app.prompt(self.session, "first message").close()
         self.app.idle(self.session)
 
-    def refusal(self, code, action):
+    def refusal(self, code: str, action: Callable[[], Any]) -> None:
         with self.assertRaises(urllib.error.HTTPError) as caught:
             action()
         self.assertEqual(json.load(caught.exception)["code"], code)
 
-    def test_continue_copies_question_answer_once_without_provider_call(self):
+    def test_continue_copies_question_answer_once_without_provider_call(self) -> None:
         self.prepared()
         identity = operation_id()
         self.put(identity)
@@ -88,7 +91,7 @@ class SideQuestionTests(unittest.TestCase):
             "name": None,
         }
 
-        def create(session):
+        def create(session: str) -> Any:
             return self.app.api(
                 f"/sessions/{session}",
                 body,

@@ -74,10 +74,10 @@ class Hook:
     def expected(self, event: str) -> dict[str, Any]:
         """The verdict this one hook gives for `event`."""
 
-        def failed(why):
+        def failed(why: str) -> dict[str, Any]:
             return {"notes": [f"{event} hook {self.command!r} failed open: {why}"]}
 
-        def context(text):
+        def context(text: str) -> dict[str, Any]:
             return {"context": [f"[{event} hook] {text}"]}
 
         prompt = event == "UserPromptSubmit"
@@ -172,7 +172,9 @@ def run_line(config: bytes, event: str, subject: str, cwd: str) -> bytes:
 class HookCommandTests(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(40))
     @given(groups, st.sampled_from(EVENTS), st.sampled_from(["python", "Bash"]))
-    def test_matching_hooks_merge_in_order_and_fail_open(self, groups, event, subject):
+    def test_matching_hooks_merge_in_order_and_fail_open(
+        self, groups: list[tuple[str, list[Hook]]], event: str, subject: str
+    ) -> None:
         config = {
             "hooks": {
                 event: [
@@ -191,7 +193,7 @@ class HookCommandTests(unittest.TestCase):
                 ]
             }
         }
-        expected = {
+        expected: dict[str, Any] = {
             "block": None,
             "halt": None,
             "arguments": None,
@@ -212,7 +214,7 @@ class HookCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cwd:
             self.assertEqual(run(config, event, subject, cwd), expected)
 
-    def test_a_config_without_hooks_fails_open(self):
+    def test_a_config_without_hooks_fails_open(self) -> None:
         with tempfile.TemporaryDirectory() as cwd:
             verdict = run([], "Stop", "", cwd)
         self.assertIsNone(verdict["block"])
@@ -221,7 +223,7 @@ class HookCommandTests(unittest.TestCase):
 
     @settings(max_examples=hypothesis_profiles.cases(10))
     @given(st.sampled_from(["utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-8-sig"]))
-    def test_a_config_that_is_not_plain_utf8_fails_open(self, encoding):
+    def test_a_config_that_is_not_plain_utf8_fails_open(self, encoding: str) -> None:
         # Valid JSON in another encoding, or behind a byte-order mark, that
         # would block if it were read. The runner reads the file as bounded
         # bytes; handing those to `json.loads` would detect UTF-16 and UTF-32
@@ -249,8 +251,14 @@ class HookCommandTests(unittest.TestCase):
         st.integers(300, 4000),
     )
     def test_a_verdict_keeps_its_decisions_within_its_budget(
-        self, block, halt, arguments, context, notes, limit
-    ):
+        self,
+        block: str | None,
+        halt: str | None,
+        arguments: str | None,
+        context: list[str],
+        notes: list[str],
+        limit: int,
+    ) -> None:
         whole = verdict(
             block=block, halt=halt, arguments=arguments, context=context, notes=notes
         )
@@ -278,8 +286,8 @@ class HookCommandTests(unittest.TestCase):
         st.integers(0, 2000),
     )
     def test_a_verdict_of_many_entries_stays_within_its_budget(
-        self, context, notes, repeats, over
-    ):
+        self, context: list[str], notes: list[str], repeats: int, over: int
+    ) -> None:
         # Hundreds of small entries, each budgeted with the ", " before it, at
         # a limit from the whole verdict's own size down to 2000 bytes under.
         whole = verdict(context=context * repeats, notes=notes * repeats)
@@ -289,12 +297,12 @@ class HookCommandTests(unittest.TestCase):
         if over == 0:
             self.assertEqual(out, whole)
 
-    def test_five_thousand_empty_notes_stay_within_their_budget(self):
+    def test_five_thousand_empty_notes_stay_within_their_budget(self) -> None:
         # A regression: budgeting one byte per ", " printed 1,034 bytes here.
         out = bounded(verdict(notes=[""] * 5000), 1000)
         self.assertLessEqual(len(json.dumps(out)), 1000)
 
-    def test_a_block_survives_notes_past_the_budget(self):
+    def test_a_block_survives_notes_past_the_budget(self) -> None:
         # Nine hooks each print a 1 MiB message beside one that blocks.
         big = (
             f"{sys.executable} -c "
@@ -310,7 +318,7 @@ class HookCommandTests(unittest.TestCase):
 
     @settings(max_examples=hypothesis_profiles.cases(4))
     @given(st.sampled_from([0, 1]))
-    def test_a_config_is_read_up_to_its_bound(self, over):
+    def test_a_config_is_read_up_to_its_bound(self, over: int) -> None:
         config = {
             "hooks": {
                 "Stop": [

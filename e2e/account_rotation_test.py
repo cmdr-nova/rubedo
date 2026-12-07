@@ -10,10 +10,13 @@ import threading
 import time
 import unittest
 import urllib.error
+from collections.abc import Callable
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     exclusive,
     operation_id,
     quota_error,
@@ -24,7 +27,14 @@ from harness import (
 # exclusive: mutates global accounts, provider settings, and daemon environment.
 @exclusive
 class AccountRotationTest(unittest.TestCase):
-    def app_for(self, script=None, *, prepare=None, extension="openai", **binding):
+    def app_for(
+        self,
+        script: Callable[[dict[str, Any]], Any] | None = None,
+        *,
+        prepare: Callable[[Albedo], Any] | None = None,
+        extension: str = "openai",
+        **binding: Any,
+    ) -> Albedo:
         self.provider = Provider(script or (lambda _request: text("ok")))
         self.addCleanup(self.provider.close)
         app = Albedo(
@@ -45,14 +55,14 @@ class AccountRotationTest(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app
 
-    def read(self, app, route):
+    def read(self, app: Albedo, route: str) -> dict[str, Any]:
         with app.api(route) as response:
             return json.load(response)
 
-    def accounts(self, app):
+    def accounts(self, app: Albedo) -> list[dict[str, Any]]:
         return self.read(app, "/auth")["accounts"]
 
-    def patch_profile(self, app, **fields):
+    def patch_profile(self, app: Albedo, **fields: Any) -> dict[str, Any]:
         route = "/settings/providers"
         with app.api(route) as response:
             response.read()
@@ -65,7 +75,15 @@ class AccountRotationTest(unittest.TestCase):
         ) as response:
             return json.load(response)["resource"]["value"]["profiles"][app.profile]
 
-    def save_key(self, app, key, *, label=None, account_id=None, endpoint=None):
+    def save_key(
+        self,
+        app: Albedo,
+        key: str,
+        *,
+        label: str | None = None,
+        account_id: str | None = None,
+        endpoint: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
         account_id = account_id or operation_id()
         body = {
             "provider": "openai",
@@ -77,7 +95,9 @@ class AccountRotationTest(unittest.TestCase):
         with app.api(f"/auth/keys/{account_id}", body, method="PUT") as response:
             return response.status, json.load(response)
 
-    def problem(self, app, route, *, method, code, body=None):
+    def problem(
+        self, app: Albedo, route: str, *, method: str, code: str, body: Any = None
+    ) -> dict[str, Any]:
         with self.assertRaises(urllib.error.HTTPError) as caught:
             app.api(route, body, method=method)
         with caught.exception as response:
@@ -86,13 +106,13 @@ class AccountRotationTest(unittest.TestCase):
         self.assertEqual(problem["code"], code)
         return problem
 
-    def turn(self, app, session=None):
+    def turn(self, app: Albedo, session: str | None = None) -> str:
         session = session or app.session(name="account rotation test")
         app.prompt(session, "which account").close()
         app.idle(session)
         return session
 
-    def test_legacy_key_patch_reuses_account_and_null_only_unpins(self):
+    def test_legacy_key_patch_reuses_account_and_null_only_unpins(self) -> None:
         app = self.app_for()
         profile = self.patch_profile(app, api_key="compatibility-secret")
         account_id = profile["account_id"]
@@ -115,7 +135,9 @@ class AccountRotationTest(unittest.TestCase):
         self.assertFalse(cleared["has_key"])
         self.assertIn(account_id, [row["id"] for row in self.accounts(app)])
 
-    def test_explicit_rotation_retries_on_second_key_and_records_its_label(self):
+    def test_explicit_rotation_retries_on_second_key_and_records_its_label(
+        self,
+    ) -> None:
         app = self.app_for(lambda _request: quota_error())
         _, first = self.save_key(app, "first-secret", label="first")
         # A different endpoint proves the account, not the profile, owns routing.
@@ -123,7 +145,7 @@ class AccountRotationTest(unittest.TestCase):
         release = threading.Event()
         self.addCleanup(release.set)
 
-        def serve_second(_request):
+        def serve_second(_request: dict[str, Any]) -> Reply:
             arrived.set()
             if not release.wait(10):
                 raise AssertionError("second request was not released")
@@ -173,8 +195,8 @@ class AccountRotationTest(unittest.TestCase):
         profile = self.read(app, "/settings/providers")["profiles"][app.profile]
         self.assertEqual(profile["account_ids"], [first["id"], second["id"]])
 
-    def test_environment_key_is_visible_used_read_only_and_never_saved(self):
-        def prepare(app):
+    def test_environment_key_is_visible_used_read_only_and_never_saved(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_FIXTURE_API_KEY"] = "environment-secret"
             (app.home / "models.json").write_text(
                 json.dumps(
@@ -218,11 +240,11 @@ class AccountRotationTest(unittest.TestCase):
             self.assertNotIn("environment-secret", content)
             self.assertNotIn(account["id"], content)
 
-    def test_unset_environment_pin_fails_but_rotation_can_use_a_saved_key(self):
+    def test_unset_environment_pin_fails_but_rotation_can_use_a_saved_key(self) -> None:
         variable = "ALBEDO_UNSET_FIXTURE_API_KEY"
         env_id = "env:" + variable
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env.pop(variable, None)
 
         app = self.app_for(prepare=prepare, accountId=env_id)
@@ -254,7 +276,7 @@ class AccountRotationTest(unittest.TestCase):
         self.assertEqual(rows[-1]["outcome"], "completed")
         self.assertEqual(rows[-1]["account_id"], "available")
 
-    def test_rotation_is_validated_and_defaults_to_failover(self):
+    def test_rotation_is_validated_and_defaults_to_failover(self) -> None:
         app = self.app_for()
         profile = self.read(app, "/settings/providers")["profiles"][app.profile]
         self.assertEqual(profile["rotation"], "failover")
@@ -276,7 +298,7 @@ class AccountRotationTest(unittest.TestCase):
         )
         self.assertEqual(self.patch_profile(app, rotation=None)["rotation"], "failover")
 
-    def test_hand_edited_key_rows_leave_the_other_accounts_usable(self):
+    def test_hand_edited_key_rows_leave_the_other_accounts_usable(self) -> None:
         app = self.app_for()
         _, valid = self.save_key(app, "valid-secret", label="valid")
         creds = json.loads((app.home / "creds.json").read_text())

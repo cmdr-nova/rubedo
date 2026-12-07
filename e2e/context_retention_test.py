@@ -4,6 +4,7 @@ import json
 import os
 import unittest
 from pathlib import Path
+from typing import Any
 
 from harness import ROOT, Albedo, Provider, Reply, exclusive
 from inspect_support import Inspection
@@ -13,7 +14,7 @@ from inspect_support import Inspection
 @exclusive
 class ContextRetentionTest(unittest.TestCase):
     @exclusive
-    def test_eviction_releases_replay_while_inspection_survives(self):
+    def test_eviction_releases_replay_while_inspection_survives(self) -> None:
         payload = "REPLAY_SENTINEL:" + "x" * (256 * 1024)
         reply = Reply(
             "raw",
@@ -44,7 +45,7 @@ class ContextRetentionTest(unittest.TestCase):
         provider = Provider(lambda _: reply)
         self.addCleanup(provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
             app.write_extensions({"rolling": {"contextWindowTokens": 2_000_000}})
 
@@ -73,7 +74,7 @@ class ContextRetentionTest(unittest.TestCase):
             )
             route = f"/sessions/{session}/context"
 
-            def read(path):
+            def read(path: str) -> dict[str, Any]:
                 with app.api(path) as response:
                     return json.load(response)
 

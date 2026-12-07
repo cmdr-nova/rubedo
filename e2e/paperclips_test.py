@@ -15,8 +15,9 @@ import ast
 import json
 import sqlite3
 import unittest
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, exclusive_class, python, text
+from harness import Albedo, Provider, Reply, exclusive, exclusive_class, python, text
 
 VENT = (
     "v = await paperclips.vent('harness', 'a background job stopped responding',"
@@ -49,10 +50,10 @@ RESOLVE = (
 )
 
 
-def scripting(cells):
+def scripting(cells: list[str]) -> Provider:
     """Answers each user turn with the next scripted python cell."""
 
-    def reply(request):
+    def reply(request: dict[str, Any]) -> Reply:
         if request["messages"][-1].get("role") == "user" and cells:
             return python(cells.pop(0))
         return text("done")
@@ -60,7 +61,7 @@ def scripting(cells):
     return Provider(reply)
 
 
-def python_results(app, session):
+def python_results(app: Albedo, session: str) -> list[dict[str, Any]]:
     return [
         json.loads(part["value"])
         for entry in app.history(session)["items"]
@@ -70,19 +71,19 @@ def python_results(app, session):
     ]
 
 
-def filed_id(app, session):
+def filed_id(app: Albedo, session: str) -> int:
     """The vent id the session's first cell printed."""
     output = python_results(app, session)[0]["output"]
     return int(output.strip())
 
 
-def statuses(app, session):
+def statuses(app: Albedo, session: str) -> dict[int, str]:
     """The id -> status map the session's latest listing printed."""
     output = python_results(app, session)[-1]["output"]
     return dict(ast.literal_eval(output.strip()))
 
 
-def vent_row(page, vent_id):
+def vent_row(page: dict[str, Any], vent_id: int) -> dict[str, Any]:
     return next(
         resource["value"]
         for resource in page["items"]
@@ -90,18 +91,18 @@ def vent_row(page, vent_id):
     )
 
 
-def sidebar_extensions(app, session):
+def sidebar_extensions(app: Albedo, session: str) -> set[str]:
     with app.api(f"/sessions/{session}?tail=0") as response:
         glances = json.load(response)["glances"]
     return {glance["extension"] for glance in glances}
 
 
-def paperclips_page(app):
+def paperclips_page(app: Albedo) -> dict[str, Any]:
     with app.api("/extensions/paperclips/items?limit=200") as response:
         return json.load(response)
 
 
-def reply_to_vent(app, vent_id, message):
+def reply_to_vent(app: Albedo, vent_id: int, message: str) -> dict[str, Any]:
     route = f"/extensions/paperclips/items/{vent_id}"
     with app.api(route) as response:
         json.load(response)
@@ -112,7 +113,7 @@ def reply_to_vent(app, vent_id, message):
         return json.load(response)
 
 
-def rename(app, session, name):
+def rename(app: Albedo, session: str, name: str) -> None:
     with app.api(f"/sessions/{session}/configuration") as response:
         json.load(response)
         revision = response.headers["ETag"]
@@ -126,7 +127,7 @@ def rename(app, session, name):
 
 @exclusive_class
 class PaperclipsTests(unittest.TestCase):
-    def remove_vents(self, app, session, ids):
+    def remove_vents(self, app: Albedo, session: str, ids: list[int]) -> None:
         """Keeps one test's vents out of the next test's global listing."""
         for vent_id in ids:
             route = f"/extensions/paperclips/items/{vent_id}"
@@ -135,7 +136,7 @@ class PaperclipsTests(unittest.TestCase):
                 revision = response.headers["ETag"]
             app.api(route, method="DELETE", headers={"If-Match": revision}).close()
 
-    def test_vents_share_one_global_ledger(self):
+    def test_vents_share_one_global_ledger(self) -> None:
         provider = scripting([VENT, VENT_AND_LIST])
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -169,7 +170,7 @@ class PaperclipsTests(unittest.TestCase):
                 if ids:
                     self.remove_vents(app, sessions[0], ids)
 
-    def test_user_triage_reaches_the_model(self):
+    def test_user_triage_reaches_the_model(self) -> None:
         provider = scripting([VENT, READ_BACK])
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -228,7 +229,7 @@ class PaperclipsTests(unittest.TestCase):
                 if vent_id is not None:
                     self.remove_vents(app, session, [vent_id])
 
-    def test_a_reply_reaches_the_session_that_vented(self):
+    def test_a_reply_reaches_the_session_that_vented(self) -> None:
         provider = scripting([VENT, READ_BACK, READER_TURN])
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -297,7 +298,7 @@ class PaperclipsTests(unittest.TestCase):
 
     # exclusive: restarts the daemon to load seeded vents
     @exclusive
-    def test_an_undeliverable_reply_is_kept_on_the_vent(self):
+    def test_an_undeliverable_reply_is_kept_on_the_vent(self) -> None:
         """A reply survives its note: the answer is durable on the vent even
         when the session that filed it is gone or was never recorded."""
         provider = Provider(lambda request: text("done"))
@@ -306,7 +307,7 @@ class PaperclipsTests(unittest.TestCase):
             session = app.session()
             database = app.home / "albedo.sqlite"
 
-            def prepare(_app):
+            def prepare(_app: Albedo) -> None:
                 with sqlite3.connect(database) as db:
                     db.execute(
                         "INSERT INTO paperclips(topic,message,cwd,session) "
@@ -359,7 +360,7 @@ class PaperclipsTests(unittest.TestCase):
             finally:
                 self.remove_vents(app, session, list(ids.values()))
 
-    def test_the_model_resolves_a_vent_it_fixed_with_a_note(self):
+    def test_the_model_resolves_a_vent_it_fixed_with_a_note(self) -> None:
         provider = scripting([VENT, RESOLVE])
         self.addCleanup(provider.close)
         with Albedo(provider) as app:

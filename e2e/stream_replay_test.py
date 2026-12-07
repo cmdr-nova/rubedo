@@ -9,12 +9,14 @@ for tool_progress_test.py.
 
 import json
 import unittest
+from collections.abc import Sequence
+from typing import Any
 
 from harness import ROOT, Albedo, Provider, exclusive, text
 from inspect_support import Inspection
 
 
-def restart_actor(app, session):
+def restart_actor(app: Albedo, session: str) -> None:
     inspection = Inspection(app, ROOT / "e2e/albedo_stream_replay_probe.erl")
     result = inspection.call("restart", f"[<<{json.dumps(session)}>>]")
     if result != "actor_stopped":
@@ -22,15 +24,17 @@ def restart_actor(app, session):
 
 
 class StreamReplayTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _: text("answer"))
         self.addCleanup(self.provider.close)
 
-    def turn(self, app, session, prompt):
+    def turn(self, app: Albedo, session: str, prompt: str) -> None:
         app.prompt(session, prompt).close()
         app.idle(session)
 
-    def assert_reset_history(self, page, prompts):
+    def assert_reset_history(
+        self, page: dict[str, Any], prompts: Sequence[str]
+    ) -> None:
         self.assertEqual(page["events"][0]["type"], "reset")
         self.assertEqual(
             [
@@ -45,7 +49,7 @@ class StreamReplayTest(unittest.TestCase):
 
     # exclusive: restarts the daemon
     @exclusive
-    def test_old_daemon_cursor_resets_durable_history(self):
+    def test_old_daemon_cursor_resets_durable_history(self) -> None:
         with Albedo(self.provider) as app:
             session = app.session()
             self.turn(app, session, "before daemon restart")

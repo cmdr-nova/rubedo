@@ -36,10 +36,10 @@ BIG_INSTRUCTIONS = "A large workspace\nof pages."
 # exclusive: fixture configures global MCP servers and the daemon environment
 @exclusive
 class McpDisclosureTests(unittest.TestCase):
-    def setUp(self):
-        self.cell = None
+    def setUp(self) -> None:
+        self.cell: str | None = None
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             answered = any(
                 item.get("type") == "function_call_output" for item in request["input"]
             )
@@ -50,7 +50,7 @@ class McpDisclosureTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             for name in ("small", "big"):
                 (app.root / name).mkdir()
                 app.env[f"ALBEDO_MCP_{name.upper()}"] = str(app.root / name)
@@ -63,7 +63,7 @@ class McpDisclosureTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def configure(self, app):
+    def configure(self, app: Albedo) -> None:
         path = app.home / "extensions.json"
         settings: dict[str, Any] = (
             json.loads(path.read_text())
@@ -81,7 +81,7 @@ class McpDisclosureTests(unittest.TestCase):
         settings["mcp"] = {"servers": servers}
         path.write_text(json.dumps(settings))
 
-    def set_mcp(self):
+    def set_mcp(self) -> dict[str, Any]:
         route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -97,27 +97,27 @@ class McpDisclosureTests(unittest.TestCase):
         ) as response:
             return json.load(response)["session"]
 
-    def turn(self, prompt):
+    def turn(self, prompt: str) -> list[dict[str, Any]]:
         before = len(self.provider.requests)
         self.app.prompt(self.session, prompt).close()
         self.app.idle(self.session, timeout=60)
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    def advertised(self, request):
+    def advertised(self, request: dict[str, Any]) -> set[str]:
         return {
             tool["name"] for tool in request["tools"] if tool["name"].startswith("mcp_")
         }
 
-    def index(self, request):
+    def index(self, request: dict[str, Any]) -> dict[str, dict[str, Any]]:
         """The context's JSON line for each server."""
-        entries = {}
+        entries: dict[str, dict[str, Any]] = {}
         for line in system_prompt(request).splitlines():
             if line.startswith("{"):
                 entry = json.loads(line)
                 entries[entry["server"]] = entry
         return entries
 
-    def test_every_server_is_indexed_and_reached_from_python(self):
+    def test_every_server_is_indexed_and_reached_from_python(self) -> None:
         self.assertEqual(self.set_mcp()["state"], "applied")
         self.cell = (
             'hits = await mcp.search("find a page by title")\n'
@@ -143,7 +143,9 @@ class McpDisclosureTests(unittest.TestCase):
         self.assertIn("big/find_page", output)
         self.assertIn("found by search", output)
 
-    def test_known_resource_uris_are_readable_without_listed_resources_or_tools(self):
+    def test_known_resource_uris_are_readable_without_listed_resources_or_tools(
+        self,
+    ) -> None:
         uris = ["docs://private/page", "skill://demo/SKILL.md"]
         for name in ("small", "big"):
             control = self.app.root / name

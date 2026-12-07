@@ -113,7 +113,7 @@ def python_frame_literals() -> set[str]:
 
 
 class KernelFramesTest(unittest.TestCase):
-    def test_daemon_requests_have_python_types(self):
+    def test_daemon_requests_have_python_types(self) -> None:
         incoming, _ = typed_frames()
         produced, _ = daemon_frames()
         self.assertEqual(incoming - REMOTE_REQUESTS, produced)
@@ -121,7 +121,7 @@ class KernelFramesTest(unittest.TestCase):
         for kind in REMOTE_REQUESTS:
             self.assertRegex(remote, rf'"type": "{kind}"')
 
-    def test_python_request_handlers_match_types(self):
+    def test_python_request_handlers_match_types(self) -> None:
         incoming, _ = typed_frames()
         tree = ast.parse((PYTHON / "albedo_cells.py").read_text())
         handled: set[str] = set()
@@ -163,7 +163,7 @@ class KernelFramesTest(unittest.TestCase):
         self.assertEqual(branch_kinds("parse_incoming"), incoming)
         self.assertEqual(branch_kinds("parse_remote"), outgoing | {"cells"})
 
-    def test_daemon_consumers_have_python_types(self):
+    def test_daemon_consumers_have_python_types(self) -> None:
         _, outgoing = typed_frames()
         _, consumed = daemon_frames()
         self.assertEqual(consumed - outgoing, UNTYPED_OBSERVATIONS)
@@ -172,7 +172,7 @@ class KernelFramesTest(unittest.TestCase):
         for kind in REMOTE_REPLIES:
             self.assertRegex(remote, rf'frame\["type"\] == "{kind}"')
 
-    def test_frame_literals_have_types_and_counterparts(self):
+    def test_frame_literals_have_types_and_counterparts(self) -> None:
         incoming, outgoing = typed_frames()
         produced, consumed = daemon_frames()
         literals = python_frame_literals()

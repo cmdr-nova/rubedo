@@ -11,7 +11,7 @@ from urllib.request import urlopen
 from safety import SecretScanner
 
 
-def load(source):
+def load(source: str | Path) -> Any:
     if str(source).startswith("https://"):
         try:
             with urlopen(str(source), timeout=30) as response:
@@ -23,20 +23,24 @@ def load(source):
     return json.loads(Path(source).read_text())
 
 
-def accept_line(name, commit, value):
+def accept_line(name: str, commit: str, value: float) -> str:
     """The perf/accepted.toml line that makes this measurement the baseline."""
     return f'{name}.{commit} = {{ value = {value!r}, reason = "why this is expected" }}'
 
 
-def load_budgets():
+def load_budgets() -> dict[str, Any]:
     return tomllib.loads(Path(__file__).with_name("budgets.toml").read_text())
 
 
-def required_metrics(budgets):
+def required_metrics(budgets: dict[str, Any]) -> set[str]:
     return {name for names in budgets["required"].values() for name in names}
 
 
-def compare(result, baseline=None, budgets=None):
+def compare(
+    result: dict[str, Any],
+    baseline: dict[str, Any] | None = None,
+    budgets: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     limits = budgets or load_budgets()
     blocking = required_metrics(limits) if "required" in limits else limits["metrics"]
     old_metrics = baseline.get("gated", {}) if baseline else {}
@@ -143,7 +147,7 @@ def print_summary(result: dict[str, Any]) -> None:
             )
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path)
     parser.add_argument("--baseline")

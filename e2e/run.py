@@ -15,6 +15,7 @@ import resource
 import sys
 import time
 import unittest
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,6 +28,8 @@ sys.path.insert(0, str(SUITE_DIR.parent / "test"))
 from python_test_runner import suite_for  # noqa: E402
 from resources import limits  # noqa: E402
 
+type Outcome = tuple[str, unittest.TestResult, float]
+
 DURATIONS = scratch.ROOT / "e2e-durations.json"
 # A class's tests share a daemon in batches of about this many seconds, so a
 # big class still spreads over the exclusive lanes.
@@ -35,21 +38,21 @@ BATCH_SECONDS = 40
 UNKNOWN_SECONDS = 5
 
 
-def cases(suite):
+def cases(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
     for index, item in enumerate(suite):
         if isinstance(item, unittest.TestSuite):
             yield from cases(item)
         else:
             yield item
-        suite._removeTestAtIndex(index)
+        suite._removeTestAtIndex(index)  # ty: ignore[unresolved-attribute]
 
 
-def marked(test, mark):
+def marked(test: unittest.TestCase, mark: str) -> bool:
     method = getattr(test, test._testMethodName)
-    return getattr(method, mark, False) or getattr(type(test), mark, False)
+    return bool(getattr(method, mark, False) or getattr(type(test), mark, False))
 
 
-def execute(test, daemon):
+def execute(test: unittest.TestCase, daemon: harness.Daemon) -> Outcome:
     log = daemon.home / "daemon.log"
     offset = log.stat().st_size if log.exists() else 0
     stream = io.StringIO()
@@ -66,15 +69,16 @@ def execute(test, daemon):
     return test.id(), result, time.monotonic() - started
 
 
-def execute_alone(tests):
+def execute_alone(tests: list[unittest.TestCase]) -> list[Outcome]:
     [test] = tests
     return [execute(test, harness.Daemon("exclusive"))]
 
 
-def execute_batch(tests):
+def execute_batch(tests: list[unittest.TestCase]) -> list[Outcome]:
     """Run tests in turn on one serial daemon, replacing it whenever a test
     spent it or failed."""
-    outcomes, daemon = [], None
+    outcomes: list[Outcome] = []
+    daemon: harness.Daemon | None = None
     for test in tests:
         daemon = daemon or harness.Daemon("class", serial=True)
         outcome = execute(test, daemon)
@@ -87,14 +91,17 @@ def execute_batch(tests):
     return outcomes
 
 
-def batches(tests, durations):
+def batches(
+    tests: Iterable[unittest.TestCase], durations: dict[str, float]
+) -> Iterator[list[unittest.TestCase]]:
     """Split each class's tests, slowest first, into batches of about
     BATCH_SECONDS."""
-    classes = {}
+    classes: dict[type[unittest.TestCase], list[unittest.TestCase]] = {}
     for test in tests:
         classes.setdefault(type(test), []).append(test)
     for members in classes.values():
-        batch, seconds = [], 0.0
+        batch: list[unittest.TestCase] = []
+        seconds = 0.0
         for test in members:
             duration = durations.get(test.id(), UNKNOWN_SECONDS)
             if batch and seconds + duration > BATCH_SECONDS:
@@ -105,11 +112,11 @@ def batches(tests, durations):
         yield batch
 
 
-def run_suite(suite, jobs, exclusive_jobs):
+def run_suite(suite: unittest.TestSuite, jobs: int, exclusive_jobs: int) -> bool:
     if suite.countTestCases() == 0:
         raise ValueError("no E2E tests collected")
     try:
-        durations = json.loads(DURATIONS.read_text())
+        durations: dict[str, float] = json.loads(DURATIONS.read_text())
     except OSError, ValueError:
         durations = {}
     selected = sorted(cases(suite), key=lambda test: -durations.get(test.id(), 0))
@@ -120,7 +127,11 @@ def run_suite(suite, jobs, exclusive_jobs):
         if test not in exclusive and marked(test, "_e2e_class_daemon")
     ]
     shared = [test for test in selected if test not in exclusive and test not in serial]
-    jobs_alone = sorted(
+    jobs_alone: list[
+        tuple[
+            Callable[[list[unittest.TestCase]], list[Outcome]], list[unittest.TestCase]
+        ]
+    ] = sorted(
         [(execute_alone, [test]) for test in exclusive]
         + [(execute_batch, batch) for batch in batches(serial, durations)],
         key=lambda job: -sum(durations.get(t.id(), UNKNOWN_SECONDS) for t in job[1]),
@@ -134,7 +145,11 @@ def run_suite(suite, jobs, exclusive_jobs):
         ThreadPoolExecutor(max_workers=jobs) as shared_pool,
     ):
         alone = [exclusive_pool.submit(job, tests) for job, tests in jobs_alone]
-        together = [shared_pool.submit(execute, test, daemon) for test in shared]
+        together = (
+            [shared_pool.submit(execute, test, daemon) for test in shared]
+            if daemon is not None
+            else []
+        )
         selected.clear()
         shared.clear()
         exclusive.clear()
@@ -148,15 +163,16 @@ def run_suite(suite, jobs, exclusive_jobs):
     return all(result.wasSuccessful() for _, result, _ in outcomes)
 
 
-def report(outcomes):
+def report(outcomes: list[Outcome]) -> None:
     for test, result, duration in outcomes:
         status = "ok" if result.wasSuccessful() else "FAILED"
         print(f"{status:6} {test} ({duration:.1f}s)", file=sys.stderr)
     for test, result, _duration in outcomes:
         for _case, traceback in result.failures + result.errors:
             print(f"\n{test}:\n{traceback}", file=sys.stderr)
-        if getattr(result, "daemon_log", ""):
-            print(f"daemon log during {test}:\n{result.daemon_log}", file=sys.stderr)
+        daemon_log = getattr(result, "daemon_log", "")
+        if daemon_log:
+            print(f"daemon log during {test}:\n{daemon_log}", file=sys.stderr)
     print("slowest tests:", file=sys.stderr)
     for test, _result, duration in sorted(outcomes, key=lambda value: -value[2])[:10]:
         print(f"  {duration:.1f}s {test}", file=sys.stderr)
@@ -164,7 +180,7 @@ def report(outcomes):
     print(f"Ran {len(outcomes)} tests; {failing} failing", file=sys.stderr)
 
 
-def main():
+def main() -> int:
     # Concurrent tests hold hundreds of connections between them, past the 256
     # open files a macOS shell starts with. Like Go, lift the soft limit, to at
     # most macOS's OPEN_MAX. Daemons boot on it unless a test pins their own.

@@ -15,7 +15,9 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
@@ -38,7 +40,7 @@ from harness import (
 from inspect_support import Inspection
 
 
-def wait_for(predicate, timeout=40):
+def wait_for(predicate: Callable[[], Any], timeout: float = 40) -> Any:
     return wait_until(predicate, timeout, "agent event never arrived")
 
 
@@ -49,8 +51,8 @@ LISTING_MARGIN_SECONDS = 1
 
 
 class AgentsTests(unittest.TestCase):
-    def setUp(self):
-        def answer(request):
+    def setUp(self) -> None:
+        def answer(request: dict[str, Any]) -> Reply:
             # A child reminded to answer its parent repeats what it found.
             users = [
                 item["content"]
@@ -97,7 +99,7 @@ class AgentsTests(unittest.TestCase):
             stalled = socket.create_server(("127.0.0.1", 0))
             held, self.stalled_at = [], []
 
-            def hold():
+            def hold() -> None:
                 while True:
                     try:
                         held.append(stalled.accept()[0])
@@ -120,7 +122,7 @@ class AgentsTests(unittest.TestCase):
         # The cached catalog lists a model for the fixture endpoint that no profile
         # names.
         # models.json is daemon-wide, so only the exclusive catalog test writes it.
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             if self._testMethodName in (
                 "test_captured_subtree_deletion_blocks_new_child_admission",
                 "test_close_saves_a_kernel_after_its_session_worker_dies",
@@ -159,14 +161,14 @@ class AgentsTests(unittest.TestCase):
         self.addCleanup(self.provider.close)
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def api(self, path, body=None, **options):
+    def api(self, path: str, body: Any = None, **options: Any) -> dict[str, Any]:
         with self.app.api(path, body, **options) as response:
             return json.load(response)
 
-    def snapshot(self, session):
+    def snapshot(self, session: str) -> dict[str, Any]:
         return self.api(f"/sessions/{session}?tail=0")
 
-    def change(self, session, patch):
+    def change(self, session: str, patch: dict[str, Any]) -> dict[str, Any]:
         with self.app.api(f"/sessions/{session}/configuration") as response:
             json.load(response)
             revision = response.headers["ETag"]
@@ -177,7 +179,7 @@ class AgentsTests(unittest.TestCase):
             headers={"If-Match": revision},
         )["resource"]["value"]
 
-    def move(self, session, workspace):
+    def move(self, session: str, workspace: Path | str) -> dict[str, Any]:
         snapshot = self.snapshot(session)
         return self.api(
             f"/sessions/{session}/workspace",
@@ -189,11 +191,11 @@ class AgentsTests(unittest.TestCase):
             headers={"If-Match": snapshot["configuration_resource"]["etag"]},
         )["session"]
 
-    def family(self, session):
+    def family(self, session: str) -> list[dict[str, Any]]:
         root = self.snapshot(session)["root_id"]
         return self.api(f"/sessions?scope=all&family_id={root}")["items"]
 
-    def asked(self, fragment):
+    def asked(self, fragment: str) -> list[str]:
         return [
             content
             for record in self.provider.requests
@@ -205,7 +207,13 @@ class AgentsTests(unittest.TestCase):
             if isinstance(content, str) and fragment in content
         ]
 
-    def spawn(self, parent, name="coder", task="map every wake path", model=None):
+    def spawn(
+        self,
+        parent: str,
+        name: str = "coder",
+        task: str = "map every wake path",
+        model: str | None = None,
+    ) -> dict[str, Any]:
         session = operation_id()
         body = {
             "kind": "child",
@@ -221,11 +229,13 @@ class AgentsTests(unittest.TestCase):
             f"/sessions/{session}", body, method="PUT", headers={"If-None-Match": "*"}
         )
 
-    def send_mail(self, sender, target, body, *, rejected=False):
+    def send_mail(
+        self, sender: str, target: str, body: str, *, rejected: bool = False
+    ) -> dict[str, Any]:
         marker = "dispatch fixture mail " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if fresh_prompt(request) == marker:
                 return python(
                     "import json\n"
@@ -253,11 +263,11 @@ class AgentsTests(unittest.TestCase):
         self.assertEqual(execution["status"], "error" if rejected else "ok", execution)
         return execution if rejected else json.loads(execution["output"])
 
-    def execute(self, session, source):
+    def execute(self, session: str, source: str) -> str:
         marker = "execute fixture python " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if fresh_prompt(request) == marker:
                 return python(source)
             return answer(request)
@@ -281,22 +291,23 @@ class AgentsTests(unittest.TestCase):
         self.assertEqual(execution["status"], "ok", execution)
         return execution["output"]
 
-    def send(self, session, message):
+    def send(self, session: str, message: str) -> dict[str, Any]:
         return self.api(
             f"/sessions/{session}/inputs/{operation_id()}",
             {"kind": "message", "text": message},
             method="PUT",
         )
 
-    def listen(self):
+    def listen(self) -> list[Any]:
         heard = []
         ready, stopped = threading.Event(), threading.Event()
         address = urllib.parse.urlsplit(self.app.base)
+        assert address.hostname is not None
         connection = http.client.HTTPConnection(
             address.hostname, address.port, timeout=30
         )
 
-        def consume():
+        def consume() -> None:
             try:
                 connection.request(
                     "GET",
@@ -319,7 +330,7 @@ class AgentsTests(unittest.TestCase):
         thread.start()
         self.assertTrue(ready.wait(timeout=5), "collection stream did not send ready")
 
-        def close():
+        def close() -> None:
             stopped.set()
             if connection.sock is not None:
                 connection.sock.shutdown(socket.SHUT_RDWR)
@@ -330,7 +341,7 @@ class AgentsTests(unittest.TestCase):
         self.addCleanup(close)
         return heard
 
-    def switch(self, parent, child, model):
+    def switch(self, parent: str, child: str, model: str) -> dict[str, Any]:
         output = self.execute(
             parent,
             "import json\n"
@@ -339,7 +350,7 @@ class AgentsTests(unittest.TestCase):
         )
         return json.loads(output)
 
-    def test_switch_idle_child_preserves_work_and_session_defaults(self):
+    def test_switch_idle_child_preserves_work_and_session_defaults(self) -> None:
         parent = self.app.session()
         old_model = f"fixture-alpha-{self.provider.route}"
         new_model = f"fixture-beta-{self.provider.route}"
@@ -361,7 +372,9 @@ class AgentsTests(unittest.TestCase):
         history = self.app.history(child)["items"]
         self.assertIn("model switched", json.dumps(history))
 
-    def test_switch_late_projection_failure_keeps_the_old_model_and_mails_parent(self):
+    def test_switch_late_projection_failure_keeps_the_old_model_and_mails_parent(
+        self,
+    ) -> None:
         parent = self.app.session()
         old_model = f"fixture-alpha-{self.provider.route}"
         new_model = f"fixture-beta-{self.provider.route}"
@@ -373,7 +386,7 @@ class AgentsTests(unittest.TestCase):
         answer = self.provider.script
         marker = "receive an opaque response before the switch"
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if request["model"] == old_model and fresh_prompt(request) == marker:
                 entered.set()
                 if not release.wait(timeout=30):
@@ -440,7 +453,9 @@ else:
         self.assertIn("not portable", output)
         self.assertFalse([r for r in self.provider.requests if r["model"] == new_model])
 
-    def test_switch_refuses_unknown_models_and_non_children_without_changes(self):
+    def test_switch_refuses_unknown_models_and_non_children_without_changes(
+        self,
+    ) -> None:
         parent = self.app.session()
         child = self.spawn(parent)["id"]
         unrelated = self.app.session()
@@ -470,7 +485,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         )
         self.assertNotIn("model switched", json.dumps(self.app.history(child)))
 
-    def test_spawn_task_and_unreviewed_forward(self):
+    def test_spawn_task_and_unreviewed_forward(self) -> None:
         parent = self.app.session()
         child = self.spawn(parent)
         self.assertEqual(
@@ -509,10 +524,12 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             ["coder"],
         )
 
-    def test_children_stopped_by_a_rate_limit_reach_the_parent_in_plain_words(self):
+    def test_children_stopped_by_a_rate_limit_reach_the_parent_in_plain_words(
+        self,
+    ) -> None:
         answer = self.provider.script
 
-        def limited(request):
+        def limited(request: dict[str, Any]) -> Reply:
             if "hit the limit" in latest_user(request):
                 message = "You exceeded your current quota " + operation_id()
                 return Reply(
@@ -547,7 +564,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             self.assertNotIn(raw, reports)
         self.app.idle(parent)
 
-    def test_a_child_or_peer_that_needs_sign_in_tells_its_starter(self):
+    def test_a_child_or_peer_that_needs_sign_in_tells_its_starter(self) -> None:
         # Every Claude account of the profile asks to be signed in again, so
         # no turn can begin and no provider ever answers.
         creds = self.app.home / "creds.json"
@@ -575,7 +592,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         )
         self.spawn(parent, "needy-child", task="child task", model=model)
 
-        def letters():
+        def letters() -> str:
             return "\n".join(set(self.asked('kind="unreviewed"')))
 
         wait_for(
@@ -589,10 +606,10 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.app.idle(parent)
         self.assertEqual(letters(), delivered)
 
-    def test_a_parent_holding_a_child_failure_does_not_read_idle(self):
+    def test_a_parent_holding_a_child_failure_does_not_read_idle(self) -> None:
         answer = self.provider.script
 
-        def limited(request):
+        def limited(request: dict[str, Any]) -> Reply:
             if "hit the limit" in latest_user(request):
                 return quota_error()
             return answer(request)
@@ -608,7 +625,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
 
     # exclusive: saves extensions.json
     @exclusive
-    def test_saved_subagent_limits_hold_for_the_next_child(self):
+    def test_saved_subagent_limits_hold_for_the_next_child(self) -> None:
         settings = self.app.home / "extensions.json"
         settings.write_text(
             json.dumps({"subagents": {"maxOpenChildren": 1, "maxDepth": 1}})
@@ -633,7 +650,9 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertEqual(self.snapshot(lineage[-1])["root_id"], parent)
 
     @exclusive
-    def test_mail_attribution_and_agent_card_survive_reconnect_and_restart(self):
+    def test_mail_attribution_and_agent_card_survive_reconnect_and_restart(
+        self,
+    ) -> None:
         parent = self.app.session()
         self.change(parent, {"name": "lead desk"})
         child = self.spawn(parent, task="map wake paths")["id"]
@@ -682,7 +701,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         answer = self.provider.script
         marker = "report bounded progress"
 
-        def progress(request):
+        def progress(request: dict[str, Any]) -> Reply:
             if fresh_prompt(request) == marker:
                 return python('await agents.progress("tracing delivery")')
             return answer(request)
@@ -750,7 +769,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             next(entry for entry in replayed if entry["id"] == followup["id"]), followup
         )
 
-    def test_spawning_or_deleting_a_child_keeps_the_parent_validator(self):
+    def test_spawning_or_deleting_a_child_keeps_the_parent_validator(self) -> None:
         """A family's membership is not its configuration: a client holding the
         configuration it displayed may still change the model after agents come
         and go."""
@@ -787,7 +806,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             self.assertEqual(response.headers["ETag"], edited)
             self.assertEqual(json.load(response)["model"], "changed-model")
 
-    def test_tree_snapshot_and_event_stream(self):
+    def test_tree_snapshot_and_event_stream(self) -> None:
         parent = self.app.session()
         heard = self.listen()
         child = self.spawn(parent)["id"]
@@ -826,7 +845,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             )
         )
 
-    def test_rename_keeps_family_address_and_reports_stream_event(self):
+    def test_rename_keeps_family_address_and_reports_stream_event(self) -> None:
         parent = self.app.session()
         child = self.spawn(parent)["id"]
         self.app.idle(child)
@@ -869,7 +888,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         )
         self.app.idle(parent)
 
-    def test_reply_and_external_id_mail(self):
+    def test_reply_and_external_id_mail(self) -> None:
         parent, radio = self.app.session(), self.app.session()
         child = self.spawn(parent)["id"]
         wait_for(lambda: self.asked('kind="unreviewed"'))
@@ -901,7 +920,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             ]
             self.assertEqual(len(delivered), 1)
 
-    def test_tree_deletion_and_renamed_workspace(self):
+    def test_tree_deletion_and_renamed_workspace(self) -> None:
         parent = self.app.session()
         child = self.spawn(parent)["id"]
         self.app.idle(child)
@@ -935,7 +954,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.addCleanup(release.set)
         answer = self.provider.script
 
-        def held(request):
+        def held(request: dict[str, Any]) -> Reply:
             if "hold subtree deletion" in latest_user(request):
                 entered.set()
                 release.wait(30)
@@ -976,7 +995,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertEqual(self.snapshot(radio)["name"], "radio desk")
 
     @exclusive
-    def test_subtree_deletion_reports_the_rows_a_failed_commit_leaves(self):
+    def test_subtree_deletion_reports_the_rows_a_failed_commit_leaves(self) -> None:
         parent = self.app.session()
         failed = self.spawn(parent, "failed")["id"]
         removed = self.spawn(parent, "removed")["id"]
@@ -1023,11 +1042,11 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertEqual(caught.exception.code, 412)
         self.assertEqual({row["id"] for row in self.family(parent)}, {parent, failed})
 
-    def _remove_deletion_failure(self):
+    def _remove_deletion_failure(self) -> None:
         with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
             db.execute("DROP TRIGGER IF EXISTS fail_observed_deletion")
 
-    def test_children_follow_a_workspace_move(self):
+    def test_children_follow_a_workspace_move(self) -> None:
         release = threading.Event()
         self.addCleanup(release.set)
         answer = self.provider.script
@@ -1037,7 +1056,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         probe_work_title = f"probe work {scope}"
         probe_vent_title = f"probe vent {scope}"
 
-        def held(request):
+        def held(request: dict[str, Any]) -> Reply:
             user = latest_user(request)
             # The child's report reaches its parent as mail that quotes the
             # task. Only the task itself is the child's turn; the parent has
@@ -1064,12 +1083,12 @@ for target, model in [({child!r}, 'no-such-switch-model'),
 
         self.provider.script = held
 
-        def work_titles(workspace):
+        def work_titles(workspace: Path | str) -> set[str]:
             query = urllib.parse.urlencode({"workspace": str(workspace), "limit": 200})
             page = self.api(f"/extensions/work/items?{query}")
             return {item["value"]["title"] for item in page["items"]}
 
-        def filed_vents():
+        def filed_vents() -> dict[str, dict[str, Any]]:
             page = self.api("/extensions/paperclips/items?limit=200")
             return {
                 item["value"]["title"]: item["value"]
@@ -1081,7 +1100,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         still = self.spawn(parent, "still")["id"]
         away = self.spawn(parent, "away")["id"]
 
-        def heard():
+        def heard() -> set[str]:
             return {
                 entry["mail"]["sender_session_id"]
                 for entry in self.app.history(parent)["items"]
@@ -1098,7 +1117,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         moved = Path(tempfile.mkdtemp(prefix="moved-", dir=self.app.root))
         self.assertEqual(self.move(parent, moved)["workspace"], str(moved))
 
-        def workspaces():
+        def workspaces() -> dict[str, str]:
             return {item["id"]: item["workspace"] for item in self.family(parent)}
 
         self.assertEqual(
@@ -1160,12 +1179,12 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         )
 
     @exclusive
-    def test_failed_deferred_workspace_application_survives_restart(self):
+    def test_failed_deferred_workspace_application_survives_restart(self) -> None:
         entered, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
         answer = self.provider.script
 
-        def held(request):
+        def held(request: dict[str, Any]) -> Reply:
             user = latest_user(request)
             if "deferred workspace hold" in user:
                 entered.set()
@@ -1190,7 +1209,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         release.set()
         self.app.idle(child)
 
-        def assert_pending():
+        def assert_pending() -> Any:
             snapshot = self.snapshot(child)
             self.assertEqual(snapshot["workspace"], str(self.app.workspace))
             change = snapshot["workspace_change"]
@@ -1212,7 +1231,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertIsNone(snapshot["workspace_change"])
         self.assertFalse((self.app.workspace / "restored-child-cwd").exists())
 
-    def test_a_closed_child_is_not_woken_by_a_job_that_finishes_later(self):
+    def test_a_closed_child_is_not_woken_by_a_job_that_finishes_later(self) -> None:
         calls = []
         answer = self.provider.script
         # The job reads a pipe until the test closes its writing end, so it is
@@ -1222,7 +1241,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         release = Path(tempfile.mkdtemp()) / "release"
         os.mkfifo(release)
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if "job kid" not in str(request["messages"]):
                 return answer(request)
             calls.append(request)
@@ -1256,7 +1275,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             len(calls), 2, f"a closed child took another turn: {calls[2:][:1]!r}"
         )
 
-    def test_qualified_and_inferred_cross_provider_models(self):
+    def test_qualified_and_inferred_cross_provider_models(self) -> None:
         parent = self.app.session()
         self.change(parent, {"name": "radio desk"})
         with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -1288,7 +1307,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
 
     # exclusive: writes the daemon-wide models.json catalog
     @exclusive
-    def test_generic_profile_lists_its_endpoints_catalog_models(self):
+    def test_generic_profile_lists_its_endpoints_catalog_models(self) -> None:
         parent = self.app.session()
         made = self.spawn(
             parent, "listed", "catalog task", f"{self.beta}/fixture-listed"
@@ -1298,7 +1317,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         )
         self.app.idle(made["id"])
 
-    def test_a_stalled_endpoint_never_stalls_the_daemon(self):
+    def test_a_stalled_endpoint_never_stalls_the_daemon(self) -> None:
         # Spawning a child lists provider models, and a generic profile asks its
         # endpoint. That ran inside the registry: an endpoint that never
         # answered held it for the whole listing, and every request waited.
@@ -1307,7 +1326,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         parent = self.app.session()
         answered, stop = [], threading.Event()
 
-        def probe():
+        def probe() -> None:
             for path in itertools.cycle(["/server", "/sessions"]):
                 if stop.is_set():
                     return
@@ -1352,12 +1371,12 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertEqual(len(self.stalled_connections), asked)
         self.app.idle(made["id"])
 
-    def test_request_to_missing_session_is_rejected(self):
+    def test_request_to_missing_session_is_rejected(self) -> None:
         session = self.app.session()
         marker = "missing request " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if fresh_prompt(request) == marker:
                 return python(
                     "try:\n"
@@ -1386,12 +1405,12 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertEqual(execution["status"], "ok", execution)
         self.assertEqual(execution["output"].strip(), "MailError")
 
-    def test_start_peer_and_role_are_visible_in_sessions(self):
+    def test_start_peer_and_role_are_visible_in_sessions(self) -> None:
         parent = self.app.session()
         marker = "start peer " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if fresh_prompt(request) == marker:
                 return python(
                     "peer = await agents.start("
@@ -1448,14 +1467,14 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         )
         self.assertEqual(self.snapshot(peer["id"])["role"], "verification")
 
-    def test_started_peer_unreviewed_forward_and_open_requests(self):
+    def test_started_peer_unreviewed_forward_and_open_requests(self) -> None:
         starter = self.app.session()
         task = "peer obligation task " + operation_id()
         answer = self.provider.script
         peer_open_sent = threading.Event()
         reviewed_sent = threading.Event()
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             latest = latest_user(request)
             if peer_open_sent.is_set() and task in latest:
                 return text("peer last words")
@@ -1607,7 +1626,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         marker = "wait for close " + operation_id()
         partial = "unfinished work that close must preserve"
 
-        def events():
+        def events() -> Iterator[dict[str, Any]]:
             yield {
                 "id": "close-stream",
                 "choices": [
@@ -1618,7 +1637,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             if not release.wait(30):
                 raise AssertionError("close did not release provider fixture")
 
-        def hold(request):
+        def hold(request: dict[str, Any]) -> Reply:
             if fresh_prompt(request) == marker:
                 return Reply("text", events=events())
             return answer(request)
@@ -1698,13 +1717,13 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertIn("True", self.execute(parent, "print(await child.close())"))
         self.assertFalse(alive(pid))
 
-    def test_root_request_reminds_and_forwards_unreviewed(self):
+    def test_root_request_reminds_and_forwards_unreviewed(self) -> None:
         sender = self.app.session()
         recipient = self.app.session()
         body = "plain root request " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if "You owe a reply to" in latest_user(request):
                 return text("root final words: " + body)
             return answer(request)
@@ -1719,7 +1738,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertIn("root final words: " + body, forwarded)
         self.assertEqual(len(self.asked("You owe a reply to")), 1)
 
-    def test_a_letter_that_needs_no_answer_ends_the_turn_quietly(self):
+    def test_a_letter_that_needs_no_answer_ends_the_turn_quietly(self) -> None:
         sender = self.app.session()
         recipient = self.app.session()
         quiet = "nothing to answer " + operation_id()
@@ -1727,7 +1746,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         quieted = "QUIETED " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             if last.get("role") == "tool" and quieted in str(last.get("content")):
                 return text("")
@@ -1738,7 +1757,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
                 return python(f"await no_reply('alias')\nprint({quieted!r})")
             return answer(request)
 
-        def heard(needle):
+        def heard(needle: str) -> list[dict[str, Any]]:
             return [
                 record
                 for record in self.provider.requests
@@ -1770,7 +1789,9 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertIn("(finished without writing anything)", forwarded)
         self.assertNotIn("answered: old words", forwarded)
 
-    def test_steering_mail_after_end_turn_resets_quiet_state_for_next_step(self):
+    def test_steering_mail_after_end_turn_resets_quiet_state_for_next_step(
+        self,
+    ) -> None:
         sender = self.app.session()
         recipient = self.app.session()
         trigger = "start quiet cell " + operation_id()
@@ -1782,7 +1803,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         release = self.app.root / f"release-{operation_id()}"
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             if last.get("role") == "tool" and step2_out in str(last.get("content")):
                 return text(final_reply)
@@ -1830,7 +1851,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         ]
         self.assertEqual(errors, [])
 
-    def test_crossed_request_neither_nags_nor_forwards_unreviewed(self):
+    def test_crossed_request_neither_nags_nor_forwards_unreviewed(self) -> None:
         parent = self.app.session()
         child_entered = self.app.root / f"crossed-entered-{operation_id()}"
         child_release = self.app.root / f"crossed-release-{operation_id()}"
@@ -1838,7 +1859,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         cross_question = "crossed question " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             user = latest_user(request)
             if last.get("role") == "tool" and "crossed-sent" in str(
@@ -1874,14 +1895,16 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         child_history = json.dumps(self.app.history(child["id"]))
         self.assertNotIn("finished without replying", child_history)
 
-    def test_child_waiting_on_live_job_suppresses_reminders_and_defers_unreviewed(self):
+    def test_child_waiting_on_live_job_suppresses_reminders_and_defers_unreviewed(
+        self,
+    ) -> None:
         parent = self.app.session()
         gate = self.app.root / f"job-gate-{operation_id()}"
         os.mkfifo(gate)
         task = "run gated job " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             user = latest_user(request)
             if last.get("role") == "tool" and "JOB_STARTED" in str(last.get("content")):
@@ -1917,11 +1940,11 @@ for target, model in [({child!r}, 'no-such-switch-model'),
 
 @exclusive_class
 class AgentsBackgroundCellTests(unittest.TestCase):
-    def setUp(self):
-        def answer(request):
+    def setUp(self) -> None:
+        def answer(request: dict[str, Any]) -> Reply:
             return text("answered: " + latest_user(request).splitlines()[-1])
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_CELL_BACKGROUND_SECONDS"] = "2"
 
         self.provider = Provider(answer)
@@ -1932,14 +1955,14 @@ class AgentsBackgroundCellTests(unittest.TestCase):
 
     def test_child_waiting_on_backgrounded_cell_suppresses_reminders_and_defers_unreviewed(  # noqa: E501
         self,
-    ):
+    ) -> None:
         parent = self.app.session()
         gate = self.app.root / f"cell-gate-{operation_id()}"
         entered = self.app.root / f"cell-entered-{operation_id()}"
         task = "run long cell " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             last = next(m for m in reversed(request["messages"]) if not is_note(m))
             user = latest_user(request)
             if last.get("role") == "tool":
@@ -1962,7 +1985,7 @@ class AgentsBackgroundCellTests(unittest.TestCase):
         spawn_prompt = "spawn celler " + operation_id()
         old_dispatch = dispatch
 
-        def spawn_dispatch(request):
+        def spawn_dispatch(request: dict[str, Any]) -> Reply:
             last = next(m for m in reversed(request["messages"]) if not is_note(m))
             user = latest_user(request)
             if last.get("role") == "tool" and "SPAWNED_CELLER" in str(

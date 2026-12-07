@@ -19,7 +19,7 @@ COLORS = [(225, 30, 30), (25, 215, 50), (30, 45, 230), (220, 205, 25)]
 
 
 class NormalizeHeicTests(unittest.TestCase):
-    def test_rotated_tiled_still_keeps_the_full_frame(self):
+    def test_rotated_tiled_still_keeps_the_full_frame(self) -> None:
         # The 2176x1152 scene was encoded with heif-enc --cut-tiles 512 --rotate-cw 90.
         fixture = Path(__file__).parent / "fixtures/rotated-grid.heic"
         with tempfile.TemporaryDirectory() as directory:
@@ -52,8 +52,13 @@ class NormalizeHeicTests(unittest.TestCase):
         primary_last=st.booleans(),
     )
     def test_primary_still_keeps_display_orientation_and_scale(
-        self, width, height, orientation, primary_last
-    ):
+        self,
+        width: int,
+        height: int,
+        orientation: int,
+        *,
+        primary_last: bool,
+    ) -> None:
         register_heif_opener()
         quadrants = Image.new("RGB", (2, 2))
         quadrants.putdata(COLORS)

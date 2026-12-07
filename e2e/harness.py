@@ -66,8 +66,9 @@ import time
 import urllib.error
 import urllib.parse
 import uuid
+from collections.abc import Callable, Generator, Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Never, Self, cast
 
 import fake_provider
 from fake_provider import Reply, error, python, quota_error, text  # noqa: F401
@@ -109,10 +110,10 @@ PROVIDER_ENVIRONMENT = (
 )
 # Extension settings that keep a daemon off the network: the models catalog
 # never refreshes by itself and the model facts fetch no remote copy.
-OFFLINE = {"models": {"refreshHours": 0}, "modelFacts": {"url": None}}
+OFFLINE: dict[str, Any] = {"models": {"refreshHours": 0}, "modelFacts": {"url": None}}
 
 
-def operation_id(timestamp=None):
+def operation_id(timestamp: int | None = None) -> str:
     """Generate one UUIDv7 action identity, optionally at a fixture time."""
     milliseconds = int(time.time() * 1000) if timestamp is None else timestamp
     bits = (milliseconds << 80) | (7 << 76) | secrets.randbits(76)
@@ -120,15 +121,15 @@ def operation_id(timestamp=None):
     return str(uuid.UUID(int=bits))
 
 
-def exclusive(target):
+def exclusive[T](target: T) -> T:
     """Run the test, or every test of the class, on a daemon of its own that
     boots after the fixture's prepare step and is discarded afterwards: it may
     change global settings or restart the daemon."""
-    target._e2e_exclusive = True
+    setattr(target, "_e2e_exclusive", True)  # noqa: B010
     return target
 
 
-def daemon_resource(name, make):
+def daemon_resource[T](name: str, make: Callable[[], T]) -> T:
     """The resource ``make()`` built for this test's private daemon, such as a
     fake server whose address a prepare step writes into its settings: the
     tests that take turns on one daemon share it, and it closes, if it can,
@@ -141,19 +142,19 @@ def daemon_resource(name, make):
         return daemon.resources[name]
 
 
-def exclusive_class(target):
+def exclusive_class[T](target: T) -> T:
     """Run the class's tests one after another on private daemons they share:
     each test needs the daemon to itself (it reads the active provider or
     every session), but its prepare step sets what the first test's did. A
     test that restarts the daemon, changes a global settings file, or fails
     hands the next test a fresh daemon; one that is @exclusive gets its own."""
-    target._e2e_class_daemon = True
+    setattr(target, "_e2e_class_daemon", True)  # noqa: B010
     return target
 
 
 _daemons: list[Daemon] = []
 # The launcher of this run's daemon build; see snapshot_daemon().
-_executable = None
+_executable: str | None = None
 _daemons_lock = threading.RLock()
 _current = threading.local()
 daemon_boots = 0
@@ -171,7 +172,7 @@ class Provider(fake_provider.Provider):
     """A scripted model the running test owns: the runner releases its route once the
     test's sessions stop."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         getattr(_current, "providers", []).append(self)
 
@@ -179,15 +180,15 @@ class Provider(fake_provider.Provider):
 class _Connection(http.client.HTTPConnection):
     """A daemon connection that notes when it can carry the next request."""
 
-    def __init__(self, port, token):
+    def __init__(self, port: int, token: str) -> None:
         super().__init__("127.0.0.1", port, timeout=REQUEST_SECONDS)
         self.token = token
         self.response_class = _Response
         self.used_at = time.monotonic()
         self.reusable = True
-        self.response = None
+        self.response: _Response | None = None
 
-    def idle(self):
+    def idle(self) -> bool:
         """Whether the next request may go out on this connection: its last
         response is done with and the daemon has not dropped it yet."""
         return (
@@ -202,16 +203,18 @@ class _Response(http.client.HTTPResponse):
     """Closing drains a short unread body so the connection can be reused;
     an event stream or a long body gives the connection up instead."""
 
-    connection = None
+    connection: _Connection | None = None
 
-    def close(self):
+    def close(self) -> None:
         if self.headers is None:
             # begin() died before any status line: there is no body to drain,
             # and reading headers here would mask the error that stopped it.
             super().close()
             return
         connection = self.connection
-        streaming = self.getheader("content-type", "").startswith("text/event-stream")
+        streaming = (self.getheader("content-type", "") or "").startswith(
+            "text/event-stream"
+        )
         if connection is not None and streaming:
             connection.reusable = False
         if connection is not None and not self.isclosed():
@@ -229,7 +232,7 @@ class _Response(http.client.HTTPResponse):
                 connection.close()
 
 
-def log_tail(path, offset=0):
+def log_tail(path: Path, offset: int = 0) -> str:
     try:
         with path.open("rb") as log:
             log.seek(0, os.SEEK_END)
@@ -244,7 +247,9 @@ class Daemon:
     tests that each keep to their own provider profile; any other serves one
     test, which may change its global state or restart it."""
 
-    def __init__(self, name, *, concurrent=False, serial=False):
+    def __init__(
+        self, name: str, *, concurrent: bool = False, serial: bool = False
+    ) -> None:
         if not hasattr(sys.modules["__main__"], "__file__"):
             # A daemon lives until the process that booted it exits, which a
             # long-lived interpreter or agent kernel never does.
@@ -256,9 +261,9 @@ class Daemon:
         self.serial = serial
         # Whether a serial daemon must not serve another test.
         self.spent = False
-        self._settings = None
+        self._settings: dict[str, Any] | None = None
         # What daemon_resource built for this daemon's tests, by name.
-        self.resources = {}
+        self.resources: dict[str, Any] = {}
         self.lock = threading.RLock()
         # Resolved, so a path the daemon reports through a symlink (macOS /tmp) matches.
         self.root = Path(tempfile.mkdtemp(prefix=f"{name}-")).resolve()
@@ -313,25 +318,25 @@ class Daemon:
             self.env[name] = value
         # A (soft, hard) open-file limit the CLI, and so the daemon it boots,
         # starts under; None passes on the test process's own.
-        self.open_files = None
+        self.open_files: tuple[int, int] | None = None
         # The environment before any fixture prepared it, and as it booted.
         self.pristine_env = dict(self.env)
         self.booted_env = dict(self.env)
-        self.connection = None
-        self.base = None
-        self._pid = None
+        self.connection: Any = None
+        self.base: Any = None
+        self._pid: int | None = None
         self._local = threading.local()
-        self.boot_action = None
-        self._launchers = []
-        self._commands = []
+        self.boot_action: Callable[[Daemon], Any] | None = None
+        self._launchers: list[subprocess.Popen[bytes]] = []
+        self._commands: list[subprocess.Popen[Any]] = []
         with _daemons_lock:
             _daemons.append(self)
 
     @property
-    def booted(self):
+    def booted(self) -> bool:
         return self._pid is not None
 
-    def boot(self):
+    def boot(self) -> None:
         """Start the daemon; the first fixture boots it after its prepare."""
         global boot_seconds
         extensions = self.home / "extensions.json"
@@ -347,11 +352,11 @@ class Daemon:
         self.booted_env = dict(self.env)
         self._settings = self.settings()
 
-    def settings(self):
+    def settings(self) -> dict[str, Any]:
         """The global settings a test may change, by file name. Left out are
         config.json, which every fixture writes for itself, and the model
         catalogs and model facts the daemon refreshes on its own."""
-        settings = {}
+        settings: dict[str, Any] = {}
         for path in self.home.glob("*.json"):
             if path.name in ("config.json", "daemon.json", "model-facts-remote.json"):
                 continue
@@ -363,14 +368,14 @@ class Daemon:
                 settings[path.name] = None
         return settings
 
-    def family_revision(self, session_id):
+    def family_revision(self, session_id: str) -> Any:
         """The family revision a workspace move or subtree deletion is
         conditional on. The configuration resource carries none; the session
         representation does."""
         with self.api(f"/sessions/{session_id}?tail=0") as response:
             return json.load(response)["family_revision"]
 
-    def delete_tree(self, session):
+    def delete_tree(self, session: str) -> dict[str, Any] | None:
         """Delete a session and its descendants; the outcome, or None when the
         session is already gone."""
         try:
@@ -389,7 +394,7 @@ class Daemon:
                 return None
             raise
 
-    def reuse(self):
+    def reuse(self) -> None:
         """Let a serial daemon serve its next test: stop the finished test's
         sessions and commands, put back the environment it booted with, and
         give the daemon up when the test changed its settings or process."""
@@ -417,7 +422,7 @@ class Daemon:
         if settings != self._settings:
             self.spent = True
 
-    def start_launcher(self):
+    def start_launcher(self) -> subprocess.Popen[bytes]:
         """Run the real launcher directly, retaining its log and process owner."""
         with (self.home / "daemon.log").open("ab") as log:
             process = subprocess.Popen(
@@ -433,7 +438,7 @@ class Daemon:
         threading.Thread(target=process.wait, daemon=True).start()
         return process
 
-    def await_ready(self, timeout=20):
+    def await_ready(self, timeout: float = 20) -> None:
         """Adopt the published endpoint once its authenticated API answers."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -447,7 +452,7 @@ class Daemon:
             time.sleep(0.02)
         self._fail("launcher did not publish an authenticated endpoint")
 
-    def start_cli(self, *args, **streams):
+    def start_cli(self, *args: str, **streams: Any) -> subprocess.Popen[Any]:
         """Start a CLI command whose input or cancellation the fixture controls."""
         process = subprocess.Popen(
             [self.env.get("ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo")), *args],
@@ -458,7 +463,7 @@ class Daemon:
         self._commands.append(process)
         return process
 
-    def _refresh(self):
+    def _refresh(self) -> None:
         global daemon_boots
         self.connection = json.loads((self.home / "daemon.json").read_text())
         self.base = f"http://127.0.0.1:{self.connection['port']}"
@@ -470,7 +475,9 @@ class Daemon:
             with _daemons_lock:
                 daemon_boots += 1
 
-    def restart(self, *, crash=False, prepare=None):
+    def restart(
+        self, *, crash: bool = False, prepare: Callable[[], Any] | None = None
+    ) -> None:
         """Replace the daemon under the same home, preparing storage between."""
         global restart_seconds
         started = time.monotonic()
@@ -492,7 +499,7 @@ class Daemon:
         with _daemons_lock:
             restart_seconds += time.monotonic() - started
 
-    def _stop(self, timeout):
+    def _stop(self, timeout: float) -> bool:
         try:
             with self.api("/server") as response:
                 instance_id = json.load(response)["instance_id"]
@@ -507,15 +514,15 @@ class Daemon:
             pass
         return self._gone(timeout)
 
-    def _gone(self, timeout):
+    def _gone(self, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
-        while alive(self._pid):
+        while self._pid is not None and alive(self._pid):
             if time.monotonic() > deadline:
                 return False
             time.sleep(0.05)
         return True
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """Stop the daemon, killing it if it will not stop, and drop the home."""
         with self.lock:
             # A failed CLI boot may already have launched this private home's daemon.
@@ -546,23 +553,23 @@ class Daemon:
             if self in _daemons:
                 _daemons.remove(self)
 
-    def kill(self):
+    def kill(self) -> None:
         """SIGKILL the daemon without waiting for its lock, even mid-stop."""
         pid = self._pid
         if pid is not None:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
 
-    def discard(self):
+    def discard(self) -> None:
         """Discard a finished test's daemon before its worker admits another."""
         self.kill()
         self.shutdown()
 
-    def _fail(self, message):
+    def _fail(self, message: str) -> Never:
         tail = log_tail(self.home / "daemon.log")
         raise AssertionError(message + ("\n" + tail if tail else ""))
 
-    def _connection(self):
+    def _connection(self) -> _Connection:
         connection = getattr(self._local, "connection", None)
         assert self.connection is not None
         port, token = self.connection["port"], self.connection["token"]
@@ -577,7 +584,14 @@ class Daemon:
             connection = self._local.connection = _Connection(port, token)
         return connection
 
-    def api(self, path, body=None, *, method=None, headers=None):
+    def api(
+        self,
+        path: str,
+        body: Any = None,
+        *,
+        method: str | None = None,
+        headers: dict[str, Any] | None = None,
+    ) -> http.client.HTTPResponse:
         """One daemon request over this thread's kept-alive connection. A
         socket per request, polled at test speed, leaves thousands of ports in
         TIME_WAIT; the host runs out and unrelated connections fail."""
@@ -604,7 +618,7 @@ class Daemon:
                     **(headers or {}),
                 },
             )
-            response = connection.getresponse()
+            response = cast("_Response", connection.getresponse())
         except BaseException:
             connection.close()
             raise
@@ -625,7 +639,7 @@ class Daemon:
             io.BytesIO(payload),
         )
 
-    def cli(self, *args):
+    def cli(self, *args: str) -> str:
         command = [self.env.get("ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo")), *args]
         if self.open_files:
             command = [
@@ -647,7 +661,7 @@ class Daemon:
             self._fail(result.stdout + result.stderr)
         return result.stdout
 
-    def install_shared_features(self):
+    def install_shared_features(self) -> None:
         """Enable the additive global gateways concurrent tests rely on, once,
         before they start: none of them may change global state itself."""
         settings = json.loads((self.home / "extensions.json").read_text())
@@ -671,7 +685,7 @@ resource.setrlimit(resource.RLIMIT_NOFILE, (int(sys.argv[1]), int(sys.argv[2])))
 os.execv(sys.argv[3], sys.argv[3:])"""
 
 
-def system_prompt(request):
+def system_prompt(request: dict[str, Any]) -> str:
     """The system prompt a recorded provider request carries: the developer
     message that opens a Responses input, or the system message that opens
     Chat Completions messages. Empty when the request has none."""
@@ -683,14 +697,14 @@ def system_prompt(request):
     return ""
 
 
-def conversation(request):
+def conversation(request: dict[str, Any]) -> list[dict[str, Any]]:
     """A recorded provider request's conversation items, after the system
     prompt that opens them."""
     items = request.get("input", request.get("messages", []))
     return items[1:] if system_prompt(request) else items
 
 
-def latest_user(request):
+def latest_user(request: dict[str, Any]) -> Any:
     """Return the last user's content without its leading UTC timestamp."""
     messages = request.get("messages", request.get("input", []))
     return next(
@@ -703,14 +717,14 @@ def latest_user(request):
     )
 
 
-def mcp_operations(request):
+def mcp_operations(request: dict[str, Any]) -> list[str]:
     """The `server/operation` names a request's MCP context lists, read the
     way the model reads it: an extension's latest `<extension-context>` block
     stands (a capability note supersedes the pinned one) unless a note says
     its context was removed. Every MCP server, configured or an editor's, is
     reached from Python, never as a model tool."""
 
-    def strings(value):
+    def strings(value: Any) -> Iterator[str]:
         if isinstance(value, str):
             yield value
         elif isinstance(value, (dict, list)):
@@ -722,7 +736,7 @@ def mcp_operations(request):
         r"|Context removed: ([^.\s]+)\.",
         re.S,
     )
-    blocks = {}
+    blocks: dict[str, dict[str, list[str]]] = {}
     texts = [system_prompt(request)]
     texts += strings(request.get("input", request.get("messages", [])))
     for value in texts:
@@ -730,7 +744,7 @@ def mcp_operations(request):
             if match.group(3):
                 blocks.pop(match.group(3), None)
                 continue
-            servers = {}
+            servers: dict[str, list[str]] = {}
             for line in match.group(2).split("\n"):
                 try:
                     entry = json.loads(line)
@@ -751,7 +765,7 @@ def mcp_operations(request):
     )
 
 
-def mcp_call(operation, **arguments):
+def mcp_call(operation: str, **arguments: Any) -> Reply:
     """A cell that calls one MCP operation and prints its result as JSON, the
     way a model reaches any MCP server."""
     return python(
@@ -759,7 +773,7 @@ def mcp_call(operation, **arguments):
     )
 
 
-def cell_result(raw):
+def cell_result(raw: str) -> dict[str, Any]:
     """A python call's result as the model reads it: the JSON line, with
     `output` set to the printed text after it. A call that could not run is
     one JSON object."""
@@ -769,7 +783,7 @@ def cell_result(raw):
     return result
 
 
-def cell_output(raw):
+def cell_output(raw: str) -> str:
     """What a python call's output printed."""
     return cell_result(raw)["output"]
 
@@ -777,7 +791,7 @@ def cell_output(raw):
 _TIMESTAMP_LINE = re.compile(r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\]\n")
 
 
-def strip_timestamp(text):
+def strip_timestamp(text: Any) -> Any:
     return _TIMESTAMP_LINE.sub("", text, count=1) if isinstance(text, str) else text
 
 
@@ -786,24 +800,24 @@ def strip_timestamp(text):
 _NOTE_OPEN = re.compile(r"<system-(?:note|notice)[ >]")
 
 
-def has_note(text):
+def has_note(text: str) -> bool:
     """Whether text holds a daemon note or notice anywhere."""
     return _NOTE_OPEN.search(text) is not None
 
 
-def before_note(text):
+def before_note(text: str) -> str:
     """text up to its first daemon note or notice, which rides after it."""
     return _NOTE_OPEN.split(text, maxsplit=1)[0]
 
 
-def notes_in(text):
+def notes_in(text: str) -> list[str]:
     """Each daemon note or notice in text, from its tag to the first close."""
     return re.findall(
         r"<system-(?:note|notice)[ >].*?</system-(?:note|notice)>", text, re.DOTALL
     )
 
 
-def prompt_text(request):
+def prompt_text(request: dict[str, Any]) -> str:
     """The last user's text without its leading UTC timestamp or a trailing
     daemon note or notice: one (a restore after a kernel release, a switch)
     rides on the user turn, and a scripted provider keyed on the prompt must
@@ -820,7 +834,7 @@ def prompt_text(request):
     )
 
 
-def fresh_prompt(request):
+def fresh_prompt(request: dict[str, Any]) -> str:
     """prompt_text while the model has not answered it yet: only daemon notes
     follow the prompt. Empty after a cell's result or the model's reply, so a
     scripted reply keyed on the prompt runs once, even when a note sent on its
@@ -832,7 +846,7 @@ def fresh_prompt(request):
     return ""
 
 
-def is_note(item):
+def is_note(item: dict[str, Any]) -> bool:
     """Whether a request item is a daemon note or notice sent on its own."""
     return (
         item.get("role") == "user"
@@ -840,7 +854,7 @@ def is_note(item):
     )
 
 
-def turn_notes(request):
+def turn_notes(request: dict[str, Any]) -> list[str]:
     """The daemon notes of the last prompt's turn: those queued ahead of the
     prompt that the turn opened with, those riding on it, and those sent after
     a cell's result, such as the one a kernel's arrival leaves."""
@@ -861,7 +875,7 @@ def turn_notes(request):
     ]
 
 
-def wait_until(condition, seconds, message):
+def wait_until(condition: Callable[[], Any], seconds: float, message: str) -> Any:
     """Return the condition's first truthy value, polled until `seconds` pass."""
     # Checked after every sleep: a waiter that runs again only past its
     # deadline still sees a condition met while it waited.
@@ -873,7 +887,7 @@ def wait_until(condition, seconds, message):
     return value
 
 
-def stored_with(home, value):
+def stored_with(home: str | os.PathLike[str], value: str) -> list[str]:
     """Files under the daemon's home that hold `value`. The daemon keeps
     writing (kernel bundles land in a temporary copy that is renamed), so an
     entry that disappears during the walk is skipped; unreadable files
@@ -891,7 +905,7 @@ def stored_with(home, value):
     return found
 
 
-def release_fifo(path):
+def release_fifo(path: str | os.PathLike[str]) -> bool:
     """Let a job blocked reading one byte from the fifo at `path` go on. True
     once a reader had it open and got its byte; False while none has it open
     yet, so callers retry: `wait_until(lambda: release_fifo(gate), ...)`.
@@ -947,7 +961,7 @@ with patch("urllib.request.urlopen", build_opener(release()).open):
 """
 
 
-def alive(pid):
+def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -955,7 +969,7 @@ def alive(pid):
     return True
 
 
-def snapshot_daemon():
+def snapshot_daemon() -> None:
     """Compile the daemon once for the run and boot every test daemon from a
     copy, not through `gleam run` (see test/snapshot-daemon.sh). test.sh
     snapshots once for every suite and passes it as ALBEDO_TEST_DAEMON."""
@@ -982,7 +996,7 @@ def snapshot_daemon():
     _executable = result.stdout.strip()
 
 
-def current_daemon():
+def current_daemon() -> Daemon:
     """The daemon the runner gave this thread."""
     daemon = getattr(_current, "daemon", None)
     if daemon is None:
@@ -990,7 +1004,7 @@ def current_daemon():
     return daemon
 
 
-def peer_daemon(name, prepare=None):
+def peer_daemon(name: str, prepare: Callable[[Daemon], Any] | None = None) -> Daemon:
     """Boot and return a second daemon the running test owns, such as the
     target of a move: a private home on the run's daemon snapshot, offline,
     without a standby, stopping with this process. ``prepare(daemon)`` runs
@@ -1005,7 +1019,7 @@ def peer_daemon(name, prepare=None):
     return peer
 
 
-def failure_log(daemon, offset):
+def failure_log(daemon: Daemon, offset: int) -> str:
     """The daemon's log from offset on, then each peer's, read before
     teardown removes their homes."""
     tails = [log_tail(daemon.home / "daemon.log", offset)]
@@ -1017,7 +1031,7 @@ def failure_log(daemon, offset):
 
 
 @contextlib.contextmanager
-def on_daemon(daemon):
+def on_daemon(daemon: Daemon) -> Generator[Daemon]:
     """Run fixtures created on this thread against daemon."""
     previous = getattr(_current, "daemon", None)
     _current.daemon = daemon
@@ -1033,7 +1047,7 @@ def on_daemon(daemon):
         _current.peers = []
 
 
-def finish_test():
+def finish_test() -> None:
     """Stop owned session trees before releasing their scripted providers."""
     daemon = current_daemon()
     failures = []
@@ -1067,7 +1081,7 @@ def finish_test():
         raise ExceptionGroup("fixture teardown failed", failures)
 
 
-def shutdown():
+def shutdown() -> None:
     """Stop every daemon, then the provider server."""
     # The run is over and no test watches these daemons stop, so none is
     # drained: a graceful stop sits out OTP's one-second pause for buffered
@@ -1081,7 +1095,7 @@ def shutdown():
     fake_provider.close()
 
 
-def stop_standbys():
+def stop_standbys() -> None:
     """Kill the run's standbys; each would also end with this process."""
     for record in STANDBY_DIR.glob("*.json"):
         try:
@@ -1100,7 +1114,7 @@ def stop_standbys():
 atexit.register(shutdown)
 
 
-def _write_config(path, value):
+def _write_config(path: Path, value: Any) -> None:
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
         json.dump(value, output)
         temporary = output.name
@@ -1112,20 +1126,20 @@ class Albedo:
 
     def __init__(
         self,
-        provider: Provider | None = None,
+        provider: fake_provider.Provider | None = None,
         *,
-        protocol="chat_completions",
-        providers=None,
-        prepare=None,
-    ):
+        protocol: str = "chat_completions",
+        providers: dict[str, Any] | None = None,
+        prepare: Callable[[Albedo], Any] | None = None,
+    ) -> None:
         self.provider = provider or Provider(lambda _request: text("ok"))
         self._owns_provider = provider is None
         self.protocol = protocol
         self.providers = providers
         self.prepare = prepare
-        self._sessions = set()
+        self._sessions: set[str] = set()
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         self.daemon = daemon = current_daemon()
         with daemon.lock:
             self.root, self.home, self.env = daemon.root, daemon.home, daemon.env
@@ -1198,32 +1212,41 @@ class Albedo:
             return self
 
     @property
-    def connection(self):
+    def connection(self) -> Any:
         return self.daemon.connection
 
     @property
-    def base(self):
+    def base(self) -> Any:
         return self.daemon.base
 
-    def restart(self, *, crash=False, prepare=None):
+    def restart(
+        self, *, crash: bool = False, prepare: Callable[[Albedo], Any] | None = None
+    ) -> None:
         """Restart the daemon; optionally prepare offline storage fixtures."""
         self.daemon.restart(
             crash=crash, prepare=None if prepare is None else lambda: prepare(self)
         )
 
-    def _fail(self, message):
+    def _fail(self, message: str) -> Never:
         self.daemon._fail(message)
 
-    def api(self, path, body=None, *, method=None, headers=None):
+    def api(
+        self,
+        path: str,
+        body: Any = None,
+        *,
+        method: str | None = None,
+        headers: dict[str, Any] | None = None,
+    ) -> http.client.HTTPResponse:
         response = self.daemon.api(path, body, method=method, headers=headers)
         if method == "PUT" and isinstance(body, dict) and body.get("kind") == "new":
             self._sessions.add(path.split("?")[0].rsplit("/", 1)[-1])
         return response
 
-    def cli(self, *args):
+    def cli(self, *args: str) -> str:
         return self.daemon.cli(*args)
 
-    def write_extensions(self, settings):
+    def write_extensions(self, settings: dict[str, Any]) -> None:
         """Replace extensions.json, keeping the daemon offline in whatever
         catalog settings leave out."""
         merged = {
@@ -1234,7 +1257,7 @@ class Albedo:
         }
         (self.home / "extensions.json").write_text(json.dumps(merged))
 
-    def store_secrets(self, section, value):
+    def store_secrets(self, section: str, value: Any) -> None:
         """Replaces one creds.json section, where the daemon keeps every secret."""
         path = self.home / "creds.json"
         creds = json.loads(path.read_text()) if path.exists() else {}
@@ -1242,7 +1265,9 @@ class Albedo:
         path.write_text(json.dumps(creds))
         path.chmod(0o600)
 
-    def session(self, workspace=None, *, name=None):
+    def session(
+        self, workspace: str | Path | None = None, *, name: str | None = None
+    ) -> str:
         session_id = operation_id()
         with self.api(
             f"/sessions/{session_id}",
@@ -1260,7 +1285,9 @@ class Albedo:
         assert created["provider_profile"] == self.profile, created
         return session_id
 
-    def patch_session(self, session_id, body, *, etag=None):
+    def patch_session(
+        self, session_id: str, body: dict[str, Any], *, etag: str | None = None
+    ) -> tuple[Any, Any]:
         route = f"/sessions/{session_id}/configuration"
         if etag is None:
             with self.api(route) as response:
@@ -1271,7 +1298,14 @@ class Albedo:
         ) as response:
             return json.load(response), response.headers["ETag"]
 
-    def compact(self, session_id, intent=None, *, action_id=None, headers=None):
+    def compact(
+        self,
+        session_id: str,
+        intent: dict[str, Any] | None = None,
+        *,
+        action_id: str | None = None,
+        headers: dict[str, Any] | None = None,
+    ) -> Any:
         """Wait for an identified compaction while preserving its receipt identity."""
         route = f"/sessions/{session_id}/compactions/{action_id or operation_id()}"
         with self.api(route, intent or {}, method="PUT", headers=headers) as response:
@@ -1286,14 +1320,14 @@ class Albedo:
         assert receipt["state"] == "completed", receipt
         return receipt["result"]
 
-    def prompt(self, session_id, content):
+    def prompt(self, session_id: str, content: str) -> http.client.HTTPResponse:
         return self.api(
             f"/sessions/{session_id}/inputs/{operation_id()}",
             {"kind": "message", "text": content},
             method="PUT",
         )
 
-    def idle(self, session_id, timeout=30):
+    def idle(self, session_id: str, timeout: float = 30) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
         snapshot = None
         while time.monotonic() < deadline:
@@ -1313,8 +1347,14 @@ class Albedo:
             time.sleep(0.05)
         self._fail(f"session did not settle: {snapshot}")
 
-    def stream_page(self, session_id, after=None, *, tail=None):
-        query = {}
+    def stream_page(
+        self,
+        session_id: str,
+        after: dict[str, Any] | None = None,
+        *,
+        tail: int | None = None,
+    ) -> dict[str, Any]:
+        query: dict[str, Any] = {}
         if after is not None:
             query = {
                 "after_generation": after["generation"],
@@ -1332,20 +1372,20 @@ class Albedo:
                     return json.loads(line[6:])
         self._fail("stream closed before its first batch")
 
-    def history(self, session_id):
+    def history(self, session_id: str) -> dict[str, Any]:
         with self.api(f"/sessions/{session_id}/history") as response:
             return json.load(response)
 
-    def family_revision(self, session_id):
+    def family_revision(self, session_id: str) -> Any:
         return self.daemon.family_revision(session_id)
 
-    def delete_tree(self, session):
+    def delete_tree(self, session: str) -> dict[str, Any] | None:
         return self.daemon.delete_tree(session)
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         failures = []
 
-        def delete(roots):
+        def delete(roots: Iterable[str]) -> None:
             for session in roots:
                 try:
                     outcome = self.delete_tree(session)
@@ -1364,11 +1404,11 @@ class Albedo:
             raise ExceptionGroup("session teardown failed", failures)
         shutil.rmtree(self.workspace, ignore_errors=True)
 
-    def _workspace_roots(self):
+    def _workspace_roots(self) -> list[str]:
         query = urllib.parse.urlencode({"workspace": str(self.workspace), "limit": 100})
         with self.api(f"/sessions?{query}") as response:
             return [item["id"] for item in json.load(response)["items"]]
 
-    def __exit__(self, *_exc):
+    def __exit__(self, *_exc: Any) -> None:
         if self._owns_provider:
             self.provider.close()

@@ -10,7 +10,7 @@ from inspect_support import Inspection
 
 @exclusive_class
 class KernelSpareTests(unittest.TestCase):
-    def test_unused_spares_end_on_stop_and_owner_death(self):
+    def test_unused_spares_end_on_stop_and_owner_death(self) -> None:
         with Albedo(prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")) as app:
             probe = Inspection(
                 app, Path(__file__).with_name("albedo_kernel_spare_probe.erl")
@@ -19,7 +19,7 @@ class KernelSpareTests(unittest.TestCase):
 
     def test_a_spare_that_cannot_be_stopped_fails_the_open_without_leaking_its_kernel(
         self,
-    ):
+    ) -> None:
         with Albedo(prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")) as app:
             session = app.session()
             probe = Inspection(

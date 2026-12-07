@@ -13,6 +13,7 @@ from typing import Any
 from harness import (
     Albedo,
     Provider,
+    Reply,
     cell_output,
     exclusive,
     mcp_call,
@@ -27,8 +28,8 @@ SERVER = Path(__file__).with_name("fake_mcp_server.py")
 # exclusive: fixture configures global MCP servers
 @exclusive
 class McpSocketTests(unittest.TestCase):
-    def setUp(self):
-        def script(request):
+    def setUp(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             answered = any(
                 item.get("type") == "function_call_output" for item in request["input"]
             )
@@ -45,7 +46,7 @@ class McpSocketTests(unittest.TestCase):
         self.control = Path(self.directory.name) / "control"
         self.control.mkdir()
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             path = app.home / "extensions.json"
             settings: dict[str, Any] = (
                 json.loads(path.read_text())
@@ -61,7 +62,7 @@ class McpSocketTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def serve(self):
+    def serve(self) -> subprocess.Popen[bytes]:
         server = subprocess.Popen(
             [sys.executable, str(SERVER), "--socket", self.path],
             env={**os.environ, "FAKE_MCP_CONTROL": str(self.control)},
@@ -71,7 +72,7 @@ class McpSocketTests(unittest.TestCase):
         wait_until(lambda: os.path.exists(self.path), 10, "the server never listened")
         return server
 
-    def session(self):
+    def session(self) -> str:
         session = self.app.session()
         route = f"/sessions/{session}/configuration"
         with self.app.api(route) as response:
@@ -85,13 +86,13 @@ class McpSocketTests(unittest.TestCase):
         ).close()
         return session
 
-    def turn(self, session):
+    def turn(self, session: str) -> list[dict[str, Any]]:
         before = len(self.provider.requests)
         self.app.prompt(session, "call the tool").close()
         self.app.idle(session, timeout=60)
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    def echoed(self, requests):
+    def echoed(self, requests: list[dict[str, Any]]) -> dict[str, Any]:
         outputs = [
             item["output"]
             for request in requests
@@ -100,7 +101,7 @@ class McpSocketTests(unittest.TestCase):
         ]
         return json.loads(json.loads(cell_output(outputs[-1]))["content"][0]["text"])
 
-    def test_two_sessions_call_one_running_server(self):
+    def test_two_sessions_call_one_running_server(self) -> None:
         server = self.serve()
         first, second = self.session(), self.session()
         self.assertEqual(self.echoed(self.turn(first))["echoed"], "over the socket")
@@ -111,7 +112,7 @@ class McpSocketTests(unittest.TestCase):
         seen = (self.control / "seen").read_text().splitlines()
         self.assertGreaterEqual(seen.count("tools/call"), 2)
 
-    def test_a_server_that_starts_later_is_found_by_the_next_session(self):
+    def test_a_server_that_starts_later_is_found_by_the_next_session(self) -> None:
         # Nothing listens yet: the session opens without the server.
         absent = self.session()
         requests = self.turn(absent)

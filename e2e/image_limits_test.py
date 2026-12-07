@@ -15,12 +15,14 @@ import urllib.error
 import uuid
 import zlib
 from pathlib import Path
+from typing import Any
 
 import harness
 from harness import (
     LOOPBACK_REMOTE,
     Albedo,
     Provider,
+    Reply,
     exclusive,
     operation_id,
     python,
@@ -32,8 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from albedo_capture import image_size
 
 
-def png(width, height, metadata=b""):
-    def chunk(kind, data):
+def png(width: int, height: int, metadata: bytes = b"") -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
         body = kind + data
         return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
 
@@ -51,7 +53,7 @@ WIDE = png(1200, 10)
 WIDE_DATA = base64.b64encode(WIDE).decode()
 
 
-def pictures(parts):
+def pictures(parts: Any) -> list[tuple[str, bytes]]:
     """MIME and bytes of the pictures in a Responses message or tool result."""
     if not isinstance(parts, list):
         return []
@@ -64,7 +66,7 @@ def pictures(parts):
     return found
 
 
-def wire_pictures(request):
+def wire_pictures(request: dict[str, Any]) -> list[tuple[str, bytes]]:
     return [
         picture
         for item in request["input"]
@@ -73,7 +75,7 @@ def wire_pictures(request):
     ]
 
 
-def cell_result(output):
+def cell_result(output: dict[str, Any]) -> dict[str, Any]:
     """The python tool's result: plain text, or the text part beside images."""
     body = output["output"]
     if isinstance(body, str):
@@ -82,12 +84,12 @@ def cell_result(output):
     return harness.cell_result(text)
 
 
-def fit_note(edge):
+def fit_note(edge: int) -> str:
     return f"[1 picture(s) scaled to fit within {edge} px]"
 
 
 class ImageLimitsTest(unittest.TestCase):
-    def test_overflow_images_are_saved_and_can_be_shown_in_another_cell(self):
+    def test_overflow_images_are_saved_and_can_be_shown_in_another_cell(self) -> None:
         small = [base64.b64encode(png(2, 3, bytes([i]))).decode() for i in range(6)]
         code = f"""
 images = [base64.b64decode(image) for image in {small!r}]
@@ -99,7 +101,7 @@ print('six images preserved')
 """
         calls = 0
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             nonlocal calls
             calls += 1
             if calls == 1:
@@ -128,7 +130,7 @@ print('six images preserved')
                 [len(pictures(item["output"])) for item in outputs], [4, 2]
             )
 
-    def test_image_byte_budget_saves_overflow_without_failing_the_cell(self):
+    def test_image_byte_budget_saves_overflow_without_failing_the_cell(self) -> None:
         import inspect
 
         code = (
@@ -159,7 +161,7 @@ print('byte overflow preserved')
 """
         )
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 return text("done")
             return python(code)
@@ -181,7 +183,7 @@ print('byte overflow preserved')
             self.assertEqual(len(pictures(output["output"])), 1)
 
     @exclusive
-    def test_large_valid_image_remains_available_after_durable_reload(self):
+    def test_large_valid_image_remains_available_after_durable_reload(self) -> None:
         # A valid ancillary chunk makes encoded length exceed 5 MiB while the
         # decoded PNG remains below the advertised file-size boundary.
         image = png(2, 3, b"x" * (4 * 1024 * 1024))
@@ -209,14 +211,16 @@ print('byte overflow preserved')
                 wire_pictures(provider.requests[-1]["request"]), [("image/png", image)]
             )
 
-    def test_provider_edge_fits_user_and_tool_pictures_without_rewriting_history(self):
+    def test_provider_edge_fits_user_and_tool_pictures_without_rewriting_history(
+        self,
+    ) -> None:
         # A unique source hash lets the test check collection on a shared daemon.
         upload = png(2400, 32, uuid.uuid4().bytes)
         shown = png(48, 2400)
         data = base64.b64encode(upload).decode()
         source = hashlib.sha256(data.encode()).hexdigest()
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if harness.strip_timestamp(last.get("content")) == "show":
                 return python('show_image("shown.png")')
@@ -246,7 +250,7 @@ print('byte overflow preserved')
             (app.workspace / "shown.png").write_bytes(shown)
             database = f"file:{app.home / 'albedo.sqlite'}?mode=ro"
 
-            def copies():
+            def copies() -> list[tuple[str, str, bytes]]:
                 with sqlite3.connect(database, uri=True) as db:
                     return db.execute(
                         "SELECT profile, mime_type, data FROM image_copies "
@@ -254,19 +258,19 @@ print('byte overflow preserved')
                         (source,),
                     ).fetchall()
 
-            def send(message):
+            def send(message: str) -> dict[str, Any]:
                 requests = len(provider.requests)
                 app.prompt(session, message).close()
                 app.idle(session)
                 self.assertGreater(len(provider.requests), requests, message)
                 return provider.requests[-1]["request"]
 
-            def use(profile):
+            def use(profile: str) -> None:
                 app.patch_session(
                     session, {"provider_profile": profile, "model": "fixture-model"}
                 )
 
-            def user_message(request):
+            def user_message(request: dict[str, Any]) -> list[dict[str, Any]]:
                 [user] = [
                     item["content"]
                     for item in request["input"]
@@ -340,7 +344,7 @@ print('byte overflow preserved')
             ).close()
             self.assertEqual(copies(), [])
 
-    def assert_fit(self, picture, edge):
+    def assert_fit(self, picture: tuple[str, bytes], edge: int) -> None:
         mime, payload = picture
         size = image_size(payload)
         assert size is not None, mime
@@ -349,14 +353,14 @@ print('byte overflow preserved')
         self.assertEqual(max(width, height), edge)
         self.assertLessEqual(len(payload), 5 * 1024 * 1024)
 
-    def test_an_image_cut_short_is_refused_where_it_is_attached(self):
+    def test_an_image_cut_short_is_refused_where_it_is_attached(self) -> None:
         # A PNG cut off by a capped read kept a readable header, so it was
         # attached, and every later request carried an image the provider
         # could not decode: the session failed until it was forked.
         cut = png(2, 3, b"x" * 1000)[:500]
         cut_data = base64.b64encode(cut).decode()
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 return text("done")
             return python(
@@ -395,7 +399,7 @@ print('byte overflow preserved')
             )
             self.assertEqual(wire_pictures(request), [])
 
-    def test_a_remote_image_is_shown_under_the_same_limits(self):
+    def test_a_remote_image_is_shown_under_the_same_limits(self) -> None:
         cell = (
             LOOPBACK_REMOTE
             + """try:
@@ -406,7 +410,7 @@ finally:
 """
         )
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 return text("done")
             return python(cell)
@@ -458,8 +462,8 @@ TEXT_ONLY = {
 
 @exclusive
 class TextOnlyModelTest(unittest.TestCase):
-    def test_a_text_only_model_is_told_and_sent_notes_not_images(self):
-        def reply(request):
+    def test_a_text_only_model_is_told_and_sent_notes_not_images(self) -> None:
+        def reply(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 return text("done")
             if "show" in json.dumps(request["input"][-1]):
@@ -471,7 +475,7 @@ class TextOnlyModelTest(unittest.TestCase):
         provider = Provider(reply, catalog=TEXT_ONLY)
         self.addCleanup(provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             (app.home / "models.json").unlink(missing_ok=True)
             app.write_extensions(
                 {"models": {"url": provider.url + "/models.json", "refreshHours": 24}}

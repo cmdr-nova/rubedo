@@ -10,8 +10,9 @@ import time
 import unittest
 import urllib.error
 from pathlib import Path
+from typing import Any
 
-from harness import Albedo, Provider, fresh_prompt, python, text
+from harness import Albedo, Provider, Reply, fresh_prompt, python, text
 
 # How a paired browser names an artifact's files, shared with the web client's
 # and the iroh helper's tests.
@@ -102,10 +103,10 @@ print(json.dumps({
 
 
 class ArtifactsTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.artifact = ""
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             prompt = fresh_prompt(request)
             if prompt in CELLS:
                 prelude = (
@@ -121,7 +122,7 @@ class ArtifactsTest(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def run_cell(self, session, prompt):
+    def run_cell(self, session: str, prompt: str) -> tuple[str, dict[str, Any]]:
         """The cell's printed output and the trace it left."""
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
@@ -142,18 +143,20 @@ class ArtifactsTest(unittest.TestCase):
         )
         return result["output"].strip(), trace
 
-    def get(self, path, headers=None):
+    def get(
+        self, path: str, headers: dict[str, str] | None = None
+    ) -> tuple[int, dict[str, str], bytes]:
         with self.app.api(path, headers=headers) as response:
             return response.status, dict(response.getheaders()), response.read()
 
-    def refused(self, path, method=None, body=None):
+    def refused(self, path: str, method: str | None = None, body: Any = None) -> int:
         try:
             self.app.api(path, body, method=method).close()
         except urllib.error.HTTPError as error:
             return error.code
         self.fail(f"{path} was served")
 
-    def post_text(self, path, body):
+    def post_text(self, path: str, body: str) -> int:
         connection = self.app.daemon._connection()
         connection.request(
             "POST",
@@ -168,7 +171,7 @@ class ArtifactsTest(unittest.TestCase):
         response.read()
         return response.status
 
-    def test_an_artifact_is_made_revised_served_and_kept(self):
+    def test_an_artifact_is_made_revised_served_and_kept(self) -> None:
         session = self.app.session()
         output, trace = self.run_cell(session, "make")
         made = json.loads(output)
@@ -322,14 +325,14 @@ class ArtifactsTest(unittest.TestCase):
             },
         )
 
-    def test_a_paired_browser_reads_any_file_name_by_selector(self):
+    def test_a_paired_browser_reads_any_file_name_by_selector(self) -> None:
         # A name a paired browser cannot put in a path is read by name, with
         # nothing the page adds able to reach another file or artifact.
         made = json.loads(self.run_cell(self.app.session(), "make selectors")[0])
         _, _, body = self.get(f"/extensions/artifacts/items/{made['id']}")
         key = json.loads(body)["key"]
 
-        def daemon_path(target):
+        def daemon_path(target: str) -> str:
             return (
                 target.removeprefix("/api")
                 .replace("/frame/art1.", f"/frame/{made['id']}.")
@@ -355,12 +358,12 @@ class ArtifactsTest(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertIn(self.refused(daemon_path(target)), (400, 404))
 
-    def boot(self, page):
+    def boot(self, page: bytes) -> dict[str, Any]:
         found = re.search(rb"window.__albedo=(.*?);\n", page)
         assert found is not None, page[:200]
         return json.loads(found[1])
 
-    def test_a_latest_address_follows_the_newest_version(self):
+    def test_a_latest_address_follows_the_newest_version(self) -> None:
         session = self.app.session()
         output, _ = self.run_cell(session, "make plain")
         self.artifact = json.loads(output)["id"]
@@ -394,7 +397,7 @@ class ArtifactsTest(unittest.TestCase):
         self.assertEqual(json.loads(self.get(version)[2]), {"version": 1})
         waited = {}
 
-        def wait():
+        def wait() -> None:
             started = time.monotonic()
             status, headers, body = self.get(version + "?after=1")
             waited.update(

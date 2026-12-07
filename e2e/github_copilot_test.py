@@ -14,6 +14,8 @@ import json
 import time
 import unittest
 import urllib.parse
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from acp_support import AcpClient
 from github_copilot_support import ACCESS_TOKEN, COPILOT_TOKEN, Github
@@ -166,13 +168,13 @@ MODELS_DEV = {
 }
 
 
-def anthropic_events(answer, billing=None):
+def anthropic_events(answer: str, billing: int | None = None) -> list[dict[str, Any]]:
     """An Anthropic Messages stream that carries `answer` as text.
 
     `billing` is the charge that Copilot reports beside the final usage, in
     nano AI units: billionths of an AI credit, and one credit costs one cent.
     """
-    delta = {
+    delta: dict[str, Any] = {
         "type": "message_delta",
         "delta": {"stop_reason": "end_turn", "stop_sequence": None},
         "usage": {"output_tokens": 5},
@@ -211,7 +213,14 @@ class GithubCopilotTests(unittest.TestCase):
             self.github.seen.clear()
             self.github.authorized = False
 
-    def start(self, model, replies, *, token="github-fixture-seed", effort=None):
+    def start(
+        self,
+        model: str,
+        replies: Sequence[Reply],
+        *,
+        token: str | None = "github-fixture-seed",
+        effort: str | None = None,
+    ) -> tuple[Albedo, Provider]:
         """A Copilot profile pinned at `model` over a scripted Copilot API."""
         provider = Provider(scripting(list(replies)), catalog=API_MODELS)
         self.addCleanup(provider.close)
@@ -243,7 +252,7 @@ class GithubCopilotTests(unittest.TestCase):
             )
         return app, provider
 
-    def prepare(self, app):
+    def prepare(self, app: Albedo) -> None:
         # An explicit reload also fetches models.dev. The fixture returns 404
         # so the daemon keeps the seeded shared catalog.
         app.write_extensions({"models": {"url": self.github.url + "/models.json"}})
@@ -251,11 +260,13 @@ class GithubCopilotTests(unittest.TestCase):
         app.env["COPILOT_GITHUB_WEB"] = self.github.url
         app.env["COPILOT_GITHUB_API"] = self.github.url
 
-    def ask(self, app, session, prompt):
+    def ask(self, app: Albedo, session: str, prompt: str) -> None:
         app.prompt(session, prompt).close()
         app.idle(session)
 
-    def test_device_sign_in_stores_the_account_and_streams_chat_completions(self):
+    def test_device_sign_in_stores_the_account_and_streams_chat_completions(
+        self,
+    ) -> None:
         app, provider = self.start(CHAT_MODEL, [text("from copilot")], token=None)
         login = operation_id()
         with app.api(
@@ -334,7 +345,7 @@ class GithubCopilotTests(unittest.TestCase):
             answers[-1]["content"], [{"kind": "text", "text": "from copilot"}]
         )
 
-    def test_gpt5_models_stream_on_the_responses_route(self):
+    def test_gpt5_models_stream_on_the_responses_route(self) -> None:
         app, provider = self.start(
             RESPONSES_MODEL, [text("from responses")], token="github-fixture-responses"
         )
@@ -362,7 +373,7 @@ class GithubCopilotTests(unittest.TestCase):
             answers[-1]["content"], [{"kind": "text", "text": "from responses"}]
         )
 
-    def test_a_model_routes_by_the_endpoints_the_account_list_names(self):
+    def test_a_model_routes_by_the_endpoints_the_account_list_names(self) -> None:
         app, provider = self.start(
             LISTED_CHAT_MODEL, [text("from the list")], token="github-fixture-listed"
         )
@@ -396,13 +407,13 @@ class GithubCopilotTests(unittest.TestCase):
         self.assertTrue(request["path"].endswith("/chat/completions"), request["path"])
         self.assertIn("messages", request["request"])
 
-    def test_rejected_refresh_preserves_copilot_limits_and_routes(self):
+    def test_rejected_refresh_preserves_copilot_limits_and_routes(self) -> None:
         app, provider = self.start(LISTED_CHAT_MODEL, [text("still on chat")])
         path = "/models?" + urllib.parse.urlencode(
             {"provider": "github-copilot", "endpoint": provider.url}
         )
 
-        def context_window():
+        def context_window() -> int:
             with app.api(path) as response:
                 models = json.load(response)["items"]
             return next(
@@ -425,7 +436,9 @@ class GithubCopilotTests(unittest.TestCase):
         [request] = provider.requests
         self.assertTrue(request["path"].endswith("/chat/completions"), request["path"])
 
-    def test_gemini_reasoning_text_with_usage_is_saved_and_replayed_to_compaction(self):
+    def test_gemini_reasoning_text_with_usage_is_saved_and_replayed_to_compaction(
+        self,
+    ) -> None:
         thought = "compare the two routes"
         frame = {
             "id": "copilot-thinking",
@@ -486,7 +499,7 @@ class GithubCopilotTests(unittest.TestCase):
         )
         self.assertIn("after compaction", json.dumps(history))
 
-    def test_claude_models_stream_on_the_anthropic_messages_route(self):
+    def test_claude_models_stream_on_the_anthropic_messages_route(self) -> None:
         app, provider = self.start(
             MESSAGES_MODEL,
             [text("from messages")],
@@ -518,7 +531,9 @@ class GithubCopilotTests(unittest.TestCase):
             answers[-1]["content"], [{"kind": "text", "text": "from messages"}]
         )
 
-    def test_a_model_only_the_accounts_list_describes_is_listed_and_selectable(self):
+    def test_a_model_only_the_accounts_list_describes_is_listed_and_selectable(
+        self,
+    ) -> None:
         """The account's list describes a model models.dev lacks, overrules it
         where they differ, and admits the model under a profile's saved level.
         Without those facts the write answers -32602, which an editor reports as
@@ -589,13 +604,15 @@ class GithubCopilotTests(unittest.TestCase):
         self.assertTrue(request["path"].endswith("/responses"), request["path"])
         self.assertEqual(request["request"]["reasoning"]["effort"], "high")
 
-    def acp(self, client, method, params):
+    def acp(
+        self, client: AcpClient, method: str, params: dict[str, Any]
+    ) -> dict[str, Any]:
         """An exchange the editor accepts; an error is the refusal it shows."""
         response = client.request(method, params).response
         self.assertNotIn("error", response, response)
         return response.get("result") or {}
 
-    def test_the_picker_lists_only_the_models_the_account_may_pick(self):
+    def test_the_picker_lists_only_the_models_the_account_may_pick(self) -> None:
         app, provider = self.start(CHAT_MODEL, [])
         endpoint = urllib.parse.quote(provider.url, safe="")
         with app.api(
@@ -617,7 +634,7 @@ class GithubCopilotTests(unittest.TestCase):
         )
 
     @exclusive
-    def test_rejected_session_token_invalidates_the_github_exchange_cache(self):
+    def test_rejected_session_token_invalidates_the_github_exchange_cache(self) -> None:
         github_token = "github-fixture-rejected-cache"
         app, provider = self.start(
             CHAT_MODEL, [error(401, "expired"), text("renewed")], token=github_token
@@ -643,7 +660,7 @@ class GithubCopilotTests(unittest.TestCase):
             provider.requests[-1]["headers"]["authorization"], f"Bearer {COPILOT_TOKEN}"
         )
 
-    def test_a_pasted_github_token_is_saved_as_a_key_account_and_serves(self):
+    def test_a_pasted_github_token_is_saved_as_a_key_account_and_serves(self) -> None:
         """The other half of the sign-in: a pasted token enters as a key account.
 
         `/auth/keys` stores a key only for providers `key_accounts.providers`
@@ -679,8 +696,8 @@ class GithubCopilotTests(unittest.TestCase):
         )
 
 
-def scripting(replies):
-    def reply(request):
+def scripting(replies: list[Reply]) -> Callable[[dict[str, Any]], Reply]:
+    def reply(request: dict[str, Any]) -> Reply:
         return replies.pop(0) if replies else text("done")
 
     return reply

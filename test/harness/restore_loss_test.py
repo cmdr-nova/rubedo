@@ -21,7 +21,7 @@ import albedo_state
 
 
 class RestoreLossTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         previous = albedo_capture.SPILL_DIR
@@ -44,7 +44,7 @@ class RestoreLossTest(unittest.TestCase):
     def restore(self) -> dict[str, object]:
         return albedo_state.load_state(self.path, {}, {}, albedo_cells.restore_kernel)
 
-    def test_snapshot_identifies_the_writer_and_legacy_snapshots_restore(self):
+    def test_snapshot_identifies_the_writer_and_legacy_snapshots_restore(self) -> None:
         path = Path(self.path)
         albedo_state.save_state(self.path, {"value": complex(3, 4)}, {}, set())
         saved = pickle.loads(path.read_bytes())
@@ -55,14 +55,14 @@ class RestoreLossTest(unittest.TestCase):
         self.assertEqual(report["failed"], [])
         self.assertEqual(namespace["value"], complex(3, 4))
 
-    def test_custom_plugin_value_requires_a_matching_writer(self):
+    def test_custom_plugin_value_requires_a_matching_writer(self) -> None:
         # Plugin hooks can return objects directly in the outer pickle.
         path = Path(self.path)
         value = Path("plugin-state")
         albedo_state.save_state(self.path, {}, {}, set(), value)
         seen = []
 
-        def restore_kernel(state):
+        def restore_kernel(state: object) -> list[str]:
             seen.append(state)
             return []
 
@@ -78,7 +78,7 @@ class RestoreLossTest(unittest.TestCase):
         )
         self.assertEqual(seen, [value])
 
-    def test_checkpoint_waits_for_a_failed_original_copy(self):
+    def test_checkpoint_waits_for_a_failed_original_copy(self) -> None:
         path = Path(self.path)
         saved = pickle.loads(path.read_bytes())
         del saved["writer_python"]
@@ -99,11 +99,11 @@ class RestoreLossTest(unittest.TestCase):
             sys.implementation.cache_tag,
         )
 
-    def test_a_complete_restore_reports_nothing_lost(self):
+    def test_a_complete_restore_reports_nothing_lost(self) -> None:
         self.assertEqual(self.restore()["output_lost"], [])
         self.assertEqual(albedo_cells.retained("cell-1").read(0, 100), "kept output\n")
 
-    def test_long_provider_ids_keep_output_across_repeated_restores(self):
+    def test_long_provider_ids_keep_output_across_repeated_restores(self) -> None:
         id = "cell/" + "🦊provider/state" * 300
         capture = albedo_capture.Capture(id, "cell")
         capture.write("long-id output\n")
@@ -119,7 +119,7 @@ class RestoreLossTest(unittest.TestCase):
             assert revived.spill is not None
             self.assertLess(len(os.path.basename(revived.spill).encode()), 100)
 
-    def test_native_output_survives_and_accepts_later_writes(self):
+    def test_native_output_survives_and_accepts_later_writes(self) -> None:
         previous = albedo_cells.NATIVE
         self.addCleanup(setattr, albedo_cells, "NATIVE", previous)
         capture = albedo_capture.Capture("native", "native")
@@ -133,11 +133,11 @@ class RestoreLossTest(unittest.TestCase):
         albedo_cells.NATIVE.write("after\n")
         self.assertEqual(albedo_cells.retained("native").read(), "before\nafter\n")
 
-    def test_a_vanished_spill_file_is_named(self):
+    def test_a_vanished_spill_file_is_named(self) -> None:
         os.unlink(self.spill)
         self.assertEqual(self.restore()["output_lost"], ["cell-1"])
 
-    def test_a_partial_plugin_save_keeps_the_rest_and_names_the_loss(self):
+    def test_a_partial_plugin_save_keeps_the_rest_and_names_the_loss(self) -> None:
         restored: list[object] = []
 
         def save(path: str) -> object:

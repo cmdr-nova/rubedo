@@ -25,12 +25,13 @@ import os
 import time
 import unittest
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from harness import Albedo, Provider, exclusive, text
 
 
-def milliseconds(timestamp):
+def milliseconds(timestamp: str) -> int:
     return round(
         datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp() * 1000
     )
@@ -104,7 +105,7 @@ LOCAL_OVERRIDE: dict[str, Any] = {
 CACHE_FIELDS = ("policy", "clock", "tiers", "read", "survival")
 
 
-def sectioned(table):
+def sectioned(table: dict[str, Any]) -> dict[str, Any]:
     """The table in model-facts.json's shape, each policy in a cache section."""
     entries = []
     for entry in table["entries"]:
@@ -114,7 +115,7 @@ def sectioned(table):
     return {**table, "entries": entries}
 
 
-def write_atomic(path, payload):
+def write_atomic(path: Path, payload: Any) -> None:
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(payload))
     temporary.replace(path)
@@ -123,7 +124,7 @@ def write_atomic(path, payload):
 # exclusive: configures daemon-wide TTL/catalog layers and writes cache files
 @exclusive
 class CacheTtlTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(
             lambda _request: text("ok"), catalog=sectioned(REMOTE_TABLE)
         )
@@ -131,7 +132,7 @@ class CacheTtlTests(unittest.TestCase):
         self.catalog = Provider(lambda _request: text("ok"), catalog=MODELS_CATALOG)
         self.addCleanup(self.catalog.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.write_extensions(
                 {
                     "models": {"url": self.catalog.url + "/models.json"},
@@ -157,29 +158,29 @@ class CacheTtlTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def table(self):
+    def table(self) -> dict[str, Any]:
         with self.app.api("/models?view=cache-policy&limit=200") as response:
             return json.load(response)
 
-    def resolved(self, query):
+    def resolved(self, query: str) -> dict[str, Any]:
         with self.app.api("/models?view=cache-policy" + query) as response:
             return json.load(response)["matched"]
 
-    def layers(self, table):
+    def layers(self, table: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return {layer["name"]: layer for layer in table["layers"]}
 
-    def entries(self, table):
+    def entries(self, table: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return {entry["id"]: entry for entry in table["entries"]}
 
     @property
-    def local(self):
+    def local(self) -> Path:
         return self.app.home / "model-facts.json"
 
     @property
-    def remote(self):
+    def remote(self) -> Path:
         return self.app.home / "model-facts-remote.json"
 
-    def test_local_override_replaces_and_adds_without_restart(self):
+    def test_local_override_replaces_and_adds_without_restart(self) -> None:
         write_atomic(self.local, sectioned(LOCAL_OVERRIDE))
         table = self.table()
         local = self.layers(table)["local"]
@@ -202,7 +203,7 @@ class CacheTtlTests(unittest.TestCase):
             self.resolved("&extension=claude")["id"], "claude-subscription"
         )
 
-    def test_the_old_cache_ttl_file_still_overrides_below_the_local_facts(self):
+    def test_the_old_cache_ttl_file_still_overrides_below_the_local_facts(self) -> None:
         old = self.app.home / "cache-ttl.json"
         write_atomic(old, LOCAL_OVERRIDE)
         table = self.table()
@@ -222,7 +223,7 @@ class CacheTtlTests(unittest.TestCase):
         self.assertEqual(entries["deepseek"]["note"], "model facts win")
         self.assertEqual(entries["laptop-gateway"]["layer"], "cache-ttl")
 
-    def test_an_entry_of_other_facts_leaves_the_cache_entry_below_it(self):
+    def test_an_entry_of_other_facts_leaves_the_cache_entry_below_it(self) -> None:
         write_atomic(
             self.local,
             {
@@ -240,7 +241,7 @@ class CacheTtlTests(unittest.TestCase):
         self.assertNotIn("deepseek-media", self.entries(table))
         self.assertEqual(self.resolved("&host=api.deepseek.com")["id"], "deepseek")
 
-    def test_duplicate_remote_ids_are_rejected_before_replacement(self):
+    def test_duplicate_remote_ids_are_rejected_before_replacement(self) -> None:
         session = self.app.session(name="cache ttl test")
         with self.app.api(f"/sessions/{session}/reload", {"target": "both"}):
             pass
@@ -257,7 +258,7 @@ class CacheTtlTests(unittest.TestCase):
             self.entries(self.table())["deepseek"]["note"], "remote override"
         )
 
-    def test_same_revision_remote_replacement_invalidates_parsed_layer(self):
+    def test_same_revision_remote_replacement_invalidates_parsed_layer(self) -> None:
         session = self.app.session(name="cache ttl test")
         path = self.remote
         remote = sectioned(REMOTE_TABLE)
@@ -281,7 +282,7 @@ class CacheTtlTests(unittest.TestCase):
             self.entries(self.table())["deepseek"]["note"], "remote revised!"
         )
 
-    def test_malformed_local_file_keeps_the_last_good_table(self):
+    def test_malformed_local_file_keeps_the_last_good_table(self) -> None:
         write_atomic(self.local, sectioned(LOCAL_OVERRIDE))
         self.assertTrue(self.layers(self.table())["local"]["loaded"])
         self.local.write_text("{ this is not json")
@@ -299,7 +300,7 @@ class CacheTtlTests(unittest.TestCase):
         write_atomic(self.local, sectioned(LOCAL_OVERRIDE))
         self.assertTrue(self.layers(self.table())["local"]["loaded"])
 
-    def test_remote_url_is_fetched_and_merged(self):
+    def test_remote_url_is_fetched_and_merged(self) -> None:
         deadline = time.monotonic() + 20
         table = self.table()
         while (
@@ -323,7 +324,7 @@ class CacheTtlTests(unittest.TestCase):
             self.resolved("&host=gateway.fixture")["id"], "fixture-gateway"
         )
 
-    def test_session_reload_refetches_the_remote_copy(self):
+    def test_session_reload_refetches_the_remote_copy(self) -> None:
         session = self.app.session(name="cache ttl test")
         self.assertFalse(self.remote.exists())
         with self.app.api(
@@ -336,7 +337,7 @@ class CacheTtlTests(unittest.TestCase):
         self.assertTrue(self.layers(table)["remote"]["loaded"])
         self.assertEqual(self.entries(table)["deepseek"]["note"], "remote override")
 
-    def test_the_old_cache_ttl_setting_still_names_the_remote_copy(self):
+    def test_the_old_cache_ttl_setting_still_names_the_remote_copy(self) -> None:
         # write_extensions would add the harness's modelFacts setting, which wins.
         (self.app.home / "extensions.json").write_text(
             json.dumps(
@@ -360,7 +361,7 @@ class CacheTtlTests(unittest.TestCase):
         self.assertEqual(self.entries(table)["deepseek"]["note"], "remote override")
         self.assertEqual(self.entries(table)["deepseek"]["layer"], "remote")
 
-    def test_a_turns_usage_says_when_its_cache_fades_across_a_restart(self):
+    def test_a_turns_usage_says_when_its_cache_fades_across_a_restart(self) -> None:
         # A provider that only evicts: the count is unknown past typical
         # survival and gone past the bound, counted from the response's end.
         write_atomic(
@@ -387,7 +388,7 @@ class CacheTtlTests(unittest.TestCase):
             finished = milliseconds(json.load(response)["items"][0]["ended_at"])
         fading = [(finished + 600_000, None), (finished + 3_600_000, 0)]
 
-        def latest_fade():
+        def latest_fade() -> list[tuple[int, int]]:
             with self.app.api(f"/sessions/{session}?tail=0") as response:
                 fade = json.load(response)["usage"]["cache_fade"]
             return [(milliseconds(step["at"]), step["cached_tokens"]) for step in fade]

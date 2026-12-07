@@ -8,6 +8,8 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
+from collections.abc import Callable
+from typing import Any
 
 from harness import (
     Albedo,
@@ -26,20 +28,20 @@ from harness import (
 IDLE_SECONDS = 2
 
 
-def wait_for(predicate, timeout=40):
+def wait_for(predicate: Callable[[], Any], timeout: float = 40) -> Any:
     return wait_until(predicate, timeout, "background job did not wake session")
 
 
 class JobWakeCase(unittest.TestCase):
     idle_seconds = None
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.job_gate = None
         self.holding = threading.Event()
         self.hold = threading.Event()
         self.addCleanup(self.hold.set)
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             user = latest_user(request)
             if last.get("role") == "user" and "read the job while busy" in user:
@@ -100,7 +102,7 @@ class JobWakeCase(unittest.TestCase):
                 )
             return text("finished")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             if self.idle_seconds:
                 app.env["ALBEDO_IDLE_SECONDS"] = str(self.idle_seconds)
 
@@ -110,13 +112,13 @@ class JobWakeCase(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def users(self):
+    def users(self) -> list[str]:
         return [latest_user(record["request"]) for record in self.provider.requests]
 
-    def wake_requests(self):
+    def wake_requests(self) -> list[str]:
         return [user for user in self.users() if "background job finished" in user]
 
-    def job_api(self, session, tail, **query):
+    def job_api(self, session: str, tail: str, **query: Any) -> dict[str, Any]:
         path = f"/extensions/run/sessions/{session}/jobs/{tail}"
         if query:
             path += "?" + urllib.parse.urlencode(query)
@@ -124,7 +126,7 @@ class JobWakeCase(unittest.TestCase):
 
 
 class JobWakeTests(JobWakeCase):
-    def test_an_unread_job_wakes_an_idle_session_once(self):
+    def test_an_unread_job_wakes_an_idle_session_once(self) -> None:
         # A job left running wakes its idle session once when it ends, and is
         # observed as running until then.
         session = self.start_blocked_job()
@@ -145,8 +147,9 @@ class JobWakeTests(JobWakeCase):
 
         # An await the cell's deadline cut short leaves the job running, says
         # where to reach it, and the job still wakes the session.
-        self.job_gate = self.app.workspace / "job-release-cut"
-        os.mkfifo(self.job_gate)
+        cut_gate = self.app.workspace / "job-release-cut"
+        self.job_gate = cut_gate
+        os.mkfifo(cut_gate)
         self.app.prompt(session, "await a slow job past its cell deadline").close()
         self.app.idle(session)
         results = [
@@ -164,19 +167,20 @@ class JobWakeTests(JobWakeCase):
         )
         self.assertIn(f"job {cut} is still running", results[-1]["output"])
         self.assertIn(f"jobs[{cut!r}]", results[-1]["output"])
-        wait_for(lambda: release_fifo(self.job_gate))
+        wait_for(lambda: release_fifo(cut_gate))
         wait_for(lambda: len(self.wake_requests()) >= 2)
         self.app.idle(session)
 
         # A notice read before the step that would deliver it is withdrawn: it
         # neither joins the turn nor starts one of its own.
-        self.job_gate = self.app.workspace / "job-release-read"
-        os.mkfifo(self.job_gate)
+        read_gate = self.app.workspace / "job-release-read"
+        self.job_gate = read_gate
+        os.mkfifo(read_gate)
         self.app.prompt(session, "start a slow job").close()
         self.app.idle(session)
         self.app.prompt(session, "read the job while busy").close()
         self.assertTrue(self.holding.wait(10))
-        wait_for(lambda: release_fifo(self.job_gate))
+        wait_for(lambda: release_fifo(read_gate))
         waiting = wait_for(
             lambda: [
                 item for item in self.queue(session)["items"] if item["source"] == "job"
@@ -192,16 +196,17 @@ class JobWakeTests(JobWakeCase):
         time.sleep(2.5)
         self.assertEqual(len(self.wake_requests()), 2, self.users())
 
-    def test_a_job_finishing_mid_turn_is_reported_at_the_next_step(self):
+    def test_a_job_finishing_mid_turn_is_reported_at_the_next_step(self) -> None:
         # The model is told of a finished job where it can still act on it.
         # Held until the turn ended, the notice reached a model that had
         # already reported, and started a turn of its own to say so.
-        self.job_gate = self.app.workspace / "job-release-step"
-        os.mkfifo(self.job_gate)
+        step_gate = self.app.workspace / "job-release-step"
+        self.job_gate = step_gate
+        os.mkfifo(step_gate)
         session = self.app.session()
         self.app.prompt(session, "start a job and keep working").close()
         self.assertTrue(self.holding.wait(10))
-        wait_for(lambda: release_fifo(self.job_gate))
+        wait_for(lambda: release_fifo(step_gate))
         waiting = wait_for(
             lambda: [
                 item for item in self.queue(session)["items"] if item["source"] == "job"
@@ -220,7 +225,7 @@ class JobWakeTests(JobWakeCase):
         time.sleep(2.5)
         self.assertEqual(len(self.users()), 3, self.users())
 
-    def check_running(self, session):
+    def check_running(self, session: str) -> None:
         kernel = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())[
             "kernel"
         ]
@@ -265,7 +270,7 @@ class JobWakeTests(JobWakeCase):
             },
         )
 
-    def check_wake(self, session, job_id, before):
+    def check_wake(self, session: str, job_id: str, before: dict[str, Any]) -> None:
         wake = self.users()[2]
         self.assertIn("background job finished", wake)
         self.assertIn(f"jobs[{job_id!r}].tail()", wake)
@@ -318,12 +323,12 @@ class JobWakeTests(JobWakeCase):
                 ["job"],
             )
 
-    def queue(self, session):
+    def queue(self, session: str) -> dict[str, Any]:
         return json.loads(
             self.app.api(f"/extensions/mail/sessions/{session}/queue").read()
         )
 
-    def start_blocked_job(self, prompt="start a slow job"):
+    def start_blocked_job(self, prompt: str = "start a slow job") -> str:
         session = self.app.session()
         self.job_gate = self.app.workspace / "job-release"
         os.mkfifo(self.job_gate)
@@ -332,7 +337,7 @@ class JobWakeTests(JobWakeCase):
         self.assertEqual(len(self.users()), 2)
         return session
 
-    def jobs_resource(self, session):
+    def jobs_resource(self, session: str) -> dict[str, Any]:
         return json.loads(
             self.app.api(f"/extensions/run/sessions/{session}/jobs").read()
         )
@@ -343,7 +348,7 @@ class JobWakeTests(JobWakeCase):
 class IdleSweepTests(JobWakeCase):
     idle_seconds = IDLE_SECONDS
 
-    def test_live_job_survives_idle_kernel_sweep_and_restart(self):
+    def test_live_job_survives_idle_kernel_sweep_and_restart(self) -> None:
         session = self.app.session()
         self.app.prompt(session, "start a slow job, detached").close()
         self.app.idle(session)
@@ -356,8 +361,9 @@ class IdleSweepTests(JobWakeCase):
 
         # A job that ends after a restart still wakes its session: the restart
         # leaves the session idle and unloaded, and only its kernel comes back.
-        self.job_gate = self.app.workspace / "job-release-restart"
-        os.mkfifo(self.job_gate)
+        restart_gate = self.app.workspace / "job-release-restart"
+        self.job_gate = restart_gate
+        os.mkfifo(restart_gate)
         self.app.prompt(session, "start a slow job").close()
         self.app.idle(session)
         job = next(
@@ -366,7 +372,7 @@ class IdleSweepTests(JobWakeCase):
             if item["state"] == "running"
         )
         self.app.restart()
-        wait_for(lambda: release_fifo(self.job_gate))
+        wait_for(lambda: release_fifo(restart_gate))
         wait_for(lambda: len(self.wake_requests()) >= 2)
         self.app.idle(session)
         self.assertIn(job, self.wake_requests()[-1])

@@ -10,18 +10,30 @@ import stat
 import termios
 import time
 import unittest
+from pathlib import Path
+from typing import Any
 
 from build_identity_support import PackageBuild
-from harness import Albedo, Provider, alive, exclusive, operation_id, python, text
+from harness import (
+    Albedo,
+    Daemon,
+    Provider,
+    Reply,
+    alive,
+    exclusive,
+    operation_id,
+    python,
+    text,
+)
 from inspect_support import Inspection
 
 
-def direct_start(daemon):
+def direct_start(daemon: Daemon) -> None:
     daemon.start_launcher()
     daemon.await_ready()
 
 
-def runtime_limits(app):
+def runtime_limits(app: Albedo) -> list[int]:
     expression = (
         "Limits = [Call(erlang, system_info, [Key]) "
         "|| Key <- [process_limit, port_limit, schedulers_online]], "
@@ -31,7 +43,7 @@ def runtime_limits(app):
 
 
 class TerminalCommand:
-    def __init__(self, app, *arguments):
+    def __init__(self, app: Albedo, *arguments: str) -> None:
         self.master, slave = pty.openpty()
         termios.tcsetwinsize(slave, (24, 100))
         self.process = app.daemon.start_cli(
@@ -40,7 +52,7 @@ class TerminalCommand:
         os.close(slave)
         self.output = b""
 
-    def prompt(self, timeout=10):
+    def prompt(self, timeout: float = 10) -> None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             readable, _, _ = select.select(
@@ -65,7 +77,7 @@ class TerminalCommand:
             "CLI did not offer a restart: " + self.output.decode(errors="replace")
         )
 
-    def answer(self, value):
+    def answer(self, value: str) -> int:
         os.write(self.master, (value + "\r").encode())
         result = self.process.wait(timeout=20)
         os.close(self.master)
@@ -75,15 +87,15 @@ class TerminalCommand:
 # exclusive: owns daemon startup and restart behavior
 @exclusive
 class LifecycleTest(unittest.TestCase):
-    def test_a_launcher_run_without_the_cli_matches_it(self):
+    def test_a_launcher_run_without_the_cli_matches_it(self) -> None:
         # The shipped launcher, started directly as a service manager would:
         # a launch that cannot publish its discovery record exits and leaves
         # the home free for the next one, which then uses the default home
         # (mode 0700, daemon.json 0600), a generated token, and the CLI's VM
         # limits, and honours ALBEDO_TOKEN and ERL_FLAGS on restart.
-        failed = {}
+        failed: dict[str, int] = {}
 
-        def start(daemon):
+        def start(daemon: Daemon) -> None:
             blocked = daemon.home / "daemon.json"
             blocked.mkdir()
             process = daemon.start_launcher()
@@ -92,7 +104,7 @@ class LifecycleTest(unittest.TestCase):
             blocked.rmdir()
             direct_start(daemon)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.home = app.daemon.home = app.root / "user-home" / ".albedo"
             app.home.mkdir(mode=0o755)
             app.env.pop("ALBEDO_HOME")
@@ -156,20 +168,20 @@ class LifecycleTest(unittest.TestCase):
 
     def test_an_upgrade_offered_for_a_package_rebuild_keeps_sessions_and_effects(
         self,
-    ):
+    ) -> None:
         # The CLI compares its build's digest with the daemon's. An unchanged
         # build attaches without asking; a rebuilt dependency (the root's own
         # files unchanged) is offered as an upgrade, and yes drains the old
         # daemon into the new build. An idle session keeps its history, and
         # one running an uncertain tool recovers it once: its input committed,
         # its turn abandoned with a restart note, its effect applied once.
-        fixture = {}
-        builds = []
+        fixture: dict[str, Path] = {}
+        builds: list[PackageBuild] = []
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             builds.append(PackageBuild(app))
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             messages = request["messages"]
             if any(
                 "daemon restart" in str(message.get("content", ""))

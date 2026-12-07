@@ -32,10 +32,10 @@ class OpencodeGoLoginTests(unittest.TestCase):
             self.console.seen.clear()
             self.console.authorized = False
 
-    def prepare(self, app):
+    def prepare(self, app: Albedo) -> None:
         app.env["OPENCODE_CONSOLE_SERVER"] = self.console.url
 
-    def test_the_device_sign_in_stores_an_org_scoped_account(self):
+    def test_the_device_sign_in_stores_an_org_scoped_account(self) -> None:
         provider = Provider(lambda _request: text("ok"))
         self.addCleanup(provider.close)
         app = Albedo(

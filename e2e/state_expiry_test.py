@@ -14,10 +14,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     exclusive,
     is_note,
     latest_user,
@@ -35,8 +37,8 @@ EXPIRY_SECONDS = 3
 # exclusive: changes daemon idle/expiry sweep timing and tests startup cleanup
 @exclusive
 class StateExpiryTests(unittest.TestCase):
-    def setUp(self):
-        def script(request):
+    def setUp(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("role") == "user" and not is_note(last):
                 prompt = prompt_text(request)
@@ -73,16 +75,16 @@ class StateExpiryTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def state(self, session):
+    def state(self, session: str) -> Path:
         return self.app.home / "kernels" / f"{session}.state"
 
-    def turn(self, session, prompt):
+    def turn(self, session: str, prompt: str) -> str:
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
         return latest_user(self.provider.requests[-1]["request"])
 
     @exclusive
-    def test_an_idle_session_loses_its_state_and_a_live_kernel_keeps_it(self):
+    def test_an_idle_session_loses_its_state_and_a_live_kernel_keeps_it(self) -> None:
         idle, live = self.app.session(), self.app.session()
         # A saved state lasts from its idle save to its expiry, a few wall
         # seconds, so each session is checked straight after its own turn:
@@ -108,7 +110,7 @@ class StateExpiryTests(unittest.TestCase):
 # exclusive: changes daemon retention/idle timing and restarts the daemon
 @exclusive
 class StateRetentionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(
             lambda request: (
                 python("answer = 7")
@@ -131,7 +133,7 @@ class StateRetentionTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_a_session_inside_its_retention_keeps_an_old_file(self):
+    def test_a_session_inside_its_retention_keeps_an_old_file(self) -> None:
         session = self.app.session()
         self.app.prompt(session, "remember this").close()
         self.app.idle(session)

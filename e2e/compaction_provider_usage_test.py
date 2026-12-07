@@ -11,12 +11,13 @@ count endpoint, a changed projection or model, and the transcript's row links.""
 import json
 import sqlite3
 import unittest
+from typing import Any
 
 from harness import Albedo, Provider, Reply, exclusive, text
 
 
 class CompactionProviderUsageTest(unittest.TestCase):
-    def session_with_window(self, app, tokens=50000):
+    def session_with_window(self, app: Albedo, tokens: int = 50000) -> str:
         session = app.session()
         route = f"/sessions/{session}/configuration"
         with app.api(route) as response:
@@ -31,7 +32,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
 
     # exclusive: restarts the daemon between the turns
     @exclusive
-    def test_low_usage_survives_a_daemon_restart(self):
+    def test_low_usage_survives_a_daemon_restart(self) -> None:
         """A reply's low reported usage sizes the next step of its turn, so a
         large opaque replay is neither compacted nor re-estimated by its bytes,
         and a new turn after a restart still continues that measurement."""
@@ -42,7 +43,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
         armed = False
         called = 0
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             nonlocal called
             inputs = request["input"]
             last = inputs[-1] if inputs else {}
@@ -127,8 +128,8 @@ class CompactionProviderUsageTest(unittest.TestCase):
             self.assertGreater(len(provider.requests), requests_before)
             self.assertIn("done", json.dumps(app.history(session)))
 
-    def test_high_usage_without_evictable_history_keeps_the_turn_running(self):
-        def reply(request):
+    def test_high_usage_without_evictable_history_keeps_the_turn_running(self) -> None:
+        def reply(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 return text("continued without dropping the newest unit")
             return Reply(
@@ -149,7 +150,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
             )
             self.assertEqual(len(provider.requests), 2)
 
-    def test_the_inspector_sizes_a_sent_request_by_its_reported_usage(self):
+    def test_the_inspector_sizes_a_sent_request_by_its_reported_usage(self) -> None:
         # Without a count endpoint the request was estimated when prepared;
         # once its reply reports usage, that number measures the very request.
         provider = Provider(
@@ -167,11 +168,11 @@ class CompactionProviderUsageTest(unittest.TestCase):
         self.assertEqual(size["measured"], {"tokens": 4321, "source": "reported_usage"})
         self.assertIsNone(size["estimated"])
 
-    def test_the_trigger_reads_the_providers_count_of_the_request(self):
+    def test_the_trigger_reads_the_providers_count_of_the_request(self) -> None:
         counted = {"tokens": 100}
         summaries = []
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if request.get("tool_choice") == "none":
                 summaries.append(request)
                 return text("older history summarized")
@@ -196,11 +197,11 @@ class CompactionProviderUsageTest(unittest.TestCase):
             app.idle(session)
             self.assertTrue(summaries)
 
-    def test_a_changed_projection_or_model_discards_the_saved_measurement(self):
+    def test_a_changed_projection_or_model_discards_the_saved_measurement(self) -> None:
         observations = []
         inspect = False
 
-        def reply(_request):
+        def reply(_request: dict[str, Any]) -> Reply:
             if inspect:
                 with app.api(f"/sessions/{session}/context") as response:
                     observations.append(json.load(response)["compaction"])
@@ -248,8 +249,8 @@ class CompactionProviderUsageTest(unittest.TestCase):
 
 
 class RowLinksTest(unittest.TestCase):
-    def test_rows_link_to_the_calls_that_produced_and_first_sent_them(self):
-        def reply(request):
+    def test_rows_link_to_the_calls_that_produced_and_first_sent_them(self) -> None:
+        def reply(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 return text("done", usage={"input_tokens": 120, "output_tokens": 3})
             return Reply(
@@ -291,7 +292,7 @@ class RowLinksTest(unittest.TestCase):
         self.assertIn(None, [produced for _, produced, _ in middle])
 
     @exclusive
-    def test_a_restart_keeps_the_one_boundary_of_unlinked_rows(self):
+    def test_a_restart_keeps_the_one_boundary_of_unlinked_rows(self) -> None:
         # Rows written before links existed stay unlinked through a boundary
         # recorded once; a later boot must not record another.
         provider = Provider(lambda _request: text("done"))

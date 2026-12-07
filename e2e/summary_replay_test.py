@@ -13,6 +13,7 @@ itself is `cache_ttl.lifetime`'s."""
 
 import json
 import unittest
+from typing import Any
 
 from harness import (
     Albedo,
@@ -30,7 +31,7 @@ NOTES = "Rewrite your compaction notes now"
 EVICTED = "<newly-evicted-history>"
 
 
-def cache_table(seconds):
+def cache_table(seconds: int) -> dict[str, Any]:
     """A local cache-table entry for the fixture host: a refresh TTL."""
     return {
         "version": 1,
@@ -48,7 +49,7 @@ def cache_table(seconds):
     }
 
 
-def reply(request):
+def reply(request: dict[str, Any]) -> Reply:
     sent = json.dumps(conversation(request))
     if LEAF in sent:
         return text("replayed leaf")
@@ -59,14 +60,14 @@ def reply(request):
 
 @exclusive
 class SummaryReplayTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(reply)
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider, protocol="responses")
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def converse(self, ttl_seconds):
+    def converse(self, ttl_seconds: int) -> str:
         (self.app.home / "cache-ttl.json").write_text(
             json.dumps(cache_table(ttl_seconds))
         )
@@ -76,13 +77,15 @@ class SummaryReplayTests(unittest.TestCase):
             self.app.idle(session)
         return session
 
-    def compact(self, session):
+    def compact(self, session: str) -> list[dict[str, Any]]:
         before = len(self.provider.requests)
         response = self.app.compact(session, {"strategy": "coding-lcm"})
         self.assertEqual(response["state"], "compacted")
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    def test_a_cached_request_is_replayed_with_the_summary_asked_at_its_end(self):
+    def test_a_cached_request_is_replayed_with_the_summary_asked_at_its_end(
+        self,
+    ) -> None:
         session = self.converse(3600)
         turn = self.provider.requests[-1]["request"]
         calls = self.compact(session)
@@ -128,16 +131,18 @@ SHOW_NOISE = (
 BODY_LIMIT = 1_500_000
 
 
-def pictures(request):
+def pictures(request: dict[str, Any]) -> int:
     return json.dumps(conversation(request)).count("data:image/png")
 
 
 @exclusive
 class OverflowReplayTests(unittest.TestCase):
-    def test_a_request_refused_for_its_size_is_compacted_without_replaying_it(self):
-        refused = []
+    def test_a_request_refused_for_its_size_is_compacted_without_replaying_it(
+        self,
+    ) -> None:
+        refused: list[dict[str, Any]] = []
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             sent = json.dumps(conversation(request))
             if len(sent) > BODY_LIMIT:
                 refused.append(request)

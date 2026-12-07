@@ -25,7 +25,10 @@ import json
 import os
 import signal
 import unittest
+from collections.abc import Callable
 from contextlib import suppress
+from pathlib import Path
+from typing import Any
 
 import harness
 from harness import (
@@ -53,23 +56,23 @@ ASLEEP_SETUP = (
 PROBE = "import os\n(globals().get('survivor'), os.getpid())"
 
 
-def end(*pids):
+def end(*pids: int) -> None:
     for pid in pids:
         with suppress(OSError):
             os.kill(pid, signal.SIGKILL)
 
 
-def pids(marker):
+def pids(marker: Path) -> list[int]:
     harness.wait_until(marker.exists, 30, "the wedging cell never started")
     return [int(word) for word in marker.read_text().split()]
 
 
 class Wedges(unittest.TestCase):
-    def boot(self, prepare=None):
-        self.cells = []
-        self.turn = []
+    def boot(self, prepare: Callable[[Albedo], Any] | None = None) -> None:
+        self.cells: list[tuple[str, int]] = []
+        self.turn: list[dict[str, Any]] = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("role") == "user" and "cells finished" in latest_user(request):
                 return text("completion received")
@@ -80,7 +83,7 @@ class Wedges(unittest.TestCase):
                 )
             return text("ok")
 
-        def environment(app):
+        def environment(app: Albedo) -> None:
             # Probes every 250 ms, so a verdict takes about a second; the
             # background threshold is the kernel's own, in wall time.
             app.env.update(
@@ -99,16 +102,18 @@ class Wedges(unittest.TestCase):
         self.session = self.app.session()
         self.log_offset = self.log_size()
 
-    def log_size(self):
+    def log_size(self) -> int:
         log = self.app.home / "daemon.log"
         return log.stat().st_size if log.exists() else 0
 
-    def log(self):
+    def log(self) -> str:
         """The daemon log written since this test began."""
         log = self.app.home / "daemon.log"
         return log.read_bytes()[self.log_offset :].decode(errors="replace")
 
-    def cell(self, code, timeout_ms=60_000, settle=30):
+    def cell(
+        self, code: str, timeout_ms: int = 60_000, settle: float = 30
+    ) -> tuple[dict[str, Any], str]:
         """Run one cell through a turn: its result, and every daemon note the
         model saw during the turn, whether it rode on the prompt or came as a
         message of its own."""
@@ -126,7 +131,7 @@ class Wedges(unittest.TestCase):
         self.turn = self.provider.requests[start:]
         return results[-1], self.notes()
 
-    def notes(self):
+    def notes(self) -> str:
         return "".join(
             str(item.get("content", ""))
             for record in self.turn
@@ -134,21 +139,21 @@ class Wedges(unittest.TestCase):
             if item.get("role") == "user" and has_note(str(item.get("content", "")))
         )
 
-    def wakes(self):
+    def wakes(self) -> list[str]:
         return [
             latest_user(record["request"])
             for record in self.provider.requests
             if "cells finished" in latest_user(record["request"])
         ]
 
-    def assert_ended(self, *pids):
+    def assert_ended(self, *pids: int) -> None:
         harness.wait_until(
             lambda: not any(alive(pid) for pid in pids),
             15,
             "the wedged kernel or its job outlived its replacement",
         )
 
-    def saved(self):
+    def saved(self) -> Path:
         state = self.app.home / "kernels" / f"{self.session}.state"
         harness.wait_until(state.exists, 30, "the resting kernel was never saved")
         return state
@@ -156,12 +161,12 @@ class Wedges(unittest.TestCase):
 
 @exclusive_class
 class KernelWedgeTests(Wedges):
-    def setUp(self):
+    def setUp(self) -> None:
         self.boot()
 
     def test_a_kernel_asleep_in_native_code_is_reported_then_replaced_at_its_deadline_with_its_saved_variables(  # noqa: E501
         self,
-    ):
+    ) -> None:
         first, _ = self.cell("import os\nsurvivor = 41\nos.getpid()")
         self.assertEqual(first["status"], "ok", first)
         self.saved()  # the resting release wrote the namespace to disk

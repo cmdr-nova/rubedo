@@ -8,6 +8,8 @@ import re
 import sqlite3
 import time
 import unittest
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import fake_provider
 from harness import (
@@ -37,7 +39,7 @@ SETTINGS = {
 }
 
 
-def last_user(request):
+def last_user(request: dict[str, Any]) -> str:
     for item in reversed(request["input"]):
         if item.get("role") == "user":
             content = item.get("content")
@@ -45,7 +47,7 @@ def last_user(request):
     return ""
 
 
-def cut_reply(cut):
+def cut_reply(cut: str) -> Reply:
     """A responses reply its output limit stopped after `cut`."""
     message = {
         "id": "message",
@@ -63,26 +65,26 @@ def cut_reply(cut):
     return Reply("raw", events=[{"type": "response.incomplete", "response": response}])
 
 
-def written(summary):
+def written(summary: str) -> int:
     """The output tokens the proportional fixture reports for writing
     `summary`."""
     return fake_provider.proportional_usage(0, text(summary))["output_tokens"]
 
 
-def unreported(reply):
+def unreported(reply: Reply) -> Reply:
     """`reply` without the fixture's flat usage; usage a test names stays."""
     if isinstance(reply.usage, fake_provider.DefaultUsage):
         reply.usage = None
     return reply
 
 
-def held(frontier):
+def held(frontier: Sequence[tuple[Any, ...]]) -> int:
     """What `frontier` takes as the daemon sizes memories: the output tokens
     the fixture reported for writing each."""
     return sum(written(summary) for _, summary in frontier)
 
 
-def contents(request):
+def contents(request: dict[str, Any]) -> list[tuple[Any, str]]:
     return [
         (item.get("role"), json.dumps(item.get("content", "")))
         for item in request["input"]
@@ -94,30 +96,30 @@ class Scenario(unittest.TestCase):
 
     def start(
         self,
-        settings=None,
-        memory="",
-        merge=None,
-        leaf=None,
-        answer=lambda _request: text("answer"),
-        reported=True,
-    ):
+        settings: dict[str, Any] | None = None,
+        memory: str = "",
+        merge: Reply | Callable[[dict[str, Any]], Reply] | None = None,
+        leaf: Reply | Callable[[dict[str, Any]], Reply] | None = None,
+        answer: Callable[[dict[str, Any]], Reply] = lambda _request: text("answer"),
+        reported: bool = True,
+    ) -> None:
         self.formed = 0
         self.memory = memory
         merge = merge or text("CONSOLIDATED: the whole stretch")
         leaf = leaf or text("SPEC: the user asked for things")
-        self.code = None
+        self.code: str | None = None
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             instructions = system_prompt(request)
             if FORM in last_user(request):
                 self.formed += 1
                 return text(f"MEMORY-{self.formed}: what i lived{self.memory}")
             if MERGE in instructions:
-                return merge(request) if callable(merge) else merge
+                return merge if isinstance(merge, Reply) else merge(request)
             if FROM_ROWS in instructions:
                 return text("REMEMBERED-NOW: from the rows")
             if LEAF in instructions or LEAF in last_user(request):
-                return leaf(request) if callable(leaf) else leaf
+                return leaf if isinstance(leaf, Reply) else leaf(request)
             if NOTES in instructions:
                 return text("NOTES-TEXT")
             if (
@@ -136,7 +138,7 @@ class Scenario(unittest.TestCase):
             self.provider = Provider(lambda request: unreported(reply(request)))
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             if settings is not None:
                 app.write_extensions({"persistent-agent": settings})
 
@@ -145,7 +147,7 @@ class Scenario(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def select(self, name):
+    def select(self, name: str) -> None:
         route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -157,21 +159,21 @@ class Scenario(unittest.TestCase):
             headers={"If-Match": etag},
         ).close()
 
-    def turn(self, prompt):
+    def turn(self, prompt: str) -> None:
         self.app.prompt(self.session, prompt).close()
         self.app.idle(self.session, timeout=60)
 
-    def compact(self, strategy=None):
+    def compact(self, strategy: str | None = None) -> dict[str, Any]:
         body = {} if strategy is None else {"strategy": strategy}
         response = self.app.compact(self.session, body)
         result = response
         self.app.idle(self.session)
         return result
 
-    def requests(self):
+    def requests(self) -> list[dict[str, Any]]:
         return [entry["request"] for entry in self.provider.requests]
 
-    def merged(self):
+    def merged(self) -> list[tuple[str, ...]]:
         """The memory ids each merge request joined, in request order."""
         return [
             tuple(re.findall(r"[Mm]emory #(\d+)", json.dumps(conversation(r))))
@@ -179,24 +181,24 @@ class Scenario(unittest.TestCase):
             if MERGE in system_prompt(r)
         ]
 
-    def formations(self):
+    def formations(self) -> list[dict[str, Any]]:
         return [r for r in self.requests() if FORM in last_user(r)]
 
-    def await_formations(self, count):
+    def await_formations(self, count: int) -> None:
         deadline = time.monotonic() + 30
         while len(self.formations()) < count:
             self.assertLess(time.monotonic(), deadline, "no memory formed")
             time.sleep(0.1)
         self.app.idle(self.session)
 
-    def rows(self, sql, *args):
+    def rows(self, sql: str, *args: Any) -> list[tuple[Any, ...]]:
         db = sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)
         try:
             return db.execute(sql, args).fetchall()
         finally:
             db.close()
 
-    def retrieve(self, call, arguments):
+    def retrieve(self, call: str, arguments: dict[str, Any]) -> dict[str, Any]:
         self.code = f"import json\nprint(json.dumps(await {call}(**{arguments!r})))"
         self.turn("retrieve fixture")
         self.code = None
@@ -207,13 +209,13 @@ class Scenario(unittest.TestCase):
         )
         return json.loads(cell_output(output))
 
-    def assert_trigger_tokens(self, expected):
+    def assert_trigger_tokens(self, expected: int) -> None:
         with self.app.api(f"/sessions/{self.session}/context") as response:
             compaction = json.load(response)["compaction"]
         self.assertEqual(compaction["strategy"], "persistent-agent")
         self.assertEqual(compaction["trigger_tokens"], expected)
 
-    def set_window(self, tokens):
+    def set_window(self, tokens: int) -> None:
         route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -229,7 +231,7 @@ class Scenario(unittest.TestCase):
 # exclusive: the fixture writes persistent-agent's settings into extensions.json
 @exclusive
 class PersistentAgentTests(Scenario):
-    def test_a_memory_forms_through_the_turns_own_request(self):
+    def test_a_memory_forms_through_the_turns_own_request(self) -> None:
         self.start(SETTINGS)
         self.select("persistent-agent")
         self.turn("first " + LONG)
@@ -246,7 +248,7 @@ class PersistentAgentTests(Scenario):
         self.assertIn("first lorem ipsum", last_user(formation))
 
         # The provider saw the formation request; its reply is stored after.
-        def pending():
+        def pending() -> list[tuple[Any, ...]]:
             return self.rows(
                 "SELECT summary FROM lcm_pending_memory WHERE session=?", self.session
             )
@@ -254,7 +256,7 @@ class PersistentAgentTests(Scenario):
         wait_until(pending, 10, "the formed memory was never stored")
         self.assertEqual(pending(), [("MEMORY-1: what i lived",)])
 
-    def test_the_former_survives_a_kernel_restart_and_stops_when_disabled(self):
+    def test_the_former_survives_a_kernel_restart_and_stops_when_disabled(self) -> None:
         # The former is a BEAM process, so no pid records it; a formed
         # memory is the observable effect. A kernel restart drops the
         # kernel and keeps the composition, so forming must continue.
@@ -294,7 +296,7 @@ class PersistentAgentTests(Scenario):
             )
             time.sleep(0.1)
 
-    def test_a_fold_shows_memories_as_the_agents_own_turns_without_notes(self):
+    def test_a_fold_shows_memories_as_the_agents_own_turns_without_notes(self) -> None:
         self.start(SETTINGS)
         self.select("persistent-agent")
         for n in range(3):
@@ -322,7 +324,7 @@ class PersistentAgentTests(Scenario):
         }
         self.assertEqual(voices, {"memory"})
 
-    def test_memories_past_their_budget_are_consolidated(self):
+    def test_memories_past_their_budget_are_consolidated(self) -> None:
         self.start(SETTINGS, memory=" " + LONG)
         self.select("persistent-agent")
         for n in range(4):
@@ -338,8 +340,8 @@ class PersistentAgentTests(Scenario):
         self.assertIn("Consolidated memory #", sent)
         self.assertIn("CONSOLIDATED: the whole stretch", sent)
 
-    def test_memories_consolidate_by_level_within_their_budget(self):
-        def merge(request):
+    def test_memories_consolidate_by_level_within_their_budget(self) -> None:
+        def merge(request: dict[str, Any]) -> Reply:
             # Write as much as the merge is asked for, against what it joins.
             share = re.findall(
                 r"about (half|a third|a quarter) as long", system_prompt(request)
@@ -400,7 +402,7 @@ class PersistentAgentTests(Scenario):
         )
         self.assertEqual(linked, [(len(nodes),)])
 
-    def test_a_merge_cut_at_its_output_limit_keeps_the_memories_it_joins(self):
+    def test_a_merge_cut_at_its_output_limit_keeps_the_memories_it_joins(self) -> None:
         merge = cut_reply("CUT-OFF " + "half a memory " * 200)
         self.start(SETTINGS, memory=" " + LONG, merge=merge)
         self.select("persistent-agent")
@@ -430,10 +432,12 @@ class PersistentAgentTests(Scenario):
         self.assertEqual(self.merged()[: len(failed)], failed)
         self.assertNotIn(failed[0], self.merged()[len(failed) :])
 
-    def consolidation_frontier(self, retained=50, count=9):
-        self.merge_batches = []
+    def consolidation_frontier(
+        self, retained: int = 50, count: int = 9
+    ) -> list[tuple[Any, ...]]:
+        self.merge_batches: list[list[tuple[Any, ...]]] = []
 
-        def merge(request):
+        def merge(request: dict[str, Any]) -> Reply:
             sent = json.dumps(conversation(request))
             batch = [node for node in self.frontier() if node[1] in sent]
             self.merge_batches.append(batch)
@@ -472,7 +476,7 @@ class PersistentAgentTests(Scenario):
         self.assertEqual(len(frontier), count)
         return frontier
 
-    def frontier(self):
+    def frontier(self) -> list[tuple[Any, ...]]:
         return self.rows(
             "SELECT n.id,n.summary FROM lcm_compaction_node n "
             "LEFT JOIN lcm_compaction_edge e ON e.child=n.id "
@@ -480,7 +484,7 @@ class PersistentAgentTests(Scenario):
             self.session,
         )
 
-    def consolidate_below(self, before):
+    def consolidate_below(self, before: Sequence[tuple[Any, ...]]) -> int:
         """Sets memoryTokens just below what `before` holds, compacts, and
         answers the budget."""
         budget = held(before) - 100
@@ -496,7 +500,7 @@ class PersistentAgentTests(Scenario):
         self.assertNotEqual(self.compact()["state"], "failed")
         return budget
 
-    def test_old_memories_merge_four_of_a_level_and_stay_retrievable(self):
+    def test_old_memories_merge_four_of_a_level_and_stay_retrievable(self) -> None:
         before = self.consolidation_frontier()
         budget = self.consolidate_below(before)
         # Down to six tenths of the budget, the oldest groups of four go
@@ -529,7 +533,9 @@ class PersistentAgentTests(Scenario):
         self.turn("continue after consolidating")
         self.assertIn("MERGED:", json.dumps(contents(self.requests()[-1])))
 
-    def test_merge_saving_less_than_ten_percent_keeps_frontier_and_turn_resumes(self):
+    def test_merge_saving_less_than_ten_percent_keeps_frontier_and_turn_resumes(
+        self,
+    ) -> None:
         before = self.consolidation_frontier(retained=95)
         self.consolidate_below(before)
         # Both groups of four are refused, the round falls back to pairs, and
@@ -552,7 +558,7 @@ class PersistentAgentTests(Scenario):
         self.assertIn("SOURCE-0", source["content"])
         self.assertIn("SOURCE-0", json.dumps(self.app.history(self.session)))
 
-    def test_the_context_meter_reads_a_configured_fold_point(self):
+    def test_the_context_meter_reads_a_configured_fold_point(self) -> None:
         # The meter draws compaction where the strategy folds: foldTokens, or
         # 85% of a smaller window, never a share of the window it guessed.
         self.start(SETTINGS)
@@ -563,7 +569,9 @@ class PersistentAgentTests(Scenario):
         self.turn("second")
         self.assert_trigger_tokens(8500)
 
-    def test_switching_from_coding_lcm_re_forms_recent_leaves_in_its_voice(self):
+    def test_switching_from_coding_lcm_re_forms_recent_leaves_in_its_voice(
+        self,
+    ) -> None:
         self.start(SETTINGS)
         for n in range(3):
             self.turn(f"prompt {n} " + LONG)
@@ -584,10 +592,10 @@ class PersistentAgentTests(Scenario):
         )
         self.assertEqual(nodes[0], ("memory", "REMEMBERED-NOW: from the rows"))
 
-    def test_a_forced_fold_re_forms_an_old_leaf_cut_at_its_output_limit(self):
+    def test_a_forced_fold_re_forms_an_old_leaf_cut_at_its_output_limit(self) -> None:
         cutting = [True]
 
-        def leaf(_request):
+        def leaf(_request: dict[str, Any]) -> Reply:
             if cutting[0]:
                 return cut_reply("CUT-SPEC " + "half a spec " * 200)
             return text("SPEC: the user asked for things " + "in detail " * 120)
@@ -617,7 +625,7 @@ class PersistentAgentTests(Scenario):
         )
 
 
-def responded(n, item, usage):
+def responded(n: int, item: dict[str, Any], usage: dict[str, Any]) -> Reply:
     """A Responses reply as Codex sends it: encrypted reasoning, then `item`."""
     reasoning = {
         "type": "reasoning",
@@ -637,7 +645,7 @@ def responded(n, item, usage):
 # exclusive: the fixture writes persistent-agent's settings into extensions.json
 @exclusive
 class FoldInsideATurnTests(Scenario):
-    def test_the_next_turn_extends_the_request_a_mid_turn_fold_left(self):
+    def test_the_next_turn_extends_the_request_a_mid_turn_fold_left(self) -> None:
         # The turn's third reply reports more input than foldTokens, so its
         # next step folds the turn's own message into a memory. A new message
         # must leave everything before the tail as it was: the next request
@@ -645,7 +653,7 @@ class FoldInsideATurnTests(Scenario):
         steps = []
         measured = []
 
-        def answer(request):
+        def answer(request: dict[str, Any]) -> Reply:
             last = request["input"][-1]
             if last.get("role") == "user":
                 steps.clear()
@@ -690,14 +698,16 @@ class FoldInsideATurnTests(Scenario):
 # exclusive: the fixture writes persistent-agent's settings into extensions.json
 @exclusive
 class ProviderCountTests(Scenario):
-    def test_a_provisional_estimate_starts_no_fold_until_usage_is_reported(self):
+    def test_a_provisional_estimate_starts_no_fold_until_usage_is_reported(
+        self,
+    ) -> None:
         # No reply reports usage and the route has no count endpoint, so the
         # request is sized only by an estimate whose correction has learned
         # nothing. The history is far past foldTokens, but a guess starts no
         # fold. The first reply that reports usage lets the next request fold.
-        usage = {}
+        usage: dict[str, Any] = {}
 
-        def answer(_request):
+        def answer(_request: dict[str, Any]) -> Reply:
             return Reply("text", "answer", usage=usage.get("reported"))
 
         self.start(SETTINGS, answer=answer, reported=False)
@@ -716,7 +726,7 @@ class ProviderCountTests(Scenario):
 
 
 class CodingLcmTests(Scenario):
-    def test_notes_follow_the_stored_summaries(self):
+    def test_notes_follow_the_stored_summaries(self) -> None:
         self.start()
         for n in range(3):
             self.turn(f"prompt {n} " + LONG)
@@ -731,7 +741,7 @@ class CodingLcmTests(Scenario):
 # exclusive: the test writes global defaults and restarts its daemon
 @exclusive
 class RenameTests(Scenario):
-    def test_the_former_lcm_name_is_migrated(self):
+    def test_the_former_lcm_name_is_migrated(self) -> None:
         self.start()
         settings = json.loads((self.app.home / "extensions.json").read_text())
         settings.setdefault("enabled", {})["lcm"] = False

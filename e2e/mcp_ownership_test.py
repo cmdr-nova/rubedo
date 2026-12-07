@@ -21,6 +21,7 @@ from typing import Any
 from harness import (
     Albedo,
     Provider,
+    Reply,
     alive,
     exclusive,
     mcp_call,
@@ -36,8 +37,8 @@ SERVERS = ("alpha", "beta")
 # exclusive: fixture configures global MCP servers and daemon environment
 @exclusive
 class McpOwnershipTests(unittest.TestCase):
-    def setUp(self):
-        def script(request):
+    def setUp(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             answered = any(
                 item.get("type") == "function_call_output" for item in request["input"]
             )
@@ -50,7 +51,7 @@ class McpOwnershipTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             for name in SERVERS:
                 (app.root / f"control-{name}").mkdir()
             self.configure(app)
@@ -60,7 +61,7 @@ class McpOwnershipTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def configure(self, app):
+    def configure(self, app: Albedo) -> None:
         servers = {}
         for name in SERVERS:
             servers[name] = {
@@ -83,7 +84,7 @@ class McpOwnershipTests(unittest.TestCase):
         settings["mcp"] = {"servers": servers}
         path.write_text(json.dumps(settings))
 
-    def select_mcp(self, enabled):
+    def select_mcp(self, enabled: bool) -> None:
         route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -95,32 +96,32 @@ class McpOwnershipTests(unittest.TestCase):
             headers={"If-Match": etag},
         ).close()
 
-    def set_mcp(self, enabled):
+    def set_mcp(self, enabled: bool) -> dict[str, Any]:
         self.select_mcp(enabled)
         with self.app.api(
             f"/sessions/{self.session}/reload", {"target": "session"}
         ) as response:
             return json.load(response)
 
-    def reload(self):
+    def reload(self) -> dict[str, Any]:
         with self.app.api(
             f"/sessions/{self.session}/reload", {"target": "session"}
         ) as response:
             return json.load(response)
 
-    def turn(self, prompt):
+    def turn(self, prompt: str) -> list[dict[str, Any]]:
         before = len(self.provider.requests)
         self.app.prompt(self.session, prompt).close()
         self.app.idle(self.session, timeout=60)
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    def pid(self, name):
+    def pid(self, name: str) -> int | None:
         path = self.app.root / f"pid-{name}"
         if not path.exists() or not path.read_text().strip():
             return None
         return int(path.read_text())
 
-    def await_servers(self, previous=None):
+    def await_servers(self, previous: dict[str, int] | None = None) -> dict[str, int]:
         """Both servers' recorded pids, once each names a live process.
 
         `previous` holds the pids a reload replaced: a pid file still
@@ -128,8 +129,8 @@ class McpOwnershipTests(unittest.TestCase):
         """
         previous = previous or {}
 
-        def started():
-            pids = {}
+        def started() -> dict[str, int] | None:
+            pids: dict[str, int] = {}
             for name in SERVERS:
                 pid = self.pid(name)
                 if pid is None or pid == previous.get(name) or not alive(pid):
@@ -137,9 +138,9 @@ class McpOwnershipTests(unittest.TestCase):
                 pids[name] = pid
             return pids
 
-        found = {}
+        found: dict[str, int] = {}
 
-        def capture():
+        def capture() -> dict[str, int] | None:
             nonlocal found
             found = started() or {}
             return found or None
@@ -147,7 +148,7 @@ class McpOwnershipTests(unittest.TestCase):
         wait_until(capture, 30, "both MCP servers did not start")
         return found
 
-    def assert_servers_ended(self, pids):
+    def assert_servers_ended(self, pids: dict[str, int]) -> None:
         wait_until(
             lambda: not any(alive(pid) for pid in pids.values()),
             30,
@@ -159,13 +160,13 @@ class McpOwnershipTests(unittest.TestCase):
                 f"server {name} never saw its stdin close",
             )
 
-    def enable_with_two_servers(self):
+    def enable_with_two_servers(self) -> dict[str, int]:
         self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
         requests = self.turn("use the mcp servers")
         self.assertEqual(mcp_operations(requests[0]), ["alpha/echo", "beta/echo"])
         return self.await_servers()
 
-    def test_disabling_mcp_terminates_both_stdio_servers(self):
+    def test_disabling_mcp_terminates_both_stdio_servers(self) -> None:
         pids = self.enable_with_two_servers()
 
         self.assertEqual(self.set_mcp(False)["session"]["state"], "applied")
@@ -174,7 +175,7 @@ class McpOwnershipTests(unittest.TestCase):
         requests = self.turn("the servers are gone")
         self.assertEqual(mcp_operations(requests[0]), [])
 
-    def test_reloading_mcp_replaces_both_stdio_servers(self):
+    def test_reloading_mcp_replaces_both_stdio_servers(self) -> None:
         pids = self.enable_with_two_servers()
 
         self.assertEqual(self.reload()["session"]["state"], "applied")
@@ -186,14 +187,16 @@ class McpOwnershipTests(unittest.TestCase):
         for pid in replacements.values():
             self.assertTrue(alive(pid))
 
-    def test_forgetting_the_session_terminates_both_stdio_servers(self):
+    def test_forgetting_the_session_terminates_both_stdio_servers(self) -> None:
         pids = self.enable_with_two_servers()
 
-        self.assertEqual(self.app.delete_tree(self.session)["state"], "complete")
+        outcome = self.app.delete_tree(self.session)
+        assert outcome is not None
+        self.assertEqual(outcome["state"], "complete")
 
         self.assert_servers_ended(pids)
 
-    def test_stopping_the_daemon_terminates_both_stdio_servers(self):
+    def test_stopping_the_daemon_terminates_both_stdio_servers(self) -> None:
         pids = self.enable_with_two_servers()
 
         self.app.cli("daemon", "--stop")

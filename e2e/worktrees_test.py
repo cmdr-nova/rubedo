@@ -12,10 +12,13 @@ import os
 import shutil
 import subprocess
 import unittest
+from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     fresh_prompt,
     operation_id,
     python,
@@ -24,11 +27,11 @@ from harness import (
 )
 
 
-def run_git(cwd, *args):
+def run_git(cwd: Path | str, *args: str) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
-def system_text(request):
+def system_text(request: dict[str, Any]) -> str:
     messages = request.get("messages", [])
     return "\n".join(
         json.dumps(item.get("content", ""))
@@ -38,7 +41,7 @@ def system_text(request):
 
 
 class WorktreesTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda request: text("ok"))
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider)
@@ -56,7 +59,7 @@ class WorktreesTests(unittest.TestCase):
         self.parent = self.app.session()
         self.addCleanup(self.drop_worktrees)
 
-    def drop_worktrees(self):
+    def drop_worktrees(self) -> None:
         """Delete what a failed test left under the shared daemon's worktree dir."""
         base = os.path.realpath(self.app.home / "wt")
         listing = subprocess.run(
@@ -70,12 +73,12 @@ class WorktreesTests(unittest.TestCase):
             if line.startswith("worktree ") and path.startswith(base + os.sep):
                 shutil.rmtree(path, ignore_errors=True)
 
-    def turn(self, session, source):
+    def turn(self, session: str, source: str) -> str:
         """Run `source` as one python cell of `session` and return its output."""
         marker = "worktrees fixture cell " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if fresh_prompt(request) == marker:
                 return python(source)
             return answer(request)
@@ -88,7 +91,7 @@ class WorktreesTests(unittest.TestCase):
             self.provider.script = answer
         return self.last_output(session)
 
-    def last_output(self, session):
+    def last_output(self, session: str) -> str:
         result = [
             entry
             for entry in self.app.history(session)["items"]
@@ -102,16 +105,16 @@ class WorktreesTests(unittest.TestCase):
         self.assertEqual(execution["status"], "ok", execution)
         return execution["output"]
 
-    def cell(self, source):
+    def cell(self, source: str) -> Any:
         model = f"{self.app.profile}/fixture-model"
         prelude = f"MODEL = {model!r}\nawait agents.models()\n"
         return json.loads(self.turn(self.parent, prelude + source))
 
-    def child_probe_script(self, marker, source):
+    def child_probe_script(self, marker: str, source: str) -> None:
         answer = self.provider.script
-        self.child_systems = []
+        self.child_systems: list[str] = []
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if marker in fresh_prompt(request):
                 self.child_systems.append(system_text(request))
                 return python(source)
@@ -120,7 +123,7 @@ class WorktreesTests(unittest.TestCase):
         self.provider.script = dispatch
         self.addCleanup(setattr, self.provider, "script", answer)
 
-    def spawn_in_worktree(self, argument, probe):
+    def spawn_in_worktree(self, argument: str, probe: str) -> dict[str, Any]:
         marker = "worktree child probe " + operation_id()
         self.child_probe_script(marker, probe)
         out = self.cell(
@@ -135,7 +138,7 @@ class WorktreesTests(unittest.TestCase):
         self.app.idle(out["kid"], timeout=60)
         return out
 
-    def test_a_child_runs_in_its_worktree_and_shares_work_and_memory(self):
+    def test_a_child_runs_in_its_worktree_and_shares_work_and_memory(self) -> None:
         probe = (
             "import json, os\n"
             "item = await work.create('filed in the worktree')\n"
@@ -193,7 +196,7 @@ class WorktreesTests(unittest.TestCase):
         )
         self.assertIn("filed in the main checkout", after["after"])
 
-    def test_removed_worktrees_stay_out_of_filtered_sessions_and_recents(self):
+    def test_removed_worktrees_stay_out_of_filtered_sessions_and_recents(self) -> None:
         made = self.cell(
             "import json\n"
             "wt = await worktrees.create('listing-tree')\n"
@@ -215,7 +218,7 @@ class WorktreesTests(unittest.TestCase):
         ):
             pass
 
-        def listed(params):
+        def listed(params: str) -> set[str]:
             query = f"/sessions?scope=roots&limit=200&{params}"
             with self.app.api(query) as response:
                 return {item["id"] for item in json.load(response)["items"]}
@@ -227,7 +230,7 @@ class WorktreesTests(unittest.TestCase):
         self.assertEqual({inside, self.parent} & listed("pinned=true"), {inside})
         self.assertEqual({inside, self.parent} & listed("pinned=false"), {self.parent})
 
-        def recents(params):
+        def recents(params: str) -> set[str]:
             with self.app.api(f"/workspaces?limit=200{params}") as response:
                 return {item["location"] for item in json.load(response)["items"]}
 
@@ -248,7 +251,7 @@ class WorktreesTests(unittest.TestCase):
             {inside, self.parent} & listed("worktree=false"), {self.parent}
         )
 
-    def test_spawn_true_makes_a_worktree_and_close_keeps_it(self):
+    def test_spawn_true_makes_a_worktree_and_close_keeps_it(self) -> None:
         marker = "worktree child probe " + operation_id()
         self.child_probe_script(marker, "await mail.submit('parent', 'done')")
         out = self.cell(

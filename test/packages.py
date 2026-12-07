@@ -53,6 +53,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -570,7 +571,7 @@ def local_key(
 class Keys:
     """The artefact key of each package one manifest locks."""
 
-    def __init__(self, toolchain: str, package: Project, closure: Closure):
+    def __init__(self, toolchain: str, package: Project, closure: Closure) -> None:
         self.toolchain = toolchain
         self.package = package
         self.locked = package.locked()
@@ -633,7 +634,7 @@ def app_dir(entry: dict[str, Any]) -> str:
 
 
 class Builder:
-    def __init__(self, mode: str, toolchain: str):
+    def __init__(self, mode: str, toolchain: str) -> None:
         self.mode = mode
         self.toolchain = toolchain
         self.cache = CACHE / toolchain[:16]
@@ -796,7 +797,9 @@ class Builder:
         if not compiler.exists():
             shutil.copy2(erlang / "fingerprint", compiler)
 
-    def export(self, plan: Plan, wanted: dict[str, str], gleam) -> None:
+    def export(
+        self, plan: Plan, wanted: dict[str, str], gleam: Callable[..., bool]
+    ) -> None:
         """Caches the dependencies this build compiled, then this package as one."""
         erlang = plan.project.dir / "build" / "dev" / "erlang"
         for name, key in wanted.items():

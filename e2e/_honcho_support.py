@@ -6,19 +6,20 @@ import threading
 import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 from urllib.parse import urlsplit
 
 
 class Honcho:
-    def __init__(self):
-        self.messages = []
+    def __init__(self) -> None:
+        self.messages: list[dict[str, Any]] = []
         self.offline = threading.Event()
         self.attempted = threading.Event()
-        self._rows = {}
-        self._joined = {}
-        self._peers = set()
-        self.chats = []
-        self.chat_delay = 0
+        self._rows: dict[str, list[dict[str, Any]]] = {}
+        self._joined: dict[str, dict[str, datetime]] = {}
+        self._peers: set[str] = set()
+        self.chats: list[tuple[str, Any, Any]] = []
+        self.chat_delay: float = 0
         self._representation = ""
         self.lose_next_receipt = False
         self.fail_next_write = threading.Event()
@@ -26,7 +27,7 @@ class Honcho:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
+            def do_POST(self) -> None:
                 path = urlsplit(self.path).path
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.headers.get("Authorization") != "Bearer fixture-key":
@@ -43,7 +44,7 @@ class Honcho:
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, *args, **kwargs):
+            def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -51,17 +52,17 @@ class Honcho:
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
 
-    def delete_session(self, remote):
+    def delete_session(self, remote: str) -> None:
         with self._lock:
             del self._joined[remote]
             del self._rows[remote]
 
-    def close(self):
+    def close(self) -> None:
         self._server.shutdown()
         self._server.server_close()
         self._thread.join()
 
-    def _route(self, path, body):
+    def _route(self, path: str, body: dict[str, Any]) -> tuple[int, Any]:
         workspace = "/v3/workspaces/fixture"
         if path == "/v3/workspaces" and body["id"] == "fixture":
             return 200, {"id": body["id"]}

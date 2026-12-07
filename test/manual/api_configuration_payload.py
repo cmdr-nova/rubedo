@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 from harness import Albedo, Provider, text
 
 
-def main():
+def main() -> None:
     provider = Provider(lambda _: text("response " * 1000))
     try:
         with Albedo(provider) as app:
@@ -60,5 +60,5 @@ def main():
 
 
 class ConfigurationPayload(unittest.TestCase):
-    def test_measure_payload(self):
+    def test_measure_payload(self) -> None:
         main()

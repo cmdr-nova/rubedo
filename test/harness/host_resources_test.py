@@ -36,7 +36,7 @@ class HostResourcesTest(unittest.TestCase):
             result.stdout + result.stderr,
         )
 
-    def test_a_vm_without_an_install_gets_typed_errors(self):
+    def test_a_vm_without_an_install_gets_typed_errors(self) -> None:
         self.run_vm(
             "none = 'albedo_sdk@host_resources':assets(),"
             " {error, nil} = 'albedo_sdk@priv':directory(),"
@@ -54,7 +54,7 @@ class HostResourcesTest(unittest.TestCase):
             '     <<"probe">>, <<"{}">>, 1000),'
         )
 
-    def test_sealed_declarations_do_not_depend_on_an_install(self):
+    def test_sealed_declarations_do_not_depend_on_an_install(self) -> None:
         # What build_identity.seal_build caches, built before and after an
         # install in one VM, as the sealing VM and the daemon would.
         self.run_vm(

@@ -15,11 +15,12 @@ default, a restart, and a store from before session_profiles existed.
 import json
 import sqlite3
 import unittest
+from typing import Any
 
 from harness import Albedo, Provider, Reply, exclusive
 
 
-def sealed_reply(sealed):
+def sealed_reply(sealed: str) -> Reply:
     return Reply(
         "raw",
         events=[
@@ -51,7 +52,7 @@ def sealed_reply(sealed):
 # exclusive: renames a profile in config.json and restarts the daemon
 @exclusive
 class ProfileRenameTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         # Each turn seals its reasoning as sealed-<n>, n counting requests.
         self.provider = Provider(
             lambda _request: sealed_reply(f"sealed-{len(self.provider.requests)}")
@@ -62,33 +63,38 @@ class ProfileRenameTest(unittest.TestCase):
         self.session = self.app.session()
         self.turn()
 
-    def read(self, path):
+    def read(self, path: str) -> tuple[dict[str, Any], str]:
         with self.app.api(path) as response:
             return json.load(response), response.headers["ETag"]
 
-    def patch(self, path, body):
+    def patch(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         _, etag = self.read(path)
         with self.app.api(
             path, body, method="PATCH", headers={"If-Match": etag}
         ) as response:
             return json.load(response)
 
-    def rename(self, renames, profiles=None):
-        body = {"renames": renames} | ({"profiles": profiles} if profiles else {})
+    def rename(
+        self, renames: dict[str, str], profiles: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"renames": renames} | (
+            {"profiles": profiles} if profiles else {}
+        )
         return self.patch("/settings/providers", body)
 
-    def turn(self):
+    def turn(self) -> None:
         self.app.prompt(self.session, "think about it").close()
         self.app.idle(self.session)
 
-    def replayed(self):
+    def replayed(self) -> set[str]:
         sent = self.provider.requests[-1]["request"]["input"]
         return {
             item["encrypted_content"] for item in sent if "encrypted_content" in item
         }
 
-    def test_a_renamed_profile_keeps_its_key_default_and_loaded_sessions(self):
+    def test_a_renamed_profile_keeps_its_key_default_and_loaded_sessions(self) -> None:
         old = self.app.profile
+        assert old is not None
         self.rename({old: "renamed"})
 
         providers, _ = self.read("/settings/providers")
@@ -112,8 +118,9 @@ class ProfileRenameTest(unittest.TestCase):
         configuration, _ = self.read(f"/sessions/{self.session}/configuration")
         self.assertEqual(configuration["provider_profile"], "renamed")
 
-    def test_a_session_that_moved_off_the_profile_keeps_its_reasoning(self):
+    def test_a_session_that_moved_off_the_profile_keeps_its_reasoning(self) -> None:
         old = self.app.profile
+        assert old is not None
         providers, _ = self.read("/settings/providers")
         other = {
             key: providers["profiles"][old][key]
@@ -127,7 +134,7 @@ class ProfileRenameTest(unittest.TestCase):
         self.patch(route, {"provider_profile": "other"})
         self.turn()
 
-        def forget_profiles(app):
+        def forget_profiles(app: Albedo) -> None:
             # A store from before session_profiles existed: the next start
             # has to find the profiles in the rows themselves.
             with sqlite3.connect(app.home / "albedo.sqlite") as db:
@@ -144,10 +151,13 @@ class ProfileRenameTest(unittest.TestCase):
         )
         self.assertIn("sealed-1", self.replayed())
 
-    def test_a_profile_created_again_after_a_delete_keeps_none_of_its_reasoning(self):
+    def test_a_profile_created_again_after_a_delete_keeps_none_of_its_reasoning(
+        self,
+    ) -> None:
         # Rows follow the profile that wrote them: a new profile that takes a
         # deleted one's name is another profile.
         old = self.app.profile
+        assert old is not None
         providers, _ = self.read("/settings/providers")
         fields = {
             key: providers["profiles"][old][key]

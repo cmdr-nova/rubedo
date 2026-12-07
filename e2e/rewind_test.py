@@ -8,16 +8,17 @@ import sqlite3
 import urllib.error
 import urllib.parse
 from contextlib import closing
+from typing import Any
 
-from harness import Albedo, Provider, operation_id, system_prompt, text
+from harness import Albedo, Provider, Reply, operation_id, system_prompt, text
 from integration_support import IntegrationScenario, contents, script
 
 
 class RewindTest(IntegrationScenario):
-    def setUp(self):
+    def setUp(self) -> None:
         self.written = "tried the file write; it worked"
 
-        def route(request):
+        def route(request: dict[str, Any]) -> Reply:
             inputs = request.get("messages", request.get("input", []))
             last = next(
                 (contents(i) for i in reversed(inputs) if i.get("role") == "user"), ""
@@ -29,13 +30,13 @@ class RewindTest(IntegrationScenario):
         self.provider = Provider(route)
         self.addCleanup(self.provider.close)
 
-    def checkpoint(self, app, session, text):
+    def checkpoint(self, app: Albedo, session: str, text: str) -> str:
         items = self.read(app, f"/sessions/{session}/history?view=checkpoints")["items"]
         return next(
             item["checkpoint_id"] for item in items if item["preview"]["text"] == text
         )
 
-    def rewind(self, app, session, checkpoint):
+    def rewind(self, app: Albedo, session: str, checkpoint: str) -> dict[str, Any]:
         with app.api(
             f"/sessions/{session}/rewind",
             {"checkpoint_id": checkpoint},
@@ -43,7 +44,13 @@ class RewindTest(IntegrationScenario):
         ) as response:
             return json.load(response)
 
-    def rewind_with_summary(self, app, session, checkpoint, summary):
+    def rewind_with_summary(
+        self,
+        app: Albedo,
+        session: str,
+        checkpoint: str,
+        summary: dict[str, Any],
+    ) -> dict[str, Any]:
         with app.api(
             f"/sessions/{session}/rewind",
             {"checkpoint_id": checkpoint, "summary": summary},
@@ -51,12 +58,12 @@ class RewindTest(IntegrationScenario):
         ) as response:
             return json.load(response)
 
-    def refusal(self, app, session, checkpoint):
+    def refusal(self, app: Albedo, session: str, checkpoint: str) -> tuple[int, str]:
         with self.assertRaises(urllib.error.HTTPError) as raised:
             self.rewind(app, session, checkpoint)
         return raised.exception.code, json.load(raised.exception)["code"]
 
-    def session_ids(self, app):
+    def session_ids(self, app: Albedo) -> set[str]:
         # Only this app's workspace: every other test shares this daemon's home,
         # so a scope=all listing is a shifting page of their sessions.
         query = urllib.parse.urlencode(
@@ -64,10 +71,10 @@ class RewindTest(IntegrationScenario):
         )
         return {item["id"] for item in self.read(app, f"/sessions?{query}")["items"]}
 
-    def user_texts(self, entries):
+    def user_texts(self, entries: list[dict[str, Any]]) -> list[str]:
         return [self.entry_text(e) for e in entries if e["kind"] == "user"]
 
-    def test_rewind_archives_everything_and_cuts_before_the_message(self):
+    def test_rewind_archives_everything_and_cuts_before_the_message(self) -> None:
         app = self.app_for("responses")
         session = app.session()
         self.send(app, session, "continue from branch one")
@@ -130,11 +137,11 @@ class RewindTest(IntegrationScenario):
             "continue from branch again",
         )
 
-    def test_replaying_a_rewound_turn_does_not_revive_its_rolling_summary(self):
+    def test_replaying_a_rewound_turn_does_not_revive_its_rolling_summary(self) -> None:
         reply = "original answer"
         summary = "summary of the original answer"
 
-        def route(request):
+        def route(request: dict[str, Any]) -> Reply:
             if "keeping notes for yourself" in system_prompt(request):
                 return text("fixture notes")
             if "<newly-evicted-history>" in self.sent(request):
@@ -162,7 +169,7 @@ class RewindTest(IntegrationScenario):
             self.assertIn(reply, sent)
             self.assertNotIn(summary, sent)
 
-    def test_rewind_refuses_what_it_cannot_cut(self):
+    def test_rewind_refuses_what_it_cannot_cut(self) -> None:
         app = self.app_for("responses")
         session = app.session()
         self.send(app, session, "continue from branch one")
@@ -193,12 +200,12 @@ class RewindTest(IntegrationScenario):
             self.user_texts(self.history(app, session))[0], "continue from branch one"
         )
 
-    def sent(self, request):
+    def sent(self, request: dict[str, Any]) -> str:
         return " ".join(
             contents(item) for item in request.get("input", request.get("messages", []))
         )
 
-    def test_a_summary_of_the_removed_tail_reaches_the_next_request(self):
+    def test_a_summary_of_the_removed_tail_reaches_the_next_request(self) -> None:
         app = self.app_for("responses")
         session = app.session()
         self.send(app, session, "continue from branch one")
@@ -235,7 +242,7 @@ class RewindTest(IntegrationScenario):
         self.assertIn("continue from branch one", sent)
         self.assertNotIn("continue from branch three", sent)
 
-    def test_a_summary_that_fails_leaves_the_session_untouched(self):
+    def test_a_summary_that_fails_leaves_the_session_untouched(self) -> None:
         app = self.app_for("responses")
         session = app.session()
         self.send(app, session, "continue from branch one")
@@ -290,16 +297,16 @@ class RewindStoredStateTest(IntegrationScenario):
         {"kernel_calls", "kernel_stages", "kernel_outbox", "pending_inputs"}
     )
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _: text("older conversation summary"))
         self.addCleanup(self.provider.close)
 
-    def database(self, app):
+    def database(self, app: Albedo) -> closing[sqlite3.Connection]:
         return closing(
             sqlite3.connect(f"file:{app.home / 'albedo.sqlite'}?mode=ro", uri=True)
         )
 
-    def positioned_tables(self, db):
+    def positioned_tables(self, db: sqlite3.Connection) -> set[str]:
         tables = [
             row[0]
             for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -311,7 +318,9 @@ class RewindStoredStateTest(IntegrationScenario):
             <= {column[1] for column in db.execute(f"PRAGMA table_info({table})")}
         }
 
-    def test_the_cut_trims_every_table_keyed_by_position_and_the_lcm_graph(self):
+    def test_the_cut_trims_every_table_keyed_by_position_and_the_lcm_graph(
+        self,
+    ) -> None:
         app = self.app_for("responses")
         session = app.session()
         for prompt in ("first", "second", "third", "fourth"):

@@ -17,13 +17,14 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 from albedo_plugins import cua_spaces as spaces
 from albedo_plugins.cua import cua
 
 
-async def drive(space, label: str) -> None:
+async def drive(space: Any, label: str) -> None:
     print(label, "exec", await space.exec("uname", "-sr"))
     blob = os.urandom(4096)
     await space.upload(blob, "/tmp/cua-spaces-live/blob.bin")

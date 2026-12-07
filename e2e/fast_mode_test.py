@@ -10,18 +10,29 @@ import threading
 import time
 import unittest
 import urllib.error
+from collections.abc import Callable
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, latest_user, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    exclusive,
+    latest_user,
+    operation_id,
+    python,
+    text,
+)
 
 
 class FastModeTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
 
     def test_the_fast_mode_resource_validates_and_shares_state_with_configuration(
         self,
-    ):
+    ) -> None:
         """One session on an endpoint with no fast tier: enabling is refused
         without changing anything, turning off is always allowed, the state
         and revision are validated, and the configuration resource shares the
@@ -111,11 +122,11 @@ class FastModeTests(unittest.TestCase):
 class CodexFastModeTests(unittest.TestCase):
     """Cached account metadata enables fast mode without a Codex inference call."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.child_started = threading.Event()
         self.release_child = threading.Event()
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if "fast-mode-child-marker" in latest_user(request):
                 self.child_started.set()
                 if not self.release_child.wait(30):
@@ -126,7 +137,7 @@ class CodexFastModeTests(unittest.TestCase):
         self.addCleanup(self.provider.close)
         self.addCleanup(self.release_child.set)
 
-    def prepare_codex(self, app):
+    def prepare_codex(self, app: Albedo) -> None:
         now = int(time.time() * 1000)
         app.store_secrets(
             "accounts",
@@ -173,7 +184,9 @@ class CodexFastModeTests(unittest.TestCase):
         )
         app.write_extensions({"models": {"refreshHours": 0}})
 
-    def app_with_codex(self, *, prepare=None):
+    def app_with_codex(
+        self, *, prepare: Callable[[Albedo], Any] | None = None
+    ) -> Albedo:
         app = Albedo(
             self.provider,
             prepare=self.prepare_codex if prepare is None else prepare,
@@ -202,7 +215,9 @@ class CodexFastModeTests(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app
 
-    def patch_configuration(self, app, session, body):
+    def patch_configuration(
+        self, app: Albedo, session: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
         route = f"/sessions/{session}/configuration"
         with app.api(route) as response:
             json.load(response)
@@ -212,9 +227,11 @@ class CodexFastModeTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def test_blue_capability_and_configuration_are_account_bound_and_persisted(self):
+    def test_blue_capability_and_configuration_are_account_bound_and_persisted(
+        self,
+    ) -> None:
 
-        def prepare_blue(app):
+        def prepare_blue(app: Albedo) -> None:
             self.prepare_codex(app)
             path = app.home / "codex-models.json"
             cache = json.loads(path.read_text())
@@ -288,10 +305,10 @@ class CodexFastModeTests(unittest.TestCase):
         cleared = self.patch_configuration(app, session, {"cyber_access": None})
         self.assertIsNone(cleared["resource"]["value"]["cyber_access"])
 
-    def test_blue_initial_preview_matches_the_account_a_new_session_gets(self):
+    def test_blue_initial_preview_matches_the_account_a_new_session_gets(self) -> None:
         import hashlib
 
-        def prepare_dual(app):
+        def prepare_dual(app: Albedo) -> None:
             self.prepare_codex(app)
             app.store_secrets(
                 "accounts",
@@ -387,7 +404,9 @@ class CodexFastModeTests(unittest.TestCase):
         ) as response:
             self.assertIsNone(json.load(response)["cyber_access"])
 
-    def test_bare_fast_command_toggles_and_stale_replays_cannot_toggle_back(self):
+    def test_bare_fast_command_toggles_and_stale_replays_cannot_toggle_back(
+        self,
+    ) -> None:
         app = self.app_with_codex()
         session = app.session()
         self.patch_configuration(
@@ -438,7 +457,9 @@ class CodexFastModeTests(unittest.TestCase):
         self.assertFalse(saved["fast"])
         self.assertEqual(saved["support"]["status"], "unsupported")
 
-    def test_codex_advertised_tier_enables_persists_and_model_switch_resets(self):
+    def test_codex_advertised_tier_enables_persists_and_model_switch_resets(
+        self,
+    ) -> None:
         app = self.app_with_codex()
         session = app.session()
         app.prompt(session, "create a local fixture checkpoint").close()
@@ -535,8 +556,8 @@ class CodexFastModeTests(unittest.TestCase):
 
 
 class FastModeCommandAuthorizationTests(unittest.TestCase):
-    def setUp(self):
-        def script(request):
+    def setUp(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             items = request.get("input", [])
             if items and items[-1].get("type") == "function_call_output":
                 return text("done")
@@ -553,7 +574,7 @@ class FastModeCommandAuthorizationTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-    def test_model_cannot_invoke_the_user_only_fast_toggle(self):
+    def test_model_cannot_invoke_the_user_only_fast_toggle(self) -> None:
         with Albedo(self.provider, protocol="responses") as app:
             session = app.session()
             app.prompt(session, "try the fast toggle").close()
@@ -567,7 +588,7 @@ class FastModeCommandAuthorizationTests(unittest.TestCase):
 class DocumentedProviderFastModeTests(unittest.TestCase):
     """Native callbacks are checked without auth probes or inference on those hosts."""
 
-    def test_missing_key_is_unknown_before_model_or_endpoint_eligibility(self):
+    def test_missing_key_is_unknown_before_model_or_endpoint_eligibility(self) -> None:
         provider = Provider(lambda _request: text("unexpected request"))
         self.addCleanup(provider.close)
         profiles = {
@@ -615,7 +636,7 @@ class DocumentedProviderFastModeTests(unittest.TestCase):
                         self.assertEqual(response.headers["ETag"], revision)
             self.assertEqual(provider.requests, [])
 
-    def test_documented_profile_modes_toggle_without_native_inference(self):
+    def test_documented_profile_modes_toggle_without_native_inference(self) -> None:
         profiles = {
             "native-openai": {
                 "extension": "openai",
@@ -669,7 +690,7 @@ class DocumentedProviderFastModeTests(unittest.TestCase):
         for profile in profiles.values():
             profile.setdefault("protocol", "chat_completions")
 
-        def offline(app):
+        def offline(app: Albedo) -> None:
             app.write_extensions({"models": {"refreshHours": 0}})
             (app.home / "models.json").write_text(
                 json.dumps(

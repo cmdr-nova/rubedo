@@ -12,13 +12,16 @@ import sys
 import threading
 import unittest
 import urllib.error
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from _imagegen_support import png
 from harness import (
     ROOT,
     Albedo,
     Provider,
+    Reply,
     exclusive,
     exclusive_class,
     latest_user,
@@ -35,7 +38,7 @@ SERVER = Path(__file__).with_name("fake_mcp_server.py")
 SECRET = "editor-literal-secret-4f1c"
 
 
-def fake_server(name="editor", secret=SECRET):
+def fake_server(name: str = "editor", secret: str = SECRET) -> dict[str, Any]:
     return {
         "name": name,
         "command": sys.executable,
@@ -47,21 +50,26 @@ def fake_server(name="editor", secret=SECRET):
     }
 
 
-def token():
+def token() -> str:
     return base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
 
 
 class AcpClient:
     """One ACP connection's view of the daemon: its token and its sessions."""
 
-    def __init__(self, app):
+    def __init__(self, app: Albedo) -> None:
         self.app = app
         self.token = token()
 
-    def headers(self, extra=None):
+    def headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         return {"Albedo-Attachment-Token": self.token, **(extra or {})}
 
-    def create(self, session_id=None, workspace=None, servers=()):
+    def create(
+        self,
+        session_id: str | None = None,
+        workspace: Path | str | None = None,
+        servers: Sequence[dict[str, Any]] = (),
+    ) -> tuple[str, dict[str, Any]]:
         session_id = session_id or operation_id()
         with self.app.api(
             f"/sessions/{session_id}",
@@ -76,7 +84,12 @@ class AcpClient:
             created = json.load(response)
         return session_id, created
 
-    def attach(self, session_id, workspace=None, servers=()):
+    def attach(
+        self,
+        session_id: str,
+        workspace: Path | str | None = None,
+        servers: Sequence[dict[str, Any]] = (),
+    ) -> dict[str, Any]:
         with self.app.api(
             f"/sessions/{session_id}/acp-attachment",
             {
@@ -88,7 +101,7 @@ class AcpClient:
         ) as response:
             return json.load(response)
 
-    def renew(self, session_id):
+    def renew(self, session_id: str) -> int:
         with self.app.api(
             f"/sessions/{session_id}/acp-attachment/renew",
             {},
@@ -97,7 +110,7 @@ class AcpClient:
         ) as response:
             return response.status
 
-    def release(self, session_id):
+    def release(self, session_id: str) -> int:
         with self.app.api(
             f"/sessions/{session_id}/acp-attachment",
             method="DELETE",
@@ -105,7 +118,12 @@ class AcpClient:
         ) as response:
             return response.status
 
-    def prompt(self, session_id, blocks, input_id=None):
+    def prompt(
+        self,
+        session_id: str,
+        blocks: list[dict[str, Any]],
+        input_id: str | None = None,
+    ) -> tuple[str, dict[str, Any]]:
         input_id = input_id or operation_id()
         with self.app.api(
             f"/sessions/{session_id}/inputs/{input_id}",
@@ -116,7 +134,7 @@ class AcpClient:
             return input_id, json.load(response)
 
 
-def session_mutations():
+def session_mutations() -> list[tuple[str, str, str, Any]]:
     """Every change under one session that docs/openapi.yaml lists, as
     (operation id, method, path template, whether other clients are refused
     on an ACP session). The declaration is x-albedo-acp-other-clients, which
@@ -157,12 +175,14 @@ VALID_BODY = {
 }
 
 
-def session_read(app, session_id):
+def session_read(app: Albedo, session_id: str) -> dict[str, Any]:
     with app.api(f"/sessions/{session_id}?tail=0") as response:
         return json.load(response)
 
 
-def refused(test, call, status, code):
+def refused(
+    test: unittest.TestCase, call: Callable[[], Any], status: int, code: str
+) -> None:
     with test.assertRaises(urllib.error.HTTPError) as failure:
         call()
     test.assertEqual(failure.exception.code, status)
@@ -170,12 +190,12 @@ def refused(test, call, status, code):
 
 
 class AcpAttachmentTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.app = Albedo()
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_competing_attachment_is_refused_until_released(self):
+    def test_competing_attachment_is_refused_until_released(self) -> None:
         first, second = AcpClient(self.app), AcpClient(self.app)
         session_id, _ = first.create()
         refused(self, lambda: second.attach(session_id), 409, "attachment_held")
@@ -192,7 +212,7 @@ class AcpAttachmentTest(unittest.TestCase):
             session_read(self.app, session_id)["acp"]["attachment"], "attached"
         )
 
-    def test_attach_checks_marker_and_exact_workspace(self):
+    def test_attach_checks_marker_and_exact_workspace(self) -> None:
         editor = AcpClient(self.app)
         plain = self.app.session()
         refused(self, lambda: editor.attach(plain), 409, "not_acp_session")
@@ -207,7 +227,7 @@ class AcpAttachmentTest(unittest.TestCase):
         )
         refused(self, lambda: editor.attach(operation_id()), 404, "session_not_found")
 
-    def test_other_clients_read_but_cannot_drive_an_acp_session(self):
+    def test_other_clients_read_but_cannot_drive_an_acp_session(self) -> None:
         editor, stranger = AcpClient(self.app), AcpClient(self.app)
         session_id, created = editor.create()
         self.assertEqual(created["acp"]["attachment"], "attached")
@@ -325,7 +345,7 @@ class AcpAttachmentTest(unittest.TestCase):
         self.assertFalse([body for body in bodies if editor.token in body])
         self.assertEqual(stored_with(self.app.home, editor.token), [])
 
-    def test_fast_mode_belongs_to_the_editor(self):
+    def test_fast_mode_belongs_to_the_editor(self) -> None:
         # Fast mode changes how the session's turns run and what they cost,
         # like the configuration's model; only the attachment holder may set it.
         editor, stranger = AcpClient(self.app), AcpClient(self.app)
@@ -333,7 +353,7 @@ class AcpAttachmentTest(unittest.TestCase):
         with self.app.api(f"/sessions/{session_id}/fast-mode") as response:
             etag = response.headers["ETag"]
 
-        def patch(headers):
+        def patch(headers: dict[str, str]) -> Any:
             return self.app.api(
                 f"/sessions/{session_id}/fast-mode",
                 {"state": "off"},
@@ -346,12 +366,12 @@ class AcpAttachmentTest(unittest.TestCase):
         with patch(editor.headers()) as response:
             self.assertEqual(response.status, 200)
 
-    def test_moving_an_editor_session_belongs_to_the_editor(self):
+    def test_moving_an_editor_session_belongs_to_the_editor(self) -> None:
         # A move takes the session away from the editor attached to it.
         editor, stranger = AcpClient(self.app), AcpClient(self.app)
         session_id, _ = editor.create()
 
-        def move(headers, target="host:/srv/albedo"):
+        def move(headers: dict[str, str], target: str = "host:/srv/albedo") -> Any:
             return self.app.api(
                 f"/sessions/{session_id}/move",
                 {"transfer_id": operation_id(), "target": target},
@@ -370,7 +390,7 @@ class AcpAttachmentTest(unittest.TestCase):
             "invalid_request",
         )
 
-    def test_resource_links_reject_invalid_uris_and_unknown_path(self):
+    def test_resource_links_reject_invalid_uris_and_unknown_path(self) -> None:
         editor = AcpClient(self.app)
         session_id, _ = editor.create()
         bad = [
@@ -408,7 +428,7 @@ class AcpAttachmentTest(unittest.TestCase):
                 )
 
     @exclusive
-    def test_media_prompt_retry_requires_the_same_payload_and_metadata(self):
+    def test_media_prompt_retry_requires_the_same_payload_and_metadata(self) -> None:
         editor = AcpClient(self.app)
         session_id, _ = editor.create()
         image = {
@@ -445,13 +465,13 @@ class AcpAttachmentTest(unittest.TestCase):
 class Gate:
     """A provider that answers each request only once the test opens it."""
 
-    def __init__(self, reply="done"):
+    def __init__(self, reply: str = "done") -> None:
         self.opened = threading.Event()
         self.requests = []
         self.reply = reply
         self.provider = Provider(self.answer)
 
-    def answer(self, request):
+    def answer(self, request: dict[str, Any]) -> Reply:
         self.requests.append(request)
         self.opened.wait(30)
         return text(self.reply)
@@ -459,7 +479,7 @@ class Gate:
 
 @exclusive_class
 class AcpTurnTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.gate = Gate()
         self.addCleanup(self.gate.provider.close)
         self.addCleanup(self.gate.opened.set)
@@ -469,11 +489,11 @@ class AcpTurnTest(unittest.TestCase):
         self.editor = AcpClient(self.app)
         self.session_id, _ = self.editor.create()
 
-    def receipt(self, input_id):
+    def receipt(self, input_id: str) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session_id}/inputs/{input_id}") as response:
             return json.load(response)
 
-    def test_attach_captures_the_running_turn_and_later_prompts_wait(self):
+    def test_attach_captures_the_running_turn_and_later_prompts_wait(self) -> None:
         first, _ = self.editor.prompt(
             self.session_id, [{"type": "text", "text": "one"}]
         )
@@ -520,7 +540,7 @@ class AcpTurnTest(unittest.TestCase):
             self.receipt(first)["turn"]["id"], self.receipt(second)["turn"]["id"]
         )
 
-    def test_scoped_cancellation_requires_the_current_attachment(self):
+    def test_scoped_cancellation_requires_the_current_attachment(self) -> None:
         running, _ = self.editor.prompt(
             self.session_id, [{"type": "text", "text": "running"}]
         )
@@ -530,7 +550,9 @@ class AcpTurnTest(unittest.TestCase):
         )
         replacement = AcpClient(self.app)
 
-        def cancel(input_id, headers=None):
+        def cancel(
+            input_id: str, headers: dict[str, str] | None = None
+        ) -> dict[str, Any]:
             with self.app.api(
                 f"/sessions/{self.session_id}/inputs/{input_id}/cancel",
                 {},
@@ -570,12 +592,12 @@ class AcpTurnTest(unittest.TestCase):
 
 
 class AcpOverlayValidationTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.app = Albedo()
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def patch_settings(self, group, fields):
+    def patch_settings(self, group: str, fields: dict[str, Any]) -> dict[str, Any]:
         route = "/settings/" + group
         with self.app.api(route) as response:
             json.load(response)
@@ -586,7 +608,7 @@ class AcpOverlayValidationTest(unittest.TestCase):
             return json.load(response)
 
     @exclusive
-    def test_disabled_mcp_extensions_still_check_servers_and_overlays(self):
+    def test_disabled_mcp_extensions_still_check_servers_and_overlays(self) -> None:
         self.patch_settings(
             "extensions", {"defaults": {"mcp": False, "editor-mcp": False}}
         )
@@ -669,7 +691,7 @@ class AcpOverlayValidationTest(unittest.TestCase):
         )
         editor.create(servers=[fake_server()])
 
-    def test_invalid_http_overlay_leaves_no_session_or_credentials(self):
+    def test_invalid_http_overlay_leaves_no_session_or_credentials(self) -> None:
         editor = AcpClient(self.app)
         private = "invalid-http-overlay-secret"
         server = {
@@ -733,13 +755,13 @@ class OverlayTool:
     """A model that calls the first editor MCP operation once, from Python,
     then answers."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.opened = threading.Event()
         self.opened.set()
         self.results = []
         self.provider = Provider(self.answer)
 
-    def answer(self, request):
+    def answer(self, request: dict[str, Any]) -> Reply:
         self.opened.wait(30)
         inputs = request["input"]
         last_user = max(
@@ -762,7 +784,7 @@ class OverlayTool:
 
 @exclusive
 class AcpOverlayTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.model = OverlayTool()
         self.addCleanup(self.model.provider.close)
         self.addCleanup(self.model.opened.set)
@@ -771,8 +793,8 @@ class AcpOverlayTest(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.editor = AcpClient(self.app)
 
-    def send_fixture_mail(self, session):
-        def script(request):
+    def send_fixture_mail(self, session: str) -> str:
+        def script(request: dict[str, Any]) -> Reply:
             inputs = request.get("input", [])
             if any(item.get("type") == "function_call_output" for item in inputs):
                 return text("sent")
@@ -788,7 +810,7 @@ class AcpOverlayTest(unittest.TestCase):
 
     def test_overlay_requirement_survives_restart_and_a_failed_reload_fences_turns(
         self,
-    ):
+    ) -> None:
         """The durable overlay requirement outlives a real restart: mail to the
         session waits until the editor resupplies its servers. A published
         overlay whose runtime reload fails fences turns until a reattach
@@ -846,8 +868,8 @@ class AcpOverlayTest(unittest.TestCase):
 
 @exclusive_class
 class AcpTraceSnapshotsTest(unittest.TestCase):
-    def test_history_preserves_snapshots_and_large_trace_reference(self):
-        def script(request):
+    def test_history_preserves_snapshots_and_large_trace_reference(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user":
                 return python(
                     "from pathlib import Path\n"

@@ -35,12 +35,12 @@ SERVER = Path(__file__).with_name("fake_mcp_server.py")
 # exclusive: fixture configures global MCP servers, credentials, and daemon environment
 @exclusive
 class McpTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.message = "ping from albedo"
         self.python_mode = False
-        self.cell = None
+        self.cell: str | None = None
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             answered = any(
                 item.get("type") == "function_call_output" for item in request["input"]
             )
@@ -67,7 +67,7 @@ class McpTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env.update(
                 ALBEDO_MCP_SECRET="configured-secret",
                 # The name the server is given is the daemon variable it reads, as
@@ -88,14 +88,20 @@ class McpTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def configure(self, app, args, startup=20000, retry=None):
+    def configure(
+        self,
+        app: Albedo,
+        args: list[str],
+        startup: int = 20000,
+        retry: int | None = None,
+    ) -> None:
         path = app.home / "extensions.json"
         settings: dict[str, Any] = (
             json.loads(path.read_text())
             if path.exists()
             else {"models": {"refreshHours": 0}}
         )
-        settings["mcp"] = {
+        mcp_config: dict[str, Any] = {
             "servers": {
                 "fake": {
                     "type": "stdio",
@@ -113,16 +119,17 @@ class McpTests(unittest.TestCase):
             }
         }
         if retry is not None:
-            settings["mcp"]["retryMs"] = retry
+            mcp_config["retryMs"] = retry
+        settings["mcp"] = mcp_config
         path.write_text(json.dumps(settings))
 
-    def tools(self, requests):
+    def tools(self, requests: list[dict[str, Any]]) -> list[str]:
         """The operations the first request lists; none is a model tool."""
         names = [tool["name"] for tool in requests[0]["tools"]]
         self.assertEqual(names, ["python"])
         return mcp_operations(requests[0])
 
-    def mcp(self):
+    def mcp(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}/catalog") as response:
             catalog = json.load(response)
         return next(
@@ -131,7 +138,7 @@ class McpTests(unittest.TestCase):
             if row["kind"] == "extension" and row["preference_key"] == "mcp"
         )
 
-    def select_mcp(self, session, enabled):
+    def select_mcp(self, session: str, enabled: bool) -> None:
         route = f"/sessions/{session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -143,14 +150,14 @@ class McpTests(unittest.TestCase):
             headers={"If-Match": etag},
         ).close()
 
-    def set_mcp(self, enabled):
+    def set_mcp(self, enabled: bool) -> dict[str, Any]:
         self.select_mcp(self.session, enabled)
         with self.app.api(
             f"/sessions/{self.session}/reload", {"target": "session"}
         ) as response:
             return json.load(response)
 
-    def turn(self, prompt, session=None):
+    def turn(self, prompt: str, session: str | None = None) -> list[dict[str, Any]]:
         session = session or self.session
         before = len(self.provider.requests)
         self.app.prompt(session, prompt).close()
@@ -158,7 +165,9 @@ class McpTests(unittest.TestCase):
         return [entry["request"] for entry in self.provider.requests[before:]]
 
     @exclusive
-    def test_cold_command_and_recorded_recovery_do_not_block_another_session(self):
+    def test_cold_command_and_recorded_recovery_do_not_block_another_session(
+        self,
+    ) -> None:
         other = self.app.session()
         for session, enabled in ((self.session, True), (other, False)):
             route = f"/sessions/{session}/configuration"
@@ -185,7 +194,7 @@ class McpTests(unittest.TestCase):
         self.configure(self.app, ["-c", script], startup=30000)
         input_id = operation_id()
 
-        def submit_command():
+        def submit_command() -> dict[str, Any]:
             with self.app.api(
                 f"/sessions/{self.session}/inputs/{input_id}",
                 {
@@ -197,7 +206,7 @@ class McpTests(unittest.TestCase):
             ) as response:
                 return json.load(response)
 
-        def release_preparation():
+        def release_preparation() -> None:
             deadline = time.monotonic() + 10
             while True:
                 try:
@@ -212,7 +221,7 @@ class McpTests(unittest.TestCase):
             finally:
                 os.close(descriptor)
 
-        def complete_independent_turn():
+        def complete_independent_turn() -> None:
             with self.app.api(f"/sessions/{other}?tail=0") as response:
                 self.assertEqual(json.load(response)["id"], other)
             with self.app.prompt(other, "independent turn") as response:
@@ -261,7 +270,7 @@ class McpTests(unittest.TestCase):
         self.assertEqual(recovered["instance_id"], original_kernel)
         self.assertEqual(self.app.history(self.session)["items"], original_history)
 
-    def test_discovery_namespaced_call_and_scrubbed_credentials(self):
+    def test_discovery_namespaced_call_and_scrubbed_credentials(self) -> None:
         self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
         self.assertTrue(self.mcp()["effective_enabled"])
         requests = self.turn("use the mcp server")
@@ -282,7 +291,7 @@ class McpTests(unittest.TestCase):
             },
         )
 
-    def test_python_binding_calls_and_batches_mcp_operations(self):
+    def test_python_binding_calls_and_batches_mcp_operations(self) -> None:
         self.python_mode = True
         self.set_mcp(True)
         requests = self.turn("compose mcp calls in python")
@@ -299,7 +308,7 @@ class McpTests(unittest.TestCase):
         self.assertIn("batch one", rendered)
         self.assertIn("batch two", rendered)
 
-    def test_a_failed_tool_call_is_refused_without_ending_the_turn(self):
+    def test_a_failed_tool_call_is_refused_without_ending_the_turn(self) -> None:
         self.set_mcp(True)
         self.message = "fail"
         requests = self.turn("the server will refuse")
@@ -313,12 +322,12 @@ class McpTests(unittest.TestCase):
         self.assertIn("MCP request failed", cell_output(output))
         self.assertIn("done", json.dumps(self.app.history(self.session)))
 
-    def test_a_disabled_mcp_is_no_longer_effectively_enabled(self):
+    def test_a_disabled_mcp_is_no_longer_effectively_enabled(self) -> None:
         self.set_mcp(True)
         self.assertEqual(self.set_mcp(False)["session"]["state"], "applied")
         self.assertFalse(self.mcp()["effective_enabled"])
 
-    def test_an_unavailable_server_is_skipped_and_the_rest_load(self):
+    def test_an_unavailable_server_is_skipped_and_the_rest_load(self) -> None:
         path = self.app.home / "extensions.json"
         settings = json.loads(path.read_text())
         settings["mcp"]["servers"]["dead"] = {
@@ -331,7 +340,7 @@ class McpTests(unittest.TestCase):
         advertised = self.tools(self.turn("one server is down"))
         self.assertEqual(advertised, ["fake/echo"])
 
-    def test_a_server_that_comes_online_joins_the_session_after_a_turn(self):
+    def test_a_server_that_comes_online_joins_the_session_after_a_turn(self) -> None:
         late = self.app.root / "late_server.py"
         self.configure(self.app, [str(late)], startup=3000, retry=200)
         self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
@@ -349,7 +358,7 @@ class McpTests(unittest.TestCase):
         self.assertIn("capabilities changed", history)
         self.assertIn("fake", history)
 
-    def test_a_known_server_does_not_hold_up_opening_a_session(self):
+    def test_a_known_server_does_not_hold_up_opening_a_session(self) -> None:
         self.set_mcp(True)
         self.assertEqual(len(self.tools(self.turn("learn the catalogue"))), 1)
         # The dial is held until the reload has answered. A reload that waited
@@ -378,7 +387,7 @@ class McpTests(unittest.TestCase):
         self.assertIn(self.message, output)
         self.assertNotIn("capabilities changed", json.dumps(self.app.history(session)))
 
-    def test_a_draft_07_tool_with_an_id_property_is_advertised(self):
+    def test_a_draft_07_tool_with_an_id_property_is_advertised(self) -> None:
         # The TypeScript MCP SDK labels every tool schema draft-07, and tools
         # often take an `id`. barrel_mcp 4.3.0 read that property name as the
         # draft-04 `id` keyword and dropped the tool from tools/list.
@@ -400,11 +409,11 @@ class McpTests(unittest.TestCase):
         advertised = self.tools(self.turn("list the tools"))
         self.assertEqual(len(advertised), 2, advertised)
 
-    def seen(self):
+    def seen(self) -> list[str]:
         path = self.app.root / "control" / "seen"
         return path.read_text().split() if path.exists() else []
 
-    def output(self, requests):
+    def output(self, requests: list[dict[str, Any]]) -> str:
         """What the turn's last cell printed."""
         return cell_output(
             next(
@@ -414,7 +423,7 @@ class McpTests(unittest.TestCase):
             )
         )
 
-    def test_a_stateless_server_answers_the_discover_probe(self):
+    def test_a_stateless_server_answers_the_discover_probe(self) -> None:
         (self.app.root / "control" / "mode").write_text("modern")
         self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
         requests = self.turn("use the modern server")
@@ -424,7 +433,7 @@ class McpTests(unittest.TestCase):
         self.assertEqual(seen[0], "server/discover")
         self.assertNotIn("initialize", seen)
 
-    def test_a_server_that_ignores_the_probe_falls_back_quickly(self):
+    def test_a_server_that_ignores_the_probe_falls_back_quickly(self) -> None:
         # Older servers may ignore a method they do not know before
         # initialize; the probe waits a second for it, not the startup timeout.
         (self.app.root / "control" / "mode").write_text("silent")
@@ -435,7 +444,7 @@ class McpTests(unittest.TestCase):
         self.assertEqual(self.seen()[:2], ["server/discover", "initialize"])
         self.assertIn(self.message, self.output(self.turn("use the old server")))
 
-    def test_a_server_that_ignores_eof_is_still_stopped(self):
+    def test_a_server_that_ignores_eof_is_still_stopped(self) -> None:
         control = self.app.root / "control"
         (control / "mode").write_text("deaf")
         self.set_mcp(True)
@@ -451,7 +460,7 @@ class McpTests(unittest.TestCase):
             time.sleep(0.1)
         self.assertTrue((self.app.root / "closed").exists())
 
-    def add_shout(self):
+    def add_shout(self) -> None:
         schema = {
             "type": "object",
             "required": ["message"],
@@ -463,7 +472,7 @@ class McpTests(unittest.TestCase):
         ]
         (self.app.root / "control" / "tools").write_text(json.dumps(tools))
 
-    def test_a_changed_catalogue_refreshes_the_session_after_its_turn(self):
+    def test_a_changed_catalogue_refreshes_the_session_after_its_turn(self) -> None:
         self.set_mcp(True)
         self.turn("learn the catalogue")
         self.add_shout()
@@ -481,7 +490,7 @@ class McpTests(unittest.TestCase):
         self.assertEqual(len(advertised), 2)
         self.assertIn("fake/shout", advertised)
 
-    def test_a_reload_during_a_kernel_release_survives_the_release(self):
+    def test_a_reload_during_a_kernel_release_survives_the_release(self) -> None:
         # A release ends by storing the kernel handle it began with; a reload
         # applied while its save ran used to be undone by it, and the next
         # turn advertised the catalogue from before the reload. With no
@@ -515,7 +524,7 @@ class McpTests(unittest.TestCase):
         wait_until(saving.exists, 30, "the kernel was never released")
         (control / "hold").unlink()
 
-        def saved_shout():
+        def saved_shout() -> bool:
             database = f"file:{self.app.home / 'albedo.sqlite'}?mode=ro"
             with closing(sqlite3.connect(database, uri=True)) as db:
                 rows = db.execute("SELECT catalogue FROM mcp_catalogues").fetchall()

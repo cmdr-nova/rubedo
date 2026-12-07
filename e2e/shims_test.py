@@ -10,16 +10,18 @@ import shutil
 import subprocess
 import sys
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 import albedo_shims  # noqa: E402
-from harness import Albedo, Provider, exclusive, python, text  # noqa: E402
+from harness import Albedo, Provider, Reply, exclusive, python, text  # noqa: E402
 
 
-def script_for(test):
-    def script(request):
+def script_for(test: Any) -> Callable[[dict[str, Any]], Reply]:
+    def script(request: dict[str, Any]) -> Reply:
         if request["messages"][-1].get("role") == "user":
             return python(test.code)
         return text("done")
@@ -27,7 +29,7 @@ def script_for(test):
     return script
 
 
-def cell_results(app, session):
+def cell_results(app: Albedo, session: str) -> list[dict[str, Any]]:
     return [
         json.loads(part["value"])
         for entry in app.history(session)["items"]
@@ -44,14 +46,14 @@ mode=$MBX_CARGO_SHIM_MODE flags=$HOST_CFLAGS"
 
 
 class CargoShimTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(script_for(self))
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider)
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_cargo_runs_through_mbx_without_what_keeps_builds_apart(self):
+    def test_cargo_runs_through_mbx_without_what_keeps_builds_apart(self) -> None:
         bin_dir = self.app.workspace / "bin"
         bin_dir.mkdir()
         for name, script in (
@@ -89,7 +91,7 @@ class CargoShimTests(unittest.TestCase):
         )
 
 
-def nixpkgs_lock():
+def nixpkgs_lock() -> dict[str, Any]:
     """albedo's own locked nixpkgs: in the store wherever its dev shell is, so
     the test flake needs no network."""
     lock = json.loads((ROOT / "flake.lock").read_text())
@@ -118,8 +120,8 @@ FLAKE = """{
 @exclusive
 @unittest.skipUnless(shutil.which("nix") and shutil.which("jj"), "needs nix and jj")
 class NixShellTests(unittest.TestCase):
-    def setUp(self):
-        def prepare(app):
+    def setUp(self) -> None:
+        def prepare(app: Albedo) -> None:
             # Keep two inherited shim generations to cover nested daemon launches.
             source = albedo_shims.NIX
             inherited = []
@@ -141,7 +143,7 @@ class NixShellTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def jj(self, *args, cwd):
+    def jj(self, *args: str, cwd: Path) -> None:
         subprocess.run(
             ["jj", *args],
             cwd=cwd,
@@ -151,7 +153,9 @@ class NixShellTests(unittest.TestCase):
             timeout=120,
         )
 
-    def test_a_jj_workspace_is_read_from_its_commit_and_its_shell_is_cached(self):
+    def test_a_jj_workspace_is_read_from_its_commit_and_its_shell_is_cached(
+        self,
+    ) -> None:
         node = nixpkgs_lock()
         main = self.app.workspace / "main"
         main.mkdir()

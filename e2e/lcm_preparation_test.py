@@ -2,13 +2,14 @@
 
 import json
 import unittest
+from typing import Any
 
 from harness import Albedo, Provider, Reply, conversation, latest_user, python, text
 
 
 class LcmPreparationTests(unittest.TestCase):
-    def test_forced_fold_retains_tool_tail_on_next_preparation(self):
-        def reply(request):
+    def test_forced_fold_retains_tool_tail_on_next_preparation(self) -> None:
+        def reply(request: dict[str, Any]) -> Reply:
             inputs = request["input"]
             if "<newly-evicted-history>" in json.dumps(inputs):
                 return text("archived earlier conversation")
@@ -48,10 +49,10 @@ class LcmPreparationTests(unittest.TestCase):
                 observation = json.load(response)["compaction"]
             self.assertEqual(observation["strategy"], "coding-lcm")
 
-    def test_summarizer_reads_the_evicted_turns_as_their_own_conversation(self):
+    def test_summarizer_reads_the_evicted_turns_as_their_own_conversation(self) -> None:
         sealed = "SEALED-REASONING-BLOB"
 
-        def thinking_reply(answer):
+        def thinking_reply(answer: str) -> Reply:
             return Reply(
                 "raw",
                 events=[
@@ -86,7 +87,7 @@ class LcmPreparationTests(unittest.TestCase):
                 ],
             )
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             if "<newly-evicted-history>" in json.dumps(conversation(request)):
                 return text("folded with its reasoning")
             return thinking_reply("answer")

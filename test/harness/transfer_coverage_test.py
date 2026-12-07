@@ -10,9 +10,11 @@ reads the schema from the production Marmot snapshot, without a build or daemon.
 import re
 import sqlite3
 import unittest
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 # Albedo's own sources and each workspace package's, where the SDK lives.
@@ -82,7 +84,7 @@ def imported_string(module: str, name: str) -> str:
 class _Declarations:
     """Resolve literal and imported constants in transfer declarations."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self.path = str(path.relative_to(ROOT))
         self.tokens = _tokens(path.read_text())
         self.consts: dict[str, str] = {}
@@ -145,7 +147,7 @@ class _Declarations:
         if self.tokens[self.at] == name and self.tokens[self.at + 1] == ":":
             self.at += 2
 
-    def _argument(self, name: str, read):
+    def _argument[T](self, name: str, read: Callable[[], T]) -> T:
         self._label(name)
         value = read()
         if self.tokens[self.at] == ",":
@@ -159,7 +161,7 @@ class _Declarations:
         self.at += 1
         return int(token)
 
-    def calls(self):
+    def calls(self) -> Iterator[tuple[str, tuple[Any, ...]]]:
         unqualified = _imported(self.tokens)
         for index, token in enumerate(self.tokens):
             if token not in ("Table", "Excluded") or self.tokens[index + 1] != "(":
@@ -219,7 +221,7 @@ def declarations() -> tuple[
 
 
 class TransferCoverageTest(unittest.TestCase):
-    def test_every_table_is_declared_once(self):
+    def test_every_table_is_declared_once(self) -> None:
         schema = schemas()
         tables, excluded = declarations()
         declared = list(tables) + list(excluded)
@@ -238,7 +240,7 @@ class TransferCoverageTest(unittest.TestCase):
             unknown, [], "transfer declarations for tables nothing creates"
         )
 
-    def test_filters_are_scoped(self):
+    def test_filters_are_scoped(self) -> None:
         tables, _ = declarations()
         for name, entries in tables.items():
             _, filter_sql, source = entries[0]
@@ -246,7 +248,7 @@ class TransferCoverageTest(unittest.TestCase):
                 self.assertRegex(filter_sql, r"\btransfer_(?:scope|workspace)\b")
                 self.assertNotRegex(filter_sql, r"'[0-9a-f]{8,}'", "literal ids")
 
-    def test_reasons_are_given(self):
+    def test_reasons_are_given(self) -> None:
         _, excluded = declarations()
         for name, entries in excluded.items():
             self.assertTrue(

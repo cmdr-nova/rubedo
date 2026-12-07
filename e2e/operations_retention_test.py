@@ -6,9 +6,11 @@ import sqlite3
 import threading
 import time
 import urllib.error
+from collections.abc import Generator
 from contextlib import closing, contextmanager
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, operation_id, text
+from harness import Albedo, Provider, Reply, exclusive, operation_id, text
 from operations_test import InputScenario
 
 RETENTION_MS = 7 * 24 * 60 * 60 * 1000
@@ -16,7 +18,7 @@ RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 
 @exclusive
 class OperationRetentionTests(InputScenario):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _: text("done"))
         self.addCleanup(self.provider.close)
         self.app = Albedo(
@@ -28,14 +30,14 @@ class OperationRetentionTests(InputScenario):
         self.addCleanup(self.app.__exit__, None, None, None)
 
     @contextmanager
-    def database(self):
+    def database(self) -> Generator[sqlite3.Connection]:
         with (
             closing(sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)) as db,
             db,
         ):
             yield db
 
-    def wait_expiry(self, session, input_id, status):
+    def wait_expiry(self, session: str, input_id: str, status: int) -> None:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             try:
@@ -46,7 +48,7 @@ class OperationRetentionTests(InputScenario):
             time.sleep(0.05)
         self.fail("terminal receipt did not expire")
 
-    def delete(self, session):
+    def delete(self, session: str) -> None:
         with self.app.api(f"/sessions/{session}/configuration") as response:
             validator = response.getheader("ETag")
             response.read()
@@ -58,7 +60,7 @@ class OperationRetentionTests(InputScenario):
             outcome = json.load(response)
             self.assertEqual(outcome["state"], "complete", outcome)
 
-    def test_terminal_receipt_expiry_prevents_reexecution(self):
+    def test_terminal_receipt_expiry_prevents_reexecution(self) -> None:
         session = self.app.session()
         input_id = operation_id()
         intent = {"kind": "message", "text": "terminal input"}
@@ -82,7 +84,7 @@ class OperationRetentionTests(InputScenario):
         with self.app.api(f"/sessions/{session}") as response:
             self.assertIsNotNone(json.load(response)["creation"])
 
-    def test_aged_pending_receipt_remains_recoverable_after_restart(self):
+    def test_aged_pending_receipt_remains_recoverable_after_restart(self) -> None:
         session = self.app.session()
         input_id = operation_id()
         intent = {"kind": "message", "text": "old pending input"}
@@ -96,7 +98,7 @@ class OperationRetentionTests(InputScenario):
         old_time = int(time.time() * 1000) - RETENTION_MS - 10000
         aged_id = operation_id(old_time)
 
-        def age_pending(_):
+        def age_pending(_: Albedo) -> None:
             with self.database() as database:
                 payload = database.execute(
                     "SELECT payload FROM mail WHERE id=?", (input_id,)
@@ -131,7 +133,7 @@ class OperationRetentionTests(InputScenario):
             [entry["input_id"] for entry in self.users(session)], [aged_id]
         )
 
-    def test_unfinished_consumed_turn_does_not_start_receipt_retention(self):
+    def test_unfinished_consumed_turn_does_not_start_receipt_retention(self) -> None:
         session = self.app.session()
         completed_id = operation_id()
         self.put_input(
@@ -142,7 +144,7 @@ class OperationRetentionTests(InputScenario):
         started, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
 
-        def held_reply(_):
+        def held_reply(_: dict[str, Any]) -> Reply:
             started.set()
             if not release.wait(30):
                 raise AssertionError("unfinished turn was not released")
@@ -189,7 +191,7 @@ class OperationRetentionTests(InputScenario):
                 old_time,
             )
 
-    def test_deleted_session_keeps_creation_and_cancelled_input_receipts(self):
+    def test_deleted_session_keeps_creation_and_cancelled_input_receipts(self) -> None:
         session = self.app.session()
         with self.app.api(f"/sessions/{session}") as response:
             creation = json.load(response)["creation"]
@@ -239,7 +241,7 @@ class OperationRetentionTests(InputScenario):
             )
 
     @exclusive
-    def test_continuation_marker_survives_receipt_pruning_and_restart(self):
+    def test_continuation_marker_survives_receipt_pruning_and_restart(self) -> None:
         session = self.app.session()
         self.app.prompt(session, "start").close()
         self.app.idle(session)

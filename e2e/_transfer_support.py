@@ -25,8 +25,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from harness import ROOT, operation_id
 
@@ -66,20 +68,20 @@ CHUNK = 524288
 MOVE_SETTLED = ("checklist", "active", "failed")
 
 
-def executable(path, content):
+def executable(path: Path, content: str) -> Path:
     path.write_text(content)
     path.chmod(0o755)
     return path
 
 
-def remote_bin(directory):
+def remote_bin(directory: Path) -> Path:
     """The fake host's bin directory: python3 and nothing else of its own."""
     directory.mkdir(exist_ok=True)
     os.symlink(shutil.which("python3") or sys.executable, directory / "python3")
     return directory
 
 
-def login_shell(local):
+def login_shell(local: Path) -> Path:
     """Writes the host's login shell into `local` and answers its path."""
     return executable(local / "loginsh", LOGIN_SHELL)
 
@@ -95,7 +97,7 @@ class Loopback:
     down: Path
 
 
-def loopback_ssh(app, root):
+def loopback_ssh(app: Any, root: Path) -> Loopback:
     """Puts the `DOWN_SSH` loopback ssh ahead of the daemon's PATH, from an
     Albedo fixture's prepare. `root` holds the hosts and the down switch;
     the ssh, its login shell and the hosts' HOME stay under the daemon's
@@ -122,7 +124,7 @@ def loopback_ssh(app, root):
     return loopback
 
 
-def drop_relays(remote_home):
+def drop_relays(remote_home: str | os.PathLike[str]) -> None:
     """Ends the transfer relays running on this loopback host, the ones whose
     command line holds `remote_home`, as a dropped connection would. Relays
     of other tests and other gates on the machine keep running: a pattern
@@ -138,7 +140,12 @@ def drop_relays(remote_home):
                 os.kill(int(pid), signal.SIGTERM)
 
 
-def wait_for(predicate, timeout=60, message="condition not met", every=0.1):
+def wait_for(
+    predicate: Callable[[], Any],
+    timeout: float = 60,
+    message: str | Callable[[], str] = "condition not met",
+    every: float = 0.1,
+) -> Any:
     """The predicate's first true answer. `message` may be a function, read
     when the wait gives up."""
     deadline = time.monotonic() + timeout
@@ -156,15 +163,20 @@ def wait_for(predicate, timeout=60, message="condition not met", every=0.1):
 class Refused(Exception):
     """A daemon's problem answer: status and decoded body."""
 
-    def __init__(self, code, body):
+    def __init__(self, code: int, body: Any) -> None:
         super().__init__(f"{code}: {body}")
         self.code = code
         self.body = body
 
 
 def request(
-    daemon, method, path, data=None, content_type="application/json", headers=None
-):
+    daemon: Any,
+    method: str,
+    path: str,
+    data: bytes | None = None,
+    content_type: str = "application/json",
+    headers: dict[str, str] | None = None,
+) -> bytes:
     """A raw request, for bodies and answers that are not JSON objects, such
     as a transfer segment. A problem answer raises `Refused`."""
     sent = {"Authorization": f"Bearer {daemon.connection['token']}", **(headers or {})}
@@ -180,13 +192,19 @@ def request(
         raise Refused(failure.code, json.loads(failure.read())) from None
 
 
-def answer(daemon, method, path, body=None, headers=None):
+def answer(
+    daemon: Any,
+    method: str,
+    path: str,
+    body: Any = None,
+    headers: dict[str, str] | None = None,
+) -> Any:
     """A JSON request and its decoded answer."""
     data = None if body is None else json.dumps(body).encode()
     return json.loads(request(daemon, method, path, data, headers=headers))
 
 
-def refusal(call):
+def refusal(call: Callable[[], Any]) -> tuple[int, Any]:
     """The status and problem body `call` was refused with."""
     try:
         call()
@@ -195,11 +213,16 @@ def refusal(call):
     raise AssertionError("the request was not refused")
 
 
-def idle(daemon, session, timeout=60, message=None):
+def idle(
+    daemon: Any,
+    session: str,
+    timeout: float = 60,
+    message: str | Callable[[], str] | None = None,
+) -> Any:
     """The session's snapshot once it is idle with nothing pending. A daemon
     still opening the session answers 503, which is waited out."""
 
-    def settled():
+    def settled() -> Any:
         try:
             snapshot = answer(daemon, "GET", f"/sessions/{session}?tail=0")
         except Refused as refused:
@@ -216,7 +239,7 @@ def idle(daemon, session, timeout=60, message=None):
 # ---- a transfer pumped by hand ------------------------------------------------
 
 
-def export(source, transfer, session):
+def export(source: Any, transfer: str, session: str) -> bytes:
     """The manifest text of `session`'s export under `transfer`."""
     return request(
         source,
@@ -226,7 +249,7 @@ def export(source, transfer, session):
     )
 
 
-def fetch(source, transfer, index, size):
+def fetch(source: Any, transfer: str, index: int, size: int) -> bytes:
     """Segment `index` of an export, `size` bytes, read in the source's chunks."""
     data = b""
     while len(data) < size:
@@ -238,7 +261,9 @@ def fetch(source, transfer, index, size):
     return data
 
 
-def exported(source, session, transfer=None):
+def exported(
+    source: Any, session: str, transfer: str | None = None
+) -> tuple[str, dict[str, Any], list[bytes]]:
     """Exports `session`: the transfer id, its manifest and every segment's
     bytes."""
     transfer = transfer or operation_id()
@@ -250,7 +275,9 @@ def exported(source, session, transfer=None):
     return transfer, manifest, segments
 
 
-def stage(target, transfer, manifest_text, workspace):
+def stage(
+    target: Any, transfer: str, manifest_text: bytes, workspace: str | Path
+) -> Any:
     """Stages a manifest on the target, to activate into `workspace`."""
     query = urllib.parse.urlencode({"workspace": str(workspace)})
     return json.loads(
@@ -258,7 +285,7 @@ def stage(target, transfer, manifest_text, workspace):
     )
 
 
-def send(target, transfer, index, data):
+def send(target: Any, transfer: str, index: int, data: bytes) -> None:
     """Sends segment `index`'s bytes to the target in `CHUNK`s."""
     for offset in range(0, len(data), CHUNK):
         request(
@@ -270,19 +297,25 @@ def send(target, transfer, index, data):
         )
 
 
-def ready(target, transfer):
+def ready(target: Any, transfer: str) -> Any:
     return answer(target, "POST", f"/transfers/{transfer}/import/ready")
 
 
-def activate(target, transfer):
+def activate(target: Any, transfer: str) -> Any:
     return answer(target, "POST", f"/transfers/{transfer}/import/activate")
 
 
-def import_status(target, transfer):
+def import_status(target: Any, transfer: str) -> Any:
     return answer(target, "GET", f"/transfers/{transfer}/import")
 
 
-def deliver(target, transfer, manifest_text, segments, workspace):
+def deliver(
+    target: Any,
+    transfer: str,
+    manifest_text: bytes,
+    segments: Iterable[bytes],
+    workspace: str | Path,
+) -> Any:
     """Stages the manifest into `workspace`, sends every segment and asks the
     target to ready it; answers the target's status after ready."""
     stage(target, transfer, manifest_text, workspace)
@@ -291,7 +324,9 @@ def deliver(target, transfer, manifest_text, segments, workspace):
     return ready(target, transfer)
 
 
-def find_segment(manifest, owner, name):
+def find_segment(
+    manifest: dict[str, Any], owner: str, name: str
+) -> tuple[int, dict[str, Any]]:
     """The index and entry of `owner`'s segment `name` in a manifest."""
     return next(
         (i, s)
@@ -303,17 +338,17 @@ def find_segment(manifest, owner, name):
 # ---- a move the source drives -----------------------------------------------
 
 
-def preflight(source, session, target):
+def preflight(source: Any, session: str, target: str) -> Any:
     """What the source says of moving `session` to `target`. A preflight
     answers within seconds, so one that finds the host's first probe still
     running says "still connecting"; this asks again, as a client does."""
     query = urllib.parse.urlencode({"session_id": session, "target": target})
 
-    def ask():
+    def ask() -> Any:
         with source.api("/transfers/preflight?" + query) as response:
             return json.load(response)
 
-    def answered():
+    def answered() -> Any:
         found = ask()
         reason = found.get("reason") or ""
         return not reason.startswith("still connecting to ") and found
@@ -321,9 +356,11 @@ def preflight(source, session, target):
     return wait_for(answered, 60, lambda: f"the target's probe never finished: {ask()}")
 
 
-def start_move(source, session, transfer, target, profiles=None):
+def start_move(
+    source: Any, session: str, transfer: str, target: str, profiles: Any = None
+) -> Any:
     """Asks the source to move `session` to `target`; the move it answers."""
-    body = {"transfer_id": transfer, "target": target}
+    body: dict[str, Any] = {"transfer_id": transfer, "target": target}
     if profiles is not None:
         body["profiles"] = profiles
     with source.api(f"/sessions/{session}/move", body) as response:
@@ -332,12 +369,12 @@ def start_move(source, session, transfer, target, profiles=None):
         return json.load(response)
 
 
-def read_move(source, transfer):
+def read_move(source: Any, transfer: str) -> Any:
     with source.api(f"/transfers/{transfer}") as response:
         return json.load(response)
 
 
-def settled_move(source, transfer, timeout=90):
+def settled_move(source: Any, transfer: str, timeout: float = 90) -> Any:
     """The move once it reaches its checklist, goes active or fails."""
     return wait_for(
         lambda: (move := read_move(source, transfer))["state"] in MOVE_SETTLED and move,
@@ -346,7 +383,7 @@ def settled_move(source, transfer, timeout=90):
     )
 
 
-def finish_move(source, transfer):
+def finish_move(source: Any, transfer: str) -> Any:
     with source.api(f"/transfers/{transfer}/finish", {}) as response:
         if response.status != 200:
             raise AssertionError(f"finish answered {response.status}, not 200")

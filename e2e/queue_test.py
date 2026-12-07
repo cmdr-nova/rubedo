@@ -12,10 +12,12 @@ import threading
 import time
 import unittest
 import urllib.error
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     conversation,
     exclusive,
     operation_id,
@@ -27,12 +29,12 @@ from image_limits_test import png
 
 
 class QueueTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.gate = threading.Event()
         self.started = threading.Event()
         self.first = True
 
-        def reply(_):
+        def reply(_: dict[str, Any]) -> Reply:
             if self.first:
                 self.first = False
                 self.started.set()
@@ -46,7 +48,7 @@ class QueueTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def put_input(self, session, intent):
+    def put_input(self, session: str, intent: dict[str, Any]) -> str:
         input_id = operation_id()
         with self.app.api(
             f"/sessions/{session}/inputs/{input_id}", intent, method="PUT"
@@ -54,30 +56,43 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(json.load(response)["delivery"], "pending")
         return input_id
 
-    def queue(self, session, path="", body=None, method="GET"):
+    def queue(
+        self,
+        session: str,
+        path: str = "",
+        body: dict[str, Any] | None = None,
+        method: str = "GET",
+    ) -> dict[str, Any]:
         with self.app.api(
             f"/extensions/mail/sessions/{session}/queue{path}", body, method=method
         ) as response:
             return json.load(response)
 
-    def input_action(self, session, input_id, action, body=None, method="POST"):
+    def input_action(
+        self,
+        session: str,
+        input_id: str,
+        action: str,
+        body: dict[str, Any] | None = None,
+        method: str = "POST",
+    ) -> Any:
         with self.app.api(
             f"/sessions/{session}/inputs/{input_id}/{action}", body, method=method
         ) as response:
             raw = response.read()
             return json.loads(raw) if raw else None
 
-    def phase(self, session):
+    def phase(self, session: str) -> str:
         with self.app.api(f"/sessions/{session}?tail=0") as response:
             return json.load(response)["status"]["phase"]
 
-    def said(self):
+    def said(self) -> list[str]:
         return [
             json.dumps(conversation(record["request"]))
             for record in self.provider.requests
         ]
 
-    def test_waiting_inputs_are_listed_reordered_and_dropped(self):
+    def test_waiting_inputs_are_listed_reordered_and_dropped(self) -> None:
         session = self.app.session()
         self.app.prompt(session, "hold the turn").close()
         self.assertTrue(self.started.wait(10))
@@ -137,8 +152,8 @@ class QueueTests(unittest.TestCase):
         self.assertLess(later.index("last waiting"), later.index("first waiting"))
         self.assertFalse(any("with an image" in request for request in said))
 
-    def test_a_held_message_waits_for_its_edit_and_keeps_its_place(self):
-        def script(request):
+    def test_a_held_message_waits_for_its_edit_and_keeps_its_place(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if len(self.provider.requests) == 1:
                 self.started.set()
                 self.gate.wait(40)
@@ -194,7 +209,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(read.exception.code, 409)
         self.assertEqual(json.load(read.exception)["code"], "input_not_waiting")
 
-    def test_a_released_hold_reads_the_message_as_it_was(self):
+    def test_a_released_hold_reads_the_message_as_it_was(self) -> None:
         session = self.app.session()
         self.app.prompt(session, "hold the turn").close()
         self.assertTrue(self.started.wait(10))
@@ -212,13 +227,13 @@ class QueueTests(unittest.TestCase):
 
 @exclusive
 class QueueRecoveryTests(unittest.TestCase):
-    def test_held_input_survives_daemon_crash(self):
+    def test_held_input_survives_daemon_crash(self) -> None:
         gate = threading.Event()
         started = threading.Event()
         self.addCleanup(gate.set)
         first = True
 
-        def reply(_):
+        def reply(_: dict[str, Any]) -> Reply:
             nonlocal first
             if first:
                 first = False
@@ -269,13 +284,13 @@ class QueueRecoveryTests(unittest.TestCase):
                 "held input did not run after release",
             )
 
-    def test_restored_hold_lapses_without_client_release(self):
+    def test_restored_hold_lapses_without_client_release(self) -> None:
         gate = threading.Event()
         started = threading.Event()
         self.addCleanup(gate.set)
         first = True
 
-        def reply(_):
+        def reply(_: dict[str, Any]) -> Reply:
             nonlocal first
             if first:
                 first = False

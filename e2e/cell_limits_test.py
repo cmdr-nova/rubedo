@@ -9,10 +9,12 @@ These need the driver that replaces a kernel and the session that rests it.
 
 import os
 import unittest
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     alive,
     cell_result,
     exclusive_class,
@@ -89,11 +91,11 @@ SPILL = "for i in range(3000):\n    print(f'line {i:05d} ' + 'x' * 60)\n"
 # exclusive: the memory cap is daemon environment
 @exclusive_class
 class CellLimitsTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.results = []
         self.notes = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             last = request["messages"][-1]
             if last.get("role") == "tool":
                 self.results.append(cell_result(last["content"]))
@@ -113,7 +115,7 @@ class CellLimitsTests(unittest.TestCase):
                 return python(PID)
             return text("done")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env["ALBEDO_KERNEL_MEMORY_BYTES"] = str(CAP)
             # No spares: the pool is never healthy, so only a bloated kernel is
             # released.
@@ -126,7 +128,7 @@ class CellLimitsTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def cell(self, prompt):
+    def cell(self, prompt: str) -> dict[str, Any]:
         self.app.prompt(self.session, prompt).close()
         self.app.idle(self.session)
         result = self.results[-1]
@@ -134,12 +136,12 @@ class CellLimitsTests(unittest.TestCase):
         self.assertIn("output", result, result)
         return result
 
-    def pid(self, prompt):
+    def pid(self, prompt: str) -> tuple[int, str]:
         out = self.cell(prompt)["output"]
         self.assertIn("pid ", out, f"{prompt}: {out}")
         return int(out.split("pid ", 1)[1].split()[0]), out
 
-    def test_a_cell_whose_threads_cannot_be_stopped_restarts_the_kernel(self):
+    def test_a_cell_whose_threads_cannot_be_stopped_restarts_the_kernel(self) -> None:
         stuck = self.cell("stuckthread")
         self.assertEqual(stuck["status"], "interrupted", stuck)
         before = int(stuck["output"].split("pid ", 1)[1].split()[0])
@@ -152,7 +154,9 @@ class CellLimitsTests(unittest.TestCase):
         # The kernel saved its namespace before asking to be replaced.
         self.assertIn("from the stuck cell", fresh["output"])
 
-    def test_a_kernel_still_over_the_cap_is_recycled_when_its_session_rests(self):
+    def test_a_kernel_still_over_the_cap_is_recycled_when_its_session_rests(
+        self,
+    ) -> None:
         # A detached kernel spills beside its run directory, under the
         # daemon's home: never a shared /tmp another user could own.
         spill = self.cell("spill")["output"].rsplit("[output was", 1)[1]

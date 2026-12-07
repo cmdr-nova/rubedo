@@ -20,12 +20,12 @@ from inspect_support import Inspection
 
 @exclusive_class
 class StorageConcurrencyTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _: text("committed while storage is reading"))
         self.addCleanup(self.provider.close)
 
-    def test_reads_and_prompt_commit_continue_while_snapshot_is_held(self):
-        def prepare(app):
+    def test_reads_and_prompt_commit_continue_while_snapshot_is_held(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -56,8 +56,8 @@ class StorageConcurrencyTest(unittest.TestCase):
                     lambda: not ready.exists(), 10, "snapshot gate did not close"
                 )
 
-    def test_reads_do_not_wait_on_an_uncommitted_writer_transaction(self):
-        def prepare(app):
+    def test_reads_do_not_wait_on_an_uncommitted_writer_transaction(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -82,8 +82,8 @@ class StorageConcurrencyTest(unittest.TestCase):
                 probe.call("release")
                 wait_until(lambda: not ready.exists(), 10, "writer gate did not close")
 
-    def test_session_answers_while_its_admission_waits_for_the_writer(self):
-        def prepare(app):
+    def test_session_answers_while_its_admission_waits_for_the_writer(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -92,7 +92,7 @@ class StorageConcurrencyTest(unittest.TestCase):
             ready = app.home / "writer-ready"
             admitted = []
 
-            def admit():
+            def admit() -> None:
                 with app.prompt(session, "admitted behind a slow commit") as response:
                     admitted.append(response.status)
 
@@ -122,8 +122,8 @@ class StorageConcurrencyTest(unittest.TestCase):
                 )
             )
 
-    def test_creations_commit_together_behind_a_slow_commit(self):
-        def prepare(app):
+    def test_creations_commit_together_behind_a_slow_commit(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -156,8 +156,10 @@ class StorageConcurrencyTest(unittest.TestCase):
                 with app.api(f"/sessions/{session}/status") as response:
                     self.assertEqual(response.status, 200)
 
-    def test_settings_and_event_validation_do_not_wait_on_writer_maintenance(self):
-        def prepare(app):
+    def test_settings_and_event_validation_do_not_wait_on_writer_maintenance(
+        self,
+    ) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -188,8 +190,8 @@ class StorageConcurrencyTest(unittest.TestCase):
                 probe.call("release")
                 wait_until(lambda: not ready.exists(), 10, "writer gate did not close")
 
-    def test_saving_settings_does_not_need_a_sqlite_reader(self):
-        def prepare(app):
+    def test_saving_settings_does_not_need_a_sqlite_reader(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -214,8 +216,8 @@ class StorageConcurrencyTest(unittest.TestCase):
                 probe.call("release")
                 wait_until(lambda: not ready.exists(), 10, "readers gate did not close")
 
-    def test_checkpoint_reuses_wal_after_a_reader_releases(self):
-        def prepare(app):
+    def test_checkpoint_reuses_wal_after_a_reader_releases(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -223,7 +225,7 @@ class StorageConcurrencyTest(unittest.TestCase):
             app.session()
             wal = Path(probe.call("wal_path"))
 
-            def header_salt():
+            def header_salt() -> bytes:
                 with wal.open("rb") as handle:
                     return handle.read(24)[16:24]
 
@@ -243,7 +245,7 @@ class StorageConcurrencyTest(unittest.TestCase):
                     lambda: not ready.exists(), 10, "snapshot gate did not close"
                 )
 
-            def recycled():
+            def recycled() -> bool:
                 probe.call("pulse")
                 return header_salt() != salt
 
@@ -263,8 +265,8 @@ class StorageConcurrencyTest(unittest.TestCase):
                 f"reused={sizes[1:]}"
             )
 
-    def test_kernel_capture_survives_a_stalled_host_call_write(self):
-        def prepare(app):
+    def test_kernel_capture_survives_a_stalled_host_call_write(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         code = """
@@ -323,8 +325,8 @@ Path("host-call-completed").write_text("done")
                 "the durable host call never resumed",
             )
 
-    def test_large_scans_do_not_fill_four_default_sqlite_caches(self):
-        def prepare(app):
+    def test_large_scans_do_not_fill_four_default_sqlite_caches(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:

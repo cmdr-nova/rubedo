@@ -3,6 +3,7 @@
 import json
 import unittest
 import urllib.error
+from typing import Any
 
 from harness import (
     Albedo,
@@ -37,10 +38,10 @@ CATALOG = {
 # exclusive: replaces the global models catalog and asserts catalog resolution
 @exclusive
 class ContextTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tool_outputs = []
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             messages = request.get("input", [])
             if messages and messages[-1].get("type") == "function_call_output":
                 self.tool_outputs.append(json.dumps(messages[-1]))
@@ -70,7 +71,7 @@ class ContextTest(unittest.TestCase):
         self.provider = Provider(reply, catalog=CATALOG)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             (app.home / "models.json").unlink(missing_ok=True)
             app.write_extensions(
                 {
@@ -99,15 +100,15 @@ class ContextTest(unittest.TestCase):
         self.session = self.app.session()
         self.route = f"/sessions/{self.session}/context"
 
-    def read(self, route):
+    def read(self, route: str) -> dict[str, Any]:
         with self.app.api(route) as response:
             return json.load(response)
 
-    def turn(self, message):
+    def turn(self, message: str) -> None:
         self.app.prompt(self.session, message).close()
         self.app.idle(self.session)
 
-    def test_pending_inspection_is_read_only_and_snapshot_matches_request(self):
+    def test_pending_inspection_is_read_only_and_snapshot_matches_request(self) -> None:
         pending = self.read(self.route)
         self.assertEqual(pending["state"], "pending")
         self.assertIsNone(pending["snapshot_id"])
@@ -182,8 +183,8 @@ class ContextTest(unittest.TestCase):
         self.assertNotIn(SECRET, json.dumps(pages))
         self.assertEqual(len(self.provider.requests), 1)
 
-    def test_a_session_window_outranks_the_catalog_and_can_be_cleared(self):
-        def create(window):
+    def test_a_session_window_outranks_the_catalog_and_can_be_cleared(self) -> None:
+        def create(window: int) -> tuple[str, Any]:
             session = operation_id()
             return session, self.app.api(
                 f"/sessions/{session}",
@@ -292,12 +293,12 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(limited["compaction"]["input_limit_tokens"], 100000)
         self.assertIn("context-limits (fixture-cap)", limited["compaction"]["source"])
 
-    def test_a_model_compact_at_reaches_every_session_and_only_lowers(self):
-        def fixture():
+    def test_a_model_compact_at_reaches_every_session_and_only_lowers(self) -> None:
+        def fixture() -> dict[str, Any]:
             models = self.read(f"/models?provider_profile={self.app.profile}")["items"]
             return next(item for item in models if item["id"] == "fixture")
 
-        def save(value):
+        def save(value: Any) -> dict[str, Any]:
             with self.app.api("/settings/models") as response:
                 etag = response.headers["ETag"]
                 response.read()
@@ -309,7 +310,7 @@ class ContextTest(unittest.TestCase):
             ) as response:
                 return json.load(response)
 
-        def compaction(session):
+        def compaction(session: str) -> dict[str, Any]:
             self.app.prompt(session, "compact at the model's window").close()
             self.app.idle(session)
             return self.read(f"/sessions/{session}/context")["compaction"]
@@ -349,7 +350,7 @@ class ContextTest(unittest.TestCase):
         self.assertIsNone(fixture()["compact_at"])
         self.assertEqual(compaction(later)["input_limit_tokens"], 200000)
 
-    def test_combining_marks_cannot_make_context_pages_unbounded(self):
+    def test_combining_marks_cannot_make_context_pages_unbounded(self) -> None:
         message = "a" + "\u0301" * 20000
         self.turn(message)
         session = self.read(f"/sessions/{self.session}?tail=0")
@@ -392,7 +393,7 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(history["preview"]["text"], history_text[:256])
         self.assertTrue(history["preview"]["truncated"])
 
-    def test_usage_absence_model_selection_and_unknown_catalog_model(self):
+    def test_usage_absence_model_selection_and_unknown_catalog_model(self) -> None:
         self.turn("without provider usage")
         compaction = self.read(self.route)["compaction"]
         self.assertIsNone(compaction["provider_input_tokens"])
@@ -471,7 +472,7 @@ class ContextTest(unittest.TestCase):
 class ContextReplayTest(unittest.TestCase):
     def test_inspection_preserves_replay_and_replaces_prior_request_for_both_protocols(
         self,
-    ):
+    ) -> None:
         for protocol in ("responses", "chat_completions"):
             with self.subTest(protocol=protocol):
                 opaque = "opaque-replay-must-only-reach-provider"
@@ -534,7 +535,7 @@ class ContextReplayTest(unittest.TestCase):
                         ],
                     )
 
-                def reply(request, initial=initial):
+                def reply(request: dict[str, Any], initial: Reply = initial) -> Reply:
                     inputs = request.get("input", request.get("messages", []))
                     users = [item for item in inputs if item.get("role") == "user"]
                     return (
@@ -549,7 +550,9 @@ class ContextReplayTest(unittest.TestCase):
                         session = app.session()
                         route = f"/sessions/{session}/context"
 
-                        def inspect(route=route):
+                        def inspect(
+                            route: str = route,
+                        ) -> tuple[dict[str, Any], dict[str, str]]:
                             with app.api(route) as response:
                                 summary = json.load(response)
                             contents = {}

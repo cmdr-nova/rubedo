@@ -10,11 +10,14 @@ import subprocess
 import sys
 import unittest
 import urllib.error
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     exclusive,
     mcp_call,
     mcp_operations,
@@ -27,14 +30,14 @@ SERVER = Path(__file__).with_name("fake_mcp_server.py")
 LEGACY = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 
 
-def records(path):
+def records(path: Path) -> list[dict[str, Any]]:
     """The initialize params the server received, oldest first."""
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-def offered_versions(test, path):
+def offered_versions(test: unittest.TestCase, path: Path) -> list[Any]:
     """The protocolVersion of every initialize, each a concrete legacy revision."""
     offered = [params.get("protocolVersion") for params in records(path)]
     test.assertTrue(offered, "the server never received an initialize")
@@ -45,7 +48,7 @@ def offered_versions(test, path):
     return offered
 
 
-def exited(pid):
+def exited(pid: int) -> bool:
     """True once the process is gone, or a zombie that nothing will reap."""
     state = subprocess.run(
         ["ps", "-o", "stat=", "-p", str(pid)],
@@ -56,7 +59,9 @@ def exited(pid):
     return state == "" or state.startswith("Z")
 
 
-def refused(test, call, status, code):
+def refused(
+    test: unittest.TestCase, call: Callable[[], Any], status: int, code: str
+) -> None:
     with test.assertRaises(urllib.error.HTTPError) as failure:
         call()
     test.assertEqual(failure.exception.code, status)
@@ -68,12 +73,12 @@ class ToolModel:
     from Python, then answers. It keeps the operations it was offered and
     each cell output it was shown."""
 
-    def __init__(self):
-        self.offered = []
-        self.outputs = []
+    def __init__(self) -> None:
+        self.offered: list[str] = []
+        self.outputs: list[str] = []
         self.provider = Provider(self.answer)
 
-    def answer(self, request):
+    def answer(self, request: dict[str, Any]) -> Reply:
         outputs = [
             item
             for item in request["input"]
@@ -92,12 +97,12 @@ class ToolModel:
 # come from the daemon's environment, both global to the daemon
 @exclusive
 class McpWireConfiguredTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.model = ToolModel()
         self.addCleanup(self.model.provider.close)
-        self.record = None
+        self.record: Any = None
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             self.record = app.workspace / "initialize.jsonl"
             app.env.update(
                 ALBEDO_MCP_STRICT="1",
@@ -109,7 +114,7 @@ class McpWireConfiguredTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def configure(self):
+    def configure(self) -> None:
         """One strict stdio server named fake, with no protocolVersion."""
         path = self.app.home / "extensions.json"
         settings = json.loads(path.read_text()) if path.exists() else {}
@@ -129,7 +134,7 @@ class McpWireConfiguredTests(unittest.TestCase):
         }
         path.write_text(json.dumps(settings))
 
-    def select_mcp(self, enabled):
+    def select_mcp(self, enabled: bool) -> dict[str, Any]:
         route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -145,7 +150,7 @@ class McpWireConfiguredTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def turn(self):
+    def turn(self) -> None:
         self.app.prompt(self.session, "use the server").close()
         wait_until(
             lambda: self.model.provider.requests,
@@ -154,7 +159,7 @@ class McpWireConfiguredTests(unittest.TestCase):
         )
         self.app.idle(self.session, timeout=60)
 
-    def test_a_server_with_no_pinned_version_is_offered_a_real_revision(self):
+    def test_a_server_with_no_pinned_version_is_offered_a_real_revision(self) -> None:
         self.configure()
         self.assertEqual(self.select_mcp(True)["session"]["state"], "applied")
         self.turn()
@@ -167,11 +172,11 @@ class McpWireConfiguredTests(unittest.TestCase):
 class EditorClient:
     """The ACP creation and read routes, as one editor sends them."""
 
-    def __init__(self, app):
+    def __init__(self, app: Albedo) -> None:
         self.app = app
         self.token = secrets.token_urlsafe(32)
 
-    def server(self, name, **env):
+    def server(self, name: str, **env: str) -> dict[str, Any]:
         """An editor stdio server; the strict flag is always on."""
         values = {"FAKE_MCP_STRICT": "1", **env}
         return {
@@ -181,10 +186,12 @@ class EditorClient:
             "env": [{"name": key, "value": value} for key, value in values.items()],
         }
 
-    def headers(self, extra=None):
+    def headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         return {"Albedo-Attachment-Token": self.token, **(extra or {})}
 
-    def create(self, session_id, servers):
+    def create(
+        self, session_id: str, servers: Iterable[dict[str, Any]]
+    ) -> dict[str, Any]:
         with self.app.api(
             f"/sessions/{session_id}",
             {
@@ -197,14 +204,14 @@ class EditorClient:
         ) as response:
             return json.load(response)
 
-    def read(self, session_id):
+    def read(self, session_id: str) -> dict[str, Any]:
         with self.app.api(f"/sessions/{session_id}?tail=0") as response:
             return json.load(response)
 
 
 # Refusal ends before any turn, so the overlay's session can share the daemon.
 class McpWireOverlayCleanupTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.app = Albedo()
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
@@ -212,7 +219,7 @@ class McpWireOverlayCleanupTests(unittest.TestCase):
 
     def test_a_strict_overlay_server_that_refuses_initialize_leaves_nothing_running(
         self,
-    ):
+    ) -> None:
         pidfile = self.app.workspace / "refused.pid"
         session_id = operation_id()
         refused(

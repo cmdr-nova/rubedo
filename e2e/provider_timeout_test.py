@@ -11,20 +11,23 @@ classification and the rows need the daemon.
 
 import json
 import unittest
+from typing import Any
 
 from harness import Albedo, Provider, Reply, exclusive_class
 
 BUDGET_MS = "1000"
 
 
-def capped(app):
+def capped(app: Albedo) -> None:
     app.env["ALBEDO_PROVIDER_TIMEOUT_MS"] = BUDGET_MS
     app.env["ALBEDO_TEST_TIME_SCALE"] = "100"
 
 
 @exclusive_class
 class ProviderTimeoutTest(unittest.TestCase):
-    def run_turn(self, reply):
+    def run_turn(
+        self, reply: Reply
+    ) -> tuple[Provider, list[dict[str, Any]], list[str]]:
         provider = Provider(lambda _request: reply)
         with Albedo(provider, protocol="responses", prepare=capped) as app:
             session = app.session(name="provider timeout test")
@@ -39,7 +42,7 @@ class ProviderTimeoutTest(unittest.TestCase):
         ]
         return provider, rows, errors
 
-    def test_a_model_silent_after_its_headers_is_retried_once(self):
+    def test_a_model_silent_after_its_headers_is_retried_once(self) -> None:
         provider, rows, errors = self.run_turn(Reply("text", "never", hang=True))
         self.assertEqual(len(provider.requests), 2)
         attempts = [

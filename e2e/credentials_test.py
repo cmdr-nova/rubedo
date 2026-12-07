@@ -10,22 +10,25 @@ requests the provider receives.
 import json
 import stat
 import unittest
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from harness import Albedo, Provider, exclusive, text
 
 
 class CredentialsTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
 
-    def app_for(self, prepare=None):
+    def app_for(self, prepare: Callable[[Albedo], Any] | None = None) -> Albedo:
         app = Albedo(self.provider, prepare=prepare)
         app.__enter__()
         self.addCleanup(app.__exit__, None, None, None)
         return app
 
-    def authorization(self, app):
+    def authorization(self, app: Albedo) -> str | None:
         """The Authorization header of a turn on the active profile."""
         start = len(self.provider.requests)
         session = app.session()
@@ -33,13 +36,13 @@ class CredentialsTest(unittest.TestCase):
         app.idle(session)
         return self.provider.requests[start:][-1]["authorization"]
 
-    def summary(self, app):
+    def summary(self, app: Albedo) -> str:
         with app.api("/settings") as response:
             return response.read().decode()
 
     # exclusive: restarts the daemon to migrate global credential files
     @exclusive
-    def test_a_boot_moves_every_secret_into_creds_json(self):
+    def test_a_boot_moves_every_secret_into_creds_json(self) -> None:
         app = self.app_for()
         # Written while the daemon runs, so the restart below is what moves them.
         for name, content in {
@@ -88,7 +91,7 @@ class CredentialsTest(unittest.TestCase):
         self.assertEqual(self.authorization(app), "Bearer fixture-key")
 
     @exclusive
-    def test_clients_change_secrets_without_reading_them(self):
+    def test_clients_change_secrets_without_reading_them(self) -> None:
         # No legacy config key: clients store and rotate only this fixture's
         # credential, without depending on startup migration of config.json.
         app = Albedo(
@@ -105,7 +108,7 @@ class CredentialsTest(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         server = app.profile
 
-        def patch(group, body):
+        def patch(group: str, body: dict[str, Any]) -> dict[str, Any]:
             route = f"/settings/{group}"
             with app.api(route) as response:
                 json.load(response)
@@ -179,5 +182,5 @@ class CredentialsTest(unittest.TestCase):
         with (app.home / "creds.json").open() as source:
             self.assertNotIn(server, json.load(source).get("mcp", {}))
 
-    def backups(self, app):
+    def backups(self, app: Albedo) -> list[Path]:
         return list((app.home / "backups").glob("*-before-creds-*"))

@@ -10,6 +10,7 @@ import asyncio
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -21,7 +22,7 @@ from albedo_plugins import remote  # noqa: E402
 async def main(host: str) -> int:
     loop = asyncio.get_running_loop()
 
-    async def daemon_host(method, args):
+    async def daemon_host(method: str, args: Any) -> list[dict[str, Any]]:
         return [{"relay": True, "method": method}]
 
     api = PythonApi(

@@ -87,8 +87,8 @@ Run the checks relevant to each changed language:
 
 - For Gleam, run `(cd apps/albedo && gleam check)`,
   `gleam format apps/albedo/src apps/albedo/test`, and `test/gleam-lint.sh`.
-- For Python, run `ruff format python test e2e perf`, `ruff check`, and
-  `ty check`.
+- For Python, run `ruff format python test e2e perf`, `ruff check`, `ty check`,
+  and `python3 test/lint_types.py`.
 - For Go, run `go -C cli vet ./...`, `go -C cli test ./...`, and
   `python3 test/gopls_all.py` inside `nix develop`.
 - For the renderer, run

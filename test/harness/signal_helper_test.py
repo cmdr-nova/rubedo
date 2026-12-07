@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import unittest
+from typing import Any
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HELPER = os.path.join(ROOT, "python", "albedo_signal.py")
@@ -20,7 +21,7 @@ SLEEPER = "import time\nwhile True: time.sleep(1)"
 
 
 class SignalHelperTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.helper = subprocess.Popen(
             [sys.executable, "-u", HELPER, "--serve"],
             stdin=subprocess.PIPE,
@@ -32,7 +33,7 @@ class SignalHelperTests(unittest.TestCase):
         self.addCleanup(self.finish)
         self.assertEqual(json.loads(self.stdout.readline()), {"ready": True})
 
-    def finish(self):
+    def finish(self) -> None:
         if self.helper.poll() is None:
             self.helper.kill()
         self.helper.wait()
@@ -40,18 +41,18 @@ class SignalHelperTests(unittest.TestCase):
         if not self.stdin.closed:
             self.stdin.close()
 
-    def ask(self, identity, request):
+    def ask(self, identity: Any, request: dict[str, Any]) -> None:
         line = json.dumps({"id": identity, "request": request}) + "\n"
         self.stdin.write(line)
         self.stdin.flush()
 
-    def answers(self, count):
+    def answers(self, count: int) -> dict[Any, Any]:
         return {
             reply["id"]: reply["answer"]
             for reply in (json.loads(self.stdout.readline()) for _ in range(count))
         }
 
-    def test_concurrent_stops_are_answered_by_the_same_helper(self):
+    def test_concurrent_stops_are_answered_by_the_same_helper(self) -> None:
         children = [
             subprocess.Popen([sys.executable, "-c", SLEEPER], start_new_session=True)
             for _ in range(8)
@@ -70,14 +71,14 @@ class SignalHelperTests(unittest.TestCase):
             self.assertEqual(child.wait(5), -signal.SIGTERM)
         self.assertIsNone(self.helper.poll(), "the helper ended after its first stops")
 
-    def test_a_bad_request_is_answered_and_the_helper_keeps_serving(self):
+    def test_a_bad_request_is_answered_and_the_helper_keeps_serving(self) -> None:
         self.ask(1, {"targets": "not a list"})
         self.ask(2, {"targets": [{"pid": 999999, "label": "gone"}]})
         answers = self.answers(2)
         self.assertFalse(answers[1]["ok"])
         self.assertTrue(answers[2]["ok"], answers[2])
 
-    def test_the_helper_exits_when_its_input_closes(self):
+    def test_the_helper_exits_when_its_input_closes(self) -> None:
         self.stdin.close()
         self.assertEqual(self.helper.wait(10), 0)
 

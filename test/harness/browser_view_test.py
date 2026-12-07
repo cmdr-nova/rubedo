@@ -13,6 +13,7 @@ import shutil
 import struct
 import sys
 import unittest
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -111,7 +112,7 @@ class Viewer:
             if meta["target"] == target:
                 return meta, jpeg
 
-    async def message(self, done) -> dict[str, Any]:
+    async def message(self, done: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
         """The next text message `done` accepts, acking any frame before it."""
         while True:
             frame = await self.read()
@@ -300,7 +301,12 @@ class BrowserViewTest(unittest.IsolatedAsyncioTestCase):
             if kind == FRAME_GONE:
                 return payload.decode()
 
-    async def wait_for(self, read, done, seconds: float = 15):
+    async def wait_for(
+        self,
+        read: Callable[[], Awaitable[Any]],
+        done: Callable[[Any], Any],
+        seconds: float = 15,
+    ) -> Any:
         """`read` until `done(value)`, so a slow page never fails the test."""
         deadline = asyncio.get_running_loop().time() + seconds
         while True:

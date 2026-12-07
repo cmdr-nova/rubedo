@@ -13,6 +13,7 @@ import json
 import time
 import unittest
 import urllib.error
+from typing import Any
 
 from harness import Albedo, Provider, exclusive, text
 
@@ -27,7 +28,7 @@ SERVICES = {
 }
 
 
-def sign_in(service):
+def sign_in(service: str) -> dict[str, Any]:
     return {
         "type": "oauth",
         "_albedo_account_id": f"{service}-one",
@@ -41,7 +42,7 @@ def sign_in(service):
 # exclusive: seeds global credentials and the ChatGPT model cache
 @exclusive
 class SignOutTest(unittest.TestCase):
-    def prepare(self, app):
+    def prepare(self, app: Albedo) -> None:
         now = int(time.time() * 1000)
         app.store_secrets(
             "accounts",
@@ -68,7 +69,7 @@ class SignOutTest(unittest.TestCase):
             )
         )
 
-    def start(self):
+    def start(self) -> Albedo:
         provider = Provider(lambda _request: text("ok"))
         self.addCleanup(provider.close)
         app = Albedo(
@@ -103,19 +104,19 @@ class SignOutTest(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app
 
-    def models(self, app, query):
+    def models(self, app: Albedo, query: str) -> list[str]:
         with app.api(f"/models?{query}") as response:
             return [model["id"] for model in json.load(response)["items"]]
 
-    def settings(self, app):
+    def settings(self, app: Albedo) -> dict[str, Any]:
         with app.api("/settings/providers") as response:
             return json.load(response)
 
-    def sign_out(self, app, service):
+    def sign_out(self, app: Albedo, service: str) -> None:
         with app.api(f"/auth/accounts/{service}-one", method="DELETE") as response:
             self.assertEqual(response.status, 204)
 
-    def test_the_last_sign_out_of_each_service_removes_its_setup(self):
+    def test_the_last_sign_out_of_each_service_removes_its_setup(self) -> None:
         app = self.start()
         left = sorted([*SERVICES, "fixture"])
         self.assertEqual(sorted(self.settings(app)["profiles"]), left)
@@ -144,8 +145,8 @@ class SignOutTest(unittest.TestCase):
         fixture = self.settings(app)["profiles"]["fixture"]
         self.assertEqual(fixture["model"], "fixture-model", fixture)
 
-    def test_a_service_with_another_account_keeps_its_setup(self):
-        def prepare(app):
+    def test_a_service_with_another_account_keeps_its_setup(self) -> None:
+        def prepare(app: Albedo) -> None:
             self.prepare(app)
             app.store_secrets(
                 "accounts",

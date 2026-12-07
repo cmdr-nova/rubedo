@@ -10,8 +10,9 @@ import struct
 import time
 import unittest
 import urllib.parse
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, Reply, exclusive, python, text
 
 PAGE = (
     "data:text/html,<input id=q autofocus style='width:300px;height:40px'>"
@@ -22,7 +23,7 @@ PAGE = (
 class ViewSocket:
     """A masked stdlib client that keeps text and binary frames apart."""
 
-    def __init__(self, app, path):
+    def __init__(self, app: Albedo, path: str) -> None:
         address = urllib.parse.urlsplit(app.base)
         self.socket = socket.create_connection((address.hostname, address.port), 30)
         self.reader = self.socket.makefile("rb")
@@ -42,11 +43,11 @@ class ViewSocket:
         while self.reader.readline() not in (b"\r\n", b""):
             pass
 
-    def close(self):
+    def close(self) -> None:
         self.reader.close()
         self.socket.close()
 
-    def send(self, **message):
+    def send(self, **message: Any) -> None:
         payload = json.dumps(message).encode()
         mask = secrets.token_bytes(4)
         size = len(payload)
@@ -59,13 +60,13 @@ class ViewSocket:
             header + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
         )
 
-    def read_exact(self, size):
+    def read_exact(self, size: int) -> bytes:
         value = self.reader.read(size)
         if len(value) != size:
             raise AssertionError("WebSocket closed before a complete frame")
         return value
 
-    def receive(self):
+    def receive(self) -> tuple[str, Any]:
         """The next message, as ("text", object) or ("binary", (meta, jpeg))."""
         while True:
             flags, length = self.read_exact(2)
@@ -86,7 +87,7 @@ class ViewSocket:
                 meta = json.loads(payload[4 : 4 + size])
                 return "binary", (meta, payload[4 + size :])
 
-    def next_frame(self):
+    def next_frame(self) -> tuple[dict[str, Any], bytes]:
         while True:
             kind, value = self.receive()
             if kind == "binary":
@@ -94,10 +95,10 @@ class ViewSocket:
 
 
 class BrowserViewTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.code = ""
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "user":
                 return python(self.code)
             return text("done")
@@ -108,7 +109,7 @@ class BrowserViewTest(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def cell(self, session, code):
+    def cell(self, session: str, code: str) -> dict[str, Any]:
         self.code = code
         self.app.prompt(session, "use the browser").close()
         self.app.idle(session)
@@ -122,11 +123,11 @@ class BrowserViewTest(unittest.TestCase):
         self.assertEqual(results[-1]["status"], "ok", results[-1])
         return results[-1]
 
-    def browsers(self, session):
+    def browsers(self, session: str) -> list[dict[str, Any]]:
         with self.app.api(f"/extensions/browser/sessions/{session}") as response:
             return json.loads(response.read())["browsers"]
 
-    def test_a_kernel_browser_streams_to_a_viewer_and_takes_input(self):
+    def test_a_kernel_browser_streams_to_a_viewer_and_takes_input(self) -> None:
         session = self.app.session()
         self.assertEqual(self.browsers(session), [])
         self.cell(
@@ -195,7 +196,7 @@ class BrowserViewTest(unittest.TestCase):
         self.assertEqual(self.browsers(session), [])
 
     @exclusive
-    def test_a_browser_is_listed_again_after_the_daemon_restarts(self):
+    def test_a_browser_is_listed_again_after_the_daemon_restarts(self) -> None:
         session = self.app.session()
         self.cell(
             session,

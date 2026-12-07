@@ -8,7 +8,7 @@ from harness import Albedo, Provider, alive, operation_id, python, text, wait_un
 
 
 class HarnessLifecycleTests(unittest.TestCase):
-    def test_cleanup_stops_owned_roots_and_their_jobs(self):
+    def test_cleanup_stops_owned_roots_and_their_jobs(self) -> None:
         code = """
 from pathlib import Path
 import os, sys

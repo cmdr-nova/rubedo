@@ -19,6 +19,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from _transfer_support import (
     drop_relays,
@@ -31,7 +32,9 @@ from _transfer_support import (
 )
 from harness import (
     Albedo,
+    Daemon,
     Provider,
+    Reply,
     exclusive_class,
     fresh_prompt,
     operation_id,
@@ -43,7 +46,7 @@ from harness import (
 ELSEWHERE = "which this daemon can't reach; ask from there"
 
 
-def rows(home, sql, *args):
+def rows(home: Path | str, sql: str, *args: Any) -> list[Any]:
     with closing(sqlite3.connect(Path(home) / "albedo.sqlite", timeout=10)) as db:
         return db.execute(sql, args).fetchall()
 
@@ -56,10 +59,10 @@ class Forwarding(unittest.TestCase):
     hosts: Path
     down: Path
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.addCleanup(self.recover)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             loopback = loopback_ssh(
                 app, Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
             )
@@ -73,7 +76,7 @@ class Forwarding(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-        def target_prepare(peer):
+        def target_prepare(peer: Daemon) -> None:
             # The source's profile, with its key: the moved child runs there.
             for name in ("config.json", "creds.json"):
                 if (self.app.home / name).exists():
@@ -109,16 +112,16 @@ class Forwarding(unittest.TestCase):
         self.assertEqual(move["state"], "checklist", move)
         self.assertEqual(finish_move(self.app, transfer)["state"], "active")
 
-    def recover(self):
+    def recover(self) -> None:
         self.down.unlink(missing_ok=True)
 
-    def execute(self, daemon, session, source):
+    def execute(self, daemon: Albedo | Daemon, session: str, source: str) -> str:
         """Runs one python cell in `session` on `daemon` (the app or the
         target) and answers the cell's tool result as text."""
         marker = "forward cell " + operation_id()
         answer = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             if fresh_prompt(request) == marker:
                 return python(source)
             return answer(request)
@@ -138,7 +141,7 @@ class Forwarding(unittest.TestCase):
         [cell] = [item for item in items if item["kind"] == "tool_result"][-1:]
         return json.dumps(cell)
 
-    def arrived(self, home, recipient, body):
+    def arrived(self, home: Path | str, recipient: str, body: str) -> list[Any]:
         return rows(
             home,
             (
@@ -154,7 +157,7 @@ class Forwarding(unittest.TestCase):
 # relays
 @exclusive_class
 class MoveForwardTests(Forwarding):
-    def test_a_letter_to_a_moved_session_arrives_there_once(self):
+    def test_a_letter_to_a_moved_session_arrives_there_once(self) -> None:
         cell = self.execute(
             self.app,
             self.parent,
@@ -213,7 +216,7 @@ class MoveForwardTests(Forwarding):
         with self.target.api(f"/sessions/{self.child}/history") as response:
             self.assertIn("hello over there", response.read().decode())
 
-    def test_a_letter_waits_while_the_target_is_out_of_reach(self):
+    def test_a_letter_waits_while_the_target_is_out_of_reach(self) -> None:
         self.down.touch()
         self.execute(
             self.app,
@@ -247,7 +250,7 @@ class MoveForwardTests(Forwarding):
             "the letter never arrived once the target was back",
         )
 
-    def test_a_moved_child_writes_to_its_parent_here(self):
+    def test_a_moved_child_writes_to_its_parent_here(self) -> None:
         self.execute(
             self.app, self.parent, f"await mail.request({self.child!r}, 'report back')"
         )
@@ -291,7 +294,7 @@ class MoveForwardTests(Forwarding):
             "the parent never got the letter sent after the connection dropped",
         )
 
-    def test_handles_reach_a_moved_session_and_not_the_other_way(self):
+    def test_handles_reach_a_moved_session_and_not_the_other_way(self) -> None:
         cell = self.execute(
             self.app,
             self.parent,

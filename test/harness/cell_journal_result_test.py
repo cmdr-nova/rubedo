@@ -10,13 +10,13 @@ from kernel_owner_support import OwnerChannel
 
 
 class CellJournalResultTest(unittest.TestCase):
-    def test_long_output_replay_keeps_the_persistence_warning(self):
+    def test_long_output_replay_keeps_the_persistence_warning(self) -> None:
         self.check_replay(False)
 
-    def test_warning_capture_failure_still_retires_and_keeps_warning(self):
+    def test_warning_capture_failure_still_retires_and_keeps_warning(self) -> None:
         self.check_replay(True)
 
-    def check_replay(self, break_capture):
+    def check_replay(self, break_capture: bool) -> None:
         channel = OwnerChannel([])
         self.addCleanup(channel.close)
         self.assertEqual(channel.recv()["type"], "ready")

@@ -7,8 +7,9 @@ import http.server
 import json
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import override
+from typing import Any, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from records import COLLECTION, DID
@@ -18,7 +19,7 @@ from safety import SecretScanner
 SCANNER = SecretScanner()
 
 
-def write_file(path, content):
+def write_file(path: str | Path, content: str | bytes) -> None:
     SCANNER.check(content, label=str(path))
     if isinstance(content, bytes):
         Path(path).write_bytes(content)
@@ -26,7 +27,7 @@ def write_file(path, content):
         Path(path).write_text(content)
 
 
-def read_result(path):
+def read_result(path: str | Path) -> dict[str, Any]:
     content = Path(path).read_text()
     SCANNER.check(content, label=str(path))
     result = json.loads(content)
@@ -43,7 +44,7 @@ ECHARTS = "https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js"
 ECHARTS_SRI = "sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD"
 
 
-def summary(result):
+def summary(result: dict[str, Any]) -> dict[str, Any]:
     """The numbers pages compare across runs, small enough for every record."""
     return {
         "gated": result["gated"],
@@ -60,7 +61,7 @@ def summary(result):
 ASSETS = ("app.js", "routes.js", "style.css")
 
 
-def page(config, assets_version):
+def page(config: Mapping[str, Any], assets_version: str) -> str:
     """The one HTML page every route is served; the app draws the route."""
     payload = json.dumps(config, separators=(",", ":")).replace("<", "\\u003c")
     # Absolute paths: wisp rewrites them to the site's root on sites.wisp.place.
@@ -78,7 +79,7 @@ and needs JavaScript.</p></main></noscript>
 </body></html>"""
 
 
-def digest(named):
+def digest(named: Mapping[str, bytes]) -> str:
     """sha256 over (name, bytes) pairs in name order, as hex."""
     hasher = hashlib.sha256()
     for name, content in sorted(named.items()):
@@ -87,7 +88,7 @@ def digest(named):
     return hasher.hexdigest()
 
 
-def build_site(directory, did=DID, pds=None):
+def build_site(directory: str | Path, did: str = DID, pds: str | None = None) -> str:
     """Write the site and return its version, a hash of everything it serves."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -102,17 +103,17 @@ def build_site(directory, did=DID, pds=None):
     return version
 
 
-def serve(directory, port):
+def serve(directory: str | Path, port: int) -> None:
     """Serve a built site locally, answering unknown paths with index.html as wisp
     does."""
     directory = Path(directory)
 
     class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, directory=str(directory), **kwargs)
 
         @override
-        def send_head(self):
+        def send_head(self) -> Any:
             path = self.path.split("?", 1)[0]
             if not (directory / path.lstrip("/")).is_file():
                 self.path = "/index.html"

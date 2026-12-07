@@ -23,14 +23,14 @@ from safety import SecretScanner
 class TCPProxy:
     """One ledger entry per connection, including HTTP headers and chunk framing."""
 
-    def __init__(self, host, port):
-        self.rows = []
-        self.errors = []
+    def __init__(self, host: str, port: int) -> None:
+        self.rows: list[dict[str, Any]] = []
+        self.errors: list[str] = []
         owner = self
 
         class Handler(socketserver.BaseRequestHandler):
             @override
-            def handle(self):
+            def handle(self) -> None:
                 row: dict[str, Any] = {"sent": 0, "received": 0}
                 owner.rows.append(row)
                 try:
@@ -71,10 +71,10 @@ class TCPProxy:
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
-    def totals(self):
+    def totals(self) -> dict[str, int]:
         return {key: sum(row[key] for row in self.rows) for key in ("sent", "received")}
 
-    def close(self):
+    def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
@@ -82,7 +82,7 @@ class TCPProxy:
             raise RuntimeError(self.errors)
 
 
-def usage(body):
+def usage(body: bytes) -> dict[str, int]:
     result = {"prompt_tokens": 0, "cached_tokens": 0}
     for line in body.splitlines():
         if not line.startswith(b"data: ") or line == b"data: [DONE]":
@@ -97,8 +97,8 @@ def usage(body):
     return result
 
 
-def request_digests(request):
-    def digest(value):
+def request_digests(request: dict[str, Any]) -> dict[str, str]:
+    def digest(value: Any) -> str:
         # Paths, UUIDs and timestamps identify this run, not a request shape.
         text = json.dumps(value, sort_keys=True, separators=(",", ":"))
         # Wherever the scratch root and snapshot live (host, container).
@@ -137,27 +137,27 @@ class Recordings:
     """A scenario's ordered SSE responses; missing or surplus replies fail the run.
     With an upstream it records them from there instead of replaying."""
 
-    def __init__(self, path: Path, upstream=None):
+    def __init__(self, path: Path, upstream: str | None = None) -> None:
         self.path, self.upstream, self.record = path, upstream, upstream is not None
         self.scanner = SecretScanner()
         saved = {} if self.record else json.loads(path.read_text())
         self.responses = saved.get("responses", [])
         self.synthetic = saved.get("synthetic", False)
         self.recorded_at = saved.get("recorded_at", datetime.now(UTC).isoformat())
-        self.stale_turns = []
+        self.stale_turns: list[dict[str, Any]] = []
         self.index = 0
         self.turn = 0
-        self.requests = []
-        self.errors = []
+        self.requests: list[dict[str, Any]] = []
+        self.errors: list[str] = []
         self.lock = threading.Lock()
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
             @override
-            def log_message(self, format, *args):
+            def log_message(self, format: str, *args: Any) -> None:
                 pass
 
-            def do_GET(self):
+            def do_GET(self) -> None:
                 body = json.dumps(
                     {"object": "list", "data": [{"id": owner.model}]}
                 ).encode()
@@ -167,7 +167,7 @@ class Recordings:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def do_POST(self):
+            def do_POST(self) -> None:
                 try:
                     raw = self.rfile.read(int(self.headers["Content-Length"]))
                     if self.headers.get("Content-Encoding") == "gzip":
@@ -266,7 +266,7 @@ class Recordings:
         self.proxy = TCPProxy("127.0.0.1", self.server.server_address[1])
         self.url = self.proxy.url + "/v1"
 
-    def discover_model(self):
+    def discover_model(self) -> str:
         assert isinstance(self.upstream, str)
         endpoint = urlsplit(self.upstream)
         assert endpoint.hostname is not None
@@ -288,7 +288,7 @@ class Recordings:
         finally:
             connection.close()
 
-    def close(self, *, complete=True):
+    def close(self, *, complete: bool = True) -> None:
         """Stop serving. Only a scenario that completed is checked for unused
         responses and recorded; a failed one keeps its own error."""
         self.proxy.close()

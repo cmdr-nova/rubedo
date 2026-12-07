@@ -17,6 +17,7 @@ cannot exercise native iframe gestures.
 
 import asyncio
 import json
+from typing import Any
 
 import kit
 
@@ -29,7 +30,7 @@ async def check(ui: kit.Review) -> None:
     await ui.say("w0", "make a scrollable artifact")
     await ui.page.wait_for(role="heading", name="scrollable page", timeout=30)
 
-    async def persisted():
+    async def persisted() -> tuple[dict[str, str], str, dict[str, Any]]:
         # Board saves are debounced; a visible title can precede its record.
         while True:
             saved = await ui.storage()
@@ -108,7 +109,9 @@ async def check(ui: kit.Review) -> None:
                 {"frameId": frame["id"], "worldName": "scroll-check"},
             )
 
-            async def evaluate(expression: str, cdp=cdp, world=world):
+            async def evaluate(
+                expression: str, cdp: Any = cdp, world: dict[str, Any] = world
+            ) -> Any:
                 response = await cdp.send(
                     "Runtime.evaluate",
                     {
@@ -186,7 +189,7 @@ async def check(ui: kit.Review) -> None:
 
             if (width, density, zoom) == (900, 3, 0.5):
 
-                async def pointer_is(wanted: bool):
+                async def pointer_is(wanted: bool) -> None:
                     while True:
                         value = await ui.js(
                             "() => getComputedStyle("

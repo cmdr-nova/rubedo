@@ -60,14 +60,14 @@ with open(path, "w") as file:
 
 @exclusive_class
 class WebTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.app = Albedo(providers={}).__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
         self.addCleanup(self.app.cli, "web", "--stop")
         (self.app.workspace / "index.html").write_text("<p>web fixture</p>")
         self.app.env["ALBEDO_WEB_DIST"] = str(self.app.workspace)
 
-    def web(self, *args):
+    def web(self, *args: str) -> str:
         # A gateway on this computer alone opens without sign-in unless asked.
         out = self.app.cli("web", "--local", "--no-open", "--no-auth=false", *args)
         match = re.search(r"http://127\.0\.0\.1:\d+/\?key=\S+", out)
@@ -75,7 +75,7 @@ class WebTest(unittest.TestCase):
         assert match is not None
         return match[0]
 
-    def tailnet(self):
+    def tailnet(self) -> Path:
         root = Path(tempfile.mkdtemp(dir=self.app.root))
         (root / "state.json").write_text(
             json.dumps({"serve": {}, "certs": ["albedo.example.ts.net"]})
@@ -87,7 +87,7 @@ class WebTest(unittest.TestCase):
         self.app.env["PATH"] = f"{root}{os.pathsep}{os.environ['PATH']}"
         return root
 
-    def browser(self, link):
+    def browser(self, link: str) -> urllib.request.OpenerDirector:
         jar = http.cookiejar.CookieJar()
         client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
         with client.open(link, timeout=30) as response:
@@ -97,7 +97,7 @@ class WebTest(unittest.TestCase):
         self.assertIsNotNone(cookie.expires)
         return client
 
-    def test_background_lifecycle_and_sign_in(self):
+    def test_background_lifecycle_and_sign_in(self) -> None:
         link = self.web("--port", "0")
         client = self.browser(link)
         base = link.split("/?")[0]
@@ -118,7 +118,7 @@ class WebTest(unittest.TestCase):
         restarted = self.web("--port", "0")
         self.assertEqual(restarted.split("key=")[1], link.split("key=")[1])
 
-    def test_stop_signals_nothing_that_cannot_prove_it_is_the_gateway(self):
+    def test_stop_signals_nothing_that_cannot_prove_it_is_the_gateway(self) -> None:
         # A record without the gateway's secret (an older release, or a
         # listener too busy to answer the proof) may name a reused PID, so
         # --stop refuses it and leaves the process alone.
@@ -149,7 +149,7 @@ class WebTest(unittest.TestCase):
         )
         self.assertIsNone(process.poll(), "--stop ended an unproven process")
 
-    def test_busy_port_explains_startup_failure_without_waiting(self):
+    def test_busy_port_explains_startup_failure_without_waiting(self) -> None:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
@@ -171,7 +171,7 @@ class WebTest(unittest.TestCase):
             self.assertNotEqual(command.returncode, 0)
             self.assertIn("address already in use", err.decode().lower())
 
-    def test_tailnet_https_publishes_and_stop_removes_it(self):
+    def test_tailnet_https_publishes_and_stop_removes_it(self) -> None:
         root = self.tailnet()
         out = self.app.cli("web", "--tailnet-https", "--no-open", "--port", "0")
         # The fake tailnet name reaches no gateway, so it cannot prove itself

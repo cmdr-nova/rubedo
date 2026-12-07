@@ -16,10 +16,12 @@ import sys
 import unittest
 import urllib.error
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     conversation,
     exclusive,
     operation_id,
@@ -29,7 +31,7 @@ from harness import (
 )
 
 
-def python_command(source):
+def python_command(source: str) -> str:
     return shlex.join([sys.executable, "-c", source])
 
 
@@ -42,7 +44,7 @@ def publish_pid_marker(name: str, value: str) -> str:
     )
 
 
-def process_running(pid):
+def process_running(pid: int) -> bool:
     try:
         os.kill(pid, 0)
         stat = Path(f"/proc/{pid}/stat")
@@ -54,14 +56,16 @@ def process_running(pid):
 @exclusive
 class ShellCommandTests(unittest.TestCase):
     # Shell startup reads HOME and SHELL: every daemon needs a private environment.
-    def setUp(self):
+    def setUp(self) -> None:
         self.script = lambda _: text("reported")
         self.provider = Provider(lambda request: self.script(request))
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.daemon.env["HOME"] = str(app.home)
-            app.daemon.env["SHELL"] = shutil.which("bash")
+            bash = shutil.which("bash")
+            assert bash is not None
+            app.daemon.env["SHELL"] = bash
             for key in ("BASH_ENV", "ENV", "ZDOTDIR"):
                 app.daemon.env.pop(key, None)
             (app.home / ".bash_profile").write_text(
@@ -73,23 +77,25 @@ class ShellCommandTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def url(self, command_id):
+    def url(self, command_id: str) -> str:
         return f"/sessions/{self.session}/shell-commands/{command_id}"
 
-    def put(self, command_id, command):
+    def put(self, command_id: str, command: str) -> dict[str, Any]:
         with self.app.api(
             self.url(command_id), {"command": command}, method="PUT"
         ) as response:
             return json.load(response)["shell_command"]
 
-    def read(self, command_id):
+    def read(self, command_id: str) -> dict[str, Any]:
         with self.app.api(self.url(command_id)) as response:
             return json.load(response)["shell_command"]
 
-    def done(self, command_id, *, committed=True, seconds=15):
-        observed = []
+    def done(
+        self, command_id: str, *, committed: bool = True, seconds: float = 15
+    ) -> dict[str, Any]:
+        observed: list[dict[str, Any]] = []
 
-        def ready():
+        def ready() -> bool:
             observed[:] = [self.read(command_id)]
             command = observed[0]
             return command["status"] != "running" and (
@@ -99,23 +105,27 @@ class ShellCommandTests(unittest.TestCase):
         wait_until(ready, seconds, f"shell command {command_id} did not finish")
         return observed[0]
 
-    def shell_history(self):
+    def shell_history(self) -> list[dict[str, Any]]:
         return [
             item
             for item in self.app.history(self.session)["items"]
             if item["kind"] == "shell_command"
         ]
 
-    def capture(self, command_id, session=None):
+    def capture(self, command_id: str, session: str | None = None) -> Path:
         return self.app.home / "shell-output" / (session or self.session) / command_id
 
-    def output_page(self, command_id, offset=0, limit=65536):
+    def output_page(
+        self, command_id: str, offset: int = 0, limit: int = 65536
+    ) -> dict[str, Any]:
         with self.app.api(
             self.url(command_id) + f"/output?offset={offset}&limit={limit}"
         ) as response:
             return json.load(response)
 
-    def test_login_shell_cwd_stdin_and_exit_status_without_model_generation(self):
+    def test_login_shell_cwd_stdin_and_exit_status_without_model_generation(
+        self,
+    ) -> None:
         command_id = operation_id()
         command = (
             'printf "%s\\n" "$PWD" "$BANG_LOGIN_PROFILE"; '
@@ -140,7 +150,7 @@ class ShellCommandTests(unittest.TestCase):
 
     def test_model_reads_output_beyond_its_context_excerpt_through_read_only_binding(
         self,
-    ):
+    ) -> None:
         command_id = operation_id()
         self.put(
             command_id,
@@ -150,7 +160,7 @@ class ShellCommandTests(unittest.TestCase):
         )
         self.done(command_id)
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if any(
                 item.get("type") == "function_call_output" for item in request["input"]
             ):
@@ -167,7 +177,7 @@ class ShellCommandTests(unittest.TestCase):
         self.assertIn("read-through-daemon", sent)
         self.assertEqual(len(self.provider.requests), 2)
 
-    def test_second_running_command_is_refused_and_stop_reaps_descendants(self):
+    def test_second_running_command_is_refused_and_stop_reaps_descendants(self) -> None:
         command_id = operation_id()
         source = (
             "import os,subprocess,sys,time; from pathlib import Path; "
@@ -196,7 +206,7 @@ class ShellCommandTests(unittest.TestCase):
 
     def test_fork_preserves_capture_and_rewind_keeps_retry_receipt_without_reexecution(
         self,
-    ):
+    ) -> None:
         self.app.prompt(self.session, "before shell").close()
         self.app.idle(self.session)
         first = next(
@@ -266,7 +276,7 @@ class ShellCommandTests(unittest.TestCase):
         self.assertEqual((self.app.workspace / "fork-effect").read_text(), "x")
         self.assertEqual(len(self.provider.requests), 3)
 
-    def test_session_deletion_reaps_command_and_removes_output(self):
+    def test_session_deletion_reaps_command_and_removes_output(self) -> None:
         command_id = operation_id()
         self.put(
             command_id,
@@ -302,7 +312,7 @@ class ShellCommandTests(unittest.TestCase):
         self.assertEqual(failure.exception.code, 404)
         self.assertFalse(self.capture(command_id).parent.exists())
 
-    def test_crash_mid_capture_keeps_a_whole_readable_prefix(self):
+    def test_crash_mid_capture_keeps_a_whole_readable_prefix(self) -> None:
         command_id = operation_id()
         self.put(
             command_id,
@@ -317,7 +327,7 @@ class ShellCommandTests(unittest.TestCase):
             "capture did not reach its row",
         )
 
-        def lose_tail(_app):
+        def lose_tail(_app: Albedo) -> None:
             # A power loss kept the row but not the file's last page cache
             # write, ending it inside a two-byte character.
             with self.capture(command_id).open("r+b") as capture:
@@ -336,7 +346,7 @@ class ShellCommandTests(unittest.TestCase):
             offset = page["next_offset"]
         self.assertEqual("".join(pieces), "é" * 2500)
 
-    def test_graceful_restart_stops_command_without_rerunning_it(self):
+    def test_graceful_restart_stops_command_without_rerunning_it(self) -> None:
         command_id = operation_id()
         command = python_command(
             "import os,time; from pathlib import Path; "
@@ -363,7 +373,7 @@ class ShellCommandTests(unittest.TestCase):
         )
         self.assertEqual(self.provider.requests, [])
 
-    def test_daemon_crash_interrupts_command_without_replaying_its_effect(self):
+    def test_daemon_crash_interrupts_command_without_replaying_its_effect(self) -> None:
         command_id = operation_id()
         command = python_command(
             "import os,time; from pathlib import Path; "
@@ -390,7 +400,9 @@ class ShellCommandTests(unittest.TestCase):
         self.assertEqual(len(self.shell_history()), 1)
         self.assertEqual(self.provider.requests, [])
 
-    def test_pending_receipt_survives_restart_then_delivers_without_rerunning(self):
+    def test_pending_receipt_survives_restart_then_delivers_without_rerunning(
+        self,
+    ) -> None:
         command_id = operation_id()
         command = "printf x >> receipt-effect; printf '%s%s' restart-receipt- 416"
         self.put(command_id, command)

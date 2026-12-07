@@ -7,9 +7,19 @@ apps/albedo/test/albedo/session/turn_lifecycle_test.gleam."""
 import json
 import os
 import unittest
-from typing import ClassVar
+from collections.abc import Callable, Sequence
+from typing import Any, ClassVar
 
-from harness import Albedo, Provider, exclusive, fresh_prompt, python, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    exclusive,
+    fresh_prompt,
+    python,
+    text,
+    wait_until,
+)
 
 
 class CutOffCallTests(unittest.TestCase):
@@ -31,8 +41,8 @@ class CutOffCallTests(unittest.TestCase):
         "print('ended after the wedge')",
     }
 
-    def provider(self):
-        def reply(request):
+    def provider(self) -> Provider:
+        def reply(request: dict[str, Any]) -> Reply:
             prompt = fresh_prompt(request)
             if not prompt:
                 return text("done")
@@ -65,7 +75,14 @@ class CutOffCallTests(unittest.TestCase):
         self.addCleanup(provider.close)
         return provider
 
-    def recovered(self, app, provider, session, n, prepare=None):
+    def recovered(
+        self,
+        app: Albedo,
+        provider: Provider,
+        session: str,
+        n: int,
+        prepare: Callable[[Albedo], Any] | None = None,
+    ) -> list[str]:
         """The tool results the first turn after a crash sends, the crash
         cutting off cell `n`. `prepare` runs while no daemon is up."""
         app.prompt(session, f"cut {n}").close()
@@ -80,7 +97,7 @@ class CutOffCallTests(unittest.TestCase):
 
     # exclusive: crashes the daemon
     @exclusive
-    def test_a_call_a_crash_cut_off_is_answered_by_the_kernel_that_ran_it(self):
+    def test_a_call_a_crash_cut_off_is_answered_by_the_kernel_that_ran_it(self) -> None:
         provider = self.provider()
         with Albedo(provider) as app:
             session = app.session()
@@ -90,7 +107,7 @@ class CutOffCallTests(unittest.TestCase):
 
             # The cell ended while the daemon was down: its result, after the
             # older turns, not the stand-in naming the cell.
-            def end_while_down(app):
+            def end_while_down(app: Albedo) -> None:
                 (app.workspace / "go-1").write_text("")
                 wait_until(
                     (app.workspace / "ended-1").exists, 30, "the cell never ended"
@@ -130,7 +147,7 @@ class CutOffCallTests(unittest.TestCase):
             os.mkfifo(app.workspace / "release")
             writer = []
 
-            def wedged(app):
+            def wedged(app: Albedo) -> bool:
                 # Succeeds once the cell waits in open; it then waits in
                 # read, still holding the GIL, until the test writes.
                 try:
@@ -161,7 +178,7 @@ class CutOffCallTests(unittest.TestCase):
             self.assertEqual(checked[-1].split("\n", 1)[1], "ok\n", checked)
 
 
-def tool_results(records):
+def tool_results(records: Sequence[dict[str, Any]]) -> list[str]:
     return [
         str(message.get("content"))
         for record in records

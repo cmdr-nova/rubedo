@@ -1,14 +1,17 @@
 """Assistant response phases across tool use, provider replay, and history."""
 
 import json
+from typing import Any
 
 from harness import Reply, text
 from integration_support import IntegrationScenario
 
 
 class AssistantPhaseTests(IntegrationScenario):
-    def test_chat_response_text_is_commentary_before_tools_and_final_after(self):
-        def script(request):
+    def test_chat_response_text_is_commentary_before_tools_and_final_after(
+        self,
+    ) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if any(item.get("role") == "tool" for item in request["messages"]):
                 return text("the answer")
             return Reply(
@@ -65,8 +68,8 @@ class AssistantPhaseTests(IntegrationScenario):
             all(row["phase"] is None for row in entries if row["kind"] != "assistant")
         )
 
-    def test_responses_provider_phase_wins_and_replays_unchanged(self):
-        def script(request):
+    def test_responses_provider_phase_wins_and_replays_unchanged(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             done = any(
                 item.get("type") == "function_call_output" for item in request["input"]
             )

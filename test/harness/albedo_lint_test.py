@@ -56,7 +56,7 @@ def module(body: str, imports: str = "import gleam/string\n") -> str:
 
 
 class TextScalarsTests(unittest.TestCase):
-    def test_every_way_to_call_a_grapheme_function_is_found(self):
+    def test_every_way_to_call_a_grapheme_function_is_found(self) -> None:
         found = lint(
             {
                 "src/albedo/session/a.gleam": module(
@@ -90,7 +90,7 @@ class TextScalarsTests(unittest.TestCase):
             ],
         )
 
-    def test_workspace_package_sources_are_checked(self):
+    def test_workspace_package_sources_are_checked(self) -> None:
         found = lint(
             {
                 "packages/albedo_ports/gleam.toml": 'name = "albedo_ports"\n',
@@ -108,7 +108,7 @@ class TextScalarsTests(unittest.TestCase):
             [("packages/albedo_ports/src/albedo_ports.gleam", 4)],
         )
 
-    def test_the_owner_tests_and_other_string_functions_are_not_flagged(self):
+    def test_the_owner_tests_and_other_string_functions_are_not_flagged(self) -> None:
         found = lint(
             {
                 "packages/albedo_bytes/gleam.toml": 'name = "albedo_bytes"\n',
@@ -131,7 +131,7 @@ class TextScalarsTests(unittest.TestCase):
 
 
 class ClockTests(unittest.TestCase):
-    def test_clock_externals_and_timestamps_are_flagged_outside_clock(self):
+    def test_clock_externals_and_timestamps_are_flagged_outside_clock(self) -> None:
         found = lint(
             {
                 "packages/albedo_clock/gleam.toml": 'name = "albedo_clock"\n',
@@ -176,7 +176,7 @@ class TableOwnershipTests(unittest.TestCase):
         ),
     )
 
-    def test_other_modules_naming_an_extension_table_are_flagged(self):
+    def test_other_modules_naming_an_extension_table_are_flagged(self) -> None:
         found = lint(
             {
                 self.OWNER[0]: self.OWNER[1],
@@ -203,7 +203,7 @@ class TableOwnershipTests(unittest.TestCase):
             ],
         )
 
-    def test_the_owner_core_tables_and_longer_names_are_not_flagged(self):
+    def test_the_owner_core_tables_and_longer_names_are_not_flagged(self) -> None:
         found = lint(
             {
                 self.OWNER[0]: self.OWNER[1],

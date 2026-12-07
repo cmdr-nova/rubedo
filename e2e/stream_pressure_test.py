@@ -11,8 +11,9 @@ stalled cursor resets onto durable history rather than replaying a gap.
 import json
 import threading
 import unittest
+from typing import Any
 
-from harness import Albedo, Provider, latest_user, text
+from harness import Albedo, Provider, Reply, latest_user, text
 from stream_support import unread_stream
 
 LONG_ANSWER = "session pressure " * 250000
@@ -20,8 +21,8 @@ SHORT_ANSWER = "model completed under pressure"
 
 
 class StreamPressureTest(unittest.TestCase):
-    def setUp(self):
-        def script(request):
+    def setUp(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if "long" in latest_user(request):
                 return text(LONG_ANSWER, delay=0.002)
             return text(SHORT_ANSWER)
@@ -33,7 +34,9 @@ class StreamPressureTest(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_stalled_readers_block_neither_the_turn_nor_a_responsive_reader(self):
+    def test_stalled_readers_block_neither_the_turn_nor_a_responsive_reader(
+        self,
+    ) -> None:
         app = self.app
         loud, quiet = app.session(), app.session()
         before = app.stream_page(loud)
@@ -45,7 +48,7 @@ class StreamPressureTest(unittest.TestCase):
         ready = threading.Event()
         completed = threading.Event()
 
-        def consume():
+        def consume() -> None:
             with app.api(
                 "/sessions?scope=all", headers={"Accept": "text/event-stream"}
             ) as response:

@@ -3,12 +3,13 @@
 import base64
 import json
 from pathlib import Path
+from typing import Any
 
 CONTEXT_STEPS = 300
 
 
-def response(index, code=None):
-    delta = {"role": "assistant"}
+def response(index: int, code: str | None = None) -> dict[str, Any]:
+    delta: dict[str, Any] = {"role": "assistant"}
     if code is None:
         delta["content"] = "done"
         finish = "stop"
@@ -35,7 +36,7 @@ def response(index, code=None):
     }
 
 
-def recording():
+def recording() -> dict[str, Any]:
     responses = [response(0, "print('ready')"), response(1)]
     for step in range(CONTEXT_STEPS):
         # 6144 printed characters plus a newline, below the result preview cap.

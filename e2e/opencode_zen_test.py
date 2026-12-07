@@ -14,7 +14,7 @@ from harness import Albedo, Provider, Reply, text
 
 
 class OpencodeZenTests(unittest.TestCase):
-    def test_zen_keeps_its_identity_on_chat_and_responses_routes(self):
+    def test_zen_keeps_its_identity_on_chat_and_responses_routes(self) -> None:
         # OpenCode's cost fields, which both routes carry in their own usage.
         billing: dict[str, object] = {}
 

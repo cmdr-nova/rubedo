@@ -37,7 +37,7 @@ print(json.dumps({"before": before, "after": after, "loaded": loaded}))
 
 
 class SpareProtocolTest(unittest.TestCase):
-    def test_unused_spare_exits_cleanly_on_eof(self):
+    def test_unused_spare_exits_cleanly_on_eof(self) -> None:
         result = subprocess.run(
             [sys.executable, str(PYTHON / "albedo_spare.py")],
             input=b"",
@@ -48,7 +48,7 @@ class SpareProtocolTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual(result.stderr, b"")
 
-    def test_spare_preloads_bare_and_qualified_module_names(self):
+    def test_spare_preloads_bare_and_qualified_module_names(self) -> None:
         for modules in (
             ["albedo_plugins.checklist", "checklist"],
             ["checklist", "albedo_plugins.checklist"],
@@ -68,7 +68,7 @@ class SpareProtocolTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 self.assertIn("ready", json.loads(result.stdout))
 
-    def test_preimport_loads_bare_and_qualified_module_names(self):
+    def test_preimport_loads_bare_and_qualified_module_names(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:
             result = subprocess.run(
                 [sys.executable, "-I", "-c", PRELOAD_PROBE, str(PYTHON)],
@@ -82,7 +82,7 @@ class SpareProtocolTest(unittest.TestCase):
         self.assertEqual(report["before"], [])
         self.assertEqual(report["after"], report["loaded"])
 
-    def test_partial_adoption_is_still_an_error(self):
+    def test_partial_adoption_is_still_an_error(self) -> None:
         result = subprocess.run(
             [sys.executable, str(PYTHON / "albedo_spare.py")],
             input=b"{",
@@ -93,7 +93,7 @@ class SpareProtocolTest(unittest.TestCase):
         self.assertIn(b"invalid spare adoption frame", result.stderr)
 
     @unittest.skipUnless(hasattr(os, "fork"), "requires fork")
-    def test_unused_forked_spare_exits_cleanly_on_eof(self):
+    def test_unused_forked_spare_exits_cleanly_on_eof(self) -> None:
         with tempfile.TemporaryDirectory(prefix="spare-") as directory:
             path = str(Path(directory) / "zygote.sock")
             with subprocess.Popen(

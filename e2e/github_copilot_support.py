@@ -12,7 +12,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import cast
+from typing import Any, Self, cast
 from urllib.parse import parse_qs, urlparse
 
 ACCESS_TOKEN = "github-fixture-access"
@@ -24,21 +24,23 @@ class Github(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, api: str = "https://api.githubcopilot.com", interval=1):
+    def __init__(
+        self, api: str = "https://api.githubcopilot.com", interval: int | float = 1
+    ) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         # The Copilot API base the account's credentials name.
         self.api = api
         self.interval = interval
         self.login = "octocat"
         self.authorized = False
-        self.seen = []
+        self.seen: list[dict[str, Any]] = []
         self.lock = threading.Lock()
 
     @property
-    def url(self):
+    def url(self) -> str:
         return f"http://127.0.0.1:{self.server_address[1]}"
 
-    def start(self):
+    def start(self) -> Self:
         threading.Thread(target=self.serve_forever, daemon=True).start()
         return self
 
@@ -46,11 +48,11 @@ class Github(ThreadingHTTPServer):
         self.shutdown()
         self.server_close()
 
-    def authorize(self):
+    def authorize(self) -> None:
         with self.lock:
             self.authorized = True
 
-    def requests(self, path):
+    def requests(self, path: str) -> list[dict[str, Any]]:
         with self.lock:
             return [entry for entry in self.seen if entry["path"] == path]
 
@@ -62,10 +64,10 @@ class Handler(BaseHTTPRequestHandler):
     def github(self) -> Github:
         return cast("Github", self.server)
 
-    def log_message(self, *args, **kwargs):
+    def log_message(self, *args: Any, **kwargs: Any) -> None:
         pass
 
-    def record(self, body=None):
+    def record(self, body: dict[str, Any] | None = None) -> None:
         with self.github.lock:
             self.github.seen.append(
                 {
@@ -77,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
                 }
             )
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         url = urlparse(self.path)
         self.record()
         if url.path == "/copilot_internal/user":
@@ -102,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         self.json(404, {"error": "not_found"})
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         url = urlparse(self.path)
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         form = {key: values[0] for key, values in parse_qs(body.decode()).items()}
@@ -135,7 +137,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         self.json(404, {"error": "not_found"})
 
-    def json(self, status, value):
+    def json(self, status: int, value: Any) -> None:
         body = json.dumps(value).encode()
         self.send_response(status)
         self.send_header("content-type", "application/json")

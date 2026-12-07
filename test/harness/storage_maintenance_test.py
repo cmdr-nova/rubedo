@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from storage_helper_support import maintenance_command
@@ -31,11 +32,11 @@ signal.pause()
 
 
 class MaintenanceLifetimeTests(unittest.TestCase):
-    def assert_released(self, home):
+    def assert_released(self, home: Path) -> None:
         with closing(sqlite3.connect(home / "daemon.lock", timeout=0)) as db:
             db.execute("BEGIN EXCLUSIVE")
 
-    def assert_owned(self, home):
+    def assert_owned(self, home: Path) -> None:
         with closing(sqlite3.connect(home / "daemon.lock", timeout=0)) as db:
             with self.assertRaises(sqlite3.OperationalError) as refused:
                 db.execute("BEGIN EXCLUSIVE")
@@ -44,7 +45,7 @@ class MaintenanceLifetimeTests(unittest.TestCase):
                 (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED),
             )
 
-    def close_process(self, process):
+    def close_process(self, process: subprocess.Popen[Any]) -> None:
         if process.poll() is None:
             process.kill()
         process.wait(timeout=10)
@@ -52,7 +53,7 @@ class MaintenanceLifetimeTests(unittest.TestCase):
             if pipe and not pipe.closed:
                 pipe.close()
 
-    def test_death_or_eof_during_delete_and_vacuum_releases_ownership(self):
+    def test_death_or_eof_during_delete_and_vacuum_releases_ownership(self) -> None:
         for operation in ("delete", "vacuum"):
             for death in ("helper killed", "owner EOF"):
                 with (
@@ -120,7 +121,7 @@ class MaintenanceLifetimeTests(unittest.TestCase):
                     self.close_process(worker)
 
     @unittest.skipUnless(hasattr(os, "pidfd_open"), "requires Linux pidfds")
-    def test_owner_killed_before_authorization_releases_helper(self):
+    def test_owner_killed_before_authorization_releases_helper(self) -> None:
         import select
 
         with tempfile.TemporaryDirectory() as directory:

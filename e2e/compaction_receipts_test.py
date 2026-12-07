@@ -13,13 +13,14 @@ import threading
 import time
 import unittest
 import urllib.error
+from typing import Any
 
-from harness import Albedo, Provider, exclusive, operation_id, text
+from harness import Albedo, Provider, Reply, exclusive, operation_id, text
 from inspect_support import Inspection
 
 
 class CompactionReceiptsTest(unittest.TestCase):
-    def test_failed_compaction_retains_selection_and_same_identity(self):
+    def test_failed_compaction_retains_selection_and_same_identity(self) -> None:
         provider = Provider(lambda _: text("answer"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -43,7 +44,9 @@ class CompactionReceiptsTest(unittest.TestCase):
                     json.load(response)["selection"]["extensions"]["rolling"]
                 )
 
-    def test_a_receipt_outlives_its_session_and_an_expired_identity_is_gone(self):
+    def test_a_receipt_outlives_its_session_and_an_expired_identity_is_gone(
+        self,
+    ) -> None:
         provider = Provider(lambda _: text("answer"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -73,7 +76,7 @@ class CompactionReceiptsTest(unittest.TestCase):
                 self.assertEqual(json.load(gone.exception)["code"], "identity_expired")
 
     @exclusive
-    def test_terminal_write_recovers_after_storage_fault(self):
+    def test_terminal_write_recovers_after_storage_fault(self) -> None:
         provider = Provider(lambda _: text("answer"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -107,20 +110,20 @@ class CompactionReceiptsTest(unittest.TestCase):
             self.assertEqual(result["state"], "failed")
 
     @exclusive
-    def test_crashed_compaction_is_interrupted_and_never_replayed(self):
+    def test_crashed_compaction_is_interrupted_and_never_replayed(self) -> None:
         self.check_interruption(owner_only=False)
 
     @exclusive
-    def test_owner_death_releases_admission_without_an_http_read(self):
+    def test_owner_death_releases_admission_without_an_http_read(self) -> None:
         self.check_interruption(owner_only=True)
 
-    def check_interruption(self, *, owner_only):
+    def check_interruption(self, *, owner_only: bool) -> None:
         entered = threading.Event()
         release = threading.Event()
         compacting = threading.Event()
         calls = []
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             calls.append(request)
             if compacting.is_set():
                 entered.set()

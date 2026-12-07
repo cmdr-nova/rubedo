@@ -17,36 +17,36 @@ import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import cast
+from typing import Any, Self, cast
 from urllib.parse import parse_qs, urlencode, urlparse
 
 
 class AuthServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, expires_in=3600):
+    def __init__(self, expires_in: int | float = 3600) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.expires_in = expires_in
-        self.clients = {}
-        self.codes = {}
-        self.access = {}
-        self.refresh = {}
-        self.seen = []
+        self.clients: dict[Any, dict[str, Any]] = {}
+        self.codes: dict[Any, dict[str, str]] = {}
+        self.access: dict[str, dict[str, Any]] = {}
+        self.refresh: dict[Any, dict[str, Any]] = {}
+        self.seen: list[dict[str, Any]] = []
         self.lock = threading.Lock()
 
     @property
-    def issuer(self):
+    def issuer(self) -> str:
         return f"http://127.0.0.1:{self.server_address[1]}"
 
-    def start(self):
+    def start(self) -> Self:
         threading.Thread(target=self.serve_forever, daemon=True).start()
         return self
 
-    def stop(self):
+    def stop(self) -> None:
         self.shutdown()
         self.server_close()
 
-    def scopes(self, token):
+    def scopes(self, token: str) -> set[str] | None:
         """The scopes a live access token grants, or None."""
         with self.lock:
             grant = self.access.get(token)
@@ -54,19 +54,19 @@ class AuthServer(ThreadingHTTPServer):
             return None
         return set(grant["scope"].split())
 
-    def revoke_access(self):
+    def revoke_access(self) -> None:
         with self.lock:
             self.access.clear()
 
-    def revoke_refresh(self):
+    def revoke_refresh(self) -> None:
         with self.lock:
             self.access.clear()
             self.refresh.clear()
 
-    def requests(self, path):
+    def requests(self, path: str) -> list[dict[str, Any]]:
         return [entry for entry in self.seen if entry["path"] == path]
 
-    def issue(self, client, scope, resource):
+    def issue(self, client: str, scope: str, resource: str) -> dict[str, Any]:
         access, refresh = secrets.token_hex(8), secrets.token_hex(8)
         with self.lock:
             self.access[access] = {
@@ -96,10 +96,10 @@ class Handler(BaseHTTPRequestHandler):
     def auth_server(self) -> AuthServer:
         return cast("AuthServer", self.server)
 
-    def log_message(self, *args, **kwargs):
+    def log_message(self, *args: Any, **kwargs: Any) -> None:
         pass
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         url = urlparse(self.path)
         query = {key: values[0] for key, values in parse_qs(url.query).items()}
         self.auth_server.seen.append({"path": url.path, "query": query})
@@ -121,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.authorize(query)
         self.json(404, {"error": "not_found"})
 
-    def authorize(self, query):
+    def authorize(self, query: dict[str, str]) -> None:
         client = self.auth_server.clients.get(query.get("client_id"))
         if (
             client is None
@@ -145,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("content-length", "0")
         self.end_headers()
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         url = urlparse(self.path)
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         if url.path == "/register":
@@ -163,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.token(form)
         self.json(404, {"error": "not_found"})
 
-    def token(self, form):
+    def token(self, form: dict[str, str]) -> None:
         if form.get("grant_type") == "authorization_code":
             grant = self.auth_server.codes.pop(form.get("code"), None)
             verifier = form.get("code_verifier", "")
@@ -198,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         self.json(400, {"error": "unsupported_grant_type"})
 
-    def json(self, status, value):
+    def json(self, status: int, value: Any) -> None:
         body = json.dumps(value).encode()
         self.send_response(status)
         self.send_header("content-type", "application/json")
@@ -207,8 +207,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def jwt(claims):
-    def part(value):
+def jwt(claims: dict[str, Any]) -> str:
+    def part(value: dict[str, Any]) -> str:
         return (
             base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
         )

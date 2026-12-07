@@ -31,6 +31,7 @@ import urllib.parse
 import urllib.request
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from _transfer_support import (
     executable,
@@ -46,7 +47,9 @@ from _transfer_support import (
 from harness import (
     OFFLINE,
     ROOT,
+    Daemon,
     Provider,
+    Reply,
     fresh_prompt,
     operation_id,
     peer_daemon,
@@ -82,16 +85,23 @@ HOOK = "deploys"
 DELIVERY = b'{"status":"deployed"}'
 
 
-def body(daemon, path, payload=None, *, method=None, headers=None):
+def body(
+    daemon: Daemon,
+    path: str,
+    payload: Any = None,
+    *,
+    method: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     with daemon.api(path, payload, method=method, headers=headers) as response:
         return json.load(response)
 
 
 class MixedVersionMoves(unittest.TestCase):
-    def setUp(self):
-        self.cells = {}
+    def setUp(self) -> None:
+        self.cells: dict[str, str] = {}
 
-        def reply(request):
+        def reply(request: dict[str, Any]) -> Reply:
             prompt = fresh_prompt(request)
             for marker, source in self.cells.items():
                 if marker in prompt:
@@ -105,7 +115,7 @@ class MixedVersionMoves(unittest.TestCase):
         self.hosts = self.root / "hosts"
         self.hosts.mkdir()
 
-        def prepare(daemon):
+        def prepare(daemon: Daemon) -> None:
             config = {
                 "providers": {
                     PROFILE: {
@@ -125,7 +135,7 @@ class MixedVersionMoves(unittest.TestCase):
             daemon.env["PYTHONPATH"] = str(ROOT / "test/fixtures/uv_release")
             daemon.env["PATH"] = self.ssh_path(daemon.env["PATH"])
 
-        def prepare_reference(daemon):
+        def prepare_reference(daemon: Daemon) -> None:
             prepare(daemon)
             run_reference(daemon)
 
@@ -139,7 +149,7 @@ class MixedVersionMoves(unittest.TestCase):
             body(self.reference, "/server")["digest"],
         )
 
-    def ssh_path(self, path):
+    def ssh_path(self, path: str) -> str:
         """The PATH with the loopback ssh ahead of `path`, written once."""
         local, remote = self.root / "local-bin", self.root / "remote-bin"
         if not local.exists():
@@ -158,7 +168,7 @@ class MixedVersionMoves(unittest.TestCase):
 
     # -- driving a daemon ----------------------------------------------
 
-    def session(self, daemon, workspace):
+    def session(self, daemon: Daemon, workspace: Path) -> str:
         session = operation_id()
         created = body(
             daemon,
@@ -170,7 +180,7 @@ class MixedVersionMoves(unittest.TestCase):
         self.assertEqual(created["id"], session)
         return session
 
-    def say(self, daemon, session, words):
+    def say(self, daemon: Daemon, session: str, words: str) -> None:
         daemon.api(
             f"/sessions/{session}/inputs/{operation_id()}",
             {"kind": "message", "text": words},
@@ -178,7 +188,7 @@ class MixedVersionMoves(unittest.TestCase):
         ).close()
         idle(daemon, session)
 
-    def cell(self, daemon, session, source):
+    def cell(self, daemon: Daemon, session: str, source: str) -> str:
         """Runs `source` as the model's next cell and answers its result."""
         marker = "versions cell " + operation_id()
         self.cells[marker] = source
@@ -194,10 +204,10 @@ class MixedVersionMoves(unittest.TestCase):
         self.assertEqual(results[-1]["status"], "ok", results[-1])
         return results[-1]["output"]
 
-    def history(self, daemon, session):
+    def history(self, daemon: Daemon, session: str) -> list[dict[str, Any]]:
         return body(daemon, f"/sessions/{session}/history")["items"]
 
-    def deliver(self, daemon, hook, secret, event):
+    def deliver(self, daemon: Daemon, hook: str, secret: str, event: str) -> None:
         signature = (
             "sha256=" + hmac.new(secret.encode(), DELIVERY, hashlib.sha256).hexdigest()
         )
@@ -209,12 +219,12 @@ class MixedVersionMoves(unittest.TestCase):
         with urllib.request.urlopen(request, timeout=25) as response:
             self.assertLess(response.status, 300)
 
-    def receipts(self, daemon, hook):
+    def receipts(self, daemon: Daemon, hook: str) -> list[dict[str, Any]]:
         return body(
             daemon, f"/extensions/webhooks/hooks/{hook}/deliveries?state=delivered"
         )["items"]
 
-    def populated(self, daemon):
+    def populated(self, daemon: Daemon) -> tuple[str, Path, str]:
         """A session on `daemon` with a transcript, cells, a memory note, a
         work item, a vent, a delivered webhook letter, a schedule and a
         linked workspace: (session, workspace, hook)."""
@@ -254,8 +264,8 @@ class MixedVersionMoves(unittest.TestCase):
         self.link(daemon, workspace, other)
         return session, workspace, hook
 
-    def link(self, daemon, workspace, other):
-        def group(path):
+    def link(self, daemon: Daemon, workspace: Path, other: Path) -> None:
+        def group(path: Path) -> dict[str, Any]:
             query = urllib.parse.urlencode({"workspace": str(path)})
             return body(daemon, f"/extensions/links/groups?{query}")[
                 "configuration_resource"
@@ -269,20 +279,22 @@ class MixedVersionMoves(unittest.TestCase):
             headers={"If-Match": mine["etag"]},
         )
 
-    def move(self, source, session, target):
+    def move(
+        self, source: Daemon, session: str, target: str
+    ) -> tuple[str, dict[str, Any]]:
         transfer = operation_id()
         start_move(source, session, transfer, target)
         return transfer, settled_move(source, transfer, 120)
 
-    def read(self, daemon, transfer):
+    def read(self, daemon: Daemon, transfer: str) -> dict[str, Any]:
         return read_move(daemon, transfer)
 
-    def preflight(self, source, session, target):
+    def preflight(self, source: Daemon, session: str, target: str) -> dict[str, Any]:
         return preflight(source, session, target)
 
     # -- scenarios ------------------------------------------------------
 
-    def moves_and_works(self, source, target, host):
+    def moves_and_works(self, source: Daemon, target: Daemon, host: str) -> None:
         session, _workspace, hook = self.populated(source)
         destination = Path(tempfile.mkdtemp(prefix="moved-", dir=self.root))
         where = f"{host}:{destination}"
@@ -334,10 +346,10 @@ class MixedVersionMoves(unittest.TestCase):
         self.assertIn(VENT, output)
         self.say(target, session, "and a turn on the target")
 
-    def test_a_session_moves_from_the_reference_to_this_daemon(self):
+    def test_a_session_moves_from_the_reference_to_this_daemon(self) -> None:
         self.moves_and_works(self.reference, self.current, "current")
 
-    def test_a_move_to_the_reference_is_refused_and_the_source_keeps_it(self):
+    def test_a_move_to_the_reference_is_refused_and_the_source_keeps_it(self) -> None:
         session, _workspace, _hook = self.populated(self.current)
         # A schema change in a carried table, so the refusal does not wait
         # for this checkout's schema to drift from the pinned reference.

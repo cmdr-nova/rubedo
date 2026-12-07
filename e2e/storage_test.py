@@ -13,15 +13,19 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from harness import ROOT, Albedo, exclusive, wait_until
 from storage_helper_support import maintenance_command
 
 
 class StorageTests(unittest.TestCase):
-    def helper(self, app, paths=()):
+    def helper(
+        self, app: Albedo, paths: Iterable[Path | str] = ()
+    ) -> subprocess.Popen[str]:
         helper = subprocess.Popen(
             maintenance_command(app.home, app.env["ALBEDO_DAEMON"]),
             env=app.env,
@@ -37,7 +41,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(json.loads(helper.stdout.readline()), {"ready": True})
         return helper
 
-    def close_helper(self, helper):
+    def close_helper(self, helper: subprocess.Popen[Any]) -> None:
         if helper.stdin and not helper.stdin.closed:
             helper.stdin.close()
         try:
@@ -51,7 +55,7 @@ class StorageTests(unittest.TestCase):
             if helper.stderr:
                 helper.stderr.close()
 
-    def backup(self, app):
+    def backup(self, app: Albedo) -> Path:
         path = app.home / "backups/albedo-before-image-store-1.sqlite"
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(b"approved backup")
@@ -62,11 +66,11 @@ class StorageTests(unittest.TestCase):
     # exclusive: restarts the daemon around offline maintenance
     @exclusive
     @unittest.skipUnless(hasattr(os, "pidfd_open"), "requires Linux pidfds")
-    def test_cli_death_and_signals_stop_its_mutation_helper(self):
+    def test_cli_death_and_signals_stop_its_mutation_helper(self) -> None:
         with Albedo(providers={}) as app:
             backup = self.backup(app)
 
-            def maintenance(app):
+            def maintenance(app: Albedo) -> None:
                 gate = app.home / "work-gate"
                 os.mkfifo(gate)
                 descriptor = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
@@ -75,7 +79,10 @@ class StorageTests(unittest.TestCase):
                 tools.mkdir()
                 wrapper = tools / "albedo-daemon"
                 held = maintenance_command(
-                    app.home, app.env["ALBEDO_DAEMON"], operation="delete", gate=gate
+                    app.home,
+                    app.env["ALBEDO_DAEMON"],
+                    operation="delete",
+                    gate=str(gate),
                 )
                 wrapper.write_text(
                     f"#!{sys.executable}\n"
@@ -135,7 +142,7 @@ class StorageTests(unittest.TestCase):
     # startup against cleanup, and suspends it
     @exclusive
     @unittest.skipUnless(os.path.isdir("/proc/self"), "requires Linux process status")
-    def test_offline_maintenance_and_the_daemon_exclude_each_other(self):
+    def test_offline_maintenance_and_the_daemon_exclude_each_other(self) -> None:
         """The home lock, shared by the daemon's startup, the maintenance
         helper and the CLI's cleanup, is a contract between three binaries
         only the assembled system has. With the daemon stopped: a helper that
@@ -146,7 +153,7 @@ class StorageTests(unittest.TestCase):
         with Albedo(providers={}) as app:
             backup = self.backup(app)
 
-            def maintenance(app):
+            def maintenance(app: Albedo) -> None:
                 self.helper_holds_the_lock(app, backup)
                 # Boots the daemon before the cleanup claims the lock.
                 self.startup_wins_over_an_approved_cleanup(app, backup)
@@ -156,7 +163,7 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(app.api("/server").status, 200)
             self.suspended_daemon_keeps_cleanup_out(app, backup)
 
-    def helper_holds_the_lock(self, app, backup):
+    def helper_holds_the_lock(self, app: Albedo, backup: Path) -> None:
         database = app.home / "albedo.sqlite"
         before = hashlib.sha256(database.read_bytes()).digest()
         helper = self.helper(app, [backup])
@@ -189,7 +196,7 @@ class StorageTests(unittest.TestCase):
         self.close_helper(helper)
         self.assertEqual(helper.returncode, 0)
 
-    def startup_wins_over_an_approved_cleanup(self, app, backup):
+    def startup_wins_over_an_approved_cleanup(self, app: Albedo, backup: Path) -> None:
         ready = app.home / "acquisition-ready"
         release = app.home / "acquisition-release"
         os.mkfifo(ready)
@@ -239,7 +246,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), b"approved backup")
         self.close_helper(cleanup)
 
-    def suspended_daemon_keeps_cleanup_out(self, app, backup):
+    def suspended_daemon_keeps_cleanup_out(self, app: Albedo, backup: Path) -> None:
         pid = app.connection["pid"]
         with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db, db:
             db.execute("CREATE TABLE reclaim(data BLOB)")
@@ -298,7 +305,7 @@ class StorageTests(unittest.TestCase):
             os.kill(pid, signal.SIGCONT)
 
     # The private home catches filename encoding regressions and Python invocation.
-    def test_offline_inspection_and_prune_do_not_invoke_python(self):
+    def test_offline_inspection_and_prune_do_not_invoke_python(self) -> None:
         with Albedo(providers={}) as app, tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             home = root / "home ?%é"
@@ -347,12 +354,14 @@ class StorageTests(unittest.TestCase):
 
     # exclusive: restarts the daemon and mutates global storage offline
     @exclusive
-    def test_successful_cleanup_retains_session_files_and_releases_ownership(self):
+    def test_successful_cleanup_retains_session_files_and_releases_ownership(
+        self,
+    ) -> None:
         with Albedo() as app:
             session = app.session()
             history = app.history(session)
 
-            def maintenance(app):
+            def maintenance(app: Albedo) -> None:
                 kernels = app.home / "kernels"
                 kernels.mkdir(exist_ok=True)
                 backups = app.home / "backups"
@@ -408,7 +417,9 @@ class StorageTests(unittest.TestCase):
 
     # exclusive: mutates global storage and asserts complete daemon-wide reports
     @exclusive
-    def test_online_report_uses_daemon_storage_without_client_disk_or_python(self):
+    def test_online_report_uses_daemon_storage_without_client_disk_or_python(
+        self,
+    ) -> None:
         with Albedo() as app:
             session = app.session()
             # Unknown state files a day old go at startup and again on the
@@ -422,7 +433,7 @@ class StorageTests(unittest.TestCase):
             old = time.time() - 31 * 24 * 60 * 60
             expired = kernels / f"{session}.state"
 
-            def expire_session(app):
+            def expire_session(app: Albedo) -> None:
                 kernels.mkdir(exist_ok=True)
                 expired.write_bytes(b"expired")
                 with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db:
@@ -577,11 +588,13 @@ class StorageTests(unittest.TestCase):
     # Only the private client home changes; the daemon is not stopped or mutated.
     def test_offline_reports_supported_older_layouts_and_rejects_unknown_without_changes(  # noqa: E501
         self,
-    ):
+    ) -> None:
         with Albedo(providers={}) as app, tempfile.TemporaryDirectory() as directory:
             home = Path(directory) / "missing"
 
-            def report(*options, path=None, as_json=True):
+            def report(
+                *options: str, path: Path | str | None = None, as_json: bool = True
+            ) -> subprocess.CompletedProcess[str]:
                 return subprocess.run(
                     [
                         str(ROOT / "cli/bin/albedo"),
@@ -706,12 +719,12 @@ class StorageTests(unittest.TestCase):
     # Only the private client home changes; the daemon is not stopped or mutated.
     def test_report_mode_selection_never_launches_or_hides_discovery_and_auth_failures(
         self,
-    ):
+    ) -> None:
         with Albedo(providers={}) as app, tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             record = home / "daemon.json"
 
-            def report(*options):
+            def report(*options: str) -> subprocess.CompletedProcess[str]:
                 return subprocess.run(
                     [str(ROOT / "cli/bin/albedo"), "storage", *options, "--json"],
                     env=dict(
@@ -766,7 +779,7 @@ class StorageTests(unittest.TestCase):
     @unittest.skipUnless(hasattr(os, "pidfd_open"), "requires Linux pidfds")
     def test_canceling_offline_diagnostic_reaps_child_and_removes_private_snapshot(
         self,
-    ):
+    ) -> None:
         with Albedo(providers={}) as app, tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             home = root / "home"

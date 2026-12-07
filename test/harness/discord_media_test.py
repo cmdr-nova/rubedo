@@ -8,6 +8,7 @@ DiscordError.
 import base64
 import sys
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -19,7 +20,7 @@ REF = "discord-media.one"
 
 
 class DiscordMediaTest(unittest.TestCase):
-    def kernel(self, host) -> Kernel:
+    def kernel(self, host: Callable[[str, object], object]) -> Kernel:
         kernel = Kernel(modules=("discord",), host=host)
         self.addCleanup(kernel.close)
         return kernel

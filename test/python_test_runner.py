@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
-def suite_for(path, test_name=None):
+def suite_for(path: str | Path, test_name: str | None = None) -> unittest.TestSuite:
     path = Path(path).resolve()
     sys.path.insert(0, str(path.parent))
     spec = importlib.util.spec_from_file_location(path.stem, path)
@@ -28,7 +28,7 @@ def suite_for(path, test_name=None):
     return suite
 
 
-def run_file(path):
+def run_file(path: str) -> bool:
     result = subprocess.run(
         [sys.executable, __file__, path], capture_output=True, text=True
     )
@@ -38,7 +38,7 @@ def run_file(path):
     return result.returncode == 0
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("paths", nargs="+")

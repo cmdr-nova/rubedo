@@ -6,8 +6,9 @@ import re
 import struct
 import unittest
 import zlib
+from typing import Any
 
-from harness import Albedo, Provider, python, text
+from harness import Albedo, Provider, Reply, python, text
 
 
 def png_bytes(width: int, height: int) -> bytes:
@@ -261,10 +262,10 @@ class CuaTests(unittest.TestCase):
             reloaded = json.load(response)
         self.assertEqual(reloaded["session"]["state"], "applied", reloaded)
 
-    def test_calls_use_the_driver_session_that_close_ends(self):
+    def test_calls_use_the_driver_session_that_close_ends(self) -> None:
         cell_code = ""
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("type") == "function_call_output":
                 return text("done")
             return python(cell_code)
@@ -329,10 +330,12 @@ await cua.close()
                 ],
             )
 
-    def test_cua_workflow_attaches_screenshots_and_surfaces_structured_refusals(self):
+    def test_cua_workflow_attaches_screenshots_and_surfaces_structured_refusals(
+        self,
+    ) -> None:
         cell_code = ""
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             inputs = request.get("input", [])
             if inputs and inputs[-1].get("type") == "function_call_output":
                 return text("done")

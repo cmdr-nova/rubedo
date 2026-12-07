@@ -9,12 +9,15 @@ import sys
 import time
 import unittest
 import urllib.parse
+from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     alive,
     daemon_resource,
     exclusive,
@@ -32,15 +35,15 @@ from kernel_support import MARKER, ModelCells, editable_daemon, process_name
 class KernelPoolTests(ModelCells, unittest.TestCase):
     bundle: Path
 
-    def boot(self, *, spares=1, zygote=None):
+    def boot(self, *, spares: int = 1, zygote: str | None = None) -> None:
         self.cells = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
             return text("ok")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             launcher, self.bundle = daemon_resource(
                 "editable daemon", lambda: editable_daemon(app.root)
             )
@@ -72,7 +75,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.session = self.app.session()
         self.inspection = Inspection(self.app)
 
-    def spare_pids(self):
+    def spare_pids(self) -> set[int]:
         """Pids of ready spares: the runtime's live spare custodians label
         themselves with their process. An adopted kernel's custodian is gone."""
         listed = self.inspection.evaluate(
@@ -82,10 +85,10 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
         return {int(pid) for pid in ast.literal_eval(listed or "[]") if alive(int(pid))}
 
-    def ready(self, *, excluding=()):
-        found = set()
+    def ready(self, *, excluding: Iterable[int] = ()) -> set[int]:
+        found: set[int] = set()
 
-        def available():
+        def available() -> bool:
             nonlocal found
             found = self.spare_pids() - set(excluding)
             if not found:
@@ -100,7 +103,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         wait_until(available, 15, "the runtime did not refill its fresh spare")
         return found
 
-    def inspect_runtime(self, expression):
+    def inspect_runtime(self, expression: str) -> str:
         return self.inspection.evaluate(
             "Names = Call(erlang, registered, []), "
             '[Name] = [N || N <- Names, lists:prefix("albedo_registry", '
@@ -110,20 +113,20 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             + expression
         )
 
-    def value(self, code):
+    def value(self, code: str) -> Any:
         result, _ = self.cell(code)
         self.assertEqual(result["status"], "ok", result)
         return ast.literal_eval(result["value"])
 
     # exclusive: boots with the zygote off
     @exclusive
-    def test_spare_process_name_changes_on_adoption(self):
+    def test_spare_process_name_changes_on_adoption(self) -> None:
         self.assert_adopted_name("0")
 
     # exclusive: boots with the zygote on
     @exclusive
     @unittest.skipUnless(sys.platform == "linux", "fork names use Linux prctl")
-    def test_a_forked_spare_is_adopted_renamed_released_once_and_refilled(self):
+    def test_a_forked_spare_is_adopted_renamed_released_once_and_refilled(self) -> None:
         """The spare a zygote forked is adopted by the first cell and named
         a kernel; released at rest, it is replaced by a new spare, never
         returned to the pool; and opens past the spares fork from the same
@@ -176,7 +179,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             pids.append(ast.literal_eval(result["value"]))
         self.assertEqual(set(pids), {zygote})
 
-    def assert_adopted_name(self, zygote):
+    def assert_adopted_name(self, zygote: str) -> None:
         self.boot(zygote=zygote)
         spares = self.ready()
         expected = "albedo-spare" if sys.platform == "linux" else "albedo-kernel"
@@ -186,7 +189,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.assertIn(pid, spares)
         self.assertEqual(process_name(pid), "albedo-kernel")
 
-    def test_changed_environment_keeps_its_kernel_without_saving_secrets(self):
+    def test_changed_environment_keeps_its_kernel_without_saving_secrets(self) -> None:
         self.boot()
         self.ready()
         pid = self.value(
@@ -205,13 +208,13 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             lambda: not alive(pid), 15, "restoring the environment did not unpin"
         )
 
-    def jobs_api(self, path, **query):
+    def jobs_api(self, path: str, **query: Any) -> dict[str, Any]:
         suffix = ("?" + urllib.parse.urlencode(query)) if query else ""
         route = f"/extensions/run/sessions/{self.session}/jobs/{path}{suffix}"
         with self.app.api(route) as response:
             return json.load(response)
 
-    def test_release_keeps_retained_output_and_the_job_book(self):
+    def test_release_keeps_retained_output_and_the_job_book(self) -> None:
         self.boot()
         self.ready()
         # A cell whose output spills past the preview (its result is stored
@@ -270,7 +273,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
         self.assertEqual(restored, (0, True))
 
-    def test_live_background_work_keeps_the_adopted_kernel(self):
+    def test_live_background_work_keeps_the_adopted_kernel(self) -> None:
         self.boot()
         self.ready()
         gate = self.app.workspace / "background-gate"
@@ -287,7 +290,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.value("await job\n42")
         wait_until(lambda: not alive(pid), 15, "a finished job pinned its kernel")
 
-    def zygote_of(self, pid):
+    def zygote_of(self, pid: int) -> int | None:
         """The zygote that forked this spare, or None."""
         parent = subprocess.check_output(
             ["ps", "-o", "ppid=", "-p", str(pid)], text=True
@@ -299,11 +302,11 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
 
     # exclusive: boots with the zygote on and edits the bundle
     @exclusive
-    def test_zygote_forks_spares_and_is_recycled_after_a_bundle_edit(self):
+    def test_zygote_forks_spares_and_is_recycled_after_a_bundle_edit(self) -> None:
         self.boot(zygote="1")
         [spare] = self.ready()
         zygote = self.zygote_of(spare)
-        self.assertIsNotNone(zygote, "the spare was not forked by a zygote")
+        assert zygote is not None, "the spare was not forked by a zygote"
         self.assertEqual(self.value("import os\nos.getpid()"), spare)
         with (self.bundle / "albedo_bundle.py").open("a") as source:
             source.write(MARKER)
@@ -321,11 +324,11 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
 
     # exclusive: boots two spares with the zygote on
     @exclusive
-    def test_spares_warming_together_fork_from_one_zygote(self):
+    def test_spares_warming_together_fork_from_one_zygote(self) -> None:
         self.boot(spares=2, zygote="1")
-        spares = set()
+        spares: set[int] = set()
 
-        def both():
+        def both() -> bool:
             nonlocal spares
             spares = self.spare_pids()
             return len(spares) == 2
@@ -337,7 +340,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
 
     # exclusive: boots with no spares
     @exclusive
-    def test_an_empty_pool_uses_a_cold_kernel(self):
+    def test_an_empty_pool_uses_a_cold_kernel(self) -> None:
         self.boot(spares=0)
         pid = self.value("import os\nos.getpid()")
         self.assertTrue(alive(pid))
@@ -345,7 +348,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
 
     # exclusive: edits the bundle
     @exclusive
-    def test_a_changed_bundle_is_not_adopted(self):
+    def test_a_changed_bundle_is_not_adopted(self) -> None:
         self.boot()
         before = self.ready()
         with (self.bundle / "albedo_bundle.py").open("a") as source:
@@ -363,7 +366,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
 
     # exclusive: boots with the zygote off and restarts
     @exclusive
-    def test_replacing_a_record_keeps_the_old_kernel_owned_until_reaped(self):
+    def test_replacing_a_record_keeps_the_old_kernel_owned_until_reaped(self) -> None:
         self.boot(zygote="0")
         self.ready()
         adopted = self.value("hold = run('sleep', '120')\nos.getpid()")
@@ -386,7 +389,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
 
     # exclusive: boots with no spares and restarts
     @exclusive
-    def test_startup_recovers_only_unrecorded_matching_kernel_identities(self):
+    def test_startup_recovers_only_unrecorded_matching_kernel_identities(self) -> None:
         self.boot(spares=0)
         orphaned_session = self.session
         # The cell can end before the job spawns, and only the spawn writes its
@@ -408,7 +411,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.session = self.app.session()
         linked = self.value("sentinel = 41\nhold = run('sleep', '120')\nos.getpid()")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db:
                 db.execute(
                     "DELETE FROM kernel_links WHERE session IN (?,?)",
@@ -442,7 +445,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
 
     # exclusive: boots with the zygote off and restarts
     @exclusive
-    def test_killed_daemon_stops_unadopted_spares(self):
+    def test_killed_daemon_stops_unadopted_spares(self) -> None:
         self.boot(zygote="0")
         ready = self.ready()
         self.app.daemon.kill()
@@ -453,7 +456,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
         self.app.restart()
 
-    def test_shutdown_stops_spares_but_detaches_an_adopted_kernel(self):
+    def test_shutdown_stops_spares_but_detaches_an_adopted_kernel(self) -> None:
         self.boot()
         self.ready()
         # A live job keeps the adopted kernel from being released before the

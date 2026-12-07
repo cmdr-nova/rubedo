@@ -15,7 +15,9 @@ from albedo_ws import SimpleWebSocketClient
 
 
 class BrowserEventTest(unittest.IsolatedAsyncioTestCase):
-    def connection(self, *, max_message_bytes=1024):
+    def connection(
+        self, *, max_message_bytes: int = 1024
+    ) -> tuple[Connection, asyncio.StreamReader]:
         reader = asyncio.StreamReader()
         socket = SimpleWebSocketClient(
             reader, MagicMock(spec=asyncio.StreamWriter), max_message_bytes
@@ -24,11 +26,11 @@ class BrowserEventTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(connection.close)
         return connection, reader
 
-    async def test_close_wakes_all_blocked_readers(self):
+    async def test_close_wakes_all_blocked_readers(self) -> None:
         connection, _ = self.connection()
         subscription = connection.subscribe("Page.loadEventFired", None)
 
-        async def read(started):
+        async def read(started: asyncio.Event) -> None:
             started.set()
             with self.assertRaises(ConnectionLost):
                 await subscription.next(timeout=0.2)
@@ -43,7 +45,7 @@ class BrowserEventTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(subscription.drain(), [])
         await asyncio.gather(*readers)
 
-    async def test_event_byte_budget_counts_utf8_bytes(self):
+    async def test_event_byte_budget_counts_utf8_bytes(self) -> None:
         connection, reader = self.connection()
         message = json.dumps(
             {"method": "Page.changed", "params": {"title": "猫"}}, ensure_ascii=False
@@ -56,7 +58,7 @@ class BrowserEventTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(EventOverflow):
             await subscription.next()
 
-    async def test_message_limit_reports_the_websocket_close_code(self):
+    async def test_message_limit_reports_the_websocket_close_code(self) -> None:
         connection, reader = self.connection(max_message_bytes=8)
         subscription = connection.subscribe("Page.changed", None)
         reader.feed_data(b"\x81\x09" + b" " * 9)

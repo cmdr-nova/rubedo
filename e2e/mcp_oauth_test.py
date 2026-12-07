@@ -12,6 +12,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from fake_mcp_http_server import SCHEMA, Server
@@ -19,6 +20,7 @@ from fake_oauth_server import AuthServer
 from harness import (
     Albedo,
     Provider,
+    Reply,
     cell_output,
     exclusive,
     mcp_call,
@@ -34,21 +36,21 @@ TOOLS = [
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
         return None
 
 
 # exclusive: configures global MCP servers and credentials
 @exclusive
 class McpOAuthTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tool = "echo"
         self.auth = AuthServer().start()
         self.addCleanup(self.auth.stop)
         self.server = Server(tools=TOOLS, oauth=self.auth).start()
         self.addCleanup(self.server.stop)
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             called = any(
                 item.get("type") == "function_call_output"
                 for item in request["input"][-1:]
@@ -61,7 +63,7 @@ class McpOAuthTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.write_extensions({"mcp": {"retryMs": 100}})
 
         self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
@@ -69,14 +71,14 @@ class McpOAuthTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def settings(self):
+    def settings(self) -> tuple[dict[str, Any], str]:
         with self.app.api("/settings/mcp") as response:
             return json.load(response), response.headers["ETag"]
 
-    def auth_state(self):
+    def auth_state(self) -> dict[str, Any]:
         return self.settings()[0]["definitions"]["web"]["auth"]
 
-    def patch(self, definitions):
+    def patch(self, definitions: dict[str, Any]) -> dict[str, Any]:
         _, etag = self.settings()
         with self.app.api(
             "/settings/mcp",
@@ -86,7 +88,7 @@ class McpOAuthTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def set_mcp(self, enabled):
+    def set_mcp(self, enabled: bool) -> dict[str, Any]:
         route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -102,17 +104,17 @@ class McpOAuthTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
-    def reconnect(self):
+    def reconnect(self) -> None:
         self.set_mcp(False)
         self.set_mcp(True)
 
-    def turn(self, prompt):
+    def turn(self, prompt: str) -> list[dict[str, Any]]:
         before = len(self.provider.requests)
         self.app.prompt(self.session, prompt).close()
         self.app.idle(self.session, timeout=60)
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    def output(self, requests):
+    def output(self, requests: list[dict[str, Any]]) -> Any:
         outputs = [
             item["output"]
             for item in requests[-1]["input"]
@@ -120,7 +122,7 @@ class McpOAuthTests(unittest.TestCase):
         ]
         return cell_output(outputs[-1]) if outputs else None
 
-    def sign_in(self):
+    def sign_in(self) -> dict[str, str]:
         """Starts the sign-in, follows the authorization server's redirect to
         the daemon's callback as a browser would, and waits for it to end."""
         query, state, page = self.browse()
@@ -128,7 +130,7 @@ class McpOAuthTests(unittest.TestCase):
         self.assertEqual(state["state"], "complete", state)
         return query
 
-    def browse(self):
+    def browse(self) -> tuple[dict[str, str], dict[str, Any], bytes]:
         """The authorize query, the sign-in's final state, and the callback
         page of a sign-in a browser follows to the end."""
         login = operation_id()
@@ -164,10 +166,10 @@ class McpOAuthTests(unittest.TestCase):
         }
         return query, state, page
 
-    def bearers(self):
+    def bearers(self) -> list[str | None]:
         return [entry["authorization"] for entry in self.server.seen]
 
-    def test_oauth_off_never_signs_in(self):
+    def test_oauth_off_never_signs_in(self) -> None:
         # With sign-in set to none, a 401 is a failed connection, not a
         # request to sign in: the save probe fails, and even saved without
         # probing there is no discovery, no registration, no prompt, and a
@@ -227,7 +229,7 @@ class McpOAuthTests(unittest.TestCase):
         self.assertEqual(self.auth.requests("/register"), [])
         self.assertEqual(self.auth_state()["state"], "none")
 
-    def test_sign_in_refresh_and_step_up(self):
+    def test_sign_in_refresh_and_step_up(self) -> None:
         # A server that answers 401 is saved anyway, needing a sign-in.
         self.patch({"web": {"transport": "http", "url": self.server.url}})
         auth = self.auth_state()

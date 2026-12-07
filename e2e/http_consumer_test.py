@@ -6,12 +6,13 @@ import threading
 import unittest
 import urllib.error
 import urllib.parse
+from typing import Any
 
-from harness import Albedo, Provider, operation_id, text
+from harness import Albedo, Provider, Reply, operation_id, text
 
 
 class HTTPConsumerTest(unittest.TestCase):
-    def read_json(self, response):
+    def read_json(self, response: http.client.HTTPResponse) -> dict[str, Any]:
         self.assertEqual(
             (response.getheader("Content-Type") or "").split(";", 1)[0],
             "application/json",
@@ -20,7 +21,9 @@ class HTTPConsumerTest(unittest.TestCase):
         self.assertLessEqual(len(payload), 1048576)
         return json.loads(payload)
 
-    def test_typed_resources_reject_legacy_selectors_and_wrong_representations(self):
+    def test_typed_resources_reject_legacy_selectors_and_wrong_representations(
+        self,
+    ) -> None:
         provider = Provider(lambda _: text("answer"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -54,7 +57,7 @@ class HTTPConsumerTest(unittest.TestCase):
             self.assertEqual(rejected.exception.code, 405)
             rejected.exception.close()
 
-    def test_catalog_configuration_command_uses_typed_resource(self):
+    def test_catalog_configuration_command_uses_typed_resource(self) -> None:
         provider = Provider(lambda _: text("answer"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -82,11 +85,11 @@ class HTTPConsumerTest(unittest.TestCase):
             self.assertEqual(result["resource"]["value"]["name"], "catalog rename")
             self.assertNotIn("session", result)
 
-    def test_identified_chat_reconnects_and_reconciles_durable_history(self):
+    def test_identified_chat_reconnects_and_reconciles_durable_history(self) -> None:
         requested = threading.Event()
         release = threading.Event()
 
-        def reply(_):
+        def reply(_: dict[str, Any]) -> Reply:
             requested.set()
             if not release.wait(20):
                 raise AssertionError("consumer did not release provider")

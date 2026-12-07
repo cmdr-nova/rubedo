@@ -24,7 +24,7 @@ class CellApiTest(unittest.TestCase):
         self.assertEqual(done["status"], "ok", done)
         return done["output"]
 
-    def test_text_returns_plain_output_and_raises_with_the_last_lines(self):
+    def test_text_returns_plain_output_and_raises_with_the_last_lines(self) -> None:
         program = (
             "import sys; print('\\x1b[32mgreen\\x1b[0m'); "
             "print('10%\\r100%'); sys.exit(int(sys.argv[1]))"
@@ -53,7 +53,7 @@ class CellApiTest(unittest.TestCase):
         self.assertEqual(lines[4], repr("100%\n"))
         self.assertEqual(lines[5], repr(["green"]))
 
-    def test_wait_for_returns_the_line_and_leaves_the_job_running(self):
+    def test_wait_for_returns_the_line_and_leaves_the_job_running(self) -> None:
         server = (
             "import sys, time; print('starting', flush=True); time.sleep(0.4); "
             "print('ready on 4321', flush=True); time.sleep(60)"
@@ -86,7 +86,7 @@ class CellApiTest(unittest.TestCase):
             ],
         )
 
-    def test_cells_get_the_api_a_model_reaches_for(self):
+    def test_cells_get_the_api_a_model_reaches_for(self) -> None:
         output = self.execute(
             "job = run('echo', 'hello')\n"
             "await job\n"
@@ -119,7 +119,7 @@ class CellApiTest(unittest.TestCase):
         )
         self.assertEqual(output.strip(), "api shapes ok")
 
-    def test_parallel_awaits_handles_that_do_not_hash(self):
+    def test_parallel_awaits_handles_that_do_not_hash(self) -> None:
         # A remote reference compares by value and is unhashable, so
         # asyncio.gather's own dict of arguments refused it outright.
         output = self.execute(
@@ -135,7 +135,7 @@ class CellApiTest(unittest.TestCase):
         )
         self.assertEqual(output.strip(), "[1, 2, 3]")
 
-    def test_chdir_moves_run_and_files(self):
+    def test_chdir_moves_run_and_files(self) -> None:
         workspace = Path(self.kernel.workspace)
         (workspace / "sub").mkdir()
         (workspace / "sub" / "note.txt").write_text("inside\n")
@@ -150,7 +150,7 @@ class CellApiTest(unittest.TestCase):
 
     def test_shadowing_injected_tools_is_refused_while_locals_and_stdlib_recovery_work(
         self,
-    ):
+    ) -> None:
         (Path(self.kernel.workspace) / "note.txt").write_text("recovered\n")
         for bad in (
             "ran_before = True\nfiles = 1",
@@ -185,7 +185,7 @@ class CellApiTest(unittest.TestCase):
         )
         self.assertIn("recovered", output)
 
-    def test_a_cell_reports_how_long_it_ran(self):
+    def test_a_cell_reports_how_long_it_ran(self) -> None:
         slept = self.kernel.execute("import asyncio\nawait asyncio.sleep(0.3)")
         self.assertGreaterEqual(slept["duration"], 0.3)
         self.assertLess(slept["duration"], 5)
@@ -207,7 +207,7 @@ class BackgroundCellTest(unittest.TestCase):
         )
         self.addCleanup(self.kernel.close)
 
-    def test_a_cell_that_cancels_itself_leaves_the_kernel_running(self):
+    def test_a_cell_that_cancels_itself_leaves_the_kernel_running(self) -> None:
         cancelled = self.kernel.execute(
             "own = next(c['id'] for c in await cells.list() "
             "if c['status'] == 'started')\n"
@@ -217,7 +217,7 @@ class BackgroundCellTest(unittest.TestCase):
         alive = self.kernel.execute("print('alive')")
         self.assertEqual(alive["output"].strip(), "alive")
 
-    def test_a_cancel_names_the_jobs_the_cell_leaves_running(self):
+    def test_a_cancel_names_the_jobs_the_cell_leaves_running(self) -> None:
         started = self.kernel.execute(
             "held = run('sleep', '30')\nimport asyncio\nawait asyncio.Event().wait()"
         )
@@ -229,7 +229,7 @@ class BackgroundCellTest(unittest.TestCase):
         self.assertIn("(sleep 30)", output)
         self.assertEqual(output.strip().splitlines()[-1], "True")
 
-    def test_a_backgrounded_cell_is_interrupted_at_its_original_deadline(self):
+    def test_a_backgrounded_cell_is_interrupted_at_its_original_deadline(self) -> None:
         # Backgrounding returns the turn early but keeps the cell's own
         # deadline, whether the cell awaits or blocks the kernel's loop.
         cells = {
@@ -255,7 +255,7 @@ class BackgroundCellTest(unittest.TestCase):
                 self.kernel.answer(wake)
                 self.assertIn(f"{cell}: status=interrupted", wake["args"]["text"])
 
-    def test_stopping_a_backgrounded_cell_promotes_the_job_it_leaves(self):
+    def test_stopping_a_backgrounded_cell_promotes_the_job_it_leaves(self) -> None:
         # The owner stops a backgrounded cell as a job (the jobs view's stop):
         # the cell is interrupted, and the job it started keeps running as
         # a job of its own rather than a child of a cell that is gone.
@@ -285,13 +285,13 @@ class BackgroundCellTest(unittest.TestCase):
 
 
 class UnjournaledResultTest(unittest.TestCase):
-    def test_a_result_the_journal_refuses_is_announced_as_not_journaled(self):
+    def test_a_result_the_journal_refuses_is_announced_as_not_journaled(self) -> None:
         # A durable cell's result goes to the journal (cells.finish) before
         # its wake. When the journal refuses it, the wake says so, and the
         # cell's output keeps the result and why it is unconfirmed.
         calls: list[tuple[str, object]] = []
 
-        def host(method, args):
+        def host(method: str, args: object) -> None:
             calls.append((method, args))
             if method == "cells.finish":
                 raise HostError("failed", "journal write refused")

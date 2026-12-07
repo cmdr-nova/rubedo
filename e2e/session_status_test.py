@@ -10,6 +10,8 @@ import unittest
 import urllib.error
 import urllib.parse
 import uuid
+from collections.abc import Callable
+from typing import Any
 
 from harness import (
     Albedo,
@@ -29,7 +31,7 @@ PUSH_SECONDS = 25
 class Stream:
     """One session subscription, read in the background so a test can wait."""
 
-    def __init__(self, app, session):
+    def __init__(self, app: Albedo, session: str) -> None:
         self.connection = http.client.HTTPConnection(
             "127.0.0.1", app.connection["port"]
         )
@@ -42,12 +44,12 @@ class Stream:
             },
         )
         self.response = self.connection.getresponse()
-        self.batches = queue.Queue()
-        self._pending_events = iter(())
+        self.batches: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._pending_events: Any = iter(())
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
-    def _read(self):
+    def _read(self) -> None:
         try:
             for line in self.response:
                 if line.startswith(b"data: "):
@@ -57,13 +59,15 @@ class Stream:
             # reports that as a missing buffer rather than a socket error.
             return
 
-    def batch(self, seconds=PUSH_SECONDS):
+    def batch(self, seconds: float = PUSH_SECONDS) -> dict[str, Any]:
         try:
             return self.batches.get(timeout=seconds)
         except queue.Empty:
             raise AssertionError(f"no stream batch within {seconds}s") from None
 
-    def pushed(self, matches, seconds=PUSH_SECONDS):
+    def pushed(
+        self, matches: Callable[[dict[str, Any]], object], seconds: float = PUSH_SECONDS
+    ) -> dict[str, Any]:
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             for event in self._pending_events:
@@ -75,13 +79,13 @@ class Stream:
             self._pending_events = iter(self.batch(remaining)["events"])
         raise AssertionError(f"no pushed event within {seconds}s")
 
-    def close(self):
+    def close(self) -> None:
         self.connection.close()
 
 
 class SessionStatusPushTests(unittest.TestCase):
-    def setUp(self):
-        def script(request):
+    def setUp(self) -> None:
+        def script(request: dict[str, Any]) -> Reply:
             if request["messages"][-1].get("role") == "tool":
                 return text("job started")
             if "start job" in latest_user(request):
@@ -93,12 +97,12 @@ class SessionStatusPushTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-    def subscribe(self, app, session):
+    def subscribe(self, app: Albedo, session: str) -> Stream:
         stream = Stream(app, session)
         self.addCleanup(stream.close)
         return stream
 
-    def activate_work_item(self, app, title):
+    def activate_work_item(self, app: Albedo, title: str) -> None:
         """An item the work sidebar lists: it shows only what is active."""
         workspace = urllib.parse.quote(str(app.workspace), safe="")
         with app.api(
@@ -117,8 +121,8 @@ class SessionStatusPushTests(unittest.TestCase):
             )
 
     @exclusive
-    def test_quiet_session_hibernates_and_handles_the_next_turn(self):
-        def prepare(app):
+    def test_quiet_session_hibernates_and_handles_the_next_turn(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -153,8 +157,8 @@ class SessionStatusPushTests(unittest.TestCase):
             )
 
     @exclusive
-    def test_kernel_notifications_do_not_retain_session_state(self):
-        def prepare(app):
+    def test_kernel_notifications_do_not_retain_session_state(self) -> None:
+        def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
         with Albedo(self.provider, prepare=prepare) as app:
@@ -172,7 +176,7 @@ class SessionStatusPushTests(unittest.TestCase):
             self.assertTrue(sizes)
             self.assertLess(max(sizes), 256)
 
-    def test_stream_pushes_job_lifecycle_and_sidebar_changes(self):
+    def test_stream_pushes_job_lifecycle_and_sidebar_changes(self) -> None:
         with Albedo(self.provider) as app:
             session = app.session()
             stream = self.subscribe(app, session)
@@ -204,7 +208,7 @@ class SessionStatusPushTests(unittest.TestCase):
 
             self.activate_work_item(app, "pushed glance")
 
-            def shows_work(event):
+            def shows_work(event: dict[str, Any]) -> bool:
                 return event["type"] == "glances" and any(
                     row["text"] == "pushed glance"
                     for glance in event["data"]["glances"]
@@ -219,7 +223,7 @@ class SessionStatusPushTests(unittest.TestCase):
             )
             self.assertEqual(glance["title"], "active work")
 
-    def test_a_running_turn_pushes_what_it_has_spent(self):
+    def test_a_running_turn_pushes_what_it_has_spent(self) -> None:
         """A watching client hears the running total as each call's cost lands.
 
         The total was read only when the run ended, so a turn that made many
@@ -231,7 +235,7 @@ class SessionStatusPushTests(unittest.TestCase):
         release = threading.Event()
         self.addCleanup(release.set)
 
-        def script(_request):
+        def script(_request: dict[str, Any]) -> Reply:
             calls.append(1)
             if len(calls) == 1:
                 return Reply(
@@ -281,14 +285,14 @@ if __name__ == "__main__":
 # exclusive: fills the store with thousands of sessions
 @exclusive
 class CollectionStreamTests(unittest.TestCase):
-    def test_the_sessions_stream_starts_however_many_sessions_it_lists(self):
+    def test_the_sessions_stream_starts_however_many_sessions_it_lists(self) -> None:
         # Following the collection reads every session it covers. That once ran
         # where mist gives a chunked response one second to start, and a big
         # store (or a busy host) answered every watcher with an empty stream.
         with Albedo() as app:
             seed = app.session()
 
-            def fill(app):
+            def fill(app: Albedo) -> None:
                 with sqlite3.connect(app.home / "albedo.sqlite") as db:
                     columns = [
                         row[1] for row in db.execute("PRAGMA table_info(sessions)")

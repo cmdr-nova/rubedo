@@ -7,12 +7,23 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
-from harness import ROOT, Albedo, Provider, alive, exclusive, latest_user, python, text
+from harness import (
+    ROOT,
+    Albedo,
+    Provider,
+    Reply,
+    alive,
+    exclusive,
+    latest_user,
+    python,
+    text,
+)
 from inspect_support import Inspection
 
 
-def notes_for(app, session, cursor):
+def notes_for(app: Albedo, session: str, cursor: dict[str, Any]) -> list[str]:
     return [
         event["data"]["text"]
         for event in app.stream_page(session, cursor)["events"]
@@ -24,7 +35,7 @@ def notes_for(app, session, cursor):
 IDLE_SECONDS = 2
 
 
-def kernels(home):
+def kernels(home: Path) -> list[int]:
     """Pids of the kernels whose run directory is under this daemon's home."""
     listing = subprocess.run(
         ["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True
@@ -36,12 +47,12 @@ def kernels(home):
     ]
 
 
-def identity(path):
+def identity(path: Path) -> tuple[int, int]:
     stat = path.stat()
     return stat.st_mtime_ns, stat.st_size
 
 
-def write_bytes(pid):
+def write_bytes(pid: int) -> int | None:
     """Bytes the process sent to storage, where Linux counts them; else None."""
     try:
         io = Path(f"/proc/{pid}/io").read_text()
@@ -57,13 +68,13 @@ def write_bytes(pid):
 # exclusive: changes the daemon idle timeout and counts all its kernels
 @exclusive
 class IdleReapTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         modules = directory.name
         (Path(modules) / "reap_helper.py").write_text("VALUE = 'helper'\n")
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             if request["input"][-1].get("role") == "user":
                 prompt = latest_user(request)
                 if prompt.startswith("remember handles"):
@@ -105,11 +116,11 @@ class IdleReapTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def turn(self, session, prompt):
+    def turn(self, session: str, prompt: str) -> None:
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
 
-    def test_idle_kernel_restores_path_imports_modules_and_job_handles(self):
+    def test_idle_kernel_restores_path_imports_modules_and_job_handles(self) -> None:
         app = self.app
         existing = set(kernels(app.home))
         session = app.session()
@@ -131,7 +142,7 @@ class IdleReapTests(unittest.TestCase):
         )
 
     @exclusive
-    def test_reattached_kernel_without_a_loaded_session_is_released(self):
+    def test_reattached_kernel_without_a_loaded_session_is_released(self) -> None:
         app = self.app
         # Unscaled, so the session keeps its kernel until the crash below.
         app.restart(
@@ -168,7 +179,7 @@ class IdleReapTests(unittest.TestCase):
             )
         )
 
-    def kernel_of(self, session):
+    def kernel_of(self, session: str) -> int:
         """The pid of the kernel the session's last turn ran its cell in. The
         link is written before the kernel boots and is kept while the kernel
         lives, so a missing one means the cell never reached a kernel or the
@@ -185,7 +196,7 @@ class IdleReapTests(unittest.TestCase):
         self.assertIsNotNone(row, f"no kernel link after the turn: {outputs}")
         return row[0]
 
-    def first_save(self, session):
+    def first_save(self, session: str) -> tuple[Path, tuple[int, int]]:
         """The state file once a release has written it, with its identity."""
         saved = self.app.home / "kernels" / f"{session}.state"
         deadline = time.monotonic() + IDLE_SECONDS * 5
@@ -195,7 +206,9 @@ class IdleReapTests(unittest.TestCase):
         time.sleep(0.5)  # past the rename, so the identity below is final
         return saved, identity(saved)
 
-    def assert_idle_and_kept(self, kernel, saved, before):
+    def assert_idle_and_kept(
+        self, kernel: int, saved: Path, before: tuple[int, int]
+    ) -> None:
         """Several sweeps pass a kept kernel without stopping it or writing."""
         written = write_bytes(kernel)
         time.sleep(IDLE_SECONDS * 2)
@@ -203,14 +216,14 @@ class IdleReapTests(unittest.TestCase):
         self.assertEqual(identity(saved), before, "an idle kept kernel saved again")
         self.assertEqual(write_bytes(kernel), written, "an idle kept kernel wrote")
 
-    def assert_advanced(self, count):
+    def assert_advanced(self, count: int) -> None:
         inputs = self.provider.requests[-1]["request"]["input"]
         self.assertTrue(
             any(f"advanced {count} 42" in item.get("output", "") for item in inputs),
             inputs,
         )
 
-    def test_idle_sweep_keeps_a_loaded_kernel_holding_an_unsaved_value(self):
+    def test_idle_sweep_keeps_a_loaded_kernel_holding_an_unsaved_value(self) -> None:
         session = self.app.session()
         self.turn(session, "keep a generator")
         kernel = self.kernel_of(session)
@@ -220,7 +233,7 @@ class IdleReapTests(unittest.TestCase):
         self.turn(session, "advance the generator")
         self.assert_advanced(0)
 
-    def keep_a_generator_then_crash(self, idle_ms=0):
+    def keep_a_generator_then_crash(self, idle_ms: int = 0) -> tuple[str, int]:
         """A kernel holding a generator, reattached by a daemon that never
         loads its session, whose last turn is set `idle_ms` further back."""
         app = self.app
@@ -233,7 +246,7 @@ class IdleReapTests(unittest.TestCase):
         self.turn(session, "keep a generator")
         kernel = self.kernel_of(session)
 
-        def prepare(a):
+        def prepare(a: Albedo) -> None:
             a.env.update(
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS), ALBEDO_TEST_TIME_SCALE="100"
             )
@@ -247,7 +260,7 @@ class IdleReapTests(unittest.TestCase):
         return session, kernel
 
     @exclusive
-    def test_reattached_kernel_holding_an_unsaved_value_is_kept(self):
+    def test_reattached_kernel_holding_an_unsaved_value_is_kept(self) -> None:
         session, kernel = self.keep_a_generator_then_crash()
         saved, before = self.first_save(session)
         self.assert_idle_and_kept(kernel, saved, before)
@@ -255,7 +268,7 @@ class IdleReapTests(unittest.TestCase):
         self.assert_advanced(0)
 
     @exclusive
-    def test_kept_kernel_outlives_a_day_and_goes_only_over_budget(self):
+    def test_kept_kernel_outlives_a_day_and_goes_only_over_budget(self) -> None:
         session, kernel = self.keep_a_generator_then_crash()
         saved, before = self.first_save(session)
         self.assertTrue(alive(kernel), "the kernel was not kept at first")
@@ -267,7 +280,7 @@ class IdleReapTests(unittest.TestCase):
             )
         self.assert_idle_and_kept(kernel, saved, before)
 
-        def over_budget(a):
+        def over_budget(a: Albedo) -> None:
             a.env.update(
                 ALBEDO_KERNEL_BUDGET_MB="0",
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
@@ -290,7 +303,9 @@ class IdleReapTests(unittest.TestCase):
         notes = notes_for(self.app, session, cursor)
         self.assertTrue(any("1 could not be read" in note for note in notes), notes)
 
-    def test_blocked_sweep_admits_one_worker_and_continues_after_owner_death(self):
+    def test_blocked_sweep_admits_one_worker_and_continues_after_owner_death(
+        self,
+    ) -> None:
         app = self.app
         held, survivor = app.session(), app.session()
         self.turn(held, "remember held values")

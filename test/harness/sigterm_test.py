@@ -24,7 +24,7 @@ Fill()
 
 class SigtermTests(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         cls.directory = tempfile.TemporaryDirectory(prefix="albedo-sigterm-test-")
         cls.addClassCleanup(cls.directory.cleanup)
         root = Path(cls.directory.name)
@@ -48,7 +48,7 @@ class SigtermTests(unittest.TestCase):
             text=True,
         )
 
-    def run_vm(self, expression):
+    def run_vm(self, expression: str) -> subprocess.CompletedProcess[str]:
         result = subprocess.run(
             [
                 "erl",
@@ -69,7 +69,7 @@ class SigtermTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def test_acknowledged_signals_request_the_drain_only_once(self):
+    def test_acknowledged_signals_request_the_drain_only_once(self) -> None:
         result = self.run_vm(
             """
 Owner = self(),
@@ -84,7 +84,7 @@ erlang:halt(0).
         )
         self.assertIn("one request", result.stdout)
 
-    def test_exhaustion_before_the_signal_does_not_block_in_cleanup(self):
+    def test_exhaustion_before_the_signal_does_not_block_in_cleanup(self) -> None:
         self.run_vm(
             "{ok, nil} = albedo_sigterm:install(fun() -> ok end, 1),"
             + EXHAUST
@@ -92,7 +92,7 @@ erlang:halt(0).
             "error(signal_did_not_stop_vm)."
         )
 
-    def test_exhaustion_after_the_signal_does_not_disable_the_final_halt(self):
+    def test_exhaustion_after_the_signal_does_not_disable_the_final_halt(self) -> None:
         self.run_vm(
             "{ok, nil} = albedo_sigterm:install(fun() -> ok end, 1),"
             "ok = gen_event:sync_notify(erl_signal_server, sigterm),"

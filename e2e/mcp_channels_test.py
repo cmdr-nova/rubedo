@@ -5,6 +5,7 @@ import json
 import sys
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +17,10 @@ SERVER = Path(__file__).with_name("fake_mcp_server.py")
 # exclusive: fixture configures global MCP servers and restarts the daemon
 @exclusive
 class McpChannelTests(unittest.TestCase):
-    def setUp(self):
-        self.cells = []
+    def setUp(self) -> None:
+        self.cells: list[str] = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             # A cell answers the person's prompt; anything else (the cell's
             # own output, a channel event) gets a plain reply.
             last = request["input"][-1]
@@ -30,7 +31,7 @@ class McpChannelTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             control = app.root / "control"
             control.mkdir()
             (control / "channel").write_text("")
@@ -67,7 +68,7 @@ class McpChannelTests(unittest.TestCase):
         self.listener = self.session()
         self.bystander = self.session()
 
-    def session(self):
+    def session(self) -> str:
         session = self.app.session()
         route = f"/sessions/{session}/configuration"
         with self.app.api(route) as response:
@@ -81,7 +82,7 @@ class McpChannelTests(unittest.TestCase):
         ).close()
         return session
 
-    def run_cell(self, session, code):
+    def run_cell(self, session: str, code: str) -> str:
         """Run one cell in `session` and return what it printed."""
         self.cells.append(code)
         before = len(self.provider.requests)
@@ -96,33 +97,33 @@ class McpChannelTests(unittest.TestCase):
             self.fail("no function_call_output recorded for cell")
         return cell_output(output)
 
-    def status(self):
+    def status(self) -> str:
         return self.run_cell(
             self.listener,
             "print([(s.server, s.status) for s in await mcp.channels.subscriptions()])",
         )
 
-    def connections(self):
+    def connections(self) -> int:
         """How many times a client opened the fake server."""
         seen = self.control / "seen"
         if not seen.exists():
             return 0
         return seen.read_text().splitlines().count("initialize")
 
-    def push(self, name, content):
+    def push(self, name: str, content: str) -> None:
         params = {"content": content, "meta": {"chat_id": "42", "bad-key": "x"}}
         (self.control / f"push-{name}").write_text(json.dumps(params))
 
-    def shown(self, session):
+    def shown(self, session: str) -> str:
         """Everything `session`'s history holds, as text to search."""
         return json.dumps(self.app.history(session))
 
-    def heard(self, content):
+    def heard(self, content: str) -> Callable[[], bool]:
         return lambda: content in self.shown(self.listener)
 
-    def model_read(self, content):
+    def model_read(self, content: str) -> list[str]:
         """The inputs carrying `content` that the model was sent, once each."""
-        found = []
+        found: list[str] = []
         for entry in self.provider.requests:
             for item in entry["request"]["input"]:
                 body = item.get("content")
@@ -130,7 +131,9 @@ class McpChannelTests(unittest.TestCase):
                     found.append(body)
         return found
 
-    def test_only_a_subscribed_session_hears_a_channel_until_it_unsubscribes(self):
+    def test_only_a_subscribed_session_hears_a_channel_until_it_unsubscribes(
+        self,
+    ) -> None:
         # A channel server alone delivers nothing and opens nothing.
         self.push("ignored", "before anyone subscribed")
         time.sleep(3)

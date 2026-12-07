@@ -7,6 +7,8 @@ uploads into the seed's hello chat and closes its window at the end. Captures
 are saved in the review's shots directory. Always stop the review in finally.
 """
 
+from typing import Any
+
 import kit
 from seed import operation_id
 
@@ -19,7 +21,7 @@ async def check(ui: kit.Review) -> list[str]:
     await ui.say("w0", "image gallery please")
     await ui.page.wait_for(role="link", name="Tool image #1", exact=True)
 
-    async def click(role, name):
+    async def click(role: str, name: str) -> None:
         await ui.page.wait_for(role=role, name=name, exact=True)
         if role == "link":
             await ui.js(
@@ -41,13 +43,13 @@ async def check(ui: kit.Review) -> list[str]:
             await frame()
         await ui.page.click(await ui.page.wait_for(role=role, name=name, exact=True))
 
-    async def frame():
+    async def frame() -> None:
         await ui.js(
             "() => new Promise(done => "
             "requestAnimationFrame(() => requestAnimationFrame(done)))"
         )
 
-    async def settle():
+    async def settle() -> None:
         # Waits out the close fade, then until the springs stop moving (a
         # headless page may draw slowly enough to stretch them past a second).
         await ui.js("""() => new Promise(done => {
@@ -63,7 +65,7 @@ async def check(ui: kit.Review) -> list[str]:
           setTimeout(tick, 300);
         })""")
 
-    async def touch_button(name):
+    async def touch_button(name: str) -> None:
         await ui.page.cdp.send(
             "Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1}
         )
@@ -84,7 +86,7 @@ async def check(ui: kit.Review) -> list[str]:
         )
         await frame()
 
-    async def state():
+    async def state() -> Any:
         await frame()
         return await ui.js("""() => {
           const d = document.querySelector('dialog[aria-label="Image viewer"]');

@@ -5,10 +5,12 @@ import sqlite3
 import unittest
 import urllib.error
 import urllib.parse
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     exclusive,
     fresh_prompt,
     operation_id,
@@ -19,7 +21,7 @@ from harness import (
 
 
 class PersonasTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.provider = Provider(
             lambda _request: text("persona fixture answer"),
             catalog={
@@ -34,11 +36,20 @@ class PersonasTest(unittest.TestCase):
         self.addCleanup(self.provider.close)
         self.workspace = str(self.app.workspace)
 
-    def api(self, path, body=None, **options):
+    def api(
+        self, path: str, body: dict[str, Any] | None = None, **options: Any
+    ) -> dict[str, Any]:
         with self.app.api(path, body, **options) as response:
             return json.load(response)
 
-    def import_persona(self, slug, content, *, workspace=None, etag=None):
+    def import_persona(
+        self,
+        slug: str,
+        content: str,
+        *,
+        workspace: str | None = None,
+        etag: str | None = None,
+    ) -> tuple[dict[str, Any], str]:
         directory = self.app.workspace / ".albedo" / "personas"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{slug}.md"
@@ -55,7 +66,9 @@ class PersonasTest(unittest.TestCase):
         ) as response:
             return json.load(response), response.headers["ETag"]
 
-    def detail(self, slug, *, workspace=None):
+    def detail(
+        self, slug: str, *, workspace: str | None = None
+    ) -> tuple[dict[str, Any], str]:
         query = urllib.parse.urlencode(
             {"workspace": self.workspace if workspace is None else workspace}
         )
@@ -65,13 +78,13 @@ class PersonasTest(unittest.TestCase):
     def create(
         self,
         *,
-        prompts=None,
-        assistant_name=None,
-        workspace=None,
-        provider_profile=None,
-    ):
+        prompts: dict[str, Any] | None = None,
+        assistant_name: str | None = None,
+        workspace: str | None = None,
+        provider_profile: str | None = None,
+    ) -> tuple[str, dict[str, Any]]:
         session = operation_id()
-        body = {
+        body: dict[str, Any] = {
             "kind": "new",
             "workspace": self.workspace if workspace is None else workspace,
             "provider_profile": provider_profile or self.app.profile,
@@ -88,7 +101,9 @@ class PersonasTest(unittest.TestCase):
         )
         return session, created
 
-    def turn(self, session, prompt="prompt composition probe"):
+    def turn(
+        self, session: str, prompt: str = "prompt composition probe"
+    ) -> dict[str, Any]:
         before = len(self.provider.requests)
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
@@ -100,11 +115,11 @@ class PersonasTest(unittest.TestCase):
         self.assertTrue(requests, self.provider.requests[before:])
         return requests[0]
 
-    def execute_python(self, session, source):
+    def execute_python(self, session: str, source: str) -> dict[str, Any]:
         marker = "execute prompt-value test cell " + operation_id()
         original = self.provider.script
 
-        def dispatch(request):
+        def dispatch(request: dict[str, Any]) -> Reply:
             messages = request.get("messages", request.get("input", []))
             if messages and messages[-1].get("role") == "user":
                 if marker in json.dumps(messages[-1].get("content", "")):
@@ -130,7 +145,9 @@ class PersonasTest(unittest.TestCase):
         self.assertEqual(execution["status"], "ok", execution)
         return json.loads(execution["output"])
 
-    def test_import_uses_filename_id_and_composes_ordered_includes_into_request(self):
+    def test_import_uses_filename_id_and_composes_ordered_includes_into_request(
+        self,
+    ) -> None:
         directory = self.app.workspace / ".albedo" / "personas"
         blocks = self.app.workspace / ".albedo" / "persona-blocks"
         directory.mkdir(parents=True, exist_ok=True)
@@ -194,7 +211,7 @@ class PersonasTest(unittest.TestCase):
         self.assertIn("PROJECT_CONVENTION_REMAINS", instructions)
         self.assertIn("<extension-context name=", instructions)
 
-    def test_session_without_prompt_override_keeps_legacy_behavior(self):
+    def test_session_without_prompt_override_keeps_legacy_behavior(self) -> None:
         (self.app.workspace / "SYSTEM.md").write_text("LEGACY_BASE_REMAINS")
         (self.app.workspace / "APPEND_SYSTEM.md").write_text("LEGACY_APPEND_REMAINS")
         _, created = self.create()
@@ -205,7 +222,9 @@ class PersonasTest(unittest.TestCase):
         self.assertIn("LEGACY_BASE_REMAINS", instructions)
         self.assertIn("LEGACY_APPEND_REMAINS", instructions)
 
-    def test_generic_prompts_and_file_loader_work_without_personas_extension(self):
+    def test_generic_prompts_and_file_loader_work_without_personas_extension(
+        self,
+    ) -> None:
         file_prompt = self.app.workspace / "callback-prompt.md"
         file_prompt.write_text("FILE_CALLBACK_PROMPT_MARKER")
         session, _ = self.create(
@@ -244,7 +263,9 @@ class PersonasTest(unittest.TestCase):
         self.assertEqual(loaded["system"], "FILE_CALLBACK_PROMPT_MARKER")
         self.assertEqual(loaded["path"], str(file_prompt))
 
-    def test_reimport_requires_current_etag_and_unchanged_content_keeps_revision(self):
+    def test_reimport_requires_current_etag_and_unchanged_content_keeps_revision(
+        self,
+    ) -> None:
         definition, etag = self.import_persona(
             "revisioned", "---\nname: Revisioned\n---\nFirst body."
         )
@@ -270,7 +291,7 @@ class PersonasTest(unittest.TestCase):
         self.assertEqual(exported["filename"], "revisioned.md")
         self.assertIn("Changed body.", exported["content"])
 
-    def test_invalid_imports_do_not_change_catalog_or_existing_revision(self):
+    def test_invalid_imports_do_not_change_catalog_or_existing_revision(self) -> None:
         original, etag = self.import_persona(
             "stable", "---\nname: Stable\n---\nOriginal instruction."
         )
@@ -310,7 +331,9 @@ class PersonasTest(unittest.TestCase):
         self.assertNotIn("broken", [item["id"] for item in listed])
         self.assertNotIn("claimed", [item["id"] for item in listed])
 
-    def test_oversized_encoded_definition_does_not_replace_current_revision(self):
+    def test_oversized_encoded_definition_does_not_replace_current_revision(
+        self,
+    ) -> None:
         original, etag = self.import_persona(
             "bounded", "---\nname: Bounded\n---\nKept instruction."
         )
@@ -330,7 +353,9 @@ class PersonasTest(unittest.TestCase):
         self.assertEqual(current["instructions"], "Kept instruction.")
         self.assertEqual(current_etag, etag)
 
-    def test_large_persona_creates_reconfigures_and_roundtrips_export_over_http(self):
+    def test_large_persona_creates_reconfigures_and_roundtrips_export_over_http(
+        self,
+    ) -> None:
         blocks = self.app.workspace / ".albedo" / "persona-blocks"
         blocks.mkdir(parents=True, exist_ok=True)
         (blocks / "part-one.md").write_text("PART_ONE " + "a" * 150_000)
@@ -400,7 +425,7 @@ class PersonasTest(unittest.TestCase):
             )
         self.assertEqual(rejected.exception.code, 413)
 
-    def test_yaml_aliases_and_non_file_import_paths_are_rejected(self):
+    def test_yaml_aliases_and_non_file_import_paths_are_rejected(self) -> None:
         with self.assertRaises(urllib.error.HTTPError):
             self.import_persona(
                 "alias",
@@ -426,7 +451,7 @@ class PersonasTest(unittest.TestCase):
 
     # exclusive: adds a non-active provider profile to distinguish parent routing.
     @exclusive
-    def test_new_child_does_not_inherit_parent_prompt_or_identity(self):
+    def test_new_child_does_not_inherit_parent_prompt_or_identity(self) -> None:
         with self.app.api("/settings/providers") as response:
             json.load(response)
             provider_etag = response.headers["ETag"]
@@ -486,7 +511,9 @@ class PersonasTest(unittest.TestCase):
                 request = self.turn(child, "child prompt")
                 self.assertNotIn("PARENT_ONLY_PROMPT", json.dumps(request))
 
-    def test_prompt_loaders_feed_generic_spawn_and_start_without_side_effects(self):
+    def test_prompt_loaders_feed_generic_spawn_and_start_without_side_effects(
+        self,
+    ) -> None:
         definition, etag = self.import_persona(
             "agent-guide",
             f"---\nname: Agent Guide\nmodel: {self.app.profile}/persona-default\n"
@@ -532,7 +559,7 @@ class PersonasTest(unittest.TestCase):
         ids = spawned["ids"]
         tasks = ("named prompt task", "file prompt task", "literal prompt task")
 
-        def agent_requests():
+        def agent_requests() -> dict[str, dict[str, Any]] | None:
             matched = {}
             for task in tasks:
                 request = next(
@@ -609,7 +636,9 @@ class PersonasTest(unittest.TestCase):
         )
 
     @exclusive
-    def test_legacy_session_persona_snapshot_upgrades_without_catalog_lookup(self):
+    def test_legacy_session_persona_snapshot_upgrades_without_catalog_lookup(
+        self,
+    ) -> None:
         session, _ = self.create()
         self.turn(session, "legacy snapshot checkpoint " + "x" * 6000)
         checkpoint = next(
@@ -648,7 +677,7 @@ class PersonasTest(unittest.TestCase):
             )
         }
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             with sqlite3.connect(app.home / "albedo.sqlite") as database:
                 snapshot_json = json.dumps(definition)
                 metadata_json = json.dumps(metadata)
@@ -676,7 +705,7 @@ class PersonasTest(unittest.TestCase):
         request = self.turn(session, "legacy snapshot after restart")
         self.assertIn("LEGACY_STORED_INSTRUCTION", json.dumps(request))
 
-        def latest_speaker(target):
+        def latest_speaker(target: str) -> str:
             assistant = next(
                 item
                 for item in reversed(self.api(f"/sessions/{target}/history")["items"])
@@ -693,8 +722,8 @@ class PersonasTest(unittest.TestCase):
 
         self.assertEqual(latest_speaker(session), "Legacy Guide")
 
-        def compact_with_legacy_policy(target, marker):
-            def system_text(call):
+        def compact_with_legacy_policy(target: str, marker: str) -> None:
+            def system_text(call: dict[str, Any]) -> str:
                 if call.get("instructions") is not None:
                     return call["instructions"]
                 return "\n".join(

@@ -145,7 +145,7 @@ def find(
     return result
 
 
-def one(observation: Observation, **query: Any) -> Node:
+def one(observation: Observation, **query: Any) -> Node:  # noqa: ANN401
     """Require exactly one match; never choose the first ambiguous element."""
     matches = find(observation, **query)
     if len(matches) != 1:

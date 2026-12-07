@@ -7,13 +7,14 @@ import sys
 import textwrap
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from job_wake_test import Owner
 
 
 class JobWatchersTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.owner = Owner(["run", "files"])
         self.addCleanup(self.owner.close)
         self.owner.wait_for(lambda frame: frame.get("type") == "ready")
@@ -23,7 +24,7 @@ class JobWatchersTest(unittest.TestCase):
             "from albedo_plugins import run as runner, files as file_plugin"
         )
 
-    def cell(self, code):
+    def cell(self, code: str) -> dict[str, Any]:
         self.cells += 1
         cell_id = f"c{self.cells}"
         self.owner.send(
@@ -35,7 +36,7 @@ class JobWatchersTest(unittest.TestCase):
         self.assertEqual(done["status"], "ok", done)
         return done
 
-    def test_an_early_read_does_not_consume_the_completion_watcher(self):
+    def test_an_early_read_does_not_consume_the_completion_watcher(self) -> None:
         self.cell("""
             job = run('echo', 'result')
             output.read(job.id)
@@ -45,7 +46,7 @@ class JobWatchersTest(unittest.TestCase):
             assert job._read
         """)
 
-    def test_forgotten_jobs_and_internal_file_commands_release_watchers(self):
+    def test_forgotten_jobs_and_internal_file_commands_release_watchers(self) -> None:
         self.cell("""
             job = run('true')
             await job
@@ -60,7 +61,7 @@ class JobWatchersTest(unittest.TestCase):
             assert not [c for c in kernel.ARCHIVES.values() if c.kind == 'job']
         """)
 
-    def test_eviction_releases_jobs_but_preserves_held_handles(self):
+    def test_eviction_releases_jobs_but_preserves_held_handles(self) -> None:
         self.cell("""
             # Exercise eviction, not 64 process launches under the owner's wait.
             runner.RETAINED_LIMIT = kernel.LIMITS['job'] = 4
@@ -84,7 +85,7 @@ class JobWatchersTest(unittest.TestCase):
             assert held.tail().strip() == 'held output' and await held is held
         """)
 
-    def test_other_callables_and_replacement_watchers_remain_usable(self):
+    def test_other_callables_and_replacement_watchers_remain_usable(self) -> None:
         self.cell("""
             capture = kernel.background_capture('callables')
             reads = []

@@ -10,6 +10,7 @@ versions and pre-releases meet.
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -22,13 +23,13 @@ from packages import satisfies
 PRE = ["", "", "", "-0", "-9", "-10", "-rc", "-rc.9", "-rc.10", "-alpha"]
 
 
-def precedence(text):
+def precedence(text: str) -> list[Any]:
     """SemVer 2.0 section 11, written out: core numbers, then a release above
     its pre-releases, whose identifiers compare in turn (numbers below words,
     numbers by value, words in ASCII order, a shorter prefix first)."""
     core, _, pre = text.partition("-")
     numbers = [int(part) for part in core.split(".")] + [0]
-    key = [tuple(numbers[:3])]
+    key: list[Any] = [tuple(numbers[:3])]
     if not pre:
         return key + [(1,)]
     identifiers = [
@@ -38,7 +39,7 @@ def precedence(text):
     return key + [(0,), tuple(identifiers)]
 
 
-def meets(version, operator, wanted):
+def meets(version: str, operator: str, wanted: str) -> bool:
     have, want = precedence(version), precedence(wanted)
     if operator in ("", "=="):
         return have == want
@@ -71,7 +72,7 @@ versions = st.builds(
 short = st.builds(lambda major, minor: f"{major}.{minor}", numbers, numbers)
 
 
-def requirements(version):
+def requirements(version: str) -> st.SearchStrategy[list[list[tuple[str, str]]]]:
     """Alternatives of clauses; half their versions share `version`'s core,
     so pre-releases of one release meet often."""
     core = version.split("-")[0]
@@ -91,7 +92,9 @@ cases = versions.flatmap(
 class HexRequirementTest(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(400))
     @given(cases, st.sampled_from([" or ", " || "]))
-    def test_a_version_meets_a_requirement_as_hex_reads_it(self, case, joiner):
+    def test_a_version_meets_a_requirement_as_hex_reads_it(
+        self, case: tuple[str, list[list[tuple[str, str]]]], joiner: str
+    ) -> None:
         version, alternatives = case
         text = joiner.join(
             " and ".join(f"{operator} {wanted}".strip() for operator, wanted in clauses)

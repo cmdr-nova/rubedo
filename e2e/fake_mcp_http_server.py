@@ -34,8 +34,9 @@ import datetime
 import json
 import threading
 import time
+from collections.abc import Iterable, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, cast
+from typing import Any, Self, cast
 
 SESSION = "fake-session-1"
 MODERN = "2026-07-28"
@@ -92,16 +93,16 @@ class Server(ThreadingHTTPServer):
 
     def __init__(
         self,
-        modern=False,
-        get=True,
-        tools=None,
-        oauth=None,
+        modern: bool = False,
+        get: bool = True,
+        tools: list[dict[str, Any]] | None = None,
+        oauth: Any = None,
         resources: dict[str, str] | None = None,
-        events=False,
-        event_list_changed=True,
-        events_page_size=1,
-        events_poll_delay=0.0,
-    ):
+        events: bool = False,
+        event_list_changed: bool = True,
+        events_page_size: int = 1,
+        events_poll_delay: float = 0.0,
+    ) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.oauth = oauth
         self.modern = modern
@@ -112,7 +113,7 @@ class Server(ThreadingHTTPServer):
         # keeps its capabilities byte for byte.
         self.events = events and modern
         self.event_list_changed = event_list_changed
-        self.event_types = [dict(event) for event in EVENT_TYPES]
+        self.event_types: list[dict[str, Any]] = [dict(event) for event in EVENT_TYPES]
         self.events_page_size = events_page_size
         # Seconds every poll takes, for a test of polls that overlap.
         self.events_poll_delay = events_poll_delay
@@ -121,21 +122,21 @@ class Server(ThreadingHTTPServer):
         # Append-only occurrence history; a poll reads it from a cursor and
         # never removes from it. ``event_floor`` is where replay starts after
         # a gap: the lowest cursor position still served.
-        self.event_log = []
+        self.event_log: list[dict[str, Any]] = []
         self.event_floor = 0
-        self.event_error = None
+        self.event_error: dict[str, Any] | None = None
         self.event_result_type = "complete"
-        self.event_oversize = None
+        self.event_oversize: int | None = None
         self.event_catalog_pad = 0
         self.event_mismatch = False
-        self.seen = []
-        self.answers = {}
+        self.seen: list[dict[str, Any]] = []
+        self.answers: dict[Any, Any] = {}
         self.answered = threading.Condition()
         # Server messages waiting for the open GET or listen stream, and
         # the SSE events a dropped call has not delivered yet.
-        self.outbox = []
+        self.outbox: list[dict[str, Any]] = []
         self.streams = 0
-        self.replay = {}
+        self.replay: dict[str, list[tuple[str, dict[str, Any]]]] = {}
         self.stopping = False
         self.expire_next_call = threading.Event()
 
@@ -152,47 +153,47 @@ class Server(ThreadingHTTPServer):
         }
 
     @property
-    def url(self):
+    def url(self) -> str:
         return f"http://127.0.0.1:{self.server_address[1]}/mcp"
 
-    def start(self):
+    def start(self) -> Self:
         threading.Thread(target=self.serve_forever, daemon=True).start()
         return self
 
-    def stop(self):
+    def stop(self) -> None:
         with self.answered:
             self.stopping = True
             self.answered.notify_all()
         self.shutdown()
         self.server_close()
 
-    def answer(self, id, timeout=10):
+    def answer(self, id: Any, timeout: float = 10) -> Any:
         with self.answered:
             self.answered.wait_for(lambda: id in self.answers, timeout)
             return self.answers.get(id)
 
-    def wait_for_stream(self, timeout=10):
+    def wait_for_stream(self, timeout: float = 10) -> bool:
         with self.answered:
             return self.answered.wait_for(lambda: self.streams > 0, timeout)
 
-    def push(self, message):
+    def push(self, message: dict[str, Any]) -> None:
         """Sends a message on the open GET or subscriptions/listen stream."""
         with self.answered:
             self.outbox.append(message)
             self.answered.notify_all()
 
-    def emit_event(self, occurrence):
+    def emit_event(self, occurrence: dict[str, Any]) -> None:
         """Appends one occurrence to the events history."""
         with self.answered:
             self.event_log.append(occurrence)
             self.answered.notify_all()
 
-    def events_cursor(self):
+    def events_cursor(self) -> str:
         """The current history watermark as a cursor."""
         with self.answered:
             return f"cursor-{len(self.event_log)}"
 
-    def events_seen(self):
+    def events_seen(self) -> list[dict[str, Any]]:
         """The api-keyed occurrence history, oldest first."""
         with self.answered:
             return list(self.event_log)
@@ -205,10 +206,10 @@ class Handler(BaseHTTPRequestHandler):
     def mcp_server(self) -> Server:
         return cast("Server", self.server)
 
-    def log_message(self, *args, **kwargs):
+    def log_message(self, *args: Any, **kwargs: Any) -> None:
         pass
 
-    def record(self, message):
+    def record(self, message: dict[str, Any] | None) -> None:
         self.mcp_server.seen.append(
             {
                 "verb": self.command,
@@ -232,13 +233,13 @@ class Handler(BaseHTTPRequestHandler):
             }
         )
 
-    def metadata_url(self):
+    def metadata_url(self) -> str:
         return (
             f"{self.mcp_server.url.rsplit('/mcp', 1)[0]}/.well-known/oauth-protected-"
             "resource/mcp"
         )
 
-    def refused(self, message=None):
+    def refused(self, message: dict[str, Any] | None = None) -> bool:
         """Answers 401 or 403 when OAuth is on and the token cannot do
         this; False when the request may go on."""
         oauth = self.mcp_server.oauth
@@ -262,13 +263,13 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
-    def challenge(self, status, value):
+    def challenge(self, status: int, value: str) -> None:
         self.send_response(status)
         self.send_header("www-authenticate", value)
         self.send_header("content-length", "0")
         self.end_headers()
 
-    def do_DELETE(self):
+    def do_DELETE(self) -> None:
         self.record(None)
         if self.refused():
             return
@@ -276,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.empty(405)
         self.empty(200 if self.headers.get("mcp-session-id") else 400)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         oauth = self.mcp_server.oauth
         if oauth and self.path == "/.well-known/oauth-protected-resource/mcp":
             body = json.dumps(
@@ -290,7 +291,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(body)))
             self.end_headers()
-            return self.wfile.write(body)
+            self.wfile.write(body)
+            return
         self.record(None)
         if self.refused():
             return
@@ -304,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
         self.start_events()
         self.stream(prefix="listen")
 
-    def resume(self, last):
+    def resume(self, last: str) -> None:
         events = self.mcp_server.replay.pop(last.rsplit("-", 1)[0], None)
         if events is None:
             return self.empty(404)
@@ -312,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
         for event_id, message in events:
             self.event(message, event_id)
 
-    def stream(self, prefix, tag=None):
+    def stream(self, prefix: str, tag: Any = None) -> None:
         """Writes pushed messages until the server stops."""
         count = 0
         with self.mcp_server.answered:
@@ -338,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     return
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         length = int(self.headers.get("content-length") or 0)
         message = json.loads(self.rfile.read(length))
         self.record(message)
@@ -385,14 +387,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.call(id, message["params"])
         return self.events([reply(id, error={"code": -32601, "message": "no"})])
 
-    def page(self, message):
+    def page(self, message: dict[str, Any]) -> dict[str, Any]:
         cursor = (message.get("params") or {}).get("cursor")
         tools = self.mcp_server.tools
         if cursor is None and len(tools) > 1:
             return {"tools": tools[:1], "nextCursor": "page-2"}
         return {"tools": tools[1:] if cursor else tools}
 
-    def call(self, id, params):
+    def call(self, id: Any, params: dict[str, Any]) -> None:
         self.start_events()
         message = params["arguments"].get("message")
         if message == "hang":
@@ -413,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
         answer = self.mcp_server.answer(asked) or {}
         self.event(reply(id, echoed(params, answer.get("error", {}).get("code"))))
 
-    def drop(self, id, params):
+    def drop(self, id: Any, params: dict[str, Any]) -> None:
         """Primes the stream, sends a progress event, then closes the
         connection; the response waits for a GET with Last-Event-ID."""
         stream = f"call-{id}"
@@ -427,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
         self.event(progress, f"{stream}-2")
         self.wfile.flush()
 
-    def modern(self, message):
+    def modern(self, message: dict[str, Any]) -> None:
         method, id = message.get("method"), message.get("id")
         params = message.get("params") or {}
         meta = params.get("_meta") or {}
@@ -471,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 },
             )
-        if method.startswith("events/"):
+        if isinstance(method, str) and method.startswith("events/"):
             return self.events_request(id, method, params)
         if method in ("resources/list", "resources/templates/list"):
             key = "resources" if method == "resources/list" else "resourceTemplates"
@@ -520,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
             id, error={"code": -32601, "message": "Method not found"}, status=404
         )
 
-    def events_request(self, id, method, params):
+    def events_request(self, id: Any, method: str, params: dict[str, Any]) -> None:
         """The poll-only Events extension: list, and stateless poll."""
         server = self.mcp_server
         if not server.events:
@@ -560,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             start = 0 if cursor is None else int(cursor.removeprefix("events-"))
             page = server.event_types[start : start + size]
-            body = {"resultType": "complete", "events": page}
+            body: dict[str, Any] = {"resultType": "complete", "events": page}
             if start + size < len(server.event_types):
                 body["nextCursor"] = f"events-{start + size}"
             return self.json(id, body)
@@ -570,7 +572,7 @@ class Handler(BaseHTTPRequestHandler):
             id, error={"code": -32601, "message": "Method not found"}, status=200
         )
 
-    def event_poll(self, id, params):
+    def event_poll(self, id: Any, params: dict[str, Any]) -> None:
         """One self-contained poll: no per-client state, and only this
         subscription's occurrences. The cursor is a position in the global
         history, so two subscriptions to different names may each see their
@@ -635,7 +637,7 @@ class Handler(BaseHTTPRequestHandler):
             if item.get("name") == name:
                 selected.append(dict(item))
         has_more = any(item.get("name") == name for item in log[position:])
-        body = {
+        body: dict[str, Any] = {
             "resultType": server.event_result_type,
             "events": selected,
             "cursor": f"cursor-{position}",
@@ -667,15 +669,22 @@ class Handler(BaseHTTPRequestHandler):
             ]
         return self.json(id, body)
 
-    def accepted(self):
+    def accepted(self) -> None:
         self.empty(202)
 
-    def empty(self, status):
+    def empty(self, status: int) -> None:
         self.send_response(status)
         self.send_header("content-length", "0")
         self.end_headers()
 
-    def json(self, id, result=None, session=None, error=None, status=200):
+    def json(
+        self,
+        id: Any,
+        result: Any = None,
+        session: str | None = None,
+        error: Any = None,
+        status: int = 200,
+    ) -> None:
         body = json.dumps(reply(id, result, error)).encode()
         self.send_response(status)
         self.send_header("content-type", "application/json")
@@ -685,38 +694,38 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def start_events(self):
+    def start_events(self) -> None:
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.send_header("connection", "close")
         self.end_headers()
         self.close_connection = True
 
-    def event(self, message, event_id=None):
+    def event(self, message: dict[str, Any], event_id: str | None = None) -> None:
         head = f"id: {event_id}\n".encode() if event_id else b""
         self.wfile.write(
             head + b"event: message\ndata: " + json.dumps(message).encode() + b"\n\n"
         )
         self.wfile.flush()
 
-    def events(self, messages):
+    def events(self, messages: Iterable[dict[str, Any]]) -> None:
         self.start_events()
         for message in messages:
             self.event(message)
 
 
-def now_ms():
+def now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def utc_now():
+def utc_now() -> str:
     """RFC 3339 UTC text with millisecond precision."""
     return (
         time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{now_ms() % 1000:03d}Z"
     )
 
 
-def timestamp_ms(occurrence):
+def timestamp_ms(occurrence: dict[str, Any]) -> int:
     """Milliseconds since the epoch for an occurrence's ISO 8601 timestamp."""
     text = occurrence.get("timestamp") or ""
     try:
@@ -728,7 +737,7 @@ def timestamp_ms(occurrence):
         return 0
 
 
-def echoed(params, roots=None):
+def echoed(params: dict[str, Any], roots: Any = None) -> dict[str, Any]:
     text = json.dumps(
         {
             "echoed": params["arguments"].get("message"),
@@ -739,13 +748,13 @@ def echoed(params, roots=None):
     return {"content": [{"type": "text", "text": text}]}
 
 
-def reply(id, result=None, error=None):
-    body = {"jsonrpc": "2.0", "id": id}
+def reply(id: Any, result: Any = None, error: Any = None) -> dict[str, Any]:
+    body: dict[str, Any] = {"jsonrpc": "2.0", "id": id}
     body["error" if error else "result"] = error or result
     return body
 
 
-def serve(arguments):
+def serve(arguments: Sequence[str] | None) -> None:
     """Runs one server for a test in another process (the Gleam MCP client
     conformance suite): prints its URL, then answers one JSON command per
     stdin line with one JSON line. Commands: {"push": message},

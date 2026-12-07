@@ -747,16 +747,16 @@ def _empty_note(
 
 
 def _fallback_find(
-    pattern,
+    pattern: str,
     targets: list[Path],
     *,
-    glob,
-    context,
-    max_results,
-    literal,
-    case_sensitive,
-    hidden,
-    ignored,
+    glob: str | Sequence[str] | None,
+    context: int,
+    max_results: int,
+    literal: bool,
+    case_sensitive: bool | None,
+    hidden: bool,
+    ignored: bool,
 ) -> Rows:
     rows, searched = _fallback_scan(
         pattern,
@@ -797,15 +797,15 @@ def _fallback_find(
 
 
 def _fallback_scan(  # noqa: PLR0917  # called positionally by tests
-    pattern,
+    pattern: str,
     targets: list[Path],
-    glob,
-    context,
-    max_results,
-    literal,
-    case_sensitive,
-    hidden,
-    ignored,
+    glob: str | Sequence[str] | None,
+    context: int,
+    max_results: int,
+    literal: bool,  # noqa: FBT001
+    case_sensitive: bool | None,  # noqa: FBT001
+    hidden: bool,  # noqa: FBT001
+    ignored: bool,  # noqa: FBT001
 ) -> tuple[Rows, int]:
     flags = 0 if case_sensitive else re.IGNORECASE
     matcher = re.compile(re.escape(pattern) if literal else pattern, flags)
@@ -901,7 +901,11 @@ def _name_matcher(pattern: str | None) -> Callable[[str], bool]:
 
 
 def _fallback_paths(
-    pattern, targets: list[Path], globs: list[str], max_results, hidden
+    pattern: str | None,
+    targets: list[Path],
+    globs: list[str],
+    max_results: int,
+    hidden: bool,  # noqa: FBT001
 ) -> Rows:
     matches = _name_matcher(pattern)
     found = [

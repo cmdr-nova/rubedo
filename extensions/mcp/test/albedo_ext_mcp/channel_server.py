@@ -25,12 +25,12 @@ def capabilities() -> dict:
     return {"experimental": {"claude/channel": {}}}
 
 
-def write(frame) -> None:
+def write(frame: dict[str, object]) -> None:
     sys.stdout.write(json.dumps(frame) + "\n")
     sys.stdout.flush()
 
 
-def reply(id, result) -> None:
+def reply(id: object, result: object) -> None:
     write({"jsonrpc": "2.0", "id": id, "result": result})
 
 

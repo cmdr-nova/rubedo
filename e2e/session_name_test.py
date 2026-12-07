@@ -10,11 +10,13 @@ apps/albedo/test/albedo/session/session_naming_model_test.gleam.
 
 import json
 import unittest
+from typing import Any
 
 from fake_provider import title_input
 from harness import (
     Albedo,
     Provider,
+    Reply,
     cell_output,
     latest_user,
     python,
@@ -23,39 +25,45 @@ from harness import (
 )
 
 
-def tool_output(request):
+def tool_output(request: dict[str, Any]) -> str | None:
     """What the cell the model just ran printed."""
     last = request["messages"][-1]
     return cell_output(last["content"]) if last.get("role") == "tool" else None
 
 
 class _NamingCase(unittest.TestCase):
-    def snapshot(self, app, session):
+    def snapshot(self, app: Albedo, session: str) -> dict[str, Any]:
         with app.api(f"/sessions/{session}?tail=0") as response:
             return json.load(response)
 
-    def shown(self, app, session):
+    def shown(self, app: Albedo, session: str) -> tuple[Any, Any]:
         snap = self.snapshot(app, session)
         return snap["name"], snap["automatic_name"]
 
-    def turn(self, app, session, prompt):
+    def turn(self, app: Albedo, session: str, prompt: str) -> None:
         app.prompt(session, prompt).close()
         app.idle(session)
 
-    def configuration(self, app, session):
+    def configuration(self, app: Albedo, session: str) -> str:
         with app.api(f"/sessions/{session}/configuration") as response:
             json.load(response)
             return response.headers["ETag"]
 
-    def patch_config(self, app, session, body, etag=None):
+    def patch_config(
+        self,
+        app: Albedo,
+        session: str,
+        body: dict[str, Any],
+        etag: str | None = None,
+    ) -> None:
         app.patch_session(session, body, etag=etag)
 
 
 class SessionNameTests(_NamingCase):
-    def setUp(self):
-        self.outputs = []
+    def setUp(self) -> None:
+        self.outputs: list[str] = []
 
-        def script(request):
+        def script(request: dict[str, Any]) -> Reply:
             output = tool_output(request)
             if output is not None:
                 self.outputs.append(output)
@@ -80,7 +88,7 @@ class SessionNameTests(_NamingCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-    def test_the_model_names_a_session_and_the_person_outranks_it(self):
+    def test_the_model_names_a_session_and_the_person_outranks_it(self) -> None:
         with Albedo(self.provider) as app:
             session = app.session()
             etag = self.configuration(app, session)
@@ -118,7 +126,7 @@ class SessionNameTests(_NamingCase):
 
 
 class GeneratedTitleTests(_NamingCase):
-    def test_title_sees_the_typed_skill_mention_without_its_instructions(self):
+    def test_title_sees_the_typed_skill_mention_without_its_instructions(self) -> None:
         provider = Provider(lambda _: text("ok"))
         self.addCleanup(provider.close)
         provider.title_script = lambda request: text("Review the uploader")
@@ -136,8 +144,10 @@ class GeneratedTitleTests(_NamingCase):
                 10,
                 "title missing",
             )
+            prompt = title_input(provider.title_requests[0]["request"])
+            assert prompt is not None
             self.assertEqual(
-                title_input(provider.title_requests[0]["request"])["message"],
+                prompt["message"],
                 "Check the uploader with $review",
             )
             self.assertNotIn(

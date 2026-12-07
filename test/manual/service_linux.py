@@ -14,19 +14,20 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
 from harness import Albedo, Provider, alive, exclusive, python, text, wait_until  # noqa: E402
 
 
-def run():
+def run() -> None:
     actual_config = Path(
         os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
     )
     cells = []
 
-    def script(request):
+    def script(request: dict[str, Any]) -> Any:
         if request["input"][-1].get("role") == "user" and cells:
             return python(cells.pop(0))
         return text("done")
@@ -35,7 +36,7 @@ def run():
         executable = Path(directory) / "albedo % $"
         executable.symlink_to(ROOT / "cli/bin/albedo")
 
-        def prepare(app):
+        def prepare(app: Albedo) -> None:
             app.env.pop("ALBEDO_SYSTEMCTL", None)
             app.env.pop("ALBEDO_PARENT_PID", None)
             app.env["XDG_CONFIG_HOME"] = str(actual_config)
@@ -56,7 +57,7 @@ def run():
                 + ".service"
             )
 
-            def state():
+            def state() -> dict[str, str]:
                 output = subprocess.check_output(
                     [
                         "systemctl",
@@ -74,7 +75,7 @@ def run():
                 )
                 return dict(line.split("=", 1) for line in output.splitlines())
 
-            def cell(code):
+            def cell(code: str) -> dict[str, Any]:
                 cells.append(code)
                 app.prompt(session, "run it").close()
                 app.idle(session)
@@ -214,7 +215,7 @@ def run():
 
 @exclusive
 class RealServiceTests(unittest.TestCase):
-    def test_native_service_lifecycle(self):
+    def test_native_service_lifecycle(self) -> None:
         run()
 
 

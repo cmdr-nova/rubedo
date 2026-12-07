@@ -4,6 +4,7 @@ import json
 import time
 import unittest
 import urllib.request
+from typing import Any
 
 from _ws_support import WebSocketClient
 from harness import Albedo, exclusive
@@ -11,7 +12,9 @@ from inspect_support import Inspection
 
 
 class TerminalWebSocket(WebSocketClient):
-    def __init__(self, app, terminal_id, timeout=20, **params):
+    def __init__(
+        self, app: Albedo, terminal_id: str, timeout: float = 20, **params: Any
+    ) -> None:
         super().__init__(
             app,
             f"/terminals/{terminal_id}",
@@ -19,16 +22,18 @@ class TerminalWebSocket(WebSocketClient):
             params=params,
         )
 
-    def receive_frame(self, timeout=10, max_frame_bytes=None):
+    def receive_frame(
+        self, timeout: float | None = 10, max_frame_bytes: int | None = None
+    ) -> tuple[int, bytes]:
         return super().receive_frame(timeout=timeout, max_frame_bytes=max_frame_bytes)
 
 
 class TerminalsTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.app = Albedo(providers={}).__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_terminal_session_io_and_lifecycle(self):
+    def test_terminal_session_io_and_lifecycle(self) -> None:
         tid = "term-test-1"
         ws = TerminalWebSocket(self.app, tid, cols=80, rows=24, shell="/bin/sh")
         self.addCleanup(ws.close)
@@ -156,7 +161,7 @@ class TerminalsTest(unittest.TestCase):
         self.assertNotIn(b"AFTER_SIGINT", fresh_out)
         ws3.close()
 
-    def test_reconnect_sends_ready_before_live_output(self):
+    def test_reconnect_sends_ready_before_live_output(self) -> None:
         tid = "term-reconnect-order"
         ws = TerminalWebSocket(self.app, tid, shell="/bin/sh")
         self.addCleanup(ws.close)
@@ -198,14 +203,14 @@ class TerminalsTest(unittest.TestCase):
 # read terminal mailbox lengths over erlang distribution (erlang:process_info)
 @exclusive
 class TerminalPressureTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.app = Albedo(
             providers={},
             prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1"),
         ).__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def mailbox_lengths(self):
+    def mailbox_lengths(self) -> list[list[int]]:
         """Queue lengths of every terminal worker and the sockets watching it."""
         return json.loads(
             Inspection(self.app).evaluate(
@@ -223,7 +228,7 @@ class TerminalPressureTest(unittest.TestCase):
             )
         )
 
-    def test_a_flooding_terminal_stays_bounded_and_accepts_new_sockets(self):
+    def test_a_flooding_terminal_stays_bounded_and_accepts_new_sockets(self) -> None:
         tid = "term-pressure"
         unread = TerminalWebSocket(self.app, tid, shell="/bin/sh")
         self.addCleanup(unread.close)
@@ -278,7 +283,9 @@ class TerminalPressureTest(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=5) as resp:
             self.assertEqual(resp.status, 200)
 
-    def read_until(self, ws, marker, seconds=30):
+    def read_until(
+        self, ws: WebSocketClient, marker: bytes, seconds: float = 30
+    ) -> bytes:
         """Read output frames until marker appears; return the last frames read."""
         window = b""
         deadline = time.monotonic() + seconds

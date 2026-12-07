@@ -8,13 +8,15 @@ ratio against difflib by the `similarity` contract.
 """
 
 import unittest
+from collections.abc import Sequence
+from typing import Any
 
-from harness import Albedo, Provider, python, text
+from harness import Albedo, Provider, Reply, python, text
 
 NOTE = "you may be repeating yourself"
 
 
-def repeating(step):
+def repeating(step: int) -> str:
     return (
         f"found = await files.find('needle', '.', max_results=5)\n"
         f"print('pass', {step}, len(str(found)))"
@@ -22,8 +24,8 @@ def repeating(step):
 
 
 class RepetitionTest(unittest.TestCase):
-    def run_turn(self, cells):
-        def script(request):
+    def run_turn(self, cells: Sequence[str]) -> tuple[list[list[Any]], list[str]]:
+        def script(request: dict[str, Any]) -> Reply:
             done = sum(
                 1 for item in request["input"] if item.get("type") == "function_call"
             )
@@ -58,7 +60,7 @@ class RepetitionTest(unittest.TestCase):
         ]
         return notes, shown
 
-    def test_eight_repeating_steps_tell_the_model_and_the_user(self):
+    def test_eight_repeating_steps_tell_the_model_and_the_user(self) -> None:
         notes, shown = self.run_turn([repeating(step) for step in range(8)])
         self.assertEqual(len(notes), 9)
         # Only the request after the eighth step carries the note.
@@ -66,7 +68,7 @@ class RepetitionTest(unittest.TestCase):
         self.assertIn("files.find", notes[8][0])
         self.assertTrue(shown, "the user sees no repetition note")
 
-    def test_repeating_syntax_error_steps_still_trigger_the_note(self):
+    def test_repeating_syntax_error_steps_still_trigger_the_note(self) -> None:
         notes, shown = self.run_turn(
             [
                 f"# attempt {step}\n"
