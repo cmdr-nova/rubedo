@@ -167,12 +167,13 @@ pub type RecordedKernel {
 }
 
 /// The `kernel_events` capability: post an unsolicited event frame to a
-/// session's attached kernel. The frame is persisted in the kernel's outbox
-/// and resent on reattach; a handler that must report something does so with
-/// an ordinary host call of its own, never an answer frame. `post` takes the
-/// session, event name, and typed JSON payload; it fails when the
-/// session has no actor or no attached kernel here, or the frame could not
-/// be written. Answers other sessions' IDs, so it needs `Sessions` too.
+/// session's kernel, booting one when the session keeps none. The frame is
+/// persisted in the kernel's outbox and resent on reattach; a handler that
+/// must report something does so with an ordinary host call of its own, never
+/// an answer frame. `post` takes the session, event name, and typed JSON
+/// payload; it fails when the session has no actor, is ending and so starts no
+/// kernel, or the frame could not be written. Answers other sessions' IDs, so
+/// it needs `Sessions` too.
 pub type Events {
   Events(post: fn(String, String, json.Json) -> Result(Nil, String))
 }

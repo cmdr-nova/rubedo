@@ -157,7 +157,10 @@ The modules in `apps/albedo/src/albedo/kernel` divide the work as follows:
   [`kernel/events`](../apps/albedo/src/albedo/kernel/events.gleam) builds the
   `kernel_events` capability: posting an unsolicited `event` frame
   ([`kernel/wire`](../apps/albedo/src/albedo/kernel/wire.gleam)) to a session's
-  attached kernel, reached through the session actor's `KernelRead`. The frame
+  kernel, reached through the session actor's `KernelEnsure`. The ensure boots a
+  kernel when the session keeps none and refuses a session that is ending, so a
+  poster outside a turn gets a kernel rather than an idle session's missing
+  handle. The frame
   is persisted in the kernel's outbox like any other, so a reattach resends it
   and the kernel's sequence dedup drops the repeat; a handler that must report
   something does so with an ordinary host call, whose call ledger makes it

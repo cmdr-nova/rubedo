@@ -262,7 +262,8 @@ provider contracts:
   `Starting`, `Unavailable`, `NotInstalled`) through `Startup.peers` and
   `host.Context.peers`.
 - [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam) defines the
-  `Kernel` handle carried by a tool context and `command.KernelRead`, the live
+  `Kernel` handle carried by a tool context, `command.KernelRead`, and
+  `command.KernelEnsure` (which boots a kernel for work outside a turn), the live
   background `Job` projected by `command.KernelJobs`, the job book's records,
   pages, and failures, and the `Jobs`, `Resources`, and `Events` records of the
   `kernel_jobs`, `kernel_resources`, and `kernel_events` capabilities. The
@@ -1344,10 +1345,12 @@ decides every `command.StateOp` in an exhaustive `case`, so a new operation does
 not compile until it is classified:
 
 - `QueueRead`, `QueueDrop`, and `QueueArrange` require `Correspondence`.
-- `ContextSummary`, `ContextPage`, `KernelJobs`, and `KernelRead` require
-  `History` because their results carry what the session ran and its output,
-  including retained output from background jobs. `Shake` requires `History` too
-  because it drops media from the session's history.
+- `ContextSummary`, `ContextPage`, `KernelJobs`, `KernelRead`, and `KernelEnsure`
+  require `History` because their results carry what the session ran and its
+  output, including retained output from background jobs; the two kernel
+  operations hand back the kernel handle itself, which reads all of that.
+  `Shake` requires `History` too because it drops media from the session's
+  history.
 - The rest require only `SessionState`. They set or report the session's
   settings, drive its turn, or start, stop, or replace its kernel or jobs, and
   return no output.

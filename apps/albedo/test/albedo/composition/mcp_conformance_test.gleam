@@ -1709,8 +1709,10 @@ pub fn the_filter_routes_carry_a_subscription_through_its_decisions_test() -> Ni
 }
 
 /// A filtered poll posts its frame instead of a letter, and a session whose
-/// kernel cannot take the frame has its subscription paused with one notice.
-pub fn events_manager_posts_a_filtered_batch_and_pauses_a_kernelless_one_test() -> Nil {
+/// kernel cannot be attached has its subscription retried through the ledger's
+/// backoff, not paused: the kernel, not the daemon's inability to reach one,
+/// decides whether a filter is lost.
+pub fn events_manager_posts_a_filtered_batch_and_retries_a_kernelless_one_test() -> Nil {
   let fake = events_fake(["--events-page-size", "5"])
   let #(db, scope) = events_store(["filtered", "kernelless"])
   let filtered = events_subscribe(scope, "filtered", "filtered")
@@ -1769,21 +1771,23 @@ pub fn events_manager_posts_a_filtered_batch_and_pauses_a_kernelless_one_test() 
   await(
     fn() {
       case events_ledger.list(scope, "kernelless") {
-        Ok([sub]) -> sub.status == events_ledger.Paused
+        Ok([sub]) -> sub.failures >= 1
         _ -> False
       }
     },
-    "a subscription whose kernel could not take the frame was not paused",
+    "a subscription whose kernel could not be attached was not retried",
     10_000,
   )
-  let assert Ok([paused]) = events_ledger.list(scope, "kernelless")
-  assert paused.detail
-    == Some(
-      "event filter lost: no kernel to run the filter: the session has no kernel",
-    )
-  // Only the paused subscription is told; the other waits for its decision.
-  assert list.map(notices(db, "kernelless"), fn(notice) { notice.0 })
-    == ["MCP Events: filter lost on fake"]
+  // A kernel that could not be attached is transient: the subscription stays
+  // active with a backoff, so the held batch is retried rather than lost.
+  let assert Ok([retried]) = events_ledger.list(scope, "kernelless")
+  assert retried.status == events_ledger.Active
+  assert retried.pending != None
+  assert retried.detail
+    == Some("the kernel could not take the batch: the session has no kernel")
+  assert retried.next_at > albedo_clock.system_ms()
+  // Neither subscription is told; the other waits for its decision.
+  assert notices(db, "kernelless") == []
   assert notices(db, "filtered") == []
   end_manager(manager.pid)
   assert store.close(db) == Ok(Nil)

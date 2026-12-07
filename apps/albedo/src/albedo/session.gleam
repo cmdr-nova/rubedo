@@ -543,6 +543,9 @@ pub type Message {
   IdleKernel(Int)
   /// A run's worker asks for the kernel its next tool call runs in.
   AcquireKernel(String, Subject(Result(runtime.Session, String)))
+  /// Work outside a turn asks for the session's kernel, booting one when the
+  /// session keeps none; a closing session starts nothing.
+  EnsureKernel(Subject(Result(runtime.Session, String)))
   WorkspaceReset(session_workspace.Pending, Result(Nil, String))
   /// A workspace probe completed outside the actor; stale generations are ignored.
   WorkspaceReady(String, WorkspaceProbe, Result(Nil, String))
@@ -2188,6 +2191,7 @@ fn handle(
         False -> actor.continue(state)
       }
     AcquireKernel(id, reply) -> acquire_kernel(state, id, reply)
+    EnsureKernel(reply) -> ensure_kernel(state, reply)
     RestKernel(id, token) ->
       case token == state.rest_token && turn.live(state.activity, id) {
         // A tool call or the next request armed a newer timer.
@@ -4236,6 +4240,16 @@ fn command_op(
       actor_call.try_call(session, 5000, ReadKernel)
       |> result.replace_error(command.SessionUnavailable)
       |> result.map(command.AttachedKernel)
+    command.KernelEnsure ->
+      actor_call.try_call(session, 185_000, EnsureKernel)
+      |> result.replace_error(command.SessionUnavailable)
+      |> result.try(fn(result) {
+        result
+        |> result.map(fn(session) {
+          command.AttachedKernel(Some(session.kernel))
+        })
+        |> result.map_error(command.Other)
+      })
   }
 }
 
@@ -4524,6 +4538,30 @@ fn acquire_kernel(
   }
 }
 
+/// Work outside a turn, such as another extension posting an event frame to
+/// the session's kernel, asks for it here. A live kernel is handed back at
+/// once; otherwise the request parks and boots one the same way a tool call's
+/// kernel arrives (`park` -> `request_kernel` -> `kernel_opened`).
+fn ensure_kernel(
+  state: State,
+  reply: Subject(Result(runtime.Session, String)),
+) -> actor.Next(State, Message) {
+  case state.closing || state.moved != None {
+    True -> answer(state, reply, Error(ensure_closing))
+    False ->
+      case kernel_or_park(state, EnsureKernel(reply)) {
+        Error(state) -> actor.continue(state)
+        Ok(state) ->
+          case state.kernel {
+            Some(kernel) -> answer(state, reply, Ok(kernel))
+            None -> answer(state, reply, Error(ensure_closing))
+          }
+      }
+  }
+}
+
+const ensure_closing = "the session is ending and starts no kernel"
+
 fn acquire_parked(
   state: State,
   id: String,
@@ -4595,6 +4633,10 @@ fn refuse_acquires(state: State) -> State {
       case work {
         AcquireKernel(_, reply) -> {
           process.send(reply, Error(acquire_refused))
+          False
+        }
+        EnsureKernel(reply) -> {
+          process.send(reply, Error(ensure_closing))
           False
         }
         _ -> True
@@ -4842,7 +4884,7 @@ fn kernel_opened(
               )
               state
             }
-            AcquireKernel(_, reply) -> {
+            AcquireKernel(_, reply) | EnsureKernel(reply) -> {
               process.send(reply, Error(why))
               state
             }

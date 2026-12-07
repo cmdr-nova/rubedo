@@ -1175,3 +1175,40 @@ pub fn a_lost_filter_pauses_once_and_posts_one_notice_test() -> Nil {
   assert current(scope).status == ledger.Active
   assert store.close(db) == Ok(Nil)
 }
+
+/// A held batch whose kernel could not be reached retries: the subscription
+/// stays active with the batch still held and a backoff, and the session is
+/// told nothing. Only the kernel's own `filter_lost` pauses it.
+pub fn a_held_batch_a_kernel_could_not_take_retries_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(filtered) = ledger.set_filter(scope, session, sub.id, None)
+  let assert Ok(ledger.Dispatch(_)) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      filtered,
+      batch([occurrence("a")], "held", False),
+    )
+  let held = current(scope)
+  assert held.pending != None
+  let before = albedo_clock.system_ms()
+  let assert Ok(Nil) =
+    ledger.retry(scope, held, "the kernel could not take the batch: no kernel")
+  let retried = current(scope)
+  assert retried.status == ledger.Active
+  assert retried.failures == 1
+  assert retried.pending == held.pending
+  assert retried.cursor == held.cursor
+  assert retried.detail
+    == Some("the kernel could not take the batch: no kernel")
+  assert retried.next_at >= before + 1000
+  assert letters(db) == []
+  // A removed subscription reports the retry as an error rather than pausing.
+  let assert Ok(_) = ledger.remove(scope, session, sub.id)
+  assert result.is_error(ledger.retry(scope, retried, "gone"))
+  assert store.close(db) == Ok(Nil)
+}

@@ -926,6 +926,44 @@ fn retry_delay(remaining: Int, delay: Int) -> Int {
   }
 }
 
+/// A transient failure after a batch was held for its kernel: the
+/// subscription keeps its held batch and stays `Active`, and the next poll
+/// retries it under the same bounded backoff. Unlike `fail`, it does not
+/// compare the subscription against the batch's captured copy, because holding
+/// the batch already changed it. Only the kernel pauses a subscription, through
+/// `filter_lost`, when it has no filter to run.
+pub fn retry(
+  scope: storage.Storage,
+  observed: Subscription,
+  detail: String,
+) -> Result(Nil, String) {
+  storage.writing(scope, fn(connection) {
+    storage.transaction(connection, fn() {
+      use row <- result.try(
+        events_sql.owned(
+          db: connection,
+          id: observed.id,
+          session: observed.session,
+        )
+        |> albedo_sqlite.first(missing: "MCP subscription was removed"),
+      )
+      let failures = int.min(row.failures + 1, 1_000_000)
+      let text = scalars.take(detail, 2048)
+      let now = albedo_clock.system_ms()
+      events_sql.retry(
+        db: connection,
+        failures: failures,
+        next_at: now + retry_ms(failures),
+        detail: Some(text),
+        id: observed.id,
+        session: observed.session,
+      )
+      |> albedo_sqlite.first(missing: "MCP subscription was removed or paused")
+      |> result.replace(Nil)
+    })
+  })
+}
+
 /// Transient failures retry with a durable bounded backoff. A malformed or
 /// forbidden subscription pauses and still occupies its reserved capacity.
 pub fn fail(

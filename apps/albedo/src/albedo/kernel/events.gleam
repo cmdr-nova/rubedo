@@ -1,9 +1,9 @@
 //// The `kernel_events` capability: post an unsolicited event frame to a
-//// session's attached kernel. The kernel handle comes from the session
-//// actor's `KernelRead` operation, so the post never runs inside the actor:
-//// a frame write that waits on the kernel must not hold the session up. A
-//// session with no attached kernel is an error, and the caller decides what
-//// that means for its own feature.
+//// session's kernel. The kernel handle comes from the session actor's
+//// `KernelEnsure` operation, which boots one when the session keeps none and
+//// answers an error when it is ending; the post itself then runs outside the
+//// actor, because a frame write that waits on the kernel must not hold the
+//// session up. The caller decides what a failed post means for its feature.
 
 import albedo/kernel as kernel_runtime
 import albedo/session/command_state
@@ -12,7 +12,7 @@ import albedo_sdk/kernel as sdk_kernel
 import gleam/json
 import gleam/option.{None, Some}
 
-/// The capability over every session's attached kernel.
+/// The capability over every session's kernel.
 pub fn capability() -> sdk_kernel.Events {
   sdk_kernel.Events(post: post)
 }
@@ -22,7 +22,7 @@ fn post(
   name: String,
   payload: json.Json,
 ) -> Result(Nil, String) {
-  case command_state.context(session).state(command.KernelRead) {
+  case command_state.context(session).state(command.KernelEnsure) {
     Ok(command.AttachedKernel(Some(kernel))) ->
       kernel_runtime.post_event(kernel, name, payload)
     Ok(command.AttachedKernel(None)) ->

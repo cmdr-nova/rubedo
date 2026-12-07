@@ -209,6 +209,10 @@ pub type StateOp {
   Accounts
   /// Read the session's attached kernel handle, if it currently has one.
   KernelRead
+  /// The session's attached kernel, booting one when it keeps none. Work
+  /// outside a turn, such as another extension posting an event frame, uses
+  /// this instead of reading a handle that may not exist yet.
+  KernelEnsure
 }
 
 /// What running `op` on a session other than the one a handle is bound to
@@ -230,8 +234,12 @@ pub fn other_session_needs(op: StateOp) -> Option(Capability) {
   case op {
     QueueRead(..) | QueueDrop(..) | QueueArrange(..) ->
       Some(capability.Correspondence)
-    ContextSummary | ContextPage(..) | Shake(..) | KernelJobs | KernelRead ->
-      Some(capability.History)
+    ContextSummary
+    | ContextPage(..)
+    | Shake(..)
+    | KernelJobs
+    | KernelRead
+    | KernelEnsure -> Some(capability.History)
     ModelGet
     | ModelSelect(..)
     | EffortGet
@@ -289,6 +297,7 @@ pub fn operation_name(op: StateOp) -> String {
     KernelStopJob(..) -> "KernelStopJob"
     Accounts -> "Accounts"
     KernelRead -> "KernelRead"
+    KernelEnsure -> "KernelEnsure"
   }
 }
 

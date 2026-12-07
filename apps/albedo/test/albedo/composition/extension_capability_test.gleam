@@ -1473,6 +1473,7 @@ fn operations() -> List(command.StateOp) {
     command.KernelStopJob("j"),
     command.Accounts,
     command.KernelRead,
+    command.KernelEnsure,
     command.ExtensionChanged("/extensions/example"),
     command.Shake([]),
   ]
@@ -1492,7 +1493,8 @@ fn other_session_needs(op: command.StateOp) -> Option(Capability) {
     | command.ContextPage(..)
     | command.Shake(..)
     | command.KernelJobs(..)
-    | command.KernelRead(..) -> Some(capability.History)
+    | command.KernelRead(..)
+    | command.KernelEnsure -> Some(capability.History)
     command.ModelGet
     | command.ModelSelect(..)
     | command.EffortGet

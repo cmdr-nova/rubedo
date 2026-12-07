@@ -539,8 +539,15 @@ fn settle(
 }
 
 /// Hand a filtered subscription's batch to the session's kernel, which runs
-/// the filter and answers with `decide`. A session with no kernel to run it
-/// pauses the subscription and is told how to install the filter again.
+/// the filter and answers with `decide` through its own routes.
+///
+/// The post first asks the session to attach a kernel, booting one when it
+/// keeps none, so an idle or restarted session still runs its filter. Only the
+/// kernel itself can report its filter lost: it answers `mcp_events.filter_lost`
+/// when it has no filter and no saved source to rebuild one from, which pauses
+/// the subscription. Failing to get a kernel at all (a boot error, a session
+/// that is ending, an unreachable actor) is transient, so the held batch
+/// retries through the ledger's ordinary backoff instead of pausing.
 fn dispatch(
   context: Context,
   sub: events_ledger.Subscription,
@@ -550,19 +557,13 @@ fn dispatch(
   case context.seams.post(sub.session, "mcp_event_batch", payload) {
     Ok(Nil) -> Nil
     Error(reason) -> {
-      let lost =
-        events_ledger.filter_lost(
+      let _ =
+        events_ledger.retry(
           host.storage,
-          host.inbox,
-          sub.session,
-          sub.id,
-          "no kernel to run the filter: " <> reason,
+          sub,
+          "the kernel could not take the batch: " <> reason,
         )
-      case lost {
-        Ok(_) -> Nil
-        // The notice and the pause rolled back together; retry the poll.
-        Error(reason) -> fail(host, [sub], client.Lost(reason))
-      }
+      Nil
     }
   }
 }

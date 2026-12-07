@@ -164,10 +164,15 @@ drops a held batch and polls again from its unmoved cursor without filtering. A
 held batch is replaced and redispatched after its 10-minute decision horizon;
 the old nonce is then refused as stale.
 
-The frame goes to the session's attached kernel through the `kernel_events`
-capability ([kernel](../../robot-docs/kernel.md)). A session with no attached
-kernel cannot run a filter, so its subscription pauses the same way. The `mcp`
-binding therefore holds the kernel (`owns_resources`) while a filter is
+The frame goes to the session's kernel through the `kernel_events` capability
+([kernel](../../robot-docs/kernel.md)), which asks the session to attach one and
+boots it when the session keeps none. An idle, restarted, or crashed session
+therefore runs its saved filter once the batch arrives. Failing to get a kernel
+at all (a boot error, a session that is ending, an unreachable actor) is
+transient: the held batch retries under the subscription's backoff and is not
+paused. Only the kernel itself reports a filter lost, through
+`mcp_events.filter_lost`, when it holds none and has no saved source to rebuild.
+The `mcp` binding still holds the kernel (`owns_resources`) while a filter is
 installed, and lets it go once the filter is reported lost, cleared, or
 unsubscribed.
 
