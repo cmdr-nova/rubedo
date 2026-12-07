@@ -65,7 +65,7 @@ HYPOTHESIS = [
     ),
 ]
 PYTHON = [
-    rule(r"^\s*(from|import) (pytest_quickcheck|schemathesis)\b", "use Hypothesis"),
+    rule(r"^\s*(from|import) pytest_quickcheck\b", "use Hypothesis"),
 ]
 RUST = [
     rule(
@@ -87,11 +87,12 @@ def violations(path: str, text: str) -> Iterator[str]:
         rules = JS
     elif path.endswith(".py"):
         hypothesis = re.search(r"^\s*(from|import) hypothesis\b", text, re.MULTILINE)
-        rules = PYTHON + HYPOTHESIS if hypothesis else PYTHON
-        if (
-            hypothesis
-            and "@given(" in text
-            and not (re.search(r"^\s*import hypothesis_profiles\b", text, re.MULTILINE))
+        schemathesis = re.search(
+            r"^\s*(from|import) schemathesis\b", text, re.MULTILINE
+        )
+        rules = PYTHON + HYPOTHESIS if (hypothesis or schemathesis) else PYTHON
+        if ((hypothesis and "@given(" in text) or schemathesis) and not (
+            re.search(r"^\s*import hypothesis_profiles\b", text, re.MULTILINE)
         ):
             yield f"{path}:1: import hypothesis_profiles to run a property ({DOCS})"
     elif path.endswith(".rs"):

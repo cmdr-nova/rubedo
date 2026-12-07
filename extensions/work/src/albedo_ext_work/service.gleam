@@ -391,9 +391,11 @@ fn after(
   }
 }
 
+const max_int64 = 9_223_372_036_854_775_807
+
 fn identifier(id: String) -> Result(Int, api.Failure) {
   case int.parse(id) {
-    Ok(id) if id > 0 -> Ok(id)
+    Ok(id) if id > 0 && id <= max_int64 -> Ok(id)
     _ -> Error(api.invalid("invalid work id"))
   }
 }

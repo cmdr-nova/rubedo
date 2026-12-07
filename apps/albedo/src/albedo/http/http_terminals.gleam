@@ -94,6 +94,22 @@ fn resolve_cwd(
   }
 }
 
+fn require_websocket_upgrade(
+  req: request.Request(BitArray),
+) -> Result(Nil, sdk_http_api.Failure) {
+  case
+    request.get_header(req, "upgrade"),
+    request.get_header(req, "sec-websocket-key")
+  {
+    Ok(upgrade), Ok(key) ->
+      case string.lowercase(string.trim(upgrade)) == "websocket" && key != "" {
+        True -> Ok(Nil)
+        False -> Error(sdk_http_api.invalid("websocket upgrade required"))
+      }
+    _, _ -> Error(sdk_http_api.invalid("websocket upgrade required"))
+  }
+}
+
 pub fn attach(
   registry: Subject(Message),
   id: String,
@@ -114,6 +130,7 @@ pub fn attach(
     )
     use cols <- result.try(int_param(parameters, "cols", 80, 2, 500))
     use rows <- result.try(int_param(parameters, "rows", 24, 1, 200))
+    use _ <- result.try(require_websocket_upgrade(req))
     let restart = case list.key_find(parameters, "restart") {
       Ok("1") | Ok("true") -> True
       _ -> False

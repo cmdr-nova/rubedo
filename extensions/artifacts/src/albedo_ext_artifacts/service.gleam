@@ -524,7 +524,11 @@ fn framed(
 ) -> Result(#(ledger.Artifact, ledger.Version), api.Failure) {
   let number = case version {
     "latest" -> Ok(None)
-    _ -> int.parse(version) |> result.map(Some)
+    _ ->
+      case int.parse(version) {
+        Ok(n) if n > 0 && n <= 9_223_372_036_854_775_807 -> Ok(Some(n))
+        _ -> Error(Nil)
+      }
   }
   case string.split_once(capability, "."), number {
     Ok(#(id, key)), Ok(version) ->

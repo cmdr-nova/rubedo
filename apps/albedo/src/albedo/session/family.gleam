@@ -397,25 +397,39 @@ pub fn close(db: store.Store, session: String) -> Result(Nil, String) {
   })
 }
 
+pub type StubError {
+  UnknownSession(String)
+  StubStorage(String)
+}
+
 /// Records `stubs` for `session`; a member already recorded is updated.
 pub fn record_stubs(
   db: store.Store,
   session: String,
   stubs: List(Stub),
-) -> Result(Nil, String) {
+) -> Result(Nil, StubError) {
   store.query(db, fn(connection) {
-    store.transaction(connection, fn() {
-      list.try_each(stubs, fn(stub) {
-        family_sql.record_stubs(
-          db: connection,
-          session: session,
-          member: stub.member,
-          relation: stub.relation,
-          name: stub.name,
-          peer: stub.peer,
-          host: stub.host,
-        )
-      })
+    store.transaction_with(connection, StubStorage, fn() {
+      use rows <- result.try(
+        family_sql.address(db: connection, id: session)
+        |> result.map_error(StubStorage),
+      )
+      case rows {
+        [] -> Error(UnknownSession(session))
+        [_, ..] ->
+          list.try_each(stubs, fn(stub) {
+            family_sql.record_stubs(
+              db: connection,
+              session: session,
+              member: stub.member,
+              relation: stub.relation,
+              name: stub.name,
+              peer: stub.peer,
+              host: stub.host,
+            )
+            |> result.map_error(StubStorage)
+          })
+      }
     })
   })
 }

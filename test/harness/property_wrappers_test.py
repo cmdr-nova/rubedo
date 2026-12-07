@@ -29,6 +29,7 @@ REFUSED = {
         "import hypothesis_profiles\nfrom hypothesis import given, settings\n"
         "@settings(derandomize=False)\n@given(st.text())\ndef test_x(s): ...\n"
     ),
+    "e2e/openapi_unwrapped_test.py": "import schemathesis\n",
     "native/render/src/a.rs": "proptest! {\n    #[test]\n    fn x(a in 0u8..) {}\n}\n",
 }
 
@@ -40,6 +41,12 @@ ACCEPTED = {
         "import hypothesis_profiles\nfrom hypothesis import given, settings\n"
         "@settings(max_examples=hypothesis_profiles.cases(50))\n"
         "@given(st.text())\ndef test_x(s): ...\n"
+    ),
+    "e2e/openapi_wrapped_test.py": (
+        "import hypothesis_profiles\nimport schemathesis\n"
+        "from hypothesis import settings\n"
+        "@settings(max_examples=hypothesis_profiles.cases(5))\n"
+        "def test_x(): ...\n"
     ),
     "test/harness/d_test.py": "app.settings(database='x.db')\n",
     "native/render/src/a.rs": (

@@ -800,7 +800,11 @@ pub fn models(
                 )
               })
               |> result.map_error(fn(why) {
-                refusal.failure(refusal.ProviderUnconfigured(why))
+                case why {
+                  configuration.SessionMissing | configuration.NotConfigured ->
+                    refusal.failure(refusal.ProviderProfileUnknown)
+                  _ -> refusal.failure(refusal.ProviderUnconfigured(why))
+                }
               })
             Error(_), Ok(provider), endpoint ->
               Ok(#(provider, option.from_result(endpoint)))

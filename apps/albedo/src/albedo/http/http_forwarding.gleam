@@ -110,6 +110,14 @@ pub fn family(
         decode.success(#(origin, host, stubs))
       }),
     )
+    use _ <- result.try(
+      list.try_each(stubs, fn(stub) {
+        case stub.2 {
+          "parent" | "child" | "sibling" -> Ok(Nil)
+          _ -> Error(sdk_http_api.invalid("invalid stub relation: " <> stub.2))
+        }
+      }),
+    )
     use db <- result.try(ledger(registry))
     let recorded =
       list.group(stubs, fn(stub) { stub.0 })
@@ -130,7 +138,9 @@ pub fn family(
           200,
           json.object([#("recorded", json.int(list.length(stubs)))]),
         ))
-      Error(reason) ->
+      Error(family.UnknownSession(session)) ->
+        Error(sdk_http_api.invalid("unknown session: " <> session))
+      Error(family.StubStorage(reason)) ->
         Error(sdk_http_api.Failure(503, "storage_failed", reason))
     }
   })

@@ -86,3 +86,13 @@ class E2ESelectionTests(unittest.TestCase):
     def test_deleted_test_file_is_not_requested_from_runner(self) -> None:
         selected, _ = e2e_select.select(["e2e/retired_scenario_test.py"])
         self.assertNotIn("retired_scenario_test.py", selected)
+
+    def test_openapi_and_http_routes_select_contract_fuzz(self) -> None:
+        for path in (
+            "docs/openapi.yaml",
+            "apps/albedo/src/albedo/http/http_resources.gleam",
+            "apps/albedo/src/albedo/http/http_terminals.gleam",
+        ):
+            with self.subTest(path=path):
+                selected, _ = e2e_select.select([path])
+                self.assertIn("openapi_fuzz_test.py", selected)

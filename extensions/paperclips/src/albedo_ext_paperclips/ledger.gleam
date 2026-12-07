@@ -166,21 +166,29 @@ fn within(limit: Int) -> Result(Nil, Error) {
   }
 }
 
+fn has_nul(text: String) -> Bool {
+  string.contains(text, "\u{0000}")
+}
+
 fn validate(
   title: String,
   message: String,
   suggestion: String,
 ) -> Result(Nil, Error) {
-  case string.trim(message) == "" {
-    True -> Error(Invalid("a vent needs a message"))
+  case list.any([title, message, suggestion], has_nul) {
+    True -> Error(Invalid("vent text cannot contain NUL bytes"))
     False ->
-      case
-        string.code_unit_size(title) > 4096
-        || string.code_unit_size(suggestion) > 16_384
-        || string.code_unit_size(message) > 32_768
-      {
-        True -> Error(Invalid("vent text is too long"))
-        False -> Ok(Nil)
+      case string.trim(message) == "" {
+        True -> Error(Invalid("a vent needs a message"))
+        False ->
+          case
+            string.code_unit_size(title) > 4096
+            || string.code_unit_size(suggestion) > 16_384
+            || string.code_unit_size(message) > 32_768
+          {
+            True -> Error(Invalid("vent text is too long"))
+            False -> Ok(Nil)
+          }
       }
   }
 }
