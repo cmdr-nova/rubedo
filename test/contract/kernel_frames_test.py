@@ -12,7 +12,7 @@ import json
 import os
 from pathlib import Path
 import sys
-from typing import cast
+from typing import Any, cast
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -60,14 +60,16 @@ class KernelFramesTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.peer.close()
 
-    def read(self, packets: list[bytes]) -> list[dict]:
+    def read(self, packets: list[bytes]) -> list[dict[str, Any]]:
         cases: list[object] = [{"packet": b64(packet)} for packet in packets]
         results = self.peer.call(kernel_frames.CONTRACT, "kernel_packets", cases)
-        return [cast(dict, result) for result in results]
+        return [cast(dict[str, Any], result) for result in results]
 
     @settings(max_examples=hypothesis_profiles.cases(25))
     @given(st.lists(kernel_packets(), min_size=1, max_size=40))
-    def test_the_daemon_reads_every_kernel_packet(self, cases: list[dict]) -> None:
+    def test_the_daemon_reads_every_kernel_packet(
+        self, cases: list[dict[str, Any]]
+    ) -> None:
         results = self.read([case["packet"] for case in cases])
         for case, result in zip(cases, results):
             self.assertEqual(result["outcome"], case["expect"], (case, result))
@@ -99,7 +101,7 @@ class KernelFramesTest(unittest.TestCase):
         for packet, result in zip(packets, self.read(packets)):
             self.assertNotEqual(result["outcome"], "crashed", (packet[:200], result))
 
-    def assert_sent_or_refused(self, frames: list[dict]) -> None:
+    def assert_sent_or_refused(self, frames: list[dict[str, Any]]) -> None:
         """Each frame the kernel's encoder accepts is one the daemon reads.
 
         A frame the daemon cannot read makes the driver abandon the kernel
@@ -118,7 +120,7 @@ class KernelFramesTest(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(25))
     @given(st.lists(kernel_frames.unreadable_call_frames, min_size=1, max_size=20))
     def test_the_kernel_sends_only_frames_the_daemon_reads(
-        self, frames: list[dict]
+        self, frames: list[dict[str, Any]]
     ) -> None:
         self.assert_sent_or_refused(frames)
 

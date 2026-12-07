@@ -23,7 +23,7 @@ import uuid
 import warnings
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import albedo_helper_lifetime
 import albedo_hook as hook
@@ -2066,6 +2066,7 @@ class Cua:
         """End the active `cua-driver` session and close its stdio process."""
         await _CLIENT.close()
 
+    @override
     def __repr__(self) -> str:
         return (
             "<cua api: apps(), windows(), window(), launch(), observe(), desktop(), "

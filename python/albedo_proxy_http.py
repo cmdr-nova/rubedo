@@ -6,7 +6,7 @@ import http.client
 import ssl
 import urllib.request
 from functools import partial
-from typing import Any
+from typing import Any, override
 
 from albedo_proxy import Route, open_socket
 
@@ -16,6 +16,7 @@ class HTTPConnection(http.client.HTTPConnection):
         super().__init__(*args, **kwargs)
         self.route = route
 
+    @override
     def connect(self) -> None:
         self.sock = open_socket(self.host, self.port, self.route, self.timeout)
 
@@ -23,6 +24,7 @@ class HTTPConnection(http.client.HTTPConnection):
 class HTTPSConnection(HTTPConnection, http.client.HTTPSConnection):
     _context: ssl.SSLContext
 
+    @override
     def connect(self) -> None:
         super().connect()
         self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host)
@@ -33,9 +35,11 @@ class _Handler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
         super().__init__()
         self.route = route
 
+    @override
     def http_open(self, req: urllib.request.Request) -> Any:
         return self.do_open(partial(HTTPConnection, route=self.route), req)
 
+    @override
     def https_open(self, req: urllib.request.Request) -> Any:
         return self.do_open(partial(HTTPSConnection, route=self.route), req)
 

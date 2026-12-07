@@ -967,6 +967,7 @@ class RemoteKernelTests(unittest.TestCase):
         session = self.create("locked:/srv/app")["id"]
         with self.app.prompt(session, "hello") as response:
             input_id = json.load(response)["id"]
+        receipt = None
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             with self.app.api(f"/sessions/{session}/inputs/{input_id}") as response:
@@ -974,6 +975,8 @@ class RemoteKernelTests(unittest.TestCase):
             if receipt["blocking_reason"]:
                 break
             time.sleep(0.05)
+        if receipt is None:
+            self.fail("no receipt returned before deadline")
         self.assertEqual(receipt["delivery"], "pending", receipt)
         self.assertIn("Permission denied", receipt["blocking_reason"]["detail"])
         host = self.host("locked")

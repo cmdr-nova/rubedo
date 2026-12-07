@@ -15,6 +15,7 @@ e2e/cell_limits_test.py.
 """
 
 import sys
+from typing import Any
 import unittest
 
 from kernel_owner_support import Kernel
@@ -282,7 +283,9 @@ class KernelMemoryTest(unittest.TestCase):
         self.addCleanup(kernel.close)
         return kernel
 
-    def cell(self, kernel: Kernel, code: str, status: str | None = "ok") -> dict:
+    def cell(
+        self, kernel: Kernel, code: str, status: str | None = "ok"
+    ) -> dict[str, Any]:
         done = kernel.execute(code)
         if status is not None:
             self.assertEqual(done["status"], status, done)

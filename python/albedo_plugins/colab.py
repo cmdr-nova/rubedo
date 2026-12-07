@@ -17,7 +17,7 @@ import shlex
 import threading
 import urllib.parse
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 import albedo_proc
 import albedo_proxy
@@ -88,6 +88,7 @@ class ColabInstance(Record):
         """`colab.stop(self)`."""
         return await stop(self)
 
+    @override
     def __str__(self) -> str:
         parts = [f"ColabInstance(id={self.get('id', '')!r}"]
         for field in ("name", "variant", "accelerator", "status"):
@@ -108,6 +109,7 @@ class ColabStatus(Record):
     instances: list[ColabInstance]
     active: int
 
+    @override
     def __str__(self) -> str:
         head = f"Colab Status: {'authenticated' if self.get('authenticated') else 'unauthenticated'}"
         if self.get("email"):

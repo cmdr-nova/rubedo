@@ -8,7 +8,7 @@ versions ran each case through a daemon, a fake provider and a model turn.
 """
 
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 import unittest
 
 from kernel_owner_support import HostError, Kernel
@@ -306,7 +306,8 @@ class UnjournaledResultTest(unittest.TestCase):
             kernel.answer(kernel.wait_for(lambda f: f["type"] == "call"))
         [wake] = [args for method, args in calls if method == "cells.completed"]
         self.assertIn(
-            f"{cell}: status=ok, result not journaled", cast(dict, wake)["text"]
+            f"{cell}: status=ok, result not journaled",
+            cast(dict[str, Any], wake)["text"],
         )
         shown = kernel.execute(f"print(output.read({cell!r}))")["output"]
         self.assertIn("could not be journaled: journal write refused", shown)

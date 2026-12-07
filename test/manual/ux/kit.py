@@ -303,7 +303,7 @@ NAMED = {
 COMMANDS = {("a", META): "selectAll"}
 
 
-def key_event(k: str, mods: int = 0, text: str | None = None) -> dict:
+def key_event(k: str, mods: int = 0, text: str | None = None) -> dict[str, Any]:
     """The CDP keyDown for k with modifiers, as a US keyboard sends it: a
     shifted symbol carries Shift and its own text, so key('1', SHIFT) is '!'."""
     if k in UNSHIFTED:
@@ -496,24 +496,24 @@ class Review:
 
     # reading the board
 
-    async def windows(self) -> list[dict]:
+    async def windows(self) -> list[dict[str, Any]]:
         """Every window on the active board: w (its name), id, type, place
         (tile, tab, group, canvas, float), shown (false for a hidden tab), selected, box
         [x, y, w, h] and head, a point on its title bar to drag by."""
         return await self.page.evaluate(WINDOWS)
 
-    async def window(self, w: str) -> dict:
+    async def window(self, w: str) -> dict[str, Any]:
         return next(x for x in await self.windows() if x["w"] == w)
 
     async def layout(self) -> str | None:
         """The active board's tree, e.g. split-row(tabs(w1,w0),"research":split-row(w2,canvas(),w3))."""
         return await self.page.evaluate(LAYOUT)
 
-    async def overlay(self) -> dict:
+    async def overlay(self) -> dict[str, Any]:
         """What a drag shows: the dock's hint and its preview box."""
         return await self.page.evaluate(OVERLAY)
 
-    async def focused(self) -> dict:
+    async def focused(self) -> dict[str, Any]:
         """The focused element: tag, class, label, the window it is in, box."""
         return await self.page.evaluate(FOCUSED)
 
@@ -586,7 +586,7 @@ class Review:
         steps: int = 15,
         mods: int = 0,
         hold: float = 0.3,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Press at a, glide to b, wait, release. Returns the overlay seen just before release."""
         await self.hold(a, mods=mods)
         seen = await self.probe(*b, steps=steps, mods=mods, wait=hold)
@@ -604,7 +604,7 @@ class Review:
 
     async def probe(
         self, x: float, y: float, *, steps: int = 6, mods: int = 0, wait: float = 0.35
-    ) -> dict:
+    ) -> dict[str, Any]:
         """While holding: glide to (x, y) and return the overlay there."""
         x0, y0 = self._at
         for n in range(1, steps + 1):

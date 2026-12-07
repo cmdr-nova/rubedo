@@ -28,7 +28,7 @@ import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
 from collections.abc import Awaitable, Callable
-from typing import cast
+from typing import Any, cast
 
 PYTHON = Path(__file__).resolve().parents[2] / "python"
 sys.path.insert(0, str(PYTHON))
@@ -211,7 +211,9 @@ OCCURRENCES: list[dict[str, object]] = [
 ]
 
 
-def batch(nonce: str = "n-1", events: list[dict[str, object]] | None = None) -> dict:
+def batch(
+    nonce: str = "n-1", events: list[dict[str, object]] | None = None
+) -> dict[str, object]:
     """One `mcp_event_batch` event frame, as the daemon posts it."""
     return {
         "type": "event",
@@ -281,8 +283,9 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(binding._FILTERS, {})
 
     def test_a_filter_that_is_not_callable_is_refused_before_the_daemon(self):
+        not_callable: Any = "specs"
         with self.assertRaises(TypeError):
-            run(self.events().set_filter("sub-1", cast(Callable, "specs")))
+            run(self.events().set_filter("sub-1", not_callable))
         self.assertEqual(self.stub.calls, [])
         self.assertEqual(binding._FILTERS, {})
 
@@ -310,7 +313,7 @@ class FilterTest(unittest.TestCase):
         self.assertNotIn("sub-1", binding._FILTERS)
 
     def test_setup_registers_the_batch_handler_that_setup_gave_a_host(self):
-        registered: dict[str, Callable[[dict], Awaitable[None]]] = {}
+        registered: dict[str, Callable[[dict[str, object]], Awaitable[None]]] = {}
         self.stub.answers["mcp.list"] = []
         self.stub.answers["editor_mcp.list"] = []
         api = Api(

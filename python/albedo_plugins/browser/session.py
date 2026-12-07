@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from typing import Never, SupportsIndex, TYPE_CHECKING, Unpack
+from typing import Never, SupportsIndex, TYPE_CHECKING, Unpack, override
 from urllib.parse import urlsplit, urlunsplit
 
 from . import hooks
@@ -303,6 +303,7 @@ class Browser:
     async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
+    @override
     def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise TypeError(
             "Live browsers cannot be saved; save endpoint and page.descriptor()."

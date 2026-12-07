@@ -32,7 +32,7 @@ import warnings
 import weakref
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from types import CodeType, FrameType, ModuleType
-from typing import NamedTuple, TypeVar, cast
+from typing import NamedTuple, TypeVar, cast, override
 
 import albedo_alarms
 import albedo_api
@@ -162,6 +162,7 @@ class Namespace(albedo_state.LazyNamespace):
         super().__init__(initial)
         self.protected: set[str] = set()
 
+    @override
     def __setitem__(self, key: str, value: object) -> None:
         if key in self.protected and value is not dict.get(self, key):
             raise albedo_shell.Refused(_cannot_assign_tool(key))
@@ -170,11 +171,13 @@ class Namespace(albedo_state.LazyNamespace):
         else:
             super().__setitem__(key, value)
 
+    @override
     def __delitem__(self, key: str) -> None:
         if key in self.protected:
             raise albedo_shell.Refused(_cannot_delete_tool(key))
         super().__delitem__(key)
 
+    @override
     def pop(self, key: object, *default: object) -> object:
         if isinstance(key, str) and key in self.protected:
             raise albedo_shell.Refused(_cannot_delete_tool(key))
@@ -183,6 +186,7 @@ class Namespace(albedo_state.LazyNamespace):
             self[name]
         return super().pop(name, *default)
 
+    @override
     def popitem(self) -> tuple[str, object]:
         for key in reversed(list(self)):
             if key not in self.protected:
@@ -191,20 +195,24 @@ class Namespace(albedo_state.LazyNamespace):
                 return key, value
         raise KeyError("popitem(): dictionary is empty")
 
+    @override
     def setdefault(self, key: str, default: object = None) -> object:
         if key in self:
             return self[key]
         self[key] = default
         return default
 
+    @override
     def update(self, *other: object, **kwargs: object) -> None:  # type: ignore[override]
         for key, value in dict(*other, **kwargs).items():
             self[key] = value
 
+    @override
     def __ior__(self, other: object) -> Namespace:  # type: ignore[override]
         self.update(other)
         return self
 
+    @override
     def clear(self) -> None:
         for key in list(self):
             if key not in self.protected and key not in INJECTED:
@@ -838,13 +846,15 @@ def retained(id: str) -> Capture:
     return capture
 
 
-READ_WATCHERS: dict[str, Callable[[], None] | weakref.WeakMethod] = {}
+READ_WATCHERS: dict[
+    str, Callable[[], None] | weakref.WeakMethod[Callable[[], None]]
+] = {}
 
 
 def watch_output(id: str, notify: Callable[[], None]) -> None:
     """Notify reads while the output is retained, without owning a bound method's job."""
 
-    def expired(reference: weakref.WeakMethod) -> None:
+    def expired(reference: weakref.WeakMethod[Callable[[], None]]) -> None:
         if READ_WATCHERS.get(id) is reference:
             READ_WATCHERS.pop(id, None)
 
@@ -897,7 +907,7 @@ class Output:
                 pass  # a plugin's bookkeeping must not fail the read
         return result
 
-    def list(self) -> albedo_api.ReadyList:
+    def list(self) -> albedo_api.ReadyList[dict[str, object]]:
         """Every retained channel: cells, background jobs, and 'native'.
 
         'native' holds bytes written to fd 1/2 while no cell was running; bytes a
@@ -910,18 +920,22 @@ class Output:
 
 
 class Stream(io.TextIOBase):
+    @override
     def writable(self) -> bool:
         return True
 
+    @override
     def write(self, text: str) -> int:
         with NATIVE_LOCK:  # bytes already in the pipe were written first and stay first
             _ = drain()
             (CELL.get() or NATIVE).write(text)
         return len(text)
 
+    @override
     def flush(self) -> None:
         pass
 
+    @override
     def fileno(self) -> int:
         return 1
 
@@ -1643,6 +1657,8 @@ async def evaluate(
     on_started: Callable[[], None] | None = None,
 ) -> object:
     ACTIVE_CAPTURES.add(cell_id)
+    prefix: CodeType | None = None
+    tree: ast.Module | None = None
     try:
         prefix, suffix, tree = compile_cell(source, "<albedo:" + cell_id + ">")
         remember_source(source, "<albedo:" + cell_id + ">")
@@ -1676,9 +1692,9 @@ async def evaluate(
             ),
             None,
         )
-        if "tree" in locals() and line is not None:
+        if tree is not None and line is not None:
             capture_definitions(source, tree, line)
-        if "prefix" not in locals():
+        if prefix is None:
             setattr(error, "_albedo_unstarted", True)
         if not hasattr(error, "_albedo_cell_id"):
             setattr(error, "_albedo_cell_id", cell_id)
@@ -1740,7 +1756,7 @@ class Cells:
         """Request cancellation of a running cell and suppress its completion wake."""
         return cancel_cell(id, quiet=False)
 
-    async def list(self, limit: int = 20) -> albedo_api.ReadyList:
+    async def list(self, limit: int = 20) -> albedo_api.ReadyList[albedo_api.Record]:
         """This session's cells, newest first: id, status, parent, and first line.
         Unlike output.list(), it reaches cells whose output has rolled out."""
         cells = cast(
@@ -2200,12 +2216,13 @@ async def _owner_args(value: object) -> object:
             return decode(value)
         if set(value) == {"__dict__"} and isinstance(value["__dict__"], list):
             # A dict whose keys JSON cannot hold, or shaped like a marker.
-            pairs = cast(list[object], value["__dict__"])
-            if not all(isinstance(pair, list) and len(pair) == 2 for pair in pairs):
-                raise ValueError("invalid owner dict argument")
+            entries: list[tuple[object, object]] = []
+            for pair in value["__dict__"]:
+                if not isinstance(pair, list) or len(pair) != 2:
+                    raise ValueError("invalid owner dict argument")
+                entries.append((pair[0], pair[1]))
             return {
-                await _owner_args(key): await _owner_args(item)
-                for key, item in cast(list[list[object]], pairs)
+                await _owner_args(key): await _owner_args(item) for key, item in entries
             }
         return {key: await _owner_args(item) for key, item in value.items()}
     if isinstance(value, list):
@@ -3453,12 +3470,14 @@ class Bindings(ModuleType):
         super().__init__("albedo", "The tool bindings every cell already has.")
         self.bindings = bindings
 
+    @override
     def __getattr__(self, name: str) -> object:
         try:
             return self.bindings[name]
         except KeyError:
             raise AttributeError(f"albedo has no binding {name!r}") from None
 
+    @override
     def __dir__(self) -> list[str]:
         return sorted(self.bindings)
 
@@ -3468,9 +3487,11 @@ class CellMain(ModuleType):
     and `pickle` resolve cell definitions instead of the harness module."""
 
     @property
+    @override
     def __dict__(self) -> dict[str, object]:  # type: ignore[override]
         return NAMESPACE
 
+    @override
     def __getattr__(self, name: str) -> object:
         try:
             return NAMESPACE[name]
@@ -3479,9 +3500,11 @@ class CellMain(ModuleType):
                 f"module '__main__' has no attribute {name!r}"
             ) from None
 
+    @override
     def __setattr__(self, name: str, value: object) -> None:
         NAMESPACE[name] = value
 
+    @override
     def __delattr__(self, name: str) -> None:
         try:
             del NAMESPACE[name]
@@ -3490,6 +3513,7 @@ class CellMain(ModuleType):
                 f"module '__main__' has no attribute {name!r}"
             ) from None
 
+    @override
     def __dir__(self) -> list[str]:
         return sorted(NAMESPACE)
 

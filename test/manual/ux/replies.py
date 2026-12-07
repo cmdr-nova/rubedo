@@ -7,6 +7,8 @@ gets a short markdown answer.
     python3 e2e/fake_provider.py test/manual/ux/replies.py
 """
 
+from typing import Any
+
 from fake_provider import Reply, error, python, text
 
 MD = """## what i found
@@ -215,7 +217,7 @@ const safe = "code blocks still highlight and copy";
 """
 
 
-def last_user_text(request: dict) -> str:
+def last_user_text(request: dict[str, Any]) -> str:
     for message in reversed(request.get("messages", [])):
         if message.get("role") == "user":
             content = message.get("content")
@@ -227,7 +229,7 @@ def last_user_text(request: dict) -> str:
     return ""
 
 
-def script(request: dict) -> Reply:
+def script(request: dict[str, Any]) -> Reply:
     messages = request.get("messages", [])
     if messages and messages[-1].get("role") == "tool":
         return text("Done: the cell ran, its output is above.\n\n" + MD)

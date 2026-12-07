@@ -15,7 +15,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Never, SupportsIndex, Unpack
+from typing import TYPE_CHECKING, Any, Never, SupportsIndex, Unpack, override
 
 from . import _reported as reported
 from . import hooks, paths, pixels
@@ -1561,6 +1561,7 @@ class Page:
         await self._stop_tasks()
         self.browser._pages.pop(self.target_id, None)
 
+    @override
     def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise TypeError(
             "Live pages cannot be saved; save page.descriptor() and ordinary observations."

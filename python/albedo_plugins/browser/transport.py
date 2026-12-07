@@ -9,7 +9,7 @@ import math
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Never, SupportsIndex
+from typing import Any, Never, SupportsIndex, override
 
 from . import _ConnectionClosed as ConnectionClosed
 from . import _SimpleWebSocketClient as SimpleWebSocketClient
@@ -128,6 +128,7 @@ class Subscription:
         self._bytes = 0
         return result
 
+    @override
     def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise TypeError(
             "Live event subscriptions cannot be saved; drain them to ordinary data."
@@ -343,6 +344,7 @@ class Connection:
             self._reader.cancel()
             await asyncio.gather(self._reader, return_exceptions=True)
 
+    @override
     def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise TypeError(
             "A live CDP connection cannot be saved; save a reconnect descriptor."

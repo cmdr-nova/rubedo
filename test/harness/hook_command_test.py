@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from typing import Any
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,7 +60,7 @@ class Hook:
     def timeout(self) -> float:
         return 0.3 if self.kind == "slow" else 10
 
-    def expected(self, event: str) -> dict:
+    def expected(self, event: str) -> dict[str, Any]:
         """The verdict this one hook gives for `event`."""
 
         def failed(why):
@@ -119,11 +120,11 @@ groups = st.lists(
 )
 
 
-def run(config: object, event: str, subject: str, cwd: str) -> dict:
+def run(config: object, event: str, subject: str, cwd: str) -> dict[str, Any]:
     return run_bytes(json.dumps(config).encode(), event, subject, cwd)
 
 
-def run_bytes(config: bytes, event: str, subject: str, cwd: str) -> dict:
+def run_bytes(config: bytes, event: str, subject: str, cwd: str) -> dict[str, Any]:
     return json.loads(run_line(config, event, subject, cwd))
 
 

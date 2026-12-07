@@ -35,7 +35,7 @@ import tempfile
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
-from typing import NoReturn, NotRequired, TypedDict, TypeVar, cast
+from typing import NoReturn, NotRequired, TypedDict, TypeVar, cast, override
 
 import albedo_capture
 import albedo_direnv
@@ -178,6 +178,7 @@ class Command(asyncio.SubprocessProtocol):
         self.transport: asyncio.SubprocessTransport
         self.pid: int
 
+    @override
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = cast(asyncio.SubprocessTransport, transport)
         self.pid = self.transport.get_pid()
@@ -189,11 +190,13 @@ class Command(asyncio.SubprocessProtocol):
     def returncode(self) -> int | None:
         return self.transport.get_returncode()
 
+    @override
     def pipe_data_received(self, fd: int, data: bytes) -> None:
         # Capture is bounded and synchronous; no unbounded reader queue.
         self.capture.write_bytes(data)
         self.outlet.write(data)
 
+    @override
     def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
         if fd == 0:
             if self.feed is not None:
@@ -205,14 +208,17 @@ class Command(asyncio.SubprocessProtocol):
         if self.exited.done():
             self.transport.close()
 
+    @override
     def pause_writing(self) -> None:
         if self.feed is not None:
             self.feed.writer.outlet.hold(self.feed)
 
+    @override
     def resume_writing(self) -> None:
         if self.feed is not None:
             self.feed.writer.outlet.release(self.feed)
 
+    @override
     def process_exited(self) -> None:
         code = self.returncode
         assert code is not None
@@ -331,6 +337,7 @@ class PendingText:
             text = Text(text[key])
         return text
 
+    @override
     def __repr__(self) -> str:
         return "<job output not read yet: await job.text()>"
 
@@ -714,6 +721,7 @@ class Job(JobOutput):
         if host is not None and self._unreported:
             owe(self)
 
+    @override
     def _satisfied(self) -> None:
         notices.poke()
 
@@ -797,6 +805,7 @@ class Job(JobOutput):
             )
         return ending
 
+    @override
     def __repr__(self) -> str:
         return (
             f"Job(id={self.id!r}, exit_code={self.exit_code!r}, "
@@ -858,6 +867,7 @@ class Job(JobOutput):
         job.task.set_result(job)
         return job
 
+    @override
     def __reduce__(
         self,
     ) -> tuple[
@@ -923,6 +933,7 @@ class EndedJob:
 
     tail = head = read = save = _gone
 
+    @override
     def __repr__(self) -> str:
         return (
             f"EndedJob(id={self.id!r}, exit_code={self.exit_code!r}, "

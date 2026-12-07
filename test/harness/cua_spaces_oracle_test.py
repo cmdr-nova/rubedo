@@ -38,9 +38,9 @@ from albedo_plugins import cua_spaces as spaces  # noqa: E402
 from cua_spaces_support import FakeSpacesd  # noqa: E402
 
 
-def _fixture() -> dict:
+def _fixture() -> dict[str, Any]:
     """cua_spaces_schema.jsonl as {methods, messages, enums}."""
-    out: dict = {"methods": {}, "messages": {}, "enums": {}}
+    out: dict[str, Any] = {"methods": {}, "messages": {}, "enums": {}}
     for line in (
         Path(__file__).with_name("cua_spaces_schema.jsonl").read_text().splitlines()
     ):
@@ -82,11 +82,11 @@ DURATION, TIMESTAMP = ".google.protobuf.Duration", ".google.protobuf.Timestamp"
 UNARY = [m for m in FIXTURE["methods"] if m != "ProcessService/StartProcess"]
 
 
-def _fields(type_name: str) -> list[list]:
+def _fields(type_name: str) -> list[list[Any]]:
     return FIXTURE["messages"][type_name]["fields"]
 
 
-def _scalar(field: list) -> st.SearchStrategy:
+def _scalar(field: list[Any]) -> st.SearchStrategy:
     kind = field[TYPE]
     if kind in RANGES:
         return st.integers(*RANGES[kind])
@@ -104,7 +104,7 @@ def _scalar(field: list) -> st.SearchStrategy:
     }[kind]
 
 
-def _value(field: list, depth: int) -> st.SearchStrategy | None:
+def _value(field: list[Any], depth: int) -> st.SearchStrategy | None:
     """A strategy for one value of field (lists and maps included), or None to leave it out."""
     if field[TYPE] != spaces.MESSAGE:
         single = _scalar(field)
@@ -136,9 +136,9 @@ def message(type_name: str, depth: int = 2) -> st.SearchStrategy:
     """Dicts of type_name with at most one member of each oneof."""
 
     @st.composite
-    def build(draw: st.DrawFn) -> dict:
-        out: dict = {}
-        groups: dict[str, list] = {}
+    def build(draw: st.DrawFn) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        groups: dict[str, list[list[Any]]] = {}
         for field in _fields(type_name):
             if field[ONEOF]:
                 groups.setdefault(field[ONEOF], []).append(field)
@@ -155,16 +155,16 @@ def message(type_name: str, depth: int = 2) -> st.SearchStrategy:
     return build()
 
 
-def _json_name(field: list) -> str:
+def _json_name(field: list[Any]) -> str:
     return field[JSON_NAME] or field[NAME]
 
 
-def _rfc3339(value: dict) -> str:
+def _rfc3339(value: dict[str, Any]) -> str:
     moment = datetime.datetime.fromtimestamp(value.get("seconds", 0), datetime.UTC)
     return moment.strftime("%Y-%m-%dT%H:%M:%S") + f".{value.get('nanos', 0):09d}Z"
 
 
-def _timestamp(text: str) -> dict:
+def _timestamp(text: str) -> dict[str, int]:
     """An RFC 3339 time (any offset, up to nine fraction digits) as seconds and nanos."""
     found = re.fullmatch(r"(.{19})(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)", text)
     assert found, text
@@ -178,11 +178,11 @@ def _timestamp(text: str) -> dict:
     }
 
 
-def to_json(type_name: str, value: dict) -> dict:
+def to_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
     """value in proto3 JSON, what the SDK's call_json takes."""
     fields = {f[NAME]: f for f in _fields(type_name)}
 
-    def one(field: list, item):
+    def one(field: list[Any], item):
         kind = field[TYPE]
         if kind == spaces.MESSAGE:
             if field[TYPE_NAME] == DURATION:
@@ -211,13 +211,13 @@ def to_json(type_name: str, value: dict) -> dict:
     return out
 
 
-def from_json(type_name: str, value: dict) -> dict:
+def from_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
     """The SDK's proto3 JSON back in the binding's dict form."""
     fields = {_json_name(f): f for f in _fields(type_name)} | {
         f[NAME]: f for f in _fields(type_name)
     }
 
-    def one(field: list, item):
+    def one(field: list[Any], item):
         kind = field[TYPE]
         if kind == spaces.MESSAGE:
             if field[TYPE_NAME] == DURATION:
@@ -252,7 +252,7 @@ def from_json(type_name: str, value: dict) -> dict:
     return out
 
 
-def normal(type_name: str, value: dict) -> dict:
+def normal(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
     """value without implicit-presence defaults, floats at their wire precision."""
     out = {}
     for field in _fields(type_name):
@@ -261,7 +261,7 @@ def normal(type_name: str, value: dict) -> dict:
         item = value[field[NAME]]
         entry = FIXTURE["messages"].get(field[TYPE_NAME], {})
 
-        def one(f: list, x):
+        def one(f: list[Any], x):
             if f[TYPE] == spaces.MESSAGE:
                 return normal(f[TYPE_NAME], x)
             if f[TYPE] == spaces.FLOAT:
@@ -355,7 +355,7 @@ class SdkOracleTest(unittest.TestCase):
         cls.worker.wait(10)
         cls.server.close()
 
-    def ask(self, **request: object) -> dict:
+    def ask(self, **request: object) -> dict[str, Any]:
         self.to_worker.write(json.dumps(request) + "\n")
         self.to_worker.flush()
         line = self.from_worker.readline()

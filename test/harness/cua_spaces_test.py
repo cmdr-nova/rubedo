@@ -18,6 +18,7 @@ import sys
 import unittest
 import warnings
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -168,7 +169,9 @@ def _leb128(value: int) -> bytes:
 class CodecTest(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(150))
     @given(_message(2))
-    def test_every_field_type_survives_a_round_trip(self, value: dict) -> None:
+    def test_every_field_type_survives_a_round_trip(
+        self, value: dict[str, Any]
+    ) -> None:
         encoded = SCHEMA.encode(T + "All", value)
         self.assertEqual(SCHEMA.decode(T + "All", encoded), value)
 
@@ -343,7 +346,7 @@ class _Lost:
 class _Scripted(spaces.Endpoint):
     """An endpoint whose connections are the given channels, in order."""
 
-    def __init__(self, channels: list) -> None:
+    def __init__(self, channels: list[Any]) -> None:
         super().__init__("http://127.0.0.1:9", None)
         self.channels, self.opened = channels, 0
 

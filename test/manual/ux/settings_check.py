@@ -16,6 +16,7 @@ its settings. From an albedo kernel after building the client::
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import kit
 
@@ -60,7 +61,7 @@ async def check(ui: kit.Review) -> None:
             group,
         )
 
-    async def patch(group: str, value: dict) -> None:
+    async def patch(group: str, value: dict[str, Any]) -> None:
         result = await ui.js(
             """async (group, value) => {
               const url = '/api/settings/' + group;

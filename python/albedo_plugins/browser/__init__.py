@@ -16,7 +16,7 @@ from __future__ import annotations
 import importlib
 import sys
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import albedo_trace
 
@@ -120,9 +120,11 @@ class BrowserApi:
             raise AttributeError(name)
         return __getattr__(name)
 
+    @override
     def __dir__(self) -> list[str]:
         return [*super().__dir__(), *self._METHODS]
 
+    @override
     def __repr__(self) -> str:
         return "<browser api: spawn(), connect(), render(), find(), one()>"
 

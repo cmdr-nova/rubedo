@@ -4,11 +4,12 @@ Run ``await check(ui)`` with a fresh seeded Review from kit.py.
 """
 
 import json
+from typing import Any
 
 from kit import Review, tools
 
 
-async def check(ui: Review) -> dict:
+async def check(ui: Review) -> dict[str, Any]:
     async def api(path: str, body=None, *, method="GET", headers=None):
         media = (
             "application/merge-patch+json" if method == "PATCH" else "application/json"

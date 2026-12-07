@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TypedDict, cast
+from typing import TypedDict, cast, override
 
 import albedo_hook as hook
 import albedo_trace
@@ -14,6 +14,7 @@ class WebSearch(Record):
     answer: str
     sources: list[Record]
 
+    @override
     def __str__(self) -> str:
         lines = [self.answer, ""] if self.answer else []
         for index, source in enumerate(self.sources, 1):

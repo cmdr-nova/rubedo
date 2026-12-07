@@ -187,9 +187,12 @@ class _Declarations:
             yield token, entry
 
 
-def declarations() -> tuple[dict[str, list], dict[str, list]]:
-    tables: dict[str, list] = {}
-    excluded: dict[str, list] = {}
+def declarations() -> tuple[
+    dict[str, list[tuple[int, str, str]]],
+    dict[str, list[tuple[str, str]]],
+]:
+    tables: dict[str, list[tuple[int, str, str]]] = {}
+    excluded: dict[str, list[tuple[str, str]]] = {}
     for path in gleam_sources():
         if path == _TYPES:
             continue

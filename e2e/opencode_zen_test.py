@@ -8,6 +8,7 @@ client adds, and the usage the session records meet only in the running daemon.
 import json
 import unittest
 from contextlib import closing
+from typing import Any
 
 from harness import Albedo, Provider, Reply, text
 
@@ -17,7 +18,7 @@ class OpencodeZenTests(unittest.TestCase):
         # OpenCode's cost fields, which both routes carry in their own usage.
         billing: dict[str, object] = {}
 
-        def script(request: dict) -> Reply:
+        def script(request: dict[str, Any]) -> Reply:
             if request["model"].startswith("muse-spark-"):
                 return text(
                     "ok", usage={"input_tokens": 10, "output_tokens": 20, **billing}

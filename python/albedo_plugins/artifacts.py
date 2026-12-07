@@ -14,7 +14,7 @@ import hashlib
 import json
 import os
 import re
-from typing import TypedDict, cast
+from typing import Any, TypedDict, cast
 
 import albedo_trace
 from albedo_api import Host, HostError, PythonApi, Record, scoped_host
@@ -140,7 +140,9 @@ def _cell() -> str | None:
 
 
 async def _save(arguments: dict[str, object]) -> Artifact:
-    saved = cast(dict, await host("artifacts.save", {**arguments, "cell": _cell()}))
+    saved = cast(
+        dict[str, Any], await host("artifacts.save", {**arguments, "cell": _cell()})
+    )
     artifact = Artifact(saved["artifact"])
     albedo_trace.artifact(artifact.id, artifact.version, artifact.title)
     return artifact
@@ -247,12 +249,17 @@ class Artifacts:
         items = await host(
             "artifacts.list", {"limit": limit, "current": session == "current"}
         )
-        return [Artifact(item) for item in cast(builtins.list[dict], items)]
+        return [
+            Artifact(item) for item in cast(builtins.list[dict[str, object]], items)
+        ]
 
     async def get(self, id: str, version: int | None = None) -> Artifact:
         """One version (the latest by default), with files as {path: size}."""
         return Artifact(
-            cast(dict, await host("artifacts.get", {"id": id, "version": version}))
+            cast(
+                dict[str, object],
+                await host("artifacts.get", {"id": id, "version": version}),
+            )
         )
 
     async def read(
@@ -260,7 +267,7 @@ class Artifacts:
     ) -> str | bytes:
         """One file of a version, the entry page by default: str for text, bytes otherwise."""
         reply = cast(
-            dict,
+            dict[str, Any],
             await host("artifacts.read", {"id": id, "path": path, "version": version}),
         )
         data = base64.b64decode(reply["data"])
@@ -271,7 +278,7 @@ class Artifacts:
 
     async def state(self, id: str) -> dict[str, str]:
         """What the page saved in its localStorage."""
-        reply = cast(dict, await host("artifacts.state", {"id": id}))
+        reply = cast(dict[str, Any], await host("artifacts.state", {"id": id}))
         return cast(dict[str, str], json.loads(reply["state"]))
 
     async def errors(self, id: str) -> builtins.list[Record]:
@@ -279,7 +286,8 @@ class Artifacts:
         return [
             Record(item)
             for item in cast(
-                builtins.list[dict], await host("artifacts.errors", {"id": id})
+                builtins.list[dict[str, object]],
+                await host("artifacts.errors", {"id": id}),
             )
         ]
 
@@ -289,7 +297,8 @@ class Artifacts:
         Without a version it is the `latest/` address, which follows updates.
         """
         reply = cast(
-            dict, await host("artifacts.frame", {"id": id, "version": version})
+            dict[str, Any],
+            await host("artifacts.frame", {"id": id, "version": version}),
         )
         try:
             origin = cast(str, await host("artifacts.web_origin", {}))

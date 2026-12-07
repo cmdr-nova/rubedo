@@ -17,6 +17,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -90,10 +91,10 @@ async def main(address: str) -> None:
     for method in USED:
         await endpoint.method(method)
     describe = _descriptor_schema()
-    messages: dict[str, dict] = {}
+    messages: dict[str, dict[str, Any]] = {}
     enums: dict[str, dict[str, int]] = {}
 
-    def walk(scope: str, message: dict) -> None:
+    def walk(scope: str, message: dict[str, Any]) -> None:
         name = f"{scope}.{message['name']}"
         oneofs = [o["name"] for o in message.get("oneof_decl", [])]
         fields = []
@@ -139,7 +140,7 @@ async def main(address: str) -> None:
         ]
         for m in USED
     }
-    kept: dict[str, dict] = {}
+    kept: dict[str, dict[str, Any]] = {}
     todo = [t for pair in methods.values() for t in pair]
     while todo:
         name = todo.pop()

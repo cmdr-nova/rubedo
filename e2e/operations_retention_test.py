@@ -260,6 +260,7 @@ class OperationRetentionTests(InputScenario):
             self.assertGreater(marker[0][1], 0)
         self.assertEqual(len(self.users(session)), 1)
         self.assertEqual(len(self.provider.requests), 2)
+        kernel = None
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             with self.app.api(f"/sessions/{session}?tail=0") as response:

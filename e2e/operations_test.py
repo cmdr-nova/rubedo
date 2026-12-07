@@ -63,6 +63,7 @@ class InputScenario(unittest.TestCase):
             database.executemany("DELETE FROM mail WHERE id=?", [(id,) for id in ids])
 
     def committed(self, session, input_id):
+        receipt = None
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             receipt = self.receipt(session, input_id)

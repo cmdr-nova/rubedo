@@ -23,6 +23,7 @@ import threading
 import time
 import unittest
 import urllib.error
+from typing import Any
 
 from _imagegen_support import png
 from fake_provider import error
@@ -149,14 +150,14 @@ touch "$tools/finished"
 """
 
 
-def answered(request: dict) -> bool:
+def answered(request: dict[str, Any]) -> bool:
     """Whether the request carries a tool result, on the Gemini or Messages wire."""
     return "functionResponse" in json.dumps(request) or '"tool_result"' in json.dumps(
         request
     )
 
 
-def asking(provider: Provider, words: str) -> list[dict]:
+def asking(provider: Provider, words: str) -> list[dict[str, Any]]:
     """The requests whose conversation holds `words`."""
     return [
         request["request"]
@@ -165,7 +166,7 @@ def asking(provider: Provider, words: str) -> list[dict]:
     ]
 
 
-def inline_parts(request: dict) -> list[dict]:
+def inline_parts(request: dict[str, Any]) -> list[dict[str, Any]]:
     """Every Gemini part of a request that carries inline data."""
     return [
         part
@@ -175,7 +176,7 @@ def inline_parts(request: dict) -> list[dict]:
     ]
 
 
-def inline(request: dict) -> list[tuple[str, str]]:
+def inline(request: dict[str, Any]) -> list[tuple[str, str]]:
     """Every Gemini inline part of a request, as (MIME type, base64)."""
     return [
         (part["inlineData"]["mimeType"], part["inlineData"]["data"])
@@ -294,19 +295,23 @@ class MediaInputTests(unittest.TestCase):
             call().close()
         return refused.exception.code, json.load(refused.exception)["code"]
 
-    def problem(self, call) -> dict:
+    def problem(self, call) -> dict[str, Any]:
         with self.assertRaises(urllib.error.HTTPError) as refused:
             call().close()
         return {"status": refused.exception.code, **json.load(refused.exception)}
 
     def edit_queued(
-        self, app: Albedo, provider: Provider, session: str, images: list[dict]
-    ) -> dict:
+        self,
+        app: Albedo,
+        provider: Provider,
+        session: str,
+        images: list[dict[str, Any]],
+    ) -> dict[str, Any]:
         """The problem refusing an edit that puts `images` in a message waiting
         behind a running turn."""
         started, release = threading.Event(), threading.Event()
 
-        def hold(request: dict):
+        def hold(request: dict[str, Any]):
             started.set()
             release.wait(timeout=30)
             return text("ok")
@@ -332,7 +337,7 @@ class MediaInputTests(unittest.TestCase):
             release.set()
             app.idle(session)
 
-    def media(self, app: Albedo, session: str) -> dict:
+    def media(self, app: Albedo, session: str) -> dict[str, Any]:
         with app.api(f"/sessions/{session}/media") as response:
             return json.load(response)
 
@@ -666,7 +671,7 @@ class MediaInputTests(unittest.TestCase):
         with sqlite3.connect(app.home / "albedo.sqlite") as db:
             self.assertEqual(db.execute(copies).fetchall(), [])
 
-    def facts(self, app: Albedo, *entries: dict) -> None:
+    def facts(self, app: Albedo, *entries: dict[str, Any]) -> None:
         """A local model-facts.json of `entries`, gone once the test ends."""
         path = app.home / "model-facts.json"
         path.write_text(json.dumps({"entries": list(entries)}))
@@ -1095,7 +1100,7 @@ class MediaInputTests(unittest.TestCase):
             json.dumps(asking(provider, "on chat")[-1]),
         )
 
-    def cell_results(self, request: dict) -> list[dict]:
+    def cell_results(self, request: dict[str, Any]) -> list[dict[str, Any]]:
         return [
             cell_result(part["functionResponse"]["response"]["output"])
             for content in request["contents"]
@@ -1413,7 +1418,7 @@ class MediaInputTests(unittest.TestCase):
         started, release = threading.Event(), threading.Event()
         attempts = []
 
-        def script(request: dict):
+        def script(request: dict[str, Any]):
             attempts.append(request)
             if len(attempts) == 1:
                 started.set()

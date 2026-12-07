@@ -96,7 +96,7 @@ class KernelEventsTest(unittest.TestCase):
         self.assertEqual(done["status"], "ok", done)
         [saved] = [a for m, a in self.calls if m == "mcp_events.set_filter"]
         self.assertEqual(
-            cast(dict, saved)["source"],
+            cast(dict[str, object], saved)["source"],
             "def specs(event):\n    return event.data.get('folder') == 'specs'\n",
         )
 
@@ -165,7 +165,9 @@ class KernelEventsTest(unittest.TestCase):
         [reported] = [
             args for method, args in self.calls if method == "mcp_events.filter_lost"
         ]
-        self.assertIn("timed out", cast(str, cast(dict, reported)["reason"]))
+        self.assertIn(
+            "timed out", cast(str, cast(dict[str, object], reported)["reason"])
+        )
 
     def test_a_late_deadline_cancel_does_not_cancel_the_next_await(self):
         done = self.kernel.execute(

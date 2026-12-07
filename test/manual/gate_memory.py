@@ -105,12 +105,14 @@ def home(pid: str) -> str:
     return found[len(DAEMON_MARK) :].decode(errors="replace")
 
 
-def processes(with_pss: bool) -> tuple[dict[str, dict[str, int]], list[list]]:
+def processes(
+    with_pss: bool,
+) -> tuple[dict[str, dict[str, int]], list[list[int | str]]]:
     """Return RSS and PSS by kind for the processes in this cgroup, and
     [pid, ppid, kind, ALBEDO_HOME, rss, cwd, argv] for each kernel and test
     daemon."""
     totals: dict[str, dict[str, int]] = {}
-    detail: list[list] = []
+    detail: list[list[int | str]] = []
     me = str(os.getpid())
     own = Path("/proc/self/cgroup").read_text()
     for pid in os.listdir("/proc"):

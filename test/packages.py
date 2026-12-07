@@ -58,6 +58,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = (ROOT / "packages", ROOT / "extensions")
@@ -159,8 +160,8 @@ class Project:
     """A gleam.toml and, when it has one, its manifest."""
 
     dir: Path
-    config: dict
-    manifest: dict | None
+    config: dict[str, Any]
+    manifest: dict[str, Any] | None
 
     @property
     def name(self) -> str:
@@ -183,7 +184,7 @@ class Project:
                 )
         return found
 
-    def locked(self) -> dict[str, dict]:
+    def locked(self) -> dict[str, dict[str, Any]]:
         assert self.manifest is not None
         return {entry["name"]: entry for entry in self.manifest.get("packages", [])}
 
@@ -316,7 +317,9 @@ def closure_of(workspace: Workspace, package: Project, errors: list[str]) -> Clo
     return closure
 
 
-def normalized_requirements(project: Project, table: dict) -> dict[str, tuple]:
+def normalized_requirements(
+    project: Project, table: dict[str, Any]
+) -> dict[str, tuple[object, ...]]:
     found = {}
     for name, spec in table.items():
         if isinstance(spec, str):
@@ -612,7 +615,7 @@ class Plan:
     workspace_deps: set[str]
 
 
-def app_dir(entry: dict) -> str:
+def app_dir(entry: dict[str, Any]) -> str:
     """The directory under build/dev/erlang a locked package compiles into."""
     return entry.get("otp_app") or entry["name"]
 
@@ -886,7 +889,7 @@ def build_all(
             print(f"skip    {name} (no test/)")
     jobs = int(os.environ.get("ALBEDO_TEST_BUILD_JOBS") or min(8, os.cpu_count() or 1))
     finished: dict[str, bool] = {}
-    running: dict[Future, tuple[str, float]] = {}
+    running: dict[Future[tuple[bool, str]], tuple[str, float]] = {}
     ok = True
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         while todo or running:

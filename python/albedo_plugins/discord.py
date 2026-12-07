@@ -127,7 +127,7 @@ class Discord:
             "discord.history",
             {"channel": channel, "limit": limit, "before": written(before)},
         )
-        return [Record(item) for item in cast(builtins.list[dict], items)]
+        return [Record(item) for item in cast(builtins.list[dict[str, object]], items)]
 
     async def show_media(self, ref: str, *, fps: float | None = None) -> Text:
         """Attach one Discord media ref to the running cell's result, without
@@ -180,7 +180,7 @@ class Discord:
     async def channels(self) -> builtins.list[Record]:
         """Channels the bot sees: handle, name, guild, delivery, mentions_only."""
         items = await host("discord.channels", {})
-        return [Record(item) for item in cast(builtins.list[dict], items)]
+        return [Record(item) for item in cast(builtins.list[dict[str, object]], items)]
 
     async def status(self) -> Record:
         """The bot's name, state, detail, user, owner and invite_url."""

@@ -20,7 +20,7 @@ from collections.abc import Awaitable, Callable, Generator, Iterator
 from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path, PurePosixPath
-from typing import Generic, NoReturn, Sequence, TypeVar, cast
+from typing import Generic, NoReturn, Sequence, TypeVar, cast, override
 
 import albedo_hook as hook
 import albedo_trace
@@ -54,6 +54,7 @@ class Match:
     text: str
     context: bool = False
 
+    @override
     def __str__(self) -> str:
         mark = "-" if self.context else ":"
         return f"{self.path}{mark}{self.line}{mark} {self.text}"
@@ -106,6 +107,7 @@ class Search(Generic[Result]):
             f"use `await {self._call}(...)` to get its {self._result}"
         )
 
+    @override
     def __repr__(self) -> str:
         return f"<{self._call}(...) has not run: use `await {self._call}(...)` for its {self._result}>"
 

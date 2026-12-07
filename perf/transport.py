@@ -16,7 +16,7 @@ import socket
 import socketserver
 import threading
 from urllib.parse import urlsplit
-from typing import Any
+from typing import Any, override
 from safety import SecretScanner
 
 
@@ -29,6 +29,7 @@ class TCPProxy:
         owner = self
 
         class Handler(socketserver.BaseRequestHandler):
+            @override
             def handle(self):
                 row: dict[str, Any] = {"sent": 0, "received": 0}
                 owner.rows.append(row)
@@ -154,6 +155,7 @@ class Recordings:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
+            @override
             def log_message(self, format, *args):
                 pass
 

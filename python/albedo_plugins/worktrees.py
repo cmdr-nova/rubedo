@@ -56,12 +56,16 @@ class Worktrees:
         arguments = _arguments(
             name=name, revision=revision, branch=branch, kind=kind, cwd=_cwd(cwd)
         )
-        return _worktree(cast(dict, await host("worktrees.create", arguments)))
+        return _worktree(
+            cast(dict[str, object], await host("worktrees.create", arguments))
+        )
 
     async def get(self, target: Worktree | str, *, cwd: str | None = None) -> Worktree:
         """The worktree with this id, name, or path; a Worktree is looked up afresh."""
         arguments = _arguments(target=_target(target), cwd=_cwd(cwd))
-        return _worktree(cast(dict, await host("worktrees.get", arguments)))
+        return _worktree(
+            cast(dict[str, object], await host("worktrees.get", arguments))
+        )
 
     async def query(
         self,
@@ -98,12 +102,12 @@ class Worktrees:
                     'session is "self", "parent", a name, a session id, or an agent handle'
                 )
             arguments["to"] = target.strip()
-        raw = cast(dict, await host("worktrees.list", arguments))
-        sessions = cast(dict, raw.get("sessions") or {})
+        raw = cast(dict[str, object], await host("worktrees.list", arguments))
+        sessions = cast(dict[str, dict[str, object]], raw.get("sessions") or {})
         needle = query.casefold()
         wanted = None if kind is None else kind.casefold()
         matched = []
-        for item in cast(list, raw["worktrees"]):
+        for item in cast(list[dict[str, object]], raw["worktrees"]):
             wt = _worktree(item)
             owner = str(sessions.get(wt.session or "", {}).get("name", ""))
             if wanted is not None and wt.kind.casefold() != wanted:

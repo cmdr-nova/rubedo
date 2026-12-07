@@ -11,7 +11,7 @@ import re
 import time
 from collections.abc import Callable
 from contextlib import closing
-from typing import cast
+from typing import Any, cast
 
 from albedo_api import PythonApi, Text
 from albedo_file_values import Rows
@@ -48,7 +48,7 @@ class Memory:
     def _documents(self) -> tuple[list[tuple[str, str]], bool]:
         """(name, text) for every memory and journal file this workspace
         reads; a linked workspace's names lead with it."""
-        answer = cast(dict, self._host("memory.documents", {}))
+        answer = cast(dict[str, Any], self._host("memory.documents", {}))
         named = [
             (
                 document["path"]

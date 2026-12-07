@@ -15,6 +15,7 @@ from pathlib import Path
 import shutil
 import struct
 import sys
+from typing import Any
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -85,24 +86,26 @@ class Viewer:
         frame = await asyncio.wait_for(self.process.stdout.readexactly(length), seconds)
         return frame[0], frame[1:]
 
-    async def text(self, seconds: float = READ_SECONDS) -> dict:
+    async def text(self, seconds: float = READ_SECONDS) -> dict[str, Any]:
         kind, payload = await self.read(seconds)
         self.test.assertEqual(kind, FRAME_TEXT, payload)
         return json.loads(payload)
 
-    async def binary(self, seconds: float = READ_SECONDS) -> tuple[dict, bytes]:
+    async def binary(
+        self, seconds: float = READ_SECONDS
+    ) -> tuple[dict[str, Any], bytes]:
         kind, payload = await self.read(seconds)
         self.test.assertEqual(kind, FRAME_BINARY, payload[:80])
         (size,) = struct.unpack("!I", payload[:4])
         return json.loads(payload[4 : 4 + size]), payload[4 + size :]
 
-    async def send(self, message: dict) -> None:
+    async def send(self, message: dict[str, Any]) -> None:
         assert self.process is not None and self.process.stdin is not None
         payload = json.dumps(message).encode()
         self.process.stdin.write(struct.pack("!I", len(payload)) + payload)
         await self.process.stdin.drain()
 
-    async def frame_for(self, target: str) -> tuple[dict, bytes]:
+    async def frame_for(self, target: str) -> tuple[dict[str, Any], bytes]:
         """The next frame of `target`, acking the frames of any other page."""
         while True:
             meta, jpeg = await self.binary()
@@ -110,7 +113,7 @@ class Viewer:
             if meta["target"] == target:
                 return meta, jpeg
 
-    async def message(self, done) -> dict:
+    async def message(self, done) -> dict[str, Any]:
         """The next text message `done` accepts, acking any frame before it."""
         while True:
             frame = await self.read()

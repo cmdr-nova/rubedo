@@ -35,7 +35,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import cast
+from typing import Any, cast
 
 SESSION = "fake-session-1"
 MODERN = "2026-07-28"
@@ -140,7 +140,7 @@ class Server(ThreadingHTTPServer):
         self.expire_next_call = threading.Event()
 
     @property
-    def capabilities(self) -> dict:
+    def capabilities(self) -> dict[str, Any]:
         return {
             **({"tools": {"listChanged": True}} if self.tools else {}),
             **({"resources": {}} if self.resources is not None else {}),

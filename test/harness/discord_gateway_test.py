@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import Any
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -47,8 +48,8 @@ class BotProcess:
             env=env,
             text=True,
         )
-        self.lines: queue.Queue[dict] = queue.Queue()
-        self.seen: list[dict] = []
+        self.lines: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.seen: list[dict[str, Any]] = []
         self.next_id = 0
         threading.Thread(target=self._pump, daemon=True).start()
 
@@ -57,7 +58,7 @@ class BotProcess:
         for line in self.proc.stdout:
             self.lines.put(json.loads(line))
 
-    def take(self, match, timeout: float = 10) -> dict:
+    def take(self, match, timeout: float = 10) -> dict[str, Any]:
         """The first line (new or already seen) satisfying `match`."""
         for line in self.seen:
             if match(line):
@@ -73,10 +74,10 @@ class BotProcess:
                 return line
             self.seen.append(line)
 
-    def online(self) -> dict:
+    def online(self) -> dict[str, Any]:
         return self.take(lambda x: x["type"] == "status" and x["state"] == "online")
 
-    def ask(self, op: str, **fields) -> dict:
+    def ask(self, op: str, **fields) -> dict[str, Any]:
         self.next_id += 1
         assert self.proc.stdin is not None
         request = {"id": self.next_id, "op": op, **fields}
@@ -84,7 +85,7 @@ class BotProcess:
         self.proc.stdin.flush()
         return self.take(lambda x: x["type"] == "reply" and x["id"] == self.next_id)
 
-    def message(self, backfill: bool = False) -> dict:
+    def message(self, backfill: bool = False) -> dict[str, Any]:
         line = self.take(lambda x: x["type"] == "message" and x["backfill"] == backfill)
         return line["message"]
 

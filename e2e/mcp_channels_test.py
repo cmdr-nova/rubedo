@@ -87,10 +87,13 @@ class McpChannelTests(unittest.TestCase):
         before = len(self.provider.requests)
         self.app.prompt(session, "run: the next cell").close()
         self.app.idle(session, timeout=60)
+        output = None
         for entry in self.provider.requests[before:]:
             for item in entry["request"]["input"]:
                 if item.get("type") == "function_call_output":
                     output = item["output"]
+        if output is None:
+            self.fail("no function_call_output recorded for cell")
         return cell_output(output)
 
     def status(self):

@@ -17,6 +17,7 @@ import subprocess
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 import albedo_memory
 import albedo_proc
@@ -121,7 +122,7 @@ def locality(cwd: str) -> str:
     return "" if cwd.startswith("/") or ":" not in cwd else cwd.split(":", 1)[0]
 
 
-def _jobs(owner: dict, own_jobs: dict[str, int]) -> dict[str, dict]:
+def _jobs(owner: dict[str, Any], own_jobs: dict[str, int]) -> dict[str, dict[str, Any]]:
     """The job groups a session's kernel reported, by job id. The calling
     kernel's own live jobs win: the daemon may not have heard of one yet."""
     kernel = owner.get("kernel") or {}
@@ -145,11 +146,11 @@ def _left_group(members: list[Row], groups: dict[int, int], pgid: int) -> bool:
 
 
 def attribute(
-    owners: list[dict],
+    owners: list[dict[str, Any]],
     rows: list[Row],
     own_id: str,
     own_jobs: dict[str, int],
-) -> dict[str, list[dict]]:
+) -> dict[str, list[dict[str, Any]]]:
     """Each session's live processes by session id. A process is a session's
     when it is in the group of one of its jobs or its kernel, or descends from
     one that is. A process that a job's member left the group still parents
@@ -191,7 +192,7 @@ def attribute(
             if child.pid not in owner_of and child.pid not in excluded:
                 owner_of[child.pid] = owner_of[pid]
                 queue.append(child.pid)
-    found: dict[str, list[dict]] = {}
+    found: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         if row.pid in owner_of:
             session, job = owner_of[row.pid]
@@ -201,7 +202,9 @@ def attribute(
     return found
 
 
-def _process(row: Row, session: str, job: str | None, fallback_cwd: str) -> dict:
+def _process(
+    row: Row, session: str, job: str | None, fallback_cwd: str
+) -> dict[str, Any]:
     rss = row.rss_kib * 1024
     memory = (
         albedo_memory.darwin_footprint(row.pid) if sys.platform == "darwin" else None
@@ -223,7 +226,7 @@ def _process(row: Row, session: str, job: str | None, fallback_cwd: str) -> dict
     }
 
 
-def totals(processes: list[dict]) -> dict[str, float | int]:
+def totals(processes: list[dict[str, Any]]) -> dict[str, float | int]:
     return {
         "process_count": len(processes),
         "cpu_percent": round(sum(p["cpu_percent"] for p in processes), 1),
@@ -232,7 +235,9 @@ def totals(processes: list[dict]) -> dict[str, float | int]:
     }
 
 
-def session_record(owner: dict, processes: list[dict]) -> dict:
+def session_record(
+    owner: dict[str, Any], processes: list[dict[str, Any]]
+) -> dict[str, Any]:
     total = totals(processes)
     return {
         "session": owner["id"],
@@ -253,7 +258,7 @@ local_job_groups: Callable[[], Awaitable[dict[str, int]]] = _no_jobs
 
 
 async def collect(
-    owners: list[dict], own_id: str, own_jobs: dict[str, int]
-) -> dict[str, list[dict]]:
+    owners: list[dict[str, Any]], own_id: str, own_jobs: dict[str, int]
+) -> dict[str, list[dict[str, Any]]]:
     rows = await asyncio.to_thread(sample)
     return attribute(owners, rows, own_id, own_jobs)

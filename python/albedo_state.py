@@ -14,7 +14,7 @@ import sys
 import tempfile
 import types
 from collections.abc import Callable, Iterator, KeysView
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol, cast, override
 
 if TYPE_CHECKING:
     import threading
@@ -355,6 +355,7 @@ class LazyNamespace(dict[str, object]):
             self.prepare_globals(value)
             return dict.__getitem__(self, name)
 
+    @override
     def __setitem__(self, name: str, value: object, /) -> None:
         if self.lock is None:
             super().__setitem__(name, value)
@@ -366,6 +367,7 @@ class LazyNamespace(dict[str, object]):
             super().__setitem__(name, value)
             self.prepare_globals(value)
 
+    @override
     def __delitem__(self, name: str, /) -> None:
         if self.lock is None:
             super().__delitem__(name)
@@ -377,34 +379,43 @@ class LazyNamespace(dict[str, object]):
             self.failures.pop(name, None)
             self.replayed.pop(name, None)
 
+    @override
     def __contains__(self, name: object) -> bool:
         return dict.__contains__(self, name) or name in self.pending
 
+    @override
     def keys(self) -> Any:
         return KeysView(self)
 
+    @override
     def __iter__(self) -> Iterator[str]:
         return iter(dict.fromkeys(dict.keys(self)) | dict.fromkeys(self.pending))
 
+    @override
     def __len__(self) -> int:
         return dict.__len__(self) + len(self.pending.keys() - dict.keys(self))
 
+    @override
     def items(self):
         self.materialise()
         return dict.items(self)
 
+    @override
     def values(self):
         self.materialise()
         return dict.values(self)
 
+    @override
     def copy(self) -> dict[str, object]:
         self.materialise()
         return dict.copy(self)
 
+    @override
     def __repr__(self) -> str:
         self.materialise()
         return dict.__repr__(self)
 
+    @override
     def get(self, key: object, default: object = None) -> object:
         try:
             return self[cast(str, key)]
@@ -694,6 +705,7 @@ def _portable_type(name: str) -> type:
 
 
 class _PortableUnpickler(pickle.Unpickler):
+    @override
     def find_class(self, module: str, name: str) -> object:
         if module == "builtins" and name in {"complex", "bytearray"}:
             return _portable_type(name)
@@ -701,6 +713,7 @@ class _PortableUnpickler(pickle.Unpickler):
             return _portable_type
         raise IncompatibleValue(f"requires {module}.{name}")
 
+    @override
     def persistent_load(self, pid: object) -> object:
         # A class or function saved by name: interpreter-specific, as they are.
         raise IncompatibleValue(f"refers to {pid!r}")

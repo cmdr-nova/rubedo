@@ -24,7 +24,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, override
 
 from albedo_api import Record, check_timeout
 from albedo_api import nested_record as _record
@@ -713,6 +713,7 @@ class Endpoint:
         self._idle: list[tuple[_Connection, float]] = []
         self.protocol: tuple[int, int] | None = None
 
+    @override
     def __getstate__(self) -> dict[str, Any]:
         # Connections do not survive a namespace save; the next request opens one.
         return {**self.__dict__, "_idle": []}
@@ -1063,6 +1064,7 @@ class Screenshot(bytes):
     scale: float
     id: str
 
+    @override
     def __repr__(self) -> str:
         return f"<Screenshot {self.width}x{self.height} png, {len(self)} bytes>"
 
@@ -1560,5 +1562,6 @@ class Spaces:
             endpoint=endpoint,
         )
 
+    @override
     def __repr__(self) -> str:
         return "<cua.spaces: computers(), computer(), connect()>"

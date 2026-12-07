@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Sequence, cast
+from typing import Any, Sequence, cast
 
 from albedo_api import Host, PythonApi
 from albedo_prompt_values import CompactionPolicy, PromptSet, PromptSource, compose
@@ -24,7 +24,8 @@ async def load_files(paths: Sequence[str]) -> PromptSet:
         dict[str, object], await host("prompts.load_files", {"paths": list(paths)})
     )
     sources = tuple(
-        PromptSource(**cast(dict, item)) for item in cast(list, result["sources"])
+        PromptSource(**cast(dict[str, Any], item))
+        for item in cast(list[object], result["sources"])
     )
     return PromptSet(cast(str, result["system"]), sources=sources)
 

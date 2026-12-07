@@ -2,13 +2,14 @@
 
 import re
 from collections.abc import Iterable
+from typing import Any, override
 
 from albedo_api import ReadyList
 
 LISTED_ROW = re.compile(r"^( *\d+) \|(?: |$)", re.MULTILINE)
 
 
-class Rows(ReadyList):
+class Rows(ReadyList[Any]):
     """A list that prints one row per line, so a REPL result reads like output.
     Like Text, it may be awaited or used directly."""
 
@@ -19,6 +20,7 @@ class Rows(ReadyList):
         self.truncated = truncated
         self.note = note
 
+    @override
     def __repr__(self) -> str:
         if not self:
             return f"[]\n{self.note}" if self.note else "[]"

@@ -27,6 +27,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 from contextlib import ExitStack
+from typing import Any
 
 from lifecycle_support import acquire_base, reap
 
@@ -257,8 +258,8 @@ class Daemon:
         self,
         method: str,
         path: str,
-        body: dict | None = None,
-        headers: dict | None = None,
+        body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ):
         request = urllib.request.Request(
             self.base + path,
@@ -330,7 +331,7 @@ class Daemon:
             raise ExceptionGroup("seed daemon cleanup incomplete", failures)
 
 
-def fake_model(env: dict[str, str]) -> tuple[subprocess.Popen, str]:
+def fake_model(env: dict[str, str]) -> tuple[subprocess.Popen[str], str]:
     """Start fake_provider.py on replies.py; returns it and its base URL."""
     argv, extra = fake_model_argv()
     process = subprocess.Popen(
@@ -350,7 +351,7 @@ def fake_model(env: dict[str, str]) -> tuple[subprocess.Popen, str]:
         raise
 
 
-def stop_process(process: subprocess.Popen) -> None:
+def stop_process(process: subprocess.Popen[str]) -> None:
     process.terminate()
     try:
         process.wait(timeout=10)

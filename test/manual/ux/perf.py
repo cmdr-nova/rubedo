@@ -218,7 +218,7 @@ async def metrics(ui: Any) -> dict[str, float]:
     return {m["name"]: m["value"] for m in found["metrics"]}
 
 
-async def processes(ui: Any) -> list[dict]:
+async def processes(ui: Any) -> list[dict[str, Any]]:
     """Chrome's processes: type, pid and the CPU seconds each has used."""
     found = await ui.browser.cdp.send("SystemInfo.getProcessInfo", {})
     return found["processInfo"]
@@ -308,7 +308,7 @@ async def profile(ui: Any, seconds: float, path: str | Path) -> list[tuple[str, 
     return hot(found)
 
 
-def hot(found: dict, count: int = 20) -> list[tuple[str, float]]:
+def hot(found: dict[str, Any], count: int = 20) -> list[tuple[str, float]]:
     nodes = {n["id"]: n["callFrame"] for n in found["nodes"]}
     spent: collections.Counter[str] = collections.Counter()
     for sample, delta in zip(found["samples"], found["timeDeltas"]):

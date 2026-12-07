@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Any, cast
 
 import albedo_hook as hook
 import albedo_resources
@@ -43,7 +43,7 @@ class MessageMatches(Record):
     offset: int
     count: int
     next_offset: int | None
-    rows: list[dict]
+    rows: list[dict[str, object]]
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,7 @@ class Agent:
     cwd: str | None = None
     model: str | None = None
     last_active: int | None = None
-    matches: list[dict] | None = field(default=None, compare=False)
+    matches: list[dict[str, object]] | None = field(default=None, compare=False)
     worktree: Worktree | None = None
     prompts: Record | None = field(default=None, compare=False)
     assistant_name: str | None = None
@@ -135,28 +135,34 @@ class Agent:
             payload["cyber_access"] = cyber_access
         if (wanted := _worktree_arg(worktree)) is not None:
             payload["worktree"] = wanted
-        return _agent(cast(dict, await _act("agents.spawn", payload)))
+        return _agent(cast(dict[str, Any], await _act("agents.spawn", payload)))
 
     async def children(self) -> list["Agent"]:
         if self.id != agents.self.id:
             raise PermissionError(
                 "children() lists your own: use agents.self.children()"
             )
-        return [_agent(item) for item in cast(list, await host("agents.children", {}))]
+        return [
+            _agent(item)
+            for item in cast(list[dict[str, Any]], await host("agents.children", {}))
+        ]
 
     async def siblings(self) -> list["Agent"]:
         if self.id != agents.self.id:
             raise PermissionError(
                 "siblings() lists your own: use agents.self.siblings()"
             )
-        return [_agent(item) for item in cast(list, await host("agents.siblings", {}))]
+        return [
+            _agent(item)
+            for item in cast(list[dict[str, Any]], await host("agents.siblings", {}))
+        ]
 
     async def cancel(self, *, tree: bool = False) -> bool:
         """Stop this child's running turn; it keeps its session and work. With
         `tree=True` its own children, and theirs, are stopped too. True when a
         turn was running."""
         stopped = await _act("agents.cancel", {"id": self.id, "tree": tree})
-        return bool(cast(list, stopped))
+        return bool(cast(list[object], stopped))
 
     async def switch(self, model: str) -> Record:
         """Return {model: "provider/model", pending: bool} for an owned child's switch.
@@ -170,7 +176,10 @@ class Agent:
         if not isinstance(model, str) or not model.strip():
             raise TypeError("model must be a non-empty str")
         return Record(
-            cast(dict, await _act("agents.switch", {"id": self.id, "model": model}))
+            cast(
+                dict[str, object],
+                await _act("agents.switch", {"id": self.id, "model": model}),
+            )
         )
 
     async def set_verifier(self, command: str | None) -> bool:
@@ -216,7 +225,7 @@ class Agent:
         other."""
         return MessagePage(
             cast(
-                dict,
+                dict[str, object],
                 await host(
                     "agents.messages",
                     {
@@ -245,7 +254,7 @@ class Agent:
         runs it."""
         return MessageMatches(
             cast(
-                dict,
+                dict[str, object],
                 await host(
                     "agents.search_messages",
                     {
@@ -264,7 +273,7 @@ class Agent:
         await _act("agents.delete", {"id": self.id})
 
 
-def _agent(raw: dict) -> Agent:
+def _agent(raw: dict[str, Any]) -> Agent:
     parent = raw.get("parent")
     return Agent(
         id=raw["id"],
@@ -330,7 +339,7 @@ def _directory(cwd: str | None) -> str:
     return os.path.abspath(os.path.expanduser(cwd)) if cwd else ""
 
 
-async def _processes(owners: list[dict]) -> dict[str, list[dict]]:
+async def _processes(owners: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     """Live processes by session id. Jobs this kernel has just started are
     spawned first, so a run() on the previous line is already visible."""
     own_jobs = await albedo_resources.local_job_groups()
@@ -371,12 +380,13 @@ async def _offered(cyber_access: str | None = None) -> list[str]:
         {"cyber_access": cyber_access} if cyber_access else {}
     )
     models = [
-        str(model) for model in cast(list, await host("agents.models", arguments))
+        str(model)
+        for model in cast(list[object], await host("agents.models", arguments))
     ]
     if all("/" in model for model in models):
         return models
     # An older daemon lists bare ids for the caller's own profile.
-    provider = cast(dict, await host("agents.self", {})).get("provider")
+    provider = cast(dict[str, object], await host("agents.self", {})).get("provider")
     return [
         model if "/" in model or not provider else f"{provider}/{model}"
         for model in models
@@ -432,7 +442,7 @@ class Agents:
             payload["effort"] = effort.strip().lower()
         if (wanted := _worktree_arg(worktree)) is not None:
             payload["worktree"] = wanted
-        return _agent(cast(dict, await _act("agents.start", payload)))
+        return _agent(cast(dict[str, Any], await _act("agents.start", payload)))
 
     async def cancel_all(self, *, tree: bool = True) -> list[str]:
         """Stop the running turn of every one of your children, and with
@@ -469,7 +479,9 @@ class Agents:
             raise TypeError(
                 'agents.get(to): to is "parent", a name, a session id, or an agent handle'
             )
-        return _agent(cast(dict, await host("agents.get", {"to": target.strip()})))
+        return _agent(
+            cast(dict[str, Any], await host("agents.get", {"to": target.strip()}))
+        )
 
     async def sessions(
         self,
@@ -500,7 +512,7 @@ class Agents:
                 "offset": offset,
             },
         )
-        return [_agent(item) for item in cast(list, found)]
+        return [_agent(item) for item in cast(list[dict[str, Any]], found)]
 
     def spawn(self, *_: object, **__: object) -> None:
         raise AttributeError(
@@ -535,7 +547,7 @@ class Resources:
                     'session is "self", "parent", a name, a session id, or an agent handle'
                 )
             arguments["to"] = target.strip()
-        owners = cast(list, await host("agents.resources", arguments))
+        owners = cast(list[dict[str, Any]], await host("agents.resources", arguments))
         found = await _processes(owners)
         q = query.lower()
         proc = process.lower() if process else ""
@@ -588,7 +600,7 @@ class AgentsError(HostError):
 async def setup(api: PythonApi) -> dict[str, object]:
     global host
     host = scoped_host(api.host, AgentsError)
-    agents.self = _agent(cast(dict, await host("agents.self", {})))
+    agents.self = _agent(cast(dict[str, Any], await host("agents.self", {})))
     return {
         "agents": agents,
         "resources": resources,

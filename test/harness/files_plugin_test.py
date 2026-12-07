@@ -283,7 +283,8 @@ class GlobbedTests(unittest.TestCase):
                         sorted(
                             files_plugin._fallback_paths(
                                 None, [target], ["src/*.py"], 100, False
-                            )
+                            ),
+                            key=str,
                         ),
                         [f"{prefix}/main.py"],
                     )
@@ -291,17 +292,19 @@ class GlobbedTests(unittest.TestCase):
                         sorted(
                             files_plugin._fallback_paths(
                                 None, [target], ["src/**/*.py"], 100, False
-                            )
+                            ),
+                            key=str,
                         ),
                         sorted([f"{prefix}/main.py", f"{prefix}/a/b.py"]),
                     )
                     rows, _ = files_plugin._fallback_scan(
                         "needle", [target], "src/*.py", 0, 50, True, True, False, False
                     )
-                    self.assertEqual(
-                        [row.path for row in rows],
-                        [f"{prefix}/main.py"],
-                    )
+                    paths: list[str] = []
+                    for row in rows:
+                        assert isinstance(row, files_plugin.Match)
+                        paths.append(row.path)
+                    self.assertEqual(paths, [f"{prefix}/main.py"])
                 self.assertEqual(
                     list(
                         files_plugin._fallback_paths(

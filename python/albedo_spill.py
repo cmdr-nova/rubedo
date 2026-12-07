@@ -16,7 +16,7 @@ import sys
 import tempfile
 import types
 from collections.abc import Iterator, Sized
-from typing import BinaryIO, Protocol, TypeGuard, cast
+from typing import BinaryIO, Protocol, TypeGuard, cast, override
 
 import albedo_api
 import albedo_capture
@@ -90,6 +90,7 @@ class Paged:
             raise TypeError("the value on disk has no length")
         return self.length
 
+    @override
     def __repr__(self) -> str:
         count = {"text": "characters", "bytes": "bytes", "lines": "lines"}.get(
             self.kind, "items"

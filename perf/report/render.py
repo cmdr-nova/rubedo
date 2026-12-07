@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from typing import override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from safety import SecretScanner  # noqa: E402
@@ -110,6 +111,7 @@ def serve(directory, port):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(directory), **kwargs)
 
+        @override
         def send_head(self):
             path = self.path.split("?", 1)[0]
             if not (directory / path.lstrip("/")).is_file():

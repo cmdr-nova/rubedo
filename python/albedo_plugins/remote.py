@@ -29,7 +29,7 @@ from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict, cast
+from typing import Any, NotRequired, TypedDict, cast, override
 
 import albedo_hook as hook
 import albedo_notices
@@ -455,6 +455,7 @@ class RemoteRef:
 
     # --- the value surface: identical output to the local tool ---
 
+    @override
     def __repr__(self) -> str:
         if (failure := self._failure()) is not None:
             return f"<failed remote {self._label or 'call'}: {failure}>"
@@ -489,15 +490,18 @@ class RemoteRef:
     def __contains__(self, key: Any) -> bool:
         return key in self._wanted()
 
+    @override
     def __eq__(self, other: object) -> bool:
         return self._value == other if self._value is not None else self is other
 
+    @override
     def __dir__(self) -> list[str]:
         return sorted(
             set(dir(type(self)))
             | (set(dir(self._value)) if self._value is not None else set())
         )
 
+    @override
     def __reduce__(self) -> tuple[Callable[[Any], Any], tuple[object]]:
         if self._value is None:
             raise TypeError(
@@ -603,6 +607,7 @@ class _RemoteCall:
             pending=self._pending,
         )
 
+    @override
     def __repr__(self) -> str:
         where = (
             self._handle[:8]
@@ -683,6 +688,7 @@ class RemoteConnection:
             )
             await self.close()
 
+    @override
     def __reduce__(self):
         if not self.closed:
             raise TypeError("a live remote connection cannot be saved; close it first")
@@ -1463,6 +1469,7 @@ class RemoteConnection:
         self._require_open()
         return _RemoteCall(self, None, name)
 
+    @override
     def __repr__(self) -> str:
         state = (
             "degraded"
@@ -1590,16 +1597,20 @@ class FallbackProcess(asyncio.SubprocessProtocol):
         self.drained: asyncio.Future[None] = loop.create_future()
         self.transport: asyncio.SubprocessTransport
 
+    @override
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = cast(asyncio.SubprocessTransport, transport)
 
+    @override
     def pipe_data_received(self, fd: int, data: bytes) -> None:
         self.capture.write_bytes(data)
 
+    @override
     def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
         if fd == 1 and not self.drained.done():
             self.drained.set_result(None)
 
+    @override
     def process_exited(self) -> None:
         code = self.transport.get_returncode()
         assert code is not None
@@ -1744,6 +1755,7 @@ class FallbackJob(JobOutput):
             notices.watch(call, posted, lambda: not self._unreported)
             return
 
+    @override
     def _satisfied(self) -> None:
         notices.poke()
 
@@ -1846,6 +1858,7 @@ class FallbackJob(JobOutput):
             with contextlib.suppress(Exception):  # noqa: AL010  # draining stopped job
                 await self._task
 
+    @override
     def __repr__(self) -> str:
         return (
             f"FallbackJob(id={self.id!r}, exit_code={self.exit_code!r}, "
@@ -1931,7 +1944,7 @@ class Remote:
         return connection
 
     @staticmethod
-    def connections() -> ReadyList:
+    def connections() -> ReadyList[RemoteConnection]:
         """Every open connection, kernel or degraded."""
         return ReadyList([c for c in connections if not c.closed])
 

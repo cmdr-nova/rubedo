@@ -206,9 +206,11 @@ class AcpClient:
         try:
             message = json.loads(raw)
         except ValueError:
-            problem = "not JSON"
-        else:
-            problem = _problem(message)
+            with self._cond:
+                self._violations.append(f"not JSON: {raw[:300]!r}")
+                self._cond.notify_all()
+            return
+        problem = _problem(message)
         with self._cond:
             if problem is None:
                 self._messages.append(message)

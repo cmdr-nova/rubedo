@@ -34,7 +34,7 @@ import re
 import select
 import threading
 import time
-from typing import Literal
+from typing import Any, Literal
 
 from provider_events import (
     chat_events,
@@ -101,7 +101,7 @@ class Reply:
     value: str = ""
     status: int = 200
     reasoning: str | None = None
-    usage: dict | None = field(default_factory=DefaultUsage)
+    usage: dict[str, Any] | None = field(default_factory=DefaultUsage)
     delay: float = 0
     # hang sends the response headers and then nothing; silent sends nothing.
     hang: bool = False
@@ -109,17 +109,17 @@ class Reply:
     silent: bool = False
     tool_name: str = "python"
     timeout_ms: int | None = None
-    tool_arguments: dict | None = None
+    tool_arguments: dict[str, Any] | None = None
     call_id: str | None = None
-    events: Iterable[dict] | None = None
-    error_body: dict | None = None
+    events: Iterable[dict[str, Any]] | None = None
+    error_body: dict[str, Any] | None = None
 
 
 def text(
     value: str,
     *,
     reasoning: str | None = None,
-    usage: dict | None = None,
+    usage: dict[str, Any] | None = None,
     delay: float = 0,
     hang: bool = False,
 ) -> Reply:
@@ -153,7 +153,7 @@ def error(status: int, body: str = "fixture error") -> Reply:
     return Reply("error", body, status=status)
 
 
-def proportional_usage(request_bytes: int, reply: Reply) -> dict:
+def proportional_usage(request_bytes: int, reply: Reply) -> dict[str, int]:
     """The usage a provider would report for a request of `request_bytes` and
     the text, reasoning and tool arguments `reply` writes. A reply that sends
     its own events reports whatever they carry, so it is left as it is."""
@@ -284,10 +284,10 @@ class Provider:
         # Answers a count endpoint with the input tokens of the request it is
         # given; None leaves the count paths at 404, as a gateway answers.
         self.count = count
-        self.counts: list[dict] = []
+        self.counts: list[dict[str, Any]] = []
         self.chunk_size = chunk_size
-        self.requests: list[dict] = []
-        self.title_requests: list[dict] = []
+        self.requests: list[dict[str, Any]] = []
+        self.title_requests: list[dict[str, Any]] = []
         self.title_script = lambda request: error(
             400, "title generation not configured"
         )

@@ -23,6 +23,7 @@ import ssl
 import sys
 import time
 from collections.abc import Iterator
+from typing import Any
 
 WORDS = [
     "the",
@@ -71,7 +72,7 @@ def plan(count: int, tool_percent: int) -> tuple[list[str], list[str], str]:
     return words, split(arguments, calls) if calls else [], arguments
 
 
-def message(text: str, status: str) -> dict:
+def message(text: str, status: str) -> dict[str, Any]:
     content = [{"type": "output_text", "text": text, "annotations": [], "logprobs": []}]
     return {
         "id": "msg_0001",
@@ -82,7 +83,7 @@ def message(text: str, status: str) -> dict:
     }
 
 
-def function_call(arguments: str, status: str) -> dict:
+def function_call(arguments: str, status: str) -> dict[str, Any]:
     return {
         "id": "fc_0001",
         "type": "function_call",
@@ -163,7 +164,7 @@ def responses(words: list[str], calls: list[str], arguments: str) -> Events:
 
 
 def chat(words: list[str], calls: list[str], _arguments: str) -> Events:
-    def chunk(delta: dict, finish: str | None = None) -> bytes:
+    def chunk(delta: dict[str, Any], finish: str | None = None) -> bytes:
         choice = {"index": 0, "delta": delta, "logprobs": None, "finish_reason": finish}
         return sse(
             None,
@@ -277,7 +278,7 @@ def messages(words: list[str], calls: list[str], _arguments: str) -> Events:
 
 
 def gemini(words: list[str], calls: list[str], arguments: str, wrapped: bool) -> Events:
-    def chunk(parts: list[dict], **candidate: object) -> bytes:
+    def chunk(parts: list[dict[str, Any]], **candidate: object) -> bytes:
         response = {
             "candidates": [
                 {"content": {"role": "model", "parts": parts}, "index": 0, **candidate}

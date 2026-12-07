@@ -1136,8 +1136,8 @@ class Albedo:
             self.workspace = Path(tempfile.mkdtemp(prefix="workspace-", dir=self.root))
             _current.fixtures.append(self)
             self._concurrent = daemon.concurrent
-            reused = daemon.booted and daemon.serial
-            if reused:
+            before = None
+            if daemon.booted and daemon.serial:
                 # The prepare step must arrive where the first test's did,
                 # starting from where that one started.
                 before = daemon.settings()
@@ -1145,7 +1145,7 @@ class Albedo:
                 daemon.env.update(daemon.pristine_env)
             if self.prepare:
                 self.prepare(self)
-            if reused:
+            if before is not None:
                 after = daemon.settings()
                 env = daemon.env.keys() | daemon.booted_env.keys()
                 changed = sorted(

@@ -23,7 +23,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))
@@ -118,7 +118,7 @@ class LinePeer:
         assert self._process.stdout is not None
         return json.loads(self._process.stdout.readline())
 
-    def call(self, cases: list[dict]) -> list:
+    def call(self, cases: list[dict[str, Any]]) -> list[Any]:
         assert self._process.stdin is not None
         self._process.stdin.write(json.dumps(cases) + "\n")
         self._process.stdin.flush()

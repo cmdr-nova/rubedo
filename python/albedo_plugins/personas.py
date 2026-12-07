@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import builtins
-from typing import cast
+from typing import Any, cast
 
 from albedo_api import Host, PythonApi, Record
 from albedo_prompt_values import CompactionPolicy, PromptSet, PromptSource, normalize
@@ -19,7 +19,9 @@ class Personas:
         )
         return [
             Record(item)
-            for item in cast(list[dict], await host("personas.list", arguments))
+            for item in cast(
+                list[dict[str, object]], await host("personas.list", arguments)
+            )
         ]
 
     async def load(self, id: str, *, workspace: str | None = None) -> PromptSet:
@@ -29,16 +31,16 @@ class Personas:
         arguments: dict[str, object] = {"id": id.strip()}
         if workspace is not None:
             arguments["workspace"] = workspace
-        prompts = cast(dict, await host("personas.load", arguments))
+        prompts = cast(dict[str, object], await host("personas.load", arguments))
         sources = tuple(
-            PromptSource(**cast(dict, item))
-            for item in cast(list, prompts.get("sources", []))
+            PromptSource(**cast(dict[str, Any], item))
+            for item in cast(list[object], prompts.get("sources", []))
         )
         return normalize(
             PromptSet(
                 system=cast(str | None, prompts.get("system")),
                 compaction=(
-                    CompactionPolicy(**cast(dict, prompts["compaction"]))
+                    CompactionPolicy(**cast(dict[str, Any], prompts["compaction"]))
                     if prompts.get("compaction")
                     else None
                 ),

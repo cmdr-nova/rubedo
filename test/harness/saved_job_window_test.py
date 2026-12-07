@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Any
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,7 +30,7 @@ class Ended(JobOutput):
         self.capture, self.duration, self.exit_code, self._read = capture, 1.0, 0, False
 
 
-def erlang_windows(cases: list[dict]) -> list[object]:
+def erlang_windows(cases: list[dict[str, Any]]) -> list[object]:
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as file:
         json.dump(cases, file)
     script = (
@@ -72,7 +73,7 @@ class SavedJobWindowTest(unittest.TestCase):
 
     def revived(
         self, data: bytes, spills: bool = True
-    ) -> tuple[Capture, Capture, dict]:
+    ) -> tuple[Capture, Capture, dict[str, Any]]:
         albedo_capture.SPILL_DIR = self.spills if spills else None
         capture = Capture("job-" + str(len(data)), "job")
         capture.write_bytes(data)

@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 TOOLS = [
     {
@@ -70,7 +71,7 @@ def record(method):
             seen.write(f"{method}\n")
 
 
-def capabilities() -> dict:
+def capabilities() -> dict[str, Any]:
     resources = control("resources")
     return {
         **({"tools": {}} if control("tools") != "[]" else {}),

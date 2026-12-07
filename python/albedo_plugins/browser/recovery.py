@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, TypedDict, override
 
 from .errors import ConnectionLost
 from .transport import CDPSession, JSON
@@ -52,6 +52,7 @@ class PageCDPSession(CDPSession):
         super().__init__(page.browser._connection, session_id)
         self.page = page
 
+    @override
     async def send(
         self, method: str, params: JSON | None = None, *, timeout: float | None = None
     ) -> JSON:

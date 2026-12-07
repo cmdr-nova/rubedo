@@ -12,7 +12,9 @@ from urllib.error import HTTPError
 from harness import Albedo, Provider, python, text, wait_until
 
 
-def api_json(daemon: Albedo, method: str, path: str, body: object = None) -> dict:
+def api_json(
+    daemon: Albedo, method: str, path: str, body: object = None
+) -> dict[str, Any]:
     with daemon.api(path, body, method=method) as response:
         return json.load(response)
 
@@ -31,7 +33,7 @@ class QuestionsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.handler = lambda req: text("ok")
 
-        def reply(request: dict) -> object:
+        def reply(request: dict[str, Any]) -> object:
             return self.handler(request)
 
         self.provider = Provider(reply)
@@ -47,7 +49,7 @@ class QuestionsTests(unittest.TestCase):
     def test_blocking_question_pauses_turn_and_wakes_with_typed_answers(self) -> None:
         asked_id: list[str] = []
 
-        def dispatch(request: dict) -> object:
+        def dispatch(request: dict[str, Any]) -> object:
             last = request["input"][-1]
             raw = json.dumps(last)
             if last.get("type") == "function_call_output":
@@ -164,7 +166,7 @@ print("VERIFIED:" + got.resolved.auth + ":" + ",".join(got.resolved.scopes))
     def test_async_question_keeps_working_and_withdraw(self) -> None:
         step = [0]
 
-        def dispatch(request: dict) -> object:
+        def dispatch(request: dict[str, Any]) -> object:
             last = request["input"][-1]
             if last.get("type") == "function_call_output":
                 step[0] += 1
@@ -206,7 +208,7 @@ print("ASYNC_OPEN:" + q.id)
     def test_subagent_cannot_ask_user_and_agent_to_agent_typed_answers(self) -> None:
         spawned = [False]
 
-        def dispatch(request: dict) -> object:
+        def dispatch(request: dict[str, Any]) -> object:
             last = request["input"][-1]
             raw = json.dumps(last)
             if last.get("type") == "function_call_output":
