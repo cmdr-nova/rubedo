@@ -34,10 +34,10 @@ A `StateOp` answers with a typed `StateResult`. `ModelGet` and `ModelSelect`
 return `SelectedModel`, `ReloadCatalogs` returns `CatalogsReloaded`,
 `QueueRead(limit)` returns `Queued`, `QueueDrop` returns `QueueDropped`,
 `KernelJobs` returns `RunningJobs`, and `KernelRead` and `KernelEnsure` return
-`AttachedKernel`.
-Other operations return `JsonState`. Match the variant your operation returns
-and treat any other variant as an error. Encode JSON only at the wire with
-`command.result_json`, or run and encode in one step with `command.state_json`.
+`AttachedKernel`. Other operations return `JsonState`. Match the variant your
+operation returns and treat any other variant as an error. Encode JSON only at
+the wire with `command.result_json`, or run and encode in one step with
+`command.state_json`.
 
 [`command_state`](../apps/albedo/src/albedo/session/command_state.gleam) stores
 each session actor's state closure (`command_state.context`), running calls in

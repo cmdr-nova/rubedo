@@ -263,12 +263,12 @@ provider contracts:
   `host.Context.peers`.
 - [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam) defines the
   `Kernel` handle carried by a tool context, `command.KernelRead`, and
-  `command.KernelEnsure` (which boots a kernel for work outside a turn), the live
-  background `Job` projected by `command.KernelJobs`, the job book's records,
-  pages, and failures, and the `Jobs`, `Resources`, and `Events` records of the
-  `kernel_jobs`, `kernel_resources`, and `kernel_events` capabilities. The
-  kernel runtime behind the handle stays in core, which builds those records
-  (`kernel/jobs.capability`, `kernel/resources.capability`, and
+  `command.KernelEnsure` (which boots a kernel for work outside a turn), the
+  live background `Job` projected by `command.KernelJobs`, the job book's
+  records, pages, and failures, and the `Jobs`, `Resources`, and `Events`
+  records of the `kernel_jobs`, `kernel_resources`, and `kernel_events`
+  capabilities. The kernel runtime behind the handle stays in core, which builds
+  those records (`kernel/jobs.capability`, `kernel/resources.capability`, and
   `kernel/events.capability`). `Events.post` carries a typed `json.Json` value;
   keep it typed through extension and kernel code and let `kernel/wire` encode
   it at the socket boundary.
@@ -1345,10 +1345,10 @@ decides every `command.StateOp` in an exhaustive `case`, so a new operation does
 not compile until it is classified:
 
 - `QueueRead`, `QueueDrop`, and `QueueArrange` require `Correspondence`.
-- `ContextSummary`, `ContextPage`, `KernelJobs`, `KernelRead`, and `KernelEnsure`
-  require `History` because their results carry what the session ran and its
-  output, including retained output from background jobs; the two kernel
-  operations hand back the kernel handle itself, which reads all of that.
+- `ContextSummary`, `ContextPage`, `KernelJobs`, `KernelRead`, and
+  `KernelEnsure` require `History` because their results carry what the session
+  ran and its output, including retained output from background jobs; the two
+  kernel operations hand back the kernel handle itself, which reads all of that.
   `Shake` requires `History` too because it drops media from the session's
   history.
 - The rest require only `SessionState`. They set or report the session's
