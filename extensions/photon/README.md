@@ -50,17 +50,17 @@ stays on the source daemon when a session moves.
 Because `Tick` does not pre-gate on `enabled_by_default("photon")`, a
 per-session opt-in runs Photon even when `"photon"` is disabled globally.
 
-[`spectrum.mjs`](../../tools/photon/spectrum.mjs) writes `photon.json` inside
-the Albedo home. [`config.gleam`](src/albedo_ext_photon/config.gleam) acquires
-`settings_store.lock` (reentrant with settings `Info` callbacks), inspects
-`photon.json` with `albedo_file/info.read_link`, and requires a regular file at
-most 65,536 bytes with no group or world access bits (`mode & 0o077 == 0`). Only
-a missing file (`info.Missing`) falls back to legacy environment variables;
-unreadable paths, symlinks, directories, oversized files, or permissive modes
-return no pairing without falling back to the environment. The module validates
-session, project, and E.164 contact fields with the same checks as the helper so
-partial or refused files never enter a restart loop. The helper exchanges
-project credentials for renewable iMessage credentials.
+[The Go CLI](../../cli/internal/cli/photon_spectrum.go) writes `photon.json`
+inside the Albedo home. [`config.gleam`](src/albedo_ext_photon/config.gleam)
+acquires `settings_store.lock` (reentrant with settings `Info` callbacks),
+inspects `photon.json` with `albedo_file/info.read_link`, and requires a regular
+file at most 65,536 bytes with no group or world access bits
+(`mode & 0o077 == 0`). Only a missing file (`info.Missing`) falls back to legacy
+environment variables; unreadable paths, symlinks, directories, oversized files,
+or permissive modes return no pairing without falling back to the environment.
+The module validates session, project, and E.164 contact fields with the same
+checks as the helper so partial or refused files never enter a restart loop. The
+helper exchanges project credentials for renewable iMessage credentials.
 [`status.gleam`](src/albedo_ext_photon/status.gleam) reports ready after the
 helper finishes its first replay and the daemon acknowledges the checkpoint.
 
@@ -78,15 +78,14 @@ To connect an existing Advanced iMessage server:
    `ALBEDO_PHOTON_TOKEN_FILE` or `PHOTON_TOKEN`.
 3. Enable `"photon"` globally or on the session, then restart the daemon.
 
-Outside Nix, install `npm ci --prefix tools/photon`, add `tools/photon` to
-`PATH`, and provide Pillow plus `pillow-heif` for Linux HEIC conversion
-(packaged helpers bundle them).
+Source installations set `ALBEDO_PHOTON_DEPS` to the private directory
+containing the locked Python project's `photon` dependency group.
 
 ## Receive a text
 
-The [`albedo-photon`](../../tools/photon/albedo-photon) helper connects over TLS
-and resolves the recipient's direct chat.
-[`bridge.mjs`](../../tools/photon/bridge.mjs) polls Photon's ordered event log,
+The [Python](../../python/albedo_photon.py) helper connects over TLS and
+resolves the recipient's direct chat.
+[session.py](../../python/photon/session.py) polls Photon's ordered event log,
 using the first replay to establish the starting sequence and subsequent replays
 to admit incoming texts from the paired sender and chat.
 
@@ -103,7 +102,7 @@ helper follows them rather than copies:
   256 bytes). Photon's GUIDs are far shorter. The bound keeps the GUID in a
   body's `iMessage [guid]:` prefix from crowding out the notes after it.
 
-`eventFrame` in [`bridge.mjs`](../../tools/photon/bridge.mjs) keeps every event
+`event_frame` in [content.py](../../python/photon/content.py) keeps every event
 line within `frame`. Text over `text` loses its end. A frame still too long then
 drops its images, and the end of its text if it must. Each loss adds a note
 before the text, as do attachment notes and the ledger's note for an image that
@@ -130,9 +129,9 @@ delivery of the newest accepted text before sending a `read` chat action.
 
 Incoming primary photos stream over TLS, waiting briefly for pending transfers
 because checkpoint advancement does not retry omitted attachments. Live Photo
-motion tracks are skipped. On Linux, HEIF containers convert via
-[`normalize-heic.py`](../../tools/photon/normalize-heic.py) up to 2,000 pixels
-on the longest edge within per-image and message byte caps. Failed transfers or
+motion tracks are skipped. [The helper](../../python/photon/content.py) applies
+camera orientation and converts photos to JPEG, up to 2,000 pixels on the
+longest edge, within the per-image and message byte caps. Failed transfers or
 conversions attach a note instead of silent omission.
 
 ## Chat actions and typing
@@ -162,7 +161,7 @@ the helper is ready. The manager runs each automatic reply send in an unlinked,
 monitored worker guarded by `albedo_protect.attempt` so sender failures clear
 `sender` state without crashing the manager actor. Ordinary UI and scheduled
 turns do not auto-send to iMessage.
-[`markdown.mjs`](../../tools/photon/markdown.mjs) converts inline bold, italic,
+[The formatter](../../python/photon/content.py) converts inline bold, italic,
 and strikethrough to native formatting while preserving code.
 
 Python bindings use the `photon` route in

@@ -14,3 +14,4 @@ package = false
 # kernel environment does not (python/package.nix).
 [dependency-groups]
 test = ["hypothesis>=6", "ty>=1.2.0"]
+photon = ["h2>=4,<5", "pillow==13.0.0", "pillow-heif==1.9.0"]

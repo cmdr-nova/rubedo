@@ -1,12 +1,10 @@
 """A paired iMessage turn can text back once, even when Photon replays it,
 and the chat shows the assistant typing only while a text's turn runs."""
 
-import base64
 import json
+import os
 import selectors
-import shutil
 import subprocess
-import sys
 import threading
 import unittest
 from pathlib import Path
@@ -67,10 +65,12 @@ class PhotonTests(unittest.TestCase):
         temporary.replace(path)
 
     def start_provider_fixture(self, app: Albedo) -> tuple[str, str]:
-        helper = shutil.which("albedo-photon")
-        assert helper is not None, "the development shell must provide albedo-photon"
         server = subprocess.Popen(
-            ["node", FIXTURE / "server.cjs", Path(helper).resolve(), app.root],
+            ["node", FIXTURE / "server.cjs", app.root],
+            env={
+                **os.environ,
+                "NODE_PATH": os.environ.get("ALBEDO_PHOTON_FIXTURE_MODULES", ""),
+            },
             stdout=subprocess.PIPE,
             text=True,
         )
@@ -97,6 +97,63 @@ class PhotonTests(unittest.TestCase):
             NIX_SSL_CERT_FILE=str(FIXTURE / "localhost.pem"),
         )
         return bound["address"], bound["cloud"]
+
+    def test_send_error_trailers(self) -> None:
+        provider = Provider(self.respond)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            address, _ = self.start_provider_fixture(app)
+            (app.root / "events").write_text("[]")
+            for status, code, refused in [
+                (3, "invalidArgument", True),
+                (7, "tokenBlocked", True),
+                (14, "invalidArgument", False),
+                (3, "internalError", False),
+            ]:
+                with self.subTest(status=status, code=code):
+                    (app.root / "send-error").write_text(
+                        json.dumps({"status": status, "code": code})
+                    )
+                    frames = [
+                        {
+                            "op": "start",
+                            "sequence": 0,
+                            "limits": {"frame": 4096, "text": 1024, "guid": 256},
+                        },
+                        {
+                            "op": "send",
+                            "id": 1,
+                            "text": "test",
+                            "idempotencyKey": "reservation",
+                        },
+                    ]
+                    result = subprocess.run(
+                        [
+                            os.environ["ALBEDO_PHOTON_TEST_PYTHON"],
+                            FIXTURE.parents[2] / "python/albedo_photon.py",
+                        ],
+                        env={
+                            **app.env,
+                            "PHOTON_RECIPIENT": RECIPIENT,
+                            "PHOTON_ADDRESS": address,
+                            "PHOTON_TOKEN": "local-fixture-token",
+                        },
+                        input="".join(json.dumps(f) + "\n" for f in frames),
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                        timeout=15,
+                    )
+                    reply = next(
+                        v
+                        for v in map(json.loads, result.stdout.splitlines())
+                        if v["type"] == "reply"
+                    )
+                    self.assertEqual(reply["ok"], refused)
+                    if refused:
+                        self.assertEqual(reply["result"], {"refused": code})
+            calls = map(json.loads, (app.root / "calls").read_text().splitlines())
+            self.assertEqual(sum(c["kind"] == "send" for c in calls), 4)
 
     def test_text_and_resume(self) -> None:
         provider = Provider(self.respond)
@@ -479,7 +536,7 @@ class PhotonTests(unittest.TestCase):
                 return text("missing JPEG")
             if not any("Where is the cat?" in part.get("text", "") for part in parts):
                 return text("missing caption")
-            if sys.platform == "linux" and "resend" not in json.dumps(parts):
+            if "resend" not in json.dumps(parts):
                 return text("missing HEIC recovery note")
             return python(
                 "import base64\n"
@@ -542,14 +599,17 @@ class PhotonTests(unittest.TestCase):
             "totalBytes": len(photo),
             "transferState": 0,
         }
-        data_url = "data:image/png;base64," + base64.b64encode(photo).decode()
 
         def respond(request: dict[str, Any]) -> Reply:
             parts = request["input"][-1]["content"]
             images = [
                 part["image_url"] for part in parts if part["type"] == "input_image"
             ]
-            return text("photo only" if images == [data_url] else "missing image")
+            return text(
+                "photo only"
+                if len(images) == 1 and images[0].startswith("data:image/jpeg;base64,")
+                else "missing image"
+            )
 
         def prepare(app: Albedo) -> None:
             self.app = app

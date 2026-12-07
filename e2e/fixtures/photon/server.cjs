@@ -1,16 +1,11 @@
 // A loopback Photon endpoint using the protobuf definitions shipped with its SDK.
-const { createRequire } = require("node:module");
 const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
-const [helper, state] = process.argv.slice(2);
-const fromHelper = createRequire(helper);
-const grpc = fromHelper("@grpc/grpc-js");
-const loader = fromHelper("@grpc/proto-loader");
-const proto = path.resolve(
-  path.dirname(fromHelper.resolve("@photon-ai/advanced-imessage")),
-  "../proto",
-);
+const [state] = process.argv.slice(2);
+const grpc = require("@grpc/grpc-js");
+const loader = require("@grpc/proto-loader");
+const proto = path.join(__dirname, "proto");
 const services = ["chat", "event", "message", "attachment"].map((name) =>
   path.join(proto, "photon/imessage/v1", name + "_service.proto"),
 );
@@ -151,6 +146,7 @@ server.addService(defs.EventService.service, {
     const events = readEvents();
     const after = call.request.afterSequence;
     record("poll", { after });
+    call.write({heartbeat: {}});
     for (const [index, event] of events.entries()) {
       const sequence = index + 1;
       if (sequence <= (after ?? 0)) continue;
@@ -186,6 +182,12 @@ server.addService(defs.MessageService.service, {
       return done({ code: grpc.status.UNAUTHENTICATED });
     }
     record("send", call.request);
+    if (fs.existsSync(path.join(state, "send-error"))) {
+      const {status, code} = JSON.parse(fs.readFileSync(path.join(state, "send-error")));
+      const metadata = new grpc.Metadata();
+      metadata.set("error-code", code);
+      return done({code: status, metadata});
+    }
     done(null, {
       message: {
         dateCreated: { seconds: 2 },

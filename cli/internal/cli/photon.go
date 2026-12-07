@@ -2,14 +2,10 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"regexp"
-	"strings"
 	"time"
 
 	"albedo/cli/internal/app"
@@ -43,28 +39,18 @@ func newPhoton(deps Dependencies) *cobra.Command {
 }
 
 func savedPhotonSession() (string, error) {
-	data, err := os.ReadFile(filepath.Join(config.HomeDir(), "photon.json"))
+	pair, err := readPhoton(config.HomeDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
-	if err != nil {
-		return "", err
-	}
-	var pair photonPairing
-	if err = json.Unmarshal(data, &pair); err != nil {
-		return "", fmt.Errorf("read saved Photon pairing: %w", err)
-	}
-	return pair.Session, nil
+	return pair.Session, err
 }
 
 func setupPhoton(cmd *cobra.Command, deps Dependencies, phone, session, importFile string) error {
-	if !regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`).MatchString(phone) {
+	if !internationalNumber.MatchString(phone) {
 		return errors.New("--phone requires an international phone number, such as +15551234567")
 	}
-	helper, err := photonExecutable()
-	if err != nil {
-		return err
-	}
+	var err error
 	if session == "" {
 		session, err = savedPhotonSession()
 		if err != nil {
@@ -76,11 +62,7 @@ func setupPhoton(cmd *cobra.Command, deps Dependencies, phone, session, importFi
 		return err
 	}
 	id := prepared.Selected.ID
-	args := []string{"setup", "--home", config.HomeDir(), "--session", id, "--phone", phone}
-	if importFile != "" {
-		args = append(args, "--env-file", importFile)
-	}
-	pair, err := runPhotonHelper(cmd, helper, args...)
+	pair, err := pairPhoton(cmd.Context(), cmd.ErrOrStderr(), config.HomeDir(), id, phone, importFile)
 	if err != nil {
 		return err
 	}
@@ -133,11 +115,7 @@ func waitForPhoton(ctx context.Context, conn *daemon.Connection, pair photonPair
 }
 
 func printPhotonStatus(cmd *cobra.Command, deps Dependencies) error {
-	helper, err := photonExecutable()
-	if err != nil {
-		return err
-	}
-	pair, err := runPhotonHelper(cmd, helper, "status", "--home", config.HomeDir())
+	pair, err := photonStatus(cmd.Context(), config.HomeDir())
 	if err != nil {
 		return err
 	}
@@ -162,38 +140,6 @@ func printPhotonStatus(cmd *cobra.Command, deps Dependencies) error {
 	}
 	_, err = fmt.Fprintln(cmd.OutOrStdout(), state)
 	return err
-}
-
-func photonExecutable() (string, error) {
-	if self, err := os.Executable(); err == nil {
-		sibling := filepath.Join(filepath.Dir(self), "albedo-photon")
-		if resolved, err := exec.LookPath(sibling); err == nil {
-			return resolved, nil
-		}
-	}
-	path, err := exec.LookPath("albedo-photon")
-	if err != nil {
-		return "", errors.New("albedo-photon is missing; use the packaged CLI or put tools/photon on PATH after installing its dependencies")
-	}
-	return path, nil
-}
-
-func runPhotonHelper(cmd *cobra.Command, helper string, args ...string) (photonPairing, error) {
-	child := exec.CommandContext(cmd.Context(), helper, args...)
-	child.Stdin = cmd.InOrStdin()
-	child.Stderr = cmd.ErrOrStderr()
-	output, err := child.Output()
-	if err != nil {
-		return photonPairing{}, fmt.Errorf("running Photon %s: %w", args[0], err)
-	}
-	var pair photonPairing
-	if err := json.Unmarshal(output, &pair); err != nil {
-		return pair, errors.New("invalid response from Photon setup helper")
-	}
-	if strings.TrimSpace(pair.Session) == "" {
-		return pair, errors.New("no saved Photon session; run albedo photon setup")
-	}
-	return pair, nil
 }
 
 func enablePhoton(ctx context.Context, prepared app.PreparedOpen) error {

@@ -11,7 +11,6 @@
     tg = pkgs.callPackage "${inputs.tg}/nix/tg.nix" {};
     daemon = config.packages.albedo-daemon;
     web = pkgs.callPackage ./web.nix {inherit irohWeb;};
-    photon = pkgs.callPackage ./photon.nix {};
     mkTui = daemon: pkgs.callPackage ./tui.nix {inherit daemon;};
     tui = mkTui daemon;
     mkServer = daemon: tui:
@@ -26,7 +25,7 @@
         meta = daemon.meta // {mainProgram = "albedo-server";};
       };
     albedo = pkgs.callPackage ./albedo.nix {
-      inherit mkTui web render usageCore photon mkServer;
+      inherit mkTui web render usageCore mkServer;
       baseDaemon = daemon;
       inherit (daemon) extensions;
     };
@@ -36,7 +35,6 @@
         inherit chrome-headless-shell render usageCore albedo tg daemon;
         albedo-client = tui;
         albedo-server = mkServer daemon tui;
-        albedo-photon = photon;
         albedo-web = web;
         default = albedo;
       }

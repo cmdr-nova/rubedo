@@ -51,10 +51,9 @@ if [ -e /dev/fuse ]; then fuse=(--device /dev/fuse --cap-add SYS_ADMIN); fi
     kernel_python="$(tr "\0" "\n" </proc/$pid/environ | sed -n "s/^ALBEDO_KERNEL_PYTHON=//p")"
     test -n "$kernel_python"
     "$kernel_python" -I -c "import dill; assert dill.loads(dill.dumps(lambda value: value + 1))(41) == 42"
-    # Load the shipped Node runtime and Photon SDK without opening a connection.
+    # Import the shipped Photon helper without opening a connection.
     release_root="$(dirname "$(dirname "$(dirname "$kernel_python")")")"
-    PHOTON_TOKEN=smoke PHOTON_ADDRESS=localhost:443 "$release_root/bin/albedo-photon" </dev/null
-    test "$("$release_root/bin/albedo-photon" status --home "$ALBEDO_HOME")" = null
+    ALBEDO_PHOTON_DEPS="$release_root/lib/photon" "$kernel_python" "$release_root/lib/albedo/albedo/priv/python/albedo_photon.py" </dev/null
     # The shipped web client carries its pairing bindings, not the stub.
     compgen -G "$release_root/web/assets/albedo_iroh_bg-*.wasm" >/dev/null || {
         echo "no pairing WebAssembly in $release_root/web"

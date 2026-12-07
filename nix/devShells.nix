@@ -13,9 +13,12 @@ _: {
       UV_TEST_WHEELS = config.packages.albedo-kernel-python.testWheels;
       # test/manual/iroh-pairing drives a browser with it.
       PLAYWRIGHT_MODULE = "${pkgs.playwright-driver}";
-      env = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        ALBEDO_PHOTON_TEST_PYTHON = "${pkgs.python3.withPackages (ps: [ps.hypothesis ps.pillow-heif])}/bin/python3";
-      };
+      ALBEDO_PHOTON_DEPS = "${config.packages.albedo-photon-python}/lib/python3.15/site-packages";
+      ALBEDO_PHOTON_FIXTURE_MODULES = "${pkgs.importNpmLock.buildNodeModules {
+        npmRoot = ../e2e/fixtures/photon;
+        inherit (pkgs) nodejs;
+      }}/node_modules";
+      ALBEDO_PHOTON_TEST_PYTHON = "${config.packages.albedo-photon-python-test}/bin/python3";
       packages =
         (with pkgs; [
           go_1_27
@@ -57,7 +60,6 @@ _: {
           beamPackages.erlang
           (beamPackages.rebar3WithPlugins {plugins = [beamPackages.pc];})
           config.packages.albedo-lint
-          config.packages.albedo-photon
           config.packages.chrome-headless-shell
           config.packages.tg
           (pkgs.callPackage ./packages/wasm-bindgen-cli.nix {})

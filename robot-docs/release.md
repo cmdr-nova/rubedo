@@ -17,8 +17,8 @@ The build bundles these components into the shipment:
 
 - The locked [kernel project](../python/pyproject.toml), whose dependencies are
   installed into the bundled CPython before sealing the shipment.
-- The [Photon transport](../extensions/photon/README.md), packaged with Node and
-  the dependencies from its [npm lockfile](../tools/photon/package-lock.json).
+- The [Photon transport](../extensions/photon/README.md), packaged with its
+  private [Python dependency group](../python/pyproject.toml).
 - `albedo-iroh`, built for musl and installed beside the daemon launcher. Read
   [Pairing process](../docs/daemon-lifecycle.md#pairing-process) for what the
   process does.
@@ -78,11 +78,11 @@ the next `albedo web` replaces a gateway from another build. See
 [shipment builder](../apps/albedo/shipment.nix). It materializes the top-level
 Python tree and selects the interpreter built by [uv2nix](../python/package.nix)
 from the [kernel lockfile](../python/uv.lock). It installs renderer and usage
-helpers, adds the [Photon executable](../nix/packages/photon.nix) to the
-daemon's search path, includes `albedo-iroh` under `libexec/albedo`, and seals
-the shipment after fixup. The [Home Manager](../nix/home-manager/module.nix) web
-unit and agent run `albedo-web` by store path, so switching to another package
-changes the unit and triggers an activation restart of the gateway.
+helpers, sets the private Photon dependency directory, includes `albedo-iroh`
+under `libexec/albedo`, and seals the shipment after fixup. The
+[Home Manager](../nix/home-manager/module.nix) web unit and agent run
+`albedo-web` by store path, so switching to another package changes the unit and
+triggers an activation restart of the gateway.
 
 [The lint module](../tools/lint/package.nix) selects its own executable
 shipment. The public `default`, `albedo`, `albedo-server`, `daemon`, client, and
@@ -103,7 +103,8 @@ verifies the installed build:
 - runs the CLI, starts a daemon, and lists sessions
 - confirms that the packaged Python can serialize and restore a function with
   `dill`
-- loads the packaged Photon helper and SDK without connecting to a server
+- loads the packaged Photon helper and Python dependencies without connecting to
+  a server
 - lists paired browsers
 - runs the bundled `albedo-iroh` on its usage path without enabling pairing
 - confirms that the shipped web client contains the pairing WebAssembly

@@ -83,9 +83,7 @@ def violations(path: str, text: str) -> Iterator[str]:
         rules = GLEAM
     elif path.endswith("_test.go"):
         rules = GO
-    elif path.endswith((".mjs", ".js", ".ts")) and path.startswith(
-        ("web/", "tools/photon/")
-    ):
+    elif path.endswith((".mjs", ".js", ".ts")) and path.startswith("web/"):
         rules = JS
     elif path.endswith(".py"):
         hypothesis = re.search(r"^\s*(from|import) hypothesis\b", text, re.MULTILINE)
@@ -119,7 +117,6 @@ def tracked() -> list[str]:
         "*.go",
         "*.py",
         "*.rs",
-        "tools/photon/*.mjs",
         "web/*.mjs",
         "web/*.js",
         "web/*.ts",

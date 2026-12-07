@@ -4,6 +4,7 @@
 # erl there), then the shipment's entry point. ALBEDO_DAEMON names this file.
 set -eu
 root="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+export ALBEDO_PHOTON_DEPS="$root/lib/photon"
 export ALBEDO_KERNEL_PYTHON="$root/python/bin/python3"
 export ALBEDO_IROH_BIN="${ALBEDO_IROH_BIN:-$root/bin/albedo-iroh}"
 export PATH="$root/bin:$root/python/bin:$root/erlang/lib/erlang/bin:$PATH"

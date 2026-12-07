@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -33,4 +34,18 @@ func TestPhotonSetupDeadlineDuringStatusRead(t *testing.T) {
 			t.Fatalf("readiness wait ended after %d attempts in %s", transport.attempts, time.Since(start))
 		}
 	})
+}
+
+func TestPhotonCredentialsStayOnOriginalHost(t *testing.T) {
+	var leaked bool
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked = true }))
+	defer other.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+	_, err := photonJSON(t.Context(), origin.URL, "/projects/one/users/", "Basic private", nil)
+	if err == nil || leaked {
+		t.Fatalf("redirect returned %v, followed: %t", err, leaked)
+	}
 }

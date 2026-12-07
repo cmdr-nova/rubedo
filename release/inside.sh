@@ -25,7 +25,7 @@ OTP_APPS="erts kernel stdlib compiler crypto public_key asn1 ssl inets runtime_t
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends \
+apt-get install -y -qq --no-install-recommends patchelf \
   build-essential autoconf libncurses-dev libssl-dev perl curl ca-certificates \
   xz-utils zstd file git squashfs-tools zlib1g-dev musl-tools clang llvm pkg-config >/dev/null
 
@@ -102,20 +102,6 @@ rm -rf "$tree" && mkdir -p "$tree/bin" "$tree/lib"
 cp -RL apps/albedo/build/erlang-shipment "$tree/lib/albedo"
 rm -f "$tree/lib/albedo/albedo/priv/python/package.nix"
 install -m 755 /work/release/albedo-daemon "$tree/bin/albedo-daemon"
-# The opt-in iMessage helper owns its SDK dependencies and Node runtime.
-mkdir -p "$tree/lib/photon"
-cp tools/photon/{package.json,package-lock.json,bridge.mjs,markdown.mjs,normalize-heic.py,normalize-photo.js,spectrum.mjs,albedo-photon} "$tree/lib/photon/"
-npm ci --prefix "$tree/lib/photon" --omit=dev --ignore-scripts --no-audit --no-fund
-install -m 755 /tools/node/bin/node "$tree/lib/photon/node"
-install -m 644 /tools/node/LICENSE "$tree/lib/photon/LICENSE.node"
-cp -L "$(gcc -print-file-name=libstdc++.so.6)" "$(gcc -print-file-name=libgcc_s.so.1)" "$(gcc -print-file-name=libz.so.1)" "$tree/lib/photon/"
-cat >"$tree/bin/albedo-photon" <<'EOF'
-#!/bin/sh
-root="$(dirname "$(readlink -f "$0")")/../lib/photon"
-PATH="$root/../../python/bin:$PATH" LD_LIBRARY_PATH="$root${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "$root/node" "$root/albedo-photon" "$@"
-EOF
-chmod +x "$tree/bin/albedo-photon"
-
 mkdir -p "$tree/erlang/lib/erlang/lib"
 cp -R "$otp/lib/erlang/bin" "$otp/lib/erlang/releases" "$tree/erlang/lib/erlang/"
 cp -R "$otp"/lib/erlang/erts-* "$tree/erlang/lib/erlang/"
@@ -145,11 +131,22 @@ chmod +x /tools/bin/uv
 uv export --project python --locked --no-dev --no-emit-project --python "$tree/python/bin/python3" --output-file /tmp/kernel-requirements.txt >/dev/null
 uv pip install --system --python "$tree/python/bin/python3" --require-hashes --no-deps -r /tmp/kernel-requirements.txt
 
-# The Photon converter imports its private wheels from beside its script.
+# Install only the helper group into a private import directory.
+uv export --project python --locked --only-group photon --no-emit-project --python "$tree/python/bin/python3" --output-file /tmp/photon-requirements.txt >/dev/null
 uv pip install --python "$tree/python/bin/python3" --target "$tree/lib/photon" \
-  --only-binary :all: --require-hashes --no-deps -r tools/photon/linux-requirements.txt
-LD_LIBRARY_PATH="$tree/lib/photon" "$tree/python/bin/python3" -Es "$tree/lib/photon/normalize-heic.py" \
-  e2e/fixtures/photon/rotated.heic /tmp/photon-rotated.jpg
+  --only-binary :all: --require-hashes --no-deps -r /tmp/photon-requirements.txt
+# The manylinux image codecs depend on these three non-glibc libraries.
+# Give each wheel ELF a relative lookup path scoped to this helper.
+private="$tree/lib/photon/native"
+mkdir -p "$private"
+for library in libstdc++.so.6 libgcc_s.so.1 libz.so.1; do
+  cp -L "$(gcc -print-file-name="$library")" "$private/$library"
+done
+while IFS= read -r -d '' binary; do
+  relative="$(realpath --relative-to="$(dirname "$binary")" "$private")"
+  patchelf --add-rpath "\$ORIGIN/$relative" "$binary"
+done < <(find "$tree/lib/photon" -type f -name '*.so*' -print0)
+PYTHONPATH="$tree/lib/photon:python" "$tree/python/bin/python3" -s -c 'from pathlib import Path; from photon.content import normalize; assert normalize(Path("e2e/fixtures/photon/rotated.heic").read_bytes(), 5 << 20).startswith(b"\xff\xd8")'
 
 cargo +"$RUST_VERSION" build --release --locked --manifest-path native/iroh/Cargo.toml \
   --target "$IROH_TARGET" --target-dir /cache/iroh-target --bin albedo-iroh

@@ -1,0 +1,220 @@
+"""The Photon protobuf wire types used by the helper and one TLS stream per RPC."""
+
+import asyncio
+import ssl
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
+from urllib.parse import urlsplit
+
+import h2.config
+import h2.connection
+import h2.events
+
+MAX_MESSAGE = 100 * 1024 * 1024
+
+
+def varint(value: int) -> bytes:
+    value &= (1 << 64) - 1
+    out = bytearray()
+    while value >= 128:
+        out.append(128 | (value & 127))
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def field(tag: int, value: int | str | bytes) -> bytes:
+    if isinstance(value, int):
+        return varint(tag << 3) + varint(value)
+    raw = value.encode() if isinstance(value, str) else value
+    return varint(tag << 3 | 2) + varint(len(raw)) + raw
+
+
+def read_int(raw: bytes, pos: int) -> tuple[int, int]:
+    result = 0
+    for shift in range(0, 70, 7):
+        if pos >= len(raw):
+            break
+        byte = raw[pos]
+        pos += 1
+        if shift == 63 and byte > 1:
+            break
+        result |= (byte & 127) << shift
+        if byte < 128:
+            return result, pos
+    raise ValueError("invalid protobuf integer")
+
+
+class Message:
+    def __init__(self, raw: bytes = b"") -> None:
+        self.fields: dict[int, list[int | bytes]] = {}
+        pos = 0
+        while pos < len(raw):
+            key, pos = read_int(raw, pos)
+            tag, kind = divmod(key, 8)
+            if not tag:
+                raise ValueError("invalid field")
+            value: int | bytes
+            if kind == 0:
+                value, pos = read_int(raw, pos)
+            else:
+                if kind == 2:
+                    size, pos = read_int(raw, pos)
+                elif kind in (1, 5):
+                    size = 8 if kind == 1 else 4
+                else:
+                    raise ValueError("invalid wire type")
+                if pos + size > len(raw):
+                    raise ValueError("truncated protobuf field")
+                value = raw[pos : pos + size]
+                pos += size
+            self.fields.setdefault(tag, []).append(value)
+
+    def number(self, tag: int, default: int = 0) -> int:
+        value = self.fields.get(tag, [default])[-1]
+        if not isinstance(value, int):
+            raise ValueError("expected integer")
+        return value
+
+    def binary(self, tag: int) -> bytes:
+        value = self.fields.get(tag, [b""])[-1]
+        if not isinstance(value, bytes):
+            raise ValueError("expected bytes")
+        return value
+
+    def text(self, tag: int) -> str:
+        return self.binary(tag).decode()
+
+    def nested(self, tag: int) -> Message:
+        return Message(self.binary(tag))
+
+
+class RpcError(Exception):
+    def __init__(self, trailers: dict[str, str]) -> None:
+        self.status = trailers.get("grpc-status")
+        self.code = trailers.get("error-code", "internalError")
+        self.retryable = trailers.get("x-retryable") == "true"
+        self.context = {
+            k: v for k, v in trailers.items() if k.startswith("error-context-")
+        }
+        super().__init__("Photon RPC failed")
+
+    def refused(self) -> bool:
+        return (self.status in ("3", "9") and self.code == "invalidArgument") or (
+            self.status in ("7", "16")
+            and self.code
+            in {"unauthenticated", "tokenExpired", "tokenBlocked", "unauthorized"}
+        )
+
+
+class Client:
+    def __init__(self, address: str, token: Callable[[], Awaitable[str]]) -> None:
+        self.endpoint = urlsplit("//" + address)
+        self.token = token
+        self.tls = ssl.create_default_context()
+        self.tls.set_alpn_protocols(["h2"])
+
+    async def stream(self, method: str, request: bytes) -> AsyncGenerator[Message]:
+        token = await self.token()
+        async with asyncio.timeout(10):
+            reader, writer = await asyncio.open_connection(
+                self.endpoint.hostname, self.endpoint.port or 443, ssl=self.tls
+            )
+        try:
+            if writer.get_extra_info("ssl_object").selected_alpn_protocol() != "h2":
+                raise ValueError("Photon endpoint requires HTTP/2")
+            conn = h2.connection.H2Connection(
+                config=h2.config.H2Configuration(header_encoding="utf-8")
+            )
+            conn.initiate_connection()
+            conn.send_headers(
+                1,
+                [
+                    (":method", "POST"),
+                    (":scheme", "https"),
+                    (":authority", self.endpoint.netloc),
+                    (":path", "/photon.imessage.v1." + method),
+                    ("content-type", "application/grpc"),
+                    ("te", "trailers"),
+                    ("authorization", "Bearer " + token),
+                ],
+            )
+            if len(request) > MAX_MESSAGE:
+                raise ValueError("Photon request too large")
+            body = memoryview(b"\0" + len(request).to_bytes(4) + request)
+            pending = bytearray()
+            status = ""
+            trailers: dict[str, str] = {}
+            last_ping = asyncio.get_running_loop().time()
+            while True:
+                while body:
+                    size = min(
+                        len(body),
+                        conn.local_flow_control_window(1),
+                        conn.max_outbound_frame_size,
+                    )
+                    if size <= 0:
+                        break
+                    conn.send_data(
+                        1, body[:size].tobytes(), end_stream=size == len(body)
+                    )
+                    body = body[size:]
+                now = asyncio.get_running_loop().time()
+                if now - last_ping >= 30:
+                    conn.ping(b"albedo01")
+                    last_ping = now
+                writer.write(conn.data_to_send())
+                async with asyncio.timeout(15):
+                    await writer.drain()
+                    raw = await reader.read(65536)
+                if not raw:
+                    raise ConnectionError("Photon connection closed")
+                for event in conn.receive_data(raw):
+                    if isinstance(event, h2.events.ResponseReceived):
+                        metadata = {str(k): str(v) for k, v in event.headers}
+                        status = metadata.get(":status", "")
+                        # gRPC permits a single trailers-only HEADERS frame.
+                        if event.stream_ended is not None:
+                            trailers = metadata
+                    elif isinstance(event, h2.events.TrailersReceived):
+                        trailers = {str(k): str(v) for k, v in event.headers}
+                    elif isinstance(event, h2.events.DataReceived):
+                        conn.acknowledge_received_data(
+                            event.flow_controlled_length, event.stream_id
+                        )
+                        pending.extend(event.data)
+                        while len(pending) >= 5:
+                            length = int.from_bytes(pending[1:5])
+                            if pending[0] or length > MAX_MESSAGE:
+                                raise ValueError("unsupported Photon frame")
+                            if len(pending) < 5 + length:
+                                break
+                            message = Message(bytes(pending[5 : 5 + length]))
+                            del pending[: 5 + length]
+                            yield message
+                    elif isinstance(event, h2.events.StreamEnded):
+                        if status != "200" or pending:
+                            raise ConnectionError("incomplete Photon response")
+                        if trailers.get("grpc-status") != "0":
+                            raise RpcError(trailers)
+                        return
+                    elif isinstance(
+                        event, (h2.events.StreamReset, h2.events.ConnectionTerminated)
+                    ):
+                        raise ConnectionError("Photon stream closed")
+        finally:
+            writer.close()
+
+    async def unary(self, method: str, request: bytes) -> Message:
+        response = None
+        async with (
+            asyncio.timeout(10),
+            aclosing(self.stream(method, request)) as stream,
+        ):
+            async for message in stream:
+                if response is not None:
+                    raise ValueError("unexpected extra response")
+                response = message
+        if response is None:
+            raise ValueError("missing response")
+        return response

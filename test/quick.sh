@@ -12,7 +12,7 @@ source test/resources.sh
 # treefmt runs the formatters and linters configured in nix/treefmt.nix.
 # It rewrites what it fixes and fails when it had to, so commit the result.
 nix fmt -- --fail-on-change --no-cache
-ty check
+ty check --python "$ALBEDO_PHOTON_TEST_PYTHON"
 python3 test/lint_types.py
 uv lock --check --offline --no-python-downloads --project python
 test/gleam-lint.sh

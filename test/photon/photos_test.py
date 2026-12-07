@@ -1,11 +1,8 @@
 """Check JPEG geometry and visible orientation against the unencoded scene."""
 
-import runpy
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -13,19 +10,21 @@ from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
 import hypothesis_profiles
+from photon.content import normalize
 
-CONVERTER = Path(__file__).resolve().parents[1] / "normalize-heic.py"
 COLORS = [(225, 30, 30), (25, 215, 50), (30, 45, 230), (220, 205, 25)]
 
 
 class NormalizeHeicTests(unittest.TestCase):
     def test_rotated_tiled_still_keeps_the_full_frame(self) -> None:
         # The 2176x1152 scene was encoded with heif-enc --cut-tiles 512 --rotate-cw 90.
-        fixture = Path(__file__).parent / "fixtures/rotated-grid.heic"
+        fixture = (
+            Path(__file__).resolve().parents[2]
+            / "e2e/fixtures/photon/rotated-grid.heic"
+        )
         with tempfile.TemporaryDirectory() as directory:
             dest = Path(directory) / "preview.jpg"
-            with patch.object(sys, "argv", [str(CONVERTER), str(fixture), str(dest)]):
-                runpy.run_path(str(CONVERTER), run_name="__main__")
+            dest.write_bytes(normalize(fixture.read_bytes(), 5 << 20))
             self.assertLessEqual(dest.stat().st_size, 5 * 1024 * 1024)
             with Image.open(dest) as output:
                 self.assertEqual(output.format, "JPEG")
@@ -39,6 +38,7 @@ class NormalizeHeicTests(unittest.TestCase):
                     actual = output.getpixel(
                         (output.width * x // 4, output.height * y // 4)
                     )
+                    assert isinstance(actual, tuple)
                     for channel, value in zip(actual, expected, strict=True):
                         self.assertAlmostEqual(channel, value, delta=20)
 
@@ -79,8 +79,7 @@ class NormalizeHeicTests(unittest.TestCase):
             with src.open("r+b") as encoded:
                 encoded.seek(8)
                 encoded.write(b"iso8")
-            with patch.object(sys, "argv", [str(CONVERTER), str(src), str(dest)]):
-                runpy.run_path(str(CONVERTER), run_name="__main__")
+            dest.write_bytes(normalize(src.read_bytes(), 5 << 20))
             with Image.open(dest) as output:
                 self.assertEqual(output.format, "JPEG")
                 self.assertEqual(max(output.size), min(2000, max(upright.size)))
@@ -94,6 +93,7 @@ class NormalizeHeicTests(unittest.TestCase):
                     actual = output.getpixel(
                         (output.width * x // 4, output.height * y // 4)
                     )
+                    assert isinstance(actual, tuple) and isinstance(expected, tuple)
                     for a, b in zip(actual, expected, strict=True):
                         self.assertLessEqual(abs(a - b), 20)
 

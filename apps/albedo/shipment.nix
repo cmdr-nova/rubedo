@@ -7,7 +7,7 @@
   workspaceLibraries,
   hex,
   kernelPython,
-  photon,
+  photonPython,
   iroh,
   bash,
   coreutils,
@@ -159,7 +159,8 @@ in
           --set-default ALBEDO_BUILD $out/bin/albedo-daemon \
           --set-default ALBEDO_IROH_BIN $out/libexec/albedo/albedo-iroh \
           --set ALBEDO_KERNEL_PYTHON ${kernelPython}/bin/python3 \
-          --prefix PATH : ${lib.makeBinPath [erlang photon kernelPython bash coreutils ripgrep render chrome-headless-shell]} \
+          --set ALBEDO_PHOTON_DEPS ${photonPython}/lib/python3.15/site-packages \
+          --prefix PATH : ${lib.makeBinPath [erlang kernelPython bash coreutils ripgrep render chrome-headless-shell]} \
           --suffix PATH : ${lib.makeBinPath [openssh]}
         runHook postInstall
       '';

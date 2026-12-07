@@ -42,4 +42,4 @@ scripts/prompts.txt
 # the docs site is built from docs/ by site/build-docs.mjs
 /site/docs/
 /site/node_modules/
-/tools/photon/node_modules/
+/e2e/fixtures/photon/node_modules/

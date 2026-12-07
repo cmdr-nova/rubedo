@@ -15,7 +15,7 @@
       package = pkgs.callPackage ./shipment.nix {
         inherit beamPackages gleam;
         kernelPython = config.packages.albedo-kernel-python;
-        photon = config.packages.albedo-photon;
+        photonPython = config.packages.albedo-photon-python;
         iroh = pkgs.callPackage ../../nix/packages/iroh.nix {};
         inherit workspaceLibraries;
         hex = config.packages.workspace-hex;

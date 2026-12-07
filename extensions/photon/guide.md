@@ -11,9 +11,9 @@ turn, Albedo marks the conversation as read and shows a typing indicator while
 it works or waits to finish sending.
 
 If your model accepts images, you can send a photo alone or with a caption. On
-Linux and macOS, Albedo converts iPhone HEIC photos to JPEG with camera
-orientation applied. If conversion fails on Linux, resend the photo as JPEG or
-PNG.
+Linux and macOS, Albedo converts photos, including iPhone HEIC images, to JPEG
+with camera orientation applied. If conversion fails, resend the photo as JPEG
+or PNG.
 
 ## Check the pairing in Settings
 

@@ -1,0 +1,204 @@
+"""Drive ordered Photon replay and commands on the daemon-owned helper port."""
+
+import asyncio
+import io
+import json
+import os
+import sys
+from contextlib import aclosing
+from pathlib import Path
+from typing import Any
+
+from photon.content import Incoming, dump, event_frame, format_message, incoming
+from photon.spectrum import connect
+from photon.wire import Client, RpcError, field
+
+TAPBACKS = {"❤": 0, "❤️": 0, "👍": 1, "👎": 2, "😂": 3, "‼": 4, "‼️": 4, "❓": 5}
+EMOJI = frozenset(Path(__file__).with_name("rgi-emoji.txt").read_text().splitlines())
+
+
+def sequence(value: object) -> bool:
+    return type(value) is int and 0 <= value < 2**53
+
+
+async def send(client: Client, chat: str, c: dict[str, Any]) -> dict[str, object]:
+    op = c["op"]
+    if op == "react":
+        emoji = c["emoji"]
+        if emoji not in TAPBACKS and emoji not in EMOJI:
+            return {"ok": False, "error": "Tapback needs a single emoji"}
+        kind = TAPBACKS.get(emoji, 6)
+        reaction = field(1, kind) + (field(2, emoji) if kind == 6 else b"")
+        payload = (
+            field(1, field(1, chat) + field(2, c["guid"]))
+            + field(2, reaction)
+            + field(3, 1)
+            + field(100, "albedo-photon-tapback-" + c["guid"])
+        )
+        method = "SetReaction"
+    else:
+        text, spans = format_message(c["text"])
+        payload = (
+            field(1, chat) + field(2, text) + spans + field(100, c["idempotencyKey"])
+        )
+        if op == "reply" and c.get("thread") is True:
+            payload += field(3, field(1, c["guid"]))
+        method = "SendTextMessage"
+    try:
+        result = await client.unary("MessageService/" + method, payload)
+        guid = result.nested(1).text(1)
+        if not guid:
+            raise ValueError("missing receipt")
+        return {"ok": True, "result": guid}
+    except RpcError as exc:
+        if op != "react" and exc.refused():
+            return {"ok": True, "result": {"refused": exc.code}}
+    except Exception:  # noqa: BLE001, S110 -- transport failures may follow delivery.
+        pass
+    return {"ok": False, "error": "Photon delivery is uncertain; check Messages"}
+
+
+class Session:
+    def __init__(self, client: Client, chat: str, limits: dict[str, int]) -> None:
+        self.client = client
+        self.chat = chat
+        self.limits = limits
+        self.waiting: int | None = None
+        self.ack = asyncio.Event()
+        self.actions: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    async def publish(self, cursor: int, msg: Incoming | None) -> None:
+        self.waiting = cursor
+        self.ack.clear()
+        print(event_frame(cursor, msg, self.limits), flush=True)
+        await asyncio.wait_for(self.ack.wait(), 300)
+        self.waiting = None
+
+    async def replay(
+        self, recipient: str, cursor: int | None, assigned: str | None
+    ) -> None:
+        ready = False
+        while True:
+            previous = cursor
+            request = b"" if cursor is None else field(1, cursor)
+            async with aclosing(
+                self.client.stream("EventService/CatchUpEvents", request)
+            ) as events:
+                while True:
+                    async with asyncio.timeout(15):
+                        event = await anext(events)
+                        while 99 in event.fields:
+                            event = await anext(events)
+                    if 20 in event.fields:
+                        head = event.nested(20).number(1)
+                        if not sequence(head) or head < (previous or 0):
+                            raise ValueError("invalid replay head")
+                        if cursor is None or previous != head:
+                            await self.publish(head, None)
+                        cursor = head
+                        break
+                    seq = event.number(1, -1)
+                    if not sequence(seq) or (previous is not None and seq <= previous):
+                        raise ValueError("invalid replay order")
+                    previous = seq
+                    if cursor is not None:
+                        await self.publish(
+                            seq,
+                            await incoming(self.client, event, self.chat, recipient),
+                        )
+            if not ready:
+                print(dump({"type": "ready", "line": assigned}), flush=True)
+                ready = True
+            await asyncio.sleep(2)
+
+    async def act(self) -> None:
+        while (command := await self.actions.get()) is not None:
+            name = command["action"]
+            method = "MarkChatRead" if name == "read" else "SetTyping"
+            payload = field(1, self.chat)
+            if name == "typing":
+                payload += field(2, int(command.get("on") is True))
+            try:
+                await self.client.unary("ChatService/" + method, payload)
+            except Exception:  # noqa: BLE001 -- actions are best effort.
+                print("Photon chat action failed:", name, file=sys.stderr)
+
+    async def commands(self, reader: asyncio.StreamReader) -> None:
+        while line := await reader.readline():
+            c = json.loads(line)
+            op = c["op"]
+            if op == "ack" and c["sequence"] == self.waiting:
+                self.ack.set()
+            elif op == "action" and c["action"] in ("read", "typing"):
+                self.actions.put_nowait(c)
+            elif op in ("send", "reply", "react") and sequence(c["id"]):
+                if op in ("react", "reply") and not c.get("guid"):
+                    raise ValueError("missing message target")
+                if op != "react" and (
+                    not c.get("idempotencyKey") or not c["text"].strip()
+                ):
+                    raise ValueError("invalid send")
+                print(
+                    dump(
+                        {
+                            "type": "reply",
+                            "id": c["id"],
+                            **await send(self.client, self.chat, c),
+                        }
+                    ),
+                    flush=True,
+                )
+            else:
+                raise ValueError("invalid daemon command")
+
+
+async def run() -> None:
+    # Read the start line before attaching the pipe so an empty smoke-test
+    # stdin (which may be /dev/null) also exits cleanly.
+    with io.FileIO(sys.stdin.fileno(), closefd=False) as stdin:
+        first = stdin.readline()
+    if not first:
+        return
+    start = json.loads(first)
+    cursor = start["sequence"]
+    limits = start["limits"]
+    if (
+        start["op"] != "start"
+        or (cursor is not None and not sequence(cursor))
+        or any(
+            not sequence(limits[k]) or not limits[k] for k in ("frame", "text", "guid")
+        )
+    ):
+        raise ValueError("invalid start frame")
+    recipient = os.environ["PHOTON_RECIPIENT"]
+    client, chat, assigned = await connect(recipient)
+    if not chat:
+        created = (
+            await client.unary(
+                "ChatService/CreateChat", field(1, recipient) + field(2, 1)
+            )
+        ).nested(1)
+        chat = created.text(1)
+        if not chat or created.number(5) or created.number(6) != 1:
+            raise ValueError("recipient needs a direct iMessage chat")
+    reader = asyncio.StreamReader(limit=limits["frame"])
+    transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
+    )
+    session = Session(client, chat, limits)
+    actions = asyncio.create_task(session.act())
+    tasks = [
+        asyncio.create_task(session.replay(recipient, cursor, assigned)),
+        asyncio.create_task(session.commands(reader)),
+    ]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        session.actions.put_nowait(None)
+        await actions
+        transport.close()

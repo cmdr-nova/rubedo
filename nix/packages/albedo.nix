@@ -8,7 +8,6 @@
   web,
   render,
   usageCore,
-  photon,
 }: let
   daemon = baseDaemon.override {inherit extensions;};
   tui = mkTui daemon;
@@ -16,13 +15,12 @@
 in
   symlinkJoin {
     name = "albedo-${tui.version}";
-    paths = [tui server photon];
+    paths = [tui server];
     nativeBuildInputs = [makeBinaryWrapper];
     postBuild = ''
       for name in albedo albedo-{acp,tui,web}; do
         rm $out/bin/$name
         makeBinaryWrapper ${tui}/bin/$name $out/bin/$name --inherit-argv0 \
-        --prefix PATH : ${photon}/bin \
         --set-default ALBEDO_DAEMON ${daemon}/bin/albedo-daemon \
         --set-default ALBEDO_WEB_DIST ${web}
       done

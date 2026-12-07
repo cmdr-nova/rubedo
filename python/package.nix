@@ -33,10 +33,12 @@
     # development shell puts it first on PATH for the test code. A daemon
     # started without ALBEDO_KERNEL_PYTHON runs kernels from it, so it takes
     # the same links. Shipped daemons use albedo-kernel-python, without them.
-    testEnv = (pythonSet.mkVirtualEnv "albedo-kernel-python-test" workspace.deps.all).overrideAttrs {
+    testEnv = (pythonSet.mkVirtualEnv "albedo-kernel-python-test" {albedo-kernel = ["test"];}).overrideAttrs {
       postInstall = venvLinks;
     };
   in {
+    packages.albedo-photon-python = pythonSet.mkVirtualEnv "albedo-photon-python" {albedo-kernel = ["photon"];};
+    packages.albedo-photon-python-test = pythonSet.mkVirtualEnv "albedo-photon-python-test" workspace.deps.all;
     packages.albedo-kernel-python-test = testEnv;
     packages.albedo-kernel-python = (pythonSet.mkVirtualEnv "albedo-kernel-python" workspace.deps.default).overrideAttrs {
       # The loopback SSH tests install from these same wheels without network.

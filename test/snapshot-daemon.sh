@@ -37,6 +37,9 @@ fi
 if [[ -n $python ]]; then
   printf '%s\n' "$python" >"$out/kernel-python"
 fi
+if [[ -n ${ALBEDO_PHOTON_DEPS:-} ]]; then
+  printf '%s\n' "$ALBEDO_PHOTON_DEPS" >"$out/photon-deps"
+fi
 # The pairing helper is a separate Cargo build (test/iroh-helper.sh). The
 # launcher keeps the one this snapshot was made with as its default, so a daemon
 # started outside the gate runs the same helper as the gate's daemons.
@@ -57,6 +60,10 @@ cat >"$out/albedo-daemon" <<EOF
 if [ -z "\${ALBEDO_KERNEL_PYTHON:-}" ] && [ -f "$out/kernel-python" ]; then
   IFS= read -r ALBEDO_KERNEL_PYTHON <"$out/kernel-python"
   export ALBEDO_KERNEL_PYTHON
+fi
+if [ -z "\${ALBEDO_PHOTON_DEPS:-}" ] && [ -f "$out/photon-deps" ]; then
+  IFS= read -r ALBEDO_PHOTON_DEPS <"$out/photon-deps"
+  export ALBEDO_PHOTON_DEPS
 fi
 if [ -z "\${ALBEDO_IROH_BIN:-}" ] && [ -f "$out/iroh-helper" ]; then
   IFS= read -r ALBEDO_IROH_BIN <"$out/iroh-helper"
