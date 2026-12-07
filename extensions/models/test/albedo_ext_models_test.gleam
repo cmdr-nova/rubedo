@@ -1,5 +1,5 @@
-//// The model catalogue end-to-end scenarios (`e2e/model_catalogs_test.py`)
-//// cover the extension through a daemon.
+//// The end-to-end scenario (`e2e/model_catalogs_test.py`) checks that a fresh
+//// home fetches the catalogue on its first boot.
 
 import gleeunit
 

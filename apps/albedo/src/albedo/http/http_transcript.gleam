@@ -16,6 +16,7 @@ import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/images
 import albedo_sdk/renderer
 import albedo_sdk/store
+import albedo_web/byte_range
 import albedo_web/etag
 import gleam/bit_array
 import gleam/bytes_tree
@@ -827,67 +828,53 @@ pub fn image(
     )
     let #(mime, body) = fitted_image(ledger, image, bytes, edge)
     // a fitted picture is a rendering. a range would index the wrong bytes.
-    let #(status, headers, body) = case edge, types.media_kind(image) {
-      Some(_), types.Picture -> #(200, [], body)
-      _, _ -> ranged(request.get_header(req, "range"), body)
+    let selection = case edge, types.media_kind(image) {
+      Some(_), types.Picture -> byte_range.Whole
+      _, _ -> ranged(req, bit_array.byte_size(body))
+    }
+    let size = int.to_string(bit_array.byte_size(body))
+    let response = case selection {
+      byte_range.Whole ->
+        response.new(200)
+        |> response.set_header("content-type", mime)
+        |> response.set_body(body)
+      byte_range.Part(first:, last:) ->
+        response.new(206)
+        |> response.set_header("content-type", mime)
+        |> response.set_header(
+          "content-range",
+          "bytes "
+            <> int.to_string(first)
+            <> "-"
+            <> int.to_string(last)
+            <> "/"
+            <> size,
+        )
+        |> response.set_body(
+          bit_array.slice(body, first, last - first + 1) |> result.unwrap(<<>>),
+        )
+      byte_range.Unsatisfiable ->
+        response.new(416)
+        |> response.set_header("content-range", "bytes */" <> size)
+        |> response.set_body(<<>>)
     }
     Ok(
-      list.fold(headers, response.new(status), fn(response, header) {
-        response.set_header(response, header.0, header.1)
-      })
-      |> response.set_header("content-type", mime)
+      response
       |> response.set_header("cache-control", "no-store")
       |> response.set_header("accept-ranges", "bytes")
-      |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(body))),
+      |> response.map(fn(body) { mist.Bytes(bytes_tree.from_bit_array(body)) }),
     )
   }
   http_api.answer(outcome)
 }
 
-/// safari only plays video from a server that answers byte ranges.
-fn ranged(
-  range: Result(String, Nil),
-  body: BitArray,
-) -> #(Int, List(#(String, String)), BitArray) {
-  let size = bit_array.byte_size(body)
-  let span = case range {
-    Ok("bytes=" <> spec) ->
-      case string.split(spec, "-") {
-        ["", suffix] ->
-          int.parse(suffix)
-          |> result.map(fn(suffix) { #(int.max(0, size - suffix), size - 1) })
-        [start, ""] ->
-          int.parse(start) |> result.map(fn(start) { #(start, size - 1) })
-        [start, end] ->
-          case int.parse(start), int.parse(end) {
-            Ok(start), Ok(end) -> Ok(#(start, int.min(end, size - 1)))
-            _, _ -> Error(Nil)
-          }
-        _ -> Error(Nil)
-      }
-    _ -> Error(Nil)
-  }
-  case span {
-    Ok(#(start, end)) if start >= 0 && start <= end ->
-      case bit_array.slice(body, start, end - start + 1) {
-        Ok(part) -> #(
-          206,
-          [
-            #(
-              "content-range",
-              "bytes "
-                <> int.to_string(start)
-                <> "-"
-                <> int.to_string(end)
-                <> "/"
-                <> int.to_string(size),
-            ),
-          ],
-          part,
-        )
-        Error(Nil) -> #(200, [], body)
-      }
-    _ -> #(200, [], body)
+/// safari only plays video from a server that answers byte ranges. this
+/// response carries no validator, so no `If-Range` matches it, and RFC 9110
+/// then has the range ignored.
+fn ranged(req: request.Request(BitArray), size: Int) -> byte_range.Selection {
+  case request.get_header(req, "range"), request.get_header(req, "if-range") {
+    Ok(range), Error(Nil) -> byte_range.select(range, size)
+    _, _ -> byte_range.Whole
   }
 }
 

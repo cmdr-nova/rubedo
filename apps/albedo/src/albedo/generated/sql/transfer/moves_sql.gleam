@@ -90,6 +90,30 @@ pub fn create_moves(db db: sqlight.Connection) -> Result(Nil, String) {
   )
 }
 
+/// Generated from src/albedo/transfer/moves/sql/delete_session_move_occurrences.sql
+pub fn delete_session_move_occurrences(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM move_occurrences WHERE move IN (SELECT id FROM moves WHERE session=@session AND state IN ('active','failed'))",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo/transfer/moves/sql/delete_session_moves.sql
+pub fn delete_session_moves(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM moves WHERE session=@session AND state IN ('active','failed')",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
 /// Generated from src/albedo/transfer/moves/sql/fail.sql
 pub fn fail(
   db db: sqlight.Connection,

@@ -5,11 +5,9 @@ import contextlib
 import http.server
 import json
 import random
-import select
 import socket
 import struct
 import threading
-import time
 import zlib
 from typing import Any, TypedDict
 
@@ -54,10 +52,6 @@ class ImageService:
             ],
         }
         self.drop = False
-        self.started = threading.Event()
-        self.disconnected = threading.Event()
-        self.release = threading.Event()
-        self.block = False
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -75,14 +69,6 @@ class ImageService:
                         "body": json.loads(body),
                     }
                 )
-                owner.started.set()
-                if owner.block:
-                    deadline = time.monotonic() + 60
-                    while not owner.release.wait(0.05) and time.monotonic() < deadline:
-                        readable, _, _ = select.select([self.connection], [], [], 0)
-                        if readable and not self.connection.recv(1, socket.MSG_PEEK):
-                            owner.disconnected.set()
-                            return
                 if owner.drop:
                     self.connection.shutdown(socket.SHUT_RDWR)
                     self.connection.close()
@@ -107,7 +93,6 @@ class ImageService:
         self.url = f"http://127.0.0.1:{self.server.server_port}/backend-api/codex"
 
     def close(self) -> None:
-        self.release.set()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()

@@ -8,8 +8,7 @@ resource it never stops counting pins a kernel for good. Each case used to be
 an e2e scenario around a real turn end; the rule is a multiset of open
 resources, checked here by replaying generated open and close histories
 against `albedo_quiescence.Quiescence` on a real event loop, and each plugin's
-`owns` callback in a real kernel. The daemon's side, releasing on the
-report, stays in e2e/kernel_pool_test.py.
+`owns` callback in a real kernel.
 """
 
 import asyncio

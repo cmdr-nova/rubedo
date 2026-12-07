@@ -12,6 +12,7 @@
 import albedo/session
 import albedo/support/turn_harness as h
 import albedo_ext_commands
+import albedo_ext_instructions
 import albedo_ext_rolling
 import albedo_ext_skills
 import albedo_file
@@ -119,5 +120,62 @@ pub fn a_reload_without_a_kernel_sends_one_note_test() -> Nil {
   assert reloaded.instructions == first.instructions
   let assert [note] = notes(reloaded)
   assert string.contains(note, "updated description")
+  h.stop(harness)
+}
+
+fn write(harness: h.Harness, name: String, text: String) -> Nil {
+  let assert Ok(Nil) =
+    albedo_file.write_private(harness.workspace <> "/" <> name, <<text:utf8>>)
+  Nil
+}
+
+fn index(text: String, needle: String) -> Int {
+  let assert Ok(#(before, _)) = string.split_once(text, needle)
+  string.length(before)
+}
+
+/// A workspace SYSTEM.md replaces albedo's base prompt, and APPEND_SYSTEM.md
+/// lands after the extension context and before the project's instructions.
+/// Both are pinned like the rest of the prompt: a reload sends their new
+/// text as a note, and compaction sends it as the prompt.
+pub fn workspace_system_files_replace_the_base_and_append_before_instructions_test() -> Nil {
+  let harness =
+    h.start([], [
+      albedo_ext_commands.extension(),
+      albedo_ext_instructions.extension(),
+      albedo_ext_rolling.extension(),
+    ])
+  write(harness, "SYSTEM.md", "CUSTOM_BASE_ONLY")
+  write(harness, "APPEND_SYSTEM.md", "CUSTOM_APPEND_ONLY")
+  write(harness, "AGENTS.md", "PROJECT_CONVENTION_ONLY")
+  let first = turn(harness, "inspect system files")
+  let assert Some(sent) = first.instructions
+  assert string.starts_with(sent, "CUSTOM_BASE_ONLY\n")
+  assert !string.contains(
+    sent,
+    "You are a coding agent operating inside albedo",
+  )
+  assert index(sent, "<extension-context name=")
+    < index(sent, "CUSTOM_APPEND_ONLY")
+  assert index(sent, "CUSTOM_APPEND_ONLY")
+    < index(sent, "PROJECT_CONVENTION_ONLY")
+
+  write(harness, "SYSTEM.md", "NEW_BASE_ONLY")
+  write(harness, "APPEND_SYSTEM.md", "NEW_APPEND_ONLY")
+  let assert Ok(_) = session.reload(harness.session)
+  let reloaded = turn(harness, "after system file reload")
+  assert reloaded.instructions == Some(sent)
+  let assert [note] = notes(reloaded)
+  assert string.contains(note, "NEW_BASE_ONLY")
+  assert string.contains(note, "NEW_APPEND_ONLY")
+
+  h.push(harness, list.repeat(h.text("older conversation summary"), 4))
+  let assert Ok(report) = session.compact_session(harness.session, None)
+  assert report.state == "compacted"
+  let released = turn(harness, "after compaction")
+  let assert Some(current) = released.instructions
+  assert string.starts_with(current, "NEW_BASE_ONLY\n")
+  assert string.contains(current, "NEW_APPEND_ONLY")
+  assert !string.contains(current, "CUSTOM_APPEND_ONLY")
   h.stop(harness)
 }

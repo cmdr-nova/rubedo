@@ -23,6 +23,7 @@ import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None}
+import gleam/string
 import sqlight
 
 pub type Daemon {
@@ -146,14 +147,44 @@ fn read_all(
 /// Exports `session` from `source` and makes it live on `target` under a
 /// fresh transfer id, which it answers, as a move's copy and activation do.
 pub fn activated(source: Daemon, target: Daemon, session: String) -> String {
+  moved(source, target, session, adapters(source), adapters(target))
+}
+
+/// As `activated`, with the owners each side declares: an owner the pair
+/// does not install, or an older daemon's declaration on the source.
+pub fn moved(
+  source: Daemon,
+  target: Daemon,
+  session: String,
+  exporting: List(transfer.Adapter),
+  importing: List(transfer.Adapter),
+) -> String {
+  let id = staged(source, target, session, exporting, importing)
+  let assert Ok(_) =
+    transfers.activate(target.ledger, target.home, importing, id, [], fn(_) {
+      Nil
+    })
+  wait_active(target, id, 2000)
+  id
+}
+
+/// Exports `session` from `source` and stages every segment on `target`,
+/// ready to activate, under a fresh transfer id, which it answers.
+pub fn staged(
+  source: Daemon,
+  target: Daemon,
+  session: String,
+  exporting: List(transfer.Adapter),
+  importing: List(transfer.Adapter),
+) -> String {
   let id = transfer_id()
   let assert Ok(manifest) =
-    transfers.export(source.ledger, source.home, adapters(source), id, session)
+    transfers.export(source.ledger, source.home, exporting, id, session)
   let assert Ok(_) =
     transfers.stage(
       target.ledger,
       target.home,
-      adapters(target),
+      importing,
       [],
       id,
       transfers.encode_manifest(manifest),
@@ -164,16 +195,6 @@ pub fn activated(source: Daemon, target: Daemon, session: String) -> String {
       transfers.receive(target.ledger, target.home, id, index, 0, bytes)
     })
   let assert Ok(_) = transfers.ready(target.ledger, target.home, id)
-  let assert Ok(_) =
-    transfers.activate(
-      target.ledger,
-      target.home,
-      adapters(target),
-      id,
-      [],
-      fn(_) { Nil },
-    )
-  wait_active(target, id, 2000)
   id
 }
 
@@ -181,7 +202,7 @@ fn wait_active(target: Daemon, id: String, tries: Int) -> Nil {
   let assert Ok(status) = transfers.status(target.ledger, target.home, id)
   case status.state, tries {
     transfers.Active, _ -> Nil
-    _, 0 -> panic as "the import never went live"
+    _, 0 -> panic as { "the import never went live: " <> string.inspect(status) }
     _, _ -> {
       process.sleep(5)
       wait_active(target, id, tries - 1)

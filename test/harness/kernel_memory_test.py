@@ -8,10 +8,7 @@ an interrupted cell's threads from stopping. Spills keep a cell's whole output
 in a file past the preview. A defect here kills the kernel with
 the user's namespace, or leaves it past its cap. None of it involves the
 daemon, so each case runs in its own kernel process (well under a second to
-start) instead of through a model turn. What does involve the daemon (a
-kernel restarted when a stuck thread holds memory, a bloated kernel recycled
-when its session rests, and where spills land under ALBEDO_HOME) stays in
-e2e/cell_limits_test.py.
+start) instead of through a model turn.
 """
 
 import sys

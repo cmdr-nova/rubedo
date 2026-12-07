@@ -89,8 +89,8 @@ The
 [settings contribution rules](contributing-api.md#preserve-failure-boundaries)
 require bounded private recovery data and explicit crash-point tests. Those
 requirements do not imply that every interruption point has been tested.
-[`settings_test.py`](../e2e/settings_test.py) includes a blocked-publication
-scenario that reports failure until recovery can complete.
+[`settings_model_test.gleam`](../apps/albedo/test/albedo/settings/settings_model_test.gleam)
+includes an interrupted publication that the next read finishes.
 
 ### Durable facts
 

@@ -9,18 +9,22 @@
 //// not allow. The ledger needs albedo's core tables, which the extension's
 //// own test root does not have.
 
+import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/support/scratch
 import albedo/support/store_fixture
 import albedo_ext_paperclips/generated/sql/ledger_sql
 import albedo_ext_paperclips/ledger.{type Status, type Topic, type Vent}
+import albedo_ext_paperclips/notifications
 import albedo_ext_paperclips/presentation
 import albedo_ext_paperclips/rpc
 import albedo_property
+import albedo_sdk/input
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic
+import gleam/erlang/process
 import gleam/int
 import gleam/json
 import gleam/list
@@ -443,6 +447,43 @@ pub fn the_tool_refuses_a_bad_vent_and_resolves_with_a_note_test() -> Nil {
   let assert Ok(closed) = ledger.get(opened.handle, filed.id)
   #(closed.status, closed.resolution, closed.resolved_by)
   |> should.equal(#(ledger.Resolved, "fixed the job state", Some("s1")))
+  assert store.close(opened.db) == Ok(Nil)
+  scratch.remove_database(path)
+}
+
+/// A user's reply goes to the session that filed the vent, carrying the
+/// reply, and a vent that records no session reports that nobody heard it.
+pub fn a_reply_reaches_only_the_session_that_vented_test() -> Nil {
+  let path = scratch.database()
+  let opened = open(path)
+  let posted = process.new_subject()
+  let inbox =
+    input.Inbox(..inbox.extension_inbox(), post: fn(_, item) {
+      process.send(posted, item)
+      Ok(True)
+    })
+  let file = fn(session) {
+    let assert Ok(vent) =
+      ledger.create(
+        opened.handle,
+        "/w",
+        ledger.Bug,
+        "",
+        "it hangs",
+        "",
+        session,
+      )
+    vent
+  }
+  let filed = file(Some("filer"))
+  let assert Ok(True) =
+    notifications.reply(opened.handle, inbox, filed, "REPLY_TEXT")
+  let assert Ok(note) = process.receive(posted, 0)
+  assert note.to == "filer"
+  assert string.contains(note.text, "REPLY_TEXT")
+  let assert Error(_) =
+    notifications.reply(opened.handle, inbox, file(None), "REPLY_TEXT")
+  assert process.receive(posted, 0) == Error(Nil)
   assert store.close(opened.db) == Ok(Nil)
   scratch.remove_database(path)
 }

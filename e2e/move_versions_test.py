@@ -9,12 +9,11 @@ through its own relay into the target daemon. Host `current` runs commands
 against this checkout's daemon and host `reference` against the older one.
 
 A move from an older daemon to a newer one is supported, and must carry the
-session whole. A move to an older daemon across a schema change is not. The
-pinned build predates the read-only `POST /transfers/check`, so the preflight
-can't tell and offers the move; the target then refuses the manifest at
-staging as `transfer_target_older`, writing nothing, and the source keeps its
-session (see robot-docs/workspaces.md, "Moves between versions"). move_test
-covers the check against a target of this build.
+session whole (see robot-docs/workspaces.md, "Moves between versions"). A
+move to an older daemon across a schema change is refused; the target's
+column check is tested in process by
+apps/albedo/test/albedo/transfer/move_preflight_test.gleam and
+transfer_check_test.gleam.
 """
 
 import hashlib
@@ -23,13 +22,11 @@ import json
 import os
 import shlex
 import shutil
-import sqlite3
 import tempfile
 import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -348,45 +345,6 @@ class MixedVersionMoves(unittest.TestCase):
 
     def test_a_session_moves_from_the_reference_to_this_daemon(self) -> None:
         self.moves_and_works(self.reference, self.current, "current")
-
-    def test_a_move_to_the_reference_is_refused_and_the_source_keeps_it(self) -> None:
-        session, _workspace, _hook = self.populated(self.current)
-        # A schema change in a carried table, so the refusal does not wait
-        # for this checkout's schema to drift from the pinned reference.
-        with closing(sqlite3.connect(self.current.home / "albedo.sqlite")) as db:
-            db.execute("ALTER TABLE sessions ADD COLUMN versions_probe TEXT")
-            db.commit()
-        destination = Path(tempfile.mkdtemp(prefix="moved-", dir=self.root))
-        where = f"reference:{destination}"
-        # The reference predates the read-only check, so the preflight can't
-        # tell and offers the move; nothing is staged there to ask it.
-        found = self.preflight(self.current, session, where)
-        self.assertTrue(found["available"], found)
-        self.assertIsNone(found.get("code"), found)
-        self.assertEqual(found["target_daemon"]["home"], str(self.reference.home))
-
-        # Its staging refuses the move as from an older target, naming what
-        # it lacks, before it writes a receipt or a staging directory.
-        transfer, move = self.move(self.current, session, where)
-        self.assertEqual(move["state"], "failed", move)
-        self.assertEqual(move["error"]["code"], "transfer_target_older", move)
-        self.assertIn("core/sessions here lacks", move["error"]["detail"])
-        self.assertIn("versions_probe", move["error"]["detail"])
-        with closing(sqlite3.connect(self.reference.home / "albedo.sqlite")) as db:
-            staged = db.execute("SELECT COUNT(*) FROM transfers").fetchone()[0]
-        self.assertEqual(staged, 0)
-        self.assertFalse((self.reference.home / "transfers" / transfer).exists())
-        self.assertIsNone(move["target_session_id"])
-        self.assertEqual(move["bindings"], [])
-        # Nothing went live on the reference, and the source still runs it.
-        with self.assertRaises(urllib.error.HTTPError) as absent:
-            self.reference.api(f"/sessions/{session}?tail=0")
-        self.assertEqual(absent.exception.code, 404)
-        self.assertIsNone(body(self.current, f"/sessions/{session}?tail=0")["moved"])
-        jobs = body(self.current, f"/extensions/schedule/jobs?session_id={session}")
-        self.assertEqual([job["value"]["prompt"] for job in jobs["items"]], [SCHEDULED])
-        self.say(self.current, session, "still here")
-        self.assertIn("still here", json.dumps(self.history(self.current, session)))
 
 
 if __name__ == "__main__":

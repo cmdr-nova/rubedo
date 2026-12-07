@@ -5,6 +5,7 @@ include = [
   "python/**/*.py",
   "test/**/*.py",
   "e2e/**/*.py",
+  "extensions/*/e2e/*.py",
   "perf/**/*.py",
   "packages/albedo_file/priv/contained_read.py",
   "scripts/api-reference.py",
@@ -69,6 +70,7 @@ max-complexity = 15
 [tool.ruff.lint.per-file-ignores]
 "test/**" = ["ANN401", "C901", "FBT", "PLR0917", "RUF029", "SLF001"]
 "e2e/**" = ["ANN401", "C901", "FBT", "PLR0917", "RUF029", "SLF001"]
+"extensions/*/e2e/**" = ["ANN401", "C901", "FBT", "PLR0917", "RUF029", "SLF001"]
 "perf/**" = ["ANN401"]
 "cli/test/**" = ["C901", "RUF029", "SLF001"]
 "extensions/*/test/**" = ["C901", "RUF029", "SLF001"]
@@ -94,6 +96,7 @@ include = [
   "python",
   "test",
   "e2e",
+  "extensions/*/e2e",
   "perf",
   "packages/albedo_file/priv/contained_read.py",
   "scripts/api-reference.py",
@@ -124,7 +127,7 @@ possibly-unresolved-reference = "error"
 missing-override-decorator = "error"
 
 [[tool.ty.overrides]]
-include = ["test/**", "e2e/**"]
+include = ["test/**", "e2e/**", "extensions/*/e2e/**"]
 
 [tool.ty.overrides.rules]
 missing-override-decorator = "ignore"

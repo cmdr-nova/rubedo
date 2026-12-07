@@ -474,19 +474,6 @@ class FakeDiscord:
 
         return self._call(add)
 
-    def redeliver_message(self, message_id: str) -> None:
-        """Dispatch the same message again on the current gateway connection."""
-
-        def send() -> None:
-            data = next(
-                data
-                for _, name, data in self._events
-                if name == "MESSAGE_CREATE" and data["id"] == message_id
-            )
-            self._dispatch("MESSAGE_CREATE", data)
-
-        self._call(send)
-
     def replay(self, event_id: str) -> None:
         """Resend one dispatch with its original sequence."""
 

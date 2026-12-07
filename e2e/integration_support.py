@@ -1,13 +1,12 @@
 """Real provider and session fixtures for execution, persistence, and recovery."""
 
 import json
-import time
 import unittest
 import urllib.parse
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
-from harness import Albedo, Provider, Reply, operation_id, python, text
+from harness import Albedo, Provider, Reply, python, text
 
 
 def contents(item: dict[str, Any]) -> str:
@@ -123,11 +122,6 @@ class IntegrationScenario(unittest.TestCase):
             entries = page["items"] + entries
         return entries
 
-    def entry_text(self, entry: dict[str, Any]) -> str:
-        return "".join(
-            part["text"] for part in entry["content"] if part["kind"] == "text"
-        )
-
     def send(self, app: Albedo, session: str, message: str) -> None:
         app.prompt(session, message).close()
         app.idle(session, timeout=90)
@@ -154,57 +148,8 @@ class IntegrationScenario(unittest.TestCase):
             json.dumps({"active": active, "providers": providers})
         )
 
-    def default_session(self, app: Albedo) -> str:
-        identity = operation_id()
-        with app.api(
-            f"/sessions/{identity}",
-            {"kind": "new", "workspace": str(app.workspace)},
-            method="PUT",
-            headers={"If-None-Match": "*"},
-        ) as response:
-            self.assertEqual(json.load(response)["id"], identity)
-        return identity
-
     def records(self, start: int) -> list[dict[str, Any]]:
         return self.provider.requests[start:]
-
-    def wait_for_request(self, start: int) -> None:
-        deadline = time.monotonic() + 15
-        while len(self.provider.requests) <= start and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertGreater(len(self.provider.requests), start)
-
-    def assert_projected(
-        self, record: dict[str, Any], protocol: str, users: Iterable[str]
-    ) -> None:
-        items = record["request"][
-            "messages" if protocol == "chat_completions" else "input"
-        ]
-        serialized = json.dumps(items)
-        for user in users:
-            self.assertIn(user, serialized)
-        self.assertIn("finished", serialized)
-        if protocol == "chat_completions":
-            calls = [
-                call["id"]
-                for item in items
-                if item.get("role") == "assistant"
-                for call in item.get("tool_calls", [])
-            ]
-            outputs = [
-                item["tool_call_id"] for item in items if item.get("role") == "tool"
-            ]
-        else:
-            calls = [
-                item["call_id"] for item in items if item.get("type") == "function_call"
-            ]
-            outputs = [
-                item["call_id"]
-                for item in items
-                if item.get("type") == "function_call_output"
-            ]
-        self.assertTrue(any(call.startswith("fixture-call-") for call in calls))
-        self.assertTrue(set(calls) & set(outputs))
 
     def restart(self, app: Albedo) -> None:
         app.restart(crash=True)

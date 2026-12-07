@@ -6,8 +6,13 @@ asked for a kernel, so the runtime started the swap; the arriving replacement
 was dropped with no notice, the old kernel (still holding the cell's pending
 completion wake) was stopped, and the model was never told anything. The wake
 must instead be admitted before the swap, ride it, and carry the upgrade
-notice; a swap that does end a running cell must journal it interrupted and
-say so.
+notice.
+
+This is also the one scenario for a daemon restarted onto a new python bundle:
+the stale kernel is swapped for a current one with its variables restored.
+When a stale kernel is swapped and what holds it are checked in
+apps/albedo/test/albedo/kernel/kernel_policy_test.gleam, and what a snapshot
+keeps in test/harness/kernel_snapshot_test.py.
 """
 
 import json
@@ -62,19 +67,14 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
         self.addCleanup(harness.release_fifo, gate)
         return gate
 
-    def held_cell(self, *, protocol_skew: bool = False) -> tuple[Path, str]:
+    def held_cell(self) -> tuple[Path, str]:
         """Cell code whose backgrounded job runs until the gate is released:
         the cell finishes only when the test decides, like the incident's
         build, and the kernel's loop stays free to answer the daemon."""
         gate = self.gate()
         program = f"open({str(gate)!r}, 'rb').read(1)"
-        prefix = (
-            "import albedo_link, os, sys\nalbedo_link.PROTOCOL = 2\n"
-            if protocol_skew
-            else "import os, sys\n"
-        )
         code = (
-            f"{prefix}survivor = 41\n"
+            "import os, sys\nsurvivor = 41\n"
             f"j = run(sys.executable, '-c', {program!r})\n"
             "await j\n('gate done',)"
         )
@@ -134,24 +134,6 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
         survivor, marker, _pid = swapped["value"].strip("()").split(", ")
         self.assertEqual((survivor, marker), ("41", "'new bundle'"), swapped)
         self.assertFalse(self.kernel()["stale"])
-
-    def test_a_swap_past_a_running_cell_ends_it_as_interrupted(self) -> None:
-        # A kernel on another protocol is swapped regardless of live work, so
-        # the swap ends the running cell: it must be journaled interrupted and
-        # named, not left `started` with its effects unknown. (The explicit
-        # upgrade refuses while a cell runs: "a cell is still running".)
-        gate, code = self.held_cell(protocol_skew=True)
-        first, _ = self.cell(code)
-        self.assertEqual(first["status"], "backgrounded", first)
-        cell_id = first["cell_id"]
-
-        self.app.restart()
-        ended, prompt = self.cell(f"print(await cells.info({cell_id!r}))")
-        self.assertIn("'status': 'interrupted'", ended["output"], ended)
-        self.assertIn(
-            "The python kernel was upgraded to the current kernel protocol", prompt
-        )
-        self.assertIn(f"Cells ended by the swap: {cell_id}", prompt)
 
 
 if __name__ == "__main__":

@@ -149,11 +149,10 @@ reports it gone, and that closing the helper's stdin exits it. Its
 peer that sends the first frame in the same write as the reply that starts the
 screencast, and checks that `ready` still comes first and the frame follows.
 
-[`e2e/browser_view_test.py`](../e2e/browser_view_test.py) covers the wiring that
-exists only in the assembled daemon: a cell's `browser.spawn()` registers, the
-list never shows the endpoint, the WebSocket relay streams frames and carries a
-click and text into the page, the daemon refuses a command outside its list, and
-a browser killed under the kernel is dropped from the list before a viewer that
-hangs up on `closed` could leave it behind. A second, exclusive scenario
-restarts the daemon under a running kernel and checks that the browser is listed
-again under the same id and can be viewed.
+[`extensions/browser/e2e/browser_view_test.py`](../extensions/browser/e2e/browser_view_test.py)
+covers the wiring that exists only in the assembled daemon: a cell's
+`browser.spawn()` registers, the list never shows the endpoint, the WebSocket
+relay streams frames and carries a click and text into the page, the daemon
+refuses a command outside its list, and a browser killed under the kernel is
+dropped from the list before a viewer that hangs up on `closed` could leave it
+behind.

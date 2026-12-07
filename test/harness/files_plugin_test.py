@@ -9,6 +9,7 @@ process with its jobs, which is all of it a daemon would add.
 """
 
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -122,6 +123,31 @@ class FilesPluginTests(unittest.TestCase):
         self.assertIn("cat: latin.txt is not UTF-8", output)
         self.assertEqual((self.workspace / "note.txt").read_bytes(), b"a\r\n\nc\n")
         self.assertEqual((self.workspace / "table.md").read_text(), "1 | a\n2 | b\n")
+
+    def test_reads_and_searches_refuse_the_secret_store(self) -> None:
+        """creds.json, named directly or through a symlink, is refused by
+        reads and searches, and a search over the home skips it."""
+        home = Path(tempfile.mkdtemp(prefix="albedo-home-"))
+        self.addCleanup(shutil.rmtree, home)
+        secret = "fixture-refresh-secret"
+        (home / "creds.json").write_text(f'{{"refresh": "{secret}"}}')
+        self.owner = self.start({"ALBEDO_HOME": str(home)})
+        output = self.execute(
+            "import os\n"
+            "home = os.environ['ALBEDO_HOME']\n"
+            "os.symlink(f'{home}/creds.json', 'creds-link.json')\n"
+            "for target in (f'{home}/creds.json', 'creds-link.json'):\n"
+            "    try:\n        print(files.read(target))\n"
+            "    except PermissionError:\n        print('refused read')\n"
+            "try:\n    print(await files.find('refresh', f'{home}/creds.json'))\n"
+            "except PermissionError:\n    print('refused find')\n"
+            "print('home search', await files.find('fixture-refresh', home,"
+            " hidden=True))"
+        )
+        self.assertNotIn(secret, output)
+        self.assertEqual(output.count("refused read"), 2, output)
+        self.assertIn("refused find", output)
+        self.assertIn("home search []", output)
 
     def test_a_file_result_is_awaitable_and_offers_content_and_text(self) -> None:
         (self.workspace / "note.txt").write_text("hello\n")

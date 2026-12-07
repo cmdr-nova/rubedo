@@ -121,10 +121,9 @@ packages. Follow the
 [repository UI review instructions](../AGENTS.md#inspect-ui-changes) for
 commands and cleanup.
 
-When keys change, update the affected key-routing tests, real-daemon scenarios
-in [`cli/test/e2e`](../cli/test/e2e), and gallery states that show the footer.
-Keep focused tests for stale replies and in-flight rendering when those
-behaviors change.
+When keys change, update the affected key-routing tests and gallery states that
+show the footer. Keep focused tests for stale replies and in-flight rendering
+when those behaviors change.
 
 ## Related pages
 

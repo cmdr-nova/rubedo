@@ -12,7 +12,7 @@
 //// through `ingest.ingest` and `ingest.ingest_reaction` on an in-memory
 //// store and against a model that maps each letter id to its delivery.
 //// These replaced the catch-up, reaction, and no-answer cases of
-//// `e2e/discord_test.py`; the bot process and its wire are
+//// `extensions/discord/e2e/discord_test.py`; the bot process and its wire are
 //// `discord_gateway_test.py`'s.
 
 import albedo/history/conversation

@@ -3,9 +3,7 @@
 //// canonicalised by `locations.workspace`, then recorded as the family's
 //// desired workspace under the configuration validator the client read. A
 //// defect stores two spellings of one remote directory, accepts a missing
-//// local one, or records a move over a stale validator. The route that
-//// calls these through the session actor is the one end-to-end scenario
-//// left in e2e/locations_test.py.
+//// local one, or records a move over a stale validator.
 
 import albedo/session/session_configuration
 import albedo/session/session_workspace

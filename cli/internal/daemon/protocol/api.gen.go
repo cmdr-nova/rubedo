@@ -5853,6 +5853,12 @@ type GetHistoryContentParams struct {
 type GetHistoryImageParams struct {
 	// Edge Optional longer-edge pixel bound for thumbnail previews. Images already within this bound are returned unchanged.
 	Edge *int64 `form:"edge,omitempty" json:"edge,omitempty"`
+
+	// Range One byte range, such as `bytes=0-499`, `bytes=500-`, or `bytes=-500`. Ignored for a picture fitted to `edge`.
+	Range *string `json:"Range,omitempty"`
+
+	// IfRange Never matches, so the `Range` is ignored.
+	IfRange *string `json:"If-Range,omitempty"`
 }
 
 // PutInputParams defines parameters for PutInput.
@@ -7753,7 +7759,7 @@ type ClientInterface interface {
 
 	// GetHistoryImage Read one image field as its own bytes
 	//
-	// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched.
+	// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched. Ranges follow RFC 9110 section 14 for one range at a time. The response carries no validator, so any `If-Range` fails to match and the whole body is returned.
 	//
 	// Corresponds with GET /sessions/{session_id}/history/{entry_id}/{field} (the `GetHistoryImage` operationId).
 	GetHistoryImage(ctx context.Context, sessionID ID, entryID ID, field string, params *GetHistoryImageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -11636,7 +11642,7 @@ func (c *Client) GetHistoryContent(ctx context.Context, sessionID ID, entryID ID
 
 // GetHistoryImage Read one image field as its own bytes
 //
-// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched.
+// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched. Ranges follow RFC 9110 section 14 for one range at a time. The response carries no validator, so any `If-Range` fails to match and the whole body is returned.
 //
 // Corresponds with GET /sessions/{session_id}/history/{entry_id}/{field} (the `GetHistoryImage` operationId).
 func (c *Client) GetHistoryImage(ctx context.Context, sessionID ID, entryID ID, field string, params *GetHistoryImageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20449,6 +20455,32 @@ func NewGetHistoryImageRequest(server string, sessionID ID, entryID ID, field st
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+
+		if params.Range != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Range", *params.Range, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Range", headerParam0)
+		}
+
+		if params.IfRange != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "If-Range", *params.IfRange, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Range", headerParam1)
+		}
+
 	}
 
 	return req, nil

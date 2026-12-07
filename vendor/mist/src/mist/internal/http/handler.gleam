@@ -5,6 +5,7 @@ import gleam/http as ghttp
 import gleam/http/request.{type Request}
 import gleam/http/response
 import gleam/int
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -57,6 +58,10 @@ pub fn call(
         Error(Ok(Nil))
       }
       response.Response(body: body, ..) as resp -> {
+        let resp = case client_closes(req) {
+          True -> http.connection_close(resp)
+          False -> resp
+        }
         case body {
           Bytes(body) ->
             handle_bytes_tree_body(resp, body, req.body, req, version)
@@ -68,6 +73,20 @@ pub fn call(
       }
     }
   })
+}
+
+/// albedo: whether the request's Connection field lists the `close` option,
+/// after which the server must close once it responds (RFC 9112 section
+/// 9.6). Options are case-insensitive. Stock mist kept the connection open.
+fn client_closes(req: Request(Connection)) -> Bool {
+  case request.get_header(req, "connection") {
+    Ok(options) ->
+      string.split(options, ",")
+      |> list.any(fn(option) {
+        string.lowercase(string.trim(option)) == "close"
+      })
+    Error(Nil) -> False
+  }
 }
 
 fn log_and_error(

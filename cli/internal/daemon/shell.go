@@ -56,7 +56,7 @@ func decodeShellCommand(data []byte) (ShellCommand, error) {
 // ID and command may safely be replayed after an uncertain transport failure.
 func PutShellCommand(ctx context.Context, conn *Connection, session, id, command string) (ShellCommand, error) {
 	var result ShellCommand
-	err := executeMutation(ctx, conn, operation{Name: "run shell command", Method: http.MethodPut, Path: fmt.Sprintf("/sessions/%s/shell-commands/%s", url.PathEscape(session), url.PathEscape(id)), Body: protocol.PutShellCommandJSONRequestBody{Command: command}, Policy: noRecovery}, []int{200, 201}, func(data []byte, _ int) error {
+	err := executeMutation(ctx, conn, operation{Name: "run shell command", Method: http.MethodPut, Path: fmt.Sprintf("/sessions/%s/shell-commands/%s", url.PathEscape(session), url.PathEscape(id)), Body: protocol.PutShellCommandJSONRequestBody{Command: command}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
 		var err error
 		result, err = decodeShellCommand(data)
 		if err == nil && (result.ID != id || result.Command != command) {

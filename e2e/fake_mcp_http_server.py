@@ -1,4 +1,5 @@
-"""Streamable HTTP MCP server used by mcp_http_test.py.
+"""Streamable HTTP MCP server for the daemon scenarios and
+apps/albedo/test/albedo/composition/mcp_conformance_test.gleam.
 
 By default it speaks 2025-06-18 with a session: it answers initialize with
 JSON and a session id, pages tools/list over two SSE responses, answers
@@ -192,11 +193,6 @@ class Server(ThreadingHTTPServer):
         """The current history watermark as a cursor."""
         with self.answered:
             return f"cursor-{len(self.event_log)}"
-
-    def events_seen(self) -> list[dict[str, Any]]:
-        """The api-keyed occurrence history, oldest first."""
-        with self.answered:
-            return list(self.event_log)
 
 
 class Handler(BaseHTTPRequestHandler):

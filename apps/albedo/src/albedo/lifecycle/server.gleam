@@ -389,8 +389,7 @@ fn handle_request(
     })
   let path = request.path_segments(req)
   let peer = request.get_header(req, http_iroh.signer_header)
-  let daemon_bearer =
-    request.get_header(req, "authorization") == Ok("Bearer " <> config.token)
+  let daemon_bearer = sdk_http_api.bearer(req) == Ok(config.token)
   case path, peer, origin_headers {
     ["server", "iroh", ..], _, [_, ..] | _, Ok(_), [_, ..] ->
       http_iroh.forbidden()

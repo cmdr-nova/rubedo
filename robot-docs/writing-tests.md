@@ -30,15 +30,78 @@ Test through the narrowest interface that exposes the failure:
    not once per case. See
    [cross-language contracts](testing.md#cross-language-contracts).
 4. **The real daemon end to end** ([e2e](../e2e/README.md)). Wiring that exists
-   only in the assembled system, such as boot, restart and recovery, a real turn
-   through the CLI or web transport, moves between versions, and discovery of
-   installed extensions. Keep one scenario per integration point or user
-   journey. Do not use end-to-end scenarios to enumerate cases of logic that a
-   lower tier can reach.
+   only in the assembled system. The next section decides whether a test belongs
+   here, and the answer is usually no.
 
 When an owner cannot be tested in tier 1 or 2 because it reads the clock, the
 network, or a process directly, inject that dependency instead. Do not write an
 end-to-end scenario for each case.
+
+## Write an end-to-end scenario only as a last resort
+
+An end-to-end scenario boots a real daemon, waits on real processes, and breaks
+on any refactor along its path. When it fails, its log rarely names the defect.
+The suite once held hundreds of scenarios that enumerated logic a unit test
+could reach. Do not let it grow back.
+
+Add a scenario only when all three of these conditions hold:
+
+1. **The defect exists only in the assembled system.** It must sit on one of
+   these integration points:
+   - The daemon process boots, stops, restarts, crashes, or upgrades on a real
+     home, and state must survive the real process exit.
+   - The daemon spawns and owns a real child process, such as the Python kernel,
+     an MCP stdio server, `ssh`, a PTY, or a helper. The defect must be in that
+     process's lifecycle (start, survive, reap), not in the messages it
+     exchanges.
+   - A real client talks to the real listener: the CLI, the ACP adapter, or the
+     event socket, including authentication and origin checks on the assembled
+     router.
+   - A session moves between two daemons, or between this build and the
+     [reference build](testing.md#mixed-version-moves).
+   - The daemon discovers and loads installed extensions and their kernel
+     bindings.
+2. **No lower tier can observe it**, even after you inject the clock, the
+   provider, the filesystem, or a process. When the only obstacle is a missing
+   seam, add the seam and test in process.
+3. **No existing scenario already crosses the same integration point.** Add an
+   assertion to that scenario instead of adding a file or a test method.
+
+These cases never justify a scenario, whatever the code path:
+
+| Behavior                                                               | Test it with                                                                                                                                      |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An HTTP route's statuses, validation, error codes, and bodies          | Handler tests in `apps/albedo/test/albedo/http`, the [`openapi_encodings` contract](testing.md#openapi_encodings), and Go `testwire` exchanges    |
+| A provider's wire format, streaming, retries, sign-in, or catalog      | The adapter's package or extension tests with scripted frames, as in `antigravity_upstream_test`                                                  |
+| Turn, model loop, compaction, history, rewind, queue, or hook verdicts | [`turn_harness`](../apps/albedo/test/albedo/support/turn_harness.gleam), which runs the real runtime, session, and store with a scripted provider |
+| Tables, migrations, deletion, and the rows a transfer carries          | Store fixtures and `transfer_pair` in `apps/albedo/test/albedo`                                                                                   |
+| A kernel binding's or plugin's Python logic                            | `test/harness`, which can run a real kernel over stdio                                                                                            |
+| TUI, CLI, and web client behavior                                      | Go unit tests against [`testwire.NewDaemon`](testing.md#fake-daemons-in-go), the TUI shot gallery, and `web/scripts` tests                        |
+| An extension's tools, routes, hooks, storage, and transfer adapter     | The extension's own package tests in `extensions/<name>/test`                                                                                     |
+| Prompt text, notices, labels, and other wording                        | Nothing; see [delete, or don't write](#delete-or-dont-write)                                                                                      |
+
+When a scenario does qualify, follow these rules:
+
+- Keep one scenario per integration point or user journey. Cover several
+  postconditions in that one scenario rather than splitting them into methods
+  that each boot the same path.
+- Name the integration point and the defect class in the module docstring, and
+  say why no lower tier can see it.
+- When the integration point takes varied input, such as request framing,
+  handshake headers, byte ranges, reconnect sequences, or crash points, write
+  the scenario as a property against one daemon for the whole run. Push the bulk
+  of the cases down to a pure function where one exists, and keep the end-to-end
+  property for the wiring. Keep the gate budget to a few seconds;
+  [discovery runs](testing.md#discovery-runs) supply the long budget.
+- Put a scenario owned by one extension beside it, in
+  `extensions/<name>/e2e/<name>_test.py`. Put core scenarios in `e2e/`, and Go
+  client scenarios that launch, stop, or install real daemon processes in
+  `cli/test/e2e`. Scenario basenames are unique across these places.
+- When a scenario fails for a defect a lower tier could have caught, add that
+  lower-tier test as the regression. Do not add another scenario.
+
+A reviewer should refuse a new scenario that does not name its integration
+point, or that a row of the table above covers.
 
 ## Use the property frameworks
 
@@ -211,7 +274,9 @@ Follow these conventions across the test suites:
 - Write tests and test support in Gleam for the daemon. See
   [write Gleam](contributing.md#write-gleam-and-keep-values-typed).
 - Keep one area per end-to-end file, named after that area. `./test.sh` selects
-  end-to-end files by name and by [e2e/areas.toml](../e2e/areas.toml).
+  end-to-end files by name, selects an extension's own scenarios for any change
+  inside that extension, and selects core scenarios by
+  [e2e/areas.toml](../e2e/areas.toml).
 - End-to-end tests share one daemon. Isolate each test with its own session,
   workspace, and provider route. Mark a test `@exclusive` when it changes global
   state (`config.json`, `extensions.json`, `creds`, or the environment) or

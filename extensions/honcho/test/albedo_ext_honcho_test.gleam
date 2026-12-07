@@ -8,6 +8,7 @@ import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/oauth
 import albedo_ext_honcho/sign_in
+import albedo_ext_honcho_runtime_test
 import albedo_file
 import albedo_sdk/command
 import albedo_sdk/conversation_text
@@ -818,4 +819,104 @@ fn drain(sends: process.Subject(String), seen: List(String)) -> List(String) {
     Ok(answer) -> drain(sends, [answer, ..seen])
     Error(Nil) -> list.reverse(seen)
   }
+}
+
+/// `honcho.ask` creates the remote session only while the session has never
+/// delivered a turn. After a delivery, a 404 means Honcho lost the session,
+/// and recreating it would answer from an empty session instead of failing.
+pub fn ask_creates_a_missing_remote_session_only_before_the_first_delivery_test() -> Nil {
+  let paths = process.new_subject()
+  let #(url, stop_server) =
+    albedo_ext_honcho_runtime_test.start_http_server(fn(path, body) {
+      process.send(paths, path)
+      case string.ends_with(path, "/chat") {
+        True -> #(404, "{}")
+        False -> {
+          let assert Ok(id) = json.parse(body, decode.at(["id"], decode.string))
+          #(200, json.to_string(json.object([#("id", json.string(id))])))
+        }
+      }
+    })
+  use home <- with_home(
+    "{\"honcho\":{\"endpoint\":\""
+    <> url
+    <> "\",\"workspace\":\"w\",\"humanPeer\":\"h\",\"assistantPeer\":\"a\"}}",
+  )
+  let assert Ok(Nil) =
+    albedo_file.write_private(albedo_file.join(home, "creds.json"), <<
+      "{\"accounts\":{\"honcho\":{\"_albedo_account_id\":\"acc\",\"apiKey\":\"key\"}}}":utf8,
+    >>)
+  let db = test_store()
+  let assert Ok(#(reg, stop_peers)) = peers.start(["honcho"])
+  let startup =
+    extension.Startup(
+      dummy_inbox(),
+      fn(_, _, _) { Nil },
+      honcho_selection(),
+      reg,
+      storage.host(db),
+      kernel.no_events(),
+    )
+  let assert Ok(#([installed], [])) =
+    extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup)
+  let scope = extension.storage_of(installed, db)
+  let assert Ok(loaded) = config.owner_config()
+  let dest = config.owner_destination(loaded)
+  let assert Ok(token) =
+    storage.writing(scope, fn(conn) {
+      use grant <- result.try(selection.acquire_effective_grant_in(
+        scope,
+        conn,
+        "s",
+        True,
+      ))
+      let assert Some(token) = grant
+      use _ <- result.map(sql.bind(
+        conn,
+        "s",
+        token,
+        dest.endpoint,
+        dest.workspace,
+        dest.human,
+        dest.assistant,
+        "remote-1",
+        0,
+        0,
+      ))
+      token
+    })
+  let route = honcho_route(installed)
+  let ctx =
+    tool_context(extension.session_storage_of(installed, db, "s"), reg, "s")
+  let ask = fn() {
+    route(
+      ctx,
+      "honcho.ask",
+      dynamic.properties([
+        #(dynamic.string("question"), dynamic.string("what do I prefer?")),
+      ]),
+    )
+  }
+  let chat = "/v3/workspaces/w/peers/h/chat"
+
+  // Before any delivery the session is created, then asked again.
+  let assert Error(#("honcho", _)) = ask()
+  assert drain(paths, [])
+    == [
+      chat,
+      "/v3/workspaces",
+      "/v3/workspaces/w/peers",
+      "/v3/workspaces/w/peers",
+      "/v3/workspaces/w/sessions",
+      chat,
+    ]
+
+  // After a delivery the missing session is reported, not recreated.
+  let assert Ok(Nil) =
+    storage.writing(scope, sql.record_success(_, 1, "s", token))
+  let assert Error(#("honcho", _)) = ask()
+  assert drain(paths, []) == [chat]
+  stop_peers()
+  stop_server()
+  assert store.close(db) == Ok(Nil)
 }

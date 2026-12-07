@@ -39,10 +39,7 @@ pub const stream_header = "x-albedo-iroh-stream"
 pub const relay_header = "x-albedo-iroh-relay"
 
 fn bearer(req: Request(body)) -> String {
-  case request.get_header(req, "authorization") {
-    Ok("Bearer " <> token) -> token
-    _ -> ""
-  }
+  http_api.bearer(req) |> result.unwrap("")
 }
 
 pub opaque type Operation {

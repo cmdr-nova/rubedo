@@ -39,7 +39,7 @@ def main() -> None:
         operation_id,
         text,
     )
-    from image_limits_test import png
+    from image_support import png
     from reference_support import run_reference
 
     daemon = Daemon("reference-store")

@@ -7,7 +7,7 @@
 //// once its token changes or it is disabled and enabled again; a line the
 //// old process wrote before a disable that turns the disabled bot back to
 //// connecting or reconnecting. These replaced the fatal-close and
-//// line-in-flight cases of e2e/discord_test.py, which needed a real bot
+//// line-in-flight cases of extensions/discord/e2e/discord_test.py, which needed a real bot
 //// against a fake gateway, a three-second sleep, and an inspection probe
 //// that held the reader. A bot started before startup settles delivers
 //// messages the memory peer never captures, and one started by a Discord

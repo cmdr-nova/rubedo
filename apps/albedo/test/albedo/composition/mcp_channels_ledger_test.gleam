@@ -5,8 +5,9 @@
 //// unsubscribed, or that stopped taking MCP events; two events of one run
 //// sharing an inbox key, so the second is stored as a repeat and lost; a
 //// quiet window that never reaches the row or a zero window that still
-//// holds; a session holding more subscriptions than it may. Keys repeating
-//// across daemon restarts are e2e/mcp_channels_test.py's to catch.
+//// holds; a session holding more subscriptions than it may. No test restarts
+//// the daemon between posts: keys are random, not a counter, so none repeats
+//// after a restart.
 
 import albedo/history/conversation
 import albedo/session/inbox

@@ -1,9 +1,11 @@
-"""Outbound routes through the `network` settings section: provider calls go
-through the proxy a service resolves to, and fail rather than go direct."""
+"""Outbound routes through the `network` settings section: a provider call goes
+through the proxy its service resolves to, and fails rather than go direct.
+
+Which route a service resolves to is checked in
+apps/albedo/test/albedo/network/route_test.gleam."""
 
 import unittest
 import urllib.parse
-from typing import Any
 
 from harness import Albedo, Provider, exclusive, text
 from network_support import TunnelProxy, patch_network
@@ -36,26 +38,8 @@ class NetworkTests(unittest.TestCase):
         self.addCleanup(proxy.close)
         return proxy
 
-    def turn(self, prompt: str = "hello") -> dict[str, Any]:
-        self.app.prompt(self.session, prompt).close()
-        return self.app.idle(self.session)
-
     def replied(self) -> bool:
         return "routed" in str(self.app.history(self.session))
-
-    def test_the_default_proxy_carries_provider_calls_and_resolves_their_host(
-        self,
-    ) -> None:
-        self.start()
-        socks = self.proxy()
-        patch_network(
-            self.app,
-            {"proxies": {"tunnel": socks.url}, "services": {"default": "tunnel"}},
-        )
-        self.turn()
-        self.assertTrue(self.replied())
-        self.assertIn("provider.invalid", {host for host, _port in socks.requests})
-        self.assertTrue(self.provider.requests)
 
     def test_a_refusing_proxy_never_falls_back_to_a_direct_call(self) -> None:
         self.start("127.0.0.1")

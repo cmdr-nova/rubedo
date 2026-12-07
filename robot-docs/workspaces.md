@@ -180,6 +180,10 @@ bindings or accounting for late occurrences, the source skips an adapter when
 all of its declared tables are absent, whereas an adapter with a present table
 reports any storage error to the move.
 
+Deleting a moved session on the source removes the records of its ended moves,
+active or failed, with their occurrences, because they name the host and home
+the session went to. A move still running keeps its record for its driver.
+
 Each owner keeps its stored states as a type with one codec for the stored and
 HTTP spelling. `transfers` owns `TransferState` and `TransferRole`, and `moves`
 owns `MoveState` and the binding status. A move reads the target's import state
@@ -255,10 +259,10 @@ Keep older-to-newer moves working:
   webhooks does.
 
 [`move_versions_test.py`](../e2e/move_versions_test.py) moves a session from a
-pinned older build to this checkout, and checks that the reverse move is refused
-cleanly. [`move_test.py`](../e2e/move_test.py) checks that the preflight refuses
-a target of this build that lacks a column, and writes and expires nothing
-there.
+pinned older build to this checkout.
+[`move_preflight_test.gleam`](../apps/albedo/test/albedo/transfer/move_preflight_test.gleam)
+checks that the preflight refuses a target that lacks a column, and writes
+nothing there.
 [`transfer_check_test.gleam`](../apps/albedo/test/albedo/transfer/transfer_check_test.gleam)
 covers each refusal code, including a quarantined extension. See
 [mixed-version moves](testing.md#mixed-version-moves).

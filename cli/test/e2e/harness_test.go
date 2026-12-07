@@ -35,16 +35,14 @@ import (
 // suite is the process-wide fixture: one daemon, one provider server, one
 // hermetic home. A restart scenario must update daemonPID.
 var suite struct {
-	contract *testwire.Checker
-	conn     *daemon.Connection
-	provider *fakeProvider
-	root     string // the albedo repository
-	cli      string // the freshly built CLI binary
-	home     string // hermetic ALBEDO_HOME
-	// remoteHome is the loopback ssh's remote HOME.
-	remoteHome string
-	env        []string
-	daemonPID  int
+	contract  *testwire.Checker
+	conn      *daemon.Connection
+	provider  *fakeProvider
+	root      string // the albedo repository
+	cli       string // the freshly built CLI binary
+	home      string // hermetic ALBEDO_HOME
+	env       []string
+	daemonPID int
 }
 
 func TestMain(m *testing.M) {
@@ -115,12 +113,8 @@ func bootSuite() (func() (string, bool), error) {
 		return teardown, err
 	}
 
-	sshBin, err := loopbackSSH(temp)
-	if err != nil {
-		return teardown, err
-	}
 	suite.root, suite.home = root, home
-	suite.env = hermeticEnv(root, home, userHome, scratch, launcher, sshBin)
+	suite.env = hermeticEnv(root, home, userHome, scratch, launcher)
 	suite.provider = newFakeProvider()
 	// Both explicit and background catalogue refreshes stay within the
 	// fixture. An empty catalogue leaves native model inference observable.
@@ -292,15 +286,12 @@ func providerEnvironment(name string) bool {
 // hermeticEnv builds the environment for every CLI invocation and the daemon
 // it spawns: no real home, no inherited albedo state, temporary files inside
 // the suite's tree, the snapshot's launcher, and the parent watcher.
-func hermeticEnv(root, home, userHome, scratch, daemonExe, sshBin string) []string {
+func hermeticEnv(root, home, userHome, scratch, daemonExe string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		name, value, _ := strings.Cut(kv, "=")
+		name, _, _ := strings.Cut(kv, "=")
 		if providerEnvironment(name) || name == "HOME" || name == "TMPDIR" || name == "ERL_FLAGS" || name == "PYTHONPATH" || strings.HasPrefix(name, "ALBEDO_") {
 			continue
-		}
-		if name == "PATH" {
-			kv = "PATH=" + sshBin + string(os.PathListSeparator) + value
 		}
 		env = append(env, kv)
 	}
@@ -325,68 +316,6 @@ func hermeticEnv(root, home, userHome, scratch, daemonExe, sshBin string) []stri
 		// Two schedulers keep a booting test VM from pinning every core.
 		"ERL_FLAGS=+S 2:2 +SDcpu 2:2 +sbwt none +sbwtdcpu none +sbwtdio none",
 	)
-}
-
-// loopbackSSH puts an ssh on the daemon's PATH that runs every command here,
-// under its own "remote" HOME (suite.remoteHome), for scenarios with a remote
-// workspace; the real ssh, and its masters, are never reached. Host `nohost`
-// cannot be reached.
-func loopbackSSH(temp string) (string, error) {
-	bin, remoteBin := filepath.Join(temp, "ssh-bin"), filepath.Join(temp, "remote-bin")
-	suite.remoteHome = filepath.Join(temp, "remote-home")
-	for _, dir := range []string{bin, remoteBin, suite.remoteHome} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return "", err
-		}
-	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		return "", err
-	}
-	remotePath := "'" + strings.ReplaceAll(remoteBin+string(os.PathListSeparator)+os.Getenv("PATH"), "'", "'\"'\"'") + "'"
-	ssh := `#!/bin/sh
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o|-O|-l|-p|-i|-F|-J|-S) shift 2 ;;
-    -*) shift ;;
-    *) break ;;
-  esac
-done
-target=$1
-shift
-host_home="` + suite.remoteHome + `"
-case "$target" in
-  stage-ready|stage-failure)
-    [ $# -eq 0 ] && exit 0
-    gate="$host_home/$target"
-    host_home="$gate.home"
-    mkdir -p "$host_home"
-    case "$*" in
-      *"tar -C"*)
-        touch "$gate.staging"
-        while [ ! -f "$gate.release-stage" ]; do sleep 0.02; done
-        if [ "$target" = stage-failure ]; then cat >/dev/null; echo "fixture staging failed" >&2; exit 1; fi
-        ;;
-      *"uname -s"*)
-        touch "$gate.connecting"
-        while [ ! -f "$gate.release-connect" ]; do sleep 0.02; done
-        ;;
-    esac ;;
-  nohost) echo "ssh: connect to host nohost port 22: Connection refused" >&2; exit 255 ;;
-  lockedhost) echo "lockedhost: Permission denied (publickey)." >&2; exit 255 ;;
-esac
-exec env -i HOME="$host_home" PATH=` + remotePath + ` SHELL=` + remoteBin + `/loginsh /bin/sh -c "$*"
-`
-	// a login shell that sources no profile, which would put the system
-	// python ahead of the linked one
-	loginsh := "#!/bin/sh\n[ \"$1\" = -l ] && shift\nexec /bin/sh \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(ssh), 0o700); err != nil { //nolint:gosec // executable loopback ssh stub in test temp dir
-		return "", err
-	}
-	if err := os.WriteFile(filepath.Join(remoteBin, "loginsh"), []byte(loginsh), 0o700); err != nil { //nolint:gosec // executable loginsh stub in test temp dir
-		return "", err
-	}
-	return bin, os.Symlink(python, filepath.Join(remoteBin, "python3"))
 }
 
 // runCLI runs the built binary the way a user would and returns its output.
@@ -539,16 +468,6 @@ func (r *fakeRoute) serveChat(w http.ResponseWriter, req *http.Request) {
 			flusher.Flush()
 		}
 	}
-	if code, ok := strings.CutPrefix(text, pythonCallMark); ok {
-		args, _ := json.Marshal(map[string]string{"code": code})
-		emit(map[string]any{"tool_calls": []any{map[string]any{
-			"index": 0, "id": "fixture-call", "type": "function",
-			"function": map[string]any{"name": "python", "arguments": string(args)},
-		}}}, "")
-		emit(map[string]any{}, "tool_calls")
-		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
-		return
-	}
 	for _, chunk := range chunks(text, 20) {
 		emit(map[string]any{"content": chunk}, "")
 	}
@@ -592,34 +511,6 @@ func newSession(t *testing.T, workspace string) string {
 	}
 	cleanupSession(t, created.ID)
 	return created.ID
-}
-
-// usedSession creates a session and finishes one turn in it. The session
-// list's default filter leaves empty sessions out, so a test that acts on a
-// listed row needs one.
-func usedSession(t *testing.T, workspace string) string {
-	t.Helper()
-	id := newSession(t, workspace)
-	sent := len(suite.provider.requests(t.Name()))
-	if _, err := daemon.NewChatClient(conn(t), id).Send(context.Background(), "hello", nil); err != nil {
-		t.Fatalf("sending to %s: %v", id, err)
-	}
-	waitIdle(t, id, t.Name(), sent+1)
-	return id
-}
-
-// cliSession creates a session through the CLI, exactly as a user would, on
-// whichever profile is active.
-func cliSession(t *testing.T, workspace string) string {
-	t.Helper()
-	var created struct {
-		Session string `json:"session"`
-	}
-	if err := json.Unmarshal([]byte(cli(t, "new", workspace)), &created); err != nil || created.Session == "" {
-		t.Fatalf("albedo new did not report a session: %v", err)
-	}
-	cleanupSession(t, created.Session)
-	return created.Session
 }
 
 func cleanupSession(t *testing.T, id string) {
@@ -743,24 +634,6 @@ func echoReply(request map[string]any) string {
 	return "fixture reply"
 }
 
-// pythonCallMark starts a scripted reply that is a python tool call; see
-// pythonCall.
-const pythonCallMark = "\x00python:"
-
-// pythonCall scripts a reply that calls the python tool with code instead of
-// answering in text.
-func pythonCall(code string) string { return pythonCallMark + code }
-
-// toolAnswered reports whether request carries a tool result, so a scripted
-// reply can answer once its call has run.
-func toolAnswered(request map[string]any) bool {
-	messages, _ := request["messages"].([]any)
-	return slices.ContainsFunc(messages, func(raw any) bool {
-		message, _ := raw.(map[string]any)
-		return message["role"] == "tool"
-	})
-}
-
 func stripTimestampPrefix(text string) string {
 	if len(text) >= 23 && text[0] == '[' && text[21] == ']' && text[22] == '\n' {
 		if _, err := time.Parse(time.RFC3339, text[1:21]); err == nil {
@@ -818,48 +691,6 @@ func saveAndSelectProvider(ctx context.Context, connection *daemon.Connection, n
 		return err
 	}
 	return daemon.SaveAndSelectProvider(ctx, connection, name, profile, settings.ETags["providers"])
-}
-func updateMCP(ctx context.Context, connection *daemon.Connection, session string, request daemon.MCPUpdateRequest) error {
-	sharedSettingsMu.Lock()
-	defer sharedSettingsMu.Unlock()
-	settings, err := daemon.GetSettings(ctx, connection)
-	if err != nil {
-		return err
-	}
-	request.ETag = settings.ETags["mcp"]
-	request.StoredSecrets = settings.Credentials.MCP[request.Name]
-	_, err = daemon.SaveMCP(ctx, connection, session, request)
-	return err
-}
-func enableExtension(t *testing.T, connection *daemon.Connection, session, name string) {
-	t.Helper()
-	sharedSettingsMu.Lock()
-	defer sharedSettingsMu.Unlock()
-	settings, err := daemon.GetSettings(t.Context(), connection)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = daemon.SelectExtension(t.Context(), connection, session, daemon.ExtensionSelectionRequest{Name: name, Scope: "global", Enabled: new(true), ETag: settings.ETags["extensions"]}); err != nil {
-		t.Fatal(err)
-	}
-	current, err := daemon.GetSession(t.Context(), connection, session)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := daemon.SelectExtension(t.Context(), connection, session, daemon.ExtensionSelectionRequest{Name: name, Scope: "session", Enabled: new(true), ETag: current.ETag}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := daemon.ReloadSession(t.Context(), connection, session, daemon.ReloadRequest{Target: "both"}); err != nil {
-		t.Fatal(err)
-	}
-}
-func sessionCondition(t *testing.T, connection *daemon.Connection, id string) daemon.SessionCondition {
-	t.Helper()
-	current, err := daemon.GetSession(t.Context(), connection, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return daemon.SessionCondition{ETag: current.ETag, FamilyRevision: current.FamilyRevision}
 }
 
 // Auxiliary title requests never consume a scripted main-turn response.

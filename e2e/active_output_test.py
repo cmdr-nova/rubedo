@@ -1,7 +1,11 @@
-"""An attachment during generation must recover text and thinking before replay.
+"""Text a crash cut off mid-generation is recovered from its spill file.
 
-The provider pauses only after a responsive subscriber has observed its prefix;
-this exercises real actor capture, HTTP leases, and spill files without sleeps.
+The provider pauses only after a responsive subscriber has observed its prefix,
+so the crash lands while the actor holds a spilled prefix. Capture, leases,
+eviction and spill bookkeeping are checked in process by
+apps/albedo/test/albedo/observation/active_output_test.gleam and
+apps/albedo/test/albedo/storage/active_output_store_test.gleam, and the
+client's reader by test/harness/active_output_reader_test.py.
 """
 
 import base64
@@ -9,7 +13,6 @@ import json
 import threading
 import time
 import unittest
-import urllib.error
 import urllib.parse
 from collections.abc import Iterator
 from typing import Any
@@ -21,12 +24,10 @@ from harness import (
     Reply,
     exclusive,
     operation_id,
-    python,
     text,
     wait_until,
 )
 from inspect_support import Inspection
-from tool_progress_test import current_progress, tool_events
 
 
 def delta(text: str, thinking: bool = False) -> dict[str, Any]:
@@ -187,248 +188,8 @@ class PausedOutput:
         )
 
 
-class ActiveOutputTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.provider = Provider(lambda _: Reply("text", value="unused"))
-        self.addCleanup(self.provider.close)
-        self.app = self.enterContext(Albedo(self.provider))
-
-    def assert_prefix(
-        self, paused: PausedOutput, snapshot: dict[str, Any]
-    ) -> list[dict[str, Any]]:
-        descriptors = snapshot["active_output"]
-        by_kind = {item["kind"]: item for item in descriptors}
-        self.assertEqual(active_text(self.app, by_kind["text"]), paused.prefix)
-        self.assertEqual(by_kind["text"]["bytes"], len(paused.prefix.encode()))
-        if paused.thinking:
-            self.assertEqual(
-                active_text(self.app, by_kind["thinking"]), paused.thinking
-            )
-        self.assertTrue(
-            all(item["message_id"] and item["run_id"] for item in descriptors)
-        )
-        return descriptors
-
-    def test_fresh_attachment_restores_text_and_thinking_before_future_deltas(
-        self,
-    ) -> None:
-        paused = PausedOutput(
-            self, self.app, self.provider, ["prefix α🙂"], "reasoning β"
-        )
-        batch = self.app.stream_page(paused.session)
-        descriptors = self.assert_prefix(paused, batch["snapshot"])
-        paused.finish(self)
-        commits = [
-            event["data"] for event in paused.events if event["type"] == "committed"
-        ]
-        replaced = {
-            identifier
-            for commit in commits
-            for identifier in commit["replaces_live_ids"]
-        }
-        self.assertTrue({item["message_id"] for item in descriptors} <= replaced)
-        self.assertEqual(paused.snapshot()["active_output"], [])
-
-    def test_evicted_cursor_restores_large_prefix_and_unflushed_tail(self) -> None:
-        chunks = [str(index).zfill(6) + "x" * 250 for index in range(4096)] + [
-            "small tail α🙂"
-        ]
-        paused = PausedOutput(self, self.app, self.provider, chunks, "thinking" * 10000)
-        batch = self.app.stream_page(paused.session, paused.initial)
-        self.assertEqual(batch["events"][0]["type"], "reset")
-        descriptors = self.assert_prefix(paused, batch["snapshot"])
-        self.assertTrue(any(item["reference"] is not None for item in descriptors))
-        paused.finish(self)
-
-    def test_snapshot_lease_remains_readable_after_commit(self) -> None:
-        paused = PausedOutput(self, self.app, self.provider, ["large α🙂" * 20000])
-        descriptors = paused.snapshot()["active_output"]
-        reference = next(
-            item["reference"] for item in descriptors if item["reference"] is not None
-        )
-        path = urllib.parse.urlsplit(reference["url"]).path
-        for query in ["", "?snapshot="]:
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                self.app.api(path + query)
-            self.assertEqual(caught.exception.code, 400)
-        paused.finish(self)
-        self.assertEqual(reference_text(self.app, reference), paused.prefix)
-
-    def test_cancellation_clears_prefix_before_next_run(self) -> None:
-        paused = PausedOutput(self, self.app, self.provider, ["cancelled prefix α🙂"])
-        old_ids = {item["message_id"] for item in paused.snapshot()["active_output"]}
-        self.app.api(
-            f"/sessions/{paused.session}/inputs/{paused.input_id}/cancel", {}
-        ).close()
-        paused.release.set()
-        self.app.idle(paused.session)
-        self.assertEqual(paused.snapshot()["active_output"], [])
-        next_run = PausedOutput(
-            self, self.app, self.provider, ["new run prefix"], session=paused.session
-        )
-        descriptors = self.assert_prefix(next_run, next_run.snapshot())
-        self.assertTrue(old_ids.isdisjoint(item["message_id"] for item in descriptors))
-        next_run.finish(self)
-
-    def gated_model_steps(self, *, first_completes: bool) -> None:
-        gates = [threading.Event(), threading.Event()]
-        ready = [threading.Event(), threading.Event()]
-        for gate in gates:
-            self.addCleanup(gate.set)
-
-        def model_events(index: int) -> Iterator[dict[str, Any]]:
-            for event in [
-                delta(f"step {index} prefix α🙂"),
-                delta(f"step {index} thinking β", True),
-            ]:
-                event["id"] = "progress-response"
-                yield event
-            yield from tool_events(
-                "chat_completions",
-                [(0, f"step-{index}", f"pass # step {index}")],
-                ready[index],
-                gates[index],
-                complete=index == 1 or first_completes,
-            )
-
-        self.provider.script = lambda _: [
-            Reply("text", events=model_events(0)),
-            Reply("text", events=model_events(1)),
-            text("done"),
-        ]
-        session = self.app.session()
-        self.app.prompt(session, "exercise model steps").close()
-        self.assertTrue(ready[0].wait(20))
-        old = current_progress(self.app, session, lambda values: len(values) == 1)[
-            "snapshot"
-        ]
-        old_ids = {item["message_id"] for item in old["active_output"]}
-        self.assertEqual(
-            {active_text(self.app, item) for item in old["active_output"]},
-            {"step 0 prefix α🙂", "step 0 thinking β"},
-        )
-        gates[0].set()
-        self.assertTrue(ready[1].wait(20))
-        new = current_progress(
-            self.app,
-            session,
-            lambda values: (
-                len(values) == 1
-                and values[0].get("preview", {}).get("text") == "pass # step 1"
-            ),
-        )["snapshot"]
-        self.assertEqual(
-            {active_text(self.app, item) for item in new["active_output"]},
-            {"step 1 prefix α🙂", "step 1 thinking β"},
-        )
-        self.assertTrue(
-            old_ids.isdisjoint(item["message_id"] for item in new["active_output"])
-        )
-        gates[1].set()
-        self.app.idle(session)
-        with self.app.api(f"/sessions/{session}?tail=20") as response:
-            self.assertEqual(json.load(response)["active_output"], [])
-
-    def test_retry_replaces_failed_attempt_output_before_reusing_indices(self) -> None:
-        self.gated_model_steps(first_completes=False)
-
-    def test_later_model_step_contains_only_its_own_output_segments(self) -> None:
-        self.gated_model_steps(first_completes=True)
-
-
 @exclusive
 class ActiveOutputFailureTest(unittest.TestCase):
-    def test_daemon_restart_removes_spill_owned_by_crashed_incarnation(self) -> None:
-        provider = Provider(lambda _: Reply("text", value="unused"))
-        self.addCleanup(provider.close)
-        with Albedo(
-            provider, prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1")
-        ) as app:
-            paused = PausedOutput(self, app, provider, ["crashed prefix " * 10000])
-            reference = next(
-                item["reference"]
-                for item in paused.snapshot()["active_output"]
-                if item["reference"] is not None
-            )
-            app.restart(crash=True)
-            paused.release.set()
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                reference_text(app, reference)
-            # A daemon restart rotates the signing secret, invalidating old tokens.
-            self.assertEqual(caught.exception.code, 400)
-            content_id = urllib.parse.urlsplit(reference["url"]).path.rsplit("/", 1)[1]
-            probe = ActiveOutputProbe(app)
-            probe.call("expire", app.home, content_id)
-            probe.call("sweep", app.home)
-            self.assertEqual(list((app.home / "active-output").glob("*.data")), [])
-
-    def test_deleted_session_revokes_snapshot_and_removes_spill(self) -> None:
-        provider = Provider(lambda _: Reply("text", value="unused"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            paused = PausedOutput(self, app, provider, ["delete prefix " * 20000])
-            reference = next(
-                item["reference"]
-                for item in paused.snapshot()["active_output"]
-                if item["reference"] is not None
-            )
-            app.api(
-                f"/sessions/{paused.session}/inputs/{paused.input_id}/cancel", {}
-            ).close()
-            paused.finish(self)
-            resource = f"/sessions/{paused.session}/configuration"
-            with app.api(resource) as response:
-                revision = response.getheader("ETag")
-                response.read()
-            app.api(
-                resource.removesuffix("/configuration"),
-                method="DELETE",
-                headers={"If-Match": revision},
-            ).close()
-            paused.release.set()
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                reference_text(app, reference)
-            self.assertEqual(caught.exception.code, 410)
-            self.assertEqual(list((app.home / "active-output").glob("*.data")), [])
-
-    def test_spill_read_failure_is_visible_but_durable_commit_survives(self) -> None:
-        provider = Provider(lambda _: Reply("text", value="unused"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            paused = PausedOutput(self, app, provider, ["read failure prefix " * 10000])
-            reference = next(
-                item["reference"]
-                for item in paused.snapshot()["active_output"]
-                if item["reference"] is not None
-            )
-            content_id = urllib.parse.urlsplit(reference["url"]).path.rsplit("/", 1)[1]
-            spill = app.home / "active-output" / f"{content_id}.data"
-            spill.unlink()
-            spill.mkdir()
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                reference_text(app, reference)
-            self.assertEqual(caught.exception.code, 503)
-            paused.finish(self)
-            self.assertEqual(paused.snapshot()["active_output"], [])
-            self.assertTrue(
-                any(event["type"] == "committed" for event in paused.events)
-            )
-
-    def test_crashed_daemon_recovers_inline_draft_text_output(self) -> None:
-        provider = Provider(lambda _: Reply("text", value="unused"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            paused = PausedOutput(self, app, provider, ["inline crash prefix α🙂"])
-            draft = app.home / "active-output" / f"draft-{paused.session}.json"
-            wait_until(draft.exists, 10, "inline recovery draft was not written")
-            provider.script = lambda _: text("resumed reply")
-            app.restart(crash=True)
-            paused.release.set()
-            app.idle(paused.session)
-            history = json.dumps(app.history(paused.session), ensure_ascii=False)
-            self.assertIn("inline crash prefix α🙂", history)
-            self.assertFalse(draft.exists())
-
     def test_crashed_daemon_recovers_spilled_text_output(self) -> None:
         provider = Provider(lambda _: Reply("text", value="unused"))
         self.addCleanup(provider.close)
@@ -455,75 +216,4 @@ class ActiveOutputFailureTest(unittest.TestCase):
             with app.api(ref["url"]) as response:
                 body = json.load(response)
             self.assertIn("spilled crash prefix ", json.dumps(body))
-            self.assertEqual(list((app.home / "active-output").glob("*.data")), [])
-
-    def test_crashed_daemon_recovers_text_streamed_after_tool_call(self) -> None:
-        release = threading.Event()
-        self.addCleanup(release.set)
-        step = 0
-
-        def after_tool_events() -> Iterator[dict[str, Any]]:
-            yield delta("after tool prefix α🙂")
-            if not release.wait(30):
-                raise AssertionError("paused after-tool response was not released")
-            yield delta("FINAL")
-            yield {
-                "id": "fixture",
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            }
-
-        def script(request: dict[str, Any]) -> Reply:
-            nonlocal step
-            step += 1
-            if step == 1:
-                return python("print('tool ok')")
-            if step == 2:
-                return Reply("text", events=after_tool_events())
-            return text("resumed reply")
-
-        provider = Provider(script)
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            app.prompt(session, "run tool then stream").close()
-            draft = app.home / "active-output" / f"draft-{session}.json"
-            wait_until(draft.exists, 15, "post-tool recovery draft was not written")
-            app.restart(crash=True)
-            release.set()
-            app.idle(session)
-            history = json.dumps(app.history(session), ensure_ascii=False)
-            self.assertIn("after tool prefix α🙂", history)
-            self.assertFalse(draft.exists())
-
-    def test_spilled_text_with_tail_survives_graceful_stop_and_corrupt_meta(
-        self,
-    ) -> None:
-        provider = Provider(lambda _: Reply("text", value="unused"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            chunk1 = "spilled head " * 6000
-            chunk2 = "appended tail α🙂"
-            paused = PausedOutput(self, app, provider, [chunk1, chunk2])
-            wait_until(
-                lambda: list((app.home / "active-output").glob("*.data")),
-                10,
-                "spill file was not created",
-            )
-            (app.home / "active-output" / ("0" * 32 + ".meta")).write_bytes(b"\x83bad")
-            provider.script = lambda _: text("resumed reply")
-            app.restart(crash=False)
-            paused.release.set()
-            app.idle(paused.session)
-            history = app.history(paused.session)
-            recovered = next(
-                item
-                for item in history["items"]
-                if item["kind"] == "assistant" and not item["content_complete"]
-            )
-            ref = recovered["content"][0]["reference"]
-            with app.api(ref["url"]) as response:
-                body = json.load(response)
-            text_out = "".join(part["text"] for part in body["parts"])
-            self.assertIn("spilled head ", text_out)
-            self.assertIn("appended tail α🙂", text_out)
             self.assertEqual(list((app.home / "active-output").glob("*.data")), [])

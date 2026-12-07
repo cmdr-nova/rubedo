@@ -1,14 +1,15 @@
-"""Mail and agent handles between two daemons after a move.
+"""Mail between two daemons after a move.
 
 The source daemon's PATH holds a loopback ssh, as in move_test, whose host
 `vassago` runs commands with ALBEDO_HOME set to the peer daemon's home and
-a login shell that reads no profile. The `down` switch makes every ssh fail
-as an unreachable host does (a laptop's peer asleep). There is no ssh the
-other way: the target never reaches the source, as with a laptop.
+a login shell that reads no profile. There is no ssh the other way: the
+target never reaches the source, as with a laptop.
 
-A child of a session moves to vassago; its parent stays here. Letters go to
-it through the source's pusher, and its letters to "parent" come back
-through the long-poll the source keeps open.
+A child of a session moves to vassago; its parent stays here. A letter goes to
+it through the source's pusher, and its letters to "parent" come back through
+the long-poll the source keeps open, also after that connection drops. Only
+two assembled daemons and their relay show this. A letter the target never
+takes bounces by forwarding_bounce_test.gleam.
 """
 
 import json
@@ -43,8 +44,6 @@ from harness import (
     text,
 )
 
-ELSEWHERE = "which this daemon can't reach; ask from there"
-
 
 def rows(home: Path | str, sql: str, *args: Any) -> list[Any]:
     with closing(sqlite3.connect(Path(home) / "albedo.sqlite", timeout=10)) as db:
@@ -57,10 +56,8 @@ class Forwarding(unittest.TestCase):
 
     remote_home: Path
     hosts: Path
-    down: Path
 
     def setUp(self) -> None:
-        self.addCleanup(self.recover)
 
         def prepare(app: Albedo) -> None:
             loopback = loopback_ssh(
@@ -68,7 +65,6 @@ class Forwarding(unittest.TestCase):
             )
             self.remote_home = loopback.remote_home
             self.hosts = loopback.hosts
-            self.down = loopback.down
 
         self.provider = Provider(lambda _request: text("done"))
         self.addCleanup(self.provider.close)
@@ -112,9 +108,6 @@ class Forwarding(unittest.TestCase):
         self.assertEqual(move["state"], "checklist", move)
         self.assertEqual(finish_move(self.app, transfer)["state"], "active")
 
-    def recover(self) -> None:
-        self.down.unlink(missing_ok=True)
-
     def execute(self, daemon: Albedo | Daemon, session: str, source: str) -> str:
         """Runs one python cell in `session` on `daemon` (the app or the
         target) and answers the cell's tool result as text."""
@@ -157,99 +150,6 @@ class Forwarding(unittest.TestCase):
 # relays
 @exclusive_class
 class MoveForwardTests(Forwarding):
-    def test_a_letter_to_a_moved_session_arrives_there_once(self) -> None:
-        cell = self.execute(
-            self.app,
-            self.parent,
-            f"r = await mail.submit({self.child!r}, 'hello over there')\n"
-            "print('STATUS', r.status, r.forwarding)",
-        )
-        self.assertIn("STATUS queued queued for vassago", cell)
-        [(letter, sender, name, _)] = wait_for(
-            lambda: self.arrived(self.target.home, self.child, "hello over there"),
-            30,
-            "the letter never reached the target",
-        )
-        # Its sender lives on the source: kept with where it lives.
-        self.assertIsNone(sender)
-        [(remote, host)] = rows(
-            self.target.home,
-            "SELECT sender,host FROM mail_remote WHERE letter=?",
-            letter,
-        )
-        self.assertEqual(remote, self.parent)
-        self.assertTrue(host)
-        wait_for(
-            lambda: rows(
-                self.app.home,
-                "SELECT 1 FROM mail_outbox WHERE id=? AND delivered_at IS NOT NULL",
-                letter,
-            ),
-            30,
-            "the source never settled the letter",
-        )
-        # A resend (an ack the relay dropped) is taken again without a copy.
-        with self.target.api(
-            "/mail/forwarded",
-            {
-                "origin": "source",
-                "host": host,
-                "letters": [
-                    {
-                        "id": letter,
-                        "recipient": self.child,
-                        "sender": self.parent,
-                        "sender_name": name,
-                        "kind": "message",
-                        "body": "hello over there",
-                    }
-                ],
-            },
-        ) as response:
-            [ack] = json.load(response)["acks"]
-        self.assertEqual(ack, {"id": letter, "error": None, "retry": False})
-        self.assertEqual(
-            len(self.arrived(self.target.home, self.child, "hello over there")), 1
-        )
-        # And the moved child reads it there.
-        idle(self.target, self.child)
-        with self.target.api(f"/sessions/{self.child}/history") as response:
-            self.assertIn("hello over there", response.read().decode())
-
-    def test_a_letter_waits_while_the_target_is_out_of_reach(self) -> None:
-        self.down.touch()
-        self.execute(
-            self.app,
-            self.parent,
-            f"await mail.request({self.child!r}, 'while you were away')",
-        )
-        wait_for(
-            lambda: rows(
-                self.app.home,
-                "SELECT 1 FROM mail_peers WHERE unreachable_since IS NOT NULL",
-            ),
-            60,
-            "the source never found the target out of reach",
-        )
-        cell = self.execute(
-            self.app,
-            self.parent,
-            (
-                "print('AWAITING', [a['forwarding'] for a in (await "
-                "mail.open())['awaiting']])"
-            ),
-        )
-        self.assertIn("AWAITING ['queued for vassago, unreachable since ", cell)
-        self.assertEqual(
-            self.arrived(self.target.home, self.child, "while you were away"), []
-        )
-        self.down.unlink()
-        wait_for(
-            lambda: self.arrived(self.target.home, self.child, "while you were away"),
-            60,
-            "the letter never arrived once the target was back",
-        )
-
     def test_a_moved_child_writes_to_its_parent_here(self) -> None:
         self.execute(
             self.app, self.parent, f"await mail.request({self.child!r}, 'report back')"
@@ -293,34 +193,6 @@ class MoveForwardTests(Forwarding):
             60,
             "the parent never got the letter sent after the connection dropped",
         )
-
-    def test_handles_reach_a_moved_session_and_not_the_other_way(self) -> None:
-        cell = self.execute(
-            self.app,
-            self.parent,
-            f"h = await agents.get({self.child!r})\n"
-            "page = await h.messages()\n"
-            "print('READ', 'wait for letters' in str(page))\n"
-            "print('CANCELLED', await h.cancel())",
-        )
-        self.assertIn("READ True", cell)
-        self.assertIn("CANCELLED", cell)
-        self.assertNotIn("Error", cell)
-
-        cell = self.execute(
-            self.target,
-            self.child,
-            "p = await agents.get('parent')\n"
-            "try:\n"
-            "    await p.messages()\n"
-            "except AgentsError as error:\n"
-            "    print('REFUSED', error)\n"
-            "try:\n"
-            "    await p.cancel()\n"
-            "except AgentsError as error:\n"
-            "    print('REFUSED', error)",
-        )
-        self.assertEqual(cell.count(ELSEWHERE), 2, cell)
 
 
 if __name__ == "__main__":

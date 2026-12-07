@@ -25,7 +25,7 @@ environment:
   GOMODCACHE: '/workspace/.cache/go-mod'
   # A restored GOCACHE would replay passing `go test` results; CI runs them all.
   GOFLAGS: '-count=1'
-  # The older daemon move_versions_test.py moves sessions to and from, built by
+  # The older daemon move_versions_test.py moves sessions from, built by
   # test/reference-daemon.sh once per pinned commit.
   ALBEDO_REFERENCE_CACHE: '/workspace/.cache/albedo-reference'
 

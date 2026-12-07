@@ -8,17 +8,27 @@
 //// that reaches the other session. Histories run long enough that both
 //// limits bind. The ledger is a store owner, so an in-memory store is the
 //// cheapest place to see it.
+////
+//// The extension's stop hook reads the same ledger: it keeps a turn going
+//// once, listing the session's open items, when the model stops with items
+//// open and no hook has held the turn yet. Its defects are a reminder that
+//// loops (holding a turn already held), one that never comes, and one that
+//// lists checked items or another session's.
 
 import albedo/storage/core_store
 import albedo/support/store_fixture
+import albedo_ext_checklist/extension as checklist
 import albedo_ext_checklist/generated/sql/ledger_sql
 import albedo_ext_checklist/ledger
 import albedo_property
+import albedo_sdk/extension
+import albedo_sdk/hook
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/string
 import qcheck.{type Generator}
 
@@ -271,4 +281,67 @@ pub fn retention_follows_completion_order_test() -> Nil {
   assert !list.contains(kept, first_done)
   assert list.length(kept) == ledger.max_done
   assert store.close(opened) == Ok(Nil)
+}
+
+/// The stop hook blocks exactly the first stop of a turn with open items,
+/// and its reminder names this session's open items only.
+pub fn the_stop_hook_holds_a_turn_once_while_items_are_open_test() -> Nil {
+  let assert Ok(opened) = store_fixture.start(":memory:", core_store.tables())
+  let scope = storage.new(opened, "checklist", ledger.tables)
+  let assert Ok(Nil) = storage.query(scope, ledger_sql.initialise_schema)
+  let assert Ok(remind) =
+    list.find_map(checklist.extension().plugins, fn(plugin) {
+      case plugin {
+        extension.FilteredHookPlugin(hook:, ..) -> Ok(hook)
+        _ -> Error(Nil)
+      }
+    })
+  use #(open, checked, held, quieted) <- albedo_property.run(
+    40,
+    qcheck.map4(
+      qcheck.bounded_int(0, 3),
+      qcheck.bounded_int(0, 2),
+      qcheck.bounded_int(0, 2),
+      qcheck.bool(),
+      fn(open, checked, held, quieted) { #(open, checked, held, quieted) },
+    ),
+  )
+  let session = "hook-" <> int.to_string(int.random(1_000_000_000))
+  // Another session's open item must not reach this session's reminder.
+  let assert Ok(foreign) = ledger.add(scope, session <> "-other", "foreign")
+  let open_ids =
+    int.range(from: 0, to: open, with: [], run: fn(ids, n) {
+      let assert Ok(item) =
+        ledger.add(scope, session, "open " <> int.to_string(n))
+      [item.id, ..ids]
+    })
+  let checked_ids =
+    int.range(from: 0, to: checked, with: [], run: fn(ids, n) {
+      let assert Ok(item) =
+        ledger.add(scope, session, "checked " <> int.to_string(n))
+      let assert Ok(_) = ledger.check(scope, session, item.id)
+      [item.id, ..ids]
+    })
+  let context = hook.Context(session, "/tmp", scope)
+  let verdict =
+    remind(context, hook.Stopping("done", held:, quieted:, awaiting: False))
+  case open > 0 && held == 0 {
+    False -> {
+      assert verdict == hook.proceed
+    }
+    True -> {
+      let assert Some(reminder) = verdict.block
+      assert list.all(open_ids, fn(id) { names(reminder, id) })
+      assert !list.any(checked_ids, fn(id) { names(reminder, id) })
+      assert !names(reminder, foreign.id)
+      assert verdict.halt == None
+    }
+  }
+  // Only a stop is held.
+  assert remind(context, hook.Prompted("hello", None)) == hook.proceed
+}
+
+/// Whether `reminder` lists item `id`, as `#<id>` at the start of a line.
+fn names(reminder: String, id: Int) -> Bool {
+  string.contains(reminder, "\n- #" <> int.to_string(id) <> " ")
 }

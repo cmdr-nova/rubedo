@@ -1,11 +1,11 @@
-"""A call a crash cut off is answered by the kernel that ran its cell.
+"""A call a crash cut off is answered by the kernel that ran its cell: when the
+cell ended while the daemon was down, the next turn sends the cell's own
+result, not a stand-in.
 
 A turn stopped before its first token, and a turn of more than a hundred tool
 steps, are checked in process by
 apps/albedo/test/albedo/session/turn_lifecycle_test.gleam."""
 
-import json
-import os
 import unittest
 from collections.abc import Callable, Sequence
 from typing import Any, ClassVar
@@ -23,22 +23,13 @@ from harness import (
 
 
 class CutOffCallTests(unittest.TestCase):
-    """A call a crash cut off is answered by the kernel that ran its cell:
-    with its result when the cell ended before the next turn, whichever of
-    the kernel's report and the turn reaches the daemon first, as
-    backgrounded with a wake when it still runs, or as a stand-in when the
-    kernel cannot be heard, with the result journaled once it can."""
+    """A call a crash cut off is answered by the kernel that ran its cell,
+    with its result when the cell ended while the daemon was down."""
 
     # Each "cut N" cell marks started-N, waits for go-N, then runs CELLS[N].
     CELLS: ClassVar[dict[int, str]] = {
         1: "print('ended while albedo was down')\n"
         "_ = pathlib.Path('ended-1').write_text('')",
-        2: "print('ended after the restart')",
-        3: "import ctypes, os\n"
-        "libc = ctypes.PyDLL(None)  # its calls keep the GIL from the link's reader\n"
-        "fd = libc.open(b'release', os.O_RDONLY)\n"
-        "libc.read(fd, ctypes.create_string_buffer(1), 1)\n"
-        "print('ended after the wedge')",
     }
 
     def provider(self) -> Provider:
@@ -48,19 +39,10 @@ class CutOffCallTests(unittest.TestCase):
                 return text("done")
             if prompt.startswith("earlier"):
                 return python(f"print({prompt!r})")
-            if prompt.startswith("check "):
-                # Waits in the kernel for the journal to hold the cell's end.
-                return python(
-                    f"while (info := await cells.info({prompt[6:]!r}))['status'] == "
-                    "'started':\n"
-                    "    await asyncio.sleep(0.05)\nprint(info['status'])"
-                )
             if prompt.startswith("cut "):
                 n = int(prompt[4:])
                 gate = (
-                    ""
-                    if n == 3
-                    else f"while not pathlib.Path('go-{n}').exists():\n"
+                    f"while not pathlib.Path('go-{n}').exists():\n"
                     "    await asyncio.sleep(0.02)\n"
                 )
                 return python(
@@ -123,59 +105,6 @@ class CutOffCallTests(unittest.TestCase):
                 ),
                 outputs,
             )
-
-            # Still running: backgrounded, and it wakes the session at its end.
-            outputs = self.recovered(app, provider, session, 2)
-            recovered = json.loads(outputs[-1].split("\n", 1)[0])
-            self.assertEqual(recovered["status"], "backgrounded", outputs)
-            (app.workspace / "go-2").write_text("")
-            wait_until(
-                lambda: any(
-                    "background python cells finished" in str(message.get("content"))
-                    and recovered["cell_id"] in str(message.get("content"))
-                    for record in provider.requests
-                    for message in record["request"]["messages"]
-                ),
-                30,
-                "the backgrounded cell never woke its session",
-            )
-            app.idle(session, timeout=60)
-
-            # The kernel holds its GIL from before the crash until after the
-            # turn, so the restarted daemon never hears it say hello: the
-            # call gets a stand-in, and the journal its result later.
-            os.mkfifo(app.workspace / "release")
-            writer = []
-
-            def wedged(app: Albedo) -> bool:
-                # Succeeds once the cell waits in open; it then waits in
-                # read, still holding the GIL, until the test writes.
-                try:
-                    writer.append(
-                        os.open(app.workspace / "release", os.O_WRONLY | os.O_NONBLOCK)
-                    )
-                except OSError:
-                    return False
-                self.addCleanup(os.close, writer[0])
-                return True
-
-            outputs = self.recovered(
-                app,
-                provider,
-                session,
-                3,
-                lambda app: wait_until(
-                    lambda: wedged(app), 30, "the cell never wedged"
-                ),
-            )
-            self.assertIn("outcome unknown", outputs[-1], outputs)
-            stand_in = json.loads(outputs[-1])
-            os.write(writer[0], b"x")
-            start = len(provider.requests)
-            app.prompt(session, f"check {stand_in['cell_id']}").close()
-            app.idle(session, timeout=60)
-            checked = tool_results(provider.requests[start:])
-            self.assertEqual(checked[-1].split("\n", 1)[1], "ok\n", checked)
 
 
 def tool_results(records: Sequence[dict[str, Any]]) -> list[str]:

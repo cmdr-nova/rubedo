@@ -86,5 +86,3 @@ edits made since the backup. Never mix a backup main file with another
 database's WAL files, and verify restored data before restarting.
 
 [`ledger.gleam`](ledger.gleam) owns the table and visibility.
-[Migrations end-to-end tests](../../../../e2e/migrations_test.py) test legacy
-isolation and schema migration rather than this manual procedure.

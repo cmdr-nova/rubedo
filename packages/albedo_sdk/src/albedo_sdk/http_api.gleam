@@ -758,6 +758,26 @@ pub fn require_match(
   }
 }
 
+/// The credentials of the request's `Authorization: Bearer` header. The
+/// scheme compares without case and one or more spaces follow it
+/// (RFC 9110 section 11.1, RFC 6750 section 2.1).
+pub fn bearer(req: request.Request(a)) -> Result(String, Nil) {
+  use value <- result.try(request.get_header(req, "authorization"))
+  use #(scheme, credentials) <- result.try(string.split_once(value, " "))
+  case string.lowercase(scheme), drop_spaces(credentials) {
+    "bearer", "" -> Error(Nil)
+    "bearer", token -> Ok(token)
+    _, _ -> Error(Nil)
+  }
+}
+
+fn drop_spaces(text: String) -> String {
+  case text {
+    " " <> rest -> drop_spaces(rest)
+    _ -> text
+  }
+}
+
 /// The ETag a write observed, for a handler that compares it where it reads
 /// the resource, as inside the write's transaction; 428 without one.
 pub fn if_match(req: request.Request(a)) -> Result(String, Failure) {

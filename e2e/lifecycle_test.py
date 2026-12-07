@@ -5,6 +5,8 @@ import json
 import os
 import pty
 import select
+import shlex
+import shutil
 import socket
 import stat
 import termios
@@ -92,7 +94,8 @@ class LifecycleTest(unittest.TestCase):
         # a launch that cannot publish its discovery record exits and leaves
         # the home free for the next one, which then uses the default home
         # (mode 0700, daemon.json 0600), a generated token, and the CLI's VM
-        # limits, and honours ALBEDO_TOKEN and ERL_FLAGS on restart.
+        # limits, and honours ALBEDO_TOKEN and ERL_FLAGS on restart. With no
+        # kernel to resume, neither the boot nor a restart starts Python.
         failed: dict[str, int] = {}
 
         def start(daemon: Daemon) -> None:
@@ -111,8 +114,32 @@ class LifecycleTest(unittest.TestCase):
             app.env.pop("ALBEDO_TOKEN", None)
             app.env["ALBEDO_INSPECT"] = "1"
             app.daemon.boot_action = start
+            original = shutil.which("python3", path=app.env["PATH"])
+            assert original is not None, "python3 is required by the E2E harness"
+            directory = app.root / "probe-bin"
+            directory.mkdir()
+            wrapper = directory / "python3"
+            wrapper.write_text(
+                "#!/bin/sh\n"
+                "printf '%s\\n' \"$*\" >> "
+                f"{shlex.quote(str(app.root / 'python-calls'))}\n"
+                f'exec {shlex.quote(original)} "$@"\n'
+            )
+            wrapper.chmod(0o755)
+            app.env.update(
+                ALBEDO_KERNEL_PYTHON=str(wrapper),
+                PATH=f"{directory}{os.pathsep}{app.env['PATH']}",
+                ALBEDO_KERNEL_SPARES="0",
+            )
+
+        def no_python(app: Albedo) -> None:
+            calls = app.root / "python-calls"
+            self.assertFalse(
+                calls.exists(), calls.read_text() if calls.exists() else ""
+            )
 
         with Albedo(prepare=prepare) as app:
+            no_python(app)
             self.assertNotEqual(failed["exit"], 0)
             self.assertNotEqual(app.connection["pid"], failed["pid"])
             direct = dict(app.connection)
@@ -149,6 +176,7 @@ class LifecycleTest(unittest.TestCase):
             )
             self.assertEqual(app.connection, direct)
             app.restart()
+            no_python(app)
             self.assertNotEqual(app.connection["pid"], direct["pid"])
             self.assertNotEqual(app.connection["token"], direct["token"])
             self.assertEqual(runtime_limits(app), direct_limits)

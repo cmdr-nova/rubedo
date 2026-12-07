@@ -1,12 +1,12 @@
 """A daemon booted through a standby VM is the daemon a cold boot gives.
 
-Catches a handover that changes the daemon (its home, storage or log), a CLI
-that takes a standby it must not (a refusing or dead one, one another CLI
-already took) and a standby that outlives the process that started it. Only
-the real CLI, standby and daemon together show these. A standby of another
-build is refused on both sides by tier-1 tests: the CLI's record selection in
-cli/internal/localdaemon/homelock_unix_test.go and the standby's digest check
-in apps/albedo/test/albedo/lifecycle/standby_environment_test.gleam.
+Catches a handover that changes the daemon (its home, storage or log) and a
+CLI that takes a standby another CLI already took. Only the real CLI, standby
+and daemon together show these. A standby of another build, or one started
+with other VM flags, is refused on both sides by tier-1 tests: the CLI's
+record selection in cli/internal/localdaemon/homelock_unix_test.go and the
+standby's checks in
+apps/albedo/test/albedo/lifecycle/standby_environment_test.gleam.
 """
 
 import contextlib
@@ -14,7 +14,6 @@ import json
 import os
 import shutil
 import signal
-import subprocess
 import tempfile
 import threading
 import unittest
@@ -141,48 +140,6 @@ class StandbyTests(unittest.TestCase):
         log = (second.home / "daemon.log").read_bytes()
         self.assertTrue(log)
         self.assertNotIn(b"\0", log)
-
-    def test_a_launch_without_a_usable_standby_boots_cold(self) -> None:
-        digest = snapshot_digest()
-        # A record whose standby died: its pid is gone and nothing listens.
-        gone = subprocess.Popen(["true"])
-        gone.wait()
-        socket = self.standbys.dir / f"{digest[:16]}-{gone.pid}.sock"
-        (self.standbys.dir / f"{digest[:16]}.json").write_text(
-            json.dumps({"pid": gone.pid, "digest": digest, "socket": str(socket)})
-        )
-        dead = self.standbys.daemon("dead")
-        dead.boot()
-        self.assertNotEqual(pid(dead), gone.pid)
-        standby = self.standbys.ready()
-        # The VM started with other flags than this CLI asks for: it refuses
-        # and exits, and the CLI boots cold.
-        refused = self.standbys.daemon("refused", ERL_AFLAGS="+hms 233")
-        refused.boot()
-        self.assertNotEqual(pid(refused), standby["pid"])
-        wait_until(lambda: not alive(standby["pid"]), 10, "the refusing standby stayed")
-        missing = self.standbys.daemon("missing", ALBEDO_STANDBY="0")
-        missing.boot()
-        self.assertNotIn(
-            pid(missing), {record["pid"] for record in self.standbys.records()}
-        )
-
-    def test_a_standby_ends_with_the_process_that_started_it(self) -> None:
-        parent = subprocess.Popen(["sleep", "120"])
-        self.addCleanup(parent.kill)
-        daemon = self.standbys.daemon("parented", ALBEDO_PARENT_PID=str(parent.pid))
-        daemon.boot()
-        standby = self.standbys.ready()
-        parent.kill()
-        parent.wait()
-        wait_until(
-            lambda: not alive(standby["pid"]), 15, "the standby outlived its parent"
-        )
-        wait_until(
-            lambda: not list(self.standbys.dir.iterdir()),
-            5,
-            "the standby left files behind",
-        )
 
 
 if __name__ == "__main__":

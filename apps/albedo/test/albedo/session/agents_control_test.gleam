@@ -1,6 +1,7 @@
 //// Who may switch, close and cancel which session through the agents tool,
-//// and what a cancel stops (`albedo_ext_agents`, robot-docs/agent-sessions.md
-//// and the `agents` binding's docs in python/albedo_plugins/agents.py).
+//// what a cancel stops, and how a child's verifier gates its answer
+//// (`albedo_ext_agents`, robot-docs/agent-sessions.md and the `agents`
+//// binding's docs in python/albedo_plugins/agents.py).
 ////
 //// The contract: a session may switch, close or cancel its own children
 //// and the peers it started, and no one else, not even a grandchild or
@@ -8,15 +9,20 @@
 //// stops the session's turn, and with `tree` the turns of everything
 //// beneath it, parents first; it answers the sessions that were running,
 //// so the handle reads True when a turn ran. `cancel_all` does that for
-//// every child of the caller.
+//// every child of the caller. A child with a verifier may not submit its
+//// result to its parent until the command exits 0, and only the parent may
+//// change that command.
 ////
 //// Defects: a stranger, a grandparent, a sibling or the session itself
 //// allowed to stop or close one; a refused call that still reaches the
 //// coordinator; a cancel with `tree` that misses a descendant, stops one
-//// before its parent, or answers sessions that were not running. The tool
-//// runs in process over a real family store with a coordinator that
-//// records what it is asked; families of up to seven roots, children and
-//// peers are generated, and every caller and target pair is tried.
+//// before its parent, or answers sessions that were not running; a result
+//// that reaches the parent while its verifier fails, a blocker report or
+//// sibling mail that the gate stops, and a verifier a sibling or the child
+//// can change. The tool runs in process over a real family store with a
+//// coordinator that records what it is asked; families of up to seven
+//// roots, children and peers are generated, and every caller and target
+//// pair is tried. The verifier runs as the real helper process.
 
 import albedo/composition/extensions
 import albedo/history/conversation
@@ -28,11 +34,16 @@ import albedo/support/scratch
 import albedo/support/store_fixture
 import albedo/workspace/worktree
 import albedo_ext_agents/extension as agents_extension
+import albedo_file
 import albedo_model as types
+import albedo_sdk/capabilities
 import albedo_sdk/command
 import albedo_sdk/extension
+import albedo_sdk/hook
 import albedo_sdk/host
+import albedo_sdk/hosts
 import albedo_sdk/kernel as sdk_kernel
+import albedo_sdk/location
 import albedo_sdk/peers
 import albedo_sdk/session_control as control
 import albedo_sdk/session_info
@@ -42,7 +53,7 @@ import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{type Option, None, Some}
 import sqlight
 
 import albedo_property
@@ -504,4 +515,283 @@ fn drain_from(
     Ok(op) -> drain_from(asked, [op, ..got])
     Error(Nil) -> list.reverse(got)
   }
+}
+
+/// A child's verifier gates what it tells its parent: while the command
+/// fails, the agents hook refuses `mail.submit` to the parent, but not mail
+/// to a sibling nor a report marked `blocker`; once the command exits 0 the
+/// submission goes through. Only the parent may replace or clear the
+/// verifier, a blank one is refused, and a cleared one gates nothing.
+pub fn a_verifier_gates_mail_to_the_parent_until_it_passes_test() -> Nil {
+  let home = scratch.directory("agents-verifier-")
+  let workspace = scratch.directory("agents-verifier-workspace-")
+  let assert Ok(host) =
+    runtime.start_with_config(home <> "/albedo.db", extensions.Config([], []))
+  session_fixture.initialise(host)
+  let ledger = runtime.ledger(host)
+  let assert Ok(_) = conversation.create(ledger, info("lead", workspace))
+  let assert Ok(_) =
+    conversation.create_child(
+      ledger,
+      info("worker", workspace),
+      "lead",
+      "worker",
+      "test -f gate-passed",
+      None,
+      None,
+    )
+  let assert Ok(_) =
+    conversation.create_child(
+      ledger,
+      info("buddy", workspace),
+      "lead",
+      "buddy",
+      "",
+      None,
+      None,
+    )
+  let world = World(host, process.new_subject(), dict.new())
+  let submit = fn(to: String, blocker: Bool) {
+    let arguments =
+      json.object([
+        #("to", json.string(to)),
+        #("text", json.string("done")),
+        #("blocker", json.bool(blocker)),
+      ])
+      |> json.to_string
+    let verdict =
+      verifier_hook(world, "worker", workspace)(
+        hook.Calling(hook.Call("call", "mail.submit", arguments, None)),
+      )
+    option.is_none(verdict.block)
+  }
+
+  assert !submit("parent", False)
+  assert submit("buddy", False)
+  assert submit("parent", True)
+  let assert Ok(Nil) =
+    albedo_file.write_private(workspace <> "/gate-passed", <<"ready">>)
+  assert submit("parent", False)
+
+  let set = fn(caller: String, command: json.Json) {
+    call(world, caller, "agents.set_verifier", [
+      #("id", json.string("worker")),
+      #("command", command),
+    ])
+  }
+  let assert Error(_) = set("buddy", json.string("true"))
+  let assert Error(_) = set("worker", json.string("true"))
+  let assert Error(_) = set("lead", json.string("  "))
+  assert submit("parent", False)
+  let assert Ok(_) = set("lead", json.string("exit 1"))
+  assert !submit("parent", False)
+  assert submit("parent", True)
+  let assert Ok(_) = set("lead", json.null())
+  assert submit("parent", False)
+  assert drain(world) == []
+  runtime.stop(host)
+}
+
+/// The agents extension's hook, prepared for `session` as the runtime
+/// prepares it.
+fn verifier_hook(
+  world: World,
+  session: String,
+  workspace: String,
+) -> fn(hook.Event) -> hook.Verdict {
+  let storage = storage.host(runtime.ledger(world.host))
+  let assert Ok(prepare) =
+    agents_extension.extension().plugins
+    |> list.find_map(fn(plugin) {
+      case plugin {
+        extension.OwnedManagedPlugin(prepare:) -> Ok(prepare)
+        _ -> Error(Nil)
+      }
+    })
+  let assert Ok(Some(owned)) =
+    prepare(extension.Preparation(
+      extension.preparation_owner(process.self()),
+      mail.letters(),
+      session,
+      workspace,
+      fn() { Ok(None) },
+      fn() { Error(Nil) },
+      fn() { Ok(capabilities.unscoped()) },
+      fn() { Ok(workspace) },
+      fn(_) { Ok(#("", [])) },
+      hosts.Hosts(
+        observe: fn(target, _) {
+          hosts.Observation(target, "ready", None, None, None, None)
+        },
+        exists: fn(_, _) { Ok(True) },
+        workspace: fn(_) { Error(location.Unavailable("host")) },
+      ),
+      worktree.capability([], []),
+      worktree.origins(),
+      storage,
+    ))
+  let assert Some(ask) = extension.owned_value(owned).hook
+  fn(event) { ask(hook.Context(session, workspace, storage), event) }
+}
+
+/// A session `agents.sessions` may list: a root or a child of an earlier
+/// root, open or closed, in one of two workspaces.
+type Listed {
+  Listed(root: Option(Int), closed: Bool, second: Bool)
+}
+
+type Listing {
+  Listing(
+    sessions: List(Listed),
+    open_only: Bool,
+    top_level_only: Bool,
+    second: Bool,
+    offset: Int,
+    limit: Int,
+  )
+}
+
+fn listing() -> Generator(Listing) {
+  use size <- qcheck.bind(qcheck.bounded_int(1, 9))
+  let sessions =
+    int.range(from: 0, to: size, with: [], run: fn(drawn, index) {
+      [index, ..drawn]
+    })
+    |> list.reverse
+    |> list.fold(qcheck.return([]), fn(drawn, index) {
+      let root = case index {
+        0 -> qcheck.return(None)
+        _ ->
+          qcheck.from_generators(qcheck.return(None), [
+            qcheck.map(qcheck.bounded_int(0, index - 1), Some),
+          ])
+      }
+      qcheck.map2(
+        drawn,
+        qcheck.map3(root, qcheck.bool(), qcheck.bool(), Listed),
+        fn(sessions, session) { list.append(sessions, [session]) },
+      )
+    })
+    // A child hangs under a root only, so no family passes the depth limit.
+    |> qcheck.map(fn(sessions) {
+      list.map(sessions, fn(session: Listed) {
+        case session.root {
+          Some(root) ->
+            case list.drop(sessions, root) |> list.first {
+              Ok(Listed(root: None, ..)) -> session
+              _ -> Listed(..session, root: None)
+            }
+          None -> session
+        }
+      })
+    })
+  use sessions <- qcheck.bind(sessions)
+  use #(open_only, top_level_only) <- qcheck.bind(qcheck.tuple2(
+    qcheck.bool(),
+    qcheck.bool(),
+  ))
+  use second <- qcheck.bind(qcheck.bool())
+  use #(offset, limit) <- qcheck.map(qcheck.tuple2(
+    qcheck.bounded_int(0, 10),
+    qcheck.bounded_int(1, 4),
+  ))
+  Listing(sessions, open_only, top_level_only, second, offset, limit)
+}
+
+/// `agents.sessions` with no query lists exactly the sessions its filters
+/// keep, and a page is that listing's slice: the filters narrow the rows
+/// before `offset` and `limit` cut them, so closed sessions or children
+/// ahead of the open roots cannot empty or shorten a page.
+pub fn listed_sessions_are_filtered_before_they_are_paged_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  let home = scratch.directory("agents-listing-")
+  let assert Ok(host) =
+    runtime.start_with_config(home <> "/albedo.db", extensions.Config([], []))
+  session_fixture.initialise(host)
+  let ledger = runtime.ledger(host)
+  let world = World(host, process.new_subject(), dict.new())
+  albedo_property.run(40, listing(), fn(case_) {
+    let run = int.to_string(int.random(1_000_000_000))
+    let workspace = fn(second) {
+      home
+      <> "/"
+      <> run
+      <> case second {
+        True -> "-b"
+        False -> "-a"
+      }
+    }
+    let ids =
+      list.index_map(case_.sessions, fn(_, index) {
+        "listed-" <> run <> "-" <> int.to_string(index)
+      })
+    list.zip(ids, case_.sessions)
+    |> list.each(fn(pair) {
+      let #(id, session) = pair
+      let info = info(id, workspace(session.second))
+      case session.root {
+        None -> {
+          let assert Ok(_) = conversation.create(ledger, info)
+          Nil
+        }
+        Some(root) -> {
+          let assert Ok(parent) = list.drop(ids, root) |> list.first
+          let assert Ok(_) =
+            conversation.create_child(ledger, info, parent, id, "", None, None)
+          Nil
+        }
+      }
+    })
+    // Closed only once every child exists: a closed parent takes no more.
+    list.zip(ids, case_.sessions)
+    |> list.each(fn(pair) {
+      let #(id, session) = pair
+      let sql = case session.root {
+        None -> "UPDATE sessions SET peer_closed_at=1 WHERE id=?"
+        Some(_) -> "UPDATE session_family SET closed_at=1 WHERE session=?"
+      }
+      case session.closed {
+        True -> {
+          let assert Ok(_) =
+            store_fixture.write(ledger, sql, [sqlight.text(id)])
+          Nil
+        }
+        False -> Nil
+      }
+    })
+    let kept =
+      list.zip(ids, case_.sessions)
+      |> list.filter(fn(pair) {
+        let #(_, session) = pair
+        session.second == case_.second
+        && { !case_.open_only || !session.closed }
+        && { !case_.top_level_only || option.is_none(session.root) }
+      })
+      |> list.map(fn(pair) { pair.0 })
+    let page = fn(offset, limit) {
+      let assert Ok(found) =
+        call(world, "listed-caller", "agents.sessions", [
+          #("query", json.string("")),
+          #("cwd", json.string(workspace(case_.second))),
+          #("limit", json.int(limit)),
+          #("offset", json.int(offset)),
+          #("open_only", json.bool(case_.open_only)),
+          #("top_level_only", json.bool(case_.top_level_only)),
+        ])
+      let assert Ok(ids) =
+        json.parse(
+          json.to_string(found),
+          decode.list(decode.at(["id"], decode.string)),
+        )
+      ids
+    }
+    let all = page(0, 100)
+    let what = string.inspect(case_)
+    assert list.sort(all, string.compare) == list.sort(kept, string.compare)
+      as what
+    assert page(case_.offset, case_.limit)
+      == all |> list.drop(case_.offset) |> list.take(case_.limit)
+      as what
+  })
+  runtime.stop(host)
 }

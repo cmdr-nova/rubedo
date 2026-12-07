@@ -1,32 +1,44 @@
-"""Transcript paging and what the transcript keeps, through the real daemon."""
+"""The daemon process: its listener over real sockets, restarts under load,
+its open-file limit, and the boot code it keeps when its install changes.
+
+Each scenario needs the daemon's own VM and listener. A property over request
+framing writes generated requests over one real connection, which is the only
+place mist's parsing, the router's body reads and the connection's reuse meet.
+History paging, transcript healing, the shutdown drain's deadline, body
+framing and chunked decoding are checked without a daemon in
+apps/albedo/test/albedo/http and apps/albedo/test/albedo/lifecycle.
+"""
 
 import http.client
 import http.server
 import json
 import os
 import resource
-import shlex
 import shutil
 import socket
-import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import unittest
-import urllib.error
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable
-from contextlib import closing, suppress
 from dataclasses import dataclass
+from itertools import accumulate, pairwise
 from pathlib import Path
 from typing import Any
 
-import harness
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+import hypothesis_profiles
 from harness import (
     Albedo,
     Provider,
     Reply,
-    alive,
     exclusive,
     operation_id,
     python,
@@ -36,31 +48,6 @@ from inspect_support import Inspection
 
 # More client connections than a macOS shell's default open-file limit.
 CONNECTIONS = 300
-
-
-def kill_listener_supervisor(app: Albedo, port: int, *, hold: bool = False) -> str:
-    """Kill the supervisor of the daemon's listener on `port` over Erlang
-    distribution and return its pid: the keeper labels itself
-    `albedo_listener` with the port, and the supervisor is its one
-    proc_lib-started link. With `hold`, a process in the daemon takes the port
-    as soon as it is free, so every restart finds it in use."""
-    expression = (
-        f"Port = {int(port)}, "
-        f'Label = {{albedo_listener, <<"{int(port)}">>}}, '
-        "[Keeper] = Call(lists, filter, [fun(P) -> "
-        "(catch proc_lib:get_label(P)) =:= Label "
-        "end, Call(erlang, processes, [])]), "
-        "{links, Links} = Call(erlang, process_info, [Keeper, links]), "
-        "[Listener] = Call(lists, filter, "
-        "[fun(P) -> proc_lib:initial_call(P) =/= false end, Links]), "
-        "Hold = fun Hold() -> case gen_tcp:listen(Port, [{ip, loopback}]) of "
-        "{ok, _} -> receive after infinity -> ok end; "
-        "{error, eaddrinuse} -> timer:sleep(5), Hold() end end, "
-        "_ = Call(erlang, spawn, [fun() -> exit(Listener, kill), "
-        f"{'Hold()' if hold else 'ok'} end]), "
-        'io:format("~w", [Listener])'
-    )
-    return Inspection(app).evaluate(expression).strip()
 
 
 @dataclass
@@ -92,234 +79,525 @@ def held_catalog() -> HeldCatalog:
     return HeldCatalog(f"http://127.0.0.1:{server.server_port}/api.json", release)
 
 
-def read_response_details(
-    connection: socket.socket,
-) -> tuple[int, dict[str, str], bytes]:
-    """Read one known-length HTTP response from a raw socket."""
-    head = b""
-    while b"\r\n\r\n" not in head:
-        chunk = connection.recv(65536)
-        if not chunk:
-            raise AssertionError("connection closed before a response")
-        head += chunk
-    lines = head.split(b"\r\n\r\n", 1)
-    body = lines[1] if len(lines) > 1 else b""
-    length = 0
-    headers = {}
-    for line in lines[0].split(b"\r\n")[1:]:
-        name, _, value = line.partition(b":")
-        name = name.strip().lower()
-        headers[name.decode()] = value.strip().decode()
-        if name == b"content-length":
-            length = int(value.strip())
-    while len(body) < length:
-        chunk = connection.recv(65536)
-        if not chunk:
-            raise AssertionError("connection closed mid-body")
-        body += chunk
-    return int(lines[0].split(b" ")[1]), headers, body
+# ---- request framing over one connection -----------------------------------
+#
+# The rule, from RFC 9112 and docs/http-api-design.md: each complete,
+# well-formed request gets exactly one response, in order. A request whose
+# framing is ambiguous, unsupported, malformed, or over its route's limit, or
+# that fails the host, origin or bearer check, gets one refusal with
+# `Connection: close`, and nothing after it on the connection is read as a
+# request. The daemon may end any response with `Connection: close`, which it
+# does when bytes arrive behind a request so the client resends them, but it
+# never closes silently while complete requests remain. A head mist cannot
+# parse, or a body the client stops sending, ends with at most one 400.
+
+# docs/http-api-design.md: ordinary JSON request bodies allow up to 64 KiB.
+ORDINARY_LIMIT = 65_536
+# Each occurrence becomes a fresh UUIDv7 when sent: a visit refuses a stale one.
+IDENTITY = b"00000000-0000-7000-8000-00000000cafe"
+# A complete request without credentials, inside generated bodies. Answered,
+# it is a 401 where no generated request expects one.
+SMUGGLED = b"GET /server HTTP/1.1\r\nHost: smuggled\r\n\r\n"
+# How long a daemon may take to answer or close. Mist itself gives a head or a
+# body 15 s.
+DEADLINE = 30
 
 
-def read_response(connection: socket.socket) -> int:
-    return read_response_details(connection)[0]
+@dataclass(frozen=True)
+class Answer:
+    """A complete, well-formed request: one response with this status."""
+
+    status: int
+    close: bool = False
 
 
-def refused_request(
-    app: Albedo, path: str, headers: dict[str, str], *, method: str = "PUT"
-) -> tuple[int, dict[str, str], bytes]:
-    """Send only headers and require a refusal and closure.
+@dataclass(frozen=True)
+class Refuse:
+    """One refusal with this status and `Connection: close`, for this fault."""
 
-    Mist waits 15 s for a body; the socket gives up well before that, with
-    room for a loaded host.
-    """
-    address = urllib.parse.urlsplit(app.base)
-    head = (
-        f"{method} {path} HTTP/1.1\r\n"
-        f"Host: {address.netloc}\r\n"
-        + "".join(f"{name}: {value}\r\n" for name, value in headers.items())
-        + "\r\n"
-    ).encode()
-    with socket.create_connection(
-        (address.hostname, address.port), timeout=10
-    ) as connection:
-        connection.sendall(head)
-        result = read_response_details(connection)
+    status: int
+    fault: str
+
+
+@dataclass(frozen=True)
+class Drop:
+    """An unparsable head or a cut body: a 400 refusal or nothing."""
+
+
+type Outcome = Answer | Refuse | Drop
+
+
+@dataclass(frozen=True)
+class Step:
+    wire: bytes
+    outcome: Outcome
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """Steps written over one connection, in pieces split at `cuts`, waiting
+    for the response to each step `waits` marks. Unless it aborts, the client
+    half-closes after its last byte and reads until the daemon closes."""
+
+    steps: tuple[Step, ...]
+    waits: tuple[bool, ...]
+    cuts: tuple[int, ...]
+    abort: bool
+
+
+@dataclass(frozen=True)
+class Response:
+    status: int
+    close: bool
+
+
+def expected(steps: tuple[Step, ...]) -> list[Outcome]:
+    """The steps a connection answers: up to the first one that ends it."""
+    outcomes: list[Outcome] = []
+    for step in steps:
+        outcomes.append(step.outcome)
+        if not isinstance(step.outcome, Answer) or step.outcome.close:
+            break
+    return outcomes
+
+
+def mismatch(outcomes: list[Outcome], responses: list[Response]) -> str | None:
+    """How `responses` break the rule for `outcomes`, or None."""
+    if len(responses) > len(outcomes):
+        return "more responses than requests: bytes were read as a request"
+    for index, (outcome, response) in enumerate(zip(outcomes, responses, strict=False)):
+        match outcome:
+            case Answer(status=status, close=close):
+                if response.status != status:
+                    return f"response {index} is {response.status}, not {status}"
+                if close and not response.close:
+                    return f"response {index} keeps a connection the client closed"
+            case Refuse(status=status):
+                if response != Response(status, True):
+                    return f"response {index} is {response}, not a {status} refusal"
+            case Drop():
+                if response != Response(400, True):
+                    return f"response {index} is {response}, not a 400 refusal"
+        if response.close and index < len(responses) - 1:
+            return f"response {index} said close, and more responses followed"
+    if len(responses) < len(outcomes):
+        if responses and responses[-1].close:
+            return None
+        if isinstance(outcomes[len(responses)], Drop):
+            return None
+        return f"closed without answering request {len(responses)}"
+    return None
+
+
+class Reader:
+    """Final responses read off one connection, one at a time."""
+
+    def __init__(self, connection: socket.socket) -> None:
+        self.connection = connection
+        self.data = b""
+        self.closed = False
+
+    def fill(self) -> None:
         try:
-            closed = connection.recv(1) == b""
+            chunk = self.connection.recv(65536)
         except ConnectionResetError:
-            closed = True
-        if not closed:
-            raise AssertionError("refusal left the connection open")
-        return result
+            chunk = b""
+        except TimeoutError:
+            raise AssertionError(f"no response or close in {DEADLINE} s") from None
+        self.closed = not chunk
+        self.data += chunk
+
+    def next(self) -> Response | None:
+        """The next final response, or None once the daemon has closed."""
+        while True:
+            while b"\r\n\r\n" not in self.data and not self.closed:
+                self.fill()
+            if b"\r\n\r\n" not in self.data:
+                if self.data:
+                    raise AssertionError(f"truncated response {self.data[:200]!r}")
+                return None
+            head, self.data = self.data.split(b"\r\n\r\n", 1)
+            lines = head.split(b"\r\n")
+            status = int(lines[0].split(b" ")[1])
+            fields = {
+                name.strip().lower(): value.strip().lower()
+                for name, _, value in (line.partition(b":") for line in lines[1:])
+            }
+            length = int(fields.get(b"content-length", b"0"))
+            while len(self.data) < length and not self.closed:
+                self.fill()
+            if len(self.data) < length:
+                raise AssertionError("response body cut short")
+            self.data = self.data[length:]
+            if status >= 200:
+                return Response(status, b"close" in fields.get(b"connection", b""))
 
 
-def delayed_request(
-    app: Albedo, method: str, path: str, body: bytes, headers: dict[str, str]
-) -> tuple[int, int]:
-    """Split the headers and delay the body, then reuse the connection."""
+def converse(app: Albedo, exchange: Exchange) -> list[Response] | None:
+    """Write the exchange and read its responses; None when it aborts.
+
+    After a step it waits for, the client reads that step's response before
+    writing on; other steps follow at once, pipelined."""
     address = urllib.parse.urlsplit(app.base)
-    token = app.connection["token"]
-    head = (
-        f"{method} {path} HTTP/1.1\r\n"
-        f"Host: {address.netloc}\r\n"
-        + "".join(f"{name}: {value}\r\n" for name, value in headers.items())
-        + f"Content-Type: application/json\r\n"
-        f"Content-Length: {len(body)}\r\n\r\n"
-    ).encode()
-    connection = socket.create_connection((address.hostname, address.port), timeout=20)
+    wires = []
+    for step in exchange.steps:
+        wire = step.wire
+        while IDENTITY in wire:
+            wire = wire.replace(IDENTITY, operation_id().encode(), 1)
+        wires.append(wire)
+    wire = b"".join(wires)
+    ends = list(accumulate(len(part) for part in wires))
+    waits = {
+        end
+        for end, step, wait in zip(ends, exchange.steps, exchange.waits, strict=False)
+        if wait and isinstance(step.outcome, Answer)
+    }
+    cuts = {cut % (len(wire) + 1) for cut in exchange.cuts}
+    bounds = sorted({0, *cuts, *waits, len(wire)})
+    responses: list[Response] = []
+    with socket.create_connection(
+        (address.hostname, address.port), timeout=DEADLINE
+    ) as connection:
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        reader = Reader(connection)
+        try:
+            for start, end in pairwise(bounds):
+                connection.sendall(wire[start:end])
+                if end in waits:
+                    response = reader.next()
+                    if response is None:
+                        break
+                    responses.append(response)
+                    if response.close:
+                        break
+                else:
+                    # Long enough for mist to read most pieces on their own.
+                    time.sleep(0.002)
+            if exchange.abort:
+                return None
+            connection.shutdown(socket.SHUT_WR)
+        except OSError:
+            # The daemon refused and closed while the client still wrote.
+            if exchange.abort:
+                return None
+        while (response := reader.next()) is not None:
+            responses.append(response)
+        return responses
+
+
+@dataclass(frozen=True)
+class Site:
+    """Where the exchanges go: the daemon's address, token and a session."""
+
+    host: str
+    token: str
+    session: str
+
+
+@dataclass(frozen=True)
+class Target:
+    method: str
+    path: str
+    status: int
+    # The route takes a JSON body, which `{}` satisfies.
+    json: bool = False
+    limit: int = ORDINARY_LIMIT
+
+
+def targets(site: Site) -> list[Target]:
+    """Routes an answered request may take: reads and a recorded visit."""
+    return [
+        Target("GET", "/server", 200),
+        Target("GET", "/missing", 404),
+        Target("POST", "/missing", 404),
+        Target(
+            "PUT", f"/sessions/{site.session}/visits/{IDENTITY.decode()}", 200, True
+        ),
+    ]
+
+
+def refused_targets(site: Site) -> list[Target]:
+    """Answered routes, and one that would start a turn: input admission,
+    whose limit docs/http-api-design.md gives."""
+    inputs = f"/sessions/{site.session}/inputs/{IDENTITY.decode()}"
+    return [*targets(site), Target("PUT", inputs, 0, True, 100_200_000)]
+
+
+type Fields = list[tuple[str, str]]
+
+
+def head(site: Site, target: Target, fields: Fields, host: bool = True) -> bytes:
+    lines = [f"{target.method} {target.path} HTTP/1.1"]
+    if host:
+        lines.append(f"Host: {site.host}")
+    lines += [f"{name}: {text}" for name, text in fields]
+    return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+
+def name(field: str) -> st.SearchStrategy[str]:
+    """A field name in any case: names are case-insensitive."""
+    return st.sampled_from([field, field.lower(), field.upper()])
+
+
+def padded(text: str) -> st.SearchStrategy[str]:
+    """A field value with optional whitespace around it."""
+    return st.tuples(st.sampled_from(["", " ", "\t"]), st.sampled_from(["", " "])).map(
+        lambda pad: pad[0] + text + pad[1]
+    )
+
+
+@st.composite
+def content(draw: st.DrawFn, target: Target) -> bytes:
+    """Body bytes full of framing: CRLFs, chunk ends, and a whole request
+    that only a smuggling bug would answer. Sometimes the limit exactly."""
+    if target.json:
+        return b"{}"
+    if target.method == "GET":
+        return draw(st.sampled_from([b"", b"{}", SMUGGLED]))
+    pieces = [b"{}", b"\r\n", b"0\r\n\r\n", SMUGGLED, b"a" * 100]
+    data = b"".join(draw(st.lists(st.sampled_from(pieces), max_size=8)))
+    if draw(st.integers(0, 9)) == 9:
+        data = (data + b"b" * target.limit)[: target.limit]
+    return data
+
+
+@st.composite
+def chunked(draw: st.DrawFn, data: bytes) -> bytes:
+    """`data` as a valid chunked body: any chunk sizes, size digits in either
+    case or zero-padded, chunk extensions, and trailers that frame nothing."""
+    cuts = draw(st.sets(st.integers(1, max(1, len(data) - 1)), max_size=4))
+    bounds = [0, *sorted(cut for cut in cuts if cut < len(data)), len(data)]
+    wire = b""
+    for start, end in pairwise(bounds):
+        if start < end:
+            size = end - start
+            digits = draw(st.sampled_from([f"{size:x}", f"{size:X}", f"00{size:x}"]))
+            extension = draw(st.sampled_from(["", ";a=b", ";flag", ';q="x y"']))
+            wire += f"{digits}{extension}\r\n".encode() + data[start:end] + b"\r\n"
+    trailers = draw(st.lists(st.sampled_from(["X-Sum: 1", "Expires: 0"]), max_size=2))
+    return wire + b"0\r\n" + "".join(t + "\r\n" for t in trailers).encode() + b"\r\n"
+
+
+@st.composite
+def framed(draw: st.DrawFn, target: Target) -> tuple[Fields, bytes]:
+    """A valid framing of a generated body for the target."""
+    data = draw(content(target))
+    style = draw(st.sampled_from(["length", "chunked", "none"]))
+    if style == "none" and not data:
+        return [], b""
+    if style == "chunked":
+        coding = draw(padded(draw(st.sampled_from(["chunked", "Chunked"]))))
+        return [(draw(name("Transfer-Encoding")), coding)], draw(chunked(data))
+    fields = [(draw(name("Content-Length")), draw(padded(str(len(data)))))]
+    if data and draw(st.booleans()):
+        fields.append(("Expect", "100-continue"))
+    return fields, data
+
+
+@st.composite
+def answered(draw: st.DrawFn, site: Site) -> Step:
+    """A complete, well-formed request."""
+    target = draw(st.sampled_from(targets(site)))
+    fields, data = draw(framed(target))
+    fields.append(("Authorization", f"Bearer {site.token}"))
+    if target.json:
+        fields.append(("Content-Type", "application/json"))
+    if draw(st.booleans()):
+        fields.append(("Content-Encoding", "identity"))
+    option = draw(st.sampled_from([None, "keep-alive", "close", "Close"]))
+    if option:
+        fields.append((draw(name("Connection")), option))
+    # Repeated and long fields that frame nothing.
+    fields += [("X-Note", "a")] * draw(st.integers(0, 2))
+    if draw(st.integers(0, 9)) == 9:
+        fields.append(("X-Pad", "p" * draw(st.integers(1000, 40_000))))
+    fields = list(draw(st.permutations(fields)))
+    close = option is not None and option.lower() == "close"
+    return Step(head(site, target, fields) + data, Answer(target.status, close))
+
+
+FRAMING = ("content-length", "transfer-encoding", "expect")
+
+
+# Each way a request can break one rule, grouped in the documented order of
+# the checks: mist refuses the host before the daemon sees the request, and
+# the daemon checks the origin before routing, and the bearer before it
+# touches the body (docs/http-api-design.md).
+FAULTS = {
+    "host": ["no host", "two hosts"],
+    "origin": ["foreign origin"],
+    "bearer": ["no bearer", "wrong bearer"],
+    "body": [
+        "content coding",
+        "length and chunked",
+        "two lengths",
+        "two codings",
+        "other coding",
+        "bad length",
+        "length over limit",
+        "bad chunk size",
+        "bad chunk end",
+        "framing trailer",
+        "chunks over limit",
+    ],
+}
+RULES = list(FAULTS)
+# Fields the body faults replace.
+FRAMING = ("content-length", "transfer-encoding", "expect")
+
+
+@st.composite
+def misframed(
+    draw: st.DrawFn, fault: str, target: Target, data: bytes
+) -> tuple[Fields, bytes, int]:
+    """The framing fields and body of a body fault, and its refusal status."""
+    length, coding = draw(name("Content-Length")), draw(name("Transfer-Encoding"))
+    match fault:
+        case "content coding":
+            fields = [(length, str(len(data)))]
+            fields.append(("Content-Encoding", draw(st.sampled_from(["gzip", "br"]))))
+            return fields, data, 415
+        case "length and chunked":
+            body = draw(chunked(data))
+            fields = [(length, str(len(body))), (coding, "chunked")]
+            return list(draw(st.permutations(fields))), body, 400
+        case "two lengths":
+            other = draw(st.sampled_from([len(data), 0, len(data) + 2]))
+            fields = [(length, str(len(data))), (length, str(other))]
+            return list(draw(st.permutations(fields))), data, 400
+        case "two codings":
+            first = draw(st.sampled_from(["chunked", "gzip", "identity"]))
+            return [(coding, first), (coding, "chunked")], draw(chunked(data)), 400
+        case "other coding":
+            other = draw(
+                st.sampled_from(
+                    ["gzip", "identity", "gzip, chunked", "chunked, chunked"]
+                )
+            )
+            return [(coding, other)], data, 400
+        case "bad length":
+            bad = draw(st.sampled_from(["+2", "-1", "1x", "2, 2", "0x2", "1 0", ""]))
+            return [(length, bad)], data, 400
+        case "length over limit":
+            declared = draw(st.integers(target.limit + 1, 10**15))
+            return [(length, str(declared))], data, 413
+        case "bad chunk size":
+            size = draw(st.sampled_from(["zz", "", "-2", "0x2", " 2", "1" * 17]))
+            return [(coding, "chunked")], f"{size}\r\n{{}}\r\n0\r\n\r\n".encode(), 400
+        case "bad chunk end":
+            return [(coding, "chunked")], b"2\r\n{}XX0\r\n\r\n" + data, 400
+        case "framing trailer":
+            trailer = draw(
+                st.sampled_from(
+                    ["Content-Length: 2", "Transfer-Encoding: chunked", "Host: y"]
+                )
+            )
+            body = f"2\r\n{{}}\r\n0\r\n{trailer}\r\n\r\n".encode()
+            return [(coding, "chunked")], body, 400
+        case _:
+            assert fault == "chunks over limit"
+            body = draw(chunked(data + b"c" * (target.limit + 1 - len(data))))
+            return [(coding, "chunked")], body, 413
+
+
+@st.composite
+def refused(draw: st.DrawFn, site: Site, fault: str) -> Step:
+    """A request with `fault`, and maybe faults in rules checked after it,
+    which the first fault's refusal answers."""
+    rule = next(rule for rule in RULES if fault in FAULTS[rule])
+    faults = [fault] + [
+        draw(st.sampled_from(FAULTS[later]))
+        for later in RULES[RULES.index(rule) + 1 :]
+        if draw(st.integers(0, 2)) == 2
+    ]
+    targets = refused_targets(site)
+    if "chunks over limit" in faults:
+        # Input admission's limit is too large to send past.
+        targets = targets[:-1]
+    target = draw(st.sampled_from(targets))
+    fields, data = draw(framed(target))
+    if target.json:
+        fields.append(("Content-Type", "application/json"))
+    statuses = {"no host": 400, "two hosts": 400, "foreign origin": 403}
+    statuses |= {"no bearer": 401, "wrong bearer": 401}
+    if "foreign origin" in faults:
+        fields.append(("Origin", "https://attacker.example"))
+    if "no bearer" not in faults:
+        token = "wrong" if "wrong bearer" in faults else site.token
+        fields.append(("Authorization", f"Bearer {token}"))
+    if faults[-1] in FAULTS["body"]:
+        broken, data, statuses[faults[-1]] = draw(misframed(faults[-1], target, data))
+        fields = [field for field in fields if field[0].lower() not in FRAMING]
+        fields += broken
+    if "two hosts" in faults:
+        fields.append(("Host", draw(st.sampled_from([site.host, "other.example"]))))
+    fields = list(draw(st.permutations(fields)))
+    wire = head(site, target, fields, host="no host" not in faults) + data
+    return Step(wire, Refuse(statuses[fault], fault))
+
+
+@st.composite
+def dropped(draw: st.DrawFn, site: Site) -> Step:
+    """A head mist cannot parse."""
+    bearer = f"Authorization: Bearer {site.token}\r\n"
+    heads = [
+        b"GARBAGE\r\n\r\n",
+        b"GET /server\r\n\r\n",
+        f"GET /server HTTP/2.0\r\nHost: {site.host}\r\n\r\n".encode(),
+        f"GET /server HTTP/1.1\r\nHost: {site.host}\r\nNo colon\r\n\r\n".encode(),
+        f"POST /missing HTTP/1.1\r\nHost: {site.host}\r\n{bearer}"
+        "Content-Length : 2\r\n\r\n{}".encode(),
+    ]
+    return Step(draw(st.sampled_from(heads)), Drop())
+
+
+@st.composite
+def cut(draw: st.DrawFn, site: Site) -> Step:
+    """A request the client stops sending partway, then half-closes."""
+    step = draw(answered(site))
+    return Step(step.wire[: draw(st.integers(1, len(step.wire) - 1))], Drop())
+
+
+@st.composite
+def exchanges(draw: st.DrawFn, site: Site, fault: str | None) -> Exchange:
+    """Requests over one connection, ending in a refusal for `fault`, or
+    without one in any other way."""
+    steps = draw(st.lists(answered(site), min_size=0 if fault else 1, max_size=3))
+    ends = ["dropped", "cut"]
+    last = "refused" if fault else draw(st.sampled_from(["none", *ends]))
+    if last == "cut":
+        steps.append(draw(cut(site)))
+    elif last != "none":
+        steps.append(draw(refused(site, fault) if fault else dropped(site)))
+        # Bytes after a step that ends the connection are never a request.
+        if draw(st.booleans()):
+            steps.append(draw(answered(site)))
+    # Mostly one request at a time, so steps past the first are reached.
+    waited = st.integers(0, 3).map(lambda pick: pick < 3)
+    waits = draw(st.lists(waited, min_size=len(steps), max_size=len(steps)))
+    cuts = draw(st.lists(st.integers(0, 10**6), max_size=6))
+    abort = draw(st.integers(0, 9)) == 9
+    return Exchange(tuple(steps), tuple(waits), tuple(cuts), abort)
+
+
+def served(app: Albedo) -> int:
+    """The status of a fresh connection's `GET /server`."""
+    address = urllib.parse.urlsplit(app.base)
+    assert address.hostname is not None
+    connection = http.client.HTTPConnection(
+        address.hostname, address.port, timeout=DEADLINE
+    )
     try:
-        connection.sendall(head[:17])
-        time.sleep(0.01)
-        connection.sendall(head[17:])
-        time.sleep(0.05)
-        connection.sendall(body)
-        first = read_response(connection)
-        connection.sendall(
-            (
-                f"GET /server HTTP/1.1\r\n"
-                f"Host: {address.netloc}\r\n"
-                f"Authorization: Bearer {token}\r\n\r\n"
-            ).encode()
-        )
-        return first, read_response(connection)
+        headers = {"Authorization": "Bearer " + app.connection["token"]}
+        connection.request("GET", "/server", headers=headers)
+        response = connection.getresponse()
+        response.read()
+        return response.status
     finally:
         connection.close()
 
 
 class DaemonTest(unittest.TestCase):
-    @exclusive
-    def test_a_cold_boot_reports_its_build_and_starts_no_interpreter(self) -> None:
-        # The sealed snapshot's digest is what /server reports, so a CLI can
-        # tell whether this daemon runs its build. With no kernel to resume,
-        # neither the boot nor a restart starts Python.
-        assert harness._executable is not None
-        stamp = Path(harness._executable).parent / "albedo" / ".build-digest-v2"
-        expected = stamp.read_text().strip()
-        self.assertRegex(expected, r"^[0-9a-f]{64}$")
-
-        def prepare(app: Albedo) -> None:
-            original = shutil.which("python3", path=app.env["PATH"])
-            assert original is not None, "python3 is required by the E2E harness"
-            directory = app.root / "probe-bin"
-            directory.mkdir()
-            wrapper = directory / "python3"
-            wrapper.write_text(
-                "#!/bin/sh\n"
-                "printf '%s\\n' \"$*\" >> "
-                f"{shlex.quote(str(app.root / 'python-calls'))}\n"
-                f'exec {shlex.quote(original)} "$@"\n'
-            )
-            wrapper.chmod(0o755)
-            app.env.update(
-                ALBEDO_KERNEL_PYTHON=str(wrapper),
-                PATH=f"{directory}{os.pathsep}{app.env['PATH']}",
-                ALBEDO_KERNEL_SPARES="0",
-            )
-
-        with Albedo(prepare=prepare) as app:
-            with app.api("/server") as response:
-                self.assertEqual(json.load(response)["digest"], expected)
-            calls = app.root / "python-calls"
-            self.assertFalse(
-                calls.exists(), calls.read_text() if calls.exists() else ""
-            )
-            (app.home / "run").mkdir(exist_ok=True)
-            app.restart()
-            self.assertFalse(
-                calls.exists(), calls.read_text() if calls.exists() else ""
-            )
-
-    def test_history_pages_recover_older_turns_once(self) -> None:
-        provider = Provider(lambda _request: text("answer"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            for message in ("oldest prompt", "middle prompt", "newest prompt"):
-                app.prompt(session, message).close()
-                app.idle(session)
-
-            pages = []
-            next_page = None
-            while True:
-                query = {"limit": 2}
-                if next_page is not None:
-                    query["next"] = next_page
-                with app.api(
-                    f"/sessions/{session}/history?" + urllib.parse.urlencode(query)
-                ) as response:
-                    page = json.load(response)
-                pages.append(page)
-                if page["older"] is None:
-                    break
-                self.assertIsInstance(page["older"], str)
-                self.assertNotEqual(page["older"], next_page)
-                next_page = page["older"]
-            prompts = [
-                [
-                    part["text"]
-                    for entry in page["items"]
-                    if entry["kind"] == "user"
-                    for part in entry["content"]
-                    if part["kind"] == "text"
-                ]
-                for page in pages
-            ]
-            self.assertEqual(
-                [turn for turn in prompts if turn],
-                [["newest prompt"], ["middle prompt"], ["oldest prompt"]],
-            )
-            self.assertIsNone(pages[-1]["older"])
-
-    # exclusive: writes an unreadable transcript row and restarts the daemon
-    @exclusive
-    def test_an_unreadable_transcript_row_is_healed_at_startup(self) -> None:
-        # Startup indexes and classifies rows saved before those columns
-        # existed. One it could not decode stopped the boot, and every later
-        # boot at the same row. It now becomes a note, its bytes set aside.
-        provider = Provider(lambda _request: text("answer"))
-        self.addCleanup(provider.close)
-        unreadable = b"not a transcript item"
-        with Albedo(provider) as app:
-            healthy = app.session()
-            app.prompt(healthy, "hello").close()
-            app.idle(healthy)
-            broken = app.session()
-            with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db:
-                seq = db.execute(
-                    "INSERT INTO transcript(session,payload) VALUES(?,?) RETURNING seq",
-                    (broken, unreadable),
-                ).fetchone()[0]
-                db.commit()
-            app.restart()
-            self.assertIn("answer", json.dumps(app.history(healthy)))
-            self.assertIn(
-                f"could not be read and was set aside (row {seq})",
-                json.dumps(app.history(broken)),
-            )
-            with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db:
-                kept = db.execute(
-                    "SELECT seq,session,payload FROM transcript_quarantine"
-                ).fetchall()
-            self.assertEqual(kept, [(seq, broken, unreadable)])
-            app.restart()
-            self.assertIn("answer", json.dumps(app.history(healthy)))
-            # The set-aside bytes belong to their session and go with it.
-            resource = f"/sessions/{broken}/configuration"
-            with app.api(resource) as response:
-                validator = response.getheader("ETag")
-                response.read()
-            with app.api(
-                resource.removesuffix("/configuration"),
-                method="DELETE",
-                headers={"If-Match": validator},
-            ) as response:
-                self.assertEqual(json.load(response)["state"], "complete")
-            with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db:
-                self.assertEqual(
-                    db.execute("SELECT COUNT(*) FROM transcript_quarantine").fetchone(),
-                    (0,),
-                )
-
     # exclusive: holds the store's closing, shuts down and restarts the daemon
     @exclusive
     def test_restarts_under_load_leave_no_crash_loop(self) -> None:
@@ -437,182 +715,71 @@ class DaemonTest(unittest.TestCase):
             ):
                 self.assertNotIn(marker, tail)
 
-    def test_a_late_request_body_keeps_the_keep_alive_connection(self) -> None:
-        # mist parses every later TCP read as the next keep-alive request, so
-        # a route that answers without reading its request body leaves those
-        # bytes to that parser: a body arriving after its headers reads as a
-        # new request, fails, and the connection closes without a response,
-        # taking the client's next request with it. The router reads the body
-        # up front, so a split write cannot cost the connection.
+    def test_request_framing_over_one_connection(self) -> None:
+        # Body framing, chunked decoding and their refusals are checked in
+        # process by body_framing_test.gleam and chunked_body_test.gleam. Only
+        # a socket into the assembled listener shows what mist and the router
+        # do with the bytes on one connection: which they answer, which they
+        # refuse, which they never read, and whether the daemon still serves
+        # afterwards. Generated exchanges pipeline requests, split writes at
+        # any byte, mix fixed-length and chunked bodies, and end in refusals,
+        # unparsable heads, cut bodies, half-closes and aborts; the reference
+        # model at `expected` and `mismatch` states what must come back.
         provider = Provider(lambda _request: text("answer"))
         self.addCleanup(provider.close)
+        seen: Counter[str] = Counter()
         with Albedo(provider) as app:
-            token = app.connection["token"]
-            session = app.session()
-            interrupt = f"/sessions/{session}/interrupt"
-
-            # Every shape that answers without reading its body: a plain
-            # route, an ignored POST body, an unknown route, and a route that
-            # answers a session actor call.
-            for method, path, body, status in (
-                ("GET", "/server", b"{}", 200),
-                ("GET", "/nope", b"{}", 404),
-                ("PUT", f"/sessions/{session}/visits/{operation_id()}", b"{}", 200),
-                ("POST", "/nope", b"{}", 404),
-                ("POST", interrupt, b'{"run_id":null,"through_input_order":0}', 200),
-            ):
-                with self.subTest(f"{method} {path}"):
-                    self.assertEqual(
-                        delayed_request(
-                            app,
-                            method,
-                            path,
-                            body,
-                            {"Authorization": "Bearer " + token},
-                        ),
-                        (status, 200),
-                    )
-
-    def test_pipelined_requests_answer_the_first_and_close(self) -> None:
-        # Mist cannot keep bytes read past a request for its next read, so
-        # a request sent behind another in one write used to become part of
-        # the first body: 400 for GET and chunked, 500 for a fixed length.
-        with Albedo() as app:
-            token = app.connection["token"]
-            session = app.session()
-            address = urllib.parse.urlsplit(app.base)
-            head = f"Host: {address.netloc}\r\nAuthorization: Bearer {token}\r\n"
-            get = f"GET /server HTTP/1.1\r\n{head}\r\n".encode()
-            for name, framing, body in (
-                ("get", None, b""),
-                ("fixed", "Content-Length: 2", b"{}"),
-                ("chunked", "Transfer-Encoding: chunked", b"2\r\n{}\r\n0\r\n\r\n"),
-            ):
-                with self.subTest(name):
-                    if framing is None:
-                        first = get
-                    else:
-                        visit = f"/sessions/{session}/visits/{operation_id()}"
-                        first = (
-                            f"PUT {visit} HTTP/1.1\r\n{head}"
-                            f"Content-Type: application/json\r\n{framing}\r\n\r\n"
-                        ).encode() + body
-                    with socket.create_connection(
-                        (address.hostname, address.port), timeout=5
-                    ) as connection:
-                        connection.sendall(first + get)
-                        status, headers, _ = read_response_details(connection)
-                        self.assertEqual(status, 200)
-                        self.assertEqual(headers["connection"], "close")
-                        self.assertEqual(connection.recv(1), b"")
-
-    def test_empty_and_incomplete_bodies_are_handled_at_ingress(self) -> None:
-        with Albedo() as app:
-            token = {"Authorization": "Bearer " + app.connection["token"]}
             session = app.session()
             before = app.history(session)
-            self.assertEqual(
-                delayed_request(app, "GET", "/server", b"", token), (200, 200)
+            site = Site(
+                urllib.parse.urlsplit(app.base).netloc,
+                app.connection["token"],
+                session,
             )
-            address = urllib.parse.urlsplit(app.base)
-            with socket.create_connection(
-                (address.hostname, address.port), timeout=10
-            ) as connection:
-                connection.sendall(
-                    (
-                        f"PUT /sessions/{session}/inputs/{operation_id()} HTTP/1.1\r\n"
-                        f"Host: {address.netloc}\r\n"
-                        f"Authorization: {token['Authorization']}\r\n"
-                        "Content-Length: 2\r\n\r\n{"
-                    ).encode()
+
+            def check(exchange: Exchange) -> None:
+                responses = converse(app, exchange)
+                if responses is not None:
+                    outcomes = expected(exchange.steps)
+                    problem = mismatch(outcomes, responses)
+                    if problem:
+                        raise AssertionError(f"{problem}: {responses}")
+                    seen["kept alive"] += len(responses) >= 2
+                    seen.update(
+                        outcome.fault
+                        for outcome in outcomes[: len(responses)]
+                        if isinstance(outcome, Refuse)
+                    )
+                    seen["dropped"] += isinstance(outcomes[-1], Drop)
+                self.assertEqual(served(app), 200)
+
+            # One property per fault, so the gate's budget reaches each.
+            for fault in [None, *(f for faults in FAULTS.values() for f in faults)]:
+
+                @settings(
+                    max_examples=hypothesis_profiles.cases(60 if fault is None else 8),
+                    suppress_health_check=[
+                        HealthCheck.too_slow,
+                        HealthCheck.data_too_large,
+                    ],
                 )
-                connection.shutdown(socket.SHUT_WR)
-                # Mist closes the socket when its body read encounters EOF.
-                self.assertEqual(connection.recv(1), b"")
-            self.assertEqual(app.history(session), before)
+                @given(exchange=exchanges(site, fault))
+                def framing(exchange: Exchange) -> None:
+                    check(exchange)
 
-    def test_core_refuses_before_reading_withheld_bodies(self) -> None:
-        provider = Provider(lambda _request: text("answer"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            token = {"Authorization": "Bearer " + app.connection["token"]}
-            session = app.session()
-            before = app.history(session)
-            path = f"/sessions/{session}/inputs/{operation_id()}"
-            for authorization in ({}, {"Authorization": "Bearer wrong"}):
-                for length in ("2", "72200001", "invalid"):
-                    with self.subTest(authorization=authorization, length=length):
-                        status, headers, body = refused_request(
-                            app, path, {**authorization, "Content-Length": length}
-                        )
-                        self.assertEqual(status, 401)
-                        self.assertEqual(json.loads(body)["status"], 401)
-                        self.assertEqual(headers["www-authenticate"].lower(), "bearer")
-            for framing in (
-                {"Content-Length": "72200001"},
-                {"Content-Length": "invalid"},
-                {"Transfer-Encoding": "chunked"},
-            ):
-                with self.subTest(origin_framing=framing):
-                    status, _, _ = refused_request(
-                        app,
-                        path,
-                        {**token, **framing, "Origin": "https://attacker.example"},
-                    )
-                    self.assertEqual(status, 403)
+                framing()
+            # No refused input started a turn.
             self.assertEqual(app.history(session), before)
-            self.assertFalse(provider.requests)
-
-    def test_core_rejects_unsupported_and_oversized_body_framing(self) -> None:
-        with Albedo() as app:
-            session = app.session()
-            before = app.history(session)
-            token = {"Authorization": "Bearer " + app.connection["token"]}
-            # Which framings refuse is server.body_length's, checked against
-            # RFC 9112 in body_framing_test.gleam; these show a refusal
-            # reaching the client before any body is read.
-            for framing, expected_status in (
-                ({"Transfer-Encoding": "chunked", "Content-Length": "2"}, 400),
-                ({"Content-Length": "100200001"}, 413),
-            ):
-                with self.subTest(framing=framing):
-                    status, _, _ = refused_request(
-                        app,
-                        f"/sessions/{session}/inputs/{operation_id()}",
-                        {**token, **framing},
-                    )
-                    self.assertEqual(status, expected_status)
-            self.assertEqual(app.history(session), before)
-
-            input_id = operation_id()
-            resource = f"/sessions/{session}/inputs/{input_id}"
-            payload = {"kind": "message", "text": "identity encoded input"}
-            status, _, _ = refused_request(
-                app,
-                resource,
-                {"Content-Encoding": "gzip", "Content-Length": "100"},
-            )
-            self.assertEqual(status, 401)
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                app.api(
-                    resource,
-                    payload,
-                    method="PUT",
-                    headers={"Content-Encoding": "gzip"},
-                )
-            self.assertEqual(caught.exception.code, 415)
-            self.assertEqual(
-                json.load(caught.exception)["code"], "unsupported_encoding"
-            )
-            self.assertEqual(app.history(session), before)
-            with app.api(
-                resource,
-                payload,
-                method="PUT",
-                headers={"Content-Encoding": "identity"},
-            ) as response:
-                self.assertEqual(response.status, 202)
-            app.idle(session)
+        self.assertFalse(provider.requests)
+        if (
+            hypothesis_profiles.PROFILE == "gate"
+            and "ALBEDO_PROPERTY_CASES" not in os.environ
+        ):
+            # The gate's seed must reach kept-alive connections and each fault.
+            wanted = {"kept alive", "dropped"} | {
+                fault for faults in FAULTS.values() for fault in faults
+            }
+            self.assertLessEqual(wanted, {key for key, count in seen.items() if count})
 
     # exclusive: changes daemon startup open-file limits
     @exclusive
@@ -643,88 +810,6 @@ class DaemonTest(unittest.TestCase):
                 response = connection.getresponse()
                 response.read()
                 self.assertEqual(response.status, 200)
-
-    # exclusive: holds the daemon's store locked while it shuts down
-    @exclusive
-    def test_a_shutdown_stopped_by_a_stalled_step_still_ends_by_its_deadline(
-        self,
-    ) -> None:
-        # A drain step that cannot finish (here a session that cannot reach the
-        # store) once left the daemon serving forever: the stop request's
-        # timeout was checked and then never used.
-        # A cell leaves the session a kernel whose namespace closing saves.
-        provider = Provider(
-            lambda request: (
-                python("answer = 7")
-                if request["messages"][-1].get("role") == "user"
-                else text("ok")
-            )
-        )
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            app.prompt(session, "hello").close()
-            app.idle(session)
-            with app.api("/server") as response:
-                instance = json.load(response)["instance_id"]
-            pid = app.connection["pid"]
-            store = sqlite3.connect(
-                app.home / "albedo.sqlite", timeout=0, isolation_level=None
-            )
-            self.addCleanup(store.close)
-            store.execute("BEGIN EXCLUSIVE")
-            began = time.monotonic()
-            app.api(
-                "/server/shutdown", {"instance_id": instance, "timeout_ms": 2000}
-            ).close()
-            while alive(pid) and time.monotonic() - began < 20:
-                time.sleep(0.05)
-            self.assertFalse(alive(pid), "the daemon outlived its shutdown deadline")
-            store.execute("ROLLBACK")
-            self.assertIn(
-                "shutdown: still closing 1 session at the 2000 ms deadline",
-                (app.home / "daemon.log").read_text(),
-            )
-
-    # exclusive: changes daemon open-file limits and crashes its listener
-    @exclusive
-    def test_a_listener_out_of_files_comes_back_on_the_daemons_port(self) -> None:
-        # Accepts past the open-file limit crash glisten's acceptors until mist
-        # restarts the whole listener, on the port it was built with. A port
-        # the OS picks at each start would bring it back somewhere daemon.json
-        # does not say, leaving a live daemon no client can reach.
-        def prepare(app: Albedo) -> None:
-            app.daemon.open_files = (128, 128)
-
-        with Albedo(prepare=prepare) as app:
-            pid, port = app.connection["pid"], app.connection["port"]
-            flood = []
-            for _ in range(CONNECTIONS):
-                with suppress(OSError):
-                    flood.append(
-                        socket.create_connection(("127.0.0.1", port), timeout=20)
-                    )
-            # Nothing the daemon sends ends these sockets: each one ends when
-            # the restarted listener's tree drops the connection it accepted,
-            # or resets the one still waiting in its old socket's backlog.
-            for connection in flood:
-                with suppress(ConnectionResetError):
-                    self.assertEqual(connection.recv(1), b"")
-                connection.close()
-
-            record = json.loads((app.home / "daemon.json").read_text())
-            self.assertEqual((record["pid"], record["port"]), (pid, port))
-            deadline = time.monotonic() + 20
-            while True:
-                try:
-                    with app.api("/server") as response:
-                        self.assertEqual(response.status, 200)
-                    break
-                except OSError:
-                    self.assertLess(
-                        time.monotonic(), deadline, "the daemon's port stayed closed"
-                    )
-                    time.sleep(0.1)
 
     # exclusive: runs the daemon on a private Erlang install and deletes it,
     # and overwrites a beam it has not loaded
@@ -887,114 +972,3 @@ class DaemonTest(unittest.TestCase):
             self.assertTrue((app.home / "code-cache").is_dir())
             self.assertTrue(app.daemon._stop(timeout=10), "the daemon never halted")
             self.assertFalse((app.home / "code-cache").exists())
-
-    def test_a_thoughts_duration_is_kept_with_the_transcript(self) -> None:
-        # summarized thinking streams once it is written: here the response
-        # opens, thinks 0.6s, and its summary comes 0.3s before the answer,
-        # so the thought is timed from the opening, not the summary
-        def chunk(delta: dict[str, Any], finish: str | None = None) -> dict[str, Any]:
-            return {
-                "id": "fixture",
-                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
-            }
-
-        reply = Reply(
-            "text",
-            delay=0.3,
-            events=[
-                chunk({"role": "assistant"}),
-                chunk({"reasoning_content": "weighing it"}),
-                chunk({"content": "answer"}),
-                chunk({}, "stop"),
-            ],
-        )
-        provider = Provider(lambda _request: reply)
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            before = app.stream_page(session)
-            app.prompt(session, "think first").close()
-            app.idle(session)
-
-            replay = app.stream_page(session, before)
-            thoughts = [
-                event["data"]
-                for event in replay["events"]
-                if event["type"] == "thinking"
-            ]
-            self.assertEqual(
-                "".join(thought["text"] for thought in thoughts), "weighing it"
-            )
-            [published] = [
-                event["data"]["entry"]
-                for event in replay["events"]
-                if event["type"] == "message"
-                and event["data"]["entry"]["kind"] == "thinking"
-            ]
-            self.assertGreaterEqual(published["thinking_duration_ms"], 500)
-            [durable] = [
-                entry
-                for entry in app.history(session)["items"]
-                if entry["kind"] == "thinking"
-            ]
-            self.assertEqual(
-                "".join(
-                    part["text"]
-                    for part in durable["content"]
-                    if part["kind"] == "text"
-                ),
-                "weighing it",
-            )
-            self.assertGreaterEqual(durable["thinking_duration_ms"], 500)
-            self.assertEqual(published["id"], durable["id"])
-
-    def test_chunked_input_admission_counts_decoded_body_and_keeps_connection(
-        self,
-    ) -> None:
-        provider = Provider(lambda _: text("chunked answer"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            input_id = operation_id()
-            intent = {"kind": "message", "text": "chunked Café 😀"}
-            payload = json.dumps(intent, ensure_ascii=False).encode()
-            chunks = [payload[index : index + 3] for index in range(0, len(payload), 3)]
-            connection = http.client.HTTPConnection(
-                "127.0.0.1", app.connection["port"], timeout=20
-            )
-            self.addCleanup(connection.close)
-            headers = {
-                "Authorization": "Bearer " + app.connection["token"],
-                "Content-Type": "application/json",
-            }
-            connection.request(
-                "PUT",
-                f"/sessions/{session}/inputs/{input_id}",
-                chunks,
-                headers,
-                encode_chunked=True,
-            )
-            response = connection.getresponse()
-            self.assertEqual(response.status, 202)
-            self.assertEqual(json.load(response)["id"], input_id)
-            connection.request("GET", "/server", headers=headers)
-            response = connection.getresponse()
-            self.assertEqual(response.status, 200)
-            self.assertEqual(json.load(response)["state"], "ready")
-            app.idle(session)
-            users = [
-                entry
-                for entry in app.history(session)["items"]
-                if entry["kind"] == "user"
-            ]
-            self.assertEqual([entry["input_id"] for entry in users], [input_id])
-            self.assertEqual(
-                [
-                    part["text"]
-                    for entry in users
-                    for part in entry["content"]
-                    if part["kind"] == "text"
-                ],
-                [intent["text"]],
-            )
-            self.assertEqual(len(provider.requests), 1)

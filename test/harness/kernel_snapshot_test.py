@@ -6,8 +6,7 @@ import, or a decorated definition the model relies on, or brings back a
 different one. The daemon only carries the path, so this replays generated
 programs (rebinding names, definitions in failed cells, values past the
 per-value cap, private names) in one kernel, snapshots it, restores a fresh
-kernel, and compares every name's fingerprint between the two. The
-cross-interpreter upgrade stays in e2e/kernel_state_test.py. Each saved
+kernel, and compares every name's fingerprint between the two. Each saved
 value is pickled on its own, which once made a restored instance's class a
 different object from its class's name (RestoredIdentityTest).
 """

@@ -304,8 +304,13 @@ nix develop -c go -C cli build -o bin/ ./cmd/albedo...
 nix develop -c python3 e2e/run.py acp_tck_test.py
 ```
 
-Keep Albedo-specific attachment, overlay, and recovery scenarios in the
-[adapter integration tests](../e2e/acp_test.py).
+Test the adapter's own protocol and recovery rules against the fake daemon in
+[`cli/internal/acp`](../cli/internal/acp/daemon_scenarios_test.go), and the
+daemon's attachment, block, and overlay rules in
+[`apps/albedo/test/albedo/acp`](../apps/albedo/test/albedo/acp). The
+[adapter integration tests](../e2e/acp_test.py) keep only the journeys that need
+both processes: mixed turns streamed and replayed by `session/load`, and an
+editor MCP server whose process lives as long as its session.
 
 ## Related pages
 

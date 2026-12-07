@@ -1,99 +1,522 @@
-"""A daemon that dies right after any of a turn's commits keeps everything it
-had acknowledged, and the turn goes on after the restart without running a
-started cell twice.
+"""A daemon killed at any named point of a short workload keeps what it had
+acknowledged, and the sessions go on after a restart on the same home.
 
-Each test arms the kill point through the inspection node: the VM halts the
-moment the named commit returns, which no timed kill can hit reliably.
+Only a real VM halt and restart, with a real kernel that outlives the daemon,
+shows this, so it is a scenario. The property draws a workload and a crash
+point. A workload is up to three turns that run up to two Python cells each,
+quick or slow, the first of which may mail a second session; each turn is
+sent once the sessions rest, while an earlier cell runs, or at once. A crash
+point is a named commit (POINTS) and which occurrence of it; a point the
+workload never reaches crashes it at rest. e2e/albedo_crash_probe.erl halts
+the VM there, the one daemon restarts in place, and the test checks the
+documented contract (docs/http-sessions.md#input-admission-and-outcomes,
+robot-docs/kernel.md, robot-docs/inbox.md) against what the client saw before
+the crash:
+
+- every history entry read before the crash is still there, complete entries
+  unchanged, and no entry appears twice;
+- the daemon still knows every input it accepted; each one, and each one the
+  client resent with the same identity after the crash, is in the transcript
+  exactly once, and its turn ends in a terminal state, `completed` if it was
+  seen completed;
+- every tool call has exactly one result, and a cell's code ran at most once,
+  to its end when its result reports it finished;
+- a letter whose receipt the sending cell got reaches the recipient once;
+- once the kernel has reported in, no cell is left started, the session takes
+  a new prompt that runs a cell, and no kernel the crash orphaned still runs.
+
+The test prints how often each point fired, how long the restarted daemon
+took to settle, and how many cells that ended while it was down were answered
+with a stand-in, so a discovery run's log shows what it reached.
 """
 
 import http.client
 import json
+import re
+import subprocess
+import sys
 import time
 import unittest
+import urllib.error
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from harness import (
-    ROOT,
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "test"))
+
+from hypothesis import example, given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
+import hypothesis_profiles  # noqa: E402
+from harness import (  # noqa: E402
     Albedo,
     Provider,
     Reply,
     alive,
     exclusive_class,
+    operation_id,
     python,
     text,
 )
-from inspect_support import Inspection
+from inspect_support import Inspection  # noqa: E402
 
 CONVERSATION = "'albedo@history@conversation'"
-CELLS = "'albedo@kernel@journal'"
+JOURNAL = "'albedo@kernel@journal'"
+MAIL = "'albedo@storage@mail'"
+OPERATIONS = "'albedo@storage@operations'"
+
+# Where the daemon can die: a module, a function, and whether the VM halts as
+# the call starts or once it returns {ok, _}.
+POINTS = {
+    # A person's input or a letter stored in an inbox, inside the transaction
+    # that admits it and before the client hears back.
+    "inbox row stored": (MAIL, "put", "return"),
+    # A model reply received and about to be written, and once it is written;
+    # every transcript write goes through this one commit.
+    "transcript write starts": (CONVERSATION, "commit_with_letters", "call"),
+    "transcript committed": (CONVERSATION, "commit_with_letters", "return"),
+    # The kernel asked to run a saved cell and the journal recorded it.
+    "cell marked started": (JOURNAL, "mark_started", "return"),
+    # A cell's outcome journaled, by the kernel's report or the tool's.
+    "cell outcome journaled": (JOURNAL, "settle", "return"),
+    # A turn's terminal state recorded, inside its transaction.
+    "turn outcome recorded": (OPERATIONS, "finish_turn_in", "return"),
+}
+
+TURN = re.compile(r"crash turn (\w+) cells=(\d) mail=([\w-]+) slow=(\d)")
+VERIFY = re.compile(r"crash verify (\w+)")
+TERMINAL = {"completed", "interrupted", "failed", "abandoned"}
+
+
+# When a turn is sent: once the session rests, while a cell of an earlier
+# turn runs (or at rest, if none does), or right after the previous turn.
+SENDS = ("at rest", "mid cell", "at once")
+
+
+@dataclass(frozen=True)
+class Turn:
+    cells: int
+    # Whether its first cell mails the second session.
+    mail: bool
+    # Whether its cells wait half a second before they end.
+    slow: bool
+    send: str
+
+
+@dataclass(frozen=True)
+class Case:
+    turns: tuple[Turn, ...]
+    point: str
+    nth: int
+
+
+def cell_code(tag: str, index: int, recipient: str | None, slow: bool) -> str:
+    """A cell that leaves one `ran` line per run in ran-<cell>, so a second
+    run shows, `done` once its work succeeded, and `end` however it ends; a
+    mailing cell keeps the receipt it got, the sender's acknowledgment."""
+    name = f"{tag}-{index}"
+    work = ["await asyncio.sleep(0.5)"] if slow else []
+    if recipient is not None:
+        work += [
+            f"receipt = await mail.submit({recipient!r}, 'letter {tag}')",
+            f"pathlib.Path('sent-{tag}').write_text(json.dumps(receipt))",
+        ]
+    # Inline, not a shared helper: a backgrounded cell may still run when
+    # the next one starts in the same namespace.
+    mark = f"open('ran-{name}', 'a').write('{{}}\\n')".format
+    lines = [
+        f"# cell {name};",
+        mark("ran"),
+        "try:",
+        *(f"    {line}" for line in work),
+        f"    {mark('done')}",
+        "finally:",
+        f"    {mark('end')}",
+        f"print('cell {name} done')",
+    ]
+    return "\n".join(lines)
+
+
+def reply(request: dict[str, Any]) -> Reply:
+    """Run each cell the conversation's turns ask for, once, in order: a
+    cell is asked for again only if no assistant entry ever called it."""
+    messages = request.get("messages") or []
+    called = "".join(json.dumps(m) for m in messages if m.get("role") == "assistant")
+    asked = [json.dumps(m.get("content")) for m in messages if m.get("role") == "user"]
+    for content in asked:
+        for tag, cells, recipient, slow in TURN.findall(content):
+            for index in range(int(cells)):
+                if f"# cell {tag}-{index};" not in called:
+                    mail = recipient if index == 0 and recipient != "-" else None
+                    return python(cell_code(tag, index, mail, slow == "1"))
+        for tag in VERIFY.findall(content):
+            if f"# cell verify-{tag};" not in called:
+                return python(
+                    f"# cell verify-{tag};\n"
+                    "print(json.dumps({'kernel_pid': os.getpid(), "
+                    "'cells': await cells.list(limit=50)}))"
+                )
+            return text(f"verified {tag}")
+    return text("turn finished")
+
+
+@st.composite
+def turns(draw: st.DrawFn) -> Turn:
+    mail = draw(st.booleans())
+    cells = draw(st.integers(1 if mail else 0, 2))
+    return Turn(cells, mail, draw(st.booleans()), draw(st.sampled_from(SENDS)))
+
+
+cases = st.builds(
+    Case,
+    turns=st.lists(turns(), min_size=1, max_size=3).map(tuple),
+    point=st.sampled_from(sorted(POINTS)),
+    nth=st.integers(1, 5),
+)
+
+# The crash the old example scenario pinned: right after the first cell of a
+# two-cell turn is marked started.
+AFTER_THE_CELL_IS_MARKED_STARTED = Case(
+    (Turn(2, False, False, "at rest"),), "cell marked started", 1
+)
+
+
+@dataclass
+class Model:
+    """What the client was told before the crash."""
+
+    # Input id -> request body, for every PUT sent; accepted are the ones
+    # the daemon answered.
+    sent: dict[str, tuple[str, dict[str, Any]]] = field(default_factory=dict)
+    accepted: set[str] = field(default_factory=set)
+    completed: set[str] = field(default_factory=set)
+    # Session -> entry id -> the entry as last read.
+    seen: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The cells that had ended when the daemon died.
+    ended: set[str] = field(default_factory=set)
+
+
+class Gone(Exception):
+    """The daemon died under a request."""
 
 
 @exclusive_class
 class CrashDurabilityTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.provider = Provider(self.reply)
+        self.provider = Provider(reply)
         self.addCleanup(self.provider.close)
 
-    def reply(self, request: dict[str, Any]) -> Reply:
-        messages = request.get("messages") or []
-        last_user = max(
-            (i for i, m in enumerate(messages) if m.get("role") == "user"), default=0
-        )
-        calls = sum(1 for m in messages[last_user:] if m.get("role") == "tool")
-        if "crash turn" in str(messages[last_user].get("content", "")) and calls < 2:
-            # Each cell leaves one line per run, so a second run shows.
-            return python(
-                f"from pathlib import Path\n"
-                f"with open('ran-{calls}', 'a') as out: out.write('ran\\n')\n"
-                f"print('cell {calls} done')"
-            )
-        return text("turn finished")
-
-    def crash_at(self, module: str, function: str, nth: int) -> None:
         def prepare(app: Albedo) -> None:
             app.daemon.env["ALBEDO_INSPECT"] = "1"
 
-        with Albedo(self.provider, prepare=prepare) as app:
-            probe = Inspection(app, ROOT / "e2e/albedo_crash_probe.erl")
-            session = app.session()
-            probe.call("arm", f"[{module}, {function}, {nth}]")
-            app.prompt(session, "crash turn").close()
-            seen, pid = [], app.daemon._pid
-            assert pid is not None
-            deadline = time.monotonic() + 20
-            while alive(pid):
-                self.assertLess(
-                    time.monotonic(), deadline, "the kill point never fired"
+        self.app = self.enterContext(Albedo(self.provider, prepare=prepare))
+        self.probe = Inspection(self.app, ROOT / "e2e/albedo_crash_probe.erl")
+        points = ", ".join(f"{{{m}, {f}}}" for m, f, _ in POINTS.values())
+        self.assertEqual(self.probe.call("missing", f"[[{points}]]"), "")
+        self.serial = 0
+        # How often each point fired and was drawn, and how long each
+        # restarted daemon took to settle its sessions, for inspecting what a
+        # run reached.
+        self.fired: dict[str, list[int]] = {}
+        self.resumed: list[float] = []
+        # Cells that finished while the daemon was down but were answered
+        # with a stand-in.
+        self.stand_ins = 0
+        self.addCleanup(self.report)
+
+    def report(self) -> None:
+        resumed = sorted(self.resumed) or [0.0]
+        print(
+            f"crash points fired/drawn: {self.fired}; resume seconds: median "
+            f"{resumed[len(resumed) // 2]:.2f}, max {resumed[-1]:.2f}; finished "
+            f"cells answered by a stand-in: {self.stand_ins}",
+            file=sys.stderr,
+        )
+
+    @settings(max_examples=hypothesis_profiles.cases(1))
+    @example(case=AFTER_THE_CELL_IS_MARKED_STARTED)
+    @given(case=cases)
+    def test_acknowledged_work_survives_a_crash(self, case: Case) -> None:
+        fired = self.crash(case)
+        if case == AFTER_THE_CELL_IS_MARKED_STARTED:
+            self.assertTrue(fired, "the pinned crash point never fired")
+
+    def crash(self, case: Case) -> bool:
+        app = self.app
+        self.serial += 1
+        name = f"c{self.serial}"
+        before = kernels(app.home)
+        # Named, so a letter's sender label never quotes a turn's prompt.
+        main = app.session(name="main")
+        peer = (
+            app.session(name="peer") if any(turn.mail for turn in case.turns) else None
+        )
+        sessions = [main] + ([peer] if peer else [])
+        model = Model(seen={session: {} for session in sessions})
+        module, function, when = POINTS[case.point]
+        self.probe.call("arm", f"[{module}, {function}, {case.nth}, {when}]")
+        pid = app.daemon._pid
+        assert pid is not None
+        try:
+            for index, turn in enumerate(case.turns):
+                if index and turn.send == "at rest":
+                    self.settle(sessions, model)
+                elif index and turn.send == "mid cell":
+                    self.settle([main], model, lambda: running(app.workspace, name))
+                tag = f"{name}t{index}"
+                content = (
+                    f"crash turn {tag} cells={turn.cells} "
+                    f"mail={peer if turn.mail else '-'} slow={int(turn.slow)}"
                 )
-                try:
-                    seen = app.history(session)["items"]
-                except OSError, http.client.HTTPException:
-                    break
-            app.restart()
+                self.submit(main, content, model)
+            self.settle(sessions, model)
+            fired = False
+        except Gone:
+            fired = True
+        if not fired:
+            # The workload ended before the point fired: crash at rest.
+            fired = not alive(pid)
+        tally = self.fired.setdefault(case.point, [0, 0])
+        tally[0] += fired
+        tally[1] += 1
+        app.daemon.kill()
+        while alive(pid):
+            time.sleep(0.01)
+        model.ended = {
+            path.name.removeprefix("ran-")
+            for path in app.workspace.glob(f"ran-{name}t*")
+            if "end" in path.read_text().split()
+        }
+        app.restart()
+        started = time.monotonic()
+        for session in sessions:
             app.idle(session, timeout=60)
-            after = {item["id"]: item for item in app.history(session)["items"]}
-            for item in seen:
-                self.assertIn(item["id"], after, f"acknowledged item lost: {item}")
-                if item.get("content_complete"):
+        self.resumed.append(time.monotonic() - started)
+        self.check(case, name, main, peer, model, before)
+        return fired
+
+    def submit(self, session: str, content: str, model: Model) -> None:
+        ident = operation_id()
+        path = f"/sessions/{session}/inputs/{ident}"
+        body = {"kind": "message", "text": content}
+        model.sent[ident] = (path, body)
+        try:
+            with self.app.api(path, body, method="PUT") as response:
+                json.load(response)
+        except urllib.error.HTTPError as failure:
+            self.fail(f"input refused: {failure}")
+        except (OSError, http.client.HTTPException) as failure:
+            raise Gone from failure
+        model.accepted.add(ident)
+
+    def settle(
+        self,
+        sessions: list[str],
+        model: Model,
+        until: Callable[[], bool] = lambda: False,
+    ) -> None:
+        """Read what the client can see until every session rests or `until`
+        holds, or the daemon dies."""
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                resting = all([self.observe(session, model) for session in sessions])
+                resting = resting or until()
+            except (OSError, http.client.HTTPException) as failure:
+                if isinstance(failure, urllib.error.HTTPError) and failure.code != 503:
+                    raise
+                if not alive(self.app.daemon._pid or 0):
+                    raise Gone from failure
+                resting = False
+            if resting:
+                return
+            self.assertLess(time.monotonic(), deadline, "the workload never settled")
+
+    def observe(self, session: str, model: Model) -> bool:
+        app = self.app
+        for entry in app.history(session)["items"]:
+            model.seen[session][entry["id"]] = entry
+        for ident, (path, _) in model.sent.items():
+            if ident in model.accepted and path.startswith(f"/sessions/{session}/"):
+                with app.api(path) as response:
+                    turn = json.load(response)["turn"]
+                if turn and turn["state"] == "completed":
+                    model.completed.add(ident)
+        with app.api(f"/sessions/{session}?tail=0") as response:
+            snapshot = json.load(response)
+        return snapshot["status"]["phase"] == "idle" and not snapshot["pending_inputs"]
+
+    def check(
+        self,
+        case: Case,
+        name: str,
+        main: str,
+        peer: str | None,
+        model: Model,
+        before: set[int],
+    ) -> None:
+        app = self.app
+        # The daemon still knows every input it accepted before the crash.
+        for ident in model.accepted:
+            with app.api(model.sent[ident][0]) as response:
+                known = json.load(response)
+            self.assertEqual(known["admission"], "accepted", known)
+        # Recovery resends the same PUT: an accepted input keeps its decision,
+        # one the crash cut off is decided now, and neither runs twice.
+        for path, body in model.sent.values():
+            with app.api(path, body, method="PUT") as response:
+                decided = json.load(response)
+            self.assertEqual(decided["admission"], "accepted", decided)
+        sessions = [main] + ([peer] if peer else [])
+        for session in sessions:
+            app.idle(session, timeout=60)
+        history = {session: app.history(session)["items"] for session in sessions}
+        for session in sessions:
+            entries = history[session]
+            ids = [entry["id"] for entry in entries]
+            self.assertEqual(len(ids), len(set(ids)), f"an entry repeats: {ids}")
+            after = {entry["id"]: entry for entry in entries}
+            for ident, entry in model.seen[session].items():
+                self.assertIn(ident, after, f"acknowledged entry lost: {entry}")
+                if entry.get("content_complete"):
                     self.assertEqual(
-                        json.dumps(item["content"], sort_keys=True),
-                        json.dumps(after[item["id"]]["content"], sort_keys=True),
+                        json.dumps(entry["content"], sort_keys=True),
+                        json.dumps(after[ident]["content"], sort_keys=True),
+                        f"acknowledged entry changed: {ident}",
                     )
-            self.assertIn("turn finished", json.dumps(list(after.values())[-1]))
-            for cell in (0, 1):
-                ran = app.workspace / f"ran-{cell}"
-                runs = ran.read_text().count("ran") if ran.exists() else 0
-                self.assertLessEqual(runs, 1, f"cell {cell} ran {runs} times")
+            self.paired(entries)
+        for ident, (path, _) in model.sent.items():
+            with app.api(path) as response:
+                outcome = json.load(response)
+            self.assertEqual(outcome["delivery"], "committed", outcome)
+            self.assertIn(outcome["turn"]["state"], TERMINAL, outcome)
+            if ident in model.completed:
+                self.assertEqual(outcome["turn"]["state"], "completed", outcome)
+            copies = [e for e in history[main] if e.get("input_id") == ident]
+            self.assertEqual(len(copies), 1, f"input {ident} in history: {copies}")
+        self.effects(case, name, history, model)
+        self.verify(name, main, before, peer is not None)
 
-    def test_after_the_response_that_calls_the_tool(self) -> None:
-        # The first commit is the user input, the second the response.
-        self.crash_at(CONVERSATION, "commit_with_letters", 2)
+    def paired(self, entries: list[dict[str, Any]]) -> None:
+        """Every call has exactly one result, and every result a call."""
+        calls = [e["tool"]["tool_call_id"] for e in entries if e["kind"] == "tool_call"]
+        results = [
+            e["tool"]["tool_call_id"] for e in entries if e["kind"] == "tool_result"
+        ]
+        self.assertEqual(sorted(calls), sorted(set(calls)), "a call repeats")
+        self.assertEqual(sorted(calls), sorted(results), "calls and results differ")
 
-    def test_after_the_cell_is_marked_started(self) -> None:
-        self.crash_at(CELLS, "mark_started", 1)
+    def effects(
+        self,
+        case: Case,
+        name: str,
+        history: dict[str, list[dict[str, Any]]],
+        model: Model,
+    ) -> None:
+        workspace = self.app.workspace
+        reported = [pair for entries in history.values() for pair in results(entries)]
+        finished = {cell for cell, result in reported if result.get("status") == "ok"}
+        unknown = {
+            cell for cell, result in reported if "outcome unknown" in str(result)
+        }
+        letters = [
+            json.dumps(entry["content"])
+            for entries in list(history.values())[1:]
+            for entry in entries
+            if entry["mail"] is not None
+        ]
+        for index, turn in enumerate(case.turns):
+            tag = f"{name}t{index}"
+            for cell in range(turn.cells):
+                ran = workspace / f"ran-{tag}-{cell}"
+                lines = ran.read_text().split() if ran.exists() else []
+                runs = lines.count("ran")
+                self.assertLessEqual(runs, 1, f"cell {tag}-{cell} ran {runs} times")
+                # A result that reports the cell finished is that one run's.
+                if f"{tag}-{cell}" in finished:
+                    self.assertEqual(lines, ["ran", "done", "end"], f"{tag}-{cell}")
+                # The kernel outlives the daemon, so a cell that ended while
+                # it was down can answer its call; a stand-in is documented
+                # only when it misses the claim deadline (robot-docs/kernel.md).
+                if f"{tag}-{cell}" in unknown and f"{tag}-{cell}" in model.ended:
+                    self.stand_ins += 1
+            if turn.mail:
+                copies = sum(f"letter {tag}" in letter for letter in letters)
+                if (workspace / f"sent-{tag}").exists():
+                    self.assertEqual(copies, 1, f"acknowledged letter {tag}")
+                else:
+                    self.assertLessEqual(copies, 1, f"letter {tag}")
 
-    def test_after_the_cell_result_is_saved(self) -> None:
-        self.crash_at(CELLS, "settle", 1)
+    def verify(self, name: str, main: str, before: set[int], peer: bool) -> None:
+        """The session takes a new prompt that runs a cell; once its kernel
+        has reported in, no earlier cell is still marked started, and no
+        kernel the crash orphaned is still running."""
+        app = self.app
+        # A cell the crash cut off keeps running in the kernel, which
+        # reports its end and wakes the session.
+        deadline = time.monotonic() + 30
+        while running(app.workspace, name):
+            self.assertLess(time.monotonic(), deadline, "a cut-off cell never ended")
+            time.sleep(0.05)
+        app.idle(main, timeout=60)
+        app.prompt(main, f"crash verify {name}").close()
+        app.idle(main, timeout=60)
+        entries = app.history(main)["items"]
+        self.assertIn(f"verified {name}", json.dumps(entries[-1]))
+        result = next(
+            result for cell, result in results(entries) if cell == f"verify-{name}"
+        )
+        self.assertEqual(result["status"], "ok", result)
+        listing = json.loads(result["output"])
+        for cell in listing["cells"]:
+            if cell["first_line"].startswith(f"cell {name}t"):
+                self.assertNotEqual(cell["status"], "started", cell)
+        # Each session runs at most one kernel: the main session's is the
+        # one that answered, and the peer may have booted one.
+        started = kernels(app.home) - before - {listing["kernel_pid"]}
+        self.assertLessEqual(len(started), int(peer), f"orphaned kernels: {started}")
 
-    def test_after_the_first_tool_result_commit(self) -> None:
-        self.crash_at(CONVERSATION, "commit_with_letters", 3)
+
+def running(workspace: Path, name: str) -> bool:
+    """Whether a cell of the case `name` has started and not ended."""
+    return any(
+        "end" not in path.read_text().split()
+        for path in workspace.glob(f"ran-{name}t*")
+    )
+
+
+def results(entries: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """What each cell reported, as its tool result's JSON line, by the name
+    its first line gives."""
+    found = []
+    for entry in entries:
+        if entry["kind"] != "tool_result":
+            continue
+        parts = {part.get("field"): part.get("value") for part in entry["content"]}
+        named = re.match(
+            r"# cell (\S+);", (parts.get("arguments") or {}).get("code", "")
+        )
+        found.append((named[1] if named else "", json.loads(parts["result"])))
+    return found
+
+
+def kernels(home: Path) -> set[int]:
+    """The kernel processes the daemon on `home` started: each runs from a
+    directory under the home's `run`."""
+    listing = subprocess.run(
+        ["ps", "-axww", "-o", "pid=,args="],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return {
+        int(line.split(None, 1)[0])
+        for line in listing.splitlines()
+        if f" --run {home}/run/" in line
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()

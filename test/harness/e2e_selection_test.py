@@ -1,4 +1,4 @@
-"""Explicitly selected E2E files must keep all their scenarios.
+"""Explicitly selected E2E files must keep all their scenario_files.
 
 A daemon scenario cannot detect that the local gate omitted it.
 """
@@ -10,44 +10,44 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 import e2e_select
-
-PROMPT_VALUE_OWNERS = (
-    (
-        "packages/albedo_sdk/src/albedo_sdk/prompts.gleam",
-        ("personas_test.py", "persona_switch_test.py"),
-    ),
-    (
-        "packages/albedo_sdk/src/albedo_sdk/prompt_files.gleam",
-        ("personas_test.py",),
-    ),
-    (
-        "packages/albedo_sdk/src/albedo_sdk/session_prompts.gleam",
-        ("personas_test.py", "persona_switch_test.py"),
-    ),
-    (
-        "apps/albedo/src/albedo/storage/session_prompts.gleam",
-        ("personas_test.py", "persona_switch_test.py"),
-    ),
-    ("python/albedo_plugins/prompts.py", ("personas_test.py",)),
-    ("python/albedo_plugins/personas.py", ("personas_test.py",)),
-)
+import scenario_files
 
 
 class E2ESelectionTests(unittest.TestCase):
-    def test_prompt_value_owners_select_their_suites_first_and_keep_them(self) -> None:
-        for path, required in PROMPT_VALUE_OWNERS:
+    def test_every_mapped_scenario_exists(self) -> None:
+        # A deleted or moved scenario left in areas.toml selects nothing, so
+        # the change it guarded runs no scenario at all.
+        rules = e2e_select.tomllib.loads((e2e_select.E2E / "areas.toml").read_text())
+        for pattern, names in rules["areas"].items():
+            for name in names:
+                with self.subTest(pattern=pattern, name=name):
+                    self.assertIsNotNone(scenario_files.find(name))
+
+    def test_a_change_inside_an_extension_keeps_its_own_scenarios(self) -> None:
+        owned = [
+            path
+            for path in scenario_files.files()
+            if path.relative_to(scenario_files.ROOT).parts[0] == "extensions"
+        ]
+        self.assertTrue(owned)
+        for path in owned:
+            extension = path.relative_to(scenario_files.ROOT).parts[1]
+            change = f"extensions/{extension}/src/albedo_ext_{extension}.gleam"
             with (
-                self.subTest(path=path),
-                patch.object(
-                    e2e_select,
-                    "durations",
-                    return_value=dict.fromkeys(required, 200),
-                ),
+                self.subTest(change=change),
+                patch.object(e2e_select, "durations", return_value={path.name: 200}),
             ):
-                selected, reasons = e2e_select.select([path])
-                for name in required:
-                    self.assertIn(name, selected)
-                    self.assertEqual(reasons[name], f"{path} matches {path}")
+                selected, _ = e2e_select.select([change])
+                self.assertIn(path.name, selected)
+
+    def test_a_changed_extension_scenario_selects_itself(self) -> None:
+        path = next(
+            path
+            for path in scenario_files.files()
+            if path.relative_to(scenario_files.ROOT).parts[0] == "extensions"
+        )
+        selected, _ = e2e_select.select([str(path.relative_to(scenario_files.ROOT))])
+        self.assertIn(path.name, selected)
 
     def test_every_smoke_method_exists(self) -> None:
         # A renamed or moved scenario left in SMOKE fails only the default
@@ -55,31 +55,33 @@ class E2ESelectionTests(unittest.TestCase):
         for target in e2e_select.SMOKE:
             with self.subTest(target=target):
                 path, _, name = target.partition(":")
-                source = (e2e_select.E2E / path).read_text()
+                found = scenario_files.find(path)
+                assert found is not None, path
+                source = found.read_text()
                 cls, _, method = name.partition(".")
                 self.assertRegex(source, rf"(?m)^class {cls}\b")
                 self.assertRegex(source, rf"(?m)^    def {method}\(")
 
     def test_changed_file_supersedes_its_smoke_method_at_any_budget(self) -> None:
-        module = "daemon_test.py"
+        module = "http_consumer_test.py"
         smoke = next(name for name in e2e_select.SMOKE if name.startswith(module + ":"))
         for duration in (1, 120):
             with (
                 self.subTest(duration=duration),
                 patch.object(e2e_select, "durations", return_value={module: duration}),
             ):
-                selected, _ = e2e_select.select(["e2e/daemon_test.py"])
+                selected, _ = e2e_select.select(["e2e/http_consumer_test.py"])
                 self.assertIn(module, selected)
                 self.assertNotIn(smoke, selected)
 
     def test_smoke_method_charges_only_its_own_duration(self) -> None:
-        module = "daemon_test.py"
+        module = "http_consumer_test.py"
         smoke = next(name for name in e2e_select.SMOKE if name.startswith(module + ":"))
-        optional = "schedule_test.py"
+        optional = "settings_test.py"
         with patch.object(
             e2e_select, "durations", return_value={module: 200, smoke: 2, optional: 5}
         ):
-            selected, _ = e2e_select.select(["misc/schedule.gleam"])
+            selected, _ = e2e_select.select(["misc/settings.gleam"])
         self.assertIn(smoke, selected)
         self.assertIn(optional, selected)
 

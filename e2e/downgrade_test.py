@@ -1,16 +1,16 @@
-"""Starting a daemon on a home another build upgraded.
+"""Starting the reference build on a home this checkout upgraded.
 
-A home records each breaking migration it ran. A build that finds one it does
-not know refuses the home before it opens storage, and the CLI shows why. An
-additive difference never blocks a rollback, so an older build still opens a
-home this checkout upgraded (see robot-docs/migrations.md, "Downgrades").
+An additive difference never blocks a rollback, so an older build still opens
+a home this checkout upgraded (see robot-docs/migrations.md, "Downgrades").
+Only a real older build shows that. The refusal of a home that records an
+unknown breaking migration is checked without a daemon: the daemon's check in
+apps/albedo/test/albedo/storage/migration_test.gleam and the CLI's message in
+cli/internal/localdaemon/refusal_test.go.
 """
 
-import hashlib
 import json
 import shutil
 import sqlite3
-import subprocess
 import tempfile
 import time
 import unittest
@@ -19,11 +19,10 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from harness import Daemon, Provider, alive, operation_id, peer_daemon, text
+from harness import Daemon, Provider, operation_id, peer_daemon, text
 from reference_support import run_current, run_reference
 
 PROFILE = "downgrade"
-FUTURE = "from_a_newer_build"
 
 
 def body(
@@ -41,32 +40,6 @@ def body(
 def recorded(database: Path) -> list[str]:
     with closing(sqlite3.connect(database)) as db:
         return [name for (name,) in db.execute("SELECT name FROM breaking_migrations")]
-
-
-def stop(daemon: Daemon) -> None:
-    """Stops the daemon through its CLI and waits until its process is gone."""
-    pid = json.loads((daemon.home / "daemon.json").read_text())["pid"]
-    daemon.cli("daemon", "--stop")
-    deadline = time.monotonic() + 15
-    while alive(pid):
-        if time.monotonic() > deadline:
-            raise AssertionError(f"daemon {pid} outlived daemon --stop")
-        time.sleep(0.05)
-
-
-def published_record(daemon: Daemon) -> str | None:
-    """The daemon record a ready daemon publishes, if any is there."""
-    path = daemon.home / "daemon.json"
-    return path.read_text() if path.exists() else None
-
-
-def snapshot(database: Path) -> tuple[str, list[str]]:
-    """The database file's bytes and logical content, with nothing left in a
-    write-ahead log: what a refused start must leave as it was."""
-    with closing(sqlite3.connect(database)) as db:
-        dump = list(db.iterdump())
-    digest = hashlib.sha256(database.read_bytes()).hexdigest()
-    return digest, dump
 
 
 class Downgrades(unittest.TestCase):
@@ -142,35 +115,6 @@ class Downgrades(unittest.TestCase):
         self.assertEqual(body(daemon, "/server")["digest"], upgraded_by)
         self.assertTrue(self.said(daemon, session, "kept across the rollback"))
         self.assertTrue(self.said(daemon, written, "written by the older build"))
-
-    def test_a_home_with_an_unknown_breaking_migration_is_refused_unwritten(
-        self,
-    ) -> None:
-        daemon = peer_daemon("downgrade-refused", self.prepare)
-        database = daemon.home / "albedo.sqlite"
-        stop(daemon)
-        with closing(sqlite3.connect(database)) as db, db:
-            db.execute(
-                "INSERT INTO breaking_migrations(name,recorded_at) VALUES(?,0)",
-                (FUTURE,),
-            )
-        before = snapshot(database)
-        published = published_record(daemon)
-
-        launch = daemon.start_cli(
-            "daemon", stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-        )
-        stdout, stderr = launch.communicate(timeout=60)
-
-        self.assertNotEqual(launch.returncode, 0, stdout + stderr)
-        self.assertIn(
-            f"This home was upgraded by a newer albedo ({FUTURE}); "
-            "update albedo or restore a backup.",
-            stdout + stderr,
-        )
-        self.assertEqual(snapshot(database), before)
-        # No daemon came up to replace the stopped one's record.
-        self.assertEqual(published_record(daemon), published)
 
 
 if __name__ == "__main__":

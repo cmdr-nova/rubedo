@@ -5,8 +5,7 @@
 //// forced compaction given up because the replay projection failed, a layer
 //// that rewrites its notes when the strategy changed nothing, and a cache
 //// question asked when no compaction runs. Every real strategy reaches these
-//// rules only through `prepare`, so a fake strategy sees them all; the
-//// summary_replay e2e scenario checked one path of them through a daemon.
+//// rules only through `prepare`, so a fake strategy sees them all.
 
 import albedo/storage/core_store
 import albedo/support/store_fixture

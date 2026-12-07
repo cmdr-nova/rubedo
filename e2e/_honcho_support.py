@@ -22,7 +22,6 @@ class Honcho:
         self.chat_delay: float = 0
         self._representation = ""
         self.lose_next_receipt = False
-        self.fail_next_write = threading.Event()
         self._lock = threading.Lock()
         owner = self
 
@@ -51,11 +50,6 @@ class Honcho:
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
-
-    def delete_session(self, remote: str) -> None:
-        with self._lock:
-            del self._joined[remote]
-            del self._rows[remote]
 
     def close(self) -> None:
         self._server.shutdown()
@@ -115,9 +109,6 @@ class Honcho:
         self.attempted.set()
         if self.offline.is_set():
             return 429, {}
-        if self.fail_next_write.is_set():
-            self.fail_next_write.clear()
-            return 503, {}
         posted = []
         for message in body["messages"]:
             if (

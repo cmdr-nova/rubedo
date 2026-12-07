@@ -1,19 +1,303 @@
-"""One WebSocket must isolate subscriptions and preserve the SSE replay cursor."""
+"""The web client's event socket, through the real daemon's listener.
+
+One socket follows several sessions and the session list under their own
+keys; stopping one key or deleting its session ends only that key. A
+property over the upgrade handshake checks that the daemon upgrades exactly
+the requests its documented contract admits, and refuses every other one
+with the status the contract names. The command parser is checked in process
+by apps/albedo/test/albedo/http/event_command_test.gleam, replay from a cursor
+by apps/albedo/test/albedo/session/stream_replay_test.gleam, and which routes
+a paired app reaches by apps/albedo/test/albedo/http/iroh_routes_test.gleam
+and apps/albedo/test/albedo/lifecycle/iroh_actor_test.gleam.
+"""
 
 import base64
-import http.client
-import json
-import os
-import secrets
+import binascii
+import re
+import socket
+import sys
 import time
 import unittest
-import urllib.error
 import urllib.parse
-from collections.abc import Callable, Container, Mapping
-from typing import Any
+from collections import Counter
+from collections.abc import Callable, Container
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, BinaryIO
 
-from _ws_support import WebSocketClient
-from harness import Albedo, Provider, exclusive, operation_id, text
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+
+import hypothesis_profiles
+from _ws_support import WebSocketClient, accept_key
+from harness import Albedo, Provider, exclusive, text
+
+# The operator's exact allowed browser origins (ALBEDO_HTTP_ORIGINS) on the
+# property's daemon.
+ALLOWED_ORIGINS = ("https://app.example", "http://127.0.0.1:5173")
+# Near misses of the allowed origins: each differs in case, port, scheme,
+# path, or host, or is no serialized origin at all.
+OTHER_ORIGINS = (
+    "https://evil.example",
+    "https://APP.example",
+    "HTTPS://app.example",
+    "https://app.example:443",
+    "https://app.example:8443",
+    "http://app.example",
+    "https://app.example/",
+    "http://127.0.0.1:5174",
+    "http://localhost:5173",
+    "null",
+    "*",
+    "not an origin",
+    "",
+)
+# Placeholders a request names before the daemon's token is known.
+AUTHORIZATIONS = (
+    None,
+    "Bearer {token}",
+    "bearer {token}",
+    "BEARER {token}",
+    "Bearer  {token}",
+    "Bearer {token_prefix}",
+    "Bearer {token}x",
+    "Bearer {token_swapped}",
+    "Bearer {other}",
+    "Bearer",
+    "{token}",
+    "Basic {token_basic}",
+    "Token {token}",
+)
+QUERIES = ("", "?token={token}", "?access_token={token}", "?x=1")
+METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
+UPGRADES = (None, "websocket", "WebSocket", "WEBSOCKET", "websockets", "h2c", "")
+CONNECTIONS = (
+    None,
+    "Upgrade",
+    "upgrade",
+    "keep-alive, Upgrade",
+    "Upgrade, keep-alive",
+    "keep-alive,upgrade",
+    "keep-alive",
+    "close",
+    "Upgrade-Insecure-Requests",
+)
+VERSIONS = (None, "13", "8", "12", "14", "")
+# A valid key, base64 of 16 zero bytes.
+NONCE = "AAAAAAAAAAAAAAAAAAAAAA=="
+# RFC 4648 alphabet plus characters outside it, for keys that are not base64.
+KEY_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=-_!."
+
+
+@dataclass(frozen=True)
+class Handshake:
+    """One upgrade request to /events; ``None`` leaves a header out."""
+
+    method: str = "GET"
+    query: str = ""
+    authorization: str | None = "Bearer {token}"
+    origins: tuple[str, ...] = ()
+    upgrade: str | None = "websocket"
+    connection: str | None = "Upgrade"
+    version: str | None = "13"
+    key: str | None = "dGhlIHNhbXBsZSBub25jZQ=="
+
+    def resolve(self, token: str) -> Handshake:
+        """This request with the daemon's ``token`` in its placeholders."""
+        values = {
+            "token": token,
+            "token_prefix": token[:-1],
+            "token_swapped": token.swapcase(),
+            "token_basic": base64.b64encode(f"albedo:{token}".encode()).decode(),
+            "other": "0" * len(token),
+        }
+        return replace(
+            self,
+            query=self.query.format(**values),
+            authorization=(
+                None
+                if self.authorization is None
+                else self.authorization.format(**values)
+            ),
+        )
+
+
+def valid_keys() -> st.SearchStrategy[str]:
+    return st.binary(min_size=16, max_size=16).map(
+        lambda nonce: base64.b64encode(nonce).decode()
+    )
+
+
+def keys() -> st.SearchStrategy[str | None]:
+    return st.one_of(
+        valid_keys(),
+        st.sampled_from([None, ""]),
+        st.binary(max_size=24)
+        .filter(lambda nonce: len(nonce) != 16)
+        .map(lambda nonce: base64.b64encode(nonce).decode()),
+        st.text(alphabet=KEY_ALPHABET, min_size=1, max_size=32),
+    )
+
+
+FIELDS: dict[str, st.SearchStrategy[Any]] = {
+    "method": st.sampled_from(METHODS),
+    "query": st.sampled_from(QUERIES),
+    "authorization": st.sampled_from(AUTHORIZATIONS),
+    "origins": st.one_of(
+        st.just(()),
+        st.tuples(st.sampled_from(ALLOWED_ORIGINS + OTHER_ORIGINS)),
+        st.tuples(
+            st.sampled_from(ALLOWED_ORIGINS + OTHER_ORIGINS),
+            st.sampled_from(ALLOWED_ORIGINS),
+        ),
+    ),
+    "upgrade": st.sampled_from(UPGRADES),
+    "connection": st.sampled_from(CONNECTIONS),
+    "version": st.sampled_from(VERSIONS),
+    "key": keys(),
+}
+
+
+@st.composite
+def handshakes(draw: st.DrawFn) -> Handshake:
+    """A valid upgrade with up to three fields redrawn from all their forms,
+    valid and invalid, so most requests break one rule at a time."""
+    request = Handshake(
+        origins=draw(st.sampled_from([(), *((origin,) for origin in ALLOWED_ORIGINS)])),
+        key=draw(valid_keys()),
+    )
+    changed = draw(st.sets(st.sampled_from(sorted(FIELDS)), min_size=1, max_size=3))
+    return replace(request, **{name: draw(FIELDS[name]) for name in sorted(changed)})
+
+
+# The acceptance rule, from the documented contract:
+# - docs/http-api-design.md, "Addressing and authentication": browser access
+#   uses an operator-configured list of exact allowed origins, validated
+#   before routing; every platform request presents
+#   `Authorization: Bearer <daemon-token>`; tokens never appear in URLs.
+# - docs/openapi.yaml, GET /events: 101 on upgrade; 400 (empty body) for an
+#   invalid handshake; 401 with `WWW-Authenticate: Bearer`; 403 for a
+#   disallowed origin; 405 with `Allow` for another method.
+# - RFC 9110 section 11.1: the authentication scheme is a case-insensitive
+#   token followed by one or more spaces.
+# - RFC 6454 section 7: a request carries at most one Origin.
+# - RFC 6455 section 4.2.1: a GET with `Upgrade` equal to "websocket" and a
+#   `Connection` token "Upgrade" (both ASCII case-insensitive), version 13,
+#   and a key that is base64 of 16 bytes; otherwise 400.
+AUTH_SCHEME = re.compile(r"([!#$%&'*+.^_`|~0-9A-Za-z-]+) +(\S.*)")
+
+
+def authenticated(authorization: str | None, token: str) -> bool:
+    if authorization is None:
+        return False
+    credentials = AUTH_SCHEME.fullmatch(authorization)
+    return (
+        credentials is not None
+        and credentials[1].lower() == "bearer"
+        and credentials[2] == token
+    )
+
+
+def websocket_key(key: str | None) -> bool:
+    if key is None:
+        return False
+    try:
+        return len(base64.b64decode(key, validate=True)) == 16
+    except binascii.Error:
+        return False
+
+
+def websocket_request(request: Handshake) -> bool:
+    return (
+        request.upgrade is not None
+        and request.upgrade.lower() == "websocket"
+        and request.connection is not None
+        and any(
+            option.strip().lower() == "upgrade"
+            for option in request.connection.split(",")
+        )
+        and request.version == "13"
+        and websocket_key(request.key)
+    )
+
+
+def expected_statuses(request: Handshake, token: str) -> frozenset[int]:
+    """{101} when the contract admits the upgrade, else the refusals it
+    allows; it does not order 400, 401 and 405 against each other."""
+    if request.origins and (
+        len(request.origins) != 1 or request.origins[0] not in ALLOWED_ORIGINS
+    ):
+        return frozenset({403})
+    refusals = set()
+    if not authenticated(request.authorization, token):
+        refusals.add(401)
+    if request.method != "GET":
+        refusals.add(405)
+    elif not websocket_request(request):
+        refusals.add(400)
+    return frozenset(refusals or {101})
+
+
+def send_handshake(
+    app: Albedo, request: Handshake
+) -> tuple[int, dict[str, str], socket.socket, BinaryIO]:
+    address = urllib.parse.urlsplit(app.base)
+    assert address.hostname is not None and address.port is not None
+    lines = [f"{request.method} /events{request.query} HTTP/1.1"]
+    lines.append(f"Host: {address.netloc}")
+    for name, value in [
+        ("Authorization", request.authorization),
+        *(("Origin", origin) for origin in request.origins),
+        ("Upgrade", request.upgrade),
+        ("Connection", request.connection),
+        ("Sec-WebSocket-Version", request.version),
+        ("Sec-WebSocket-Key", request.key),
+    ]:
+        if value is not None:
+            lines.append(f"{name}: {value}")
+    if request.method in ("POST", "PUT", "PATCH"):
+        lines.append("Content-Length: 0")
+    connection = socket.create_connection((address.hostname, address.port), 20)
+    reader = connection.makefile("rb")
+    try:
+        connection.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        status_line = reader.readline().decode("latin-1")
+        status = int(status_line.split(" ", 2)[1])
+        headers: dict[str, str] = {}
+        while (line := reader.readline()) not in (b"\r\n", b""):
+            name, value = line.decode("latin-1").split(":", 1)
+            name = name.strip().lower()
+            headers[name] = ", ".join(filter(None, [headers.get(name), value.strip()]))
+    except BaseException:
+        reader.close()
+        connection.close()
+        raise
+    return status, headers, connection, reader
+
+
+def check_handshake(test: unittest.TestCase, app: Albedo, request: Handshake) -> int:
+    token = app.connection["token"]
+    allowed = expected_statuses(request, token)
+    status, headers, connection, reader = send_handshake(app, request)
+    with WebSocketClient.adopt(connection, reader) as client:
+        test.assertIn(status, allowed, request)
+        if status == 101:
+            assert request.key is not None
+            test.assertEqual(
+                headers.get("sec-websocket-accept"), accept_key(request.key)
+            )
+            test.assertEqual(headers.get("upgrade", "").lower(), "websocket")
+            client.send_json(type="ping")
+            test.assertEqual(client.receive_json(timeout=20), {"type": "pong"})
+        else:
+            test.assertNotIn("sec-websocket-accept", headers, request)
+        if status == 401:
+            test.assertRegex(headers.get("www-authenticate", ""), r"^Bearer")
+        if status == 405:
+            test.assertIn("GET", headers.get("allow", ""))
+    return status
 
 
 class WebSocket(WebSocketClient):
@@ -149,409 +433,42 @@ class EventsTest(unittest.TestCase):
                 reject=("left", "right"),
             )
 
-    def test_list_of_every_session_includes_child_sessions(self) -> None:
-        with Albedo(self.provider) as app:
-            parent = app.session()
-            # The child exists before either list follows, so what announces
-            # its creation cannot tell the two scopes apart.
-            child = operation_id()
-            app.api(
-                f"/sessions/{child}",
-                {
-                    "kind": "child",
-                    "parent_id": parent,
-                    "address": "listed-child",
-                    "name": "listed-child",
-                    "initial_input_id": operation_id(),
-                    "task": "say hello",
-                },
-                method="PUT",
-                headers={"If-None-Match": "*"},
-            ).close()
-            app.idle(child)
-
-            connection = self.connect(app)
-            # The frames the web client's session list sends
-            # (web/src/lib/stream.ts). The roots list is the control.
-            for key, scope in (("all", "all"), ("roots", "roots")):
-                connection.send(key=key, type="sessions", scope=scope)
-                first = self.until(
-                    connection, lambda reply, key=key: reply.get("key") == key
-                )
-                self.assertEqual(
-                    [event["type"] for event in first["batch"]["events"]],
-                    ["ready", "reset"],
-                )
-            connection.send(key="unknown", type="sessions", scope="everything")
-            # The list follows may deliver more batches before the refusal.
-            refused = connection.receive()
-            while refused.get("key") in ("all", "roots") and "failure" not in refused:
-                refused = connection.receive()
-            self.assertEqual(refused["key"], "unknown")
-            self.assertEqual(refused["failure"]["code"], "invalid_request")
-
-            # The child works after both lists follow, and only the list of
-            # every session shows it.
-            seen = {"all": set(), "roots": set()}
-            parent_sequence = {"roots": 0}
-
-            def record(reply: dict[str, Any]) -> None:
-                if reply.get("key") not in seen:
-                    return
-                for event in reply["batch"]["events"]:
-                    if event["type"] != "activity":
-                        continue
-                    session = event["data"]["session_id"]
-                    seen[reply["key"]].add(session)
-                    if session == parent and reply["key"] == "roots":
-                        parent_sequence["roots"] = max(
-                            parent_sequence["roots"],
-                            event["data"]["cursor"]["sequence"],
-                        )
-
-            app.prompt(child, "again").close()
-            self.until(connection, lambda reply: record(reply) or child in seen["all"])
-            # Then the parent works. The roots list receives its events in the
-            # order they were published, so once it shows parent work that
-            # started after the child's, it has had its chance to show the
-            # child.
-            started = app.idle(parent)["cursor"]["sequence"]
-            app.prompt(parent, "after the child").close()
-            self.until(
-                connection,
-                lambda reply: record(reply) or parent_sequence["roots"] > started,
-            )
-            self.assertNotIn(child, seen["roots"])
-
-    def test_resume_uses_the_same_cursor_without_reset_or_duplicate_messages(
-        self,
-    ) -> None:
-        with Albedo(self.provider) as app:
-            session = app.session()
-            app.prompt(session, "already consumed").close()
-            app.idle(session)
-            connection = self.connect(app)
-            connection.send(key="before", type="session", session_id=session, tail=0)
-            before = self.until(connection, lambda reply: reply.get("key") == "before")[
-                "batch"
-            ]
-            connection.close()
-
-            app.prompt(session, "while disconnected").close()
-            app.idle(session)
-            resumed = self.connect(app)
-            resumed.send(
-                key="after",
-                type="session",
-                session_id=session,
-                tail=0,
-                after_generation=before["generation"],
-                after_seq=before["cursor"],
-            )
-            consumed = before["cursor"]
-            observed = []
-
-            def completed(reply: dict[str, Any]) -> bool:
-                nonlocal consumed
-                self.assertEqual(reply["key"], "after")
-                batch = reply["batch"]
-                self.assertEqual(batch["generation"], before["generation"])
-                self.assertNotIn("reset", [event["type"] for event in batch["events"]])
-                sequences = [event["sequence"] for event in batch["events"]]
-                self.assertEqual(
-                    sequences, list(range(consumed + 1, consumed + 1 + len(sequences)))
-                )
-                self.assertEqual(
-                    batch["cursor"], sequences[-1] if sequences else consumed
-                )
-                consumed = batch["cursor"]
-                observed.extend(user_texts(batch))
-                return any(
-                    event["type"] == "turn_completed" for event in batch["events"]
-                )
-
-            self.until(resumed, completed)
-            self.assertEqual(observed, ["while disconnected"])
-
-    def test_subscription_limits_and_cursor_failures_leave_other_keys_live(
-        self,
-    ) -> None:
-        with Albedo(self.provider) as app:
-            session = app.session()
-            connection = self.connect(app)
-            connection.send(key="keep", type="session", session_id=session, tail=0)
-            self.until(connection, lambda reply: reply.get("key") == "keep")
-            connection.send(
-                key="bad-cursor",
-                type="session",
-                session_id=session,
-                tail=0,
-                after_generation="invalid",
-                after_seq=0,
-            )
-            failure = connection.receive()
-            self.assertEqual(failure["key"], "bad-cursor")
-            self.assertIn("failure", failure)
-            self.assertNotIn("batch", failure)
-            for payload, key in [
-                (b"{", ""),
-                (b'{"key":"unknown","type":"unknown"}', "unknown"),
-                (b'{"key":"duplicate","type":"ping","type":"ping"}', "duplicate"),
-                (b'{"key":"extra","type":"stop","extra":true}', "extra"),
-            ]:
-                with self.subTest(command=payload):
-                    connection.frame(1, payload)
-                    failure = connection.receive()
-                    self.assertEqual(failure["key"], key)
-                    self.assertEqual(failure["failure"]["code"], "invalid_request")
-                    self.assertNotIn("batch", failure)
-
-            # Every key follows the same session: removing one must not unwatch another.
-            others = {f"copy-{index}" for index in range(63)}
-            for key in sorted(others):
-                connection.send(key=key, type="session", session_id=session, tail=0)
-            ready = set()
-
-            def all_ready(reply: dict[str, Any]) -> bool:
-                self.assertIn(reply["key"], others)
-                self.assertEqual(reply["batch"]["snapshot"]["id"], session)
-                ready.add(reply["key"])
-                return ready == others
-
-            self.until(connection, all_ready)
-            connection.send(
-                key="over-limit", type="session", session_id=session, tail=0
-            )
-            failure = connection.receive()
-            self.assertEqual(failure["key"], "over-limit")
-            self.assertEqual(failure["failure"]["code"], "follow_limit")
-            self.assertNotIn("batch", failure)
-
-            for key in sorted(others):
-                connection.send(key=key, type="stop")
-            stopped = set()
-
-            def all_stopped(reply: dict[str, Any]) -> bool:
-                self.assertEqual(reply, {"key": reply["key"], "end": True})
-                self.assertIn(reply["key"], others)
-                stopped.add(reply["key"])
-                return stopped == others
-
-            self.until(connection, all_stopped)
-            connection.send(
-                key="replacement", type="session", session_id=session, tail=0
-            )
-            self.until(
-                connection,
-                lambda reply: reply.get("key") == "replacement",
-                reject=others,
-            )
-            app.prompt(session, "survives per-key failures and unsubscribe").close()
-            observed = set()
-
-            def both_live(reply: dict[str, Any]) -> bool:
-                self.assertIn(reply["key"], {"keep", "replacement"})
-                if "survives per-key failures and unsubscribe" in user_texts(
-                    reply["batch"]
-                ):
-                    observed.add(reply["key"])
-                return observed == {"keep", "replacement"}
-
-            self.until(connection, both_live, reject=others)
-            app.idle(session)
-
-    def test_upgrade_requires_authentication_allowed_origin_and_websocket_headers(
-        self,
-    ) -> None:
-        with Albedo(self.provider) as app:
-            address = urllib.parse.urlsplit(app.base)
-            token = {"Authorization": "Bearer " + app.connection["token"]}
-            upgrade = {
-                "Connection": "Upgrade",
-                "Upgrade": "websocket",
-                "Sec-WebSocket-Key": base64.b64encode(secrets.token_bytes(16)).decode(),
-                "Sec-WebSocket-Version": "13",
-            }
-            for name, headers, status in [
-                ("missing token", upgrade, 401),
-                (
-                    "forbidden origin",
-                    {**upgrade, **token, "Origin": "https://evil.example"},
-                    403,
-                ),
-                ("missing upgrade", token, 400),
-            ]:
-                with self.subTest(boundary=name):
-                    connection = http.client.HTTPConnection(
-                        address.hostname, address.port, timeout=20
-                    )
-                    try:
-                        connection.request("GET", "/events", headers=headers)
-                        response = connection.getresponse()
-                        self.assertEqual(response.status, status)
-                        response.read()
-                    finally:
-                        connection.close()
-
-    def test_paired_admission_checks_companion_credentials_and_callbacks(
-        self,
-    ) -> None:
-        with Albedo(self.provider) as app:
-            # The harness supplies the ordinary daemon bearer for each request.
-            peer = {"X-Albedo-Iroh-Signer": "a" * 64}
-            websocket_peer = peer | {
-                "Connection": "Upgrade",
-                "Upgrade": "websocket",
-                "Sec-WebSocket-Key": base64.b64encode(secrets.token_bytes(16)).decode(),
-                "Sec-WebSocket-Version": "13",
-            }
-            authenticate = (401, "authentication_required")
-            forbidden = (403, "iroh_browser_forbidden")
-            for method, path, headers, expected in [
-                ("GET", "/hosts", peer, authenticate),
-                ("GET", "/events", websocket_peer, authenticate),
-                ("PATCH", "/settings/ui", peer, authenticate),
-                ("GET", "/server/iroh/browsers", peer, authenticate),
-                ("POST", "/server/iroh/ready", peer, forbidden),
-                ("POST", "/server/iroh/redeem", peer, forbidden),
-                ("GET", "/server/iroh/browsers/" + "a" * 64, peer, forbidden),
-                ("POST", "/server/iroh/ready", {}, authenticate),
-            ]:
-                with self.subTest(method=method, path=path, headers=headers.keys()):
-                    with self.assertRaises(urllib.error.HTTPError) as caught:
-                        app.api(path, method=method, headers=headers).close()
-                    with caught.exception as response:
-                        self.assertEqual(
-                            (response.code, json.load(response)["code"]), expected
-                        )
-
-    # The addresses belong to the daemon the class shares, and the test
-    # restarts it to read them back.
     @exclusive
-    def test_pairing_addresses_are_saved_validated_and_reset(self) -> None:
-        with Albedo(self.provider) as app:
+    def test_upgrade_completes_exactly_when_the_contract_allows_it(self) -> None:
+        outcomes: Counter[int] = Counter()
+        with Albedo(
+            self.provider,
+            prepare=lambda app: app.env.update(
+                ALBEDO_HTTP_ORIGINS=",".join(ALLOWED_ORIGINS)
+            ),
+        ) as app:
+            token = app.connection["token"]
 
-            def read() -> tuple[dict[str, str], str]:
-                with app.api("/server/iroh/browsers") as response:
-                    listing = json.load(response)
-                    etag = response.headers["ETag"]
-                return {key: listing[key] for key in ("web_url", "relay")}, etag
-
-            def addresses() -> dict[str, str]:
-                return read()[0]
-
-            def measures() -> bool:
-                with app.api("/server/iroh/browsers") as response:
-                    return json.load(response)["measures_relay"]
-
-            def change(
-                fields: Mapping[str, str | None], etag: str | None = None
-            ) -> dict[str, str]:
-                observed = read()[1] if etag is None else etag
-                with app.api(
-                    "/server/iroh",
-                    fields,
-                    method="PATCH",
-                    headers={"If-Match": observed} if observed else {},
-                ) as response:
-                    changed = json.load(response)
-                    return {key: changed[key] for key in ("web_url", "relay")}
-
-            # A change must name the addresses it was made from.
-            stale = read()[1]
-            for etag, status in [("", 428), ('"not-current"', 412)]:
-                with self.subTest(etag=etag):
-                    with self.assertRaises(urllib.error.HTTPError) as caught:
-                        change({"web_url": "https://example.org"}, etag)
-                    with caught.exception as response:
-                        self.assertEqual(response.code, status)
-
-            defaults = addresses()
-            self.assertEqual(defaults["web_url"], "https://app.albedo.sh")
-            # Nothing chose a relay yet, so the first invitation measures.
-            self.assertTrue(measures())
-            chosen = {
-                "web_url": "http://localhost:8080/albedo",
-                "relay": "https://relay.example.org/",
-            }
-            self.assertEqual(
-                change(chosen | {"relay": "https://relay.example.org"}), chosen
-            )
-            self.assertEqual(addresses(), chosen)
-            self.assertFalse(measures())
-            # The daemon saved them: a restart reads back the same addresses
-            # under the same validator.
-            saved = read()
-            app.restart()
-            self.assertEqual(read(), saved)
-            self.assertEqual(saved[0], chosen)
-            for fields in [
-                {"web_url": "http://example.org"},
-                {"web_url": "https://user@example.org"},
-                {"relay": "http://relay.example.org"},
-                {"relay": "https://relay.example.org/path"},
-                {"relay": "https://relay.example.org:99999"},
-                {"relay": "https://relay example.org"},
-                {"relay": "https://10.0.0.256"},
-                {"relay": "https://relay.1"},
-                {"web_url": "https://example.org:99999"},
-                {"web_url": "https://exa mple.org"},
-            ]:
-                with self.subTest(fields=fields):
-                    with self.assertRaises(urllib.error.HTTPError) as caught:
-                        change(fields)
-                    with caught.exception as response:
-                        self.assertEqual(
-                            (response.code, json.load(response)["code"]),
-                            (400, "invalid_request"),
-                        )
-            # A host only the pairing helper's parser refuses is not saved.
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                change({"relay": "https://xn--0.example/"})
-            with caught.exception as response:
-                self.assertEqual(
-                    (response.code, json.load(response)["code"]),
-                    (400, "iroh_relay_refused"),
+            @settings(max_examples=hypothesis_profiles.cases(60))
+            @given(request=handshakes())
+            # Shrunk counterexamples, each a fixed daemon bug.
+            # bearer_scheme_case: `bearer <token>` was refused with 401.
+            @example(request=Handshake(authorization="bearer {token}", key=NONCE))
+            # websocket_version_8: mist upgraded any version.
+            @example(request=Handshake(version="8", key=NONCE))
+            # repeated_origin: mist kept the last Origin line, so two passed
+            # as one allowed origin.
+            @example(
+                request=Handshake(
+                    authorization=None,
+                    origins=(ALLOWED_ORIGINS[0], ALLOWED_ORIGINS[0]),
+                    connection=None,
+                    key=NONCE,
                 )
-            # An address a companion can use is still accepted.
-            self.assertEqual(
-                change({"relay": "https://10.0.0.1:8443"})["relay"],
-                "https://10.0.0.1:8443/",
             )
-            change({"relay": chosen["relay"]})
-            self.assertEqual(addresses(), chosen)
-            self.assertEqual(
-                change({"web_url": None}), chosen | {"web_url": defaults["web_url"]}
-            )
-            # The validator from before the first change no longer applies.
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                change({"web_url": "https://example.org"}, stale)
-            with caught.exception as response:
-                self.assertEqual(response.code, 412)
-            # With no ALBEDO_IROH_RELAY, a reset has no fixed target: it
-            # measures the public relays again and saves the closest. A
-            # stand-in answers the helper's measurement, so the test reaches
-            # no network, and passes everything else to the real helper.
-            with app.api("/server/iroh/browsers") as response:
-                self.assertNotIn("default_relay", json.load(response))
-            nearest = "https://euc1-1.relay.n0.iroh.link/"
-            helper = os.environ["ALBEDO_IROH_BIN"]
+            def upgrade(request: Handshake) -> None:
+                outcomes[check_handshake(self, app, request.resolve(token))] += 1
 
-            def measuring(app: Albedo) -> None:
-                stand_in = app.root / "albedo-iroh-nearest"
-                stand_in.write_text(
-                    "#!/bin/sh\n"
-                    f'[ "$1" = nearest ] && {{ echo {nearest}; exit 0; }}\n'
-                    f'exec "{helper}" "$@"\n'
-                )
-                stand_in.chmod(0o755)
-                app.env["ALBEDO_IROH_BIN"] = str(stand_in)
+            upgrade()
+        if hypothesis_profiles.PROFILE == "gate":
+            # The gate's seed must reach the upgrade and every refusal.
+            self.assertGreaterEqual(set(outcomes), {101, 400, 401, 403, 405}, outcomes)
 
-            app.restart(prepare=measuring)
-            self.assertEqual(change({"relay": None}), defaults | {"relay": nearest})
-            with app.api("/server/iroh/browsers") as response:
-                listing = json.load(response)
-            self.assertEqual(
-                (listing["relay"], listing["relay_source"], listing["measures_relay"]),
-                (nearest, "automatic", False),
-            )
+
+if __name__ == "__main__":
+    unittest.main()

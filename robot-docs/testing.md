@@ -9,24 +9,20 @@ Run repository scripts from the repository root inside `nix develop`. Run the
 daemon's `gleam test` from `apps/albedo`, or use
 `nix develop -c sh -c 'cd apps/albedo && gleam test'` from the root.
 
-The [kernel state upgrade scenario](../e2e/kernel_state_test.py) can run the
-replacement daemon's kernel on a second CPython minor. Set
-`ALBEDO_TEST_UPGRADE_PYTHON` to its absolute interpreter path, with the locked
-kernel dependencies installed, when running the scenario or the full gate.
-Without that setting, the test exercises different and missing writer tags on
-the development shell's interpreter.
-
 ## Test tiers
 
 The [test policy](writing-tests.md) puts each check in the cheapest tier that
-can observe its defect. This table maps each tier to where it runs:
+can observe its defect, and
+[limits tier 4](writing-tests.md#write-an-end-to-end-scenario-only-as-a-last-resort)
+to a short list of integration points. This table maps each tier to where it
+runs:
 
 | Tier                           | What it checks                                   | Where it lives                                                                            | Gate suite                                                                        |
 | ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | 1. Pure logic                  | One function, by example or property             | `apps/albedo/test`, each package's `test/`, Go `_test.go`, `native/render`, `native/iroh` | `gleam test`, `workspace packages`, `go test`, the `cargo test` before the suites |
 | 2. State machines in process   | Operation sequences against a model              | the same places                                                                           | the same suites                                                                   |
 | 3. Contracts across a boundary | One language's encoder against another's decoder | [test/contract](../test/contract)                                                         | `contracts`                                                                       |
-| 4. The real daemon             | Wiring only the assembled system has             | [e2e](../e2e/README.md), `cli/test/e2e`                                                   | `python e2e`, `go e2e`                                                            |
+| 4. The real daemon             | Wiring only the assembled system has             | [e2e](../e2e/README.md), `extensions/<name>/e2e`, `cli/test/e2e`                          | `python e2e`, `go e2e`                                                            |
 
 ## Fake daemons in Go
 
@@ -250,8 +246,15 @@ properties, the Linux HEIC converter, the harness, end-to-end, and perf suites
 that import `hypothesis_profiles`, and the Go packages that import `property`.
 Each round sets one integer `ALBEDO_PROPERTY_SEED` for every suite. Failing
 suite logs stay under `/tmp/albedo-discovery/<start>/` with a `summary.txt` that
-names the seed. The gate does not run discovery. Turn each confirmed failure
-into a named regression test and a fix.
+names the seed. The gate does not run discovery.
+
+End-to-end properties run against a real daemon, so a case costs what its daemon
+work costs. A [crash-point case](../e2e/crash_durability_test.py) kills and
+restarts the daemon and takes about a second, so pass a smaller case count when
+a round must fit a short budget. An end-to-end property keeps one daemon for its
+whole run. When it needs settings the daemon reads at boot, mark it `@exclusive`
+and set them in `prepare`, as the [event socket property](../e2e/events_test.py)
+does. Turn each confirmed failure into a named regression test and a fix.
 
 ## Gate and resource limits
 
@@ -441,17 +444,12 @@ moves over the loopback SSH that `move_test.py` uses. Each source session has a
 transcript, kernel cells, a memory note, a work item, a vent, a delivered
 webhook letter, a schedule, and a workspace link.
 
-- A move from the reference to this daemon is the supported path. The scenario
-  finishes the checklist, then verifies the carried data and runs a cell and a
-  turn on the target.
-- A move from this daemon to the reference must be refused cleanly. The scenario
-  adds a column to `sessions` first so the refusal does not depend on how far
-  the pin lags. Because the reference predates `POST /transfers/check`, the
-  preflight must still offer the move, and the move must then fail at staging
-  with `transfer_target_older` and the reference's detail, leaving no receipt or
-  staging directory there. The scenario then checks for no session on the
-  reference, and verifies that the source session keeps its schedule and accepts
-  input. `move_test.py` covers the check against a target of this build.
+A move from the reference to this daemon is the supported path. The scenario
+finishes the checklist, then verifies the carried data and runs a cell and a
+turn on the target. A move to an older target across a schema change must be
+refused; the target's column check is tested in process by
+[move_preflight_test](../apps/albedo/test/albedo/transfer/move_preflight_test.gleam)
+and `transfer_check_test`.
 
 The rules these scenarios check are in
 [moves between versions](workspaces.md#moves-between-versions).

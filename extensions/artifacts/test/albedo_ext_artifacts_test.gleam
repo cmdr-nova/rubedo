@@ -6,12 +6,14 @@
 //// page's own bytes. Both are pure functions over generated paths and
 //// pages.
 
+import albedo_clock
 import albedo_ext_artifacts/extension
 import albedo_ext_artifacts/frame
 import albedo_ext_artifacts/generated/sql/ledger_sql
 import albedo_ext_artifacts/ledger
 import albedo_ext_artifacts/rpc
 import albedo_ext_artifacts/service
+import albedo_process/parallel
 import albedo_property
 import albedo_sdk/command
 import albedo_sdk/core_tables
@@ -412,6 +414,48 @@ fn body_text(resp: response.Response(mist.ResponseData)) -> String {
   text
 }
 
+/// The host context of a cell in session `sess-1`.
+fn rpc_context(daemon: sdk_extension.Daemon) -> host.Context {
+  host.Context(
+    inbox: daemon.inbox,
+    letters: mail.Letters(
+      owed_requesters: fn(_, _) { Error("unused") },
+      owes_reply: fn(_, _, _) { Error("unused") },
+      crossed: fn(_, _, _) { Error("unused") },
+      open_json: fn(_, _) { Error("unused") },
+    ),
+    session: "sess-1",
+    workspace: "/tmp/ws",
+    searches: [],
+    worktrees: worktree.Worktrees(
+      create: fn(_, _) { Error("unused") },
+      create_for_agent: fn(_, _, _, _) { Error("unused") },
+      attach_session: fn(_, _, _) { Error("unused") },
+      get: fn(_, _, _) { Error("unused") },
+      for_session: fn(_, _, _) { None },
+      list: fn(_, _, _, _) { Error("unused") },
+      remove: fn(_, _, _, _) { Error("unused") },
+      running_occupant: fn(_, _) { None },
+      for_sessions: fn(_, _) { dict.new() },
+    ),
+    imagegens: [],
+    progress: fn(_) { Nil },
+    read_shell_output: fn(_, _, _) { Error("unused") },
+    send_mail: fn(_, _, _) { Error("unused") },
+    ask_moved: fn(_, _, _) { Error("unused") },
+    correspondents: fn(_, _) { Error("unused") },
+    session_state: daemon.session_state("sess-1"),
+    control: fn(_) { Error("unused") },
+    stage_media: fn(_, _) { Error("unused") },
+    kernel_resources: kernel.Resources(recorded: fn(_) { Error("unused") }),
+    origins: worktree.no_origins(),
+    peers: peers.empty(),
+    invalidate: push_invalidation,
+    storage: daemon.storage,
+    intake_port: fn() { Error(Nil) },
+  )
+}
+
 pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
   reset_invalidations()
   let assert Ok(ledger_store) =
@@ -432,45 +476,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
     |> string.lowercase
   let assert Ok(_) = ledger.put(daemon.storage, hash, html)
   let assert Ok(_) = ledger.put(daemon.storage, data_hash, data)
-  let ctx =
-    host.Context(
-      inbox: daemon.inbox,
-      letters: mail.Letters(
-        owed_requesters: fn(_, _) { Error("unused") },
-        owes_reply: fn(_, _, _) { Error("unused") },
-        crossed: fn(_, _, _) { Error("unused") },
-        open_json: fn(_, _) { Error("unused") },
-      ),
-      session: "sess-1",
-      workspace: "/tmp/ws",
-      searches: [],
-      worktrees: worktree.Worktrees(
-        create: fn(_, _) { Error("unused") },
-        create_for_agent: fn(_, _, _, _) { Error("unused") },
-        attach_session: fn(_, _, _) { Error("unused") },
-        get: fn(_, _, _) { Error("unused") },
-        for_session: fn(_, _, _) { None },
-        list: fn(_, _, _, _) { Error("unused") },
-        remove: fn(_, _, _, _) { Error("unused") },
-        running_occupant: fn(_, _) { None },
-        for_sessions: fn(_, _) { dict.new() },
-      ),
-      imagegens: [],
-      progress: fn(_) { Nil },
-      read_shell_output: fn(_, _, _) { Error("unused") },
-      send_mail: fn(_, _, _) { Error("unused") },
-      ask_moved: fn(_, _, _) { Error("unused") },
-      correspondents: fn(_, _) { Error("unused") },
-      session_state: daemon.session_state("sess-1"),
-      control: fn(_) { Error("unused") },
-      stage_media: fn(_, _) { Error("unused") },
-      kernel_resources: kernel.Resources(recorded: fn(_) { Error("unused") }),
-      origins: worktree.no_origins(),
-      peers: peers.empty(),
-      invalidate: push_invalidation,
-      storage: daemon.storage,
-      intake_port: fn() { Error(Nil) },
-    )
+  let ctx = rpc_context(daemon)
   let args =
     dynamic.properties([
       #(dynamic.string("title"), dynamic.string("demo")),
@@ -687,5 +693,135 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
   assert del_resp.status == 204
   assert list.length(take_invalidations()) == 1
 
+  assert store.close(ledger_store) == Ok(Nil)
+}
+
+/// Saves `files` as a new artifact (`id` None) or a new version of `id`, as
+/// the Python module does after uploading them, and returns the id.
+fn save_files(
+  daemon: sdk_extension.Daemon,
+  id: Option(String),
+  files: List(#(String, String)),
+) -> String {
+  let manifest =
+    list.map(files, fn(file) {
+      let data = <<{ file.1 }:utf8>>
+      let hash =
+        crypto.hash(crypto.Sha256, data)
+        |> bit_array.base16_encode
+        |> string.lowercase
+      let assert Ok(_) = ledger.put(daemon.storage, hash, data)
+      dynamic.properties([
+        #(dynamic.string("path"), dynamic.string(file.0)),
+        #(dynamic.string("hash"), dynamic.string(hash)),
+        #(dynamic.string("size"), dynamic.int(bit_array.byte_size(data))),
+      ])
+    })
+  let named = case id {
+    Some(id) -> [#(dynamic.string("id"), dynamic.string(id))]
+    None -> [
+      #(dynamic.string("title"), dynamic.string("counter")),
+      #(dynamic.string("entry"), dynamic.string("index.html")),
+    ]
+  }
+  let args =
+    dynamic.properties([
+      #(dynamic.string("files"), dynamic.list(manifest)),
+      ..named
+    ])
+  let assert Ok(saved) = rpc.handle(rpc_context(daemon), "artifacts.save", args)
+  let assert Ok(#(_, after_id)) =
+    string.split_once(json.to_string(saved), "\"id\":\"")
+  let assert Ok(#(saved_id, _)) = string.split_once(after_id, "\"")
+  saved_id
+}
+
+fn get(
+  daemon: sdk_extension.Daemon,
+  path: List(String),
+  query: List(#(String, String)),
+  headers: List(#(String, String)),
+) -> response.Response(mist.ResponseData) {
+  let req =
+    list.fold(
+      headers,
+      request.new()
+        |> request.set_method(http.Get)
+        |> request.set_query(query)
+        |> request.set_body(<<>>),
+      fn(req, header) { request.set_header(req, header.0, header.1) },
+    )
+  http_api.dispatch(service.routes(daemon), daemon, path, req)
+}
+
+/// `latest/` names whatever the newest version holds, so its files are
+/// revalidated while a numbered version's keep for good; a tab asking for a
+/// version past the one it shows is answered once the agent saves one, and at
+/// once when one exists already; a file a browser cannot put in a path is
+/// read by name.
+pub fn latest_follows_the_newest_version_test() -> Nil {
+  reset_invalidations()
+  let assert Ok(ledger_store) =
+    store.start(":memory:", ledger_sql.initialise_schema, dummy_tables())
+  let daemon = test_daemon(ledger_store)
+  let id =
+    save_files(daemon, None, [#("index.html", "<p>one</p>"), #("app.js", "1")])
+  let assert Ok(found) = ledger.get(daemon.storage, id)
+  let cap = id <> "." <> found.key
+  let latest = get(daemon, ["frame", cap, "latest", "app.js"], [], [])
+  assert #(latest.status, body_text(latest)) == #(200, "1")
+  assert response.get_header(latest, "cache-control") == Ok("no-cache")
+  let assert Ok(etag) = response.get_header(latest, "etag")
+  let fresh =
+    get(daemon, ["frame", cap, "latest", "app.js"], [], [
+      #("if-none-match", etag),
+    ])
+  assert fresh.status == 304
+  let pinned = get(daemon, ["frame", cap, "1", "app.js"], [], [])
+  let assert Ok(cache) = response.get_header(pinned, "cache-control")
+  assert string.contains(cache, "immutable")
+  let bare = get(daemon, ["frame", cap, "latest"], [], [])
+  assert #(bare.status, response.get_header(bare, "location"))
+    == #(302, Ok("latest/"))
+
+  let version = ["frame", cap, "1", ".albedo", "version"]
+  let started = albedo_clock.monotonic_ms()
+  let assert [Ok(waited), Ok(_)] =
+    parallel.map([True, False], 2, fn(waiter) {
+      case waiter {
+        True -> Ok(body_text(get(daemon, version, [#("after", "1")], [])))
+        False -> {
+          albedo_clock.sleep(300)
+          Ok(
+            save_files(daemon, Some(id), [
+              #("index.html", "<p>two</p>"),
+              #("app.js", "2"),
+            ]),
+          )
+        }
+      }
+    })
+  assert waited == "{\"version\":2}"
+  assert albedo_clock.monotonic_ms() - started < 10_000
+  assert body_text(get(daemon, version, [#("after", "1")], []))
+    == "{\"version\":2}"
+  assert body_text(get(daemon, ["frame", cap, "latest", "app.js"], [], []))
+    == "2"
+  assert body_text(get(daemon, ["frame", cap, "1", "app.js"], [], [])) == "1"
+
+  let odd = "50% off/a?b#c.txt"
+  let _ =
+    save_files(daemon, Some(id), [#("index.html", "<p>3</p>"), #(odd, "odd")])
+  let named =
+    get(daemon, ["frame", cap, "3", ".albedo", "file"], [#("name", odd)], [])
+  assert #(named.status, body_text(named)) == #(200, "odd")
+  let missing =
+    get(
+      daemon,
+      ["frame", cap, "3", ".albedo", "file"],
+      [#("name", "app.js")],
+      [],
+    )
+  assert missing.status == 404
   assert store.close(ledger_store) == Ok(Nil)
 }

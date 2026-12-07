@@ -474,9 +474,12 @@ references left pointing to the retired table by older upgrades. The webhooks
 posts inbox letters for deliveries that waited from before the inbox.
 
 [`downgrade_test.py`](../e2e/downgrade_test.py) opens a home this checkout
-upgraded with the [reference build](testing.md#mixed-version-moves). It also
-starts this checkout on a home that records an unknown breaking migration and
-checks the CLI's message and that the database is unchanged.
+upgraded with the [reference build](testing.md#mixed-version-moves).
+[`migration_test.gleam`](../apps/albedo/test/albedo/storage/migration_test.gleam)
+checks that a home recording an unknown breaking migration is found without
+writing to it, and
+[`refusal_test.go`](../cli/internal/localdaemon/refusal_test.go) checks the
+CLI's message.
 
 ## Foreign-key indexes
 
@@ -486,7 +489,7 @@ composite key, the index prefix must contain all child columns. An
 
 Deletion looks up referencing child rows. Without an index, that lookup scans
 the child table for each deleted parent row and can block the store writer.
-[`test_every_foreign_key_column_is_indexed`](../e2e/session_delete_test.py)
+[`every_foreign_key_leads_an_index_test`](../apps/albedo/test/albedo/storage/foreign_key_index_test.gleam)
 checks this invariant across the schema. Preserve it when adding or changing
 extension tables as well as core tables. A table keyed by session declares
 `ON DELETE CASCADE` on that key, so its index also serves session deletion. See
@@ -583,9 +586,11 @@ and
 copy that store back to the layout a release before each upgrade left, run the
 upgrade, and run it again to verify that the second run changes nothing.
 
-[e2e/migrations_test.py](../e2e/migrations_test.py) keeps the scenarios that
-need the assembled daemon, covering startup's order before routes serve, image
-payloads older than the reference build, and the preferences files import.
+[migration_test](../apps/albedo/test/albedo/storage/migration_test.gleam) runs
+installed extensions' migrations in their phases, including those of extensions
+installed but disabled, and
+[image_store_test](../apps/albedo/test/albedo/storage/image_store_test.gleam)
+moves image payloads older than the reference build.
 
 ## Related pages
 

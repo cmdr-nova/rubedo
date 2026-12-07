@@ -18,6 +18,7 @@ import gleam/http/request
 import gleam/http/response
 import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
@@ -616,4 +617,49 @@ pub fn an_exact_route_outranks_a_rest_that_matches_nothing_test() -> Nil {
     assert refused([prefix]) == #(405, Ok("GET"))
     assert refused([prefix, tail]) == #(405, Ok("POST"))
   })
+}
+
+/// The scheme of `Authorization: Bearer <token>` compares without case and
+/// one or more spaces follow it (RFC 9110 section 11.1); the token compares
+/// exactly. Found by e2e/events_test.py, where `bearer <token>` was refused.
+pub fn bearer_reads_any_scheme_case_and_spacing_test() -> Nil {
+  let token =
+    qcheck.non_empty_string_from(qcheck.alphanumeric_ascii_codepoint())
+  let gen =
+    qcheck.tuple3(
+      token,
+      qcheck.fixed_length_list_from(qcheck.bool(), 6),
+      qcheck.bounded_int(1, 3),
+    )
+  albedo_property.run(60, gen, fn(input) {
+    let #(token, upper, spaces) = input
+    let scheme =
+      list.map2(string.to_graphemes("bearer"), upper, fn(letter, upper) {
+        case upper {
+          True -> string.uppercase(letter)
+          False -> letter
+        }
+      })
+      |> string.concat
+    let with = fn(value) {
+      make_request(http.Get) |> request.set_header("authorization", value)
+    }
+    assert http_api.bearer(with(scheme <> string.repeat(" ", spaces) <> token))
+      == Ok(token)
+    assert http_api.bearer(with(token)) == Error(Nil)
+    assert http_api.bearer(with("Basic " <> token)) == Error(Nil)
+    assert http_api.bearer(with(scheme <> "x " <> token)) == Error(Nil)
+  })
+  assert http_api.bearer(make_request(http.Get)) == Error(Nil)
+  assert http_api.bearer(
+      make_request(http.Get) |> request.set_header("authorization", "Bearer"),
+    )
+    == Error(Nil)
+}
+
+pub fn a_lowercase_bearer_scheme_authenticates_test() -> Nil {
+  let req =
+    make_request(http.Get)
+    |> request.set_header("authorization", "bearer 5256c3dd")
+  assert http_api.bearer(req) == Ok("5256c3dd")
 }

@@ -1,22 +1,47 @@
-%% Stop the daemon dead right after a named commit returns, so a test can
-%% check what a crash at that exact point keeps.
+%% Stop the daemon dead at a named point, so a test can check what a crash
+%% there keeps.
 -module(albedo_crash_probe).
--export([arm/3]).
+-export([arm/4, missing/1]).
 
 %% Halts the VM, without flushing or closing anything, the Nth time
-%% Module:Function returns {ok, _}: what a kill -9 at that point leaves.
-arm(Module, Function, Nth) ->
-    Tracer = spawn(fun() -> wait(Module, Function, Nth) end),
+%% Module:Function is called (When = call) or returns {ok, _} (When =
+%% return): what a kill -9 at that point leaves. Trace messages arrive
+%% asynchronously, so a call point halts as the call starts, not before
+%% its first instruction.
+arm(Module, Function, Nth, When) ->
+    Tracer = spawn(fun() -> wait(Module, Function, Nth, When) end),
     erlang:trace(all, true, [call, {tracer, Tracer}]),
-    erlang:trace_pattern({Module, Function, '_'}, [{'_', [], [{return_trace}]}], [local]),
+    Actions =
+        case When of
+            return -> [{return_trace}];
+            call -> []
+        end,
+    erlang:trace_pattern({Module, Function, '_'}, [{'_', [], Actions}], [local]),
     <<"armed">>.
 
-wait(Module, Function, Nth) ->
+%% The {Module, Function} points that name no function, as text: a renamed
+%% point would never fire, and its cases would only crash at rest.
+missing(Points) ->
+    Gone = [
+        io_lib:format("~p:~p ", [Module, Function])
+     || {Module, Function} <- Points,
+        not lists:keymember(Function, 1, Module:module_info(functions))
+    ],
+    iolist_to_binary(Gone).
+
+wait(Module, Function, Nth, When) ->
     receive
-        {trace, _, return_from, {Module, Function, _}, {ok, _}} when Nth =< 1 ->
-            erlang:halt(137, [{flush, false}]);
-        {trace, _, return_from, {Module, Function, _}, {ok, _}} ->
-            wait(Module, Function, Nth - 1);
-        _ ->
-            wait(Module, Function, Nth)
+        Message ->
+            case hit(Message, Module, Function, When) of
+                true when Nth =< 1 -> erlang:halt(137, [{flush, false}]);
+                true -> wait(Module, Function, Nth - 1, When);
+                false -> wait(Module, Function, Nth, When)
+            end
     end.
+
+hit({trace, _, call, {Module, Function, _}}, Module, Function, call) ->
+    true;
+hit({trace, _, return_from, {Module, Function, _}, {ok, _}}, Module, Function, return) ->
+    true;
+hit(_, _, _, _) ->
+    false.

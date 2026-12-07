@@ -1,5 +1,5 @@
-//// The cua end-to-end scenarios (`e2e/cua_test.py`) cover the extension
-//// through a daemon.
+//// The extension only declares the kernel's cua binding, which
+//// test/harness/cua_plugin_test.py drives against a fake cua-driver.
 
 import gleeunit
 

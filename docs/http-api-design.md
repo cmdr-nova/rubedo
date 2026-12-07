@@ -106,7 +106,11 @@ daemon. This protocol has no user accounts, tenant isolation, or session ACLs,
 and provider OAuth accounts are model-provider credentials rather than daemon
 identities. Browser `OPTIONS` preflights are the exception to presenting a
 bearer token. They return only allowed request metadata and cannot read or
-mutate resources.
+mutate resources. The scheme name compares without case and one or more spaces
+may follow it, as
+[RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-11.1) allows,
+while the token compares exactly. A token in the query string authenticates
+nothing.
 
 The default listener remains loopback. Connections across an untrusted network
 require HTTPS or an encrypted tunnel. Tokens never appear in URLs, response
@@ -117,8 +121,12 @@ header, because native `EventSource` does not expose arbitrary request headers.
 [The SSE specification](https://html.spec.whatwg.org/multipage/server-sent-events.html#the-eventsource-interface)
 defines its constructor and stream format.
 
-Browser access uses an operator-configured list of exact allowed origins. The
-daemon validates `Origin` before routing or reading a body. Allowed preflights
+Browser access uses an operator-configured list of exact allowed origins, which
+the daemon reads at startup from the comma-separated `ALBEDO_HTTP_ORIGINS`. An
+origin matches only byte for byte, so one that differs in case, scheme, port, or
+a trailing slash is refused, as is a request with more than one `Origin`. The
+daemon validates `Origin` before routing or reading a body, so a refused origin
+gets 403 before any authentication or handshake check. Allowed preflights
 advertise the supported method and headers, including `Authorization`,
 `Content-Type`, `If-Match`, and `If-None-Match`. Responses vary by `Origin` and
 expose `ETag`, `Location`, and `Retry-After`. There are no authentication
@@ -126,9 +134,17 @@ cookies or wildcard origins, and origin approval does not replace the bearer
 check. That behavior follows the
 [Fetch CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol).
 
-The daemon validates the requested host against its listener and configured
-public addresses. A supplied origin or host never grants additional permission.
-Optional extension intake routes declare their own authentication policy.
+The WebSocket routes, `GET /events` and `GET /terminals/{terminal_id}`, upgrade
+only an
+[RFC 6455 opening handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-4.2.1):
+`Upgrade: websocket` and a `Connection` that lists `Upgrade` (both without
+case), `Sec-WebSocket-Version: 13`, and a `Sec-WebSocket-Key` that is base64 of
+16 bytes. Any other request to them gets 400 and is never upgraded.
+
+The daemon does not check the `Host` value beyond requiring exactly one; the
+bearer token and the exact origin rule above are what admit a request. A
+supplied origin or host never grants additional permission. Optional extension
+intake routes declare their own authentication policy.
 
 ### Encoding, limits, and pagination
 
@@ -371,8 +387,10 @@ and explicitly reload them. Global services use new desired settings on
 subsequent requests.
 
 The exact group and mutation envelopes remain in OpenAPI. The
-[settings tests](../e2e/settings_test.py) exercise conditional edits, secret
-retention and removal, candidate validation failure, and persistence failure.
+[settings model test](../apps/albedo/test/albedo/settings/settings_model_test.gleam)
+exercises conditional edits, secret retention and removal, refused candidates,
+and persistence failure, and [settings_test.py](../e2e/settings_test.py) checks
+how a save reaches loaded sessions.
 
 ### Usage totals
 
@@ -790,17 +808,17 @@ requirements.
 
 These are examples of checked behavior, not an exhaustive coverage claim:
 
-| Behavior                                                                                                                                                                                                      | Evidence                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| An ordinary HTTP consumer creates a session, admits input, reconnects, and reads history.                                                                                                                     | [`http_consumer_test.py`](../e2e/http_consumer_test.py).                                                                                               |
-| An input ID names one intent. A repeat replays its receipt, another intent returns `id_conflict`, a refused write leaves no receipt or queue row, and cancellation and retention change only intended data.   | [`operations_ledger_test.gleam`](../apps/albedo/test/albedo/storage/operations_ledger_test.gleam).                                                     |
-| Identified input keeps its intent, queue decision, and delivery state across a session's turns and a daemon restart.                                                                                          | [`operations_test.py`](../e2e/operations_test.py) and [`operations_lifecycle_test.py`](../e2e/operations_lifecycle_test.py).                           |
-| A current cursor replays later events in order, a replaced actor's or evicted cursor resets onto durable history, a reset that cannot read history hands out no cursor, and a crashed daemon's cursor resets. | [`stream_replay_test.gleam`](../apps/albedo/test/albedo/session/stream_replay_test.gleam) and [`stream_replay_test.py`](../e2e/stream_replay_test.py). |
-| Collection queues hold at most 256 events and 1 MiB, overflow then close, wake once per rearm, and admit an invalidated session before the refresh.                                                           | [`bus_queues_test.gleam`](../apps/albedo/test/albedo/observation/bus_queues_test.gleam).                                                               |
-| A reader that stops reading blocks neither the turn nor other readers, and its reconnect resets onto durable history.                                                                                         | [`stream_pressure_test.py`](../e2e/stream_pressure_test.py).                                                                                           |
-| Unicode preview offsets and interleaved tool identities stay consistent with durable arguments.                                                                                                               | [`tool_progress_test.py`](../e2e/tool_progress_test.py).                                                                                               |
-| Conditional settings edits preserve secrets, and a blocked committed recovery reports failure until recovery can finish.                                                                                      | [`settings_test.py`](../e2e/settings_test.py). This does not establish coverage of every storage crash point.                                          |
-| Shell command retries and side-question continuation preserve identity without replaying external effects.                                                                                                    | [`shell_commands_test.py`](../e2e/shell_commands_test.py) and [`side_questions_test.py`](../e2e/side_questions_test.py).                               |
+| Behavior                                                                                                                                                                                                                                                                                                                                                               | Evidence                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An ordinary HTTP consumer creates a session, admits input, reconnects, and reads history.                                                                                                                                                                                                                                                                              | [`http_consumer_test.py`](../e2e/http_consumer_test.py).                                                                                                             |
+| An input ID names one intent. A repeat replays its receipt, another intent returns `id_conflict`, a refused write leaves no receipt or queue row, and cancellation and retention change only intended data.                                                                                                                                                            | [`operations_ledger_test.gleam`](../apps/albedo/test/albedo/storage/operations_ledger_test.gleam).                                                                   |
+| Identified input keeps its intent, queue decision, and delivery state across a session's turns and a daemon restart.                                                                                                                                                                                                                                                   | [`held_input_test.gleam`](../apps/albedo/test/albedo/session/held_input_test.gleam) and [`crash_durability_test.py`](../e2e/crash_durability_test.py).               |
+| A current cursor replays later events in order, a replaced actor's or evicted cursor resets onto durable history, a reset that cannot read history hands out no cursor, and across generated reconnects, live readers and crash or graceful restarts, a client's rebuilt transcript equals durable history while a previous process's or foreign cursor always resets. | [`stream_replay_test.gleam`](../apps/albedo/test/albedo/session/stream_replay_test.gleam) and [`stream_replay_test.py`](../e2e/stream_replay_test.py).               |
+| Collection queues hold at most 256 events and 1 MiB, overflow then close, wake once per rearm, and admit an invalidated session before the refresh.                                                                                                                                                                                                                    | [`bus_queues_test.gleam`](../apps/albedo/test/albedo/observation/bus_queues_test.gleam).                                                                             |
+| A reader that stops reading blocks neither the turn nor other readers, and its reconnect resets onto durable history.                                                                                                                                                                                                                                                  | [`stream_pressure_test.py`](../e2e/stream_pressure_test.py).                                                                                                         |
+| Unicode preview offsets and interleaved tool identities stay consistent with durable arguments.                                                                                                                                                                                                                                                                        | [`tool_progress_test.gleam`](../apps/albedo/test/albedo/observation/tool_progress_test.gleam).                                                                       |
+| Conditional settings edits preserve secrets, and a blocked committed recovery reports failure until recovery can finish.                                                                                                                                                                                                                                               | [`settings_test.py`](../e2e/settings_test.py). This does not establish coverage of every storage crash point.                                                        |
+| Shell command retries and side-question continuation preserve identity without replaying external effects.                                                                                                                                                                                                                                                             | [`shell_commands_test.py`](../e2e/shell_commands_test.py) and [`side_question_model_test.gleam`](../apps/albedo/test/albedo/session/side_question_model_test.gleam). |
 
 Controlled [session stream tests](../cli/internal/daemon/session_stream_test.go)
 cover malformed batches and callback failure before cursor commit. The

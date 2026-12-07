@@ -101,8 +101,17 @@ pub fn parse_headers(
     Ok(BinaryData(HttpHeader(_, _field, field, value), rest)) -> {
       let field = from_header(field)
       let assert Ok(value) = bit_array.to_string(value)
-      headers
-      |> dict.insert(field, value)
+      // albedo: a repeated field's lines combine in order, separated by
+      // commas (RFC 9110 section 5.3), so a caller sees every line instead of
+      // only the last. Two Content-Length lines then read as a list the
+      // daemon refuses as ambiguous framing, and two Host lines as a value
+      // `parse_request` refuses (RFC 9112 sections 6.3 and 3.2).
+      dict.upsert(headers, field, fn(previous) {
+        case previous {
+          option.Some(previous) -> previous <> ", " <> value
+          option.None -> value
+        }
+      })
       |> parse_headers(rest, socket, transport, _)
     }
     Ok(EndOfHeaders(rest)) -> Ok(#(headers, rest))
@@ -319,10 +328,16 @@ pub fn parse_request(
         transport.Ssl(..) -> http.Https
         transport.Tcp(..) -> http.Http
       }
-      use host_header <- result.try(
-        dict.get(headers, "host")
-        |> result.replace_error(NoHostHeader),
-      )
+      // albedo: a repeated Host combined into a list is refused like a
+      // missing one, with a 400 (RFC 9112 section 3.2).
+      use host_header <- result.try(case dict.get(headers, "host") {
+        Ok(host) ->
+          case string.contains(host, ",") {
+            True -> Error(NoHostHeader)
+            False -> Ok(host)
+          }
+        Error(Nil) -> Error(NoHostHeader)
+      })
       let #(hostname, port) =
         host_header
         |> string.split_once(":")
@@ -484,20 +499,46 @@ fn parse_websocket_key(key: String) -> String {
   |> base64_encode
 }
 
+/// albedo: the Sec-WebSocket-Key of an RFC 6455 opening handshake: a GET
+/// whose Upgrade is "websocket" and whose Connection lists "Upgrade" (both
+/// without case), version 13, and a key that is base64 of 16 bytes.
+fn opening_handshake_key(req: Request(body)) -> Result(String, Nil) {
+  let header = fn(name) {
+    request.get_header(req, name) |> result.map(string.trim)
+  }
+  use upgrade <- result.try(header("upgrade"))
+  use connection <- result.try(header("connection"))
+  use version <- result.try(header("sec-websocket-version"))
+  use key <- result.try(header("sec-websocket-key"))
+  let upgrades =
+    string.split(connection, ",")
+    |> list.any(fn(option) {
+      string.lowercase(string.trim(option)) == "upgrade"
+    })
+  let nonce = case string.length(key) == 24 && string.ends_with(key, "==") {
+    True -> bit_array.base64_decode(key) |> result.map(bit_array.byte_size)
+    False -> Error(Nil)
+  }
+  case
+    req.method == http.Get
+    && string.lowercase(upgrade) == "websocket"
+    && upgrades
+    && version == "13"
+    && nonce == Ok(16)
+  {
+    True -> Ok(key)
+    False -> Error(Nil)
+  }
+}
+
 pub fn upgrade_socket(
   req: Request(Connection),
   extensions: List(String),
 ) -> Result(Response(BytesTree), Request(Connection)) {
-  use _upgrade <- result.try(
-    request.get_header(req, "upgrade")
-    |> result.replace_error(req),
-  )
+  // albedo: refuse a request that is not an RFC 6455 opening handshake
+  // (section 4.2.1) instead of upgrading any request that names the headers.
   use key <- result.try(
-    request.get_header(req, "sec-websocket-key")
-    |> result.replace_error(req),
-  )
-  use _version <- result.try(
-    request.get_header(req, "sec-websocket-version")
+    opening_handshake_key(req)
     |> result.replace_error(req),
   )
 

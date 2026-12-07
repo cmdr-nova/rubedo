@@ -5,8 +5,7 @@
 //// older rows put back, written as raw terms rather than by current code.
 //// Each upgrade must rewrite what it promises, once: a second run changes
 //// nothing. These were end-to-end restarts; the upgrade is the same function
-//// startup calls. The scenarios left in e2e/migrations_test.py need the
-//// assembled daemon.
+//// startup calls.
 
 import albedo/history/conversation
 import albedo/session/registry

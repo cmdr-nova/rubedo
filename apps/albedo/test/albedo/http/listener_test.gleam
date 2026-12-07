@@ -1,6 +1,7 @@
 /// A slow first start and a bounded restart are timing races E2E cannot
 /// set up on demand.
 import albedo/http/listener
+import albedo/lifecycle/server
 import albedo_clock
 import albedo_property
 import gleam/bit_array
@@ -12,6 +13,7 @@ import gleam/erlang/process
 import gleam/http/request
 import gleam/http/response
 import gleam/list
+import gleam/option.{None}
 import gleam/otp/actor
 import gleam/otp/static_supervisor
 import gleam/result
@@ -253,6 +255,165 @@ pub fn a_killed_listener_comes_back_on_its_port_test_() -> albedo_property.Timed
   assert second != first
   let assert Ok(answer) = request_once(port)
   assert string.starts_with(bit_string(answer), "HTTP/1.1 200")
+}
+
+/// Upgrades an opening handshake at any path but /origin, which answers
+/// with the Origin it read.
+fn upgrade_or_origin(
+  req: request.Request(mist.Connection),
+) -> response.Response(mist.ResponseData) {
+  case request.path_segments(req) {
+    ["origin"] ->
+      response.new(200)
+      |> response.set_body(
+        mist.Bytes(bytes_tree.from_string(
+          request.get_header(req, "origin") |> result.unwrap(""),
+        )),
+      )
+    _ ->
+      mist.websocket(
+        req,
+        fn(state, _, _) { mist.continue(state) },
+        fn(_) { #(Nil, None) },
+        fn(_) { Nil },
+      )
+  }
+}
+
+/// One request's response head and body on a fresh connection.
+fn exchange(port: Int, request: String) -> String {
+  let assert Ok(socket) = connect(port)
+  let _ = tcp_send(socket, bit_array.from_string(request))
+  let answer = tcp_recv(socket, 0, 5000) |> result.map(bit_string)
+  let _ = tcp_close(socket)
+  result.unwrap(answer, "")
+}
+
+fn handshake(version: String) -> String {
+  "GET / HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\n"
+  <> "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+  <> "sec-websocket-version: "
+  <> version
+  <> "\r\n\r\n"
+}
+
+/// Shrunk by e2e/events_test.py's handshake property: stock mist upgraded
+/// any request naming the Upgrade, key and version headers, whatever they
+/// held, so version 8 got a 101 (vendor/mist/ALBEDO.md).
+pub fn a_websocket_handshake_with_another_version_is_refused_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let port = free_port()
+  let assert Ok(started) =
+    mist.new(upgrade_or_origin)
+    |> mist.bind("127.0.0.1")
+    |> mist.port(port)
+    |> mist.after_start(fn(_, _, _) { Nil })
+    |> mist.start
+  process.unlink(started.pid)
+  let upgraded = exchange(port, handshake("13"))
+  assert string.starts_with(upgraded, "HTTP/1.1 101")
+  // RFC 6455 section 1.3's worked example.
+  assert string.contains(
+    string.lowercase(upgraded),
+    "sec-websocket-accept: s3pplmbitxaq9kygzzhzrbk+xoo=",
+  )
+  assert string.starts_with(exchange(port, handshake("8")), "HTTP/1.1 400")
+  process.kill(started.pid)
+}
+
+/// Shrunk by e2e/events_test.py's handshake property: stock mist kept only
+/// the last line of a repeated field, so a request with a foreign and an
+/// allowed Origin reached the daemon as the allowed one.
+pub fn repeated_field_lines_reach_the_handler_combined_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let port = free_port()
+  let assert Ok(started) =
+    mist.new(upgrade_or_origin)
+    |> mist.bind("127.0.0.1")
+    |> mist.port(port)
+    |> mist.after_start(fn(_, _, _) { Nil })
+    |> mist.start
+  process.unlink(started.pid)
+  let answer =
+    exchange(
+      port,
+      "GET /origin HTTP/1.1\r\nhost: x\r\norigin: https://evil.example\r\n"
+        <> "origin: https://app.example\r\n\r\n",
+    )
+  assert string.ends_with(
+    answer,
+    "\r\n\r\nhttps://evil.example, https://app.example",
+  )
+  process.kill(started.pid)
+}
+
+/// Answers 200, or the refusal `server.body_length` gives the request's
+/// framing.
+fn framing(
+  req: request.Request(mist.Connection),
+) -> response.Response(mist.ResponseData) {
+  let status = case
+    server.body_length(req.headers, 1000, fn(status, _, _) { status })
+  {
+    Ok(_) -> 200
+    Error(status) -> status
+  }
+  response.new(status)
+  |> response.set_body(mist.Bytes(bytes_tree.from_string("")))
+}
+
+/// Shrunk by e2e/daemon_test.py's framing property: stock mist kept only the
+/// last of two Content-Length lines, so the daemon read a body of either
+/// length instead of refusing ambiguous framing, and kept the last of two
+/// Host lines, which RFC 9112 section 3.2 refuses (vendor/mist/ALBEDO.md).
+pub fn repeated_length_and_host_lines_are_refused_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let port = free_port()
+  let assert Ok(started) =
+    mist.new(framing)
+    |> mist.bind("127.0.0.1")
+    |> mist.port(port)
+    |> mist.after_start(fn(_, _, _) { Nil })
+    |> mist.start
+  process.unlink(started.pid)
+  let lengths =
+    "GET / HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\n"
+    <> "content-length: 0\r\n\r\n"
+  assert string.starts_with(exchange(port, lengths), "HTTP/1.1 400")
+  let hosts = "GET / HTTP/1.1\r\nhost: x\r\nhost: x\r\n\r\n"
+  assert string.starts_with(exchange(port, hosts), "HTTP/1.1 400")
+  assert string.starts_with(
+    exchange(port, "GET / HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\n\r\n"),
+    "HTTP/1.1 200",
+  )
+  process.kill(started.pid)
+}
+
+/// Shrunk by e2e/daemon_test.py's framing property: stock mist kept a
+/// connection open after a request that said `Connection: close` until its
+/// idle time ran out (RFC 9112 section 9.6).
+pub fn a_request_that_says_close_closes_the_connection_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let port = free_port()
+  let assert Ok(started) =
+    mist.new(hello)
+    |> mist.bind("127.0.0.1")
+    |> mist.port(port)
+    |> mist.after_start(fn(_, _, _) { Nil })
+    |> mist.start
+  process.unlink(started.pid)
+  let assert Ok(socket) = connect(port)
+  let _ =
+    tcp_send(socket, <<
+      "GET / HTTP/1.1\r\nhost: x\r\nconnection: keep-alive, Close\r\n\r\n":utf8,
+    >>)
+  let assert Ok(answer) = tcp_recv(socket, 0, 5000)
+  assert string.starts_with(bit_string(answer), "HTTP/1.1 200")
+  // Well inside mist's 10 s idle time.
+  assert tcp_recv(socket, 0, 5000)
+    == Error(atom.to_dynamic(atom.create("closed")))
+  let _ = tcp_close(socket)
+  process.kill(started.pid)
 }
 
 fn bit_string(bits: BitArray) -> String {

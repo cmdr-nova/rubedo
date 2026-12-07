@@ -145,7 +145,7 @@ fn with_scratch_home(run: fn(String) -> a) -> a {
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce_charlist(value: Dynamic) -> Charlist
 
-fn start_http_server(
+pub fn start_http_server(
   handler: fn(String, String) -> #(Int, String),
 ) -> #(String, fn() -> Nil) {
   let assert Ok(listener) =

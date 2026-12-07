@@ -177,6 +177,12 @@ package's name, so the module `albedo_process/memo` compiles to the atom
   elements, and returns the quality of a media type or content coding.
   [`albedo_web/etag`](../packages/albedo_web/src/albedo_web/etag.gleam) builds
   strong entity tags.
+  [`albedo_web/byte_range`](../packages/albedo_web/src/albedo_web/byte_range.gleam)
+  selects the one byte range a `Range` header asks for, or reports that the
+  header is ignorable or unsatisfiable. It ignores a header with more than one
+  range rather than answering `multipart/byteranges`. The history image route in
+  [http_transcript.gleam](../apps/albedo/src/albedo/http/http_transcript.gleam)
+  serves clips through it.
 
 ### Test support
 

@@ -1,5 +1,6 @@
-//// The browser end-to-end scenarios (`e2e/browser_test.py`) drive the
-//// extension's Python module through a daemon.
+//// The extension's Python module is tested against a real Chrome in
+//// test/harness/browser_test.py, and its view through the daemon in
+//// e2e/browser_view_test.py.
 
 import gleeunit
 

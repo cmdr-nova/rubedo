@@ -1,10 +1,16 @@
-"""An ordinary HTTP client can recover identified chat without CLI or private APIs."""
+"""An ordinary HTTP client can recover identified chat without CLI or private APIs.
+
+The one journey of a third-party client over the daemon's real HTTP and SSE:
+create a session, send an input and resolve a lost acknowledgement, follow the
+event stream, reconnect with the saved cursor, and read the durable history.
+The documented routes, statuses and representations are fuzzed against
+docs/openapi.yaml by openapi_fuzz_test.py.
+"""
 
 import http.client
 import json
 import threading
 import unittest
-import urllib.error
 import urllib.parse
 from typing import Any
 
@@ -20,70 +26,6 @@ class HTTPConsumerTest(unittest.TestCase):
         payload = response.read(1048577)
         self.assertLessEqual(len(payload), 1048576)
         return json.loads(payload)
-
-    def test_typed_resources_reject_legacy_selectors_and_wrong_representations(
-        self,
-    ) -> None:
-        provider = Provider(lambda _: text("answer"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            base = f"/sessions/{session}"
-            with app.api(base) as response:
-                snapshot = json.load(response)
-            with app.api(base + "/configuration") as response:
-                self.assertEqual(
-                    response.headers["ETag"], snapshot["configuration_resource"]["etag"]
-                )
-                self.assertEqual(
-                    json.load(response), snapshot["configuration_resource"]["value"]
-                )
-            with app.api(base + "/status") as response:
-                self.assertEqual(json.load(response)["status"]["phase"], "idle")
-            for route, headers, status in (
-                (base + "?view=configuration", {}, 400),
-                ("/settings?group=providers", {}, 400),
-                (base + "/context?view=summary", {}, 400),
-                (base, {"Accept": "text/event-stream"}, 406),
-                (base + "/events", {"Accept": "application/json"}, 406),
-            ):
-                with self.subTest(route=route, headers=headers):
-                    with self.assertRaises(urllib.error.HTTPError) as rejected:
-                        app.api(route, headers=headers).close()
-                    self.assertEqual(rejected.exception.code, status)
-                    rejected.exception.close()
-            with self.assertRaises(urllib.error.HTTPError) as rejected:
-                app.api(base, {"name": "legacy"}, method="PATCH").close()
-            self.assertEqual(rejected.exception.code, 405)
-            rejected.exception.close()
-
-    def test_catalog_configuration_command_uses_typed_resource(self) -> None:
-        provider = Provider(lambda _: text("answer"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            with app.api(f"/sessions/{session}/catalog?kind=commands") as response:
-                catalog = json.load(response)
-            commands = catalog["native_commands"]
-            rename = next(
-                c
-                for c in commands
-                if c["slash_name"] == "/rename" and c["delivery"] == "mutation"
-            )
-            operation = rename["operation"]
-            route = operation["path_template"].replace("{session_id}", session)
-            self.assertEqual(operation["query"], {})
-            with app.api(route) as response:
-                etag = response.headers["ETag"]
-            with app.api(
-                route,
-                {"name": "catalog rename"},
-                method=operation["method"],
-                headers={"If-Match": etag},
-            ) as response:
-                result = json.load(response)
-            self.assertEqual(result["resource"]["value"]["name"], "catalog rename")
-            self.assertNotIn("session", result)
 
     def test_identified_chat_reconnects_and_reconciles_durable_history(self) -> None:
         requested = threading.Event()

@@ -10,6 +10,7 @@ import albedo/generated/sql/session/session_configuration_sql
 import albedo/generated/sql/storage/operations_sql
 import albedo/generated/sql/storage/requests_sql
 import albedo/generated/sql/storage/session_personas_sql
+import albedo/generated/sql/transfer/moves_sql
 import albedo/generated/sql/usage/usage_hours_sql
 import albedo/history/tool_results
 import albedo/kernel/cell_storage
@@ -1115,6 +1116,16 @@ fn delete_in(
     False -> Ok(Nil)
   })
   use _ <- result.try(list.try_each(cleaners, fn(clean) { clean(db, id) }))
+  use _ <- result.try(case list.contains(tables, "moves") {
+    True -> {
+      use _ <- result.try(moves_sql.delete_session_move_occurrences(
+        db:,
+        session: id,
+      ))
+      moves_sql.delete_session_moves(db:, session: id)
+    }
+    False -> Ok(Nil)
+  })
   use _ <- result.try(conversation_sql.delete_session_record(db: db, id: id))
   images.release(db, list.append(hashes, cell_hashes) |> list.unique)
 }

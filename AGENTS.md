@@ -122,8 +122,16 @@ heading, and whitespace checks, not new tests that assert documentation wording.
 Follow the [test policy](robot-docs/writing-tests.md). Keep a test only when it
 fails for a plausible defect that no cheaper test catches. Place each check in
 the cheapest tier that can observe it, choosing from pure logic, an in-process
-state machine, a cross-language contract, or the real daemon in `e2e`. Reserve
-end-to-end scenarios for wiring that exists only in the assembled system.
+state machine, a cross-language contract, or the real daemon in `e2e`.
+
+Treat an end-to-end scenario as a last resort. Write one only when the defect
+sits on an integration point that exists only in the assembled system, no lower
+tier can observe it even with an injected seam, and no existing scenario already
+crosses that point. The
+[end-to-end criteria](robot-docs/writing-tests.md#write-an-end-to-end-scenario-only-as-a-last-resort)
+list those integration points and the lower tier for everything else. Put an
+extension's tests beside it: package tests in `extensions/<name>/test`, and any
+scenario it still needs in `extensions/<name>/e2e`.
 
 Write logic tests as property or model tests through each language's property
 wrapper, because `test/property_wrappers.py` refuses direct library calls. Plant

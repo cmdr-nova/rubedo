@@ -1338,7 +1338,7 @@ export interface paths {
         };
         /**
          * Read one image field as its own bytes
-         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched.
+         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched. Ranges follow RFC 9110 section 14 for one range at a time. The response carries no validator, so any `If-Range` fails to match and the whole body is returned.
          */
         get: operations["getHistoryImage"];
         put?: never;
@@ -10719,7 +10719,12 @@ export interface operations {
                 /** @description Optional longer-edge pixel bound for thumbnail previews. Images already within this bound are returned unchanged. */
                 edge?: 256 | 512 | 1024;
             };
-            header?: never;
+            header?: {
+                /** @description One byte range, such as `bytes=0-499`, `bytes=500-`, or `bytes=-500`. Ignored for a picture fitted to `edge`. */
+                Range?: string;
+                /** @description Never matches, so the `Range` is ignored. */
+                "If-Range"?: string;
+            };
             path: {
                 session_id: components["schemas"]["ID"];
                 entry_id: components["schemas"]["ID"];
@@ -10748,9 +10753,11 @@ export interface operations {
                     "video/webm": string;
                 };
             };
-            /** @description The one byte range a `Range` header asked for, with its `Content-Range`. Any other range gets the whole body. */
+            /** @description The one byte range a `Range` header asked for. A header that asks for more than one range, names another unit, is not valid RFC 9110 syntax, or comes with an `If-Range`, gets the whole body with 200, as does a fitted picture. */
             206: {
                 headers: {
+                    /** @description `bytes <first>-<last>/<length>`, both inclusive. */
+                    "Content-Range": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -10772,6 +10779,15 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             405: components["responses"]["Problem405"];
+            /** @description The one range a `Range` header asked for starts at or past the end, or is a zero-length suffix. The body is empty. */
+            416: {
+                headers: {
+                    /** @description `bytes *\/<length>` */
+                    "Content-Range": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             503: components["responses"]["Problem503"];
         };
     };

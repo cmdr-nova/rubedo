@@ -54,8 +54,15 @@ func Path(role string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return beside(self, role)
+}
+
+// beside resolves the role's executable next to self, never through PATH: a
+// partial installation fails with 127 for a missing companion and 126 for one
+// it cannot run.
+func beside(self, role string) (string, error) {
 	path := filepath.Join(filepath.Dir(self), "albedo-"+role)
-	if _, err = exec.LookPath(path); err != nil {
+	if _, err := exec.LookPath(path); err != nil {
 		code := 126
 		if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
 			code = 127

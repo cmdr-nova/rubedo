@@ -150,7 +150,8 @@ pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
 }
 
 /// Keepalive comments carry no event, so they hold off the idle budget but
-/// not the first-event deadline.
+/// not the first-event deadline. The provider sent its headers, so the
+/// timeout counts as accepted: the retry ladder sends it once more at most.
 pub fn the_first_event_deadline_outlasts_keepalives_test() -> Nil {
   // Cold transport loading can consume the entire first-event budget under
   // CPU contention. Read real headers before measuring keepalive handling.
@@ -173,12 +174,13 @@ pub fn the_first_event_deadline_outlasts_keepalives_test() -> Nil {
     fn(_) { types.Continue },
   )
   |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 300)))
+  types.accepted(types.AwaitingFirstEvent) |> should.be_true
 }
 
 /// A provider that accepts the connection and never sends its headers
 /// times out awaiting headers: the request was never accepted, so the retry
-/// ladder may send it again in full (provider_timeout_test keeps the case of
-/// silence after the headers).
+/// ladder may send it again in full (the keepalive test above keeps the case
+/// of silence after the headers).
 pub fn silence_before_the_headers_times_out_awaiting_headers_test() -> Nil {
   prepare_transport()
   let fixture = start_silent(Silent)

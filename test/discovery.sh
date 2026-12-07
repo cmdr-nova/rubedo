@@ -23,7 +23,7 @@ export PYTHONPYCACHEPREFIX="$out/pycache"
 export ALBEDO_PROPERTY_CASES="$cases"
 
 # Python modules, Go packages, and web scripts that hold properties.
-mapfile -t python_suites < <(grep -El '^(import hypothesis_profiles|from hypothesis_profiles import)([[:space:]]|$)' test/harness/*_test.py e2e/*_test.py perf/*_test.py 2>/dev/null)
+mapfile -t python_suites < <(grep -El '^(import hypothesis_profiles|from hypothesis_profiles import)([[:space:]]|$)' test/harness/*_test.py e2e/*_test.py extensions/*/e2e/*_test.py perf/*_test.py 2>/dev/null)
 mapfile -t go_packages < <(grep -rl 'albedo/cli/internal/property"' cli --include='*_test.go' | xargs -r -n1 dirname | sort -u | sed 's|^cli/|./|')
 
 mapfile -t web_suites < <(grep -Fl -e "'./property.mjs'" -e '"./property.mjs"' web/scripts/*.test.mjs 2>/dev/null)

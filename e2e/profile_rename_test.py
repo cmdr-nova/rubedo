@@ -7,13 +7,12 @@ of them behind would strand a session or silently drop its reasoning.
 Which profile owns each row through renames, deletions, reused names and forks
 is checked without a daemon by the identity model in
 apps/albedo/test/albedo/history/profile_attribution_test.gleam, and the refused
-renames by settings_refusal_test. These scenarios keep what only the daemon
+renames by settings_refusal_test. This scenario keeps what only the daemon
 wires: the settings patch reaching loaded sessions, the credential and the
-default, a restart, and a store from before session_profiles existed.
+default, and a restart.
 """
 
 import json
-import sqlite3
 import unittest
 from typing import Any
 
@@ -117,71 +116,6 @@ class ProfileRenameTest(unittest.TestCase):
         self.assertEqual(self.replayed(), {"sealed-1", "sealed-2"})
         configuration, _ = self.read(f"/sessions/{self.session}/configuration")
         self.assertEqual(configuration["provider_profile"], "renamed")
-
-    def test_a_session_that_moved_off_the_profile_keeps_its_reasoning(self) -> None:
-        old = self.app.profile
-        assert old is not None
-        providers, _ = self.read("/settings/providers")
-        other = {
-            key: providers["profiles"][old][key]
-            for key in ("extension", "endpoint", "protocol", "model")
-        }
-        self.patch(
-            "/settings/providers",
-            {"profiles": {"other": other | {"api_key": "k"}}},
-        )
-        route = f"/sessions/{self.session}/configuration"
-        self.patch(route, {"provider_profile": "other"})
-        self.turn()
-
-        def forget_profiles(app: Albedo) -> None:
-            # A store from before session_profiles existed: the next start
-            # has to find the profiles in the rows themselves.
-            with sqlite3.connect(app.home / "albedo.sqlite") as db:
-                db.execute("DROP TRIGGER transcript_profile_insert")
-                db.execute("DELETE FROM session_profiles")
-
-        self.app.restart(prepare=forget_profiles)
-        self.rename({old: "renamed"})
-        self.patch(route, {"provider_profile": "renamed"})
-
-        self.turn()
-        self.assertEqual(
-            self.provider.requests[-1]["authorization"], "Bearer fixture-key"
-        )
-        self.assertIn("sealed-1", self.replayed())
-
-    def test_a_profile_created_again_after_a_delete_keeps_none_of_its_reasoning(
-        self,
-    ) -> None:
-        # Rows follow the profile that wrote them: a new profile that takes a
-        # deleted one's name is another profile.
-        old = self.app.profile
-        assert old is not None
-        providers, _ = self.read("/settings/providers")
-        fields = {
-            key: providers["profiles"][old][key]
-            for key in ("extension", "endpoint", "protocol", "model")
-        }
-        route = f"/sessions/{self.session}/configuration"
-        self.patch("/settings/providers", {"profiles": {"other": fields}})
-        self.patch(route, {"provider_profile": "other"})
-        self.patch(
-            "/settings/providers",
-            {"profiles": {old: None}, "default_profile": "other"},
-        )
-        self.patch(
-            "/settings/providers",
-            {"profiles": {old: fields | {"api_key": "k"}}},
-        )
-        self.patch(route, {"provider_profile": old})
-
-        self.turn()
-        self.assertEqual(self.provider.requests[-1]["authorization"], "Bearer k")
-        self.assertEqual(self.replayed(), set())
-        self.app.restart()
-        self.turn()
-        self.assertEqual(self.replayed(), {"sealed-2"})
 
 
 if __name__ == "__main__":

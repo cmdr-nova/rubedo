@@ -12,7 +12,28 @@ import (
 	"albedo/cli/internal/daemon"
 )
 
-func TestDaemonStartsFromCrashedManifest(t *testing.T) {
+// `albedo daemon` must replace a daemon that is gone, stopping, or just
+// stopped instead of attaching to it: after SIGKILL leaves a stale daemon.json,
+// while a shutdown is draining, and right after `daemon --stop` returns. The
+// races repeat because each window is short.
+func TestDaemonLaunchReplacesAnEndingDaemon(t *testing.T) {
+	relaunch := func(old int, cause string) {
+		t.Helper()
+		cli(t, "daemon")
+		snap, err := readDaemonSnapshot(suite.home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		suite.daemonPID = snap.Pid
+		if err := suite.conn.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if snap.Pid == old {
+			t.Fatalf("daemon reused the %s daemon %d instead of starting a replacement", cause, old)
+		}
+		cli(t, "sessions")
+	}
+
 	old := suite.daemonPID
 	if err := syscall.Kill(old, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
@@ -20,22 +41,8 @@ func TestDaemonStartsFromCrashedManifest(t *testing.T) {
 	if !awaitExit(old, 30*time.Second) {
 		t.Fatal("crashed daemon process did not exit")
 	}
-	cli(t, "daemon")
-	snap, err := readDaemonSnapshot(suite.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	suite.daemonPID = snap.Pid
-	if err := suite.conn.Refresh(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if snap.Pid == old {
-		t.Fatal("daemon did not replace the crashed daemon")
-	}
-	cli(t, "sessions")
-}
+	relaunch(old, "crashed")
 
-func TestDaemonStartDuringShutdown(t *testing.T) {
 	for range 5 {
 		old := suite.daemonPID
 		snapshot, err := readDaemonSnapshot(suite.home)
@@ -43,7 +50,6 @@ func TestDaemonStartDuringShutdown(t *testing.T) {
 			t.Fatal(err)
 		}
 		current := daemon.NewConnection(snapshot, nil)
-		defer current.HTTPClient().CloseIdleConnections()
 		if err = daemon.StopDaemon(t.Context(), current, false); err != nil {
 			t.Fatal(err)
 		}
@@ -60,42 +66,18 @@ func TestDaemonStartDuringShutdown(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		cancel()
-		cli(t, "daemon")
-		snap, err := readDaemonSnapshot(suite.home)
-		if err != nil {
-			t.Fatal(err)
-		}
-		suite.daemonPID = snap.Pid
-		if err := suite.conn.Refresh(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if snap.Pid == old {
-			t.Fatal("daemon attached to the daemon being shut down")
-		}
-		cli(t, "sessions")
+		current.HTTPClient().CloseIdleConnections()
+		relaunch(old, "draining")
 	}
-}
 
-func TestDaemonStopThenStartImmediately(t *testing.T) {
 	for range 5 {
 		old := suite.daemonPID
 		cli(t, "daemon", "--stop")
 		exited := errors.Is(syscall.Kill(old, 0), syscall.ESRCH)
-		cli(t, "daemon")
-		snap, err := readDaemonSnapshot(suite.home)
-		if err != nil {
-			t.Fatal(err)
-		}
-		suite.daemonPID = snap.Pid
-		if err := suite.conn.Refresh(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		// Relaunch first so a failure leaves a daemon for later scenarios.
+		relaunch(old, "stopped")
 		if !exited {
 			t.Fatalf("daemon --stop returned while daemon %d was still running", old)
 		}
-		if snap.Pid == old {
-			t.Fatal("daemon reused the stopped daemon instead of starting a replacement")
-		}
-		cli(t, "sessions")
 	}
 }

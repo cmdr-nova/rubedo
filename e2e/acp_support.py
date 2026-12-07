@@ -110,12 +110,6 @@ class AcpClient:
         self.write(data)
         return id
 
-    def notify(self, method: str, params: Any = None) -> None:
-        message: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            message["params"] = params
-        self.write(json.dumps(message).encode() + b"\n")
-
     def request(
         self, method: str, params: Any = None, *, id: Any = None, timeout: float = 30
     ) -> Exchange:
@@ -260,12 +254,6 @@ class AcpClient:
                 + "\nstderr:\n"
                 + self.stderr()
             )
-
-    def pause_reading(self) -> None:
-        self._reading.clear()
-
-    def signal(self, number: int) -> None:
-        self.process.send_signal(number)
 
     def close_stdin(self) -> None:
         """Close the editor's side so the adapter sees EOF on stdin."""

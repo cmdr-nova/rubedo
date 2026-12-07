@@ -56,8 +56,10 @@ report failure even though HTTP admission succeeded. An interrupted compaction
 has uncertain effects, so never replay it automatically. Inspect configuration
 and context before explicitly requesting new work.
 
-The [compaction receipt scenarios](../e2e/compaction_receipts_test.py) cover
-identity conflicts, retained selection on failure, and restart interruption.
+The
+[compaction receipt model](../apps/albedo/test/albedo/storage/compaction_receipts_test.gleam)
+covers identity conflicts, busy sessions, refused terminal writes, and
+interruption.
 [HTTP API behavior](http-api-design.md#reload-kernel-upgrade-and-compaction)
 defines retention and the limits of recovery. Reload and kernel operations have
 no durable action receipt, so clients must not replay them automatically.

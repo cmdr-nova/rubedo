@@ -51,7 +51,7 @@ package passes every lint rule without an exception and consists of these files:
 | [`gleam.toml`](../extensions/checklist/gleam.toml)                                     | The package and the packages it imports                  |
 | [`albedo_ext_checklist.gleam`](../extensions/checklist/src/albedo_ext_checklist.gleam) | The top module, which exports the constructor            |
 | [`checklist.py`](../python/albedo_plugins/checklist.py)                                | The model's Python binding                               |
-| [`checklist_test.py`](../e2e/checklist_test.py)                                        | One daemon scenario for each contribution                |
+| [`checklist_test.py`](../extensions/checklist/e2e/checklist_test.py)                   | The move to another daemon, through the real daemons     |
 | [`extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam)           | The registration, outside the extension's directory      |
 | [`shelves.gleam`](../apps/albedo/src/albedo/composition/shelves.gleam)                 | The shelf and line clients show, outside the directory   |
 | [`api_docs_test.py`](../e2e/api_docs_test.py)                                          | The check that the model is told about every Python call |
@@ -409,10 +409,14 @@ nix develop -c test/packages.sh check albedo_ext_<name>
 
 ## Test it through the daemon
 
-[`checklist_test.py`](../e2e/checklist_test.py) drives each contribution through
-the real daemon with a scripted provider covering a cell that calls the binding,
-the command as a session input, the hook's single hold, a move to a peer daemon
-whose own items already use the moved ids, and deletion. The scripted model
+Test each contribution in the cheapest place that can see it. The checklist's
+ledger and its stop hook's single hold are checked against a model in
+[`checklist_ledger_test.gleam`](../apps/albedo/test/albedo/composition/checklist_ledger_test.gleam),
+and its cleaner by the schema-wide deletion check in
+[`session_delete_tables_test.gleam`](../apps/albedo/test/albedo/session/session_delete_tables_test.gleam).
+[`checklist_test.py`](../extensions/checklist/e2e/checklist_test.py) keeps what
+only daemons show: a cell that calls the binding from a live kernel, and a move
+to a peer daemon whose own items already use the moved ids. The scripted model
 replies to each user message with a Python cell chosen by a marker in the
 message. Enable the extension for a test's session with
 `app.patch_session(session, {"selection": {"extensions": {"checklist": True}}})`.

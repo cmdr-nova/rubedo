@@ -324,17 +324,6 @@ def deliver(
     return ready(target, transfer)
 
 
-def find_segment(
-    manifest: dict[str, Any], owner: str, name: str
-) -> tuple[int, dict[str, Any]]:
-    """The index and entry of `owner`'s segment `name` in a manifest."""
-    return next(
-        (i, s)
-        for i, s in enumerate(manifest["segments"])
-        if s["owner"] == owner and s["name"] == name
-    )
-
-
 # ---- a move the source drives -----------------------------------------------
 
 

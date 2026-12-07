@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import harness
+import scenario_files
 import scratch
 
 SUITE_DIR = Path(__file__).parent
@@ -211,20 +212,15 @@ def main() -> int:
     if args.targets:
         suites = []
         for target in args.targets:
-            path = SUITE_DIR / target
-            if path.is_file():
-                suites.append(suite_for(path))
-            else:
-                file_part, _, test_name = target.partition(":")
-                path = SUITE_DIR / (
-                    file_part if file_part.endswith(".py") else file_part + "_test.py"
-                )
-                suites.append(suite_for(path, test_name or None))
+            file_part, _, test_name = target.partition(":")
+            name = file_part if file_part.endswith(".py") else file_part + "_test.py"
+            path = scenario_files.find(Path(name).name)
+            if path is None:
+                parser.error(f"no scenario file named {name}")
+            suites.append(suite_for(path, test_name or None))
         suite = unittest.TestSuite(suites)
     else:
-        suite = unittest.TestSuite(
-            suite_for(path) for path in sorted(SUITE_DIR.glob("*_test.py"))
-        )
+        suite = unittest.TestSuite(suite_for(path) for path in scenario_files.files())
     if suite.countTestCases() == 0:
         parser.error("no E2E tests collected")
     # Concurrent E2E runs compete for the daemons and kernels on this laptop.

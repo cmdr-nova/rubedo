@@ -11,10 +11,9 @@
 //// timed-out call not cancelled, or one that poisons the next; a ping or
 //// a list change on the stream not answered or not reported; a dropped
 //// call stream not resumed from its last event id; a GET retried against
-//// a server that refused it; a session not deleted on close. These
-//// replaced e2e/mcp_http_test.py, which reached the same client through a
-//// daemon, a model turn and a kernel cell; the daemon's own MCP wiring
-//// stays in mcp_test.py.
+//// a server that refused it; a session not deleted on close. The daemon's
+//// own wiring of an HTTP server, through its sign-in, stays in
+//// extensions/mcp/e2e/mcp_oauth_test.py.
 
 import albedo/history/conversation
 import albedo/kernel/resources

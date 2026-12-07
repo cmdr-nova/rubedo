@@ -16,6 +16,13 @@ _WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 DEFAULT_MAX_BYTES = 1048576
 
 
+def accept_key(key: str) -> str:
+    """The Sec-WebSocket-Accept a server must answer for ``key`` (RFC 6455 4.2.2)."""
+    return base64.b64encode(
+        hashlib.sha1((key + _WEBSOCKET_GUID).encode()).digest()
+    ).decode()
+
+
 class WebSocketClient:
     """A masked stdlib RFC 6455 client for authenticated daemon WebSockets."""
 
@@ -67,6 +74,15 @@ class WebSocketClient:
         except BaseException:
             self.close()
             raise
+
+    @classmethod
+    def adopt(cls, connection: socket.socket, reader: Any) -> WebSocketClient:
+        """A client on a socket whose upgrade the caller already completed."""
+        client = cls.__new__(cls)
+        client._closed = False
+        client.socket = connection
+        client.reader = reader
+        return client
 
     def __enter__(self) -> WebSocketClient:
         return self

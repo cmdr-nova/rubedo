@@ -1,0 +1,64 @@
+//// Who daemon ingress admits to the proxy, before it reads a body. Only the
+//// model listing and chat completions may be opened to local callers
+//// without the daemon's token, and only when the operator sets
+//// ALBEDO_PROXY_ALLOW_ANONYMOUS=1. The defects: an anonymous route by
+//// default, an opt-in that opens the proxy's other routes, or a chat body
+//// limit that refuses a request carrying images.
+
+import albedo_env
+import albedo_ext_proxy
+import albedo_sdk/extension.{Admission, DaemonToken, LocalAccess, RelayAdmission}
+import gleam/http.{type Method, Delete, Get, Post}
+import gleam/list
+import gleam/option.{None, Some}
+
+const anonymous = "ALBEDO_PROXY_ALLOW_ANONYMOUS"
+
+fn admit(path: List(String), method: Method) -> extension.Admission {
+  let assert Ok(service) =
+    list.find_map(albedo_ext_proxy.extension().plugins, fn(plugin) {
+      case plugin {
+        extension.ServicePlugin(service) -> Ok(service)
+        _ -> Error(Nil)
+      }
+    })
+  service.admission(path, method)
+}
+
+fn admissions() -> List(extension.Admission) {
+  [
+    admit(["v1", "models"], Get),
+    admit(["v1", "models", "profile", "model"], Get),
+    admit(["v1", "chat", "completions"], Post),
+    admit(["v1", "missing"], Get),
+    admit(["v1", "missing"], Post),
+    admit(["v1", "chat", "completions"], Delete),
+  ]
+}
+
+pub fn only_the_openai_routes_open_and_only_on_opt_in_test() -> Nil {
+  let previous = albedo_env.lookup(anonymous)
+  albedo_env.unset(anonymous)
+  let closed = admissions()
+  albedo_env.set(anonymous, "1")
+  let opened = admissions()
+  albedo_env.set(anonymous, "true")
+  let misspelt = admissions()
+  case previous {
+    Some(value) -> albedo_env.set(anonymous, value)
+    None -> albedo_env.unset(anonymous)
+  }
+  let routes = fn(authorization) {
+    [
+      RelayAdmission(authorization, 65_536),
+      RelayAdmission(authorization, 65_536),
+      RelayAdmission(authorization, 32_000_000),
+      Admission(DaemonToken, 65_536),
+      Admission(DaemonToken, 65_536),
+      Admission(DaemonToken, 65_536),
+    ]
+  }
+  assert closed == routes(DaemonToken)
+  assert misspelt == routes(DaemonToken)
+  assert opened == routes(LocalAccess)
+}

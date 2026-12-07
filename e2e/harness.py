@@ -71,7 +71,7 @@ from pathlib import Path
 from typing import Any, Never, Self, cast
 
 import fake_provider
-from fake_provider import Reply, error, python, quota_error, text  # noqa: F401
+from fake_provider import Reply, error, python, text  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "test"))
@@ -798,11 +798,6 @@ def strip_timestamp(text: Any) -> Any:
 # The daemon tells the model things in `<system-note>` tags, some with an
 # origin attribute, and kernel notices in `<system-notice>`; it emits both.
 _NOTE_OPEN = re.compile(r"<system-(?:note|notice)[ >]")
-
-
-def has_note(text: str) -> bool:
-    """Whether text holds a daemon note or notice anywhere."""
-    return _NOTE_OPEN.search(text) is not None
 
 
 def before_note(text: str) -> str:

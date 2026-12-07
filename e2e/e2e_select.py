@@ -12,6 +12,8 @@ import tomllib
 from collections.abc import Collection
 from pathlib import Path
 
+import scenario_files
+
 ROOT = Path(__file__).resolve().parents[1]
 E2E = ROOT / "e2e"
 # run.py records each test's last duration here (test/scratch.py's root)
@@ -20,9 +22,9 @@ DURATIONS = (
 )
 CAP_SECONDS = 90.0
 SMOKE = [
-    "daemon_test.py:DaemonTest.test_history_pages_recover_older_turns_once",
+    "http_consumer_test.py:HTTPConsumerTest.test_identified_chat_reconnects_and_reconciles_durable_history",
     "python_test.py:PythonToolsTests.test_results_reach_the_model_as_a_json_line_then_the_output",
-    "agents_test.py:AgentsTests.test_reply_and_external_id_mail",
+    "agents_test.py:AgentsTests.test_children_boot_answer_and_close_with_their_kernels",
     "lifecycle_test.py:LifecycleTest.test_an_upgrade_offered_for_a_package_rebuild_keeps_sessions_and_effects",
     # Every extension's instructions and every plugin module meet here.
     "api_docs_test.py:ApiDocsTest.test_every_public_call_is_named_for_the_model",
@@ -83,7 +85,7 @@ def durations() -> dict[str, float]:
     except OSError, ValueError:
         return {}
     result: dict[str, float] = {}
-    for name in E2E.glob("*_test.py"):
+    for name in scenario_files.files():
         prefix = name.stem + "."
         result[name.name] = sum(
             value for key, value in data.items() if key.startswith(prefix)
@@ -100,16 +102,22 @@ def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
     candidates = {}
     must_keep = set()
     for path in paths:
-        if path in {"e2e/harness.py", "e2e/run.py"}:
+        if path in {"e2e/harness.py", "e2e/run.py", "e2e/scenario_files.py"}:
             for name in SMOKE:
                 reasons[name] = f"E2E infrastructure change {path}"
             continue
-        if path.startswith("e2e/") and path.endswith("_test.py"):
+        if scenario_files.is_scenario(path):
             name = Path(path).name
-            if (E2E / name).is_file():
+            if scenario_files.find(name):
                 candidates[name] = f"changed {path}"
                 must_keep.add(name)
             continue
+        # An extension's own scenarios cover every change inside it.
+        parts = Path(path).parts
+        if len(parts) > 2 and parts[0] == "extensions":
+            for scenario in scenario_files.extension_files(parts[1]):
+                candidates[scenario.name] = f"{path} is inside extension {parts[1]}"
+                must_keep.add(scenario.name)
         for pattern, files in rules.items():
             if fnmatch.fnmatch(path, pattern):
                 for name in files:
@@ -117,7 +125,7 @@ def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
                     must_keep.add(name)
                 break
         path_tokens = tokens(path)
-        for test in E2E.glob("*_test.py"):
+        for test in scenario_files.files():
             shared = path_tokens & tokens(test.stem)
             if shared:
                 candidates.setdefault(

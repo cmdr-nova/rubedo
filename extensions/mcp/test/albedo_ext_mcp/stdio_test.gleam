@@ -1,12 +1,20 @@
 //// Both local transports feed one framing state machine: a real stdio
 //// program answers the handshake and a request over its port, as the socket
-//// test's server does over a socket.
+//// test's server does over a socket. The opening handshake follows the
+//// server's era: a modern server is opened by the `server/discover` probe
+//// alone, an older one that ignores the probe gets a legacy `initialize`
+//// well inside the startup timeout, and a server that refuses to open is
+//// left with its stdin closed so nothing keeps running.
 
+import albedo_clock
 import albedo_ext_mcp/client
+import albedo_file
 import albedo_ports
 import albedo_ports/subprocess
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
+import gleam/int
 import gleam/string
 import gleeunit/should
 
@@ -20,7 +28,7 @@ pub fn stdio_transport_completes_the_handshake_and_answers_a_request_test() -> N
     client.start(
       client.Stdio(
         python,
-        ["-c", server()],
+        ["-c", legacy_server()],
         subprocess.exact_environment([], ["PATH", "HOME", "TMPDIR"]),
       ),
       startup_ms,
@@ -39,6 +47,75 @@ pub fn stdio_transport_completes_the_handshake_and_answers_a_request_test() -> N
   await_end(client.pid(connection))
 }
 
+/// A 2026-07-28 server answers the probe and refuses `initialize`, so the
+/// probe alone must open it.
+pub fn a_modern_server_is_opened_by_the_probe_alone_test() -> Nil {
+  let connection = start(server("modern"), [], startup_ms)
+  let assert Ok(connection) = connection
+  client.modern(connection) |> should.be_true
+  client.request(connection, "tools/list", "{}", call_ms) |> should.be_ok
+  client.close(connection)
+  await_end(client.pid(connection))
+}
+
+/// An older server may ignore a method it does not know before
+/// `initialize`. The probe waits about a second for it, not the startup
+/// timeout, and then offers a concrete legacy revision, which this server
+/// checks.
+pub fn a_server_that_ignores_the_probe_gets_a_legacy_initialize_soon_test() -> Nil {
+  let started = albedo_clock.monotonic_ms()
+  let assert Ok(connection) = start(server("silent"), [], 20_000)
+  { albedo_clock.monotonic_ms() - started < 10_000 } |> should.be_true
+  client.modern(connection) |> should.be_false
+  client.request(connection, "tools/list", "{}", call_ms) |> should.be_ok
+  client.close(connection)
+  await_end(client.pid(connection))
+}
+
+/// A server that refuses `initialize` fails the start, and its stdin is
+/// closed so the program ends instead of outliving the refusal.
+pub fn a_server_that_refuses_to_open_is_left_with_its_stdin_closed_test() -> Nil {
+  let closed =
+    "/tmp/albedo-mcp-refused-"
+    <> int.to_string(unique_integer([atom.create("positive")]))
+  let _ = albedo_file.delete_tree(closed)
+  start(server("refuse"), [closed], startup_ms) |> should.be_error
+  wait_file(closed, 10_000) |> should.be_true
+  let _ = albedo_file.delete_tree(closed)
+  Nil
+}
+
+fn start(
+  script: String,
+  arguments: List(String),
+  startup: Int,
+) -> Result(client.Client, client.StartError) {
+  let assert Ok(python) = albedo_ports.find_executable("python3")
+  client.start(
+    client.Stdio(
+      python,
+      ["-c", script, ..arguments],
+      subprocess.exact_environment([], ["PATH", "HOME", "TMPDIR"]),
+    ),
+    startup,
+    process.self(),
+  )
+}
+
+fn wait_file(path: String, left: Int) -> Bool {
+  case albedo_file.read(path), left > 0 {
+    Ok(_), _ -> True
+    Error(Nil), False -> False
+    Error(Nil), True -> {
+      process.sleep(50)
+      wait_file(path, left - 50)
+    }
+  }
+}
+
+@external(erlang, "erlang", "unique_integer")
+fn unique_integer(options: List(atom.Atom)) -> Int
+
 /// Waits for the client to end, so a test leaves nothing running.
 fn await_end(pid: process.Pid) -> Nil {
   let monitor = process.monitor(pid)
@@ -49,9 +126,50 @@ fn await_end(pid: process.Pid) -> Nil {
   Nil
 }
 
+/// A server in `mode`, one JSON frame per line: "modern" answers the probe
+/// as a 2026-07-28 server and refuses `initialize`; "silent" ignores the
+/// probe and accepts only a legacy revision; "refuse" refuses both and, once
+/// its stdin ends, writes the file its first argument names.
+fn server(mode: String) -> String {
+  [
+    "import json, sys",
+    "mode = " <> string.inspect(mode),
+    "legacy = {'2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'}",
+    "def send(o):",
+    "    sys.stdout.write(json.dumps(o) + '\\n')",
+    "    sys.stdout.flush()",
+    "def fail(i):",
+    "    send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32601, 'message': 'no'}})",
+    "for line in sys.stdin:",
+    "    m = json.loads(line)",
+    "    i = m.get('id')",
+    "    method = m.get('method')",
+    "    if i is None:",
+    "        continue",
+    "    if method == 'server/discover':",
+    "        if mode == 'modern':",
+    "            send({'jsonrpc': '2.0', 'id': i, 'result': {'resultType': 'complete', 'supportedVersions': ['2026-07-28'], 'capabilities': {'tools': {}}}})",
+    "        elif mode == 'refuse':",
+    "            fail(i)",
+    "    elif method == 'initialize':",
+    "        version = m['params']['protocolVersion']",
+    "        if mode == 'silent' and version in legacy:",
+    "            send({'jsonrpc': '2.0', 'id': i, 'result': {'protocolVersion': version, 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}})",
+    "        else:",
+    "            fail(i)",
+    "    elif method == 'tools/list':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'result': {'tools': []}})",
+    "    else:",
+    "        fail(i)",
+    "if mode == 'refuse':",
+    "    open(sys.argv[1], 'w').close()",
+  ]
+  |> string.join("\n")
+}
+
 /// A 2025-11-25 server: it refuses the probe, opens with `initialize`, and
 /// answers `tools/list`, one JSON frame per line.
-fn server() -> String {
+fn legacy_server() -> String {
   [
     "import json, sys",
     "def send(o):",

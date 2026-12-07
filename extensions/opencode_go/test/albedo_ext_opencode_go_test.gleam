@@ -1,7 +1,6 @@
 //// The sign-in and message-cache unit tests use albedo's shared test helpers or
-//// another extension, so they stay in albedo's `test/harness/`. The OpenCode Go
-//// end-to-end scenarios (`e2e/opencode_go_login_test.py`) cover the
-//// extension through a daemon.
+//// another extension, so they stay in albedo's
+//// `test/albedo/composition/opencode_go_sign_in_test.gleam`.
 
 import albedo_ext_opencode_go/accounts
 import albedo_ext_opencode_go/catalog

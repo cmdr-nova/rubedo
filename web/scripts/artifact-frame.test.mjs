@@ -102,8 +102,9 @@ test('no accepted request leaves the artifact folder', async () => {
 
 // A paired browser cannot put `#`, `?`, or `%` in a path to its daemon
 // (native/iroh/src/routes.rs), so such a file is read by name. The fixture
-// fixes what the browser sends; the helper's and the daemon's tests read it
-// too (native/iroh/src/frame_selectors.rs, e2e/artifacts_test.py).
+// fixes what the browser sends; the helper's tests read it too
+// (native/iroh/src/frame_selectors.rs). The daemon's `.albedo/file` route is
+// tested in extensions/artifacts/test/albedo_ext_artifacts_test.gleam.
 const selectors = JSON.parse(
   await readFile(
     new URL(

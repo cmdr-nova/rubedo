@@ -1,0 +1,184 @@
+"""A family of child agents through the real daemon and their own kernels.
+
+Each child boots a Python kernel process and answers its parent with
+`mail.submit` through the kernel binding; the parent closes one through the
+`agents` binding, which must stop that child's kernel and the background job
+it started. Only the assembled daemon has the kernel processes, so the
+family rules themselves are checked in process
+(apps/albedo/test/albedo/session/family_model_test.gleam,
+agents_control_test.gleam, agents_verifier_test.gleam, mail_wake_test.gleam).
+"""
+
+import json
+import os
+import re
+import time
+import unittest
+from typing import Any
+
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    alive,
+    latest_user,
+    operation_id,
+    python,
+    text,
+    wait_until,
+)
+
+HEAVY = os.environ.get("ALBEDO_E2E_HEAVY") == "1"
+ROOTS = 4 if HEAVY else 2
+CHILDREN = 12 if HEAVY else 4
+HOLDER = "count and hold a job"
+CLOSE = "close the holder"
+
+
+class AgentsTests(unittest.TestCase):
+    def test_children_boot_answer_and_close_with_their_kernels(self) -> None:
+        holder: list[str] = []
+
+        def script(request: dict[str, Any]) -> Reply:
+            last = request["messages"][-1]
+            user = latest_user(request)
+            if last.get("role") == "user" and 'kind="task"' in user:
+                if HOLDER in user:
+                    return python(
+                        "import os\n"
+                        "job = run('sleep', '300')\n"
+                        "process = await job.spawning\n"
+                        "await mail.submit('parent', 'done')\n"
+                        "print('held', os.getpid(), process.pid)"
+                    )
+                return python("await mail.submit('parent', 'done')\nprint('cell ran')")
+            if last.get("role") == "user" and user == CLOSE:
+                return python(
+                    f"child = await agents.get({holder[0]!r})\n"
+                    "print('closed', await child.close(), await child.close())"
+                )
+            return text("done")
+
+        provider = Provider(script)
+        try:
+            with Albedo(provider) as app:
+                roots = [app.session() for _ in range(ROOTS)]
+                children = []
+                children_by_root = {root: [] for root in roots}
+                started = time.monotonic()
+                for root in roots:
+                    for number in range(CHILDREN):
+                        child = operation_id()
+                        task = f"count to {number}"
+                        if not holder:
+                            holder.append(child)
+                            task = HOLDER
+                        with app.api(
+                            f"/sessions/{child}",
+                            {
+                                "kind": "child",
+                                "parent_id": root,
+                                "address": f"sp-{number}",
+                                "name": f"sp-{number}",
+                                "initial_input_id": operation_id(),
+                                "task": task,
+                            },
+                            method="PUT",
+                            headers={"If-None-Match": "*"},
+                        ) as response:
+                            self.assertEqual(json.load(response)["id"], child)
+                        children.append(child)
+                        children_by_root[root].append(child)
+                self.assertLess(
+                    time.monotonic() - started, 30, "spawn must not await kernel boot"
+                )
+                slowest = 0.0
+                deadline = time.monotonic() + 300
+                while time.monotonic() < deadline:
+                    answers = self.answers(app, roots)
+                    tick = time.monotonic()
+                    for root in roots:
+                        with app.api(
+                            f"/sessions?scope=all&family_id={root}"
+                        ) as response:
+                            self.assertEqual(
+                                len(json.load(response)["items"]), CHILDREN + 1
+                            )
+                    for child in children[::6]:
+                        with app.api(f"/sessions/{child}?tail=0") as response:
+                            json.load(response)
+                    slowest = max(slowest, time.monotonic() - tick)
+                    if all(
+                        set(senders) == set(children_by_root[root])
+                        for root, senders in zip(roots, answers, strict=True)
+                    ):
+                        break
+                    time.sleep(0.5)
+                for session in children + roots:
+                    app.idle(session)
+                for root, senders in zip(roots, self.answers(app, roots), strict=True):
+                    with self.subTest(root=root):
+                        self.assertCountEqual(senders, children_by_root[root])
+                self.assertLess(
+                    slowest, 5, "status and tree calls must stay responsive"
+                )
+                # Fast kernels can finish before the first status poll. Their
+                # completed Python outputs prove every child actually booted.
+                outputs = [
+                    record["request"]["messages"][-1].get("content", "")
+                    for record in provider.requests
+                    if record["request"]["messages"][-1].get("role") == "tool"
+                ]
+                self.assertEqual(
+                    sum("cell ran" in output for output in outputs),
+                    ROOTS * CHILDREN - 1,
+                )
+                held = next(
+                    re.search(r"held (\d+) (\d+)", output)
+                    for output in outputs
+                    if "held " in output
+                )
+                assert held is not None
+                pids = [int(held.group(1)), int(held.group(2))]
+                self.assertTrue(all(alive(pid) for pid in pids), pids)
+
+                # Closing a child through the parent's agents binding stops its
+                # kernel and the job it started, and a second close is a no-op.
+                app.prompt(roots[0], CLOSE).close()
+                app.idle(roots[0])
+                self.assertIn(
+                    "closed True True",
+                    json.dumps(provider.requests[-1]["request"]["messages"]),
+                )
+                wait_until(
+                    lambda: not [pid for pid in pids if alive(pid)],
+                    10,
+                    "a closed child's kernel or job outlived the close",
+                )
+                with app.api(f"/sessions/{holder[0]}?tail=0") as response:
+                    self.assertTrue(json.load(response)["closed"])
+                with app.api("/server") as response:
+                    self.assertEqual(json.load(response)["state"], "ready")
+        finally:
+            provider.close()
+
+    @staticmethod
+    def answers(app: Albedo, roots: list[str]) -> list[list[str]]:
+        answers = []
+        for root in roots:
+            with app.api(f"/sessions/{root}/history?limit=200") as response:
+                items = json.load(response)["items"]
+            answers.append(
+                [
+                    item["mail"]["sender_session_id"]
+                    for item in items
+                    if item["kind"] == "user"
+                    and (item.get("mail") or {}).get("kind") == "message"
+                    and item["content"][0]["text"] == "done"
+                ]
+            )
+        return answers
+
+
+if __name__ == "__main__":
+    unittest.main()
