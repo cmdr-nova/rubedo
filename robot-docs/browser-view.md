@@ -106,6 +106,11 @@ replace each other, and the newest is sent on the ack, so a slow viewer gets
 fewer frames, never stale ones. The daemon's binary frame carries the frame's
 metadata and JPEG exactly as [the contract](../docs/openapi.yaml) describes.
 
+The first message is always `ready`. Chrome can deliver the first screencast
+frame before the helper has announced, so a frame that arrives before `ready`
+waits and goes out right after it. Do not drop such a frame: Chrome sends the
+next one only when the page changes.
+
 The commands map onto CDP as follows:
 
 | Client     | CDP                                                                                      |
@@ -139,7 +144,10 @@ unanswered.
 the helper against an installed headless Chrome. It checks the `ready` message,
 a frame's metadata and JPEG, that an `ack` releases the next frame, that a click
 and `Input.insertText` change an input on the page, that closing the browser
-reports it gone, and that closing the helper's stdin exits it.
+reports it gone, and that closing the helper's stdin exits it. Its
+`FirstMessageTest` needs no Chrome. It runs the helper against a scripted CDP
+peer that sends the first frame in the same write as the reply that starts the
+screencast, and checks that `ready` still comes first and the frame follows.
 
 [`e2e/browser_view_test.py`](../e2e/browser_view_test.py) covers the wiring that
 exists only in the assembled daemon: a cell's `browser.spawn()` registers, the

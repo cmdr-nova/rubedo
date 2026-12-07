@@ -316,12 +316,17 @@ class View:
             },
             separators=(",", ":"),
         ).encode()
-        packet = struct.pack("!I", len(head)) + head + jpeg
-        if self.sent is None:
-            self.sent = seq
+        # The newest frame waits while one is in flight, and until `ready` is
+        # out: Chrome can deliver a frame before `start` has announced.
+        self.waiting = (seq, struct.pack("!I", len(head)) + head + jpeg)
+        if self.started:
+            await self.release()
+
+    async def release(self) -> None:
+        """Send the frame that waits, unless one is still in flight."""
+        if self.sent is None and self.waiting is not None:
+            (self.sent, packet), self.waiting = self.waiting, None
             await self.out.binary(packet)
-        else:
-            self.waiting = (seq, packet)
 
     def best(self) -> str | None:
         """The page most worth showing first: one with an address and a
@@ -427,9 +432,10 @@ class View:
             await self.announce("ready")
         else:
             await self.watch(newest, activate=False, kind="ready")
-        # Only now may a target event announce itself: the first message is
-        # always `ready`.
+        # Only now may a target event announce itself or a frame go out: the
+        # first message is always `ready`.
         self.started = True
+        await self.release()
 
     async def watch(
         self,
@@ -536,10 +542,7 @@ class View:
         if self.sent is None or integer(message.get("seq"), -1) != self.sent:
             return
         self.sent = None
-        waiting, self.waiting = self.waiting, None
-        if waiting is not None:
-            self.sent = waiting[0]
-            await self.out.binary(waiting[1])
+        await self.release()
 
     async def on_resize(self, message: dict[str, Any]) -> None:
         width = message.get("width")

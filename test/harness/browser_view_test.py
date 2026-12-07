@@ -9,6 +9,7 @@ the web client share (robot-docs/browser-view.md).
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from pathlib import Path
 import shutil
@@ -18,8 +19,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from albedo_plugins.browser import spawn  # noqa: E402
+from ws_support import handshake, read_frame, server_frame  # noqa: E402
 
 HELPER = ROOT / "python/albedo_browser_view.py"
 
@@ -127,6 +130,75 @@ class Viewer:
             await self.process.wait()
         if self._stderr is not None:
             self._stderr.cancel()
+
+
+JPEG = b"\xff\xd8 one frame"
+
+
+async def eager_browser(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
+    """A CDP peer with one page that answers every command. Its first
+    screencast frame goes out in the same write as the reply that starts the
+    screencast, so the helper has read the frame before it can announce
+    anything: Chrome does this now and then, a real one cannot be made to."""
+    await handshake(reader, writer)
+    try:
+        while True:
+            try:
+                opcode, payload = await read_frame(reader)
+            except asyncio.IncompleteReadError:
+                return  # the helper was stopped
+            if opcode == 0x8:
+                return
+            if opcode != 0x1:
+                continue
+            command = json.loads(payload)
+            result: dict[str, object] = {}
+            events: list[dict[str, object]] = []
+            if command["method"] == "Target.getTargets":
+                page = {"targetId": "T", "type": "page", "title": "View", "url": "x:y"}
+                result = {"targetInfos": [page]}
+            elif command["method"] == "Target.attachToTarget":
+                result = {"sessionId": "S"}
+            elif command["method"] == "Page.startScreencast":
+                frame = {
+                    "data": base64.b64encode(JPEG).decode(),
+                    "metadata": {"deviceWidth": 8, "deviceHeight": 6},
+                    "sessionId": 1,
+                }
+                events = [
+                    {
+                        "method": "Page.screencastFrame",
+                        "sessionId": "S",
+                        "params": frame,
+                    }
+                ]
+            writer.write(
+                b"".join(
+                    server_frame(0x1, json.dumps(message).encode())
+                    for message in [{"id": command["id"], "result": result}, *events]
+                )
+            )
+            await writer.drain()
+    finally:
+        writer.close()
+
+
+class FirstMessageTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_frame_read_before_ready_is_sent_after_it(self) -> None:
+        server = await asyncio.start_server(eager_browser, "127.0.0.1", 0)
+        # Closed after the viewer stops: the peer serves until the helper leaves.
+        self.addCleanup(server.close)
+        port = server.sockets[0].getsockname()[1]
+        viewer = await Viewer(self, f"ws://127.0.0.1:{port}/").start()
+        self.addAsyncCleanup(viewer.stop)
+        ready = await viewer.text()
+        self.assertEqual((ready["type"], ready["active"]), ("ready", "T"), ready)
+        # The frame was held, not dropped: Chrome sends the next one only when
+        # the page changes.
+        meta, jpeg = await viewer.binary()
+        self.assertEqual((meta["seq"], meta["target"], jpeg), (1, "T", JPEG))
 
 
 @unittest.skipUnless(has_chrome(), "No Chrome or Chromium installed on this system")
