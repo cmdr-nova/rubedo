@@ -14,7 +14,7 @@ func GraphColumns(width int) (graph, detail int) {
 		return max(1, width-1), 0
 	}
 	var sizes [2]int
-	flex.Split(sizes[:], width-1, 1, []flex.Track{flex.Fill(1), flex.Fixed(min(46, max(36, width/3)))})
+	flex.Split(sizes[:], width-1, 1, []flex.Track{flex.Fill(1), flex.Fixed(min(46, max(36, width/3)))}, flex.ShrinkByBasis)
 	return sizes[0], sizes[1]
 }
 

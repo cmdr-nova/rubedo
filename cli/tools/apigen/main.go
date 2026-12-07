@@ -62,7 +62,7 @@ func generate(check bool) error {
 	if err != nil {
 		return err
 	}
-	version := "v2.8.0"
+	version := "v2.9.0"
 	source, err := codegen.Generate(spec, codegen.Configuration{
 		PackageName:   "protocol",
 		Generate:      codegen.GenerateOptions{Models: true, Client: true},
@@ -73,7 +73,16 @@ func generate(check bool) error {
 			ExcludeOperationIDs:   excluded,
 			NameNormalizer:        "ToCamelCaseWithInitialisms",
 			AdditionalInitialisms: []string{"UTF8", "TTL", "MCP", "HTTP", "JJ"},
-			UserTemplates:         map[string]string{"client-with-responses.tmpl": "// Response decoding is owned by the daemon adapter.\n"},
+			// oapi-codegen v2.9.0 stopped emitting omitempty on optional nullable
+			// fields; preserve omitempty so unset optional pointers stay absent
+			// and patchTypes keeps wrapping optional nullable fields in
+			// NullablePatchField.
+			StructTags: codegen.StructTagsConfig{
+				Tags: []codegen.StructTagTemplate{
+					{Name: "json", Template: `{{.FieldName}}{{if .OmitZero}},omitzero{{else if or .OmitEmpty .IsOptional}},omitempty{{end}}`},
+				},
+			},
+			UserTemplates: map[string]string{"client-with-responses.tmpl": "// Response decoding is owned by the daemon adapter.\n"},
 		},
 		NoVCSVersionOverride: &version,
 	})

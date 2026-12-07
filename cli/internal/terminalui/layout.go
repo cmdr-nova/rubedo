@@ -136,7 +136,7 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 			detailWidth = p.DetailWidth(width)
 		}
 		var sizes [2]int
-		flex.Split(sizes[:], width, ansi.StringWidth(chrome.Divider), []flex.Track{flex.Fill(1), flex.Fixed(detailWidth)})
+		flex.Split(sizes[:], width, ansi.StringWidth(chrome.Divider), []flex.Track{flex.Fill(1), flex.Fixed(detailWidth)}, flex.ShrinkByBasis)
 		if p.DetailBounds != nil {
 			*p.DetailBounds = image.Rect(width-sizes[1], len(header), width, len(header)+body)
 		}
@@ -149,7 +149,7 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 		}
 	case stack:
 		var sizes [2]int
-		flex.Split(sizes[:], body, 1, []flex.Track{flex.Fill(3), flex.Fill(2)})
+		flex.Split(sizes[:], body, 1, []flex.Track{flex.Fill(3), flex.Fill(2)}, flex.ShrinkByBasis)
 		rows := p.List(width, sizes[0])
 		for len(rows) > 1 && strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) == "" {
 			rows = rows[:len(rows)-1]
