@@ -206,35 +206,30 @@ pub fn responses_separates_reasoning_summary_parts_test() -> Result(
     send(state, "", part("1"))
 }
 
-pub fn chat_rejects_multiple_choices_and_nonempty_unknown_semantics_test() -> Result(
-  #(stream.State, List(types.Event), Option(types.Turn)),
-  types.Error,
-) {
+pub fn chat_rejects_multiple_choices_test() -> Nil {
   let multiple =
     "{\"choices\":[{\"index\":0,\"delta\":{}},{\"index\":1,\"delta\":{}}]}"
   assert send(stream.new(types.ChatCompletions), "", multiple)
     == Error(types.Unsupported("multiple chat completion choices"))
-  let audio =
-    "{\"choices\":[{\"index\":0,\"delta\":{\"audio\":{\"id\":\"a\"}}}]}"
-  let assert Error(types.InvalidEvent(_)) =
-    send(stream.new(types.ChatCompletions), "", audio)
 }
 
-pub fn chat_ignores_only_empty_unknown_fields_test() -> Nil {
-  list.each(["null", "\"\"", "[]", "{}"], fn(value) {
-    let data =
-      "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\",\"audio\":"
-      <> value
-      <> "}}]}"
-    let assert Ok(#(_, [types.TextDelta(0, 0, "hello")], None)) =
-      send(stream.new(types.ChatCompletions), "", data)
-  })
-  list.each(["\"x\"", "[0]", "{\"id\":null}", "0", "false", "true"], fn(value) {
-    let data =
-      "{\"choices\":[{\"index\":0,\"delta\":{\"audio\":" <> value <> "}}]}"
-    let assert Error(types.InvalidEvent(_)) =
-      send(stream.new(types.ChatCompletions), "", data)
-  })
+/// A delta field the decoder does not read is ignored whether it is empty
+/// or carries a scalar, a structure, or a provider's own semantics.
+pub fn chat_ignores_unknown_delta_fields_whatever_they_carry_test() -> Nil {
+  list.each(
+    [
+      "null", "\"\"", "[]", "{}", "\"MiniMax AI\"", "[0]", "{\"id\":null}", "0",
+      "false", "true",
+    ],
+    fn(value) {
+      let data =
+        "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\",\"decoration\":"
+        <> value
+        <> "}}]}"
+      let assert Ok(#(_, [types.TextDelta(0, 0, "hello")], None)) =
+        send(stream.new(types.ChatCompletions), "", data)
+    },
+  )
 }
 
 pub fn chat_rejects_non_object_deltas_test() -> Nil {
@@ -581,6 +576,40 @@ pub fn responses_accept_a_provider_that_renames_the_response_test() -> Result(
       "{\"type\":\"response.completed\",\"response\":{\"id\":\"second\",\"output\":[],\"usage\":{\"input_tokens\":10575,\"output_tokens\":5,\"input_tokens_details\":{\"cached_tokens\":10572}}}}",
     )
   Ok(#(state, [], None))
+}
+
+/// MiniMax M4, served on OpenCode Go's chat route, names the model in every
+/// delta: `{"role":"assistant","content":"ok","name":"MiniMax AI"}`. The
+/// unknown field is ignored, and the turn reads back whole.
+pub fn chat_reads_a_delta_that_names_the_model_test() -> Nil {
+  let state = stream.new(types.ChatCompletions)
+  let assert Ok(#(state, _, None)) =
+    send(
+      state,
+      "",
+      "{\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"multiplying\",\"name\":\"MiniMax AI\"}}]}",
+    )
+  let assert Ok(#(state, _, None)) =
+    send(
+      state,
+      "",
+      "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"42\",\"name\":\"MiniMax AI\"}}]}",
+    )
+  let assert Ok(#(state, _, None)) =
+    send(
+      state,
+      "",
+      "{\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"name\":\"MiniMax AI\"},\"finish_reason\":\"stop\"}]}",
+    )
+  let assert Ok(#(_, _, Some(turn))) = send(state, "", "[DONE]")
+  let assert [item] = turn.output
+  assert types.inspect_item(item, decode.at(["content"], decode.string))
+    == Ok("42")
+  assert types.inspect_item(
+      item,
+      decode.at(["reasoning_content"], decode.string),
+    )
+    == Ok("multiplying")
 }
 
 /// GitHub Copilot's chat route adds an encrypted `reasoning_opaque` blob to a

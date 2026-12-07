@@ -165,19 +165,6 @@ pub fn present_object(
   present(object, key, is_map)
 }
 
-/// Whether a decoded value is empty without decoding or copying its
-/// contents: null and its Erlang aliases, an empty string, list, tuple, or
-/// object.
-pub fn semantically_empty(value: Dynamic) -> Bool {
-  value == term.json_null()
-  || value == dynamic.nil()
-  || value == coerce(Undefined)
-  || value == dynamic.string("")
-  || value == dynamic.list([])
-  || value == coerce(#())
-  || { is_map(value) && map_size(value) == 0 }
-}
-
 /// The object's fields when every key is a string, keeping the original map
 /// and values. Anything else is an empty error.
 pub fn object_fields(
@@ -279,11 +266,6 @@ fn optional(
   }
 }
 
-// Erlang's `undefined`, which some foreign values use for null.
-type Undefined {
-  Undefined
-}
-
 fn as_dict(object: Dynamic) -> Dict(String, Dynamic) {
   coerce(object)
 }
@@ -308,6 +290,3 @@ fn is_map(value: Dynamic) -> Bool
 
 @external(erlang, "erlang", "is_map_key")
 fn is_map_key(key: String, map: Dynamic) -> Bool
-
-@external(erlang, "erlang", "map_size")
-fn map_size(map: Dynamic) -> Int

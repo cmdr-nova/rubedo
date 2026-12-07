@@ -3,7 +3,6 @@ import albedo_json/fields
 import albedo_model as types
 import albedo_model/cost
 import albedo_model/reasoning
-import albedo_model/replay
 import albedo_openai/refusal
 import gleam/dict.{type Dict}
 import gleam/dynamic
@@ -158,6 +157,8 @@ fn text_chunk(value: dynamic.Dynamic) -> Result(Chunk, Nil) {
   Chunk(id, [Choice(0, delta, None)], None)
 }
 
+/// The fields the fast path reads on its own. A delta carrying anything else
+/// takes the decoder below, which reads the same fields and ignores the rest.
 const delta_fields = [
   "role",
   "content",
@@ -166,11 +167,6 @@ const delta_fields = [
   "reasoning_opaque",
   ..reasoning.text_fields
 ]
-
-/// Delta fields a provider may send that carry state albedo cannot use: GitHub
-/// Copilot's chat route streams its encrypted reasoning here. Accepting them
-/// keeps a turn that has already streamed from failing on its last chunk.
-const opaque_delta_fields = ["reasoning_opaque"]
 
 /// What `tool_fragment_decoder` reads from a fragment of the usual shape.
 fn fragment(value: dynamic.Dynamic) -> Result(ToolFragment, Nil) {
@@ -224,45 +220,34 @@ fn choice_decoder() -> decode.Decoder(Choice) {
   decode.success(Choice(index, delta, finish))
 }
 
+/// A delta field this decoder does not read is ignored, whatever it carries,
+/// as the chunk's own top-level fields already are. A provider's decoration
+/// must not fail a turn that has already streamed: GitHub Copilot's chat route
+/// adds an encrypted `reasoning_opaque` blob, and MiniMax M4 (OpenCode Go's
+/// chat route) names the model in every delta.
 fn delta_decoder() -> decode.Decoder(Delta) {
-  use fields <- decode.then(decode.new_primitive_decoder("Dict", object_fields))
-  case unsupported_field(fields) {
-    Some(field) ->
+  use role <- decode.optional_field(
+    "role",
+    None,
+    decode.optional(decode.string),
+  )
+  use content <- decode.optional_field("content", None, non_empty_string())
+  use refusal <- decode.optional_field("refusal", None, non_empty_string())
+  use reasoning <- decode.then(reasoning.decoder())
+  use tools <- decode.optional_field(
+    "tool_calls",
+    [],
+    decode.optional(decode.list(tool_fragment_decoder()))
+      |> decode.map(option.unwrap(_, [])),
+  )
+  case role {
+    Some(role) if role != "assistant" ->
       decode.failure(
-        Delta(None, None, None, reasoning.empty_delta(), []),
-        "supported chat delta (unsupported nonempty field " <> field <> ")",
+        Delta(Some(role), content, refusal, reasoning, tools),
+        "assistant role",
       )
-    None -> {
-      use role <- decode.optional_field(
-        "role",
-        None,
-        decode.optional(decode.string),
-      )
-      use content <- decode.optional_field("content", None, non_empty_string())
-      use refusal <- decode.optional_field("refusal", None, non_empty_string())
-      use reasoning <- decode.then(reasoning.decoder())
-      use tools <- decode.optional_field(
-        "tool_calls",
-        [],
-        decode.optional(decode.list(tool_fragment_decoder()))
-          |> decode.map(option.unwrap(_, [])),
-      )
-      case role {
-        Some(role) if role != "assistant" ->
-          decode.failure(
-            Delta(Some(role), content, refusal, reasoning, tools),
-            "assistant role",
-          )
-        _ -> decode.success(Delta(role, content, refusal, reasoning, tools))
-      }
-    }
+    _ -> decode.success(Delta(role, content, refusal, reasoning, tools))
   }
-}
-
-fn object_fields(
-  value: dynamic.Dynamic,
-) -> Result(Dict(String, dynamic.Dynamic), Dict(String, dynamic.Dynamic)) {
-  fields.object_fields(value)
 }
 
 fn non_empty_string() -> decode.Decoder(Option(String)) {
@@ -296,22 +281,6 @@ fn function_fragment_decoder() -> decode.Decoder(
   use name <- decode.optional_field("name", None, non_empty_string())
   use arguments <- decode.optional_field("arguments", None, non_empty_string())
   decode.success(#(name, arguments))
-}
-
-fn unsupported_field(fields: Dict(String, dynamic.Dynamic)) -> Option(String) {
-  fields
-  |> dict.to_list
-  |> list.find_map(fn(entry) {
-    case
-      list.contains(replay.portable_fields, entry.0)
-      || list.contains(opaque_delta_fields, entry.0)
-      || fields.semantically_empty(entry.1)
-    {
-      True -> Error(Nil)
-      False -> Ok(entry.0)
-    }
-  })
-  |> option.from_result
 }
 
 fn apply_chunk(
