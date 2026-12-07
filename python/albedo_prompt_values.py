@@ -91,6 +91,47 @@ def normalize(value: PromptLike) -> PromptSet:
     return value
 
 
+def _validate_compaction(compaction: CompactionPolicy) -> None:
+    if not isinstance(compaction.mode, str) or not isinstance(
+        compaction.instructions, str
+    ):
+        raise TypeError("compaction mode and instructions must be strings")
+    if compaction.mode not in ("augment", "replace_system"):
+        raise ValueError("compaction mode must be augment or replace_system")
+    if (
+        not compaction.instructions.strip()
+        or len(compaction.instructions.encode("utf-8")) > 32768
+    ):
+        raise ValueError(
+            "compaction instructions must be non-blank and at most 32768 UTF-8 bytes"
+        )
+
+
+def _validate_source(source: object) -> None:
+    if not isinstance(source, PromptSource):
+        raise TypeError("sources must contain PromptSource values")
+    for key, item, limit, optional in (
+        ("name", source.name, 128, False),
+        ("path", source.path, 4096, False),
+        ("workspace", source.workspace, 4096, True),
+        ("id", source.id, 64, True),
+    ):
+        if item is None and optional:
+            continue
+        if not isinstance(item, str):
+            raise TypeError(f"source {key} must be a string")
+        if len(item.encode()) > limit or any(
+            ord(c) < 32 or ord(c) == 127 for c in item
+        ):
+            raise ValueError(
+                f"source {key} exceeds its metadata limit or contains controls"
+            )
+    if source.revision is not None and (
+        type(source.revision) is not int or source.revision <= 0
+    ):
+        raise ValueError("source revision must be a positive integer")
+
+
 def _validate(value: PromptSet) -> None:
     if value.system is not None and not isinstance(value.system, str):
         raise TypeError("system prompt must be str or None")
@@ -102,49 +143,14 @@ def _validate(value: PromptSet) -> None:
         raise ValueError("system prompt must be non-blank")
     if value.system is None and value.compaction is None:
         raise ValueError("prompts must contain a system prompt or compaction policy")
-    if value.system is not None:
-        if len(value.system.encode("utf-8")) > 1_048_576:
-            raise ValueError("system prompt is at most 1 MiB UTF-8")
+    if value.system is not None and len(value.system.encode("utf-8")) > 1_048_576:
+        raise ValueError("system prompt is at most 1 MiB UTF-8")
     if value.compaction is not None:
-        if not isinstance(value.compaction.mode, str) or not isinstance(
-            value.compaction.instructions, str
-        ):
-            raise TypeError("compaction mode and instructions must be strings")
-        if value.compaction.mode not in ("augment", "replace_system"):
-            raise ValueError("compaction mode must be augment or replace_system")
-        if (
-            not value.compaction.instructions.strip()
-            or len(value.compaction.instructions.encode("utf-8")) > 32768
-        ):
-            raise ValueError(
-                "compaction instructions must be non-blank "
-                "and at most 32768 UTF-8 bytes"
-            )
+        _validate_compaction(value.compaction)
     if len(value.sources) > 32:
         raise ValueError("prompts have at most 32 sources")
     for source in value.sources:
-        if not isinstance(source, PromptSource):
-            raise TypeError("sources must contain PromptSource values")
-        for key, item, limit, optional in (
-            ("name", source.name, 128, False),
-            ("path", source.path, 4096, False),
-            ("workspace", source.workspace, 4096, True),
-            ("id", source.id, 64, True),
-        ):
-            if item is None and optional:
-                continue
-            if not isinstance(item, str):
-                raise TypeError(f"source {key} must be a string")
-            if len(item.encode()) > limit or any(
-                ord(c) < 32 or ord(c) == 127 for c in item
-            ):
-                raise ValueError(
-                    f"source {key} exceeds its metadata limit or contains controls"
-                )
-        if source.revision is not None and (
-            type(source.revision) is not int or source.revision <= 0
-        ):
-            raise ValueError("source revision must be a positive integer")
+        _validate_source(source)
     metadata = json.dumps(
         value.metadata(), ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")

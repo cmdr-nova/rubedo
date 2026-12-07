@@ -107,12 +107,62 @@ class RpcError(Exception):
         )
 
 
+def _send_body_chunks(conn: h2.connection.H2Connection, body: memoryview) -> memoryview:
+    while body:
+        size = min(
+            len(body),
+            conn.local_flow_control_window(1),
+            conn.max_outbound_frame_size,
+        )
+        if size <= 0:
+            break
+        conn.send_data(1, body[:size].tobytes(), end_stream=size == len(body))
+        body = body[size:]
+    return body
+
+
+def _drain_frames(pending: bytearray) -> list[Message]:
+    messages: list[Message] = []
+    while len(pending) >= 5:
+        length = int.from_bytes(pending[1:5])
+        if pending[0] or length > MAX_MESSAGE:
+            raise ValueError("unsupported Photon frame")
+        if len(pending) < 5 + length:
+            break
+        messages.append(Message(bytes(pending[5 : 5 + length])))
+        del pending[: 5 + length]
+    return messages
+
+
 class Client:
     def __init__(self, address: str, token: Callable[[], Awaitable[str]]) -> None:
         self.endpoint = urlsplit("//" + address)
         self.token = token
         self.tls = ssl.create_default_context()
         self.tls.set_alpn_protocols(["h2"])
+
+    def _open_h2_stream(
+        self, method: str, token: str, request: bytes
+    ) -> tuple[h2.connection.H2Connection, memoryview]:
+        if len(request) > MAX_MESSAGE:
+            raise ValueError("Photon request too large")
+        conn = h2.connection.H2Connection(
+            config=h2.config.H2Configuration(header_encoding="utf-8")
+        )
+        conn.initiate_connection()
+        conn.send_headers(
+            1,
+            [
+                (":method", "POST"),
+                (":scheme", "https"),
+                (":authority", self.endpoint.netloc),
+                (":path", "/photon.imessage.v1." + method),
+                ("content-type", "application/grpc"),
+                ("te", "trailers"),
+                ("authorization", "Bearer " + token),
+            ],
+        )
+        return conn, memoryview(b"\0" + len(request).to_bytes(4) + request)
 
     async def stream(self, method: str, request: bytes) -> AsyncGenerator[Message]:
         token = await self.token()
@@ -123,42 +173,13 @@ class Client:
         try:
             if writer.get_extra_info("ssl_object").selected_alpn_protocol() != "h2":
                 raise ValueError("Photon endpoint requires HTTP/2")
-            conn = h2.connection.H2Connection(
-                config=h2.config.H2Configuration(header_encoding="utf-8")
-            )
-            conn.initiate_connection()
-            conn.send_headers(
-                1,
-                [
-                    (":method", "POST"),
-                    (":scheme", "https"),
-                    (":authority", self.endpoint.netloc),
-                    (":path", "/photon.imessage.v1." + method),
-                    ("content-type", "application/grpc"),
-                    ("te", "trailers"),
-                    ("authorization", "Bearer " + token),
-                ],
-            )
-            if len(request) > MAX_MESSAGE:
-                raise ValueError("Photon request too large")
-            body = memoryview(b"\0" + len(request).to_bytes(4) + request)
+            conn, body = self._open_h2_stream(method, token, request)
             pending = bytearray()
             status = ""
             trailers: dict[str, str] = {}
             last_ping = asyncio.get_running_loop().time()
             while True:
-                while body:
-                    size = min(
-                        len(body),
-                        conn.local_flow_control_window(1),
-                        conn.max_outbound_frame_size,
-                    )
-                    if size <= 0:
-                        break
-                    conn.send_data(
-                        1, body[:size].tobytes(), end_stream=size == len(body)
-                    )
-                    body = body[size:]
+                body = _send_body_chunks(conn, body)
                 now = asyncio.get_running_loop().time()
                 if now - last_ping >= 30:
                     conn.ping(b"albedo01")
@@ -183,14 +204,7 @@ class Client:
                             event.flow_controlled_length, event.stream_id
                         )
                         pending.extend(event.data)
-                        while len(pending) >= 5:
-                            length = int.from_bytes(pending[1:5])
-                            if pending[0] or length > MAX_MESSAGE:
-                                raise ValueError("unsupported Photon frame")
-                            if len(pending) < 5 + length:
-                                break
-                            message = Message(bytes(pending[5 : 5 + length]))
-                            del pending[: 5 + length]
+                        for message in _drain_frames(pending):
                             yield message
                     elif isinstance(event, h2.events.StreamEnded):
                         if status != "200" or pending:

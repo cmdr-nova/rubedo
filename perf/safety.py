@@ -33,18 +33,39 @@ class SecretScanner:
         }
         self.values.update(value for value in extra if value and len(value) >= 8)
 
-    def check(self, content: Any, *, label: str = "output") -> None:
-        def check_text(text: str) -> None:
-            for candidate in (text, html.unescape(text), unquote(text)):
-                if any(value in candidate for value in self.values):
-                    raise ValueError(
-                        f"secret scan rejected {label}: provided credential value"
-                    )
-                if any(pattern.search(candidate) for pattern in KEY_PATTERNS):
-                    raise ValueError(
-                        f"secret scan rejected {label}: credential-shaped string"
-                    )
+    def _check_text(self, text: str, label: str) -> None:
+        for candidate in (text, html.unescape(text), unquote(text)):
+            if any(value in candidate for value in self.values):
+                raise ValueError(
+                    f"secret scan rejected {label}: provided credential value"
+                )
+            if any(pattern.search(candidate) for pattern in KEY_PATTERNS):
+                raise ValueError(
+                    f"secret scan rejected {label}: credential-shaped string"
+                )
 
+    @staticmethod
+    def _sse_fragments(text: str) -> list[str]:
+        fragments: list[str] = []
+        for line in text.splitlines():
+            if not (line.startswith("data: ") and line != "data: [DONE]"):
+                continue
+            event = json.loads(line[6:])
+            for choice in event.get("choices", []):
+                delta = choice.get("delta", {})
+                fragments.extend(
+                    v
+                    for v in (
+                        delta.get("content"),
+                        delta.get("reasoning_content"),
+                    )
+                    if isinstance(v, str)
+                )
+                for tool in delta.get("tool_calls", []):
+                    fragments.append(tool.get("function", {}).get("arguments", ""))
+        return fragments
+
+    def check(self, content: Any, *, label: str = "output") -> None:
         def walk(value: Any) -> None:
             if isinstance(value, dict):
                 if "body" in value and "status" in value:
@@ -58,29 +79,12 @@ class SecretScanner:
             elif isinstance(value, bytes):
                 walk(value.decode("utf-8", errors="replace"))
             elif isinstance(value, str):
-                check_text(value)
+                self._check_text(value, label)
                 # Credentials may span SSE deltas. Scan reconstructed model text
                 # and tool arguments as well as each original response byte.
-                fragments = []
-                for line in value.splitlines():
-                    if line.startswith("data: ") and line != "data: [DONE]":
-                        event = json.loads(line[6:])
-                        for choice in event.get("choices", []):
-                            delta = choice.get("delta", {})
-                            fragments.extend(
-                                v
-                                for v in (
-                                    delta.get("content"),
-                                    delta.get("reasoning_content"),
-                                )
-                                if isinstance(v, str)
-                            )
-                            for tool in delta.get("tool_calls", []):
-                                fragments.append(
-                                    tool.get("function", {}).get("arguments", "")
-                                )
+                fragments = self._sse_fragments(value)
                 if fragments:
-                    check_text("".join(fragments))
+                    self._check_text("".join(fragments), label)
 
         walk(content)
 

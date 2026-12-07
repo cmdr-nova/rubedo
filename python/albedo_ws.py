@@ -174,6 +174,48 @@ class SimpleWebSocketClient:
             self.writer.write(frame(BINARY, data))
         await self.writer.drain()
 
+    async def _read_frame_header(self) -> tuple[bool, int, bool, int]:
+        try:
+            head = await self.reader.readexactly(2)
+        except (
+            asyncio.IncompleteReadError,
+            ConnectionResetError,
+            BrokenPipeError,
+        ) as exc:
+            self._closed = True
+            raise ConnectionClosed(1006, "Connection closed abruptly") from exc
+
+        b1, b2 = head[0], head[1]
+        fin = bool(b1 & 0x80)
+        opcode = b1 & 0x0F
+        is_masked = bool(b2 & 0x80)
+        payload_len = b2 & 0x7F
+
+        if payload_len == 126:
+            ext = await self.reader.readexactly(2)
+            payload_len = struct.unpack("!H", ext)[0]
+        elif payload_len == 127:
+            ext = await self.reader.readexactly(8)
+            payload_len = struct.unpack("!Q", ext)[0]
+        return fin, opcode, is_masked, payload_len
+
+    async def _close_from_frame(self, payload: bytes) -> ConnectionClosed:
+        code = 1000
+        reason = ""
+        if len(payload) >= 2:
+            code = struct.unpack("!H", payload[:2])[0]
+            reason = payload[2:].decode("utf-8", errors="replace")
+        self.close_code = code
+        self.close_reason = reason
+        self._closed = True
+        if not self._close_sent:
+            with contextlib.suppress(OSError, RuntimeError):
+                self._close_sent = True
+                self.writer.write(frame(CLOSE, b""))
+                await self.writer.drain()
+                self.writer.close()
+        return ConnectionClosed(code, reason)
+
     async def recv_bytes(self) -> bytes:
         """The next message's bytes; control frames are answered on the way."""
         fragments: list[bytes] = []
@@ -183,28 +225,7 @@ class SimpleWebSocketClient:
             if self._closed:
                 raise ConnectionClosed(self.close_code or 1000, self.close_reason)
 
-            try:
-                head = await self.reader.readexactly(2)
-            except (
-                asyncio.IncompleteReadError,
-                ConnectionResetError,
-                BrokenPipeError,
-            ) as exc:
-                self._closed = True
-                raise ConnectionClosed(1006, "Connection closed abruptly") from exc
-
-            b1, b2 = head[0], head[1]
-            fin = bool(b1 & 0x80)
-            opcode = b1 & 0x0F
-            is_masked = bool(b2 & 0x80)
-            payload_len = b2 & 0x7F
-
-            if payload_len == 126:
-                ext = await self.reader.readexactly(2)
-                payload_len = struct.unpack("!H", ext)[0]
-            elif payload_len == 127:
-                ext = await self.reader.readexactly(8)
-                payload_len = struct.unpack("!Q", ext)[0]
+            fin, opcode, is_masked, payload_len = await self._read_frame_header()
 
             if opcode in (CLOSE, PING, PONG):
                 if payload_len > 125:
@@ -226,22 +247,8 @@ class SimpleWebSocketClient:
                 payload = mask(payload, key)
 
             if opcode == CLOSE:
-                code = 1000
-                reason = ""
-                if len(payload) >= 2:
-                    code = struct.unpack("!H", payload[:2])[0]
-                    reason = payload[2:].decode("utf-8", errors="replace")
-                self.close_code = code
-                self.close_reason = reason
-                self._closed = True
-                if not self._close_sent:
-                    with contextlib.suppress(OSError, RuntimeError):
-                        self._close_sent = True
-                        self.writer.write(frame(CLOSE, b""))
-                        await self.writer.drain()
-                        self.writer.close()
-                raise ConnectionClosed(code, reason)
-            elif opcode == PING:
+                raise await self._close_from_frame(payload)
+            if opcode == PING:
                 self.writer.write(frame(PONG, payload))
                 await self.writer.drain()
             elif opcode == PONG:

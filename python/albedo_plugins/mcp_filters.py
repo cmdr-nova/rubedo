@@ -35,7 +35,7 @@ def source(fn: Callable[[object], object]) -> str | None:
 
 async def _lost(host: Host, id: str, reason: str) -> None:
     await host("mcp_events.filter_lost", {"id": id, "reason": reason[:500]})
-    binding._FILTERS.pop(id, None)
+    binding.filter_registry().pop(id, None)
 
 
 async def _kept(fn: Callable[[object], object], events: list[object]) -> list[str]:
@@ -58,7 +58,7 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     after a kernel restart; None when it saved none. The source is what this
     session's own set_filter sent, never occurrence data, so it runs in the
     session's namespace, where the names it uses live."""
-    namespace = binding._NAMESPACE
+    namespace = binding.filter_namespace()
     if namespace is None:
         return None
     subs = cast("list[dict[str, object]]", await host("mcp_events.subscriptions", {}))
@@ -80,8 +80,9 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     fn = scratch.get(definition.name)
     if not callable(fn):
         return None
-    binding._FILTERS[id] = cast("Callable[[object], object]", fn)
-    return binding._FILTERS[id]
+    registry = binding.filter_registry()
+    registry[id] = cast("Callable[[object], object]", fn)
+    return registry[id]
 
 
 async def _within[K](call: Callable[[], Awaitable[K]]) -> K:
@@ -89,8 +90,9 @@ async def _within[K](call: Callable[[], Awaitable[K]]) -> K:
     interrupts a synchronous filter that holds the loop; a host without one
     only cancels at an await."""
     timeout = binding.FILTER_TIMEOUT_S
-    if binding._BOUNDED is not None:
-        return cast("K", await binding._BOUNDED(call, timeout))
+    bounded = binding.filter_bounded()
+    if bounded is not None:
+        return cast("K", await bounded(call, timeout))
     return await asyncio.wait_for(call(), timeout)
 
 
@@ -107,11 +109,12 @@ async def decide(host: Host, message: dict[str, object]) -> None:
     payload = cast("dict[str, object]", message["payload"])
     id, nonce = cast("str", payload["id"]), cast("str", payload["nonce"])
     events = cast("list[object]", payload["events"])
-    if nonce in binding._INFLIGHT:
+    inflight = binding.inflight_nonces()
+    if nonce in inflight:
         return
-    binding._INFLIGHT.add(nonce)
+    inflight.add(nonce)
     try:
-        fn = binding._FILTERS.get(id)
+        fn = binding.filter_registry().get(id)
         if fn is None:
             try:
                 fn = await _within(lambda: _reinstall(host, id))
@@ -131,4 +134,4 @@ async def decide(host: Host, message: dict[str, object]) -> None:
             return
         await host("mcp_events.decide", {"id": id, "nonce": nonce, "keep": keep})
     finally:
-        binding._INFLIGHT.discard(nonce)
+        inflight.discard(nonce)

@@ -145,7 +145,7 @@ async def connect(recipient: str) -> tuple[Client, str, str | None]:
     if not token.strip():
         raise ValueError("no Photon credentials")
 
-    async def static_token() -> str:
+    async def static_token() -> str:  # noqa: RUF029 — satisfies Client's async token callback
         return token
 
     return Client(os.environ["PHOTON_ADDRESS"], static_token), "", None

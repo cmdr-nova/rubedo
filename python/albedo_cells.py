@@ -28,9 +28,16 @@ import time
 import traceback
 import warnings
 import weakref
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterable,
+    Iterator,
+    Sequence,
+)
 from types import CodeType, FrameType, ModuleType
-from typing import NamedTuple, cast, override
+from typing import Any, NamedTuple, cast, override
 
 import albedo_alarms
 import albedo_api
@@ -222,7 +229,22 @@ DEFINITIONS: collections.OrderedDict[str, str] = collections.OrderedDict()
 DEFINITION_ALIASES: dict[str, set[str]] = {}
 CLEANUP: list[albedo_api.Cleanup] = []
 STOP_HANDLERS: list[Callable[[str], Awaitable[dict[str, object] | None]]] = []
-JOB_VIEWS: list[Callable[[dict[str, object]], Awaitable[dict[str, object] | None]]] = []
+JOB_VIEWS: list[
+    Callable[
+        [dict[str, object]],
+        dict[str, object] | None | Awaitable[dict[str, object] | None],
+    ]
+] = []
+BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
+
+
+def _spawn_task(coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    task = LOOP.create_task(coro)
+    BACKGROUND_TASKS.add(task)
+    task.add_done_callback(BACKGROUND_TASKS.discard)
+    return task
+
+
 # Plugins' handlers for daemon events, by the event name they registered for.
 EVENT_HANDLERS: dict[str, list[Callable[[dict[str, object]], Awaitable[None]]]] = {}
 HANDLES: list[type[object]] = [asyncio.Task]
@@ -475,7 +497,7 @@ def attached() -> None:
 
     def start() -> None:
         for hook in list(ATTACH_HOOKS):
-            _ = LOOP.create_task(run(hook))
+            _spawn_task(run(hook))
 
     LOOP.call_soon_threadsafe(start)
 
@@ -507,7 +529,7 @@ def deliver(message: albedo_api.Incoming) -> None:
         if future is not None and not future.done():
             future.set_result(message["value"])
     elif message["type"] == "invoke":
-        _ = LOOP.create_task(serve_invoke(message))
+        _spawn_task(serve_invoke(message))
     elif message["type"] == "introspect":
         send(
             {
@@ -526,11 +548,11 @@ def deliver(message: albedo_api.Incoming) -> None:
     elif message["type"] == "release":
         LIVE.pop(message["handle"], None)
     elif message["type"] == "job_stop":
-        _ = LOOP.create_task(serve_job_stop(message["id"]))
+        _spawn_task(serve_job_stop(message["id"]))
     elif message["type"] in ("job_list", "job_read"):
-        _ = LOOP.create_task(serve_job_view(cast("dict[str, object]", message)))
+        _spawn_task(serve_job_view(cast("dict[str, object]", message)))
     elif message["type"] == "event":
-        _ = LOOP.create_task(serve_event(cast("dict[str, object]", message)))
+        serve_event(cast("dict[str, object]", message))
     elif message["type"] == "snapshot" and (bool(CELL_TASKS) or not QUEUE.empty()):
         # A namespace mid-cell is no state to carry: the owner tries again later.
         send(state_reply(message, {"error": "a cell is still running"}))
@@ -1220,6 +1242,201 @@ TRUNCATION_GUIDANCE = (
 )
 
 
+def _drop_tracked(name: str, *tables: dict[str, str]) -> None:
+    for table in tables:
+        table.pop(name, None)
+
+
+def _write_calls(
+    node: ast.AST, writers: dict[str, str]
+) -> Iterator[tuple[ast.Call, str | None]]:
+    for call in ast.walk(node):
+        if not (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr in ("write", "writelines")
+        ):
+            continue
+        holder = call.func.value
+        if isinstance(holder, ast.Name):
+            target = writers.get(holder.id)
+        elif isinstance(holder, ast.NamedExpr):
+            target = _open_write_target(holder.value)
+        else:
+            target = _open_write_target(holder)
+        yield call, target
+
+
+def _bind_with_item(
+    item: ast.withitem, writers: dict[str, str], readers: dict[str, str]
+) -> None:
+    handle = item.optional_vars
+    if handle is None:
+        return
+    if not isinstance(handle, ast.Name):
+        for name in _bound_names(handle):
+            _drop_tracked(name, writers, readers)
+        return
+    writer = _open_write_target(item.context_expr)
+    if writer is not None:
+        writers[handle.id] = writer
+        return
+    reader = _open_read_target(item.context_expr)
+    if reader is not None:
+        readers[handle.id] = reader
+        return
+    _drop_tracked(handle.id, writers, readers)
+
+
+def _bind_assign(
+    statement: ast.Assign, writers: dict[str, str], readers: dict[str, str]
+) -> None:
+    writer = _open_write_target(statement.value)
+    reader = (
+        _open_read_target(statement.value.value)
+        if isinstance(statement.value, ast.NamedExpr)
+        else _open_read_target(statement.value)
+    )
+    for target in statement.targets:
+        if isinstance(target, ast.Name):
+            if writer is not None:
+                writers[target.id] = writer
+            elif reader is not None:
+                readers[target.id] = reader
+            else:
+                _drop_tracked(target.id, writers, readers)
+        else:
+            for name in _bound_names(target):
+                _drop_tracked(name, writers, readers)
+
+
+def _bind_statement(
+    statement: ast.stmt, writers: dict[str, str], readers: dict[str, str]
+) -> None:
+    if isinstance(statement, ast.Assign):
+        _bind_assign(statement, writers, readers)
+        return
+    if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+        writer = _open_write_target(statement.value) if statement.value else None
+        if writer is not None:
+            writers[statement.target.id] = writer
+        else:
+            _drop_tracked(statement.target.id, writers, readers)
+        return
+    for name in _bound_names(statement):
+        _drop_tracked(name, writers, readers)
+
+
+class _TruncateGuard:
+    def __init__(self, source: str, filename: str) -> None:
+        self._source = source
+        self._filename = filename
+
+    def _check_call(
+        self, call: ast.Call, target: str | None, readers: dict[str, str]
+    ) -> None:
+        if target is None:
+            return
+        for arg in [*call.args, *(kw.value for kw in call.keywords)]:
+            for sub in ast.walk(arg):
+                if not isinstance(sub, ast.Call):
+                    continue
+                read = _open_read_target(sub)
+                if (
+                    read is None
+                    and isinstance(sub.func, ast.Attribute)
+                    and isinstance(sub.func.value, ast.Name)
+                ):
+                    # `reader.read()` through a tracked with- or reader-bound
+                    # name reads the file that name was bound to.
+                    read = readers.get(sub.func.value.id)
+                if read == target:
+                    _raise_syntax(
+                        self._source, self._filename, call, TRUNCATION_GUIDANCE
+                    )
+
+    def _check_node(
+        self, node: ast.AST, writers: dict[str, str], readers: dict[str, str]
+    ) -> None:
+        for call, target in _write_calls(node, writers):
+            self._check_call(call, target, readers)
+
+    def _scan_def(
+        self,
+        statement: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+        writers: dict[str, str],
+        readers: dict[str, str],
+    ) -> None:
+        for dec in statement.decorator_list:
+            self._check_node(dec, writers, readers)
+        if isinstance(statement, ast.ClassDef):
+            for base in statement.bases:
+                self._check_node(base, writers, readers)
+        _drop_tracked(statement.name, writers, readers)
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            shared = {
+                name
+                for node in ast.walk(statement)
+                if isinstance(node, (ast.Global, ast.Nonlocal))
+                for name in node.names
+            }
+            for name in shared:
+                _drop_tracked(name, writers, readers)
+        self.scan(list(statement.body), {}, {})
+
+    def _scan_statement(
+        self,
+        statement: ast.stmt,
+        writers: dict[str, str],
+        readers: dict[str, str],
+    ) -> None:
+        if isinstance(statement, (ast.With, ast.AsyncWith)):
+            for item in statement.items:
+                self._check_node(item.context_expr, writers, readers)
+                _bind_with_item(item, writers, readers)
+            self.scan(list(statement.body), writers, readers)
+        elif isinstance(
+            statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            self._scan_def(statement, writers, readers)
+        elif isinstance(statement, (ast.If, ast.While)):
+            self._check_node(statement.test, writers, readers)
+            self.scan(list(statement.body), writers, readers)
+            self.scan(list(statement.orelse), writers, readers)
+        elif isinstance(statement, (ast.For, ast.AsyncFor)):
+            self._check_node(statement.iter, writers, readers)
+            for name in _bound_names(statement.target):
+                _drop_tracked(name, writers, readers)
+            self.scan(list(statement.body), writers, readers)
+            self.scan(list(statement.orelse), writers, readers)
+        elif isinstance(statement, (ast.Try, ast.TryStar)):
+            self.scan(list(statement.body), writers, readers)
+            for handler in statement.handlers:
+                if handler.name:
+                    _drop_tracked(handler.name, writers, readers)
+                self.scan(list(handler.body), writers, readers)
+            self.scan(list(statement.orelse), writers, readers)
+            self.scan(list(statement.finalbody), writers, readers)
+        elif isinstance(statement, ast.Match):
+            self._check_node(statement.subject, writers, readers)
+            for case in statement.cases:
+                for name in _bound_names(case.pattern):
+                    _drop_tracked(name, writers, readers)
+                self.scan(list(case.body), writers, readers)
+        else:
+            self._check_node(statement, writers, readers)
+            _bind_statement(statement, writers, readers)
+
+    def scan(
+        self,
+        statements: list[ast.stmt],
+        writers: dict[str, str],
+        readers: dict[str, str],
+    ) -> None:
+        for statement in statements:
+            self._scan_statement(statement, writers, readers)
+
+
 def _guard_truncate_before_read(source: str, tree: ast.Module, filename: str) -> None:
     """Refuse a write whose arguments read the file being truncated.
 
@@ -1230,177 +1447,91 @@ def _guard_truncate_before_read(source: str, tree: ast.Module, filename: str) ->
     binding of a tracked name drops it, so a refusal never invents a
     relationship the source does not state.
     """
+    _TruncateGuard(source, filename).scan(tree.body, {}, {})
 
-    def dropped(name: str, *tables: dict[str, str]) -> None:
-        for table in tables:
-            table.pop(name, None)
 
-    def check(call: ast.Call, target: str | None, readers: dict[str, str]) -> None:
-        if target is None:
-            return
-        for arg in [*call.args, *(kw.value for kw in call.keywords)]:
-            for sub in ast.walk(arg):
-                if not isinstance(sub, ast.Call):
-                    continue
-                read = (
-                    _open_read_target(sub.value)
-                    if isinstance(sub, ast.NamedExpr)
-                    else None
+class _ToolGuard:
+    def __init__(self, source: str, filename: str, protected: set[str]) -> None:
+        self._source = source
+        self._filename = filename
+        self._protected = protected
+
+    def _walk_nested(self, node: ast.AST) -> None:
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Global):
+                for name in sub.names:
+                    if name in self._protected:
+                        _raise_tool(self._source, self._filename, sub, name)
+
+    def _walk_def(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    ) -> None:
+        if node.name in self._protected:
+            _raise_tool(self._source, self._filename, node, node.name)
+        for dec in node.decorator_list:
+            self.walk_module(dec)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for default in node.args.defaults + [
+                item for item in node.args.kw_defaults if item is not None
+            ]:
+                self.walk_module(default)
+        else:
+            for base in node.bases:
+                self.walk_module(base)
+            for keyword in node.keywords:
+                self.walk_module(keyword.value)
+        self._walk_nested(node)
+
+    def _check_binding(self, node: ast.AST) -> None:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            if node.id in self._protected:
+                _raise_tool(
+                    self._source,
+                    self._filename,
+                    node,
+                    node.id,
+                    deleting=isinstance(node.ctx, ast.Del),
                 )
-                if read is None:
-                    read = _open_read_target(sub)
-                if (
-                    read is None
-                    and isinstance(sub.func, ast.Attribute)
-                    and isinstance(sub.func.value, ast.Name)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            if node.name in self._protected:
+                _raise_tool(self._source, self._filename, node, node.name)
+        elif isinstance(node, ast.MatchMapping):
+            if node.rest in self._protected:
+                _raise_tool(self._source, self._filename, node, node.rest)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                if bound in self._protected:
+                    _raise_tool(self._source, self._filename, alias, bound)
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                if bound in self._protected and not (
+                    node.module == "albedo" and bound == alias.name
                 ):
-                    # `reader.read()` through a tracked with- or reader-bound
-                    # name reads the file that name was bound to.
-                    read = readers.get(sub.func.value.id)
-                if read == target:
-                    _raise_syntax(source, filename, call, TRUNCATION_GUIDANCE)
+                    _raise_tool(self._source, self._filename, alias, bound)
 
-    def write_calls(
-        node: ast.AST, writers: dict[str, str], readers: dict[str, str]
-    ) -> Iterator[tuple[ast.Call, str | None]]:
-        for call in ast.walk(node):
-            if not (
-                isinstance(call, ast.Call)
-                and isinstance(call.func, ast.Attribute)
-                and call.func.attr in ("write", "writelines")
-            ):
-                continue
-            holder = call.func.value
-            if isinstance(holder, ast.Name):
-                target = writers.get(holder.id)
-            elif isinstance(holder, ast.NamedExpr):
-                target = _open_write_target(holder.value)
-            else:
-                target = _open_write_target(holder)
-            yield call, target
-
-    def scan(
-        statements: list[ast.stmt], writers: dict[str, str], readers: dict[str, str]
-    ) -> None:
-        for statement in statements:
-            if isinstance(statement, (ast.With, ast.AsyncWith)):
-                for item in statement.items:
-                    for call, target in write_calls(
-                        item.context_expr, writers, readers
-                    ):
-                        check(call, target, readers)
-                    _bind_item(item, writers, readers)
-                scan(list(statement.body), writers, readers)
-            elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for dec in statement.decorator_list:
-                    for call, target in write_calls(dec, writers, readers):
-                        check(call, target, readers)
-                dropped(statement.name, writers, readers)
-                shared = {
-                    name
-                    for node in ast.walk(statement)
-                    if isinstance(node, (ast.Global, ast.Nonlocal))
-                    for name in node.names
-                }
-                for name in shared:
-                    dropped(name, writers, readers)
-                scan(list(statement.body), {}, {})
-            elif isinstance(statement, ast.ClassDef):
-                for dec in statement.decorator_list:
-                    for call, target in write_calls(dec, writers, readers):
-                        check(call, target, readers)
-                for base in statement.bases:
-                    for call, target in write_calls(base, writers, readers):
-                        check(call, target, readers)
-                dropped(statement.name, writers, readers)
-                scan(list(statement.body), {}, {})
-            elif isinstance(statement, (ast.If, ast.While)):
-                for call, target in write_calls(statement.test, writers, readers):
-                    check(call, target, readers)
-                scan(list(statement.body), writers, readers)
-                scan(list(statement.orelse), writers, readers)
-            elif isinstance(statement, (ast.For, ast.AsyncFor)):
-                for call, target in write_calls(statement.iter, writers, readers):
-                    check(call, target, readers)
-                for name in _bound_names(statement.target):
-                    dropped(name, writers, readers)
-                scan(list(statement.body), writers, readers)
-                scan(list(statement.orelse), writers, readers)
-            elif isinstance(statement, (ast.Try, ast.TryStar)):
-                scan(list(statement.body), writers, readers)
-                for handler in statement.handlers:
-                    if handler.name:
-                        dropped(handler.name, writers, readers)
-                    scan(list(handler.body), writers, readers)
-                scan(list(statement.orelse), writers, readers)
-                scan(list(statement.finalbody), writers, readers)
-            elif isinstance(statement, ast.Match):
-                for call, target in write_calls(statement.subject, writers, readers):
-                    check(call, target, readers)
-                for case in statement.cases:
-                    for name in _bound_names(case.pattern):
-                        dropped(name, writers, readers)
-                    scan(list(case.body), writers, readers)
-            else:
-                for call, target in write_calls(statement, writers, readers):
-                    check(call, target, readers)
-                _bind(statement, writers, readers)
-
-    def _bind_item(
-        item: ast.withitem, writers: dict[str, str], readers: dict[str, str]
-    ) -> None:
-        handle = item.optional_vars
-        if handle is None:
+    def walk_module(self, node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            self._walk_def(node)
             return
-        if not isinstance(handle, ast.Name):
-            for name in _bound_names(handle):
-                dropped(name, writers, readers)
+        if isinstance(node, ast.Lambda):
+            for default in node.args.defaults + [
+                item for item in node.args.kw_defaults if item is not None
+            ]:
+                self.walk_module(default)
+            self._walk_nested(node.body)
             return
-        writer = _open_write_target(item.context_expr)
-        if writer is not None:
-            writers[handle.id] = writer
-            return
-        reader = _open_read_target(item.context_expr)
-        if reader is not None:
-            readers[handle.id] = reader
-            return
-        dropped(handle.id, writers, readers)
-
-    def _bind(
-        statement: ast.stmt, writers: dict[str, str], readers: dict[str, str]
-    ) -> None:
-        if isinstance(statement, ast.Assign):
-            writer = _open_write_target(statement.value)
-            reader = (
-                _open_read_target(statement.value.value)
-                if isinstance(statement.value, ast.NamedExpr)
-                else _open_read_target(statement.value)
-            )
-            for target in statement.targets:
-                if isinstance(target, ast.Name):
-                    if writer is not None:
-                        writers[target.id] = writer
-                    elif reader is not None:
-                        readers[target.id] = reader
-                    else:
-                        dropped(target.id, writers, readers)
-                else:
-                    for name in _bound_names(target):
-                        dropped(name, writers, readers)
-            return
-        if isinstance(statement, ast.AnnAssign) and isinstance(
-            statement.target, ast.Name
+        if isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
         ):
-            writer = _open_write_target(statement.value) if statement.value else None
-            if writer is not None:
-                writers[statement.target.id] = writer
-            else:
-                dropped(statement.target.id, writers, readers)
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.NamedExpr) and sub.target.id in self._protected:
+                    _raise_tool(self._source, self._filename, sub.target, sub.target.id)
             return
-        for name in _bound_names(statement):
-            dropped(name, writers, readers)
-
-    scan(tree.body, {}, {})
+        self._check_binding(node)
+        for child in ast.iter_child_nodes(node):
+            self.walk_module(child)
 
 
 def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
@@ -1408,81 +1539,9 @@ def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
     protected = NAMESPACE.protected
     if not protected:
         return
-
-    def walk_module(node: ast.AST) -> None:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if node.name in protected:
-                _raise_tool(source, filename, node, node.name)
-            for dec in node.decorator_list:
-                walk_module(dec)
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for default in node.args.defaults + [
-                    item for item in node.args.kw_defaults if item is not None
-                ]:
-                    walk_module(default)
-            else:
-                for base in node.bases:
-                    walk_module(base)
-                for keyword in node.keywords:
-                    walk_module(keyword.value)
-            walk_nested(node)
-            return
-        if isinstance(node, ast.Lambda):
-            for default in node.args.defaults + [
-                item for item in node.args.kw_defaults if item is not None
-            ]:
-                walk_module(default)
-            walk_nested(node.body)
-            return
-        if isinstance(
-            node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-        ):
-            for sub in ast.walk(node):
-                if isinstance(sub, ast.NamedExpr) and sub.target.id in protected:
-                    _raise_tool(source, filename, sub.target, sub.target.id)
-            return
-        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            if node.id in protected:
-                _raise_tool(
-                    source,
-                    filename,
-                    node,
-                    node.id,
-                    deleting=isinstance(node.ctx, ast.Del),
-                )
-        elif isinstance(node, ast.ExceptHandler):
-            if node.name in protected:
-                _raise_tool(source, filename, node, node.name)
-        elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
-            if node.name in protected:
-                _raise_tool(source, filename, node, node.name)
-        elif isinstance(node, ast.MatchMapping):
-            if node.rest in protected:
-                _raise_tool(source, filename, node, node.rest)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                bound = alias.asname or alias.name.split(".")[0]
-                if bound in protected:
-                    _raise_tool(source, filename, alias, bound)
-        elif isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                bound = alias.asname or alias.name
-                if bound in protected and not (
-                    node.module == "albedo" and bound == alias.name
-                ):
-                    _raise_tool(source, filename, alias, bound)
-        for child in ast.iter_child_nodes(node):
-            walk_module(child)
-
-    def walk_nested(node: ast.AST) -> None:
-        for sub in ast.walk(node):
-            if isinstance(sub, ast.Global):
-                for name in sub.names:
-                    if name in protected:
-                        _raise_tool(source, filename, sub, name)
-
+    guard = _ToolGuard(source, filename, protected)
     for statement in tree.body:
-        walk_module(statement)
+        guard.walk_module(statement)
 
 
 # Cells whose source linecache holds, oldest first; see remember_source.
@@ -2106,7 +2165,7 @@ def retain(value: object) -> str:
         LIVE.popitem(last=False)
     capture = getattr(value, "capture", None)
     if isinstance(capture, Capture):
-        _ = LOOP.create_task(_mirror(key, value, capture))
+        _spawn_task(_mirror(key, value, capture))
     return key
 
 
@@ -2498,7 +2557,7 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
         # with it, since what it was to be made on never existed.
         chained = [(entry["id"], False, failure, None) for entry in entries]
     for chained_id, ok, value, base in chained:
-        _ = LOOP.create_task(_finish_chained(chained_id, ok=ok, value=value, base=base))
+        _spawn_task(_finish_chained(chained_id, ok=ok, value=value, base=base))
 
 
 def cancel_cell(id: str, *, quiet: bool = False) -> bool:
@@ -2612,7 +2671,7 @@ def normalize_job_record(r: dict[str, object]) -> dict[str, object]:
     return r
 
 
-async def view_background_cells(msg: dict[str, object]) -> dict[str, object] | None:
+def view_background_cells(msg: dict[str, object]) -> dict[str, object] | None:
     with BACKGROUNDED_LOCK:
         if msg["type"] == "job_list":
             entries = list(BACKGROUNDED.values())
@@ -2693,7 +2752,8 @@ async def serve_job_view(message: dict[str, object]) -> None:
     )
     for handler in (view_background_cells, *reversed(JOB_VIEWS)):
         try:
-            res = await handler(message)
+            raw = handler(message)
+            res = await raw if inspect.isawaitable(raw) else raw
         except ValueError as error:
             answer = {"ok": False, "code": "invalid", "error": str(error)}
             break
@@ -2722,12 +2782,12 @@ async def serve_job_view(message: dict[str, object]) -> None:
     send({**answer, "type": message["type"], "id": message["id"]})
 
 
-async def serve_event(message: dict[str, object]) -> None:
+def serve_event(message: dict[str, object]) -> None:
     """Run every handler a plugin registered for one daemon event, each in its
     own task: a handler that fails or hangs never holds up another, and the
     daemon gets no answer at all, since a handler reports back by host route."""
     for handler in list(EVENT_HANDLERS.get(cast("str", message["name"]), ())):
-        _ = LOOP.create_task(serve_event_handler(handler, message))
+        _spawn_task(serve_event_handler(handler, message))
 
 
 async def serve_event_handler(
@@ -2969,6 +3029,57 @@ def held_note(outcome: str) -> str:
     )
 
 
+def _record_cell_error(
+    error: BaseException,
+    capture: Capture,
+    code: str,
+    tail: contextlib.ExitStack,
+) -> str:
+    failed = cast("str", getattr(error, "_albedo_cell_id", capture.id))
+    if isinstance(error, MemoryError):
+        # The kernel must still be able to report: room above the limit
+        # until the result is built.
+        _ = tail.enter_context(albedo_memory.headroom())
+    capture.write(cell_traceback(error))
+    if getattr(error, "_albedo_unstarted", False):
+        reason = degenerate_reason(code)
+        if reason is not None:
+            capture.write(
+                "\n[albedo: this cell failed to compile before any code ran, "
+                "so no files or variables were changed. The cell source "
+                f"contains corrupted output ({reason}). "
+                "Do not repair this cell in place or patch string literals "
+                "with regexes inside the cell; write a new, short cell "
+                "(<40 lines) using files.write(path, content) "
+                "or files.edit(path, old, new).]\n"
+            )
+    return failed
+
+
+def _bookkeep_after_cell(capture: Capture, code: str, *, stuck: bool) -> None:
+    try:
+        moved = albedo_spill.relieve(NAMESPACE, INJECTED)
+    except BaseException as error:  # noqa: BLE001
+        moved = f"[large values were not moved to disk: {fault_description(error)}]\n"
+    if moved:
+        capture.write("\n" + moved)
+    elif capture.interruption != "memory":
+        # The cap's own note, or the move's, already says where memory stands.
+        with contextlib.suppress(BaseException):  # noqa: AL010  # best-effort note
+            began_at = CELL_STARTS.get(capture.id, (0, 0.0))[0]
+            near = albedo_spill.near_cap(NAMESPACE, INJECTED, began_at)
+            if near:
+                capture.write("\n" + near)
+    if stuck and over_cap() and stop_cell_threads():
+        HELD_PAST_CAP.add(capture.id)
+    try:
+        deliver_trace(capture, code)
+    except BaseException as error:  # noqa: BLE001
+        capture.write(
+            f"\n[file-change trace not delivered: {fault_description(error)}]\n"
+        )
+
+
 async def execute_cell(
     message: albedo_api.Execute,
     capture: Capture,
@@ -3008,24 +3119,7 @@ async def execute_cell(
             capture.write(unblocked_note())
     except BaseException as error:  # noqa: BLE001
         status = "error"
-        failed = getattr(error, "_albedo_cell_id", capture.id)
-        if isinstance(error, MemoryError):
-            # The kernel must still be able to report: room above the limit
-            # until the result is built.
-            _ = tail.enter_context(albedo_memory.headroom())
-        capture.write(cell_traceback(error))
-        if getattr(error, "_albedo_unstarted", False):
-            reason = degenerate_reason(message["code"])
-            if reason is not None:
-                capture.write(
-                    "\n[albedo: this cell failed to compile before any code ran, "
-                    "so no files or variables were changed. The cell source "
-                    f"contains corrupted output ({reason}). "
-                    "Do not repair this cell in place or patch string literals "
-                    "with regexes inside the cell; write a new, short cell "
-                    "(<40 lines) using files.write(path, content) "
-                    "or files.edit(path, old, new).]\n"
-                )
+        failed = _record_cell_error(error, capture, message["code"], tail)
     finally:
         _ = swap_sink(None)
         CELL.reset(token)
@@ -3033,29 +3127,7 @@ async def execute_cell(
         # The cell's code has finished; what follows is optional bookkeeping, and
         # its failure (even an interrupt arriving now) must not replace the
         # cell's status or end the kernel.
-        try:
-            moved = albedo_spill.relieve(NAMESPACE, INJECTED)
-        except BaseException as error:  # noqa: BLE001
-            moved = (
-                f"[large values were not moved to disk: {fault_description(error)}]\n"
-            )
-        if moved:
-            capture.write("\n" + moved)
-        elif capture.interruption != "memory":
-            # The cap's own note, or the move's, already says where memory stands.
-            with contextlib.suppress(BaseException):  # noqa: AL010  # best-effort note
-                began_at = CELL_STARTS.get(capture.id, (0, 0.0))[0]
-                near = albedo_spill.near_cap(NAMESPACE, INJECTED, began_at)
-                if near:
-                    capture.write("\n" + near)
-        if stuck and over_cap() and stop_cell_threads():
-            HELD_PAST_CAP.add(capture.id)
-        try:
-            deliver_trace(capture, message["code"])
-        except BaseException as error:  # noqa: BLE001
-            capture.write(
-                f"\n[file-change trace not delivered: {fault_description(error)}]\n"
-            )
+        _bookkeep_after_cell(capture, message["code"], stuck=stuck)
         # A notice this cell made old news is withdrawn before its result goes.
         await albedo_notices.settle()
         result = {
@@ -3425,7 +3497,7 @@ async def serve() -> None:
             is_background = detached.is_set()
         if is_background:
             watch_output(capture.id, lambda id=capture.id: cell_read(id))
-            _ = LOOP.create_task(finish_background(message, task))
+            _spawn_task(finish_background(message, task))
         else:
             done = cell_outcome(task, capture)
             if capture.id in HELD_PAST_CAP:

@@ -7,7 +7,6 @@ import sqlite3
 import threading
 import time
 import unittest
-import urllib.error
 import urllib.parse
 import uuid
 from collections.abc import Callable

@@ -3,7 +3,6 @@
 import json
 import time
 import urllib.error
-import urllib.parse
 
 from harness import exclusive, strip_timestamp
 from integration_support import IntegrationScenario, contents

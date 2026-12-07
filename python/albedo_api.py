@@ -329,7 +329,13 @@ class PythonApi:
     # request names no job of its own; a listing answers {"ok": True, "jobs": [...]}.
     on_job_view: (
         Callable[
-            [Callable[[dict[str, object]], Awaitable[dict[str, object] | None]]], None
+            [
+                Callable[
+                    [dict[str, object]],
+                    dict[str, object] | None | Awaitable[dict[str, object] | None],
+                ]
+            ],
+            None,
         ]
         | None
     ) = None
@@ -355,6 +361,20 @@ class PythonApi:
     # check the active cell again after the fetch. it may have finished in the meantime.
     active_media_cell: Callable[[], str] | None = None
     attach_host_media: Callable[[str, HostMedia, float | None], str] | None = None
+
+
+class _Ready[T]:
+    def __init__(self, value: T) -> None:
+        self._value = value
+
+    def __await__(self) -> Generator[None, None, T]:
+        yield from ()
+        return self._value
+
+
+def resolved[T](value: T) -> Awaitable[T]:
+    """Return an awaitable that resolves synchronously to `value`."""
+    return _Ready(value)
 
 
 class PythonPlugin(Protocol):

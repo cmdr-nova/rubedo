@@ -291,6 +291,44 @@ def changes(request: dict[str, Any]) -> dict[str, object]:
     return {"outputs": outputs, "heads": heads}
 
 
+def _populate_preview_subdirs(
+    directory: str, listed: dict[str, list[list[object]]]
+) -> None:
+    children = [
+        child(directory, str(name))
+        for name, is_directory, *_ in listed[directory]
+        if is_directory and not str(name).startswith(".")
+    ]
+    for path in children[:SUBDIRECTORIES]:
+        listed[path] = entries(path)
+
+
+def _collect_preview_sizes(
+    request: dict[str, Any],
+    kind: str,
+    directory: str,
+    outputs: dict[str, str],
+) -> dict[str, int]:
+    relatives: list[str] = []
+    tracked = request.get("tracked", {}).get(kind)
+    if tracked is not None:
+        program, args, _ = tracked["command"]
+        listing = outputs.get(key(program, args)) or ""
+        relatives = listing.split(tracked["separator"])
+    sizes: dict[str, int] = {}
+    for relative in relatives[: int(request.get("counted", 0))]:
+        if not relative:
+            continue
+        path = child(directory, relative)
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            sizes[path] = info.st_size
+    return sizes
+
+
 def gather(request: dict[str, Any]) -> dict[str, object]:
     if request["route"] == "file":
         return read(request["path"], int(request["limit"]))
@@ -314,13 +352,7 @@ def gather(request: dict[str, Any]) -> dict[str, object]:
             return snapshot
     found = checkout(directory, exists)
     if route == "preview":
-        children = [
-            child(directory, str(name))
-            for name, is_directory, *_ in listed[directory]
-            if is_directory and not str(name).startswith(".")
-        ]
-        for path in children[:SUBDIRECTORIES]:
-            listed[path] = entries(path)
+        _populate_preview_subdirs(directory, listed)
     if found is None:
         return snapshot
     kind, root = found
@@ -331,24 +363,7 @@ def gather(request: dict[str, Any]) -> dict[str, object]:
     outputs = {k: v for k, v in answers.items() if v is not None}
     snapshot["outputs"] = outputs
     if route == "preview":
-        relatives: list[str] = []
-        tracked = request.get("tracked", {}).get(kind)
-        if tracked is not None:
-            program, args, _ = tracked["command"]
-            listing = outputs.get(key(program, args)) or ""
-            relatives = listing.split(tracked["separator"])
-        sizes: dict[str, int] = {}
-        for relative in relatives[: int(request.get("counted", 0))]:
-            if not relative:
-                continue
-            path = child(directory, relative)
-            try:
-                info = os.stat(path)
-            except OSError:
-                continue
-            if stat.S_ISREG(info.st_mode):
-                sizes[path] = info.st_size
-        snapshot["sizes"] = sizes
+        snapshot["sizes"] = _collect_preview_sizes(request, kind, directory, outputs)
     return snapshot
 
 

@@ -21,7 +21,6 @@ import tempfile
 import threading
 import unittest
 import urllib.error
-import urllib.parse
 from contextlib import closing
 from pathlib import Path
 from typing import Any, ClassVar

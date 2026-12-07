@@ -455,177 +455,245 @@ def _validate_invocation_error(value: object, context: str) -> None:
     _fields(error, context, {"ename": "str", "evalue": "str", "traceback": "str_list"})
 
 
+def _validate_execute(message: dict[str, object], kind: str) -> None:
+    _fields(
+        message,
+        kind,
+        {"id": "str", "code": "str"},
+        {
+            "durable": "bool",
+            "snapshots": "bool",
+            "max_edge": "int",
+            "text_only": "bool",
+            "media": "str_list",
+            "max_fps": "float_or_none",
+            "clip_room": "int",
+            "max_clip_bytes": "int",
+            "timeout_ms": "int",
+        },
+    )
+
+
+def _validate_reply(message: dict[str, object], kind: str) -> None:
+    _field(message, "id", "str", kind)
+    _validate_host_reply(message.get("value"))
+
+
+def _validate_interrupt(message: dict[str, object], kind: str) -> None:
+    _field(message, "id", "str", kind)
+    if "reason" in message and message["reason"] not in (
+        "deadline",
+        "cancelled",
+        "memory",
+    ):
+        raise ValueError("interrupt.reason: expected deadline, cancelled or memory")
+
+
+def _validate_invoke(message: dict[str, object], kind: str) -> None:
+    _fields(
+        message,
+        kind,
+        {"id": "str"},
+        {"name": "str", "args": "list", "kwargs": "dict", "await": "bool"},
+    )
+    if "target" in message:
+        # A target names exactly one live handle or one pending call; the
+        # dictionary shape alone cannot say that.
+        target = message["target"]
+        if not _CHECKS["str_dict"](target):
+            raise ValueError("invoke.target: invalid field type")
+        if set(cast("dict[str, object]", target)) not in ({"handle"}, {"pending"}):
+            raise ValueError("invoke.target: expected exactly one handle or pending")
+    if "then" in message:
+        # Each chained call names the call or earlier chained call it
+        # follows, so the receiver can make them in order with no wait.
+        chain = message["then"]
+        if not isinstance(chain, list):
+            raise ValueError("invoke.then: invalid field type")
+        known = {cast("str", message["id"])}
+        for entry in cast("list[object]", chain):
+            if not isinstance(entry, dict):
+                raise ValueError("invoke.then: invalid field type")
+            entry = cast("dict[str, object]", entry)
+            _fields(
+                entry,
+                "invoke.then",
+                {"id": "str", "name": "str", "target": "str_dict"},
+                {"args": "list", "kwargs": "dict"},
+            )
+            target = cast("dict[str, object]", entry["target"])
+            if set(target) != {"pending"} or target["pending"] not in known:
+                raise ValueError(
+                    "invoke.then.target: expected a pending id this frame carries"
+                )
+            known.add(cast("str", entry["id"]))
+
+
+def _validate_hook_scope_in(message: dict[str, object], kind: str) -> None:
+    _fields(message, kind, {"id": "str", "epoch": "int"})
+    if "names" not in message or (
+        message["names"] is not None and not _is_str_list(message["names"])
+    ):
+        raise ValueError("hook_scope.names: expected list of names or null")
+
+
+def _validate_noop(_message: dict[str, object], _kind: str) -> None:
+    pass
+
+
+def _validate_id_only(message: dict[str, object], kind: str) -> None:
+    _field(message, "id", "str", kind)
+
+
+def _validate_snapshot_or_restore(message: dict[str, object], kind: str) -> None:
+    _fields(message, kind, {"id": "str", "path": "str"}, {"originals": "str"})
+
+
+_INCOMING_VALIDATORS: dict[str, Callable[[dict[str, object], str], None]] = {
+    "execute": _validate_execute,
+    "reply": _validate_reply,
+    "interrupt": _validate_interrupt,
+    "shutdown": _validate_noop,
+    "invoke": _validate_invoke,
+    "introspect": _validate_id_only,
+    "release": lambda m, k: _field(m, "handle", "str", k),
+    "snapshot": _validate_snapshot_or_restore,
+    "restore": _validate_snapshot_or_restore,
+    "hook_scope": _validate_hook_scope_in,
+    "job_stop": _validate_id_only,
+    "job_list": _validate_id_only,
+    "job_read": lambda m, k: _fields(
+        m, k, {"id": "str", "job": "str", "limit": "int"}, {"offset": "int"}
+    ),
+    "cell_claim": lambda m, k: _fields(m, k, {"id": "str", "cell": "str"}),
+    "event": lambda m, k: _fields(
+        m, k, {"id": "str", "name": "str", "payload": "dict"}
+    ),
+}
+
+
 def parse_incoming(value: object) -> Incoming:
     """Validate a kernel request before it reaches the event loop."""
     message, kind = _envelope(value)
-    if kind == "execute":
-        _fields(
-            message,
-            kind,
-            {"id": "str", "code": "str"},
-            {
-                "durable": "bool",
-                "snapshots": "bool",
-                "max_edge": "int",
-                "text_only": "bool",
-                "media": "str_list",
-                "max_fps": "float_or_none",
-                "clip_room": "int",
-                "max_clip_bytes": "int",
-                "timeout_ms": "int",
-            },
-        )
-    elif kind == "reply":
-        _field(message, "id", "str", kind)
-        _validate_host_reply(message.get("value"))
-    elif kind == "interrupt":
-        _field(message, "id", "str", kind)
-        if "reason" in message and message["reason"] not in (
-            "deadline",
-            "cancelled",
-            "memory",
-        ):
-            raise ValueError("interrupt.reason: expected deadline, cancelled or memory")
-    elif kind == "shutdown":
-        pass
-    elif kind == "invoke":
-        _fields(
-            message,
-            kind,
-            {"id": "str"},
-            {"name": "str", "args": "list", "kwargs": "dict", "await": "bool"},
-        )
-        if "target" in message:
-            # A target names exactly one live handle or one pending call; the
-            # dictionary shape alone cannot say that.
-            target = message["target"]
-            if not _CHECKS["str_dict"](target):
-                raise ValueError("invoke.target: invalid field type")
-            if set(cast("dict[str, object]", target)) not in (
-                {"handle"},
-                {"pending"},
-            ):
-                raise ValueError(
-                    "invoke.target: expected exactly one handle or pending"
-                )
-        if "then" in message:
-            # Each chained call names the call or earlier chained call it
-            # follows, so the receiver can make them in order with no wait.
-            chain = message["then"]
-            if not isinstance(chain, list):
-                raise ValueError("invoke.then: invalid field type")
-            known = {cast("str", message["id"])}
-            for entry in cast("list[object]", chain):
-                if not isinstance(entry, dict):
-                    raise ValueError("invoke.then: invalid field type")
-                entry = cast("dict[str, object]", entry)
-                _fields(
-                    entry,
-                    "invoke.then",
-                    {"id": "str", "name": "str", "target": "str_dict"},
-                    {"args": "list", "kwargs": "dict"},
-                )
-                target = cast("dict[str, object]", entry["target"])
-                if set(target) != {"pending"} or target["pending"] not in known:
-                    raise ValueError(
-                        "invoke.then.target: expected a pending id this frame carries"
-                    )
-                known.add(cast("str", entry["id"]))
-    elif kind == "introspect":
-        _field(message, "id", "str", kind)
-    elif kind == "release":
-        _field(message, "handle", "str", kind)
-    elif kind in {"snapshot", "restore"}:
-        _fields(message, kind, {"id": "str", "path": "str"}, {"originals": "str"})
-    elif kind == "hook_scope":
-        _fields(message, kind, {"id": "str", "epoch": "int"})
-        if "names" not in message or (
-            message["names"] is not None and not _is_str_list(message["names"])
-        ):
-            raise ValueError("hook_scope.names: expected list of names or null")
-    elif kind in {"job_stop", "job_list"}:
-        _field(message, "id", "str", kind)
-    elif kind == "job_read":
-        _fields(
-            message,
-            kind,
-            {"id": "str", "job": "str", "limit": "int"},
-            {"offset": "int"},
-        )
-    elif kind == "cell_claim":
-        _fields(message, kind, {"id": "str", "cell": "str"})
-    elif kind == "event":
-        _fields(message, kind, {"id": "str", "name": "str", "payload": "dict"})
-    else:
-        raise ValueError("message.type: unknown message type")
-    return cast("Incoming", message)
+    if kind in (
+        "execute",
+        "reply",
+        "interrupt",
+        "shutdown",
+        "invoke",
+        "introspect",
+        "release",
+        "snapshot",
+        "restore",
+        "hook_scope",
+        "job_stop",
+        "job_list",
+        "job_read",
+        "cell_claim",
+        "event",
+    ):
+        _INCOMING_VALIDATORS[kind](message, kind)
+        return cast("Incoming", message)
+    raise ValueError("message.type: unknown message type")
+
+
+def _validate_invoked(message: dict[str, object], kind: str) -> None:
+    _fields(
+        message,
+        kind,
+        {"id": "str", "ok": "bool"},
+        {"handle": "str", "cancelled": "bool"},
+    )
+    if "state" in message:
+        _validate_mirror_state(message["state"], "invoked.state")
+    if "error" in message:
+        _validate_invocation_error(message["error"], "invoked.error")
+    # Two relationships the dictionary shape alone cannot say: a failed
+    # call carries its error, and a successful one carries a value or a
+    # handle for the value it kept.
+    if ("error" in message or not message["ok"]) and not isinstance(
+        message.get("error"), dict
+    ):
+        raise ValueError("invoked.error: expected an object")
+    if message["ok"] and "handle" not in message and "value" not in message:
+        raise ValueError("invoked.value: required without handle")
+
+
+def _validate_introspected(message: dict[str, object], kind: str) -> None:
+    _fields(message, kind, {"id": "str", "names": "str_list", "handles": "list"})
+    for item in cast("list[object]", message["handles"]):
+        handle = _object(item, "introspected.handles")
+        _fields(handle, "introspected.handles", {"id": "str", "repr": "str"})
+
+
+def _validate_mirror(message: dict[str, object], kind: str) -> None:
+    _field(message, "handle", "str", kind)
+    _validate_mirror_state(message, kind)
+
+
+def _validate_job_view_reply(message: dict[str, object], kind: str) -> None:
+    _fields(message, kind, {"id": "str", "ok": "bool"}, {"code": "str", "error": "str"})
+
+
+def _validate_job_or_cell_event(message: dict[str, object], kind: str) -> None:
+    _fields(message, kind, {"id": "str"}, {"service": "bool"})
+
+
+_REMOTE_VALIDATORS: dict[str, Callable[[dict[str, object], str], None]] = {
+    "ready": lambda m, k: _fields(
+        m, k, {"pid": "int", "pgid": "int_or_none", "leader": "str_or_none"}
+    ),
+    "startup_error": lambda m, k: _field(m, "message", "str", k),
+    "call": lambda m, k: _fields(m, k, {"id": "str", "method": "str", "args": "dict"}),
+    "invoked": _validate_invoked,
+    "introspected": _validate_introspected,
+    "mirror": _validate_mirror,
+    "cleanup": lambda m, k: _field(m, "module", "str", k),
+    "job_stop": lambda m, k: _fields(
+        m, k, {"id": "str", "ok": "bool"}, {"error": "str", "code": "str"}
+    ),
+    "job_list": _validate_job_view_reply,
+    "job_read": _validate_job_view_reply,
+    "hook_scope": lambda m, k: _fields(m, k, {"id": "str", "ok": "bool"}),
+    "cell_claim": lambda m, k: _fields(
+        m, k, {"id": "str", "ok": "bool"}, {"done": "dict"}
+    ),
+    "blob": lambda m, k: _fields(
+        m, k, {"id": "str", "digest": "str", "part": "int", "parts": "int"}
+    ),
+    "job_start": _validate_job_or_cell_event,
+    "job": _validate_job_or_cell_event,
+    "trace": _validate_job_or_cell_event,
+    "done": _validate_job_or_cell_event,
+    # A remote kernel publishes its cell count for a local owner; over a
+    # remote connection nothing reads it, so it passes through.
+    "cells": _validate_noop,
+}
 
 
 def parse_remote(value: object) -> RemoteMessage:
     """Validate remote replies and the event fields the owner consumes."""
     message, kind = _envelope(value)
-    if kind == "ready":
-        _fields(
-            message,
-            kind,
-            {"pid": "int", "pgid": "int_or_none", "leader": "str_or_none"},
-        )
-    elif kind == "startup_error":
-        _field(message, "message", "str", kind)
-    elif kind == "call":
-        _fields(message, kind, {"id": "str", "method": "str", "args": "dict"})
-    elif kind == "invoked":
-        _fields(
-            message,
-            kind,
-            {"id": "str", "ok": "bool"},
-            {"handle": "str", "cancelled": "bool"},
-        )
-        if "state" in message:
-            _validate_mirror_state(message["state"], "invoked.state")
-        if "error" in message:
-            _validate_invocation_error(message["error"], "invoked.error")
-        # Two relationships the dictionary shape alone cannot say: a failed
-        # call carries its error, and a successful one carries a value or a
-        # handle for the value it kept.
-        if ("error" in message or not message["ok"]) and not isinstance(
-            message.get("error"), dict
-        ):
-            raise ValueError("invoked.error: expected an object")
-        if message["ok"] and "handle" not in message and "value" not in message:
-            raise ValueError("invoked.value: required without handle")
-    elif kind == "introspected":
-        _fields(message, kind, {"id": "str", "names": "str_list", "handles": "list"})
-        for item in cast("list[object]", message["handles"]):
-            handle = _object(item, "introspected.handles")
-            _fields(handle, "introspected.handles", {"id": "str", "repr": "str"})
-    elif kind == "mirror":
-        _field(message, "handle", "str", kind)
-        _validate_mirror_state(message, kind)
-    elif kind == "cleanup":
-        _field(message, "module", "str", kind)
-    elif kind == "job_stop":
-        _fields(
-            message, kind, {"id": "str", "ok": "bool"}, {"error": "str", "code": "str"}
-        )
-    elif kind in {"job_list", "job_read"}:
-        _fields(
-            message, kind, {"id": "str", "ok": "bool"}, {"code": "str", "error": "str"}
-        )
-    elif kind == "hook_scope":
-        _fields(message, kind, {"id": "str", "ok": "bool"})
-    elif kind == "cell_claim":
-        _fields(message, kind, {"id": "str", "ok": "bool"}, {"done": "dict"})
-    elif kind == "blob":
-        _fields(
-            message, kind, {"id": "str", "digest": "str", "part": "int", "parts": "int"}
-        )
-    elif kind in {"job_start", "job", "trace", "done"}:
-        _fields(message, kind, {"id": "str"}, {"service": "bool"})
-    elif kind == "cells":
-        # A remote kernel publishes its cell count for a local owner; over a
-        # remote connection nothing reads it, so it passes through.
-        pass
-    else:
-        raise ValueError("message.type: unknown message type")
-    return cast("RemoteMessage", message)
+    if kind in (
+        "ready",
+        "startup_error",
+        "call",
+        "invoked",
+        "introspected",
+        "mirror",
+        "cleanup",
+        "job_stop",
+        "job_list",
+        "job_read",
+        "hook_scope",
+        "cell_claim",
+        "blob",
+        "job_start",
+        "job",
+        "trace",
+        "done",
+        "cells",
+    ):
+        _REMOTE_VALIDATORS[kind](message, kind)
+        return cast("RemoteMessage", message)
+    raise ValueError("message.type: unknown message type")

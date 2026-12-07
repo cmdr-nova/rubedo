@@ -5,7 +5,7 @@ import base64
 import dataclasses
 import importlib
 import math
-from typing import cast
+from typing import Any, cast
 
 import albedo_api
 
@@ -139,6 +139,67 @@ def _load_class(marker: str) -> type[object]:
     return cast("type[object]", obj)
 
 
+def _decode_dict_pairs(raw: list[object], depth: int) -> dict[object, object]:
+    pairs = [
+        (decode(pair[0], depth + 1), decode(pair[1], depth + 1))
+        for pair in raw
+        if isinstance(pair, list) and len(pair) == 2
+    ]
+    if len(pairs) != len(raw):
+        raise InvalidValue("invalid remote dict encoding")
+    try:
+        return dict(pairs)
+    except TypeError as error:
+        raise InvalidValue("unhashable remote dict key") from error
+
+
+def _decode_tagged_object(value: dict[str, Any], depth: int) -> tuple[bool, object]:
+    keys = set(value)
+    if keys == {"__class__", "fields"} and isinstance(value.get("__class__"), str):
+        fields = {key: decode(item, depth + 1) for key, item in value["fields"].items()}
+        try:
+            return True, _load_class(value["__class__"])(**fields)
+        except Exception:  # noqa: BLE001
+            return True, fields
+    if keys == {"__record__", "fields"} and isinstance(value.get("__record__"), str):
+        fields = {key: decode(item, depth + 1) for key, item in value["fields"].items()}
+        try:
+            return True, _load_class(value["__record__"])(fields)
+        except Exception:  # noqa: BLE001
+            return True, fields
+    if keys == {"__list__", "items"} and isinstance(value.get("__list__"), str):
+        items = [decode(item, depth + 1) for item in value["items"]]
+        try:
+            return True, _load_class(value["__list__"])(items)
+        except Exception:  # noqa: BLE001
+            return True, items
+    return False, None
+
+
+def _decode_dict(value: dict[str, Any], depth: int) -> object:
+    keys = set(value)
+    if keys == {"__bytes__"} and isinstance(value.get("__bytes__"), str):
+        try:
+            return base64.b64decode(value["__bytes__"], validate=True)
+        except ValueError as error:
+            raise InvalidValue("invalid remote byte encoding") from error
+    if keys == {"__float__"} and value.get("__float__") in ("nan", "inf", "-inf"):
+        return float(value["__float__"])
+    if keys == {"__str__"} and isinstance(value.get("__str__"), str):
+        try:
+            return base64.b64decode(value["__str__"], validate=True).decode(
+                "utf-8", "surrogatepass"
+            )
+        except ValueError as error:
+            raise InvalidValue("invalid remote text encoding") from error
+    if keys == {"__dict__"} and isinstance(value.get("__dict__"), list):
+        return _decode_dict_pairs(value["__dict__"], depth)
+    matched, decoded = _decode_tagged_object(value, depth)
+    if matched:
+        return decoded
+    return {key: decode(item, depth + 1) for key, item in value.items()}
+
+
 def decode(value: object, depth: int = 0) -> object:
     """Rebuild real objects from wire values, so remote results read like local ones.
 
@@ -148,70 +209,7 @@ def decode(value: object, depth: int = 0) -> object:
     if depth > 32:
         raise InvalidValue("remote value nests too deeply")
     if isinstance(value, dict):
-        if set(value) == {"__bytes__"} and isinstance(value.get("__bytes__"), str):
-            try:
-                return base64.b64decode(value["__bytes__"], validate=True)
-            except ValueError as error:
-                raise InvalidValue("invalid remote byte encoding") from error
-        if set(value) == {"__float__"} and value.get("__float__") in (
-            "nan",
-            "inf",
-            "-inf",
-        ):
-            return float(value["__float__"])
-        if set(value) == {"__str__"} and isinstance(value.get("__str__"), str):
-            try:
-                return base64.b64decode(value["__str__"], validate=True).decode(
-                    "utf-8", "surrogatepass"
-                )
-            except ValueError as error:
-                raise InvalidValue("invalid remote text encoding") from error
-        if set(value) == {"__dict__"} and isinstance(value.get("__dict__"), list):
-            pairs = [
-                (decode(pair[0], depth + 1), decode(pair[1], depth + 1))
-                for pair in value["__dict__"]
-                if isinstance(pair, list) and len(pair) == 2
-            ]
-            if len(pairs) != len(value["__dict__"]):
-                raise InvalidValue("invalid remote dict encoding")
-            try:
-                return dict(pairs)
-            except TypeError as error:
-                raise InvalidValue("unhashable remote dict key") from error
-        if set(value) == {"__class__", "fields"} and isinstance(
-            value.get("__class__"), str
-        ):
-            try:
-                return _load_class(value["__class__"])(
-                    **{
-                        key: decode(item, depth + 1)
-                        for key, item in value["fields"].items()
-                    }
-                )
-            except Exception:  # noqa: BLE001
-                return {
-                    key: decode(item, depth + 1)
-                    for key, item in value["fields"].items()
-                }
-        if set(value) == {"__record__", "fields"} and isinstance(
-            value.get("__record__"), str
-        ):
-            fields = {
-                key: decode(item, depth + 1) for key, item in value["fields"].items()
-            }
-            try:
-                return _load_class(value["__record__"])(fields)
-            except Exception:  # noqa: BLE001
-                return fields
-        if set(value) == {"__list__", "items"} and isinstance(
-            value.get("__list__"), str
-        ):
-            items = [decode(item, depth + 1) for item in value["items"]]
-            try:
-                return _load_class(value["__list__"])(items)
-            except Exception:  # noqa: BLE001
-                return items
-        return {key: decode(item, depth + 1) for key, item in value.items()}
+        return _decode_dict(value, depth)
     if isinstance(value, list):
         return [decode(item, depth + 1) for item in value]
     return value

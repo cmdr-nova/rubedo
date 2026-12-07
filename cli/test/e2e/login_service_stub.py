@@ -57,10 +57,10 @@ def recorded(child: int) -> dict[str, object]:
     return {"pid": child, "started": started(child)}
 
 
-def same(record: dict) -> bool:
+def same(record: dict[str, object]) -> bool:
     """Whether the record's process is still the one the stub started."""
     pid = record.get("pid")
-    return bool(pid) and started(pid) == record.get("started")
+    return isinstance(pid, int) and bool(pid) and started(pid) == record.get("started")
 
 
 with (root / "service-stub.log").open("a") as log:

@@ -515,7 +515,7 @@ async def spawn(
                 raise LaunchError(
                     "Chrome exited during CDP initialization.", reason="process_exited"
                 )
-            browser._owner = owner
+            browser.set_owner(owner)
             await hooks.register(browser, owned=True, headless=headless)
             return browser
     except BaseException as exc:

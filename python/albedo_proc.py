@@ -129,7 +129,7 @@ def reap_stopped_safely(loop: asyncio.AbstractEventLoop) -> None:
                 loop.call_soon_threadsafe(callback, expected_pid, returncode, *args)
             self._threads.pop(expected_pid, None)
 
-    loop._watcher = ExitWatcher()
+    vars(loop)["_watcher"] = ExitWatcher()
 
 
 @dataclass(frozen=True)
@@ -211,8 +211,6 @@ KINFO_PROC_SIZE = 648  # sizeof(struct kinfo_proc) on 64-bit Darwin
 KINFO_P_FLAG = 32  # kp_proc.p_flag
 KINFO_P_STAT = 36  # kp_proc.p_stat
 KINFO_P_PID = 40  # kp_proc.p_pid
-KINFO_E_PPID = 560  # kp_eproc.e_ppid
-KINFO_E_PGID = 564  # kp_eproc.e_pgid
 SZOMB = 5
 P_WEXIT = 0x2000
 

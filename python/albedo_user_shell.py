@@ -71,35 +71,41 @@ class Sanitizer:
             "text", "esc", "esc_intermediate", "csi", "string", "string_esc"
         ] = "text"
 
+    def _step_text(self, text: str, at: int, kept: list[str]) -> int:
+        plain = self.PLAIN.match(text, at)
+        if plain:
+            kept.append(plain.group())
+            return plain.end()
+        char = text[at]
+        n = ord(char)
+        if char == "\x1b":
+            self.state = "esc"
+        elif n == 0x9B:
+            self.state = "csi"
+        elif n in (0x90, 0x98, 0x9D, 0x9E, 0x9F):
+            self.state = "string"
+        return at + 1
+
+    def _step_escape(self, char: str) -> None:
+        if char == "[":
+            self.state = "csi"
+        elif char in "]PX^_":
+            self.state = "string"
+        elif " " <= char <= "/":
+            self.state = "esc_intermediate"
+        else:
+            self.state = "text"
+
     def feed(self, data: bytes, *, final: bool = False) -> str:
         text = self.decoder.decode(data, final)
-        kept = []
+        kept: list[str] = []
         at, end = 0, len(text)
         while at < end:
             if self.state == "text":
-                plain = self.PLAIN.match(text, at)
-                if plain:
-                    kept.append(plain.group())
-                    at = plain.end()
-                    continue
-                char = text[at]
-                n = ord(char)
-                if char == "\x1b":
-                    self.state = "esc"
-                elif n == 0x9B:
-                    self.state = "csi"
-                elif n in (0x90, 0x98, 0x9D, 0x9E, 0x9F):
-                    self.state = "string"
-            elif self.state == "esc":
-                char = text[at]
-                if char == "[":
-                    self.state = "csi"
-                elif char in "]PX^_":
-                    self.state = "string"
-                elif " " <= char <= "/":
-                    self.state = "esc_intermediate"
-                else:
-                    self.state = "text"
+                at = self._step_text(text, at, kept)
+                continue
+            if self.state == "esc":
+                self._step_escape(text[at])
             elif self.state == "esc_intermediate":
                 char = text[at]
                 # ESC intermediates can repeat before an ASCII final byte.
@@ -141,211 +147,224 @@ def shell_args(command: str) -> tuple[list[str], str]:
     return [shell, "-l", "-c", command], shell
 
 
-def main() -> None:
-    initial = packet()
-    if initial is None:
-        return
-    config = json.loads(initial)
-    ack = threading.Event()
-    disconnected = threading.Event()
-    cancelled = threading.Event()
-    lock = threading.Lock()
-    child: subprocess.Popen[bytes] | None = None
-    group: albedo_proc.Group | None = None
-    cleanup_error: str | None = None
+class _ShellRunner:
+    def __init__(self, config: dict[str, str]) -> None:
+        self.config = config
+        self.ack = threading.Event()
+        self.disconnected = threading.Event()
+        self.cancelled = threading.Event()
+        self.lock = threading.Lock()
+        self.child: subprocess.Popen[bytes] | None = None
+        self.group: albedo_proc.Group | None = None
+        self.cleanup_error: str | None = None
+        # No frame is in flight until the first one is sent. The wake pipe lets
+        # the read loop send waiting output as soon as the previous frame is acked.
+        self.ack.set()
+        self.wake_read, self.wake_write = os.pipe()
+        os.set_blocking(self.wake_read, False)
+        os.set_blocking(self.wake_write, False)
+        self.sanitizer = Sanitizer()
+        self.captured = 0
+        self.truncated = False
+        self.pending: list[str] = []
+        self.pending_bytes = 0
+        self.dirty = False
 
-    def end_group() -> None:
-        nonlocal group, cleanup_error
-        with lock:
-            if group is not None:
-                ending = asyncio.run(albedo_proc.terminate([group]))[0]
+    def end_group(self) -> None:
+        with self.lock:
+            if self.group is not None:
+                ending = asyncio.run(albedo_proc.terminate([self.group]))[0]
                 if ending.gone:
-                    group = None
+                    self.group = None
                 else:
-                    cleanup_error = ending.report()
+                    self.cleanup_error = ending.report()
 
-    def controls() -> None:
+    def acknowledged(self) -> None:
+        self.ack.set()
+        with contextlib.suppress(BlockingIOError):
+            os.write(self.wake_write, b"\0")
+
+    def controls(self) -> None:
         try:
             while (data := packet()) is not None:
                 if data == b"stop":
-                    cancelled.set()
-                    end_group()
+                    self.cancelled.set()
+                    self.end_group()
                 elif data == b"ack":
-                    acknowledged()
+                    self.acknowledged()
         except OSError, EOFError, ValueError:
             pass
-        disconnected.set()
-        cancelled.set()
-        acknowledged()
-        end_group()
+        self.disconnected.set()
+        self.cancelled.set()
+        self.acknowledged()
+        self.end_group()
 
-    def acknowledged() -> None:
-        ack.set()
-        with contextlib.suppress(BlockingIOError):
-            os.write(wake_write, b"\0")
-
-    def send(value: dict[str, object]) -> None:
-        ack.wait()
-        if disconnected.is_set():
+    def send(self, value: dict[str, object]) -> None:
+        self.ack.wait()
+        if self.disconnected.is_set():
             raise BrokenPipeError
-        ack.clear()
+        self.ack.clear()
         data = json.dumps(value, ensure_ascii=False).encode()
         sys.stdout.buffer.write(struct.pack(">I", len(data)) + data)
         sys.stdout.buffer.flush()
 
-    def emit(value: dict[str, object]) -> None:
-        send(value)
-        ack.wait()
-        if disconnected.is_set():
+    def emit(self, value: dict[str, object]) -> None:
+        self.send(value)
+        self.ack.wait()
+        if self.disconnected.is_set():
             raise BrokenPipeError
 
-    # No frame is in flight until the first one is sent. The wake pipe lets
-    # the read loop send waiting output as soon as the previous frame is acked.
-    ack.set()
-    wake_read, wake_write = os.pipe()
-    os.set_blocking(wake_read, False)
-    os.set_blocking(wake_write, False)
+    def drain(self, fd: int) -> tuple[bytes, bool]:
+        """What the pipe holds now, up to the room left in the next frame,
+        and whether output ended."""
+        data = bytearray()
+        room = max(1, FRAME - self.pending_bytes)
+        while len(data) < room:
+            try:
+                chunk = os.read(fd, room - len(data))
+            except BlockingIOError:
+                return bytes(data), False
+            if not chunk:
+                return bytes(data), True
+            data.extend(chunk)
+        return bytes(data), False
 
-    # Start the child before the control reader so an immediate EOF cannot race
-    # group publication and leave a just-started child without cleanup.
-    try:
-        args, executable = shell_args(config["command"])
-        child = subprocess.Popen(
-            args,
-            executable=executable,
-            cwd=config["cwd"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
+    def capture(self, data: bytes, *, final: bool = False) -> None:
+        text = self.sanitizer.feed(data, final=final)
+        encoded = text.encode()
+        kept = (
+            ""
+            if self.truncated
+            else encoded[: max(0, CAP - self.captured)].decode("utf-8", "ignore")
         )
-        group = albedo_proc.Group(child.pid, albedo_proc.leader_token(child.pid))
-        threading.Thread(target=controls, daemon=True).start()
-        assert child.stdout is not None
-        fd = child.stdout.fileno()
-        os.set_blocking(fd, False)
-        sanitizer = Sanitizer()
-        captured = 0
-        truncated = False
-        pending: list[str] = []
-        pending_bytes = 0
-        dirty = False
+        size = len(kept.encode())
+        dropped = size < len(encoded)
+        self.dirty = self.dirty or bool(kept) or (dropped and not self.truncated)
+        self.truncated = self.truncated or dropped
+        self.captured += size
+        if kept:
+            self.pending.append(kept)
+            self.pending_bytes += size
 
-        def drain() -> tuple[bytes, bool]:
-            """What the pipe holds now, up to the room left in the next frame,
-            and whether output ended."""
-            data = bytearray()
-            room = max(1, FRAME - pending_bytes)
-            while len(data) < room:
-                try:
-                    chunk = os.read(fd, room - len(data))
-                except BlockingIOError:
-                    return bytes(data), False
-                if not chunk:
-                    return bytes(data), True
-                data.extend(chunk)
-            return bytes(data), False
-
-        def capture(data: bytes, *, final: bool = False) -> None:
-            nonlocal captured, truncated, pending_bytes, dirty
-            text = sanitizer.feed(data, final=final)
-            encoded = text.encode()
-            kept = (
-                ""
-                if truncated
-                else encoded[: max(0, CAP - captured)].decode("utf-8", "ignore")
+    def flush(self, *, wait: bool) -> None:
+        """Send waiting output when no frame is in flight, or once it is
+        acknowledged if waiting."""
+        if self.dirty and (wait or self.ack.is_set()):
+            self.send(
+                {
+                    "type": "output",
+                    "text": "".join(self.pending),
+                    "truncated": self.truncated,
+                }
             )
-            size = len(kept.encode())
-            dropped = size < len(encoded)
-            dirty = dirty or bool(kept) or (dropped and not truncated)
-            truncated = truncated or dropped
-            captured += size
-            if kept:
-                pending.append(kept)
-                pending_bytes += size
+            self.pending.clear()
+            self.pending_bytes = 0
+            self.dirty = False
 
-        def flush(*, wait: bool) -> None:
-            """Send waiting output when no frame is in flight, or once it is
-            acknowledged if waiting."""
-            nonlocal pending_bytes, dirty
-            if dirty and (wait or ack.is_set()):
-                send(
-                    {"type": "output", "text": "".join(pending), "truncated": truncated}
-                )
-                pending.clear()
-                pending_bytes = 0
-                dirty = False
+    def _drain_after_exit(self, fd: int) -> None:
+        # A shell may exit while a background descendant holds stdout.
+        # End all descendants before bounded final draining.
+        self.end_group()
+        if self.cleanup_error is not None:
+            raise RuntimeError(self.cleanup_error)
+        while True:
+            data, ended = self.drain(fd)
+            if data:
+                self.capture(data)
+            self.flush(wait=self.pending_bytes >= FRAME)
+            if ended or not data:
+                break
 
+    def _pump_output(self, child: subprocess.Popen[bytes], fd: int) -> None:
         output_eof = False
         while True:
-            if cleanup_error is not None:
-                raise RuntimeError(cleanup_error)
-            flush(wait=pending_bytes >= FRAME)
+            if self.cleanup_error is not None:
+                raise RuntimeError(self.cleanup_error)
+            self.flush(wait=self.pending_bytes >= FRAME)
             if child.poll() is not None:
-                # A shell may exit while a background descendant holds stdout.
-                # End all descendants before bounded final draining.
-                end_group()
-                if cleanup_error is not None:
-                    raise RuntimeError(cleanup_error)
-                while True:
-                    data, ended = drain()
-                    if data:
-                        capture(data)
-                    flush(wait=pending_bytes >= FRAME)
-                    if ended or not data:
-                        break
-                break
-            watched = [wake_read] if output_eof else [fd, wake_read]
+                self._drain_after_exit(fd)
+                return
+            watched = [self.wake_read] if output_eof else [fd, self.wake_read]
             ready, _, _ = select.select(watched, [], [], 0.1)
-            if wake_read in ready:
-                os.read(wake_read, 4096)
+            if self.wake_read in ready:
+                os.read(self.wake_read, 4096)
             if fd in ready:
-                data, ended = drain()
+                data, ended = self.drain(fd)
                 if data:
-                    capture(data)
+                    self.capture(data)
                 # EOF does not mean the process stopped: it can close both
                 # output descriptors and keep running. Keep control alive.
                 output_eof = ended
-        capture(b"", final=True)
-        flush(wait=True)
-        end_group()
-        if cleanup_error is not None:
-            raise RuntimeError(cleanup_error)
-        code = child.wait()
-        emit(
-            {
-                "type": "ended",
-                "status": "cancelled" if cancelled.is_set() else "completed",
-                "exit_code": code,
-                "error": None,
-            }
-        )
-    except BrokenPipeError:
-        pass
-    except Exception as error:  # noqa: BLE001
-        if child is None:
-            threading.Thread(target=controls, daemon=True).start()
-        with contextlib.suppress(BrokenPipeError):
-            emit(
+
+    def run(self) -> None:
+        # Start the child before the control reader so an immediate EOF cannot race
+        # group publication and leave a just-started child without cleanup.
+        try:
+            args, executable = shell_args(self.config["command"])
+            self.child = subprocess.Popen(
+                args,
+                executable=executable,
+                cwd=self.config["cwd"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            self.group = albedo_proc.Group(
+                self.child.pid, albedo_proc.leader_token(self.child.pid)
+            )
+            threading.Thread(target=self.controls, daemon=True).start()
+            assert self.child.stdout is not None
+            fd = self.child.stdout.fileno()
+            os.set_blocking(fd, False)
+            self._pump_output(self.child, fd)
+            self.capture(b"", final=True)
+            self.flush(wait=True)
+            self.end_group()
+            if self.cleanup_error is not None:
+                raise RuntimeError(self.cleanup_error)
+            code = self.child.wait()
+            self.emit(
                 {
                     "type": "ended",
-                    "status": "failed",
-                    "exit_code": None,
-                    "error": Sanitizer()
-                    .feed(str(error).encode(), final=True)
-                    .encode()[:4096]
-                    .decode("utf-8", "ignore"),
+                    "status": "cancelled" if self.cancelled.is_set() else "completed",
+                    "exit_code": code,
+                    "error": None,
                 }
             )
-    finally:
-        end_group()
-        if child is not None:
-            # The checked cleanup failure is explicit in the terminal frame;
-            # never keep a supervisor stuck forever on an unsignalable child.
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                child.wait(timeout=3)
-            if child.stdout is not None:
-                child.stdout.close()
+        except BrokenPipeError:
+            pass
+        except Exception as error:  # noqa: BLE001
+            if self.child is None:
+                threading.Thread(target=self.controls, daemon=True).start()
+            with contextlib.suppress(BrokenPipeError):
+                self.emit(
+                    {
+                        "type": "ended",
+                        "status": "failed",
+                        "exit_code": None,
+                        "error": Sanitizer()
+                        .feed(str(error).encode(), final=True)
+                        .encode()[:4096]
+                        .decode("utf-8", "ignore"),
+                    }
+                )
+        finally:
+            self.end_group()
+            if self.child is not None:
+                # The checked cleanup failure is explicit in the terminal frame;
+                # never keep a supervisor stuck forever on an unsignalable child.
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self.child.wait(timeout=3)
+                if self.child.stdout is not None:
+                    self.child.stdout.close()
+
+
+def main() -> None:
+    initial = packet()
+    if initial is None:
+        return
+    _ShellRunner(json.loads(initial)).run()
 
 
 if __name__ == "__main__":

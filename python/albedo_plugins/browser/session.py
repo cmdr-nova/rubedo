@@ -50,21 +50,58 @@ class Browser:
         self._close_task: asyncio.Task[None] | None = None
         connection.on_event = self._on_event
 
+    @property
+    def connection(self) -> Connection:
+        return self._connection
+
+    @property
+    def lifecycle_lock(self) -> asyncio.Lock:
+        return self._lifecycle_lock
+
+    @property
+    def is_closing(self) -> bool:
+        return self._close_task is not None
+
+    def set_owner(self, owner: OwnedChrome) -> None:
+        self._owner = owner
+
+    def register_route(self, session_id: str, page: Page) -> None:
+        self._routes[session_id] = page
+
+    def unregister_route(self, session_id: str, page: Page | None = None) -> None:
+        if page is None or self._routes.get(session_id) is page:
+            self._routes.pop(session_id, None)
+
+    def page_for_target(self, target_id: str) -> Page | None:
+        return self._pages.get(target_id)
+
+    def register_page(self, target_id: str, page: Page) -> None:
+        self._pages[target_id] = page
+
+    def unregister_page(self, target_id: str) -> None:
+        self._pages.pop(target_id, None)
+
+    def replace_page_target(
+        self, old_target_id: str, new_target_id: str, page: Page
+    ) -> None:
+        self._pages.pop(old_target_id, None)
+        self._pages[new_target_id] = page
+
     def _on_event(self, method: str, params: JSON, session_id: str | None) -> None:
         page = self._routes.get(session_id)
         if page is not None and session_id is not None:
-            page._on_event(method, params, session_id)
+            page.handle_event(method, params, session_id)
         if method == "Target.detachedFromTarget":
             sid = params.get("sessionId")
             self._connection.detach_session(sid)
             owner = self._routes.get(sid)
             if owner is not None and isinstance(sid, str):
-                owner._detached(sid)
+                owner.handle_detached(sid)
                 self._routes.pop(sid, None)
         if method == "Target.targetDestroyed":
             owner = self._pages.get(params.get("targetId"))
             if owner is not None:
-                owner._invalidate(destroyed=True)
+                owner.invalidate(destroyed=True)
 
     async def pages(self) -> list[JSON]:
         result = await self.cdp.send("Target.getTargets")
@@ -74,21 +111,18 @@ class Browser:
         self, target_id: str, *, owned: bool = False, prerender: bool = False
     ) -> Page:
         page = self._pages.get(target_id)
-        if page is not None and not page._destroyed:
+        if page is not None and not page.destroyed:
             return page if page.attached else await page.reattach()
         async with self._lifecycle_lock:
             # Another attach may have completed while waiting for the lock.
             page = self._pages.get(target_id)
-            if page is not None and not page._destroyed:
+            if page is not None and not page.destroyed:
                 if page.attached:
                     return page
-                async with page._lock, page._settings_lock:
-                    return await page._reattach_locked(
-                        restore_settings=True, max_message_bytes=None
-                    )
+                return await page.reattach_from_browser()
             return await self._attach_new(target_id, owned=owned, prerender=prerender)
 
-    async def _attach_target(
+    async def attach_target(
         self, target_id: str, *, prerender: bool
     ) -> tuple[str, str | None]:
         """Attach to a page, through its tab when it should be allowed to prerender.
@@ -140,18 +174,18 @@ class Browser:
     async def _attach_new(
         self, target_id: str, *, owned: bool = False, prerender: bool = False
     ) -> Page:
-        sid, tab = await self._attach_target(target_id, prerender=prerender)
+        sid, tab = await self.attach_target(target_id, prerender=prerender)
         page = Page(self, target_id, sid, owned=owned, tab=tab)
         self._pages[target_id] = page
         self._routes[sid] = page
         if tab is not None:
             self._routes[tab] = page
         try:
-            await page._initialize()
+            await page.initialize()
         except BaseException:
             self._pages.pop(target_id, None)
-            page._invalidate()
-            await page._stop_tasks()
+            page.invalidate()
+            await page.stop_tasks()
             try:  # noqa: SIM105
                 await self.cdp.send(
                     "Target.detachFromTarget",
@@ -212,23 +246,23 @@ class Browser:
     async def disconnect(self) -> None:
         """Disconnect only. Pages retain identity/settings for explicit reattach."""
         async with self._lifecycle_lock:
-            await self._disconnect()
+            await self.disconnect_locked()
 
-    async def _disconnect(self) -> None:
+    async def disconnect_locked(self) -> None:
         for page in list(self._pages.values()):
-            page._invalidate()
-            await page._stop_tasks()
+            page.invalidate()
+            await page.stop_tasks()
         await self._connection.close()
         self._routes.clear()
 
-    async def _ensure_connection(self, max_message_bytes: int | None = None) -> bool:
+    async def ensure_connection(self, max_message_bytes: int | None = None) -> bool:
         """Called only with the lifecycle lock held. Never launches another process."""
         old = self._connection
         if not old.closed:
             return False
         for page in list(self._pages.values()):
-            page._invalidate()
-            await page._stop_tasks()
+            page.invalidate()
+            await page.stop_tasks()
         self._routes.clear()
         await old.close()
         replacement = await connect(
@@ -243,7 +277,7 @@ class Browser:
         )
         # Transfer only transport ownership; the original Browser retains its
         # process, profiles, contexts and page handles. There is no await below.
-        self._connection = replacement._connection
+        self._connection = replacement.connection
         self.cdp = CDPSession(self._connection)
         self.version = replacement.version
         self._connection.on_event = self._on_event
@@ -279,7 +313,7 @@ class Browser:
                 await owner.wait(2)
         finally:
             try:
-                await self._disconnect()
+                await self.disconnect_locked()
             finally:
                 if owner is not None:
                     await owner.stop()

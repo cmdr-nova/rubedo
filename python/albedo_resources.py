@@ -247,12 +247,12 @@ def session_record(
     }
 
 
-async def _no_jobs() -> dict[str, int]:
+def _no_jobs() -> dict[str, int]:
     """The local job owner supplies groups when the run binding is active."""
     return {}
 
 
-local_job_groups: Callable[[], Awaitable[dict[str, int]]] = _no_jobs
+local_job_groups: Callable[[], Awaitable[dict[str, int]] | dict[str, int]] = _no_jobs
 
 
 async def collect(

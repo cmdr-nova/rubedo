@@ -27,7 +27,7 @@ def tree(app: Any, *, others: bool = False) -> list[dict[str, Any]]:
     items = processes(app, others)
     items.extend(
         {"pid": command.pid, "kind": "cli"}
-        for command in app.daemon._commands
+        for command in getattr(app.daemon, "_commands", ())
         if command.poll() is None
     )
     for item in items:
@@ -345,7 +345,7 @@ class Probe:
     def __init__(self, app: Any) -> None:
         source = Path(__file__).with_name("albedo_perf_probe.erl")
         Inspection(app, source)  # compiles the probe into app.root
-        node = inspection_node(app.home, app.daemon._pid)
+        node = inspection_node(app.home, app.connection["pid"])
         cookie = (app.home / "inspect.cookie").read_text().strip()
         beam = json.dumps(str(app.root / "albedo_perf_probe.beam"))
         loop = (

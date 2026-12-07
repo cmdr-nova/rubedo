@@ -21,7 +21,7 @@ import threading
 from collections.abc import Callable, Collection, Generator, Iterator
 from pathlib import Path
 from types import FrameType, TracebackType
-from typing import IO, Any
+from typing import IO, Any, cast
 
 from albedo_shell import CELL_PREFIX
 
@@ -205,10 +205,14 @@ def runs_cell_code(frame: FrameType | None) -> bool:
 def cell_threads() -> dict[int, FrameType]:
     """The innermost frame of every thread but the main one that is running
     cell code (a worker a cell started, a pool it fans out over), by ident."""
+    current_frames = getattr(sys, "_current_frames", None)
+    if not callable(current_frames):
+        return {}
     main = threading.main_thread().ident
+    frames = cast("dict[int, FrameType]", current_frames())
     return {
         ident: frame
-        for ident, frame in sys._current_frames().items()
+        for ident, frame in frames.items()
         if ident != main and runs_cell_code(frame)
     }
 
@@ -218,7 +222,11 @@ def pool_queue(frame: FrameType | None, spare: object) -> queue.SimpleQueue[Any]
     on; None for a thread that is no such worker, or whose executor is `spare`."""
     import concurrent.futures.thread as pools
 
-    while frame is not None and frame.f_code is not pools._worker.__code__:
+    worker = getattr(pools, "_worker", None)
+    worker_code = getattr(worker, "__code__", None)
+    if worker_code is None:
+        return None
+    while frame is not None and frame.f_code is not worker_code:
         frame = frame.f_back
     if frame is None:
         return None

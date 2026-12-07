@@ -413,6 +413,16 @@ class TypeLintTests(unittest.TestCase):
                 self.assertEqual([item.code for item in check(source)], codes)
 
     def test_production_sources_pass(self) -> None:
+        scanned = {
+            path.relative_to(lint_types.ROOT).as_posix()
+            for path in lint_types.source_paths()
+        }
+        self.assertTrue(
+            {
+                "packages/albedo_file/priv/contained_read.py",
+                "scripts/api-reference.py",
+            }.issubset(scanned)
+        )
         self.assertEqual(lint_types.main(), 0)
 
 

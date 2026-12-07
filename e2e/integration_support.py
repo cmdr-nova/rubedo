@@ -3,7 +3,6 @@
 import json
 import time
 import unittest
-import urllib.error
 import urllib.parse
 from collections.abc import Callable, Iterable
 from typing import Any

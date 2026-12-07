@@ -16,6 +16,8 @@ import shlex
 import sys
 import threading
 from collections.abc import Sequence
+from types import FrameType
+from typing import cast
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "nu"}
 CELL_PREFIX = "<albedo:"  # the filename every cell compiles under
@@ -220,8 +222,11 @@ def _from_cell(skip: int) -> bool:
     """Whether the spawn under way was asked for by cell code itself, rather
     than by a plugin or library the cell called. skip counts the audit hook's
     own frames above the spawning call."""
+    getframe = getattr(sys, "_getframe", None)
+    if not callable(getframe):
+        return False
     try:
-        frame = sys._getframe(skip)
+        frame = cast("FrameType | None", getframe(skip))
     except ValueError:
         return False
     while frame is not None:

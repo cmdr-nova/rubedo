@@ -13,5 +13,11 @@ package = false
 # Test-only packages: the development shell's Python has them, the shipped
 # kernel environment does not (python/package.nix).
 [dependency-groups]
-test = ["hypothesis>=6", "ty>=1.2.0"]
+test = [
+  "hypothesis>=6",
+  "import-linter>=2.17,<3",
+  "schemathesis>=4.35.0,<5",
+  "ty>=1.2.0",
+  "vulture>=2.16,<3",
+]
 photon = ["h2>=4,<5", "pillow==13.0.0", "pillow-heif==1.9.0"]

@@ -66,6 +66,39 @@ _NAMESPACE: dict[str, object] | None = None
 _INFLIGHT: set[str] = set()
 
 
+def filter_registry() -> dict[str, Callable[[object], object]]:
+    """Live subscription filters owned by this kernel."""
+    return _FILTERS
+
+
+def inflight_nonces() -> set[str]:
+    """Batch nonces currently being decided by this kernel."""
+    return _INFLIGHT
+
+
+def filter_namespace() -> dict[str, object] | None:
+    """Session namespace used when rebuilding saved filters."""
+    return _NAMESPACE
+
+
+def filter_bounded() -> (
+    Callable[[Callable[[], Awaitable[Any]], float], Awaitable[Any]] | None
+):
+    """Kernel-provided execution bound for filter evaluation, if available."""
+    return _BOUNDED
+
+
+async def _list_operations(host: Host, error_type: type[Exception]) -> list[Operation]:
+    operations: list[Operation] = []
+    for source in SOURCES:
+        try:
+            operations += cast("list[Operation]", await host(f"{source}.list", {}))
+        except error_type as error:
+            if getattr(error, "code", None) != "unavailable":
+                raise
+    return operations
+
+
 def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
@@ -148,16 +181,7 @@ class Mcp:
         raise cast("Exception", failure)
 
     async def _operations(self) -> list[Operation]:
-        operations: list[Operation] = []
-        for source in SOURCES:
-            try:
-                operations += cast(
-                    "list[Operation]", await self._host(f"{source}.list", {})
-                )
-            except self._error as error:
-                if getattr(error, "code", None) != "unavailable":
-                    raise
-        return operations
+        return await _list_operations(self._host, self._error)
 
     async def tools(self, server: str | None = None) -> list[Record]:
         """Every operation (name, server, kind, tool, description), or one
@@ -438,9 +462,10 @@ async def setup(api: PythonApi) -> dict[str, object]:
         # An installed filter lives only in this kernel, so releasing an idle
         # kernel would lose it and pause its subscription.
         api.owns_resources(lambda: bool(_FILTERS))
-    mcp = Mcp(scoped_host(api.host, McpError), McpError)
+    host = scoped_host(api.host, McpError)
+    mcp = Mcp(host, McpError)
     servers: dict[str, Server] = {}
-    for item in await mcp._operations():
+    for item in await _list_operations(host, McpError):
         server = _identifier(str(item.get("server", "")))
         tool = _identifier(str(item.get("tool", "")))
         if not _mintable(server, set(dir(mcp))) or not _mintable(

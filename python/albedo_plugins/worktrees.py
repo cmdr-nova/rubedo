@@ -158,7 +158,7 @@ class Worktrees:
 worktrees = Worktrees()
 
 
-async def setup(api: PythonApi) -> dict[str, object]:
+def setup(api: PythonApi) -> dict[str, object]:
     global host
     host = scoped_host(api.host, WorktreeError)
     albedo_worktree.host = host

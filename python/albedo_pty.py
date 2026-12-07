@@ -248,21 +248,57 @@ def pump_output(master_fd: int, proc: subprocess.Popen[bytes], credit: Credit) -
         send_frame(FRAME_EXIT, struct.pack("!i", int(code)))
 
 
-def main() -> int:
+def _read_init_spec() -> dict[str, object] | None:
     init_raw = read_frame(0)
     if init_raw is None:
-        return 1
+        return None
     try:
         spec = json.loads(init_raw.decode("utf-8"))
     except ValueError:
-        return 1
-    if not isinstance(spec, dict):
+        return None
+    return spec if isinstance(spec, dict) else None
+
+
+def _handle_frame(
+    frame: bytes,
+    master_fd: int,
+    proc: subprocess.Popen[bytes],
+    credit: Credit,
+) -> bool:
+    """Process one incoming control frame; return False to stop the loop."""
+    kind = frame[0]
+    body = frame[1:]
+    if kind == FRAME_DATA and body:
+        write_all(master_fd, body)
+    elif kind == FRAME_RESIZE and len(body) == 4:
+        new_cols, new_rows = struct.unpack("!HH", body)
+        set_winsize(master_fd, new_cols, new_rows)
+    elif kind == FRAME_STOP:
+        return False
+    elif kind == FRAME_CREDIT and len(body) == 2:
+        credit.grant(struct.unpack("!H", body)[0])
+    elif kind == FRAME_SIGNAL and len(body) == 1:
+        sig = body[0]
+        try:
+            fg_pgid = os.tcgetpgrp(master_fd)
+        except OSError:
+            fg_pgid = proc.pid
+        with contextlib.suppress(OSError):
+            os.killpg(fg_pgid, sig)
+    return True
+
+
+def main() -> int:
+    spec = _read_init_spec()
+    if spec is None:
         return 1
 
     cwd = resolve_cwd(spec.get("cwd"))
     shell = resolve_shell(spec.get("shell"))
-    cols = spec.get("cols") if isinstance(spec.get("cols"), int) else 80
-    rows = spec.get("rows") if isinstance(spec.get("rows"), int) else 24
+    raw_cols = spec.get("cols")
+    raw_rows = spec.get("rows")
+    cols = raw_cols if isinstance(raw_cols, int) else 80
+    rows = raw_rows if isinstance(raw_rows, int) else 24
 
     master_fd, slave_fd = pty.openpty()
     set_winsize(master_fd, cols, rows)
@@ -314,27 +350,8 @@ def main() -> int:
             if not ready:
                 continue
             frame = read_frame(0)
-            if frame is None:
+            if frame is None or not _handle_frame(frame, master_fd, proc, credit):
                 break
-            kind = frame[0]
-            body = frame[1:]
-            if kind == FRAME_DATA and body:
-                write_all(master_fd, body)
-            elif kind == FRAME_RESIZE and len(body) == 4:
-                new_cols, new_rows = struct.unpack("!HH", body)
-                set_winsize(master_fd, new_cols, new_rows)
-            elif kind == FRAME_STOP:
-                break
-            elif kind == FRAME_CREDIT and len(body) == 2:
-                credit.grant(struct.unpack("!H", body)[0])
-            elif kind == FRAME_SIGNAL and len(body) == 1:
-                sig = body[0]
-                try:
-                    fg_pgid = os.tcgetpgrp(master_fd)
-                except OSError:
-                    fg_pgid = proc.pid
-                with contextlib.suppress(OSError):
-                    os.killpg(fg_pgid, sig)
     finally:
         credit.close()
         terminate_group(proc.pid)

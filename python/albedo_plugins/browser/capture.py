@@ -50,6 +50,107 @@ class CapturedFrames:
     warnings: list[JSON]
 
 
+_AX_PROP_KEYS = (
+    "disabled",
+    "checked",
+    "selected",
+    "expanded",
+    "required",
+    "readonly",
+    "focused",
+    "level",
+)
+
+
+async def _fetch_frame_ax(
+    frame: dict[str, Any],
+    state: FrameSession,
+    dom_by_session: dict[str, dict[int, dict[str, str]]],
+    limits: CaptureLimits,
+    warnings: list[JSON],
+) -> list[JSON] | None:
+    sid = frame["session_id"]
+    try:
+        if sid not in dom_by_session:
+            dom_by_session[sid] = attributes_from_snapshot(
+                await state.cdp.send(
+                    "DOMSnapshot.captureSnapshot",
+                    {"computedStyles": []},
+                )
+            )
+        return (
+            await state.cdp.send(
+                "Accessibility.getFullAXTree",
+                {
+                    "frameId": frame["id"],
+                    "depth": limits.max_depth,
+                },
+            )
+        )["nodes"]
+    except ProtocolError as exc:
+        warnings.append(
+            {
+                "kind": "frame_unavailable",
+                "frame_id": frame["id"],
+                "error": exc.to_dict(),
+            }
+        )
+        return None
+
+
+def _build_ax_row(
+    ax: JSON,
+    *,
+    frame_id: str,
+    row_id: str,
+    parent_row_id: str | None,
+    depth: int,
+    attributes: dict[int, dict[str, str]],
+    limits: CaptureLimits,
+    warnings: list[JSON],
+) -> tuple[Node, Reference | None]:
+    role = str(ax.get("role", {}).get("value", ""))
+    name = str(ax.get("name", {}).get("value", ""))
+    backend = ax.get("backendDOMNodeId")
+    attrs = attributes.get(backend, {}) if isinstance(backend, int) else {}
+    actionable = bool(
+        backend
+        and backend in attributes
+        and role not in {"StaticText", "RootWebArea", "InlineTextBox"}
+    )
+    ref_id = row_id if actionable else None
+    row: Node = {
+        "id": row_id,
+        "ref": ref_id,
+        "role": "text" if role == "StaticText" else role,
+        "name": name[: limits.max_text],
+        "frame_id": frame_id,
+        "parent": parent_row_id,
+        "depth": depth,
+    }
+    if len(name) > limits.max_text:
+        row["name_truncated"] = True
+        warnings.append({"kind": "text_truncated", "node": row_id})
+    props = ax_properties(ax)
+    for key in _AX_PROP_KEYS:
+        if key in props:
+            row[key] = props[key]
+    if attrs:
+        row["attributes"] = dict(attrs)
+        if "href" in attrs:
+            row["href"] = attrs["href"]
+    if "value" in ax:
+        value = ax["value"].get("value")
+        row["value"] = "[redacted]" if attrs.get("type") == "password" else value
+        if isinstance(row["value"], str) and len(row["value"]) > limits.max_text:
+            row["value"] = row["value"][: limits.max_text]
+            warnings.append({"kind": "value_truncated", "node": row_id})
+    reference: Reference | None = None
+    if ref_id and isinstance(backend, int):
+        reference = Reference("", frame_id, 0, backend, role, name, dict(attrs))
+    return row, reference
+
+
 async def capture_frames(
     frames: list[dict[str, Any]],
     sessions: dict[str, FrameSession],
@@ -68,31 +169,8 @@ async def capture_frames(
         sid = frame["session_id"]
         state = sessions[sid]
         generation = state.generation
-        try:
-            if sid not in dom_by_session:
-                dom_by_session[sid] = attributes_from_snapshot(
-                    await state.cdp.send(
-                        "DOMSnapshot.captureSnapshot",
-                        {"computedStyles": []},
-                    )
-                )
-            raw = (
-                await state.cdp.send(
-                    "Accessibility.getFullAXTree",
-                    {
-                        "frameId": frame["id"],
-                        "depth": limits.max_depth,
-                    },
-                )
-            )["nodes"]
-        except ProtocolError as exc:
-            warnings.append(
-                {
-                    "kind": "frame_unavailable",
-                    "frame_id": frame["id"],
-                    "error": exc.to_dict(),
-                }
-            )
+        raw = await _fetch_frame_ax(frame, state, dom_by_session, limits, warnings)
+        if raw is None:
             continue
         attributes = dom_by_session[sid]
         nodes = walk_ax(raw)
@@ -106,59 +184,25 @@ async def capture_frames(
                 break
             row_id = f"{limits.snapshot_id}:{len(rows) + 1}"
             ids[ax["nodeId"]] = row_id
-            role = str(ax.get("role", {}).get("value", ""))
-            name = str(ax.get("name", {}).get("value", ""))
-            backend = ax.get("backendDOMNodeId")
-            attrs = attributes.get(backend, {})
-            actionable = bool(
-                backend
-                and backend in attributes
-                and role not in {"StaticText", "RootWebArea", "InlineTextBox"}
+            row, template = _build_ax_row(
+                ax,
+                frame_id=frame["id"],
+                row_id=row_id,
+                parent_row_id=ids.get(parent),
+                depth=depth,
+                attributes=attributes,
+                limits=limits,
+                warnings=warnings,
             )
-            ref = row_id if actionable else None
-            row: Node = {
-                "id": row_id,
-                "ref": ref,
-                "role": "text" if role == "StaticText" else role,
-                "name": name[: limits.max_text],
-                "frame_id": frame["id"],
-                "parent": ids.get(parent),
-                "depth": depth,
-            }
-            if len(name) > limits.max_text:
-                row["name_truncated"] = True
-                warnings.append({"kind": "text_truncated", "node": row_id})
-            props = ax_properties(ax)
-            for key in (
-                "disabled",
-                "checked",
-                "selected",
-                "expanded",
-                "required",
-                "readonly",
-                "focused",
-                "level",
-            ):
-                if key in props:
-                    row[key] = props[key]
-            if attrs:
-                row["attributes"] = dict(attrs)
-                if "href" in attrs:
-                    row["href"] = attrs["href"]
-            if "value" in ax:
-                value = ax["value"].get("value")
-                row["value"] = (
-                    "[redacted]" if attrs.get("type") == "password" else value
-                )
-                if (
-                    isinstance(row["value"], str)
-                    and len(row["value"]) > limits.max_text
-                ):
-                    row["value"] = row["value"][: limits.max_text]
-                    warnings.append({"kind": "value_truncated", "node": row_id})
-            if ref and backend is not None:
-                refs[ref] = Reference(
-                    sid, frame["id"], generation, backend, role, name, dict(attrs)
+            if template is not None:
+                refs[row_id] = Reference(
+                    sid,
+                    template.frame_id,
+                    generation,
+                    template.backend_id,
+                    template.role,
+                    template.name,
+                    template.attributes,
                 )
             rows.append(row)
         if state.generation != generation:

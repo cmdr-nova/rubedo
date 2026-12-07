@@ -667,28 +667,9 @@ class Bot:
             self.media.prune(time.monotonic())
             await asyncio.sleep(interval)
 
-    async def dispatch(self, name: str, data: dict[str, Any]) -> bool:
-        """Handle one event; True when it marks the session as live."""
+    def _dispatch_channel_cache(self, name: str, data: dict[str, Any]) -> bool:
         cache = self.cache
-        if name == "READY":
-            self.user = data["user"]
-            self.session_id = data["session_id"]
-            self.resume_url = data.get("resume_gateway_url")
-            self.application_id = (data.get("application") or {}).get("id")
-            self.status("online", None)
-            return True
-        if name == "RESUMED":
-            self.status("online", None)
-            return True
-        if name == "GUILD_CREATE":
-            cache.guild_create(data)
-        elif name == "GUILD_UPDATE":
-            if str(data["id"]) in cache.guilds:
-                cache.guilds[str(data["id"])]["name"] = data.get("name")
-        elif name == "GUILD_DELETE":
-            if not data.get("unavailable"):
-                cache.guild_delete(str(data["id"]))
-        elif name in (
+        if name in (
             "CHANNEL_CREATE",
             "CHANNEL_UPDATE",
             "THREAD_CREATE",
@@ -703,35 +684,74 @@ class Bot:
         elif name == "THREAD_LIST_SYNC":
             for thread in data.get("threads") or []:
                 cache.put_channel(str(data["guild_id"]), thread)
+        else:
+            return False
+        return True
+
+    def _dispatch_cache(self, name: str, data: dict[str, Any]) -> bool:
+        cache = self.cache
+        if name == "GUILD_CREATE":
+            cache.guild_create(data)
+        elif name == "GUILD_UPDATE":
+            if str(data["id"]) in cache.guilds:
+                cache.guilds[str(data["id"])]["name"] = data.get("name")
+        elif name == "GUILD_DELETE":
+            if not data.get("unavailable"):
+                cache.guild_delete(str(data["id"]))
         elif name in ("GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE"):
             if data.get("guild_id") and data.get("role"):
                 cache.put_role(str(data["guild_id"]), data["role"])
         elif name == "GUILD_ROLE_DELETE":
             if data.get("guild_id") and data.get("role_id"):
                 cache.drop_role(str(data["guild_id"]), str(data["role_id"]))
-        elif name == "MESSAGE_CREATE":
-            if self.gateway_message(data):
-                message = self.normalize(data)
-                user_id = message["author"]["id"]
-                if not self.user or user_id != str(self.user["id"]):
-                    key = (message["channel_id"], user_id)
-                    self.typing_candidates.pop(key, None)
-                    self.typing_candidates[key] = None
-                    if len(self.typing_candidates) > TYPING_CANDIDATES:
-                        del self.typing_candidates[next(iter(self.typing_candidates))]
-                emit({"type": "message", "backfill": False, "message": message})
+        else:
+            return self._dispatch_channel_cache(name, data)
+        return True
+
+    def _dispatch_message(self, data: dict[str, Any]) -> None:
+        if not self.gateway_message(data):
+            return
+        message = self.normalize(data)
+        user_id = message["author"]["id"]
+        if not self.user or user_id != str(self.user["id"]):
+            key = (message["channel_id"], user_id)
+            self.typing_candidates.pop(key, None)
+            self.typing_candidates[key] = None
+            if len(self.typing_candidates) > TYPING_CANDIDATES:
+                del self.typing_candidates[next(iter(self.typing_candidates))]
+        emit({"type": "message", "backfill": False, "message": message})
+
+    def _dispatch_typing(self, data: dict[str, Any]) -> None:
+        channel_id, user_id = str(data["channel_id"]), str(data["user_id"])
+        key = (channel_id, user_id)
+        if key in self.typing_candidates:
+            del self.typing_candidates[key]
+            emit(
+                {
+                    "type": "typing",
+                    "channel_id": channel_id,
+                    "user_id": user_id,
+                }
+            )
+
+    async def dispatch(self, name: str, data: dict[str, Any]) -> bool:
+        """Handle one event; True when it marks the session as live."""
+        if name == "READY":
+            self.user = data["user"]
+            self.session_id = data["session_id"]
+            self.resume_url = data.get("resume_gateway_url")
+            self.application_id = (data.get("application") or {}).get("id")
+            self.status("online", None)
+            return True
+        if name == "RESUMED":
+            self.status("online", None)
+            return True
+        if self._dispatch_cache(name, data):
+            return False
+        if name == "MESSAGE_CREATE":
+            self._dispatch_message(data)
         elif name == "TYPING_START":
-            channel_id, user_id = str(data["channel_id"]), str(data["user_id"])
-            key = (channel_id, user_id)
-            if key in self.typing_candidates:
-                del self.typing_candidates[key]
-                emit(
-                    {
-                        "type": "typing",
-                        "channel_id": channel_id,
-                        "user_id": user_id,
-                    }
-                )
+            self._dispatch_typing(data)
         elif name == "MESSAGE_REACTION_ADD":
             await self.reaction(data)
         elif name == "INTERACTION_CREATE":

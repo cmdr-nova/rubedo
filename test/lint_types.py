@@ -597,17 +597,30 @@ def check(
     return sorted(findings, key=lambda finding: (finding.line, finding.column))
 
 
+_STANDALONE_SCRIPTS = (
+    Path("packages/albedo_file/priv/contained_read.py"),
+    Path("scripts/api-reference.py"),
+)
+
+
 def source_paths() -> list[Path]:
     root = ROOT / "python"
-    return sorted(
+    paths = [
         path
         for path in root.rglob("*.py")
         if ".venv" not in path.parts and "__pycache__" not in path.parts
-    )
+    ]
+    paths.extend(ROOT / relative for relative in _STANDALONE_SCRIPTS)
+    return sorted(paths)
 
 
 def _module_name(path: Path) -> str:
-    relative = path.relative_to(ROOT / "python")
+    python_root = ROOT / "python"
+    relative = (
+        path.relative_to(python_root)
+        if path.is_relative_to(python_root)
+        else path.relative_to(ROOT)
+    )
     module = ".".join(relative.with_suffix("").parts)
     if module.endswith(".__init__"):
         module = module.removesuffix(".__init__")

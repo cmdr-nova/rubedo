@@ -3,6 +3,7 @@ or close your own children.
 Talking is mail.submit. Spawn returns once the child exists; its answer
 arrives later as mail and starts your next turn."""
 
+import inspect
 import os
 import time
 from dataclasses import dataclass, field
@@ -341,7 +342,8 @@ def _directory(cwd: str | None) -> str:
 async def _processes(owners: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     """Live processes by session id. Jobs this kernel has just started are
     spawned first, so a run() on the previous line is already visible."""
-    own_jobs = await albedo_resources.local_job_groups()
+    raw_jobs = albedo_resources.local_job_groups()
+    own_jobs = await raw_jobs if inspect.isawaitable(raw_jobs) else raw_jobs
     return await albedo_resources.collect(owners, agents.self.id, own_jobs)
 
 

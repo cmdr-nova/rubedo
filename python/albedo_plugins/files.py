@@ -458,6 +458,56 @@ class Files:
             ),
         )
 
+    @staticmethod
+    def _rg_flags(
+        *,
+        glob: str | Sequence[str] | None,
+        literal: bool,
+        case_sensitive: bool | None,
+    ) -> list[str]:
+        flags: list[str] = []
+        if literal:
+            flags.append("-F")
+        if case_sensitive is True:
+            flags.append("-s")
+        elif case_sensitive is False:
+            flags.append("-i")
+        for value in _globs(glob):
+            flags += ["-g", value]
+        return flags
+
+    @staticmethod
+    def _parse_rg_output(
+        output: str, max_results: int
+    ) -> tuple[list[Match], int, bool]:
+        results: list[Match] = []
+        matched, searched = 0, 0
+        for line in output.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            kind = event.get("type")
+            if kind == "summary":
+                searched = event["data"]["stats"]["searches"]
+            if kind not in ("match", "context"):
+                continue
+            data = event["data"]
+            if _secret(data["path"]["text"]):
+                continue
+            if kind == "match" and matched >= max_results:
+                return results, searched, True
+            results.append(
+                Match(
+                    data["path"]["text"],
+                    data["line_number"],
+                    data["lines"]["text"].rstrip("\r\n")[: LINE_WIDTH * 4],
+                    context=kind == "context",
+                )
+            )
+            matched += kind == "match"
+        return results, searched, False
+
     async def _find(
         self,
         pattern: str,
@@ -486,15 +536,9 @@ class Files:
                 hidden=hidden,
                 ignored=ignored,
             )
-        flags = []
-        if literal:
-            flags.append("-F")
-        if case_sensitive is True:
-            flags.append("-s")
-        elif case_sensitive is False:
-            flags.append("-i")
-        for value in _globs(glob):
-            flags += ["-g", value]
+        flags = self._rg_flags(
+            glob=glob, literal=literal, case_sensitive=case_sensitive
+        )
         visible = [
             "--hidden" if hidden else "--no-hidden",
             "--no-ignore" if ignored else "--ignore",
@@ -506,31 +550,9 @@ class Files:
         status, output, clipped = await _run(
             search("--json", *visible, *(["-C", str(context)] if context else []))
         )
-        results, matched, searched = [], 0, 0
-        for line in output.splitlines():
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            kind = event.get("type")
-            if kind == "summary":
-                searched = event["data"]["stats"]["searches"]
-            if kind not in ("match", "context"):
-                continue
-            data = event["data"]
-            if _secret(data["path"]["text"]):
-                continue
-            if kind == "match" and matched >= max_results:
-                return Rows(results, truncated=True)
-            results.append(
-                Match(
-                    data["path"]["text"],
-                    data["line_number"],
-                    data["lines"]["text"].rstrip("\r\n")[: LINE_WIDTH * 4],
-                    context=kind == "context",
-                )
-            )
-            matched += kind == "match"
+        results, searched, limit_hit = self._parse_rg_output(output, max_results)
+        if limit_hit:
+            return Rows(results, truncated=True)
         partial = status == 2 and searched > 0
         if status not in (0, 1) and not partial:
             raise FilesError("failed", f"search failed with exit status {status}")

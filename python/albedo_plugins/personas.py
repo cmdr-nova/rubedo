@@ -1,9 +1,11 @@
 """Read-only access to the selected workspace persona catalog."""
 
 import builtins
+from collections.abc import Awaitable
 from typing import Any, cast
 
 from albedo_api import Host, PythonApi, Record
+from albedo_api import resolved as _resolved
 from albedo_prompt_values import CompactionPolicy, PromptSet, PromptSource, normalize
 
 host: Host
@@ -51,7 +53,7 @@ class Personas:
 personas = Personas()
 
 
-async def setup(api: PythonApi) -> dict[str, object]:
+def setup(api: PythonApi) -> Awaitable[dict[str, object]]:
     global host
     host = api.host
-    return {"personas": personas}
+    return _resolved({"personas": personas})

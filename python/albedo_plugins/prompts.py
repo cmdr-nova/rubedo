@@ -1,9 +1,10 @@
 """Explicit reusable prompt values; they are resolved before agent creation."""
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from typing import Any, cast
 
 from albedo_api import Host, PythonApi
+from albedo_api import resolved as _resolved
 from albedo_prompt_values import PROMPT_METADATA_LIMIT as PROMPT_METADATA_LIMIT
 from albedo_prompt_values import CompactionPolicy, PromptSet, PromptSource, compose
 from albedo_prompt_values import normalize as normalize
@@ -38,7 +39,7 @@ class Prompts:
     load_files = staticmethod(load_files)
 
 
-async def setup(api: PythonApi) -> dict[str, object]:
+def setup(api: PythonApi) -> Awaitable[dict[str, object]]:
     global host
     host = api.host
-    return {"prompts": Prompts()}
+    return _resolved({"prompts": Prompts()})

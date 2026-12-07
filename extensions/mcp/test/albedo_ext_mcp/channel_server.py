@@ -19,7 +19,7 @@ import sys
 MODERN = "2026-07-28"
 
 
-def capabilities() -> dict:
+def capabilities() -> dict[str, object]:
     if os.environ.get("CHANNEL_CAPABILITY") != "1":
         return {}
     return {"experimental": {"claude/channel": {}}}

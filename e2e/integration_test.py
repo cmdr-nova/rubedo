@@ -7,7 +7,6 @@ import re
 import sqlite3
 import time
 import urllib.error
-import urllib.parse
 from pathlib import Path
 from typing import Any
 

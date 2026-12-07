@@ -429,7 +429,7 @@ def _as_observation(raw: dict[str, Any]) -> Observation:
 _settings_call: HostNow | None = None
 
 
-def _section() -> dict[str, Any]:
+def settings_section() -> dict[str, Any]:
     """The `cua` settings the host reads from extensions.json (`cua.settings`)."""
     if _settings_call is None:
         return {}
@@ -441,7 +441,7 @@ def _section() -> dict[str, Any]:
 
 def _settings() -> dict[str, str]:
     """The driver's executable and socket; a blank one raises CuaError."""
-    section = _section()
+    section = settings_section()
     settings = {key: section[key] for key in ("executable", "socket") if key in section}
     for key, value in settings.items():
         if not value.strip():
@@ -550,25 +550,53 @@ def _resolve_config(
     )
 
 
+def _target_spec_str(target: str, window_id: int | None) -> dict[str, Any]:
+    if target in ("desktop", "primary"):
+        if window_id is not None:
+            raise ValueError("desktop target cannot be combined with window_id")
+        return {"kind": "desktop", "display_id": "primary"}
+    if target.startswith("desktop:"):
+        if window_id is not None:
+            raise ValueError("desktop target cannot be combined with window_id")
+        display = target.partition(":")[2].strip() or "primary"
+        return {"kind": "desktop", "display_id": display}
+    raise ValueError(
+        f"invalid target string {target!r}; use 'desktop', "
+        "a (pid, window_id) pair, or a window/snapshot record"
+    )
+
+
+def _target_spec_dict(
+    target: dict[object, object], window_id: int | None
+) -> dict[str, Any]:
+    if target.get("kind") == "desktop" or target.get("scope") == "desktop":
+        if window_id is not None:
+            raise ValueError("desktop target cannot be combined with window_id")
+        return {
+            "kind": "desktop",
+            "display_id": str(target.get("display_id") or "primary"),
+        }
+    pid = target.get("pid")
+    wid = window_id if window_id is not None else target.get("window_id")
+    windows = target.get("windows")
+    if wid is None and isinstance(windows, list) and len(windows) == 1:
+        first = windows[0]
+        if isinstance(first, dict):
+            wid = first.get("window_id")
+    if isinstance(pid, int) and pid > 0 and isinstance(wid, int) and wid > 0:
+        return {"kind": "window", "pid": int(pid), "window_id": int(wid)}
+    raise ValueError(
+        "target dict must carry positive pid and window_id (or kind='desktop')"
+    )
+
+
 def _target_spec(
     target: object,
     window_id: int | None = None,
 ) -> dict[str, Any]:
     """Normalize a target into cua-driver's tagged `{kind, ...}` union."""
     if isinstance(target, str):
-        if target == "desktop" or target == "primary":
-            if window_id is not None:
-                raise ValueError("desktop target cannot be combined with window_id")
-            return {"kind": "desktop", "display_id": "primary"}
-        if target.startswith("desktop:"):
-            if window_id is not None:
-                raise ValueError("desktop target cannot be combined with window_id")
-            display = target.partition(":")[2].strip() or "primary"
-            return {"kind": "desktop", "display_id": display}
-        raise ValueError(
-            f"invalid target string {target!r}; use 'desktop', "
-            "a (pid, window_id) pair, or a window/snapshot record"
-        )
+        return _target_spec_str(target, window_id)
     if isinstance(target, (tuple, list)) and len(target) == 2:
         if window_id is not None:
             raise ValueError("target tuple already includes window_id")
@@ -577,28 +605,7 @@ def _target_spec(
             raise ValueError("window target requires positive pid and window_id")
         return {"kind": "window", "pid": pid_val, "window_id": wid_val}
     if isinstance(target, dict):
-        if target.get("kind") == "desktop" or target.get("scope") == "desktop":
-            if window_id is not None:
-                raise ValueError("desktop target cannot be combined with window_id")
-            return {
-                "kind": "desktop",
-                "display_id": str(target.get("display_id") or "primary"),
-            }
-        pid = target.get("pid")
-        wid = window_id if window_id is not None else target.get("window_id")
-        if (
-            wid is None
-            and isinstance(target.get("windows"), list)
-            and len(target["windows"]) == 1
-        ):
-            first = target["windows"][0]
-            if isinstance(first, dict):
-                wid = first.get("window_id")
-        if isinstance(pid, int) and pid > 0 and isinstance(wid, int) and wid > 0:
-            return {"kind": "window", "pid": int(pid), "window_id": int(wid)}
-        raise ValueError(
-            "target dict must carry positive pid and window_id (or kind='desktop')"
-        )
+        return _target_spec_dict(target, window_id)
     if isinstance(target, int) and not isinstance(target, bool):
         if (
             window_id is None
@@ -782,7 +789,7 @@ class _DriverClient:
         self._stderr_task: asyncio.Task[None] | None = None
         self._session_name = f"albedo-{uuid.uuid4().hex[:8]}"
 
-    def _running(self) -> bool:
+    def is_running(self) -> bool:
         return self._process is not None and self._process.returncode is None
 
     async def _drain_stderr(self, stream: asyncio.StreamReader) -> None:
@@ -797,7 +804,7 @@ class _DriverClient:
     async def _ensure_started(self, timeout: float) -> None:  # noqa: ASYNC109
         executable, socket = _resolve_config()
         if (
-            self._running()
+            self.is_running()
             and self._executable == executable
             and self._socket == socket
         ):
@@ -1034,7 +1041,7 @@ class _DriverClient:
 
     async def close(self) -> None:
         async with self._lock:
-            if self._running():
+            if self.is_running():
                 with contextlib.suppress(Exception):  # noqa: AL010  # best-effort RPC
                     await self._rpc(
                         "tools/call",
@@ -1048,6 +1055,45 @@ class _DriverClient:
 
 
 _CLIENT = _DriverClient()
+
+
+def _text_matches(actual: str, expected: str | None, *, exact: bool) -> bool:
+    if expected is None:
+        return True
+    if exact:
+        return actual == expected
+    return expected.lower() in actual.lower()
+
+
+def _element_matches(
+    node: Record,
+    *,
+    role: str | None,
+    wanted_label: str | None,
+    text: str | None,
+    value: str | None,
+    enabled: bool | None,
+    selected: bool | None,
+    exact: bool,
+    fields: dict[str, object],
+) -> bool:
+    if role is not None and node.get("role") != role:
+        return False
+    node_label = str(node.get("label") or "")
+    node_value = str(node.get("value") or "")
+    if not _text_matches(node_label, wanted_label, exact=exact):
+        return False
+    if not _text_matches(node_value, value, exact=exact):
+        return False
+    if text is not None:
+        needle = text.lower()
+        if needle not in node_label.lower() and needle not in node_value.lower():
+            return False
+    if enabled is not None and node.get("enabled") != enabled:
+        return False
+    if selected is not None and node.get("selected") != selected:
+        return False
+    return all(node.get(k) == v for k, v in fields.items())
 
 
 def find(
@@ -1076,31 +1122,18 @@ def find(
         if not isinstance(raw, dict):
             continue
         node = raw if isinstance(raw, Record) else cast("Record", _record(raw))
-        if role is not None and node.get("role") != role:
-            continue
-        node_label = str(node.get("label") or "")
-        node_value = str(node.get("value") or "")
-        if wanted_label is not None:
-            if exact and node_label != wanted_label:
-                continue
-            if not exact and wanted_label.lower() not in node_label.lower():
-                continue
-        if value is not None:
-            if exact and node_value != value:
-                continue
-            if not exact and value.lower() not in node_value.lower():
-                continue
-        if text is not None:
-            needle = text.lower()
-            if needle not in node_label.lower() and needle not in node_value.lower():
-                continue
-        if enabled is not None and node.get("enabled") != enabled:
-            continue
-        if selected is not None and node.get("selected") != selected:
-            continue
-        if any(node.get(k) != v for k, v in fields.items()):
-            continue
-        matches.append(node)
+        if _element_matches(
+            node,
+            role=role,
+            wanted_label=wanted_label,
+            text=text,
+            value=value,
+            enabled=enabled,
+            selected=selected,
+            exact=exact,
+            fields=fields,
+        ):
+            matches.append(node)
     return matches
 
 
@@ -1125,11 +1158,8 @@ def one(observation: dict[str, Any], **query: Any) -> Record:  # noqa: ANN401
     return matches[0]
 
 
-def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
-    """Format a window or desktop observation as a bounded, human-readable tree."""
-    if max_chars < 128:
-        raise ValueError("max_chars must be at least 128")
-    header_parts = []
+def _render_header(observation: dict[str, Any]) -> str:
+    header_parts: list[str] = []
     if observation.get("snapshot_id"):
         header_parts.append(f"Snapshot {observation['snapshot_id']}")
     if observation.get("app_name"):
@@ -1146,7 +1176,31 @@ def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
         header_parts.append(
             f"{observation['screenshot_width']}x{observation['screenshot_height']}"
         )
-    lines = [" | ".join(header_parts) if header_parts else "Observation"]
+    return " | ".join(header_parts) if header_parts else "Observation"
+
+
+def _render_element(item: dict[str, Any]) -> str:
+    depth = int(item.get("depth") or 0)
+    token = item.get("element_token") or "-"
+    role = item.get("role") or "element"
+    label = item.get("label")
+    line = f"{'  ' * min(depth, 6)}[{token}] {role}"
+    if label is not None and label != "":
+        line += f" {json.dumps(str(label), ensure_ascii=False)}"
+    for attr in ("value", "enabled", "selected"):
+        if item.get(attr) is not None and item.get(attr) != "":
+            line += f" {attr}={json.dumps(item[attr], ensure_ascii=False)}"
+    frame = item.get("screenshot_frame") or item.get("frame")
+    if isinstance(frame, dict) and {"x", "y", "w", "h"} <= set(frame):
+        line += f" @({frame['x']:g},{frame['y']:g} {frame['w']:g}x{frame['h']:g})"
+    return line
+
+
+def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
+    """Format a window or desktop observation as a bounded, human-readable tree."""
+    if max_chars < 128:
+        raise ValueError("max_chars must be at least 128")
+    lines = [_render_header(observation)]
     if observation.get("degraded"):
         lines.append(f"DEGRADED: {observation.get('degraded_reason') or 'unknown'}")
     if observation.get("truncated"):
@@ -1162,25 +1216,9 @@ def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
             lines.append(f"{key.upper()}: {json.dumps(items, ensure_ascii=False)}")
     elements = observation.get("elements")
     if isinstance(elements, list) and elements:
-        for item in elements:
-            if not isinstance(item, dict):
-                continue
-            depth = int(item.get("depth") or 0)
-            token = item.get("element_token") or "-"
-            role = item.get("role") or "element"
-            label = item.get("label")
-            line = f"{'  ' * min(depth, 6)}[{token}] {role}"
-            if label is not None and label != "":
-                line += f" {json.dumps(str(label), ensure_ascii=False)}"
-            for attr in ("value", "enabled", "selected"):
-                if item.get(attr) is not None and item.get(attr) != "":
-                    line += f" {attr}={json.dumps(item[attr], ensure_ascii=False)}"
-            frame = item.get("screenshot_frame") or item.get("frame")
-            if isinstance(frame, dict) and {"x", "y", "w", "h"} <= set(frame):
-                line += (
-                    f" @({frame['x']:g},{frame['y']:g} {frame['w']:g}x{frame['h']:g})"
-                )
-            lines.append(line)
+        lines.extend(
+            _render_element(item) for item in elements if isinstance(item, dict)
+        )
     elif (
         isinstance(observation.get("tree_markdown"), str)
         and observation["tree_markdown"].strip()
@@ -2190,5 +2228,5 @@ def setup(api: PythonApi) -> dict[str, object]:
     attach_media = api.attach_media
     api.on_shutdown(_cleanup)
     if api.owns_resources is not None:
-        api.owns_resources(_CLIENT._running)
+        api.owns_resources(_CLIENT.is_running)
     return {"cua": cua, "CuaError": CuaError}

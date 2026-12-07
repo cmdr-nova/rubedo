@@ -5,7 +5,6 @@ request interception and event subscriptions must never be replayed here.
 """
 
 import copy
-import json
 from typing import TypedDict, override
 
 from albedo_plugins.browser.errors import ConnectionLost
@@ -45,7 +44,7 @@ class PageCDPSession(CDPSession):
     """
 
     def __init__(self, page: Page, session_id: str) -> None:
-        super().__init__(page.browser._connection, session_id)
+        super().__init__(page.browser.connection, session_id)
         self.page = page
 
     @override
@@ -62,20 +61,12 @@ class PageCDPSession(CDPSession):
         # Serialize configuration and reattachment, so a late acknowledgement
         # cannot overwrite a newer intended setting. Copy before the first await.
         payload = copy.deepcopy(params or {})
-        async with self.page._settings_lock:
-            self.page._check()
-            if self is not self.page.cdp:
-                raise ConnectionLost("This CDP session was replaced; use page.cdp.")
-            candidate = dict(self.page._settings)
-            candidate.pop(key, None)
-            candidate[key] = {"method": method, "params": payload}
-            if (
-                len(json.dumps(candidate, allow_nan=False).encode())
-                > MAX_SETTINGS_BYTES
-            ):
-                raise ValueError(
-                    "Remembered emulation settings exceed 256 KiB; command was not sent"
-                )
-            result = await super().send(method, payload, timeout=timeout)
-            self.page._settings = candidate
-            return result
+        base_send = super().send
+        return await self.page.apply_recovery_setting(
+            self,
+            key,
+            method,
+            payload,
+            max_bytes=MAX_SETTINGS_BYTES,
+            send_fn=lambda: base_send(method, payload, timeout=timeout),
+        )

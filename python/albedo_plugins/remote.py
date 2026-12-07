@@ -27,7 +27,7 @@ from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from typing import Any, Never, NotRequired, TypedDict, cast, override
+from typing import Any, NotRequired, TypedDict, cast, override
 
 import albedo_hook as hook
 import albedo_notices
@@ -128,10 +128,7 @@ def _report_live() -> None:
         for c in connections:
             if c.closed:
                 continue
-            job_cells = c._job_cells()
-            for job in c._live.values():
-                cell = job_cells.get(job["id"])
-                live.append({**job, "cell": cell} if cell is not None else job)
+            live.extend(c.live_jobs())
         send_frame(
             {
                 "type": "jobs",
@@ -321,10 +318,6 @@ async def ssh_run(
     return process.returncode, stdout, stderr.decode(errors="replace")
 
 
-async def _raise(error: BaseException) -> Never:
-    raise error
-
-
 def _revive[T](value: T) -> T:
     """Pickle hook target: a reference with a crossed value saves as its value."""
     return value
@@ -349,7 +342,7 @@ class RemoteRef:
         *,
         handle: str | None = None,
         value: object = None,
-        task: asyncio.Task[Any] | None = None,
+        task: asyncio.Future[Any] | None = None,
         call_id: str | None = None,
         label: str = "",
     ) -> None:
@@ -426,7 +419,7 @@ class RemoteRef:
             raise failure
         if self._handle is None:
             return None
-        state = self._connection._mirrors.get(self._handle)
+        state = self._connection.mirror_for(self._handle)
         # A finished job read through its mirror is consumed on the remote side
         # too, or its kernel would keep retrying a wake this read satisfies.
         if (
@@ -451,10 +444,40 @@ class RemoteRef:
         return task.exception()
 
     @property
-    def _claimed(self) -> bool:
+    def is_claimed(self) -> bool:
         """Its result reached this side, or an await here is about to take it,
         so the job's wake is not owed."""
         return self._awaited or self._waiters > 0 or self._withdrawn
+
+    @property
+    def owner_cell(self) -> str | None:
+        """The local cell that created this reference, if known."""
+        return self._cell
+
+    def bind_handle(self, handle: str) -> None:
+        """Attach the remote handle once the invoke reply carries one."""
+        self._handle = handle
+
+    def bind_result(self, handle: str, value: object) -> None:
+        """Adopt the final handle and inline value from an invoke reply."""
+        self._handle = handle
+        self._value = value
+
+    def attach_task(self, task: asyncio.Future[Any]) -> None:
+        """Associate the in-flight invoke task or failed future with this ref."""
+        self._task = task
+
+    def wire_arg(self) -> object:
+        """Encode this reference as an argument to another remote call."""
+        if self._connection.closed:
+            raise RemoteLost("cannot pass a reference from a closed connection")
+        if self._handle is not None:
+            return {"__ref__": self._handle}
+        if self._task is not None:
+            return {"pending": self._call_id}
+        if self._settled is not _UNSET:
+            return _encode_arg(self._settled)
+        raise RemoteError("cannot pass an unusable remote reference")
 
     # --- the value surface: identical output to the local tool ---
 
@@ -570,7 +593,7 @@ class RemoteRef:
             self._task = None
             return
         if self._handle is not None:
-            self._connection._refs.pop(self._handle, None)
+            self._connection.untrack_ref(self._handle)
             await self._connection.invoke_release(self._handle)
         self._value = None
 
@@ -594,7 +617,14 @@ class _RemoteCall:
 
     def __call__(self, *args: object, **kwargs: object) -> RemoteRef:
         """Start the call now; the reference it produces settles on first await."""
-        return self._connection.start(self, args, kwargs)
+        return self._connection.start(
+            self._name,
+            args,
+            kwargs,
+            handle=self._handle,
+            pending=self._pending,
+            label=self._label,
+        )
 
     def __await__(self) -> Generator[object, None, Any]:
         """Awaiting an uncalled method runs it with no arguments, like a property."""
@@ -669,6 +699,62 @@ class RemoteConnection:
                 self.lost or f"the connection to {self.host} is closed; connect again"
             )
 
+    def touch(self) -> None:
+        """Record activity so the idle timer starts fresh from now."""
+        self._used_at = loop.time()
+
+    def mirror_for(self, handle: str) -> dict[str, Any] | None:
+        """Return the mirrored job state for `handle`, if one has arrived."""
+        return self._mirrors.get(handle)
+
+    def untrack_ref(self, handle: str) -> None:
+        """Remove a live reference handle from the local tracking map."""
+        self._refs.pop(handle, None)
+
+    def has_live_job(self, job_id: str) -> bool:
+        """Return whether this connection currently tracks `job_id` as live."""
+        return job_id in self._live
+
+    def live_jobs(self) -> list[LiveJob]:
+        """Return live remote jobs enriched with the local cell that started them."""
+        job_cells = self._job_cells()
+        items: list[LiveJob] = []
+        for job in self._live.values():
+            cell = job_cells.get(job["id"])
+            items.append({**job, "cell": cell} if cell is not None else job)
+        return items
+
+    def running_cell_jobs(self, cell: str) -> list[tuple[str, str]]:
+        """Return non-service remote jobs started by `cell` that are still running."""
+        running: list[tuple[str, str]] = []
+        for handle, reference in self._refs.items():
+            mirror = self._mirrors.get(handle, {})
+            job = self._live.get(str(mirror.get("job")))
+            if reference.owner_cell == cell and job is not None and not job["service"]:
+                running.append((job["id"], f"{job['command']} on {self.host}"))
+        return running
+
+    async def enter_degraded(self, error: RemoteBootError) -> None:
+        """Drop a failed kernel process and switch to SSH command mode."""
+        self.degraded = error
+        if self._process is not None:
+            if self._reader is not None:
+                self._reader.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await self._reader
+            if self._drain is not None:
+                self._drain.cancel()
+            if self._process.returncode is None:
+                self._process.terminate()
+        self._process = None
+        self._stdin = self._stdout = None
+        self.closed = False
+
+    def start_idle_watch(self) -> None:
+        """Stamp the last-used clock and start the idle expiration task."""
+        self._used_at = loop.time()
+        self._idle_watch = loop.create_task(self._expire_idle())
+
     def _idle_delay(self, now: float) -> float:
         busy = (
             self._calls
@@ -676,7 +762,10 @@ class RemoteConnection:
             or self._unsent
             or self._live
             or self._refs
-            or any(job._connection is self for job in _fallback_jobs.values())
+            or any(
+                getattr(job, "_connection", None) is self
+                for job in _fallback_jobs.values()
+            )
         )
         if busy:
             self._used_at = now
@@ -793,11 +882,45 @@ class RemoteConnection:
         finally:
             self._lost()
 
+    def _resolve_view(self, view_id: str, payload: dict[str, Any]) -> None:
+        view = self._views.get(view_id)
+        if view is not None and not view.done():
+            view.set_result(payload)
+
+    def _record_invoked_handle(self, call_id: str, handle: str, state: object) -> None:
+        if isinstance(state, dict):
+            self._mirrors[handle] = dict(state)
+        placeholder = self._placeholders.get(call_id)
+        if placeholder is not None:
+            placeholder.bind_handle(handle)
+            self._refs[handle] = placeholder
+        if isinstance(state, dict) and "job" in state:
+            _report_live()
+
+    def _resolve_pending(self, call_id: str, payload: dict[str, Any]) -> None:
+        future = self._pending.get(call_id)
+        if future is not None and not future.done():
+            future.set_result(payload)
+
+    def _resolve_handshake(self, payload: dict[str, Any]) -> None:
+        if self._handshake is not None and not self._handshake.done():
+            self._handshake.set_result(payload)
+
+    def _record_mirror(self, handle: str, payload: dict[str, Any]) -> None:
+        self._mirrors[handle] = payload
+        if "job" in payload:
+            _report_live()
+
+    def _dispatch_job_start(self, job_id: str, command: str, *, service: bool) -> None:
+        self._started[job_id] = None
+        for id in list(self._started)[: -4 * MAX_LISTED_JOBS]:
+            del self._started[id]
+        self._live[job_id] = _live_job(job_id, command, service)
+        _report_live()
+
     def _dispatch(self, frame: RemoteMessage) -> None:
         if frame["type"] == "job_list" or frame["type"] == "job_read":
-            view = self._views.get(frame["id"])
-            if view is not None and not view.done():
-                view.set_result(dict(frame))
+            self._resolve_view(frame["id"], dict(frame))
             return
         self._used_at = loop.time()
         if (
@@ -810,38 +933,22 @@ class RemoteConnection:
                 and frame.get("ok") is True
                 and "handle" in frame
             ):
-                handle = str(frame["handle"])
-                state = frame.get("state")
-                if isinstance(state, dict):
-                    self._mirrors[handle] = dict(state)
-                placeholder = self._placeholders.get(frame["id"])
-                if placeholder is not None:
-                    placeholder._handle = handle
-                    self._refs[handle] = placeholder
-                if isinstance(state, dict) and "job" in state:
-                    _report_live()
-            future = self._pending.get(frame["id"])
-            if future is not None and not future.done():
-                future.set_result(dict(frame))
+                self._record_invoked_handle(
+                    frame["id"], str(frame["handle"]), frame.get("state")
+                )
+            self._resolve_pending(frame["id"], dict(frame))
         elif frame["type"] in ("ready", "startup_error"):
-            if self._handshake is not None and not self._handshake.done():
-                self._handshake.set_result(dict(frame))
+            self._resolve_handshake(dict(frame))
         elif frame["type"] == "call":
             _ = loop.create_task(self._relay(frame))
         elif frame["type"] == "mirror":
-            self._mirrors[frame["handle"]] = dict(frame)
-            if "job" in frame:
-                _report_live()
+            self._record_mirror(frame["handle"], dict(frame))
         elif frame["type"] == "job_start":
-            self._started[frame["id"]] = None
-            for id in list(self._started)[: -4 * MAX_LISTED_JOBS]:
-                del self._started[id]
-            self._live[frame["id"]] = _live_job(
+            self._dispatch_job_start(
                 frame["id"],
                 str(frame.get("command", "")),
-                frame.get("service") is True,
+                service=frame.get("service") is True,
             )
-            _report_live()
         elif frame["type"] == "job":
             self._live.pop(frame["id"], None)
             _report_live()
@@ -892,7 +999,7 @@ class RemoteConnection:
 
     def _claimed_here(self, job: object) -> bool:
         return any(
-            reference._claimed
+            reference.is_claimed
             for handle, reference in self._refs.items()
             if self._mirrors.get(handle, {}).get("job") == job
         )
@@ -977,7 +1084,14 @@ class RemoteConnection:
     # --- calls ---
 
     def start(
-        self, call: _RemoteCall, args: tuple[object, ...], kwargs: dict[str, object]
+        self,
+        name: str,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+        *,
+        handle: str | None = None,
+        pending: str | None = None,
+        label: str = "",
     ) -> RemoteRef:
         """Fire one call and return its reference immediately; it settles on await.
 
@@ -990,14 +1104,16 @@ class RemoteConnection:
         """
         self._require_open()
         call_id = secrets.token_hex(16)
-        reference = RemoteRef(self, call_id=call_id, label=call._label)
+        reference = RemoteRef(self, call_id=call_id, label=label or name)
         try:
-            frame = self._frame(call._name, call._handle, call._pending, args, kwargs)
+            frame = self._frame(name, handle, pending, args, kwargs)
         except Exception as error:  # noqa: BLE001  # defer sync encode error to await
-            reference._task = loop.create_task(_raise(error))
+            failed: asyncio.Future[Any] = loop.create_future()
+            failed.set_exception(error)
+            reference.attach_task(failed)
             return reference
         frame["id"] = call_id
-        root = self._unsent.get(call._pending) if call._pending is not None else None
+        root = self._unsent.get(pending) if pending is not None else None
         self._expect(call_id, reference)
         if root is None:
             self._unsent[call_id] = frame
@@ -1007,18 +1123,19 @@ class RemoteConnection:
             root.setdefault("then", []).append(frame)
             self._unsent[call_id] = root
             outgoing = None
-        reference._task = loop.create_task(
+        task = loop.create_task(
             self._exchange(
                 call_id,
                 outgoing,
-                name=call._name,
+                name=name,
                 handle=None,
                 timeout=INVOKE_TIMEOUT,
                 placeholder=reference,
             )
         )
+        reference.attach_task(task)
         if outgoing is not None:
-            reference._task.add_done_callback(lambda _: self._unsendable(frame))
+            task.add_done_callback(lambda _: self._unsendable(frame))
         return reference
 
     def _unsendable(self, frame: dict[str, Any]) -> None:
@@ -1172,8 +1289,7 @@ class RemoteConnection:
             if reference is None:
                 reference = RemoteRef(self, handle=handle, value=value)
             else:
-                reference._handle = handle
-                reference._value = value
+                reference.bind_result(handle, value)
             self._refs[handle] = reference
             return reference
         return value
@@ -1254,10 +1370,10 @@ class RemoteConnection:
     def _job_cells(self) -> dict[str, str]:
         """The local cell behind each remote job a reference here holds."""
         return {
-            str(self._mirrors[h]["job"]): ref._cell
+            str(self._mirrors[h]["job"]): ref.owner_cell
             for h, ref in self._refs.items()
             if h in self._mirrors
-            and ref._cell is not None
+            and ref.owner_cell is not None
             and "job" in self._mirrors[h]
         }
 
@@ -1582,15 +1698,7 @@ _ARG_MARKERS = {
 def _encode_arg(value: object) -> object:
     """References pass as references; everything else must already be wire data."""
     if isinstance(value, RemoteRef):
-        if value._connection.closed:
-            raise RemoteLost("cannot pass a reference from a closed connection")
-        if value._handle is not None:
-            return {"__ref__": value._handle}
-        if value._task is not None:
-            return {"pending": value._call_id}
-        if value._settled is not _UNSET:
-            return _encode_arg(value._settled)
-        raise RemoteError("cannot pass an unusable remote reference")
+        return value.wire_arg()
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     if isinstance(value, (bytes, bytearray)):
@@ -1768,10 +1876,15 @@ class FallbackJob(JobOutput):
             _fallback_done[self.id] = self
             for id in list(_fallback_done)[:-RETAINED_LIMIT]:
                 del _fallback_done[id]
-            self._connection._used_at = loop.time()
+            self._connection.touch()
             _report_live()
             self._owe_unread()
         return self
+
+    @property
+    def host(self) -> str:
+        """The SSH host this fallback command runs on."""
+        return self._connection.host
 
     @property
     def _unreported(self) -> bool:
@@ -1968,19 +2081,7 @@ class Remote:
         try:
             await connection.boot(modules, timeout)
         except RemoteBootError as error:
-            connection.degraded = error
-            if connection._process is not None:
-                if connection._reader is not None:
-                    connection._reader.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await connection._reader
-                if connection._drain is not None:
-                    connection._drain.cancel()
-                if connection._process.returncode is None:
-                    connection._process.terminate()
-            connection._process = None
-            connection._stdin = connection._stdout = None
-            connection.closed = False
+            await connection.enter_degraded(error)
             print(
                 f"[remote] kernel boot failed on {target['host']}: {error}; "
                 "degraded to ssh command mode: rem.run(program, *args) still works; "
@@ -1988,8 +2089,7 @@ class Remote:
                 "(bash on the host; no remote process supervision)"
             )
         connections.append(connection)
-        connection._used_at = loop.time()
-        connection._idle_watch = loop.create_task(connection._expire_idle())
+        connection.start_idle_watch()
         return connection
 
     @staticmethod
@@ -2023,7 +2123,7 @@ async def stop_remote_job(job_id: str) -> dict[str, object] | None:
         await fallback.stop()
         return {"ok": True}
     for connection in connections:
-        if not connection.closed and job_id in connection._live:
+        if not connection.closed and connection.has_live_job(job_id):
             return await connection.stop_job(job_id)
     return None
 
@@ -2099,18 +2199,14 @@ async def view_jobs(request: dict[str, object]) -> dict[str, object] | None:
 def cell_jobs(cell: str) -> list[tuple[str, str]]:
     """The remote jobs `cell` started that still run, on every host."""
     running = [
-        (job.id, f"{job.command} on {job._connection.host}")
+        (job.id, f"{job.command} on {job.host}")
         for job in _fallback_jobs.values()
         if job.cell == cell and job.exit_code is None
     ]
     for connection in connections:
         if connection.closed:
             continue
-        for handle, reference in connection._refs.items():
-            mirror = connection._mirrors.get(handle, {})
-            job = connection._live.get(str(mirror.get("job")))
-            if reference._cell == cell and job is not None and not job["service"]:
-                running.append((job["id"], f"{job['command']} on {connection.host}"))
+        running.extend(connection.running_cell_jobs(cell))
     return running
 
 

@@ -685,17 +685,6 @@ SUFFIXES = {
     "video/webm": ".webm",
 }
 
-CLIP_TYPES = (
-    "audio/wav",
-    "audio/mpeg",
-    "audio/aac",
-    "audio/flac",
-    "audio/ogg",
-    "audio/mp4",
-    "video/mp4",
-    "video/webm",
-)
-
 
 def clip_type(data: bytes) -> str | None:
     """The MIME type of the whole audio or video clip `data` holds, or None. A

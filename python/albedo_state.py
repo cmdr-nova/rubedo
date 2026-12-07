@@ -297,6 +297,16 @@ class LazyNamespace(dict[str, object]):
         ) = None
         self._global_codes: weakref.WeakSet[types.CodeType] | None = None
 
+    def reset_lazy(self, serialiser: _Serialiser) -> None:
+        self.lock = threading.RLock()
+        self.saving = threading.local()
+        self.serialiser = serialiser
+        self._prepared = weakref.WeakKeyDictionary()
+        self._global_codes = weakref.WeakSet()
+        self.pending.clear()
+        self.failures.clear()
+        self.replayed.clear()
+
     def descriptors(self) -> set[int]:
         """Descriptors of the snapshots unread values are still read from."""
         return {
@@ -313,11 +323,13 @@ class LazyNamespace(dict[str, object]):
                 return dict.__getitem__(self, name)
             if name not in self.pending:
                 raise KeyError(name)
+            getframe = getattr(sys, "_getframe", None)
             if (
                 self.saving is not None
                 and getattr(self.saving, "active", False)
                 and not self.loading
-                and sys._getframe(1).f_globals.get("__name__")
+                and getframe is not None
+                and getframe(1).f_globals.get("__name__")
                 in {"dill.detect", "dill._dill"}
             ):
                 return _SavingName(name)
@@ -510,22 +522,13 @@ def _codec_fallback(
             pass
 
 
-def save_state(
-    path: str,
+def _collect_lazy_pending(
     namespace: dict[str, object],
-    definitions: dict[str, str],
     injected: set[str],
-    kernel: object = None,
-    *,
-    log: Callable[[str], None] | None = None,
-) -> dict[str, object]:
-    """Serialise values and readable top-level definitions within fixed caps.
-    `kernel` is the kernel's own state (retained output, the job book), saved
-    as it is and handed back to load_state's `restore_kernel`."""
-    serialiser, kind = engine()
-    payload: dict[str, bytes | _Slice] = {}
-    modules: dict[str, str] = {}
-    skipped: list[dict[str, str]] = []
+    payload: dict[str, bytes | _Slice],
+    modules: dict[str, str],
+    skipped: list[dict[str, str]],
+) -> tuple[int, list[tuple[str, int]]]:
     if isinstance(namespace, LazyNamespace):
         namespace.reconcile()
         skipped.extend({"name": n, "reason": r} for n, r in namespace.failures.items())
@@ -537,12 +540,42 @@ def save_state(
             else:
                 payload[name] = entry
     total = sum(v.size if isinstance(v, _Slice) else len(v) for v in payload.values())
-    largest: list[tuple[str, int]] = []
-    largest.extend(
+    largest = [
         (n, v.size if isinstance(v, _Slice) else len(v))
         for n, v in payload.items()
         if (v.size if isinstance(v, _Slice) else len(v)) >= 64 * 1024
-    )
+    ]
+    return total, largest
+
+
+def _dump_namespace_value(
+    namespace: dict[str, object],
+    serialiser: _Serialiser,
+    value: object,
+    shared: dict[int, str],
+) -> bytes:
+    if isinstance(namespace, LazyNamespace) and namespace.saving is not None:
+        namespace.saving.active = True
+    try:
+        return dumps_within(serialiser, value, STATE_MAX_VALUE, shared)
+    finally:
+        if isinstance(namespace, LazyNamespace) and namespace.saving is not None:
+            namespace.saving.active = False
+
+
+def _serialise_namespace_values(
+    namespace: dict[str, object],
+    definitions: dict[str, str],
+    injected: set[str],
+    serialiser: _Serialiser,
+    *,
+    kind: str,
+    payload: dict[str, bytes | _Slice],
+    modules: dict[str, str],
+    skipped: list[dict[str, str]],
+    largest: list[tuple[str, int]],
+    total: int,
+) -> int:
     shared = {
         id(value): name
         for name, value in list(dict.items(namespace))
@@ -564,16 +597,7 @@ def save_state(
         if replayed and kind == "pickle":
             continue
         try:
-            if isinstance(namespace, LazyNamespace) and namespace.saving is not None:
-                namespace.saving.active = True
-            try:
-                blob = dumps_within(serialiser, value, STATE_MAX_VALUE, shared)
-            finally:
-                if (
-                    isinstance(namespace, LazyNamespace)
-                    and namespace.saving is not None
-                ):
-                    namespace.saving.active = False
+            blob = _dump_namespace_value(namespace, serialiser, value, shared)
         except BaseException as error:  # noqa: BLE001
             reason = (
                 f"over the {STATE_MAX_VALUE}-byte per-variable cap"
@@ -590,6 +614,13 @@ def save_state(
             total += len(blob)
             if len(blob) >= 64 * 1024:
                 largest.append((name, len(blob)))
+    return total
+
+
+def _collect_definitions(
+    definitions: dict[str, str],
+    skipped: list[dict[str, str]],
+) -> list[dict[str, str]]:
     saved_definitions: list[dict[str, str]] = []
     definition_bytes = 0
     for name, source in definitions.items():
@@ -611,11 +642,15 @@ def save_state(
         else:
             saved_definitions.append({"name": name, "source": source})
             definition_bytes += size
-    try:
-        cwd = os.getcwd()
-    except FileNotFoundError:
-        # The workspace was removed under the kernel; a restore keeps its own.
-        cwd = None
+    return saved_definitions
+
+
+def _write_snapshot(
+    path: str,
+    snapshot: dict[str, object],
+    payload: dict[str, bytes | _Slice],
+    log: Callable[[str], None] | None,
+) -> str | None:
     directory = os.path.dirname(path) or "."
     try:
         if archive := _PENDING_ORIGINALS.get(os.path.abspath(path)):
@@ -627,22 +662,6 @@ def save_state(
         )
         try:
             with os.fdopen(handle, "wb") as file:
-                snapshot = {
-                    # Keep this first so restore can select a decoder before
-                    # loading plugin state.
-                    "writer_python": sys.implementation.cache_tag,
-                    "cwd": cwd,
-                    "path": [
-                        entry
-                        for entry in sys.path
-                        if isinstance(entry, str) and entry not in START_PATH
-                    ],
-                    "modules": modules,
-                    "names": payload,
-                    "definitions": saved_definitions,
-                    "kernel": kernel,
-                    "skipped": skipped,
-                }
                 try:
                     _StreamingPickler(file).dump(snapshot)
                 except BaseException as error:  # noqa: BLE001
@@ -659,7 +678,65 @@ def save_state(
             os.unlink(temporary)
             raise
     except OSError as error:
-        return {"error": f"could not write saved state: {error}"}
+        return f"could not write saved state: {error}"
+    return None
+
+
+def save_state(
+    path: str,
+    namespace: dict[str, object],
+    definitions: dict[str, str],
+    injected: set[str],
+    kernel: object = None,
+    *,
+    log: Callable[[str], None] | None = None,
+) -> dict[str, object]:
+    """Serialise values and readable top-level definitions within fixed caps.
+    `kernel` is the kernel's own state (retained output, the job book), saved
+    as it is and handed back to load_state's `restore_kernel`."""
+    serialiser, kind = engine()
+    payload: dict[str, bytes | _Slice] = {}
+    modules: dict[str, str] = {}
+    skipped: list[dict[str, str]] = []
+    total, largest = _collect_lazy_pending(
+        namespace, injected, payload, modules, skipped
+    )
+    total = _serialise_namespace_values(
+        namespace,
+        definitions,
+        injected,
+        serialiser,
+        kind=kind,
+        payload=payload,
+        modules=modules,
+        skipped=skipped,
+        largest=largest,
+        total=total,
+    )
+    saved_definitions = _collect_definitions(definitions, skipped)
+    try:
+        cwd = os.getcwd()
+    except FileNotFoundError:
+        # The workspace was removed under the kernel; a restore keeps its own.
+        cwd = None
+    snapshot: dict[str, object] = {
+        # Keep this first so restore can select a decoder before
+        # loading plugin state.
+        "writer_python": sys.implementation.cache_tag,
+        "cwd": cwd,
+        "path": [
+            entry
+            for entry in sys.path
+            if isinstance(entry, str) and entry not in START_PATH
+        ],
+        "modules": modules,
+        "names": payload,
+        "definitions": saved_definitions,
+        "kernel": kernel,
+        "skipped": skipped,
+    }
+    if (error := _write_snapshot(path, snapshot, payload, log)) is not None:
+        return {"error": error}
     largest.sort(key=lambda item: item[1], reverse=True)
     return {
         "saved": sorted(
@@ -737,58 +814,44 @@ def _load_portable(file: BinaryIO) -> object:
     return _PortableUnpickler(file).load()
 
 
-def load_state(
+def _read_snapshot(
     path: str,
     namespace: dict[str, object],
-    definitions: dict[str, str],
-    restore_kernel: Callable[[object], list[str]] | None = None,
-    *,
-    archive: str | None = None,
-    log: Callable[[str], None] | None = None,
-) -> dict[str, object]:
-    """Restore kernel state and definitions, deferring matching-writer values
-    until use."""
+    archive: str | None,
+    log: Callable[[str], None] | None,
+) -> tuple[dict[str, object], str | None, bool, str | None]:
     original = None
-    try:
-        with Path(path).open("rb") as file:
-            writer = snapshot_writer(file)
-            compatible = writer is not None and writer == sys.implementation.cache_tag
-            if compatible:
-                if isinstance(namespace, LazyNamespace):
-                    try:
-                        saved = cast(
-                            "dict[str, object]", _IndexedUnpickler(file).load()
-                        )
-                    except BaseException as error:  # noqa: BLE001
-                        _codec_fallback(log, "indexed restore", error)
-                        file.seek(0)
-                        saved = cast("dict[str, object]", pickle.load(file))
-                else:
+    with Path(path).open("rb") as file:
+        writer = snapshot_writer(file)
+        compatible = writer is not None and writer == sys.implementation.cache_tag
+        if compatible:
+            if isinstance(namespace, LazyNamespace):
+                try:
+                    saved = cast("dict[str, object]", _IndexedUnpickler(file).load())
+                except BaseException as error:  # noqa: BLE001
+                    _codec_fallback(log, "indexed restore", error)
+                    file.seek(0)
                     saved = cast("dict[str, object]", pickle.load(file))
             else:
-                original = preserve_original(path, file, archive or path + ".originals")
-                file.seek(0)
-                saved = cast("dict[str, object]", _load_portable(file))
-    except FileNotFoundError:
-        return {"restored": [], "defs": [], "failed": [], "error": "no saved state"}
-    except BaseException as error:  # noqa: BLE001
-        return {
-            "restored": [],
-            "defs": [],
-            "failed": [],
-            "error": f"unreadable saved state: {type(error).__name__}: {error}"[:300],
-        }
-    serialiser, kind = engine()
-    restored: list[str] = []
-    failed: list[dict[str, str]] = []
-    for entry in reversed(cast("list[object]", saved.get("path", []))):
-        if isinstance(entry, str) and entry not in sys.path:
-            sys.path.insert(0, entry)
-    for name, module in (
-        {}
-        if isinstance(namespace, LazyNamespace) and compatible
-        else cast("dict[str, str]", saved.get("modules", {}))
-    ).items():
+                saved = cast("dict[str, object]", pickle.load(file))
+        else:
+            original = preserve_original(path, file, archive or path + ".originals")
+            file.seek(0)
+            saved = cast("dict[str, object]", _load_portable(file))
+    return saved, writer, compatible, original
+
+
+def _restore_modules(
+    saved: dict[str, object],
+    namespace: dict[str, object],
+    restored: list[str],
+    failed: list[dict[str, str]],
+    *,
+    compatible: bool,
+) -> None:
+    if isinstance(namespace, LazyNamespace) and compatible:
+        return
+    for name, module in cast("dict[str, str]", saved.get("modules", {})).items():
         try:
             namespace[name] = importlib.import_module(module)
         except BaseException as error:  # noqa: BLE001
@@ -797,24 +860,18 @@ def load_state(
             )
         else:
             restored.append(name)
-    # Retained output and job book channels that did not come back; absent
-    # when the state predates saving them.
-    output_lost: list[str] | None = None
-    if restore_kernel is not None and saved.get("kernel") is not None:
-        try:
-            output_lost = restore_kernel(saved["kernel"])
-        except BaseException as error:  # noqa: BLE001
-            output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
-    if isinstance(namespace, LazyNamespace) and compatible:
-        return _restore_lazy(
-            saved,
-            namespace,
-            definitions,
-            serialiser=serialiser,
-            kind=kind,
-            original=original,
-            output_lost=output_lost,
-        )
+
+
+def _load_eager_values(
+    saved: dict[str, object],
+    namespace: dict[str, object],
+    serialiser: _Serialiser,
+    restored: list[str],
+    failed: list[dict[str, str]],
+    *,
+    compatible: bool,
+    writer: str | None,
+) -> tuple[dict[str, object], list[tuple[str, bytes]], dict[str, str]]:
     incompatible: dict[str, str] = {}
     deferred: list[tuple[str, bytes]] = []
     # The values loaded, by name.
@@ -854,11 +911,16 @@ def load_state(
             # What they name never loaded; replayed definitions may supply it.
             deferred.extend(missing)
             break
-    # A single captured import may bind more names than its definition key.
-    # A pre-existing binding is not evidence that replay recovered a value.
-    before_replay = {
-        name: namespace[name] for name in incompatible if name in namespace
-    }
+    return values, deferred, incompatible
+
+
+def _replay_definitions(
+    saved: dict[str, object],
+    namespace: dict[str, object],
+    definitions: dict[str, str],
+    restored: list[str],
+    failed: list[dict[str, str]],
+) -> list[str]:
     defs: list[str] = []
     for item in cast("list[object]", saved.get("definitions", [])):
         if (
@@ -883,12 +945,19 @@ def load_state(
             if name not in restored:
                 restored.append(name)
             defs.append(name)
-    # Replay rebinds a class's name to a new class; the instances restored
-    # above belong to the loaded one. A replayed function keeps the replay:
-    # its globals are the live namespace, not the copy saved with it.
-    namespace.update(
-        {name: value for name, value in values.items() if isinstance(value, type)}
-    )
+    return defs
+
+
+def _finalize_eager_restore(
+    namespace: dict[str, object],
+    serialiser: _Serialiser,
+    deferred: list[tuple[str, bytes]],
+    incompatible: dict[str, str],
+    before_replay: dict[str, object],
+    *,
+    restored: list[str],
+    failed: list[dict[str, str]],
+) -> None:
     for name, blob in deferred:
         try:
             namespace[name] = loads_shared(serialiser, blob, namespace)
@@ -905,6 +974,87 @@ def load_state(
             restored.append(name)
         else:
             failed.append({"name": name, "reason": reason})
+
+
+def load_state(
+    path: str,
+    namespace: dict[str, object],
+    definitions: dict[str, str],
+    restore_kernel: Callable[[object], list[str]] | None = None,
+    *,
+    archive: str | None = None,
+    log: Callable[[str], None] | None = None,
+) -> dict[str, object]:
+    """Restore kernel state and definitions, deferring matching-writer values
+    until use."""
+    try:
+        saved, writer, compatible, original = _read_snapshot(
+            path, namespace, archive, log
+        )
+    except FileNotFoundError:
+        return {"restored": [], "defs": [], "failed": [], "error": "no saved state"}
+    except BaseException as error:  # noqa: BLE001
+        return {
+            "restored": [],
+            "defs": [],
+            "failed": [],
+            "error": f"unreadable saved state: {type(error).__name__}: {error}"[:300],
+        }
+    serialiser, kind = engine()
+    restored: list[str] = []
+    failed: list[dict[str, str]] = []
+    for entry in reversed(cast("list[object]", saved.get("path", []))):
+        if isinstance(entry, str) and entry not in sys.path:
+            sys.path.insert(0, entry)
+    _restore_modules(saved, namespace, restored, failed, compatible=compatible)
+    # Retained output and job book channels that did not come back; absent
+    # when the state predates saving them.
+    output_lost: list[str] | None = None
+    if restore_kernel is not None and saved.get("kernel") is not None:
+        try:
+            output_lost = restore_kernel(saved["kernel"])
+        except BaseException as error:  # noqa: BLE001
+            output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
+    if isinstance(namespace, LazyNamespace) and compatible:
+        return _restore_lazy(
+            saved,
+            namespace,
+            definitions,
+            serialiser=serialiser,
+            kind=kind,
+            original=original,
+            output_lost=output_lost,
+        )
+    values, deferred, incompatible = _load_eager_values(
+        saved,
+        namespace,
+        serialiser,
+        restored,
+        failed,
+        compatible=compatible,
+        writer=writer,
+    )
+    # A single captured import may bind more names than its definition key.
+    # A pre-existing binding is not evidence that replay recovered a value.
+    before_replay = {
+        name: namespace[name] for name in incompatible if name in namespace
+    }
+    defs = _replay_definitions(saved, namespace, definitions, restored, failed)
+    # Replay rebinds a class's name to a new class; the instances restored
+    # above belong to the loaded one. A replayed function keeps the replay:
+    # its globals are the live namespace, not the copy saved with it.
+    namespace.update(
+        {name: value for name, value in values.items() if isinstance(value, type)}
+    )
+    _finalize_eager_restore(
+        namespace,
+        serialiser,
+        deferred,
+        incompatible,
+        before_replay,
+        restored=restored,
+        failed=failed,
+    )
     directory = saved.get("cwd")
     if isinstance(directory, str) and os.path.isdir(directory):
         os.chdir(directory)
@@ -935,14 +1085,7 @@ def _restore_lazy(
 ) -> dict[str, object]:
     import ast
 
-    namespace.lock = threading.RLock()
-    namespace.saving = threading.local()
-    namespace.serialiser = serialiser
-    namespace._prepared = weakref.WeakKeyDictionary()
-    namespace._global_codes = weakref.WeakSet()
-    namespace.pending.clear()
-    namespace.failures.clear()
-    namespace.replayed.clear()
+    namespace.reset_lazy(serialiser)
     namespace.pending.update(cast("dict[str, _Slice | bytes]", saved.get("names", {})))
     namespace.pending.update(cast("dict[str, str]", saved.get("modules", {})))
     available = set(namespace.pending)

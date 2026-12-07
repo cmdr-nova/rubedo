@@ -84,7 +84,7 @@ class _CuaModule(Protocol):
     @property
     def attach_media(self) -> Callable[[bytes], str] | None: ...
 
-    def _section(self) -> dict[str, Any]: ...
+    def settings_section(self) -> dict[str, Any]: ...
 
 
 def _cua() -> _CuaModule:
@@ -577,11 +577,9 @@ class _Connection:
     def __init__(self, channel: _Channel) -> None:
         self.channel = channel
         self.buffer = bytearray()
-        self.received = 0
 
     async def _fill(self) -> bool:
         chunk = await self.channel.receive()
-        self.received += len(chunk)
         self.buffer += chunk
         return bool(chunk)
 
@@ -1082,7 +1080,7 @@ def token_variable(name: str) -> str:
 
 
 def _configured() -> dict[str, str]:
-    return parse_computers(_cua()._section().get("computers") or {})
+    return parse_computers(_cua().settings_section().get("computers") or {})
 
 
 def _space_ref(space: Space | str) -> str:

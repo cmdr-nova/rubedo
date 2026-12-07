@@ -484,6 +484,145 @@ def _discover_python_script(candidate: str | None, floor: tuple[int, int]) -> st
     )
 
 
+def _validate_probe_python(
+    answer: dict[str, object],
+    done: subprocess.CompletedProcess[bytes],
+    python: str,
+    fallback: str,
+    *,
+    candidate: str | None,
+    remote_cwd: str | None,
+    supported: bool,
+) -> dict[str, object] | None:
+    if python == "invalid-cwd":
+        stderr = done.stderr.decode(errors="replace").strip()[-500:]
+        return {
+            **answer,
+            "state": "unsupported",
+            "detail": f"cannot enter remote working directory {remote_cwd!r}: {stderr}",
+        }
+    if candidate is not None and not supported:
+        stderr = done.stderr.decode(errors="replace").strip()[-500:]
+        if python == "none":
+            detail = stderr or "no Python version returned"
+        else:
+            detail = f"found Python {python}; need Python {fallback} or newer"
+        return {
+            **answer,
+            "state": "unsupported",
+            "detail": f"requested remote Python {candidate!r}: {detail}",
+        }
+    return None
+
+
+def _stage_bundle(
+    target: str,
+    bundle: str,
+    answer: dict[str, object],
+    step: Callable[[str], None],
+) -> dict[str, object] | None:
+    step("staging")
+    try:
+        staging = run(
+            target,
+            in_login_shell(stage_script(f"$HOME/{bundle}")),
+            STAGE_TIMEOUT,
+            archive(),
+        )
+    except subprocess.TimeoutExpired:
+        return {**answer, "state": "unreachable", "detail": "staging timed out"}
+    except OSError as error:
+        return {**answer, "state": "unreachable", "detail": f"staging: {error}"}
+    if staging.returncode != 0:
+        detail = staging.stderr.decode(errors="replace").strip()[-500:]
+        return {
+            **answer,
+            "state": "unreachable",
+            "detail": f"staging failed: {detail}",
+        }
+    return None
+
+
+def _managed_python_cmd(
+    home: str,
+    floor: tuple[int, ...],
+    fallback: str,
+    tool: str,
+    python: str,
+) -> str:
+    uv_python_dir = shlex.quote(home + "/" + STAGED_DIR + "/python")
+    uv_python = (
+        f"export UV_PYTHON_INSTALL_DIR={uv_python_dir}; "
+        f"{tool} --no-config python install --no-bin {fallback} >&2 && "
+        f"py=$({tool} --no-config python find --managed-python {fallback})"
+    )
+    if python != "none":
+        return f'{{ {uv_python}; }} && "$py"'
+    py_ok = (
+        '"$cand" -c "import sys; '
+        "raise SystemExit("
+        f'0 if sys.version_info >= ({floor[0]}, {floor[1]}) else 1)" '
+        "2>/dev/null"
+    )
+    return (
+        "{ py=''; "
+        f"if {_nixos_shell_test()}; then "
+        "  if command -v nix >/dev/null 2>&1; then "
+        "    out=$(nix build --no-link --print-out-paths "
+        "nixpkgs#python3 2>/dev/null || true); "
+        '    cand="$out/bin/python3"; '
+        '    [ -n "$out" ] && [ -x "$cand" ] '
+        f'&& {py_ok} && py="$cand"; '
+        "  fi; "
+        '  if [ -z "$py" ] '
+        "&& command -v nix-build >/dev/null 2>&1; then "
+        "    out=$(nix-build '<nixpkgs>' -A python3 "
+        "--no-out-link 2>/dev/null || true); "
+        '    cand="$out/bin/python3"; '
+        '    [ -n "$out" ] && [ -x "$cand" ] '
+        f'&& {py_ok} && py="$cand"; '
+        "  fi; "
+        "fi; "
+        f'if [ -z "$py" ]; then {uv_python}; fi; }} && "$py"'
+    )
+
+
+def _finish_probe_env(
+    prepared: subprocess.CompletedProcess[bytes],
+    target: str,
+    home: str,
+    root: str,
+    answer: dict[str, object],
+    *,
+    python: str,
+    fallback: str,
+    supported: bool,
+) -> dict[str, object]:
+    if prepared.returncode == 255:
+        state, detail = failure(prepared.stderr.decode(errors="replace"))
+        return {**answer, "state": state, "detail": detail}
+    executable = prepared.stdout.decode().strip()
+    if prepared.returncode or not executable.startswith("/"):
+        detail = prepared.stderr.decode(errors="replace").strip()[-1600:]
+        if not detail:
+            detail = (
+                f"preparation exited with status {prepared.returncode}"
+                if prepared.returncode
+                else "preparation returned no interpreter path"
+            )
+        return {
+            **answer,
+            "state": "unsupported",
+            "detail": f"kernel environment: {detail}",
+        }
+    answer.update(
+        _commands(target, home, bundle=root, executable=executable),
+        executable=executable,
+        python=python if supported else fallback,
+    )
+    return {**answer, "state": "ready", "detail": ""}
+
+
 def probe(
     target: str,
     step: Callable[[str], None] = lambda _: None,
@@ -538,44 +677,23 @@ def probe(
         python=python,
     )
     supported = supports_python(python, floor)
-    if python == "invalid-cwd":
-        stderr = done.stderr.decode(errors="replace").strip()[-500:]
-        return {
-            **answer,
-            "state": "unsupported",
-            "detail": f"cannot enter remote working directory {remote_cwd!r}: {stderr}",
-        }
-    if candidate is not None and not supported:
-        stderr = done.stderr.decode(errors="replace").strip()[-500:]
-        if python == "none":
-            detail = stderr or "no Python version returned"
-        else:
-            detail = f"found Python {python}; need Python {fallback} or newer"
-        return {
-            **answer,
-            "state": "unsupported",
-            "detail": f"requested remote Python {candidate!r}: {detail}",
-        }
-    if staged != "staged":
-        step("staging")
-        try:
-            staging = run(
-                target,
-                in_login_shell(stage_script(f"$HOME/{bundle}")),
-                STAGE_TIMEOUT,
-                archive(),
-            )
-        except subprocess.TimeoutExpired:
-            return {**answer, "state": "unreachable", "detail": "staging timed out"}
-        except OSError as error:
-            return {**answer, "state": "unreachable", "detail": f"staging: {error}"}
-        if staging.returncode != 0:
-            detail = staging.stderr.decode(errors="replace").strip()[-500:]
-            return {
-                **answer,
-                "state": "unreachable",
-                "detail": f"staging failed: {detail}",
-            }
+    if (
+        invalid := _validate_probe_python(
+            answer,
+            done,
+            python,
+            fallback,
+            candidate=candidate,
+            remote_cwd=remote_cwd,
+            supported=supported,
+        )
+    ) is not None:
+        return invalid
+    if (
+        staged != "staged"
+        and (staged_error := _stage_bundle(target, bundle, answer, step)) is not None
+    ):
+        return staged_error
     root = f"{home}/{bundle}"
     current = selector(root, command, remote_cwd)
     source = "host" if supported else "managed"
@@ -595,72 +713,24 @@ def probe(
             step("staging")
             tool = shlex.quote(albedo_uv.ensure_uv(target, system, arch, home))
             if not supported:
-                uv_python_dir = shlex.quote(home + "/" + STAGED_DIR + "/python")
-                uv_python = (
-                    f"export UV_PYTHON_INSTALL_DIR={uv_python_dir}; "
-                    f"{tool} --no-config python install --no-bin {fallback} >&2 && "
-                    f"py=$({tool} --no-config python find --managed-python {fallback})"
-                )
-                if python == "none":
-                    py_ok = (
-                        '"$cand" -c "import sys; '
-                        "raise SystemExit("
-                        f'0 if sys.version_info >= ({floor[0]}, {floor[1]}) else 1)" '
-                        "2>/dev/null"
-                    )
-                    interpreter = (
-                        "{ py=''; "
-                        f"if {_nixos_shell_test()}; then "
-                        "  if command -v nix >/dev/null 2>&1; then "
-                        "    out=$(nix build --no-link --print-out-paths "
-                        "nixpkgs#python3 2>/dev/null || true); "
-                        '    cand="$out/bin/python3"; '
-                        '    [ -n "$out" ] && [ -x "$cand" ] '
-                        f'&& {py_ok} && py="$cand"; '
-                        "  fi; "
-                        '  if [ -z "$py" ] '
-                        "&& command -v nix-build >/dev/null 2>&1; then "
-                        "    out=$(nix-build '<nixpkgs>' -A python3 "
-                        "--no-out-link 2>/dev/null || true); "
-                        '    cand="$out/bin/python3"; '
-                        '    [ -n "$out" ] && [ -x "$cand" ] '
-                        f'&& {py_ok} && py="$cand"; '
-                        "  fi; "
-                        "fi; "
-                        f'if [ -z "$py" ]; then {uv_python}; fi; }} && "$py"'
-                    )
-                else:
-                    interpreter = f'{{ {uv_python}; }} && "$py"'
+                interpreter = _managed_python_cmd(home, floor, fallback, tool, python)
             prepared = run(
                 target,
                 in_login_shell(f"{directory}{interpreter} {setup} {tool}"),
                 ENV_TIMEOUT,
             )
-        if prepared.returncode == 255:
-            state, detail = failure(prepared.stderr.decode(errors="replace"))
-            return {**answer, "state": state, "detail": detail}
-        executable = prepared.stdout.decode().strip()
-        if prepared.returncode or not executable.startswith("/"):
-            detail = prepared.stderr.decode(errors="replace").strip()[-1600:]
-            if not detail:
-                detail = (
-                    f"preparation exited with status {prepared.returncode}"
-                    if prepared.returncode
-                    else "preparation returned no interpreter path"
-                )
-            return {
-                **answer,
-                "state": "unsupported",
-                "detail": f"kernel environment: {detail}",
-            }
-        answer.update(
-            _commands(target, home, bundle=root, executable=executable),
-            executable=executable,
-            python=python if supported else fallback,
+        return _finish_probe_env(
+            prepared,
+            target,
+            home,
+            root,
+            answer,
+            python=python,
+            fallback=fallback,
+            supported=supported,
         )
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return {**answer, "state": "unsupported", "detail": str(error)}
-    return {**answer, "state": "ready", "detail": ""}
 
 
 def _read_lines(path: str) -> list[str]:

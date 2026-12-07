@@ -285,34 +285,29 @@ def measured_read(app: Albedo, proxy: TCPProxy, path: str) -> dict[str, int]:
     return {key: after[key] - before[key] for key in before}
 
 
-def run_scenario(
-    name: str, upstream: str | None = None, *, recordings_dir: Path | None = None
-) -> dict[str, Any]:
-    """Replay one scenario, or record it from upstream when one is given."""
-    recording = Recordings(
-        (recordings_dir or Path(__file__).with_name("recordings")) / (name + ".json"),
-        upstream,
-    )
-    record = recording.record
-    daemon = Daemon("perf-" + name)
-    cleanup = ExitStack()
-    writes = None
-    if sys.platform == "linux":
-        writes = Writes()
-        cleanup.callback(writes.close)
-    cleanup.push(lambda failure, *_: recording.close(complete=failure is None))
-    cleanup.callback(daemon.shutdown)
-    meter: Measurement | None = None
-    api: TCPProxy | None = None
-    checkpoints: list[dict[str, Any]] = []
-    turns: list[dict[str, Any]] = []
-    wire: dict[str, Any] = {}
-    requests: list[dict[str, Any]] = []
-    pool_sessions: dict[str, str] = {}
-    idle: dict[str, Any] = {}
-    started = time.monotonic()
+class _ScenarioRunner:
+    def __init__(
+        self,
+        name: str,
+        recording: Recordings,
+        daemon: Daemon,
+        writes: Writes | None,
+    ) -> None:
+        self.name = name
+        self.recording = recording
+        self.record = recording.record
+        self.daemon = daemon
+        self.writes = writes
+        self.meter: Measurement | None = None
+        self.api: TCPProxy | None = None
+        self.app: Albedo | None = None
+        self.checkpoints: list[dict[str, Any]] = []
+        self.turns: list[dict[str, Any]] = []
+        self.wire: dict[str, Any] = {}
+        self.pool_sessions: dict[str, str] = {}
+        self.idle: dict[str, Any] = {}
 
-    def prepare(app: Albedo) -> None:
+    def prepare(self, app: Albedo) -> None:
         executable = app.env.get("ALBEDO_DAEMON")
         cli = app.env.get("ALBEDO_TEST_CLI")
         service_manager = app.env["ALBEDO_SYSTEMCTL"]
@@ -335,24 +330,27 @@ def run_scenario(
             ALBEDO_KERNEL_GRACE_SECONDS="30",
             ERL_FLAGS=harness.TEST_VM_FLAGS,
         )
-        if name == "pool":
+        if self.name == "pool":
             app.env["ALBEDO_TEST_TIME_SCALE"] = POOL_TIME_SCALE
             app.env["ALBEDO_KERNEL_SPARES"] = str(POOL_SPARES)
-        if name == "idle":
+        if self.name == "idle":
             app.env["ALBEDO_TEST_TIME_SCALE"] = str(IDLE_TIME_SCALE)
-        if writes:
-            app.env.update(writes.env)
+        if self.writes:
+            app.env.update(self.writes.env)
         if executable:
             app.env["ALBEDO_DAEMON"] = executable
         if cli:
             app.env["ALBEDO_TEST_CLI"] = cli
         app.write_extensions({})
 
-    def checkpoint(label: str, count: int) -> None:
-        if meter:
-            checkpoints.append({"label": label, "count": count, **meter.retained()})
+    def checkpoint(self, label: str, count: int) -> None:
+        if self.meter:
+            self.checkpoints.append(
+                {"label": label, "count": count, **self.meter.retained()}
+            )
 
     def turn(
+        self,
         session: str,
         prompt: str,
         ordinal: int,
@@ -366,17 +364,21 @@ def run_scenario(
         With `replies`, the turn waits until the replay has sent that many
         before it asks the daemon whether the session is idle: each of those
         questions is daemon work on this harness's clock."""
+        app = self.app
+        meter = self.meter
+        api = self.api
+        assert app is not None and api is not None
         measure = measure and meter is not None
-        before_wire = recording.proxy.totals()
+        before_wire = self.recording.proxy.totals()
         # In long, whose writes are gated, pages a turn dirties are written
         # back before the next one, as they would be between a person's
         # turns. A flush can take seconds on a busy disk, longer than the
         # pool's scaled kernel release, so the other scenarios skip it.
-        flushed = meter if name == "long" else None
+        flushed = meter if self.name == "long" else None
         if flushed:
             flushed.flush()
         before_written = meter.written() if meter else None
-        recording.turn = ordinal
+        self.recording.turn = ordinal
         retained = meter.retained() if measure and meter else None
         start = meter.peaks() if measure and meter else None
         tracing = measure and meter and os.environ.get("PERF_TRACE_GC")
@@ -386,16 +388,15 @@ def run_scenario(
         app.prompt(session, prompt).close()
         deadline = begun + timeout
         while replies is not None and time.monotonic() < deadline:
-            if sum(r["turn"] == ordinal for r in recording.requests) >= replies:
+            if sum(r["turn"] == ordinal for r in self.recording.requests) >= replies:
                 break
             time.sleep(0.05)
         app.idle(session, timeout=max(1, deadline - time.monotonic()))
         wall_ms = (time.monotonic() - begun) * 1000
         gc_trace = meter.probe.call_json("trace_stop") if tracing and meter else None
-        after_wire = recording.proxy.totals()
+        after_wire = self.recording.proxy.totals()
         delta = {key: after_wire[key] - before_wire[key] for key in before_wire}
         peak = meter.peaks() if measure and meter else None
-        assert api is not None
         client = measured_read(app, api, f"/sessions/{session}?tail=1")
         item: dict[str, Any] = {
             "turn": ordinal,
@@ -409,18 +410,359 @@ def run_scenario(
             assert before_written is not None
             item["written"] = meter.written() - before_written
         if measure:
-            assert peak is not None and retained is not None
+            assert peak is not None and retained is not None and start is not None
             item["peak_tree_pss"] = max(0, peak["tree_pss"] - retained["tree_pss"])
             item["peak_tree_uss"] = max(0, peak["tree_uss"] - retained["tree_uss"])
             item["peak_beam"] = max(0, peak["beam"] - retained["beam"]["total"])
             item["samples"] = peak["samples"]
-            assert start is not None
             item["peak_breakdown"] = breakdown = peak_breakdown(peak, retained, start)
             item["peak_daemon_uss"] = max(0, breakdown["kinds"].get("daemon", 0))
             item["peak_beam_blocks"] = max(0, breakdown["blocks"])
             if gc_trace is not None:
                 item["gc_trace"] = gc_trace
-        turns.append(item)
+        self.turns.append(item)
+
+    def _prompts_for_turn_scenario(self) -> list[str]:
+        if self.name == "coding":
+            return [cell(code) for code in CODES]
+        if self.name == "kernel":
+            return [cell("print('ready')")] + [
+                cell(KERNEL_WORK[i % len(KERNEL_WORK)])
+                for i in range(KERNEL_WARMUP_CELLS + KERNEL_CELLS)
+            ]
+        return [
+            f"Turn {i + 1}. {SHORT}"
+            for i in range(LONG_TURNS if self.name == "long" else 5)
+        ]
+
+    def _measure_long_attach(self, session: str) -> None:
+        app = self.app
+        api = self.api
+        assert app is not None and api is not None
+        # 200 is the largest tail the daemon serves.
+        self.wire["attach_received"] = measured_read(
+            app, api, f"/sessions/{session}?tail=200"
+        )["received"]
+        discovery = app.home / "daemon.json"
+        original = discovery.read_text()
+        discovery.write_text(json.dumps({**json.loads(original), "port": api.port}))
+        try:
+            before = api.totals()
+            command = self.daemon.start_cli(
+                "sessions",
+                "read",
+                session,
+                str(LONG_TURNS),
+                stdout=-1,
+                stderr=-1,
+            )
+            stdout, stderr = command.communicate(timeout=45)
+            if command.returncode:
+                raise AssertionError((stdout, stderr))
+            self.wire["cli_attach_received"] = (
+                api.totals()["received"] - before["received"]
+            )
+        finally:
+            discovery.write_text(original)
+
+    def run_turn_scenario(self) -> None:
+        app = self.app
+        meter = self.meter
+        assert app is not None
+        session = app.session(name="performance fixture")
+        if self.name in ("coding", "kernel"):
+            (app.workspace / "calc.py").write_text("def add(a, b):\n    return a - b\n")
+            (app.workspace / "test_calc.py").write_text(
+                "import unittest\nfrom calc import add\n"
+                "class TestAdd(unittest.TestCase):\n    def test_add(self):\n"
+                "        self.assertEqual(add(2, 3), 5)\n"
+            )
+        prompts = self._prompts_for_turn_scenario()
+        self.checkpoint("created", 0)
+        kernel_pid = None
+        releases = ReleaseLog(app.home / "daemon.log")
+        for i, prompt in enumerate(prompts, 1):
+            measured = measured_turn(self.name, i)
+            self.turn(session, prompt, i, measure=measured)
+            if self.name == "kernel" and meter and i == 1:
+                # Releases count from before the read that saw this
+                # kernel: one already under way is logged after it.
+                mark = releases.size()
+                kernel_pid = retained_kernel_pid(
+                    meter.kernels()[0], session, None, releases
+                )
+                releases.start = mark
+                # A resting kernel checkpoints after two quiet seconds.
+                # Include serializer startup before measuring its retained
+                # cost or the post-warm-up cell slope.
+                state = app.home / "kernels" / f"{session}.state"
+                harness.wait_until(
+                    state.exists, 15, "resting kernel never checkpointed state"
+                )
+            if not measured:
+                continue
+            if self.name == "long" and meter and i in (WARMUP_TURNS, LONG_TURNS):
+                meter.backfilled()
+            mark = releases.size()
+            self.checkpoint("turn", i)
+            if self.name == "kernel" and meter:
+                kernel_pid = retained_kernel_pid(
+                    self.checkpoints[-1]["kernels"], session, kernel_pid, releases
+                )
+                releases.start = mark
+        if (
+            self.name == "coding"
+            and "return a + b" not in (app.workspace / "calc.py").read_text()
+        ):
+            raise AssertionError("bonsai did not perform the coding edit")
+        if self.name == "long":
+            self._measure_long_attach(session)
+
+    def run_context(self) -> None:
+        app = self.app
+        assert app is not None
+        session = app.session(name="performance fixture")
+        # Keep the loop intact instead of measuring a compaction workload.
+        app.patch_session(session, {"context_window": 1_000_000})
+        self.turn(session, cell("print('ready')"), 1, measure=False)
+        if self.meter:
+            # The loop's gate counts the daemon's work, and the
+            # sampler's largest-process listing makes the daemon
+            # answer it on the sampler's clock.
+            self.meter.probe.call_json("quiet")
+        self.checkpoint("ready", 0)
+        self.turn(
+            session,
+            f"Run {CONTEXT_STEPS} Python cells, one per model step. "
+            "Each prints 6144 characters. Then reply done.",
+            2,
+            # About 11 s alone on a quiet host; a slow one must still
+            # finish it, since the gate counts work, not time.
+            timeout=900,
+            # Polling the session every 50 ms for the whole loop cost
+            # the daemon about 0.9M reductions a second.
+            replies=CONTEXT_STEPS + 1,
+        )
+        loop_requests = [r for r in self.recording.requests if r["turn"] == 2]
+        if len(loop_requests) != CONTEXT_STEPS + 1:
+            raise AssertionError(
+                f"context loop answered {len(loop_requests)} requests, "
+                f"expected {CONTEXT_STEPS + 1}"
+            )
+        if not 1_800_000 <= loop_requests[-1]["request_bytes"] <= 2_500_000:
+            raise AssertionError(
+                f"context final request size: {loop_requests[-1]['request_bytes']}"
+            )
+        self.checkpoint("context", CONTEXT_STEPS)
+
+    def run_fan_out(self) -> None:
+        app = self.app
+        assert app is not None
+        for i in range(1, 21):
+            self.turn(app.session(name="performance fixture"), SHORT, i)
+            # Every session: daemon PSS moves in allocator-carrier steps
+            # of a few MB, so a three-point slope is noisy.
+            self.checkpoint("sessions", i)
+
+    def run_agents(self) -> None:
+        app = self.app
+        assert app is not None
+        parent = app.session(name="performance fixture")
+        self.turn(parent, SHORT, 1)
+        for i in range(3):
+            self.recording.turn = i + 2
+            child = operation_id()
+            with app.api(
+                f"/sessions/{child}",
+                {
+                    "kind": "child",
+                    "parent_id": parent,
+                    "address": f"worker-{i}",
+                    "name": f"worker-{i}",
+                    "initial_input_id": operation_id(),
+                    "task": (
+                        "Execute exactly this Python cell: await "
+                        "mail.submit('parent', 'done'). Then reply done."
+                    ),
+                    "model": "bonsai/" + self.recording.model,
+                },
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            ) as response:
+                json.load(response)
+            app.idle(child, timeout=180)
+            app.idle(parent, timeout=180)
+        self.checkpoint("family", 4)
+
+    def run_pool(self) -> None:
+        app = self.app
+        meter = self.meter
+        assert app is not None
+        assert meter is not None or self.record
+        first = app.session(name="performance fixture")
+        releases = ReleaseLog(app.home / "daemon.log")
+        releases.start = releases.size()
+        self.turn(first, cell("print('cold')"), 1)
+        self.checkpoint("cold", 1)
+        if meter:
+            if first not in self.checkpoints[-1]["kernels"]:
+                if releases.released(first):
+                    raise KernelReleased("first kernel released before cold checkpoint")
+                raise AssertionError(
+                    "first kernel missing at cold checkpoint without logged release"
+                )
+            await_pool(
+                meter,
+                lambda held, _: first not in held,
+                "first kernel released",
+            )
+        releases.start = releases.size()
+        self.turn(first, cell("print('wake')"), 2)
+        if meter:
+            await_pool(
+                meter,
+                lambda held, procs: pool_cohort_ready(held, procs, (first,)),
+                "configured spare cohort warmed by a wake",
+                releases,
+                (first,),
+            )
+            self.checkpoint("warm", 2)
+            point = self.checkpoints[-1]
+            if not pool_cohort_ready(point["kernels"], point["processes"], (first,)):
+                raise AssertionError("pool sharing cohort changed at warm checkpoint")
+        second = app.session(name="performance fixture")
+        self.turn(second, cell("print('adopted')"), 3)
+        if meter:
+            await_pool(
+                meter,
+                lambda held, procs: pool_cohort_ready(held, procs, (first, second)),
+                "configured spare cohort replenished after adoption",
+                releases,
+                (first, second),
+            )
+        self.checkpoint("adopted", 3)
+        if meter:
+            point = self.checkpoints[-1]
+            if not pool_cohort_ready(
+                point["kernels"], point["processes"], (first, second)
+            ):
+                raise AssertionError(
+                    "pool sharing cohort changed at adopted checkpoint"
+                )
+            await_pool(
+                meter,
+                lambda held, procs: (
+                    not held
+                    and not any(p["kind"] in ("spare", "forked") for p in procs)
+                ),
+                "kernels released and spares gone",
+            )
+            self.checkpoint("rest", 3)
+        self.pool_sessions.update(first=first, second=second)
+
+    def run_idle(self) -> None:
+        app = self.app
+        meter = self.meter
+        assert app is not None
+        app.session(name="performance fixture")
+        self.turn(app.session(name="performance fixture"), f"Turn 1. {SHORT}", 1)
+        kept = app.session(name="performance fixture")
+        # Last, so its kernel is usually still held when the hour
+        # starts; a model wait over 50 ms (3 s scaled) releases it
+        # sooner, so whether it was is reported, not required.
+        self.turn(kept, cell("print('cold')"), 2)
+        if meter:
+            meter.backfilled()
+        self.checkpoint("idle", 0)
+        self.idle["kernel_held"] = kept in self.checkpoints[-1]["kernels"]
+        if meter:
+            # Kernel writeback is not scaled with the daemon's timers:
+            # flushing every 30 scaled seconds writes a page rewritten
+            # every 10 s as often as the kernel's 30 s dirty expiry
+            # would, instead of letting 60x as many rewrites coalesce.
+            # Written bytes every scaled minute say when it wrote.
+            begun = time.monotonic()
+            origin = self.checkpoints[-1]["writes"]["written"]
+            timeline: list[int] = []
+            for step in range(1, 121):
+                due = begun + step * 30 / IDLE_TIME_SCALE
+                time.sleep(max(0, due - time.monotonic()))
+                meter.flush()
+                if step % 2 == 0:
+                    timeline.append(meter.written() - origin)
+            self.idle.update(scale=IDLE_TIME_SCALE, timeline=timeline)
+        self.checkpoint("idle", 60)
+
+    def dispatch(self) -> None:
+        app = self.app
+        assert app is not None
+        # Named sessions keep title requests out of the recorded workloads.
+        if self.name == "boot":
+            app.session(name="performance fixture")
+            self.checkpoint("idle", 1)
+        elif self.name in ("chat", "long", "coding", "kernel"):
+            self.run_turn_scenario()
+        elif self.name == "context":
+            self.run_context()
+        elif self.name == "fan-out":
+            self.run_fan_out()
+        elif self.name == "agents":
+            self.run_agents()
+        elif self.name == "pool":
+            self.run_pool()
+        elif self.name == "idle":
+            self.run_idle()
+
+    def finalize_requests(self) -> list[dict[str, Any]]:
+        provider_totals = self.recording.proxy.totals()
+        provider_rows = [
+            row for row in self.recording.proxy.rows if row.get("method") == "POST"
+        ]
+        # Each proxied request gets one recorded response, so the two pair up.
+        if len(provider_rows) != len(self.recording.requests):
+            raise AssertionError(
+                f"{len(provider_rows)} proxied requests, "
+                f"{len(self.recording.requests)} answered"
+            )
+        self.wire.update(
+            provider_sent=provider_totals["sent"],
+            provider_received=provider_totals["received"],
+            client_received=sum(row["client_received"] for row in self.turns),
+            provider_requests=len(self.recording.requests),
+        )
+        return [
+            {
+                key: info[key]
+                for key in (
+                    "turn",
+                    "prompt_tokens",
+                    "cached_tokens",
+                    "request_bytes",
+                )
+            }
+            | {key: row[key] for key in ("sent", "received")}
+            for info, row in zip(self.recording.requests, provider_rows, strict=True)
+        ]
+
+
+def run_scenario(
+    name: str, upstream: str | None = None, *, recordings_dir: Path | None = None
+) -> dict[str, Any]:
+    """Replay one scenario, or record it from upstream when one is given."""
+    recording = Recordings(
+        (recordings_dir or Path(__file__).with_name("recordings")) / (name + ".json"),
+        upstream,
+    )
+    daemon = Daemon("perf-" + name)
+    cleanup = ExitStack()
+    writes = None
+    if sys.platform == "linux":
+        writes = Writes()
+        cleanup.callback(writes.close)
+    cleanup.push(lambda failure, *_: recording.close(complete=failure is None))
+    cleanup.callback(daemon.shutdown)
+    runner = _ScenarioRunner(name, recording, daemon, writes)
+    started = time.monotonic()
 
     with (
         cleanup,
@@ -436,314 +778,32 @@ def run_scenario(
                     "protocol": "chat_completions",
                 }
             },
-            prepare=prepare,
+            prepare=runner.prepare,
         ) as app,
     ):
+        runner.app = app
         if sys.platform == "linux":
             assert writes is not None
-            meter = Measurement(app, writes)
-            cleanup.callback(meter.close)
-        elif not record:
+            runner.meter = Measurement(app, writes)
+            cleanup.callback(runner.meter.close)
+        elif not runner.record:
             raise RuntimeError(
                 "memory measurements require Linux /proc; macOS is recording-only"
             )
-        api = TCPProxy("127.0.0.1", app.connection["port"])
-        cleanup.callback(api.close)
+        runner.api = TCPProxy("127.0.0.1", app.connection["port"])
+        cleanup.callback(runner.api.close)
         # The store backfills its WAL up to 30 s after a commit, so boot,
         # long's gated turns and the idle hour each wait for the backfill
         # of what came before their checkpoint: it belongs to them, not to
         # whatever is measured next.
-        if name == "boot" and meter:
-            meter.backfilled()
-        checkpoint("empty", 0)
-        if name in ("chat", "coding", "long", "context") and meter:
-            meter.load_code()
-        # Named sessions keep title requests out of the recorded workloads.
-        if name == "boot":
-            app.session(name="performance fixture")
-            checkpoint("idle", 1)
-        elif name in ("chat", "long", "coding", "kernel"):
-            session = app.session(name="performance fixture")
-            if name in ("coding", "kernel"):
-                (app.workspace / "calc.py").write_text(
-                    "def add(a, b):\n    return a - b\n"
-                )
-                (app.workspace / "test_calc.py").write_text(
-                    "import unittest\nfrom calc import add\n"
-                    "class TestAdd(unittest.TestCase):\n    def test_add(self):\n"
-                    "        self.assertEqual(add(2, 3), 5)\n"
-                )
-            if name == "coding":
-                prompts = [cell(code) for code in CODES]
-            elif name == "kernel":
-                prompts = [cell("print('ready')")] + [
-                    cell(KERNEL_WORK[i % len(KERNEL_WORK)])
-                    for i in range(KERNEL_WARMUP_CELLS + KERNEL_CELLS)
-                ]
-            else:
-                prompts = [
-                    f"Turn {i + 1}. {SHORT}"
-                    for i in range(LONG_TURNS if name == "long" else 5)
-                ]
-            checkpoint("created", 0)
-            kernel_pid = None
-            releases = ReleaseLog(app.home / "daemon.log")
-            for i, prompt in enumerate(prompts, 1):
-                measured = measured_turn(name, i)
-                turn(session, prompt, i, measure=measured)
-                if name == "kernel" and meter and i == 1:
-                    # Releases count from before the read that saw this
-                    # kernel: one already under way is logged after it.
-                    mark = releases.size()
-                    kernel_pid = retained_kernel_pid(
-                        meter.kernels()[0], session, None, releases
-                    )
-                    releases.start = mark
-                    # A resting kernel checkpoints after two quiet seconds.
-                    # Include serializer startup before measuring its retained
-                    # cost or the post-warm-up cell slope.
-                    state = app.home / "kernels" / f"{session}.state"
-                    harness.wait_until(
-                        state.exists, 15, "resting kernel never checkpointed state"
-                    )
-                if not measured:
-                    continue
-                if name == "long" and meter and i in (WARMUP_TURNS, LONG_TURNS):
-                    meter.backfilled()
-                mark = releases.size()
-                checkpoint("turn", i)
-                if name == "kernel" and meter:
-                    kernel_pid = retained_kernel_pid(
-                        checkpoints[-1]["kernels"], session, kernel_pid, releases
-                    )
-                    releases.start = mark
-            if (
-                name == "coding"
-                and "return a + b" not in (app.workspace / "calc.py").read_text()
-            ):
-                raise AssertionError("bonsai did not perform the coding edit")
-            if name == "long":
-                # 200 is the largest tail the daemon serves.
-                wire["attach_received"] = measured_read(
-                    app, api, f"/sessions/{session}?tail=200"
-                )["received"]
-                discovery = app.home / "daemon.json"
-                original = discovery.read_text()
-                discovery.write_text(
-                    json.dumps({**json.loads(original), "port": api.port})
-                )
-                try:
-                    before = api.totals()
-                    command = daemon.start_cli(
-                        "sessions",
-                        "read",
-                        session,
-                        str(LONG_TURNS),
-                        stdout=-1,
-                        stderr=-1,
-                    )
-                    stdout, stderr = command.communicate(timeout=45)
-                    if command.returncode:
-                        raise AssertionError((stdout, stderr))
-                    wire["cli_attach_received"] = (
-                        api.totals()["received"] - before["received"]
-                    )
-                finally:
-                    discovery.write_text(original)
-        elif name == "context":
-            session = app.session(name="performance fixture")
-            # Keep the loop intact instead of measuring a compaction workload.
-            app.patch_session(session, {"context_window": 1_000_000})
-            turn(session, cell("print('ready')"), 1, measure=False)
-            if meter:
-                # The loop's gate counts the daemon's work, and the
-                # sampler's largest-process listing makes the daemon
-                # answer it on the sampler's clock.
-                meter.probe.call_json("quiet")
-            checkpoint("ready", 0)
-            turn(
-                session,
-                f"Run {CONTEXT_STEPS} Python cells, one per model step. "
-                "Each prints 6144 characters. Then reply done.",
-                2,
-                # About 11 s alone on a quiet host; a slow one must still
-                # finish it, since the gate counts work, not time.
-                timeout=900,
-                # Polling the session every 50 ms for the whole loop cost
-                # the daemon about 0.9M reductions a second.
-                replies=CONTEXT_STEPS + 1,
-            )
-            loop_requests = [r for r in recording.requests if r["turn"] == 2]
-            if len(loop_requests) != CONTEXT_STEPS + 1:
-                raise AssertionError(
-                    f"context loop answered {len(loop_requests)} requests, "
-                    f"expected {CONTEXT_STEPS + 1}"
-                )
-            if not 1_800_000 <= loop_requests[-1]["request_bytes"] <= 2_500_000:
-                raise AssertionError(
-                    f"context final request size: {loop_requests[-1]['request_bytes']}"
-                )
-            checkpoint("context", CONTEXT_STEPS)
-        elif name == "fan-out":
-            for i in range(1, 21):
-                turn(app.session(name="performance fixture"), SHORT, i)
-                # Every session: daemon PSS moves in allocator-carrier steps
-                # of a few MB, so a three-point slope is noisy.
-                checkpoint("sessions", i)
-        elif name == "agents":
-            parent = app.session(name="performance fixture")
-            turn(parent, SHORT, 1)
-            for i in range(3):
-                recording.turn = i + 2
-                child = operation_id()
-                with app.api(
-                    f"/sessions/{child}",
-                    {
-                        "kind": "child",
-                        "parent_id": parent,
-                        "address": f"worker-{i}",
-                        "name": f"worker-{i}",
-                        "initial_input_id": operation_id(),
-                        "task": (
-                            "Execute exactly this Python cell: await "
-                            "mail.submit('parent', 'done'). Then reply done."
-                        ),
-                        "model": "bonsai/" + recording.model,
-                    },
-                    method="PUT",
-                    headers={"If-None-Match": "*"},
-                ) as response:
-                    json.load(response)
-                app.idle(child, timeout=180)
-                app.idle(parent, timeout=180)
-            checkpoint("family", 4)
-        elif name == "pool":
-            assert meter is not None or record
-            first = app.session(name="performance fixture")
-            releases = ReleaseLog(app.home / "daemon.log")
-            releases.start = releases.size()
-            turn(first, cell("print('cold')"), 1)
-            checkpoint("cold", 1)
-            if meter:
-                if first not in checkpoints[-1]["kernels"]:
-                    if releases.released(first):
-                        raise KernelReleased(
-                            "first kernel released before cold checkpoint"
-                        )
-                    raise AssertionError(
-                        "first kernel missing at cold checkpoint without logged release"
-                    )
-                await_pool(
-                    meter,
-                    lambda held, _: first not in held,
-                    "first kernel released",
-                )
-            releases.start = releases.size()
-            turn(first, cell("print('wake')"), 2)
-            if meter:
-                await_pool(
-                    meter,
-                    lambda held, procs: pool_cohort_ready(held, procs, (first,)),
-                    "configured spare cohort warmed by a wake",
-                    releases,
-                    (first,),
-                )
-                checkpoint("warm", 2)
-                point = checkpoints[-1]
-                if not pool_cohort_ready(
-                    point["kernels"], point["processes"], (first,)
-                ):
-                    raise AssertionError(
-                        "pool sharing cohort changed at warm checkpoint"
-                    )
-            second = app.session(name="performance fixture")
-            turn(second, cell("print('adopted')"), 3)
-            if meter:
-                await_pool(
-                    meter,
-                    lambda held, procs: pool_cohort_ready(held, procs, (first, second)),
-                    "configured spare cohort replenished after adoption",
-                    releases,
-                    (first, second),
-                )
-            checkpoint("adopted", 3)
-            if meter:
-                point = checkpoints[-1]
-                if not pool_cohort_ready(
-                    point["kernels"], point["processes"], (first, second)
-                ):
-                    raise AssertionError(
-                        "pool sharing cohort changed at adopted checkpoint"
-                    )
-                await_pool(
-                    meter,
-                    lambda held, procs: (
-                        not held
-                        and not any(p["kind"] in ("spare", "forked") for p in procs)
-                    ),
-                    "kernels released and spares gone",
-                )
-                checkpoint("rest", 3)
-            pool_sessions.update(first=first, second=second)
-        elif name == "idle":
-            app.session(name="performance fixture")
-            turn(app.session(name="performance fixture"), f"Turn 1. {SHORT}", 1)
-            kept = app.session(name="performance fixture")
-            # Last, so its kernel is usually still held when the hour
-            # starts; a model wait over 50 ms (3 s scaled) releases it
-            # sooner, so whether it was is reported, not required.
-            turn(kept, cell("print('cold')"), 2)
-            if meter:
-                meter.backfilled()
-            checkpoint("idle", 0)
-            idle["kernel_held"] = kept in checkpoints[-1]["kernels"]
-            if meter:
-                # Kernel writeback is not scaled with the daemon's timers:
-                # flushing every 30 scaled seconds writes a page rewritten
-                # every 10 s as often as the kernel's 30 s dirty expiry
-                # would, instead of letting 60x as many rewrites coalesce.
-                # Written bytes every scaled minute say when it wrote.
-                begun = time.monotonic()
-                origin = checkpoints[-1]["writes"]["written"]
-                timeline = []
-                for step in range(1, 121):
-                    due = begun + step * 30 / IDLE_TIME_SCALE
-                    time.sleep(max(0, due - time.monotonic()))
-                    meter.flush()
-                    if step % 2 == 0:
-                        timeline.append(meter.written() - origin)
-                idle.update(scale=IDLE_TIME_SCALE, timeline=timeline)
-            checkpoint("idle", 60)
-        checkpoint("final", len(turns))
-        provider_totals = recording.proxy.totals()
-        provider_rows = [
-            row for row in recording.proxy.rows if row.get("method") == "POST"
-        ]
-        # Each proxied request gets one recorded response, so the two pair up.
-        if len(provider_rows) != len(recording.requests):
-            raise AssertionError(
-                f"{len(provider_rows)} proxied requests, "
-                f"{len(recording.requests)} answered"
-            )
-        requests = [
-            {
-                key: info[key]
-                for key in (
-                    "turn",
-                    "prompt_tokens",
-                    "cached_tokens",
-                    "request_bytes",
-                )
-            }
-            | {key: row[key] for key in ("sent", "received")}
-            for info, row in zip(recording.requests, provider_rows, strict=True)
-        ]
-        wire.update(
-            provider_sent=provider_totals["sent"],
-            provider_received=provider_totals["received"],
-            client_received=sum(row["client_received"] for row in turns),
-            provider_requests=len(recording.requests),
-        )
+        if name == "boot" and runner.meter:
+            runner.meter.backfilled()
+        runner.checkpoint("empty", 0)
+        if name in ("chat", "coding", "long", "context") and runner.meter:
+            runner.meter.load_code()
+        runner.dispatch()
+        runner.checkpoint("final", len(runner.turns))
+        requests = runner.finalize_requests()
         return {
             "recordings": {
                 "recorded_at": recording.recorded_at,
@@ -751,10 +811,10 @@ def run_scenario(
                 "stale_turns": recording.stale_turns,
             },
             "wall_ms": (time.monotonic() - started) * 1000,
-            "checkpoints": checkpoints,
-            "turns": turns,
-            "wire": wire,
+            "checkpoints": runner.checkpoints,
+            "turns": runner.turns,
+            "wire": runner.wire,
             "requests": requests,
-            "pool_sessions": pool_sessions,
-            "idle": idle,
+            "pool_sessions": runner.pool_sessions,
+            "idle": runner.idle,
         }

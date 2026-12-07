@@ -60,11 +60,11 @@ class Subscription:
         self._error: BrowserError | None = None
         self._closed = False
 
-    def _push(self, params: JSON, size: int) -> None:
+    def push(self, params: JSON, size: int) -> None:
         if self._closed:
             return
         if len(self._queue) >= self.capacity or self._bytes + size > self.max_bytes:
-            self._fail(
+            self.fail(
                 EventOverflow(
                     "Event buffer overflowed; this subscription is no longer complete.",
                     method=self.method,
@@ -80,13 +80,13 @@ class Subscription:
         self._ready.set()
         self._bytes += size
 
-    def _fail(self, error: BrowserError) -> None:
+    def fail(self, error: BrowserError) -> None:
         self._error = error
         self.close()
 
     def close(self) -> None:
         self._closed = True
-        self.connection._subscriptions.discard(self)
+        self.connection.unsubscribe(self)
         self._queue.clear()
         self._bytes = 0
         self._ready.set()
@@ -183,6 +183,13 @@ class Connection:
     def closed(self) -> bool:
         return self._closed is not None
 
+    @property
+    def close_error(self) -> ConnectionLost | None:
+        return self._closed
+
+    def unsubscribe(self, sub: Subscription) -> None:
+        self._subscriptions.discard(sub)
+
     def subscribe(
         self,
         method: str,
@@ -277,7 +284,7 @@ class Connection:
                 command.reply.set_exception(error)
         for sub in tuple(self._subscriptions):
             if sub.session_id == session_id:
-                sub._fail(error)
+                sub.fail(error)
 
     def _fail(self, error: ConnectionLost) -> None:
         if self._closed is not None:
@@ -287,7 +294,7 @@ class Connection:
             if not command.reply.done():
                 command.reply.set_exception(error)
         for sub in tuple(self._subscriptions):
-            sub._fail(error)
+            sub.fail(error)
 
     async def _read(self) -> None:
         try:
@@ -308,7 +315,7 @@ class Connection:
                     self.on_event(method, params, session_id)
                 for sub in tuple(self._subscriptions):
                     if sub.method == method and sub.session_id == session_id:
-                        sub._push(params, len(raw))
+                        sub.push(params, len(raw))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001

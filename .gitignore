@@ -43,3 +43,4 @@ scripts/prompts.txt
 /site/docs/
 /site/node_modules/
 /e2e/fixtures/photon/node_modules/
+/.import_linter_cache/

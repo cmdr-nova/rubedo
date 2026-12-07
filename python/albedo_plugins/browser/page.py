@@ -4,6 +4,7 @@ import asyncio
 import base64
 import contextlib
 import copy
+import json
 import math
 import time
 import uuid
@@ -119,7 +120,36 @@ class Page:
         self._tab = tab
         self._prerenders: dict[str, FrameSession] = {}
 
-    async def _initialize(self) -> None:
+    @property
+    def destroyed(self) -> bool:
+        return self._destroyed
+
+    async def apply_recovery_setting(
+        self,
+        session: PageCDPSession,
+        key: str,
+        method: str,
+        payload: JSON,
+        *,
+        max_bytes: int,
+        send_fn: Callable[[], Awaitable[JSON]],
+    ) -> JSON:
+        async with self._settings_lock:
+            self._check()
+            if session is not self.cdp:
+                raise ConnectionLost("This CDP session was replaced; use page.cdp.")
+            candidate = dict(self._settings)
+            candidate.pop(key, None)
+            candidate[key] = {"method": method, "params": payload}
+            if len(json.dumps(candidate, allow_nan=False).encode()) > max_bytes:
+                raise ValueError(
+                    "Remembered emulation settings exceed 256 KiB; command was not sent"
+                )
+            result = await send_fn()
+            self._settings = candidate
+            return result
+
+    async def initialize(self) -> None:
         session_id = self.cdp.session_id
         assert session_id is not None
         await self._init_session(self._sessions[session_id])
@@ -147,7 +177,7 @@ class Page:
             if state.cdp.session_id == self.cdp.session_id:
                 raise
 
-    def _on_event(self, method: str, params: JSON, session_id: str) -> None:
+    def handle_event(self, method: str, params: JSON, session_id: str) -> None:
         if session_id == self._tab:
             self._on_tab_event(method, params)
             return
@@ -172,11 +202,11 @@ class Page:
             if sid in self._sessions:
                 return
             child = FrameSession(
-                CDPSession(self.browser._connection, sid),
+                CDPSession(self.browser.connection, sid),
                 params["targetInfo"]["targetId"],
             )
             self._sessions[sid] = child
-            self.browser._routes[sid] = self
+            self.browser.register_route(sid, self)
             task = asyncio.create_task(
                 self._init_session(child), name="browser-iframe-init"
             )
@@ -188,10 +218,10 @@ class Page:
         if method == "Target.attachedToTarget" and info.get("subtype") == "prerender":
             sid = params["sessionId"]
             state = FrameSession(
-                CDPSession(self.browser._connection, sid), info["targetId"]
+                CDPSession(self.browser.connection, sid), info["targetId"]
             )
             self._prerenders[sid] = state
-            self.browser._routes[sid] = self
+            self.browser.register_route(sid, self)
             task = asyncio.create_task(
                 self._init_prerender(state), name="browser-prerender-init"
             )
@@ -216,9 +246,9 @@ class Page:
     def _activate(self, sid: str) -> None:
         """The tab now shows the prerendered page: this handle follows it."""
         state = self._prerenders.pop(sid)
-        self.browser._pages.pop(self.target_id, None)
+        old_target_id = self.target_id
         self.target_id = state.target_id
-        self.browser._pages[self.target_id] = self
+        self.browser.replace_page_target(old_target_id, self.target_id, self)
         self.cdp = PageCDPSession(self, sid)
         state.cdp = self.cdp
         self._sessions = {sid: state}
@@ -228,15 +258,15 @@ class Page:
         self._main_frame = state.root_frame
         self._closed = False
 
-    def _detached(self, sid: str) -> None:
+    def handle_detached(self, sid: str) -> None:
         self._prerenders.pop(sid, None)
         state = self._sessions.pop(sid, None)
         if state is not None:
             state.generation += 1
         if sid == self.cdp.session_id:
-            self._invalidate()
+            self.invalidate()
 
-    def _invalidate(self, *, destroyed: bool = False) -> None:
+    def invalidate(self, *, destroyed: bool = False) -> None:
         """Invalidate a whole attachment, including child sessions and references."""
         self._closed = True
         self._destroyed = self._destroyed or destroyed
@@ -246,14 +276,13 @@ class Page:
         for sid, state in tuple(self._sessions.items()):
             state.generation += 1
             state.cdp.connection.detach_session(sid)
-            if self.browser._routes.get(sid) is self:
-                self.browser._routes.pop(sid, None)
+            self.browser.unregister_route(sid, self)
         self._sessions.clear()
         self._frame_sessions.clear()
         self._frame_info.clear()
         self._main_frame = ""
 
-    async def _stop_tasks(self) -> None:
+    async def stop_tasks(self) -> None:
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()
@@ -267,7 +296,7 @@ class Page:
             and not self._destroyed
             and not self._recovering
             and not self.cdp.connection.closed
-            and self.cdp.connection is self.browser._connection
+            and self.cdp.connection is self.browser.connection
         )
 
     @property
@@ -282,7 +311,7 @@ class Page:
                 target_id=self.target_id,
             )
         if not self.attached:
-            failure = self.cdp.connection._closed
+            failure = self.cdp.connection.close_error
             raise ConnectionLost(
                 (
                     "This page handle is detached or disconnected; "
@@ -291,6 +320,13 @@ class Page:
                 target_id=self.target_id,
                 recovery="await page.reattach()",
                 connection_error=failure.to_dict() if failure else None,
+            )
+
+    async def reattach_from_browser(self) -> Page:
+        """Reattach while the browser lifecycle lock is already held."""
+        async with self._lock, self._settings_lock:
+            return await self._reattach_locked(
+                restore_settings=True, max_message_bytes=None
             )
 
     async def reattach(
@@ -322,7 +358,7 @@ class Page:
                 # The browser lock serializes connection replacement, attaching,
                 # disconnecting and closing. Then serialize with actions/settings.
                 async with (
-                    self.browser._lifecycle_lock,
+                    self.browser.lifecycle_lock,
                     self._lock,
                     self._settings_lock,
                 ):
@@ -337,19 +373,18 @@ class Page:
                 timeout=timeout,
             ) from exc
 
-    async def _reattach_locked(
-        self, *, restore_settings: bool, max_message_bytes: int | None
-    ) -> Page:
+    def _validate_reattach(self, max_message_bytes: int | None) -> bool:
+        """Return True if already attached, else validate preconditions or raise."""
         if self._destroyed:
             raise TargetGone(
                 "The original tab is closed; no replacement was created.",
                 target_id=self.target_id,
             )
-        if self.browser._close_task is not None:
+        if self.browser.is_closing:
             raise ConnectionLost(
                 "Browser.close() was called; use a new browser handle."
             )
-        connection = self.browser._connection
+        connection = self.browser.connection
         if (
             not connection.closed
             and max_message_bytes is not None
@@ -360,8 +395,8 @@ class Page:
                 "disconnected browser socket"
             )
         if self.attached:
-            return self
-        other = self.browser._pages.get(self.target_id)
+            return True
+        other = self.browser.page_for_target(self.target_id)
         if other is not None and other is not self:
             raise RecoveryError(
                 (
@@ -370,6 +405,81 @@ class Page:
                 ),
                 target_id=self.target_id,
             )
+        return False
+
+    async def _attach_for_reattach(self) -> tuple[str, str | None]:
+        """Detach any old tab route and attach to this page's target."""
+        if self._tab is not None:
+            self.browser.unregister_route(self._tab)
+            with contextlib.suppress(BrowserError):
+                await self.browser.cdp.send(
+                    "Target.detachFromTarget", {"sessionId": self._tab}, timeout=2
+                )
+        try:
+            return await self.browser.attach_target(
+                self.target_id, prerender=self._tab is not None
+            )
+        except ProtocolError as exc:
+            if self._destroyed or not any(
+                t["targetId"] == self.target_id for t in await self.browser.pages()
+            ):
+                self._destroyed = True
+                raise TargetGone(
+                    (
+                        "The target closed during reattachment; "
+                        "no replacement was created."
+                    ),
+                    target_id=self.target_id,
+                ) from exc
+            raise
+
+    async def _restore_recovery_settings(self, session_id: str, receipt: JSON) -> None:
+        for item in self.recovery_settings:
+            try:
+                # Bypass recording: restoration is not a new configuration.
+                await self.cdp.connection.send(
+                    item["method"], item["params"], session_id=session_id
+                )
+            except BrowserError as exc:
+                raise RecoveryError(
+                    ("Emulation restoration failed; this handle remains detached."),
+                    target_id=self.target_id,
+                    failed_method=item["method"],
+                    restored_methods=list(receipt["restored_methods"]),
+                    cause=exc.to_dict(),
+                ) from exc
+            receipt["restored_methods"].append(item["method"])
+
+    async def _cleanup_failed_reattach(
+        self,
+        new_sid: str | None,
+        *,
+        attach_started: bool,
+        receipt: JSON,
+    ) -> None:
+        await self.stop_tasks()
+        if new_sid is not None and not self.browser.connection.closed:
+            try:
+                await self.browser.cdp.send(
+                    "Target.detachFromTarget", {"sessionId": new_sid}, timeout=2
+                )
+            except BrowserError:
+                # Cannot prove cleanup of the failed attachment. Release
+                # every session on this socket, while preserving tabs.
+                receipt["transport_disconnected_for_cleanup"] = True
+                await self.browser.disconnect_locked()
+        elif attach_started and not self.browser.connection.closed:
+            # The attach may have succeeded but its session ID was lost.
+            # Closing the socket releases unknown sessions without closing
+            # their tabs. Other page handles must explicitly reattach too.
+            receipt["transport_disconnected_for_cleanup"] = True
+            await self.browser.disconnect_locked()
+
+    async def _reattach_locked(
+        self, *, restore_settings: bool, max_message_bytes: int | None
+    ) -> Page:
+        if self._validate_reattach(max_message_bytes):
+            return self
         receipt: JSON = {
             "status": "recovering",
             "target_id": self.target_id,
@@ -383,11 +493,11 @@ class Page:
         self._recovering = True
         new_sid: str | None = None
         attach_started = False
-        # _invalidate() kills the previous session's event streams and references.
-        self._invalidate()
+        # invalidate() kills the previous session's event streams and references.
+        self.invalidate()
         try:
-            await self._stop_tasks()
-            receipt["transport_reconnected"] = await self.browser._ensure_connection(
+            await self.stop_tasks()
+            receipt["transport_reconnected"] = await self.browser.ensure_connection(
                 max_message_bytes
             )
             targets = await self.browser.pages()
@@ -398,59 +508,22 @@ class Page:
                     target_id=self.target_id,
                 )
             attach_started = True
-            if self._tab is not None:
-                self.browser._routes.pop(self._tab, None)
-                with contextlib.suppress(BrowserError):
-                    await self.browser.cdp.send(
-                        "Target.detachFromTarget", {"sessionId": self._tab}, timeout=2
-                    )
             try:
-                new_sid, tab = await self.browser._attach_target(
-                    self.target_id, prerender=self._tab is not None
-                )
-            except ProtocolError as exc:
-                # A protocol rejection acknowledges that no attachment succeeded.
+                new_sid, tab = await self._attach_for_reattach()
+            except ProtocolError, TargetGone:
                 attach_started = False
-                if self._destroyed or not any(
-                    t["targetId"] == self.target_id for t in await self.browser.pages()
-                ):
-                    self._destroyed = True
-                    raise TargetGone(
-                        (
-                            "The target closed during reattachment; "
-                            "no replacement was created."
-                        ),
-                        target_id=self.target_id,
-                    ) from exc
                 raise
             if tab is not None:
                 self._tab = tab
-                self.browser._routes[tab] = self
+                self.browser.register_route(tab, self)
             self.cdp = PageCDPSession(self, new_sid)
             self._sessions = {new_sid: FrameSession(self.cdp, self.target_id)}
-            self.browser._pages[self.target_id] = self
-            self.browser._routes[new_sid] = self
+            self.browser.register_page(self.target_id, self)
+            self.browser.register_route(new_sid, self)
             # _closed stays True until initialization and settings both succeed.
-            await self._initialize()
+            await self.initialize()
             if restore_settings:
-                for item in self.recovery_settings:
-                    try:
-                        # Bypass recording: restoration is not a new configuration.
-                        await self.cdp.connection.send(
-                            item["method"], item["params"], session_id=new_sid
-                        )
-                    except BrowserError as exc:
-                        raise RecoveryError(
-                            (
-                                "Emulation restoration failed; "
-                                "this handle remains detached."
-                            ),
-                            target_id=self.target_id,
-                            failed_method=item["method"],
-                            restored_methods=list(receipt["restored_methods"]),
-                            cause=exc.to_dict(),
-                        ) from exc
-                    receipt["restored_methods"].append(item["method"])
+                await self._restore_recovery_settings(new_sid, receipt)
             if (
                 self.cdp.connection.closed
                 or new_sid not in self._sessions
@@ -476,31 +549,17 @@ class Page:
                 error=type(exc).__name__,
                 finished_at=now(),
             )
-            self._invalidate()
+            self.invalidate()
             # Bounded cleanup survives repeated interruption. Never close the tab.
             from albedo_plugins.browser.launch import _finish_cleanup
 
-            async def cleanup() -> None:
-                await self._stop_tasks()
-                if new_sid is not None and not self.browser._connection.closed:
-                    try:
-                        await self.browser.cdp.send(
-                            "Target.detachFromTarget", {"sessionId": new_sid}, timeout=2
-                        )
-                    except BrowserError:
-                        # Cannot prove cleanup of the failed attachment. Release
-                        # every session on this socket, while preserving tabs.
-                        receipt["transport_disconnected_for_cleanup"] = True
-                        await self.browser._disconnect()
-                elif attach_started and not self.browser._connection.closed:
-                    # The attach may have succeeded but its session ID was lost.
-                    # Closing the socket releases unknown sessions without closing
-                    # their tabs. Other page handles must explicitly reattach too.
-                    receipt["transport_disconnected_for_cleanup"] = True
-                    await self.browser._disconnect()
-
             await _finish_cleanup(
-                asyncio.create_task(cleanup(), name="browser-reattach-cleanup")
+                asyncio.create_task(
+                    self._cleanup_failed_reattach(
+                        new_sid, attach_started=attach_started, receipt=receipt
+                    ),
+                    name="browser-reattach-cleanup",
+                )
             )
             raise
         finally:
@@ -1218,7 +1277,7 @@ class Page:
                 )
             failed = False
         finally:
-            if pressed and not self.browser._connection.closed:
+            if pressed and not self.browser.connection.closed:
                 # Release normally too; cleanup must not replace a move's error.
                 with (
                     contextlib.suppress(Exception)  # noqa: AL010  # keep move error
@@ -1409,7 +1468,7 @@ class Page:
                 "Input.dispatchKeyEvent", {"type": "keyDown", **params, "text": text}
             )
         finally:
-            if not self.browser._connection.closed:
+            if not self.browser.connection.closed:
                 await cdp.send(
                     "Input.dispatchKeyEvent", {"type": "keyUp", **params}, timeout=2
                 )
@@ -1605,9 +1664,9 @@ class Page:
                 "pass allow_existing=True to explicitly close it."
             )
         await self.browser.cdp.send("Target.closeTarget", {"targetId": self.target_id})
-        self._invalidate(destroyed=True)
-        await self._stop_tasks()
-        self.browser._pages.pop(self.target_id, None)
+        self.invalidate(destroyed=True)
+        await self.stop_tasks()
+        self.browser.unregister_page(self.target_id)
 
     @override
     def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
