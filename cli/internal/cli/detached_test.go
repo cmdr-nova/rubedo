@@ -18,14 +18,22 @@ func TestAFailedStartStopsItsChild(t *testing.T) {
 	}
 	directory := t.TempDir()
 	stopped := filepath.Join(directory, "stopped")
-	script := `trap 'echo stopped > "$0"; exit 0' TERM; while :; do sleep 0.05; done`
-	// The start waits for readiness until its context ends; a short context
-	// stands in for webGrace.
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	armed := filepath.Join(directory, "armed")
+	script := `trap 'echo stopped > "$0"; exit 0' TERM; : > "$1"; while :; do sleep 0.05; done`
+	// The start waits for readiness until its context ends. Ending it stands
+	// in for webGrace, once the child can catch the signal: a loaded host can
+	// take longer to start the shell than any fixed wait.
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	neverReady := func(int) bool {
+		if _, err := os.Stat(armed); err == nil {
+			cancel()
+		}
+		return false
+	}
 	finished := make(chan error, 1)
 	go func() {
-		finished <- startExecutable(ctx, shell, []string{"-c", script, stopped}, nil, filepath.Join(directory, "log"), func(int) bool { return false })
+		finished <- startExecutable(ctx, shell, []string{"-c", script, stopped, armed}, nil, filepath.Join(directory, "log"), neverReady)
 	}()
 	select {
 	case err := <-finished:
