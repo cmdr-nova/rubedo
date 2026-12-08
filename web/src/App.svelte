@@ -264,6 +264,15 @@
     ArrowUp: 'up',
     ArrowDown: 'down',
   };
+  /** H, J, K and L with ⌥, by where the key is rather than what it types (⌥H types ˙ on a Mac). */
+  const VIM: Record<string, Direction | undefined> = {
+    KeyH: 'left',
+    KeyJ: 'down',
+    KeyK: 'up',
+    KeyL: 'right',
+  };
+  const towardOf = (event: KeyboardEvent) =>
+    TOWARD[event.key] ?? (event.altKey ? VIM[event.code] : undefined);
 
   /** `canvas`: only offered on a board with a canvas, which it works on. */
   const commands: (Omit<Item, 'kind' | 'key'> & {
@@ -840,9 +849,9 @@
     if (problem) say(problem);
   }
 
-  /** The layout keys: ⌥⇧ and ⌥⌃ with an arrow, ⌥/ and its letters, ⌥P and its arrow, ⌥G, ⌥F, Esc. True when the key was theirs. */
+  /** The layout keys: ⌥⇧ and ⌥⌃ with an arrow or H J K L, ⌥/ and its letters, ⌥P and its arrow, ⌥G, ⌥F, Esc. True when the key was theirs. */
   function layoutKey(event: KeyboardEvent): boolean {
-    const toward = TOWARD[event.key];
+    const toward = towardOf(event);
     if (event.key === 'Escape') {
       if (picks) picks = null;
       else if (arming) arming = false;
@@ -1031,7 +1040,7 @@
     if (layoutKey(event) || undoKey(event)) return event.preventDefault();
     if (event.metaKey || event.ctrlKey) return;
     if (event.altKey) {
-      const toward = TOWARD[event.key];
+      const toward = towardOf(event);
       if (toward) focusWindow(toward);
       else if (
         event.code === 'Equal' ||

@@ -517,8 +517,9 @@ Use these features and shortcuts across the web client:
   Move a little farther inside for a regular split, or into the middle for a
   tab. Moving a whole column keeps its width.
 - **Switch focus.** Hold Shift and roll the wheel down to focus the next column
-  or up for the previous one. Alt+Left and Alt+Right also focus neighbouring
-  windows. The view moves only far enough to show the selection.
+  or up for the previous one. Alt with an arrow, or with H, J, K, or L, focuses
+  the neighbouring window that way. Add Shift to move the window, or Ctrl to
+  swap it. The view moves only far enough to show the selection.
 - **Switch boards.** Hold Ctrl+Shift and roll the wheel down or up to switch
   boards.
 - **Hover focus.** Turn on **Focus on hover** in browser settings to select a

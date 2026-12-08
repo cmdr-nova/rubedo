@@ -1473,6 +1473,9 @@ window rather than the board. Ctrl+Shift with wheel down or up
 [steps through open boards](../web/src/lib/boards.svelte.ts), wrapping at both
 ends.
 
+Alt with H, J, K, or L matches the physical key, as the arrows do, for focus,
+move, and swap.
+
 The optional **Focus on hover** browser preference selects a tiled window when
 the mouse moves into it without revealing its column. Clicking the same tile
 still reveals it, editors keep typing focus, and moving the view under a
