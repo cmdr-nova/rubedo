@@ -99,7 +99,7 @@
       statix.enable = true;
       taplo = {
         enable = true;
-        excludes = ["manifest.toml" "**/manifest.toml"];
+        excludes = ["manifest.toml" "**/manifest.toml" "gomod2nix.toml" "**/gomod2nix.toml"];
       };
       xmllint = {
         enable = true;

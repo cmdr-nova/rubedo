@@ -1,7 +1,8 @@
 {
   lib,
   stdenv,
-  buildGo127Module,
+  go_1_27,
+  buildGoApplication,
   python315,
   makeBinaryWrapper,
   wl-clipboard,
@@ -25,13 +26,17 @@
     ];
   };
 in
-  buildGo127Module {
+  (buildGoApplication {
     pname = "albedo-client";
     version = "1.0.0";
     src = tuiSource;
+    pwd = ../../cli;
+    modules = ../../cli/gomod2nix.toml;
+    go = go_1_27;
     modRoot = "cli";
     subPackages = ["cmd/albedo" "cmd/albedo-acp" "cmd/albedo-server" "cmd/albedo-tui" "cmd/albedo-web"];
-    vendorHash = "sha256-larEUk74msXWkhLeeDTB+CkB7cUIQVJPLT/prFZyoV4=";
+    disableGoCache = true;
+    enableParallelBuilding = true;
     nativeBuildInputs = [python315 makeBinaryWrapper];
     ALBEDO_NO_BROWSER = "1";
     ALBEDO_TEST_DAEMON = "${daemon}/bin/albedo-daemon";
@@ -53,4 +58,10 @@ in
       mainProgram = "albedo";
       platforms = lib.platforms.unix;
     };
+  })
+  .overrideAttrs {
+    # buildGoApplication passes pwd and modules through to stdenv.mkDerivation;
+    # clear them so non-Go files under cli/ do not invalidate albedo-client.
+    pwd = null;
+    modules = null;
   }

@@ -2,6 +2,7 @@
   perSystem = {
     config,
     pkgs,
+    buildGoApplication,
     ...
   }: let
     chrome-headless-shell = pkgs.callPackage ./chrome-headless-shell.nix {};
@@ -11,7 +12,7 @@
     tg = pkgs.callPackage "${inputs.tg}/nix/tg.nix" {};
     daemon = config.packages.albedo-daemon;
     web = pkgs.callPackage ./web.nix {inherit irohWeb;};
-    mkTui = daemon: pkgs.callPackage ./tui.nix {inherit daemon;};
+    mkTui = daemon: pkgs.callPackage ./tui.nix {inherit buildGoApplication daemon;};
     tui = mkTui daemon;
     mkServer = daemon: tui:
       pkgs.symlinkJoin {
@@ -29,6 +30,21 @@
       baseDaemon = daemon;
       inherit (daemon) extensions;
     };
+    goModLockSrc = pkgs.lib.fileset.toSource {
+      root = ../..;
+      fileset = pkgs.lib.fileset.unions [
+        ../../cli/go.mod
+        ../../cli/gomod2nix.toml
+        ../../test/gomod2nix_lock.py
+      ];
+    };
+    goModLockCheck =
+      pkgs.runCommand "albedo-go-gomod2nix-lock" {
+        nativeBuildInputs = [pkgs.go_1_27 pkgs.python315];
+      } ''
+        python3 ${goModLockSrc}/test/gomod2nix_lock.py ${goModLockSrc}/cli
+        touch "$out"
+      '';
     goLintSrc = pkgs.lib.fileset.toSource {
       root = ../..;
       fileset = pkgs.lib.fileset.unions [
@@ -50,9 +66,11 @@
         export GOLANGCI_LINT_CACHE="$HOME/golangci-lint"
         export CGO_ENABLED=0
         export GOTOOLCHAIN=local
+        export GO_NO_VENDOR_CHECKS=1
+        export GOFLAGS="-mod=vendor"
         cp -r ${goLintSrc}/cli src
         chmod -R u+w src
-        ln -s ${tui.goModules} src/vendor
+        ln -s ${tui.vendorEnv} src/vendor
         cd src
         golangci-lint run ./internal/... ./cmd/... ./test/...
         go vet ./...
@@ -66,9 +84,11 @@
         export GOCACHE="$HOME/go-build"
         export CGO_ENABLED=0
         export GOTOOLCHAIN=local
+        export GO_NO_VENDOR_CHECKS=1
+        export GOFLAGS="-mod=vendor"
         cp -r ${goLintSrc}/cli src
         chmod -R u+w src
-        ln -s ${tui.goModules} src/vendor
+        ln -s ${tui.vendorEnv} src/vendor
         cd src
         findings=$(deadcode -test ./internal/... ./cmd/...)
         if [ -n "$findings" ]; then
@@ -90,6 +110,7 @@
         albedo-app = pkgs.callPackage ./albedo-app.nix {inherit albedo;};
       };
     checks = {
+      go-gomod2nix-lock = goModLockCheck;
       go-lint = goLintCheck;
       go-deadcode = goDeadcodeCheck;
     };

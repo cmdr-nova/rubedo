@@ -5,6 +5,7 @@ _: {
     pkgs,
     beamPackages,
     gleam,
+    gomod2nix,
     ...
   }: {
     devShells.default = pkgs.mkShell {
@@ -73,6 +74,7 @@ _: {
         ])
         ++ [
           gleam
+          gomod2nix
           beamPackages.erlang
           (beamPackages.rebar3WithPlugins {plugins = [beamPackages.pc];})
           config.packages.albedo-lint

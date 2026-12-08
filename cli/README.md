@@ -10,6 +10,10 @@ From `cli/`, build or install all five executables together with
 the same directory, because the `albedo` dispatcher looks beside its own
 executable when launching the others.
 
+When changing dependencies in `cli/go.mod` or `cli/go.sum`, regenerate
+[`cli/gomod2nix.toml`](gomod2nix.toml) inside `nix develop` with
+`gomod2nix generate --dir cli`.
+
 A missing executable exits with code 127, and an executable that cannot start
 exits with code 126. Help text uses the command name you invoked, such as
 `albedo web` or `albedo-web`.

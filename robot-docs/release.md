@@ -85,9 +85,11 @@ under `libexec/albedo`, and seals the shipment after fixup. The
 triggers an activation restart of the gateway.
 
 [The lint module](../tools/lint/package.nix) selects its own executable
-shipment. The public `default`, `albedo`, `albedo-server`, `daemon`, client, and
-web outputs retain their names, and [default.nix](../default.nix) exposes the
-same flake outputs through flake-compat.
+shipment. [The client package](../nix/packages/tui.nix) builds the Go
+executables with `gomod2nix` from [cli/gomod2nix.toml](../cli/gomod2nix.toml).
+The public `default`, `albedo`, `albedo-server`, `daemon`, client, and web
+outputs retain their names, and [default.nix](../default.nix) exposes the same
+flake outputs through flake-compat.
 
 [The Nix workflow](../.tangled/workflows/nix.yml) evaluates every system and the
 compatibility entrypoint, runs package checks, and builds Albedo, lint, and

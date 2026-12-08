@@ -265,7 +265,8 @@ groups:
 
 - `hygiene` checks formatting, lint, dead code, lockfiles, and documentation
   links: `format` (treefmt), `docs-links`, `python-type-lint`,
-  `python-dead-code`, `uv-lock`, `gleam-lint`, `go-lint`, and `go-deadcode`.
+  `python-dead-code`, `uv-lock`, `gomod2nix-lock`, `gleam-lint`, `go-lint`, and
+  `go-deadcode`.
 - `compliance` checks the code against its contracts and policies:
   `python-types` (ty), `python-layers` (import-linter), `property-wrappers`,
   `marmot` (bindings against fresh production storage), `packages` (each
