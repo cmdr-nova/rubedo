@@ -42,6 +42,13 @@ def run_kit(version: int) -> None:
         subprocess.run(
             [
                 "acp-tck",
+                # The kit waits a tenth of this, from 0.5 to 2 seconds, after
+                # each probe to conclude that nothing more is coming. The
+                # default 30 seconds made those waits most of a 220-second
+                # run; every turn here answers in well under 5 seconds, even
+                # under test/manual/stress.py, with the same passes and skips.
+                "--timeout",
+                "5",
                 "--protocol-version",
                 str(version),
                 "--cancel-prompt",
