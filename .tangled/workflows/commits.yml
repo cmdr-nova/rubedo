@@ -1,0 +1,33 @@
+# Enforces Conventional Commits on new commits via cocogitto.
+when:
+  - event: ['push', 'pull_request']
+    branch: ['main']
+  - event: ['manual']
+
+engine: microvm
+image: nixos
+
+environment:
+  # The runner's only cache is its local proxy (127.0.0.1:10500). When it cuts a
+  # download short ("Transferred a partial file", "Requested range was not
+  # delivered"), Nix moves on to the next cache instead of failing the build.
+  NIX_CONFIG: |
+    experimental-features = nix-command flakes
+    extra-substituters = https://cache.nixos.org
+    extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+
+steps:
+  - name: check commit messages
+    command: |
+      # cocogitto 7.0 panics in `cog verify` when git user.name or user.email is unset.
+      git config user.name >/dev/null || git config user.name "tangled-ci[bot]"
+      git config user.email >/dev/null || git config user.email "tangled-ci[bot]@users.noreply.tangled.org"
+
+      head_sha="${TANGLED_SHA:-$(git rev-parse HEAD)}"
+      if git show-ref --verify --quiet refs/remotes/origin/main \
+        && base_sha=$(git merge-base origin/main "$head_sha") \
+        && [ "$base_sha" != "$head_sha" ]; then
+        nix shell --inputs-from . nixpkgs#cocogitto -c cog check "${base_sha}..${head_sha}"
+      else
+        git log -1 --format=%B "$head_sha" | nix shell --inputs-from . nixpkgs#cocogitto -c cog verify --file -
+      fi

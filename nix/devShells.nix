@@ -52,6 +52,7 @@ _: {
               mkdir -p $out/bin
               ln -s ${acpTck}/bin/acp-tck $out/bin/acp-tck
             '')
+          cocogitto
           # Its executable only, for the same reason.
           (runCommand "pre-commit-bin" {} ''
             mkdir -p $out/bin

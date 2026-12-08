@@ -41,3 +41,8 @@ repos:
         language: system
         pass_filenames: false
         files: ^(python/.*\.py$|packages/albedo_file/priv/contained_read\.py$|scripts/api-reference\.py$|test/(lint_types|type_lint_scopes)\.py$)
+      - id: conventional-commits
+        name: Conventional Commits
+        entry: cog verify --file
+        language: system
+        stages: [commit-msg]
