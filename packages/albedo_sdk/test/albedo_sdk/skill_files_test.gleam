@@ -227,7 +227,10 @@ type Op {
   EditBody(String)
   /// Rewrite SKILL.md in place with this description.
   EditDescription(String)
-  /// Write a new SKILL.md beside the old one and rename it over it.
+  /// Write a new SKILL.md beside the old one and rename it over it. The old
+  /// file is kept elsewhere, so the new one cannot get its inode back: a file
+  /// system such as tmpfs hands a freed inode number to the next new file, and
+  /// an identity made of inodes cannot tell those two apart.
   ReplaceFile
   /// Point the installed link at a fresh copy of the skill's directory.
   Relink
@@ -276,7 +279,7 @@ pub fn a_selected_skill_needs_a_reload_only_when_its_files_change_test_() -> alb
   lay(copy(0), model)
   symlink(copy(0), link)
   let _ =
-    list.fold(ops, #(model, scan(workspace, ""), 0), fn(state, op) {
+    list.index_fold(ops, #(model, scan(workspace, ""), 0), fn(state, op, index) {
       let #(model, found, copies) = state
       let current = copy(copies)
       let #(model, found, copies) = case op {
@@ -295,6 +298,11 @@ pub fn a_selected_skill_needs_a_reload_only_when_its_files_change_test_() -> alb
             write(
               current <> "/SKILL.md.new",
               skill_text(Some("pinned"), model.description, model.body),
+            )
+          let assert Ok(Nil) =
+            albedo_file.move(
+              current <> "/SKILL.md",
+              base <> "/replaced-" <> int.to_string(index),
             )
           let assert Ok(Nil) = albedo_file.move(fresh, current <> "/SKILL.md")
           #(Model(..model, same_files: False), found, copies)
