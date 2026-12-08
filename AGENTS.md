@@ -263,7 +263,7 @@ Use these directories and modules to locate subsystem implementations:
   validation, and development tools.
 
 Use the [wiki index](robot-docs/README.md) for detailed subsystem pages.
-Repo-local design, TUI, test, and Tangled skills live under
+Repo-local design, test, and Tangled skills live under
 [.agents/skills](.agents/skills). Shipped model skills live under
 [apps/albedo/priv/skills](apps/albedo/priv/skills). Preserve the patch notes
 under vendored dependencies when changing them.

@@ -109,6 +109,60 @@ plain Enter for Shift+Enter, the prompt must show whether a choice is global or
 session-only before acceptance. If an action cannot succeed, explain the reason
 instead of asking a question that can only fail.
 
+## Follow the Bubble Tea rules
+
+The update path owns UI state. Commands do I/O and return typed results, and
+rendering only describes the current state. A command captures its inputs before
+it returns and never reads the live model. When you forward a message to a
+component, keep both the model and the command it returns.
+
+Route a key to the first owner that wants it: application controls, then the
+open modal, then the focused input, then the screen's navigation keys. Printable
+keys belong to a focused input, so typing `q` or `j` in a filter must not quit
+or move. A modal consumes the key that closes it, so that key does not also act
+on the row underneath.
+
+Bump a request's generation when the user's intent changes, such as a new
+filter, not only when the next request starts. Otherwise an old reply can land
+during a debounce. Give every timer, subscription, and stream an owner and a
+stop condition. Re-arm a one-shot subscription once, and stop when its channel
+closes.
+
+Measure text in terminal cells with `ansi.StringWidth` or `lipgloss.Width`,
+never `len` or a rune count, because styled text, wide characters, and emoji
+differ. In Lip Gloss v2, `Style.Width(n)` sets the whole block, padding and
+border included. Do not subtract the frame again. Handle a zero-size first
+resize and very small terminals without panicking.
+
+Split panes with Bloom's `flex.Split`, as the
+[page layout](../cli/internal/terminalui/layout.go) does, and translate pointer
+coordinates through the same rectangles you drew. The
+[client](../cli/internal/terminalclient/client.go) keeps its entrance transition
+in an `anim.Presence` and reads `Progress()` while drawing.
+
+Run an interactive child process, such as an editor or sign-in, through
+`tea.Exec` or `tea.ExecProcess` so the two programs never read the terminal at
+the same time. Keep expensive Markdown and highlighting out of the render path
+unless it is cached, and key the cache by content, width, and theme.
+
+## Know the patched dependencies
+
+The client builds against local copies of three dependencies, wired up by
+`replace` lines in [go.mod](../cli/go.mod). Each patch file explains its changes
+and how to apply them to a new release.
+
+- [Bubble Tea](../cli/third_party/bubbletea.patch) keeps only the on-screen rows
+  of a tall frame, and delivers an `Exec` result before any later key, so a key
+  typed as an editor closes cannot act on the old state.
+- [Ultraviolet](../cli/third_party/ultraviolet.patch) shrinks a cell from 112 to
+  40 bytes by holding style and link by pointer. Compare cells with
+  `Cell.Equal`, not `==`.
+- [Chroma](../cli/third_party/chroma.patch) builds lexers and styles on first
+  use instead of at startup.
+
+Read the version from `go.mod` before using a Charm API, and do not mix v1
+examples into this v2 code. Do not upgrade a Charm module as incidental cleanup.
+
 ## Check the screen
 
 Register relevant states in the
