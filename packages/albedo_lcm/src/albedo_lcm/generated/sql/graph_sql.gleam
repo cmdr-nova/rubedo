@@ -24,6 +24,12 @@ pub type NodeRow {
 }
 
 /// Shared return type for queries in this directory:
+///   src/albedo_lcm/graph/sql/list_row_starts.sql
+pub type StartRow {
+  StartRow(session: String, first_seq: Int)
+}
+
+/// Shared return type for queries in this directory:
 ///   src/albedo_lcm/graph/sql/fork_nodes.sql
 ///   src/albedo_lcm/graph/sql/frontier.sql
 pub type VoicedNodeRow {
@@ -56,6 +62,12 @@ fn node_row_decoder() -> decode.Decoder(NodeRow) {
     cut_off:,
     written_by:,
   ))
+}
+
+fn start_row_decoder() -> decode.Decoder(StartRow) {
+  use session <- decode.field(0, decode.string)
+  use first_seq <- decode.field(1, decode.int)
+  decode.success(StartRow(session:, first_seq:))
 }
 
 fn voiced_node_row_decoder() -> decode.Decoder(VoicedNodeRow) {
@@ -521,6 +533,18 @@ pub fn list_pending(
   )
 }
 
+/// Generated from src/albedo_lcm/graph/sql/list_row_starts.sql
+pub fn list_row_starts(
+  db db: sqlight.Connection,
+) -> Result(List(StartRow), String) {
+  albedo_sqlite.rows(
+    "SELECT DISTINCT session, first_seq FROM lcm_compaction_node UNION SELECT DISTINCT session, first_seq FROM lcm_pending_memory ORDER BY session, first_seq",
+    on: db,
+    with: [],
+    expecting: start_row_decoder(),
+  )
+}
+
 /// Generated from src/albedo_lcm/graph/sql/parent_session.sql
 pub fn parent_session(
   db db: sqlight.Connection,
@@ -582,6 +606,36 @@ pub fn reform_node(
       sqlight.text(session),
       sqlight.int(id),
     ],
+  )
+}
+
+/// Generated from src/albedo_lcm/graph/sql/repair_node_first_seq.sql
+pub fn repair_node_first_seq(
+  db db: sqlight.Connection,
+  next_seq next_seq: Int,
+  session session: String,
+  old_seq old_seq: Int,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "UPDATE lcm_compaction_node SET first_seq = @next_seq WHERE session = @session AND first_seq = @old_seq AND last_seq >= @next_seq RETURNING id",
+    on: db,
+    with: [sqlight.int(next_seq), sqlight.text(session), sqlight.int(old_seq)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_lcm/graph/sql/repair_pending_first_seq.sql
+pub fn repair_pending_first_seq(
+  db db: sqlight.Connection,
+  next_seq next_seq: Int,
+  session session: String,
+  old_seq old_seq: Int,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "UPDATE lcm_pending_memory SET first_seq = @next_seq WHERE session = @session AND first_seq = @old_seq AND last_seq >= @next_seq RETURNING id",
+    on: db,
+    with: [sqlight.int(next_seq), sqlight.text(session), sqlight.int(old_seq)],
+    expecting: decode.field(0, decode.int, decode.success),
   )
 }
 

@@ -6,6 +6,7 @@ import albedo_lcm as lcm
 import albedo_lcm/graph
 import albedo_sdk/compaction
 import albedo_sdk/extension
+import albedo_sdk/migration
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -32,6 +33,18 @@ pub fn extension() -> extension.Extension {
       // history here, once, whichever strategy is installed.
       extension.FollowPlugin(graph.follow),
       extension.CleanPlugin(graph.forget_session),
+      extension.MigrationPlugin(
+        extension.DataMigration(
+          "lcm_row_references",
+          migration.Additive,
+          fn(context) {
+            graph.repair_row_references(
+              context.storage,
+              context.transcript_seq_from,
+            )
+          },
+        ),
+      ),
     ],
     extension.storage_initialise(graph.initialise),
     tables: graph.tables,

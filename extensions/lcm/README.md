@@ -10,11 +10,11 @@ and `"lcm-memory"` summary retrieval over a shared hierarchical DAG built on
   compaction strategy (`CompactionPlugin` and a `FeaturePlugin` referencing
   `lcm-memory`'s owner).
 - `"lcm-memory"` ([`memory.gleam`](src/albedo_ext_lcm/memory.gleam), on by
-  default) has no extension dependencies (`requires: []`), owns no extension
-  tables (`tables: []`, because graph tables belong to `albedo_lcm`), and
-  declares no capabilities (`uses: []`). It registers `TransferPlugin`,
-  `ToolPlugin` (`lcm.list`, `lcm.grep`, `lcm.describe`, `lcm.expand`),
-  `FollowPlugin`, `CleanPlugin`, and schema initialization.
+  default) has no extension dependencies (`requires: []`), owns the shared graph
+  tables (`graph.tables`), and declares no capabilities (`uses: []`). It
+  registers `TransferPlugin`, `ToolPlugin` (`lcm.list`, `lcm.grep`,
+  `lcm.describe`, `lcm.expand`), `FollowPlugin`, `CleanPlugin`,
+  `MigrationPlugin` (`lcm_row_references`, additive), and schema initialization.
 
 ## Graph, retrieval, and lifecycle
 
@@ -24,6 +24,18 @@ under `"lcm-memory"`'s storage handle through `FeaturePlugin`. `"lcm-memory"`
 follows forks and rewinds regardless of active strategy, copying contained
 frontier nodes on fork and restoring complete children when rewinding past a
 node. Deleting a session removes its graph.
+
+Transcript sequences are shared by every session, so a range's first row is
+never computed as "the previous row plus one". `graph.save_leaves` and
+`graph.save_pending` validate both endpoints inside the write transaction and
+refuse an inverted range or one whose first or last row is not the session's
+own; `graph.publish` and `graph.save_parent` reload stored rows for the session
+inside the write transaction and normalize any live-imported legacy foreign
+start within `last_seq`. A fork or rewind moves an older range's foreign first
+row to the session's next own row instead of failing, and the additive
+`lcm_row_references` data migration applies the same repair to stored rows at
+startup through `lcm-memory`'s approved
+`DataMigrationContext.transcript_seq_from` grant.
 
 [`graph.gleam`](../../packages/albedo_lcm/src/albedo_lcm/graph.gleam) implements
 `lcm.grep` in Gleam across summary pages to find the first frontier node

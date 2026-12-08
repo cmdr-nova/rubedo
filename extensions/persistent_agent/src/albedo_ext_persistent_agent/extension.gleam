@@ -472,7 +472,7 @@ fn fold_rows(
     Error(_) -> Ok(False)
     Ok(last) -> {
       use pending <- result.try(graph.pending(context.storage, context.session))
-      let chain = chained(pending, covered, last.source.seq)
+      let chain = chained(pending, covered, foldable, last.source.seq)
       let chain_end =
         list.last(chain)
         |> result.map(fn(memory) { memory.last_seq })
@@ -545,17 +545,26 @@ fn publish(
 }
 
 /// The pending memories that follow `after` without a gap and start by
-/// `last`, oldest first.
-fn chained(
+/// `last`, oldest first. A memory follows when it starts at the session's
+/// next row of `rows` (or in the foreign-row gap immediately before it, for a
+/// legacy memory imported live from an older daemon): other sessions write
+/// between a session's rows, so the next row is not always `after + 1`.
+@internal
+pub fn chained(
   pending: List(graph.Pending),
   after: Int,
+  rows: List(transcript.SourcedEntry),
   last: Int,
 ) -> List(graph.Pending) {
-  case pending {
-    [memory, ..rest]
-      if memory.first_seq == after + 1 && memory.first_seq <= last
-    -> [memory, ..chained(rest, memory.last_seq, last)]
-    _ -> []
+  let remaining = list.drop_while(rows, fn(row) { row.source.seq <= after })
+  case pending, remaining {
+    [memory, ..rest], [row, ..]
+      if memory.first_seq > after
+      && memory.first_seq <= row.source.seq
+      && row.source.seq <= memory.last_seq
+      && row.source.seq <= last
+    -> [memory, ..chained(rest, memory.last_seq, remaining, last)]
+    _, _ -> []
   }
 }
 
@@ -1069,11 +1078,12 @@ fn form(
             recent_memories(list.map(pending, fn(memory) { memory.summary })),
             policy,
           )
+          |> option.map(fn(request) { #(first.source.seq, request) })
         }
         _, _ -> Ok(None)
       })
       case request {
-        Some(request) -> {
+        Some(#(from, request)) -> {
           use answer <- result.try(handle.call(request, call.prefix))
           use memory <- result.try(answer.text)
           let through =
@@ -1083,7 +1093,9 @@ fn form(
           graph.save_pending(
             former.storage,
             former.session,
-            after + 1,
+            // Other sessions write rows between this one's, so `after + 1`
+            // may be a row of another session.
+            from,
             through,
             memory.text,
             memory.cut_off,

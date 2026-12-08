@@ -10,8 +10,11 @@ import albedo_sdk/core_tables
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sqlite
+import gleam/dict
 import gleam/dynamic
+import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleeunit
 import sqlight
 
@@ -227,5 +230,157 @@ pub fn graph_forget_session_and_saved_in_test() -> Nil {
   let assert Ok(bare) = sqlight.open(":memory:")
   assert graph.forget_session(bare, "s1") == Ok(Nil)
   let _ = albedo_sqlite.close(bare)
+  Nil
+}
+
+pub fn repair_row_references_moves_foreign_starts_once_and_preserves_bounds_test() -> Nil {
+  let ledger = stub_store()
+  let caller = storage.new(ledger, "lcm-memory", graph.tables)
+  // A non-owner extension is refused even when granted graph.owner().
+  let feature_caller =
+    storage.new(ledger, "persistent-agent", [])
+    |> storage.grant([graph.owner()])
+  // Missing tables report 0 without error.
+  let lookup = fn(_db, session, seq) {
+    let owned =
+      dict.from_list([
+        #("mine", [10, 11, 14, 15]),
+        #("other", [1, 12, 13]),
+      ])
+    let seqs = dict.get(owned, session) |> result.unwrap([])
+    Ok(list.find(seqs, fn(row) { row >= seq }) |> option.from_result)
+  }
+  assert case graph.repair_row_references(feature_caller, lookup) {
+    Error(_) -> True
+    Ok(_) -> False
+  }
+  assert graph.repair_row_references(caller, lookup) == Ok(0)
+
+  let assert Ok(Nil) = graph.initialise(caller)
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      let assert Ok(_) =
+        graph_sql.insert_node(
+          db:,
+          session: "mine",
+          depth: 0,
+          first_seq: 10,
+          last_seq: 11,
+          summary: "already-own",
+          cut_off: 0,
+          written_by: None,
+          voice: "memory",
+        )
+      let assert Ok(_) =
+        graph_sql.insert_node(
+          db:,
+          session: "mine",
+          depth: 0,
+          first_seq: 12,
+          last_seq: 14,
+          summary: "foreign-leaf",
+          cut_off: 0,
+          written_by: None,
+          voice: "memory",
+        )
+      let assert Ok(_) =
+        graph_sql.insert_node(
+          db:,
+          session: "mine",
+          depth: 1,
+          first_seq: 12,
+          last_seq: 15,
+          summary: "foreign-parent",
+          cut_off: 0,
+          written_by: None,
+          voice: "memory",
+        )
+      // No later own row at all: stays put.
+      let assert Ok(_) =
+        graph_sql.insert_node(
+          db:,
+          session: "mine",
+          depth: 0,
+          first_seq: 16,
+          last_seq: 16,
+          summary: "past-end",
+          cut_off: 0,
+          written_by: None,
+          voice: "memory",
+        )
+      // Next own row (14) exceeds last_seq (13): stays put so last_seq >= first_seq holds.
+      let assert Ok(Nil) =
+        graph_sql.insert_pending(
+          db:,
+          session: "mine",
+          first_seq: 12,
+          last_seq: 13,
+          summary: "unbounded-foreign",
+          cut_off: 0,
+          written_by: None,
+        )
+      // First memory of a non-first session started at 1: moves to 10.
+      let assert Ok(Nil) =
+        graph_sql.insert_pending(
+          db:,
+          session: "mine",
+          first_seq: 1,
+          last_seq: 11,
+          summary: "started-at-one",
+          cut_off: 0,
+          written_by: None,
+        )
+      let assert Ok(Nil) =
+        graph_sql.insert_pending(
+          db:,
+          session: "mine",
+          first_seq: 12,
+          last_seq: 15,
+          summary: "foreign-pending",
+          cut_off: 0,
+          written_by: None,
+        )
+      let assert Ok(Nil) =
+        graph_sql.insert_pending(
+          db:,
+          session: "mine",
+          first_seq: 14,
+          last_seq: 15,
+          summary: "own-pending",
+          cut_off: 0,
+          written_by: None,
+        )
+      Ok(Nil)
+    })
+
+  // 2 nodes (12->14) + 2 pending (1->10, 12->14) = 4 repaired; past-end and unbounded-foreign stay put.
+  assert graph.repair_row_references(caller, lookup) == Ok(4)
+  assert graph.repair_row_references(caller, lookup) == Ok(0)
+
+  let assert Ok(nodes) =
+    store.query(ledger, graph_sql.list_nodes(
+      _,
+      session: "mine",
+      page_limit: 20,
+      page_offset: 0,
+    ))
+  assert list.map(nodes, fn(row) { #(row.summary, row.first_seq, row.last_seq) })
+    == [
+      #("already-own", 10, 11),
+      #("foreign-leaf", 14, 14),
+      #("foreign-parent", 14, 15),
+      #("past-end", 16, 16),
+    ]
+  let assert Ok(pending) = graph.pending(caller, "mine")
+  assert list.map(pending, fn(row) {
+      #(row.summary, row.first_seq, row.last_seq)
+    })
+    == [
+      #("started-at-one", 10, 11),
+      #("unbounded-foreign", 12, 13),
+      #("foreign-pending", 14, 15),
+      #("own-pending", 14, 15),
+    ]
+  assert store.close(ledger) == Ok(Nil)
   Nil
 }

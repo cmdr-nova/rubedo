@@ -265,6 +265,7 @@ pub const session_functions = [
   #("albedo_sdk/history", "conversation_page", History),
   #("albedo_sdk/history", "uploaded_image", History),
   #("albedo_sdk/history", "seqs", History),
+  #("albedo_sdk/history", "seqs_in", History),
   #("albedo_sdk/history", "spans", History),
   #("albedo_sdk/history", "context_use", History),
   #("albedo_sdk/search", "newest", History),

@@ -795,6 +795,52 @@ pub fn extension_migrate_gates_session_choice_renames_test() -> Nil {
       worktree.no_origins(),
       "/tmp/backup",
     )
+
+  // Only approved extensions may use DataMigrationContext.transcript_seq_from.
+  let lookup_ext = fn(ext_name, migration_name) {
+    extension.Extension(
+      ext_name,
+      ext_name,
+      [],
+      [
+        extension.MigrationPlugin(
+          extension.DataMigration(
+            migration_name,
+            migration.Additive,
+            fn(ctx: extension.DataMigrationContext) {
+              use found <- result.map(
+                storage.reading(ctx.storage, ctx.transcript_seq_from(_, "s1", 1)),
+              )
+              case found {
+                Some(seq) -> seq
+                None -> 0
+              }
+            },
+          ),
+        ),
+      ],
+      extension.no_initialise,
+      tables: [],
+      uses: [],
+    )
+  }
+  let assert Error(_) =
+    extension.migrate(
+      [lookup_ext("unapproved", "unapproved-lookup")],
+      ledger,
+      "/tmp",
+      worktree.no_origins(),
+      "/tmp/backup",
+    )
+  // For an approved extension, the callback reaches core's transcript.seqs.
+  let assert Error("unused") =
+    extension.migrate(
+      [lookup_ext("lcm-memory", "lcm-lookup")],
+      ledger,
+      "/tmp",
+      worktree.no_origins(),
+      "/tmp/backup",
+    )
   assert store.close(ledger) == Ok(Nil)
 }
 

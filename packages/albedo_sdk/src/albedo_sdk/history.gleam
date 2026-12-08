@@ -197,6 +197,19 @@ pub fn seqs(
   storage.reading(ledger, transcript_of(ledger).seqs(_, session, after, limit))
 }
 
+/// `seqs`, run on an existing connection so callers can verify transcript row
+/// ownership inside the same transaction as their own writes.
+pub fn seqs_in(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+  session: String,
+  after: Int,
+  limit: Int,
+) -> Result(List(Int), String) {
+  use _ <- result.try(permitted(ledger, "seqs_in", session))
+  transcript_of(ledger).seqs(db, session, after, limit)
+}
+
 /// Read attributed conversation text through the captured upper boundary.
 /// `after` is exclusive. Resume at the returned page's `through`, even when
 /// it only examined tool calls, internal notes or unattributed legacy rows.

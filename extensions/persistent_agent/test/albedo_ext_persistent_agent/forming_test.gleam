@@ -1,9 +1,14 @@
 //// An in-band memory obeys the session's compaction policy and the turn's
 //// output limit, as a summary the fold writes from rows does.
 
+import albedo_ext_persistent_agent/extension
 import albedo_ext_persistent_agent/forming
+import albedo_lcm/graph
+import albedo_model as types
 import albedo_property
 import albedo_sdk/compaction_prompt.{Augment, Policy, ReplaceSystem}
+import albedo_sdk/transcript
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import qcheck
@@ -41,4 +46,77 @@ pub fn a_memory_follows_the_policy_and_the_turns_output_limit_test() -> Nil {
     Some(sent) -> cap <= sent && { cap == limit || cap == sent }
     None -> cap == limit
   }
+}
+
+/// Pending memories chain across gaps left by other sessions writing between
+/// this session's transcript rows, and stop at the first gap within this
+/// session's own rows or once a memory starts past `last`.
+pub fn chained_follows_sessions_own_rows_across_foreign_gaps_test() -> Nil {
+  let gaps = qcheck.fixed_length_list_from(qcheck.bounded_int(1, 5), 6)
+  let split = qcheck.bounded_int(1, 5)
+  let break_second = qcheck.bool()
+  let last_index = qcheck.bounded_int(0, 5)
+  use #(gaps, split, break_second, last_index) <- albedo_property.run(
+    200,
+    qcheck.tuple4(gaps, split, break_second, last_index),
+  )
+  let #(_, seqs) =
+    list.map_fold(gaps, 0, fn(prev, gap) {
+      let seq = prev + gap
+      #(seq, seq)
+    })
+  let rows =
+    list.map(seqs, fn(seq) {
+      transcript.SourcedEntry(
+        source: transcript.SourceRef(session: "s", seq:),
+        entry: transcript.Entry(
+          input: types.User("m"),
+          timestamp: None,
+          provider: None,
+          thought_ms: None,
+          source: None,
+          phase: None,
+          stamped: False,
+        ),
+      )
+    })
+  let assert Ok(first_seq) = list.first(seqs)
+  let assert Ok(split_end) = list.drop(seqs, split - 1) |> list.first
+  let assert Ok(second_start) = list.drop(seqs, split) |> list.first
+  let assert Ok(final_seq) = list.last(seqs)
+  let assert Ok(last) = list.drop(seqs, last_index) |> list.first
+  // A live-imported legacy memory may start at `after + 1` in the foreign gap
+  // immediately before the session's next row (`first_seq`), while a start
+  // past `second_start` skips an own row and must break the chain.
+  let legacy_first = case first_seq > 1 {
+    True -> 1
+    False -> first_seq
+  }
+  let second_first = case break_second {
+    True -> second_start + 1
+    False -> second_start
+  }
+  let m1 = graph.Pending(1, first_seq, split_end, "one", False, None)
+  let m1_legacy = graph.Pending(1, legacy_first, split_end, "one", False, None)
+  let m2 = graph.Pending(2, second_first, final_seq, "two", False, None)
+  let got = extension.chained([m1, m2], 0, rows, last)
+  let got_legacy = extension.chained([m1_legacy, m2], 0, rows, last)
+  let expected = case first_seq <= last {
+    False -> []
+    True ->
+      case !break_second && second_start <= last {
+        True -> [m1, m2]
+        False -> [m1]
+      }
+  }
+  let expected_legacy = case first_seq <= last {
+    False -> []
+    True ->
+      case !break_second && second_start <= last {
+        True -> [m1_legacy, m2]
+        False -> [m1_legacy]
+      }
+  }
+  assert got == expected
+  assert got_legacy == expected_legacy
 }

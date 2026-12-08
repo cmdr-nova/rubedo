@@ -958,6 +958,12 @@ pub type DataMigrationContext {
     backup: String,
     origins: worktree.Origins,
     rename_migrated_choices: fn() -> Result(Int, String),
+    /// The first transcript sequence of `session` at or after `seq`, or `None`
+    /// when `session` has none. Runs on the caller's connection so a migration
+    /// can check row ownership in its own transaction without naming core's
+    /// `transcript` table or holding runtime `History` authority.
+    transcript_seq_from: fn(sqlight.Connection, String, Int) ->
+      Result(Option(Int), String),
   )
 }
 
@@ -2156,6 +2162,8 @@ pub fn conflict(selected: List(Extension)) -> Option(String) {
 
 const approved_choice_renames = [#("lcm", "coding-lcm")]
 
+const approved_transcript_seq_lookups = ["lcm-memory"]
+
 /// Installed extensions' data upgrades, in registry/plugin order, not session
 /// selection order. Each migration owns its markers and transaction boundaries.
 pub fn migrate(
@@ -2184,12 +2192,35 @@ pub fn migrate(
                 )
               }
             }
+            let transcript_seq_from = case
+              list.contains(approved_transcript_seq_lookups, extension.name)
+            {
+              True -> {
+                let transcript = storage.core(storage.host(ledger)).transcript
+                fn(db, session, seq) {
+                  use found <- result.map(transcript.seqs(
+                    db,
+                    session,
+                    seq - 1,
+                    1,
+                  ))
+                  list.first(found) |> option.from_result
+                }
+              }
+              False -> fn(_db, _session, _seq) {
+                Error(
+                  extension.name
+                  <> " has no approved transcript sequence lookup",
+                )
+              }
+            }
             run(DataMigrationContext(
               storage_of(extension, ledger),
               home,
               backup,
               origins,
               rename_migrated_choices,
+              transcript_seq_from,
             ))
           }),
         )

@@ -41,6 +41,7 @@ import albedo_sdk/hook
 import albedo_sdk/host
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/peers
+import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dict
@@ -251,10 +252,24 @@ pub fn compaction_owners_clean_deleted_sessions_with_foreign_keys_test() -> Nil 
           ledger,
           "forgotten",
         )
+      let assert Ok(_) =
+        conversation.commit(
+          ledger,
+          "forgotten",
+          [
+            types.User("a"),
+            types.Assistant("b"),
+            types.User("c"),
+            types.Assistant("d"),
+          ],
+          session_info.Idle,
+        )
+      let assert Ok([a, b, c, d]) =
+        conversation.load_sources(ledger, "forgotten")
       let assert Ok(Nil) =
         graph.save_leaves(graph_storage, "forgotten", [
-          graph.Leaf(1, 2, "first", False, None),
-          graph.Leaf(3, 4, "second", False, None),
+          graph.Leaf(a.source.seq, b.source.seq, "first", False, None),
+          graph.Leaf(c.source.seq, d.source.seq, "second", False, None),
         ])
       let assert Ok(children) = graph.frontier(graph_storage, "forgotten")
       let assert Ok(_) =

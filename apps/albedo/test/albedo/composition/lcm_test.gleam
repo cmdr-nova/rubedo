@@ -254,10 +254,251 @@ pub fn lcm_fork_keeps_pending_memories_inside_the_checkpoint_test() -> Nil {
   runtime.stop(host)
 }
 
+/// Transcript sequences are shared by every session, so another session's row
+/// can sit between two of this one's. A memory that starts at "the row after
+/// the last covered" then starts on a row that is not this session's, and no
+/// fork or rewind could map it. The graph refuses to save such a range, and
+/// a graph an older version saved still forks, the start moving to the
+/// session's own next row.
+pub fn a_range_must_start_and_end_on_the_sessions_own_rows_test() -> Nil {
+  let #(host, _) = host(2000)
+  let ledger = runtime.ledger(host)
+  save(host, [types.User("first"), types.Assistant("one")])
+  // Another session writes between this one's rows.
+  let assert Ok(_) = conversation.create(ledger, other_session())
+  let assert Ok(_) =
+    conversation.commit_from(
+      ledger,
+      "other",
+      [types.User("elsewhere")],
+      session_info.Idle,
+      Some("provider"),
+    )
+  save(host, [types.User("second"), types.Assistant("two")])
+  let assert Ok([first, second, third, fourth]) =
+    conversation.load_sources(ledger, "lcm-test")
+  let foreign = second.source.seq + 1
+  should.be_true(foreign < third.source.seq)
+  let lcm = lcm_storage(ledger)
+
+  // The guard refuses a foreign start, a foreign end, or an inverted range.
+  graph.save_pending(
+    lcm,
+    "lcm-test",
+    foreign,
+    fourth.source.seq,
+    "x",
+    False,
+    None,
+  )
+  |> should.be_error
+  graph.save_pending(
+    lcm,
+    "lcm-test",
+    fourth.source.seq,
+    first.source.seq,
+    "inverted",
+    False,
+    None,
+  )
+  |> should.be_error
+  graph.save_leaves(lcm, "lcm-test", [
+    graph.Leaf(first.source.seq, foreign, "x", False, None),
+  ])
+  |> should.be_error
+  graph.save_leaves(lcm, "lcm-test", [
+    graph.Leaf(fourth.source.seq, first.source.seq, "inverted", False, None),
+  ])
+  |> should.be_error
+  graph.pending(lcm, "lcm-test") |> should.equal(Ok([]))
+
+  // What an older version saved: a node and a pending memory starting on the
+  // foreign row.
+  let assert Ok(_) =
+    store.query(ledger, fn(db) {
+      use _ <- result.try(
+        albedo_sqlite.run(
+          "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary) VALUES('lcm-test',0,?1,?2,'old-node')",
+          on: db,
+          with: [sqlight.int(foreign), sqlight.int(third.source.seq)],
+        ),
+      )
+      albedo_sqlite.run(
+        "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary) VALUES('lcm-test',?1,?2,'old'),('lcm-test',?3,?3,'ok')",
+        on: db,
+        with: [
+          sqlight.int(foreign),
+          sqlight.int(fourth.source.seq),
+          sqlight.int(first.source.seq),
+        ],
+      )
+    })
+  let followers = runtime.followers(host)
+  let assert Ok(_) =
+    history.fork(ledger, followers, "lcm-test", "branch", fourth.source.seq)
+  let assert Ok([_, _, branch_third, _]) =
+    conversation.load_sources(ledger, "branch")
+  let assert Ok([branch_node]) = graph.frontier(lcm, "branch")
+  #(branch_node.summary, branch_node.first_seq)
+  |> should.equal(#("old-node", branch_third.source.seq))
+  let assert Ok(copied) = graph.pending(lcm, "branch")
+  list.map(copied, fn(memory) { #(memory.summary, memory.first_seq) })
+  |> list.contains(#("old", branch_third.source.seq))
+  |> should.be_true
+
+  // `publish` refuses forged or cross-session pending records, and normalizes
+  // a stored legacy pending row's foreign start inside the write transaction.
+  graph.publish(
+    lcm,
+    "lcm-test",
+    [
+      graph.Pending(
+        999_999,
+        first.source.seq,
+        second.source.seq,
+        "fake",
+        False,
+        None,
+      ),
+    ],
+    [],
+  )
+  |> should.be_error
+  let assert Ok(existing_pending) = graph.pending(lcm, "lcm-test")
+  let assert Ok(legacy_pending) =
+    list.find(existing_pending, fn(memory) { memory.summary == "old" })
+  let assert Ok(Nil) = graph.publish(lcm, "lcm-test", [legacy_pending], [])
+  let assert Ok(published_nodes) = graph.frontier(lcm, "lcm-test")
+  list.map(published_nodes, fn(node) { #(node.summary, node.first_seq) })
+  |> list.contains(#("old", third.source.seq))
+  |> should.be_true
+
+  // `save_parent` refuses a child node belonging to another session.
+  let assert Ok([other_row]) = conversation.load_sources(ledger, "other")
+  let assert Ok(Nil) =
+    graph.save_leaves(lcm, "other", [
+      graph.Leaf(
+        other_row.source.seq,
+        other_row.source.seq,
+        "other-leaf",
+        False,
+        None,
+      ),
+    ])
+  let assert Ok([other_node]) = graph.frontier(lcm, "other")
+  graph.save_parent(lcm, "lcm-test", [other_node], "cross-session", False, None)
+  |> should.be_error
+  runtime.stop(host)
+}
+
+/// The `lcm_row_references` extension data migration moves foreign `first_seq`
+/// values on summary nodes and pending memories to the session's next own row
+/// in one pass, skips rows whose next own row exceeds `last_seq`, and is
+/// idempotent.
+pub fn lcm_row_references_migration_repairs_stale_starts_once_test() -> Nil {
+  let #(host, _) = host(2000)
+  let ledger = runtime.ledger(host)
+  // Another session takes seq 1 before `lcm-test` writes its first row.
+  let assert Ok(_) = conversation.create(ledger, other_session())
+  let assert Ok(_) =
+    conversation.commit_from(
+      ledger,
+      "other",
+      [types.User("first-in-db")],
+      session_info.Idle,
+      Some("provider"),
+    )
+  save(host, [types.User("a"), types.Assistant("b")])
+  let assert Ok(_) =
+    conversation.commit_from(
+      ledger,
+      "other",
+      [types.User("between-one"), types.User("between-two")],
+      session_info.Idle,
+      Some("provider"),
+    )
+  save(host, [types.User("c"), types.Assistant("d")])
+  let assert Ok([r1, r2, r3, r4]) =
+    conversation.load_sources(ledger, "lcm-test")
+  let assert Ok([other_first, other_mid1, other_mid2]) =
+    conversation.load_sources(ledger, "other")
+  let lcm = lcm_storage(ledger)
+  let assert Ok(_) =
+    store.query(ledger, fn(db) {
+      use _ <- result.try(
+        albedo_sqlite.run(
+          "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary) VALUES('lcm-test',0,?1,?2,'own'),('lcm-test',0,?3,?4,'mid-leaf'),('lcm-test',1,?3,?5,'mid-parent')",
+          on: db,
+          with: [
+            sqlight.int(r1.source.seq),
+            sqlight.int(r2.source.seq),
+            sqlight.int(other_mid1.source.seq),
+            sqlight.int(r3.source.seq),
+            sqlight.int(r4.source.seq),
+          ],
+        ),
+      )
+      albedo_sqlite.run(
+        "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary) VALUES('lcm-test',?1,?2,'started-at-one'),('lcm-test',?3,?4,'unbounded-foreign'),('lcm-test',?3,?5,'mid-pending')",
+        on: db,
+        with: [
+          sqlight.int(other_first.source.seq),
+          sqlight.int(r2.source.seq),
+          sqlight.int(other_mid1.source.seq),
+          sqlight.int(other_mid2.source.seq),
+          sqlight.int(r4.source.seq),
+        ],
+      )
+    })
+  let assert Ok(first_run) = runtime.migrate(host, "/tmp", "/tmp/backup")
+  list.key_find(first_run, "lcm_row_references")
+  |> should.equal(Ok(4))
+  let assert Ok(second_run) = runtime.migrate(host, "/tmp", "/tmp/backup")
+  list.key_find(second_run, "lcm_row_references")
+  |> should.equal(Ok(0))
+
+  let assert Ok(nodes) = graph.frontier(lcm, "lcm-test")
+  list.map(nodes, fn(node) { #(node.summary, node.first_seq) })
+  |> should.equal([
+    #("own", r1.source.seq),
+    #("mid-leaf", r3.source.seq),
+    #("mid-parent", r3.source.seq),
+  ])
+  let assert Ok(pending) = graph.pending(lcm, "lcm-test")
+  list.map(pending, fn(memory) { #(memory.summary, memory.first_seq) })
+  |> should.equal([
+    #("started-at-one", r1.source.seq),
+    #("unbounded-foreign", other_mid1.source.seq),
+    #("mid-pending", r3.source.seq),
+  ])
+  runtime.stop(host)
+}
+
+fn other_session() -> conversation.Info {
+  session_info.Info(
+    "other",
+    "new session",
+    "/tmp",
+    "provider",
+    "model",
+    types.Responses,
+    session_info.Idle,
+    None,
+    None,
+    False,
+    None,
+    None,
+    None,
+  )
+}
+
 /// A legacy graph retries the column batches and cutoff backfill together.
 pub fn legacy_graph_upgrade_rolls_back_and_backfills_cutoffs_once_test() -> Nil {
   let #(host, _) = host(2000)
   let ledger = runtime.ledger(host)
+  save(host, list.repeat(types.User("row"), 5))
+  let assert Ok(rows) = conversation.load_sources(ledger, "lcm-test")
+  let seqs = list.map(rows, fn(row) { row.source.seq })
   let cut = "half a summary\n\n" <> compaction.cut_off_mark
   let quoted = "[part 1 of 2]\n" <> cut <> "\n\n[part 2 of 2]\nthe rest"
   let assert Ok(_) =
@@ -268,15 +509,21 @@ pub fn legacy_graph_upgrade_rolls_back_and_backfills_cutoffs_once_test() -> Nil 
       ))
       use _ <- result.try(
         albedo_sqlite.run(
-          "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary) VALUES('lcm-test',0,1,1,?1),('lcm-test',0,2,2,?2),('lcm-test',0,3,3,'complete')",
+          "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary) VALUES('lcm-test',0,?3,?3,?1),('lcm-test',0,?4,?4,?2),('lcm-test',0,?5,?5,'complete')",
           on: db,
-          with: [sqlight.text(cut), sqlight.text(quoted)],
+          with: [
+            sqlight.text(cut),
+            sqlight.text(quoted),
+            sqlight.int(at(seqs, 0)),
+            sqlight.int(at(seqs, 1)),
+            sqlight.int(at(seqs, 2)),
+          ],
         ),
       )
       albedo_sqlite.run(
-        "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary) VALUES('lcm-test',4,4,?1)",
+        "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary) VALUES('lcm-test',?2,?2,?1)",
         on: db,
-        with: [sqlight.text(cut)],
+        with: [sqlight.text(cut), sqlight.int(at(seqs, 3))],
       )
     })
   graph.initialise(lcm_storage(ledger)) |> should.be_error
@@ -313,11 +560,17 @@ pub fn legacy_graph_upgrade_rolls_back_and_backfills_cutoffs_once_test() -> Nil 
   // Once the column exists, the text decides nothing.
   let assert Ok(_) =
     graph.save_leaves(lcm_storage(ledger), "lcm-test", [
-      graph.Leaf(5, 5, cut, False, None),
+      graph.Leaf(at(seqs, 4), at(seqs, 4), cut, False, None),
     ])
   let assert Ok(_) = graph.initialise(lcm_storage(ledger))
   cut_offs() |> should.equal([True, False, False, False])
   runtime.stop(host)
+}
+
+/// The row at `index` of a list known to be long enough.
+fn at(seqs: List(Int), index: Int) -> Int {
+  let assert Ok(seq) = list.drop(seqs, index) |> list.first
+  seq
 }
 
 /// `count` leaves of two rows each, whose summaries are `size` characters,

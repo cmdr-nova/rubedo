@@ -458,10 +458,23 @@ fn world() -> World {
   let assert Ok(_) = graph.initialise(lcm)
   let parents =
     list.map([own, other], fn(id) {
+      let assert Ok([first, second]) = conversation.load_sources(ledger, id)
       let assert Ok(_) =
         graph.save_leaves(lcm, id, [
-          graph.Leaf(1, 1, "first of " <> id, False, None),
-          graph.Leaf(2, 2, "second of " <> id, False, None),
+          graph.Leaf(
+            first.source.seq,
+            first.source.seq,
+            "first of " <> id,
+            False,
+            None,
+          ),
+          graph.Leaf(
+            second.source.seq,
+            second.source.seq,
+            "second of " <> id,
+            False,
+            None,
+          ),
         ])
       let assert Ok(leaves) = graph.frontier(lcm, id)
       let assert Ok(parent) =
@@ -1234,6 +1247,9 @@ fn function_calls(world: World) -> List(Call) {
     }),
     reads("albedo_sdk/history.seqs", fn(h, s) {
       outcome(history.seqs(h, s, 0, 10))
+    }),
+    reads("albedo_sdk/history.seqs_in", fn(h, s) {
+      outcome(storage.reading(h, history.seqs_in(h, _, s, 0, 10)))
     }),
     reads("albedo_sdk/history.spans", fn(h, s) {
       outcome(history.spans(h, s, [#(0, 1_000_000)]))

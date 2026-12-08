@@ -85,7 +85,19 @@ class Agent:
 
     def await_formations(self, count: int) -> None:
         deadline = time.monotonic() + 30
-        while len(self.formations()) < count:
+        while (
+            len(self.formations()) < count
+            or self.rows(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM lcm_pending_memory WHERE session = ?)
+                    + (SELECT COUNT(*) FROM lcm_compaction_node WHERE session = ?)
+                """,
+                self.session,
+                self.session,
+            )[0][0]
+            < count
+        ):
             assert time.monotonic() < deadline, "no memory formed"
             time.sleep(0.1)
         self.app.idle(self.session)
@@ -111,11 +123,42 @@ def test_memories_form_through_the_turns_request_and_fold_in_as_its_turns() -> N
         Albedo(provider, protocol="responses", prepare=prepare) as app,
     ):
         agent.provider, agent.app = provider, app
+        # A second session writes seq 1 before `agent.session` starts, and
+        # writes between its turns, so `after + 1` is always a foreign row.
+        other = app.session()
+        app.prompt(other, "other before").close()
+        app.idle(other, timeout=60)
         agent.session = app.session()
         agent.select("persistent-agent")
         for n in range(3):
             agent.turn(f"prompt {n} " + LONG)
-        agent.await_formations(3)
+            agent.await_formations(n + 1)
+            app.prompt(other, f"other between {n}").close()
+            app.idle(other, timeout=60)
+        # Every formed memory (pending or already folded into nodes) starts and
+        # ends on this session's own transcript rows, never on `other`'s
+        # (including seq 1).
+        formed_rows = agent.rows(
+            """
+            SELECT r.first_seq, r.last_seq,
+                   (SELECT t.session FROM transcript t WHERE t.seq = r.first_seq),
+                   (SELECT t.session FROM transcript t WHERE t.seq = r.last_seq)
+            FROM (
+                SELECT first_seq, last_seq FROM lcm_pending_memory WHERE session = ?
+                UNION ALL
+                SELECT first_seq, last_seq FROM lcm_compaction_node WHERE session = ?
+            ) r
+            ORDER BY r.first_seq
+            """,
+            agent.session,
+            agent.session,
+        )
+        assert len(formed_rows) == 3
+        assert formed_rows[0][0] > 1
+        assert all(
+            first_owner == agent.session and last_owner == agent.session
+            for _, _, first_owner, last_owner in formed_rows
+        )
         # A memory forms through the request the turn just sent: same tools,
         # same instructions, the turn's input with one question appended.
         formation = agent.formations()[0]
@@ -140,10 +183,21 @@ def test_memories_form_through_the_turns_request_and_fold_in_as_its_turns() -> N
         assert sent[first_memory - 1][0] == "user"
         assert "compaction notes" not in json.dumps(sent)
         assert "after the fold" in json.dumps(sent)
-        voices = {
-            voice
-            for (voice,) in agent.rows(
-                "SELECT voice FROM lcm_compaction_node WHERE session=?", agent.session
-            )
-        }
-        assert voices == {"memory"}
+        node_rows = agent.rows(
+            """
+            SELECT n.voice, n.first_seq,
+                   (SELECT t.session FROM transcript t WHERE t.seq = n.first_seq),
+                   (SELECT t.session FROM transcript t WHERE t.seq = n.last_seq)
+            FROM lcm_compaction_node n
+            WHERE n.session = ?
+            ORDER BY n.first_seq
+            """,
+            agent.session,
+        )
+        assert node_rows
+        assert {voice for voice, _, _, _ in node_rows} == {"memory"}
+        assert node_rows[0][1] > 1
+        assert all(
+            first_owner == agent.session and last_owner == agent.session
+            for _, _, first_owner, last_owner in node_rows
+        )

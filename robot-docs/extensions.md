@@ -970,9 +970,13 @@ take a `name` and a
 - `DataMigration(name, compatibility, run)` runs after core data migrations with
   a `DataMigrationContext` holding `storage` (the extension's handle), `home`
   (the daemon home path), `backup` (the pre-upgrade backup path), `origins`
-  (`worktree.Origins`), and `rename_migrated_choices`
+  (`worktree.Origins`), `rename_migrated_choices`
   (`fn() -> Result(Int, String)`), which runs only approved session choice
-  renames (`"lcm"` to `"coding-lcm"`). It returns the rows it rewrote.
+  renames (`"lcm"` to `"coding-lcm"`), and `transcript_seq_from`
+  (`fn(sqlight.Connection, String, Int) -> Result(Option(Int), String)`), which
+  runs only for approved extensions (`"lcm-memory"`) so its startup migration
+  can check transcript row ownership in one transaction without holding runtime
+  `History` authority. It returns the rows it rewrote.
 
 Mark a migration `Breaking` when a build without it would misread or lose the
 extension's data, for example after a rename or a format rewrite. The host
@@ -1020,7 +1024,8 @@ on no session's data, such as `initialise`.
   declares `graph.owner()`, owned by `lcm-memory`. Every graph function that
   takes a handle runs under it, including those
   [`albedo_lcm`](../packages/albedo_lcm/src/albedo_lcm.gleam) calls.
-  `coding-lcm` and `persistent-agent` declare it.
+  `coding-lcm` and `persistent-agent` declare it. Bulk cross-session repair
+  (`graph.repair_row_references`) is restricted to `lcm-memory`'s own handle.
 - [`albedo_questions/ledger`](../packages/albedo_questions/src/albedo_questions/ledger.gleam)
   declares `ledger.owner()`, owned by `questions`. `discord` declares it to read
   and settle the sets its cards show. A function keyed by a session runs under

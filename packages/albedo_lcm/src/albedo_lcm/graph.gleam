@@ -139,6 +139,62 @@ pub fn initialise(caller: storage.Storage) -> Result(Nil, String) {
   })
 }
 
+/// Moves stored summary nodes and pending memories whose `first_seq` is not
+/// one of their own session's transcript rows to the session's next own row
+/// within the range (`<= last_seq`). Older `persistent-agent` builds started
+/// memories at `after + 1`, which could land on another session's row because
+/// transcript sequences are shared. Only the graph's owning extension
+/// (`lcm-memory`) may run this bulk repair. Idempotent: once repaired, nothing
+/// matches.
+pub fn repair_row_references(
+  caller: storage.Storage,
+  transcript_seq_from: fn(sqlight.Connection, String, Int) ->
+    Result(Option(Int), String),
+) -> Result(Int, String) {
+  use <- bool.guard(
+    storage.extension(caller) != "lcm-memory",
+    Error("only lcm-memory may run bulk LCM row repair"),
+  )
+  use ledger <- result.try(owned(caller, None))
+  storage.query(ledger, fn(db) {
+    storage.transaction(db, fn() {
+      use installed <- result.try(graph_sql.installed_count(db))
+      case installed {
+        [0] -> Ok(0)
+        [1] -> {
+          use starts <- result.try(graph_sql.list_row_starts(db))
+          list.try_fold(starts, 0, fn(total, start) {
+            use own <- result.try(transcript_seq_from(
+              db,
+              start.session,
+              start.first_seq,
+            ))
+            case own {
+              Some(next) if next > start.first_seq -> {
+                use nodes <- result.try(graph_sql.repair_node_first_seq(
+                  db,
+                  next_seq: next,
+                  session: start.session,
+                  old_seq: start.first_seq,
+                ))
+                use pending <- result.map(graph_sql.repair_pending_first_seq(
+                  db,
+                  next_seq: next,
+                  session: start.session,
+                  old_seq: start.first_seq,
+                ))
+                total + list.length(nodes) + list.length(pending)
+              }
+              _ -> Ok(total)
+            }
+          })
+        }
+        _ -> Error("could not inspect installed LCM storage")
+      }
+    })
+  })
+}
+
 /// Deletes a session's summary graph, edges first: they reference its nodes,
 /// or skips when the LCM storage tables have not been installed yet.
 pub fn forget_session(
@@ -351,7 +407,12 @@ fn inherit_pending(
     |> result.replace_error("fork transcript copy changed its source row count"),
   )
   list.try_each(pending, fn(memory) {
-    use first <- result.try(mapped(seq_map, memory.first_seq))
+    use first <- result.try(mapped_start(
+      seq_map,
+      source_seqs,
+      memory.first_seq,
+      memory.last_seq,
+    ))
     use last <- result.try(mapped(seq_map, memory.last_seq))
     graph_sql.insert_pending(
       db,
@@ -381,7 +442,12 @@ fn inherit_nodes(
   )
   use node_map <- result.try(
     list.try_fold(nodes, dict.new(), fn(node_map, node) {
-      use first <- result.try(mapped(seq_map, node.first_seq))
+      use first <- result.try(mapped_start(
+        seq_map,
+        source_seqs,
+        node.first_seq,
+        node.last_seq,
+      ))
       use last <- result.try(mapped(seq_map, node.last_seq))
       use id <- result.try(insert_node(
         db,
@@ -418,6 +484,27 @@ fn inherit_nodes(
       use remapped <- result.try(mapped(seq_map, covered))
       graph_sql.insert_state(db, session: Some(branch), last_seq: remapped)
     }
+  }
+}
+
+/// The branch's row for the start of a range. Older versions saved a start
+/// that was another session's row (see `owns_rows`); it maps to the session's
+/// next own row within the range, which is where the range's own rows begin.
+fn mapped_start(
+  mapping: Dict(Int, Int),
+  source_seqs: List(Int),
+  original: Int,
+  last_seq: Int,
+) -> Result(Int, String) {
+  case dict.get(mapping, original) {
+    Ok(seq) -> Ok(seq)
+    Error(Nil) ->
+      case
+        list.find(source_seqs, fn(seq) { seq > original && seq <= last_seq })
+      {
+        Ok(next) -> mapped(mapping, next)
+        Error(Nil) -> mapped(mapping, original)
+      }
   }
 }
 
@@ -479,6 +566,13 @@ pub fn save_leaves_as(
         storage.transaction(db, fn() {
           use _ <- result.try(
             list.try_each(leaves, fn(leaf) {
+              use _ <- result.try(owns_rows_in(
+                ledger,
+                db,
+                session,
+                leaf.first_seq,
+                leaf.last_seq,
+              ))
               insert_node(
                 db,
                 session,
@@ -536,42 +630,73 @@ pub fn save_parent_as(
   voice: String,
 ) -> Result(Int, String) {
   use ledger <- result.try(owned(caller, Some(session)))
-  case children, list.last(children) {
-    [first, ..], Ok(last) ->
+  case children {
+    [] -> Error("LCM needs at least one node to condense")
+    _ ->
       storage.query(ledger, fn(db) {
         storage.transaction(db, fn() {
-          let depth =
-            1
-            + list.fold(children, 0, fn(highest, child) {
-              int.max(highest, child.depth)
-            })
-          use parent <- result.try(insert_node(
-            db,
-            session,
-            depth,
-            first.first_seq,
-            last.last_seq,
-            summary,
-            cut_off,
-            written_by,
-            voice,
-          ))
-          use _ <- result.try(
-            children
-            |> list.index_map(fn(child, position) { #(child.id, position) })
-            |> list.try_each(fn(item) {
-              graph_sql.insert_edge(
+          use stored <- result.try(
+            list.try_map(children, fn(child) {
+              use rows <- result.try(graph_sql.read_node(
                 db,
-                child: item.0,
-                parent:,
-                position: item.1,
-              )
+                session:,
+                id: child.id,
+              ))
+              case rows {
+                [row] -> Ok(row)
+                _ ->
+                  Error(
+                    "child node "
+                    <> int.to_string(child.id)
+                    <> " does not belong to session "
+                    <> session,
+                  )
+              }
             }),
           )
-          Ok(parent)
+          case stored, list.last(stored) {
+            [first, ..], Ok(last) -> {
+              use first_seq <- result.try(resolve_start_in(
+                ledger,
+                db,
+                session,
+                first.first_seq,
+                last.last_seq,
+              ))
+              let depth =
+                1
+                + list.fold(stored, 0, fn(highest, child) {
+                  int.max(highest, child.depth)
+                })
+              use parent <- result.try(insert_node(
+                db,
+                session,
+                depth,
+                first_seq,
+                last.last_seq,
+                summary,
+                cut_off,
+                written_by,
+                voice,
+              ))
+              use _ <- result.try(
+                stored
+                |> list.index_map(fn(child, position) { #(child.id, position) })
+                |> list.try_each(fn(item) {
+                  graph_sql.insert_edge(
+                    db,
+                    child: item.0,
+                    parent:,
+                    position: item.1,
+                  )
+                }),
+              )
+              Ok(parent)
+            }
+            _, _ -> Error("LCM needs at least one node to condense")
+          }
         })
       })
-    _, _ -> Error("LCM needs at least one node to condense")
   }
 }
 
@@ -812,6 +937,84 @@ pub fn pending(
   )
 }
 
+/// Refuses an inverted range or one whose first or last row is not one of
+/// `session`'s, checked on the writer's connection so a concurrent rewind
+/// cannot slip between validation and insert.
+fn owns_rows_in(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+  session: String,
+  first_seq: Int,
+  last_seq: Int,
+) -> Result(Nil, String) {
+  use <- bool.guard(
+    first_seq > last_seq,
+    Error(
+      "source range "
+      <> int.to_string(first_seq)
+      <> ".."
+      <> int.to_string(last_seq)
+      <> " is inverted",
+    ),
+  )
+  use _ <- result.try(owns_row_in(ledger, db, session, first_seq))
+  owns_row_in(ledger, db, session, last_seq)
+}
+
+fn owns_row_in(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+  session: String,
+  seq: Int,
+) -> Result(Nil, String) {
+  use found <- result.try(history.seqs_in(ledger, db, session, seq - 1, 1))
+  case found {
+    [row] if row == seq -> Ok(Nil)
+    _ ->
+      Error(
+        "source row "
+        <> int.to_string(seq)
+        <> " is not a row of session "
+        <> session,
+      )
+  }
+}
+
+/// Validates `last_seq` as one of `session`'s own rows and resolves `first_seq`
+/// to `session`'s first own row at or after `first_seq` within `last_seq`, so
+/// stored legacy rows imported live from an older daemon normalize in place
+/// inside the write transaction.
+fn resolve_start_in(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+  session: String,
+  first_seq: Int,
+  last_seq: Int,
+) -> Result(Int, String) {
+  use <- bool.guard(
+    first_seq > last_seq,
+    Error(
+      "source range "
+      <> int.to_string(first_seq)
+      <> ".."
+      <> int.to_string(last_seq)
+      <> " is inverted",
+    ),
+  )
+  use _ <- result.try(owns_row_in(ledger, db, session, last_seq))
+  use found <- result.try(history.seqs_in(ledger, db, session, first_seq - 1, 1))
+  case found {
+    [row] if row <= last_seq -> Ok(row)
+    _ ->
+      Error(
+        "source row "
+        <> int.to_string(first_seq)
+        <> " is not a row of session "
+        <> session,
+      )
+  }
+}
+
 /// Keeps a memory formed ahead of need. It changes nothing a request shows.
 pub fn save_pending(
   caller: storage.Storage,
@@ -823,20 +1026,27 @@ pub fn save_pending(
   written_by: Option(Int),
 ) -> Result(Nil, String) {
   use ledger <- result.try(owned(caller, Some(session)))
-  storage.writing(ledger, graph_sql.insert_pending(
-    _,
-    session:,
-    first_seq:,
-    last_seq:,
-    summary:,
-    cut_off: flag(cut_off),
-    written_by:,
-  ))
+  storage.query(ledger, fn(db) {
+    storage.transaction(db, fn() {
+      use _ <- result.try(owns_rows_in(ledger, db, session, first_seq, last_seq))
+      graph_sql.insert_pending(
+        db,
+        session:,
+        first_seq:,
+        last_seq:,
+        summary:,
+        cut_off: flag(cut_off),
+        written_by:,
+      )
+    })
+  })
 }
 
 /// Pending memories become depth-0 memory nodes in one transaction, and the
 /// cursor moves past the last; `stale` pending memories are dropped with
-/// them, so none ever overlaps what is published.
+/// them, so none ever overlaps what is published. Each ready memory is loaded
+/// from `session`'s stored rows inside the transaction and its start is
+/// normalized to an owned row within `last_seq`.
 pub fn publish(
   caller: storage.Storage,
   session: String,
@@ -844,26 +1054,47 @@ pub fn publish(
   stale: List(Pending),
 ) -> Result(Nil, String) {
   use ledger <- result.try(owned(caller, Some(session)))
-  case list.last(ready) {
-    Error(_) ->
+  case ready {
+    [] ->
       case stale {
         [] -> Ok(Nil)
         _ ->
           storage.query(ledger, fn(db) { delete_pending(db, session, stale) })
       }
-    Ok(last) ->
+    _ ->
       storage.query(ledger, fn(db) {
         storage.transaction(db, fn() {
+          use existing <- result.try(graph_sql.list_pending(db, session:))
+          let by_id =
+            dict.from_list(list.map(existing, fn(row) { #(row.id, row) }))
+          use stored <- result.try(
+            list.try_map(ready, fn(memory) {
+              dict.get(by_id, memory.id)
+              |> result.replace_error(
+                "pending memory "
+                <> int.to_string(memory.id)
+                <> " does not belong to session "
+                <> session,
+              )
+            }),
+          )
           use _ <- result.try(
-            list.try_each(ready, fn(memory) {
+            list.try_each(stored, fn(memory) {
+              use first_seq <- result.try(resolve_start_in(
+                ledger,
+                db,
+                session,
+                memory.first_seq,
+                memory.last_seq,
+              ))
               insert_node(
                 db,
                 session,
                 0,
-                memory.first_seq,
+                first_seq,
                 memory.last_seq,
                 memory.summary,
-                memory.cut_off,
+                memory.cut_off != 0,
                 memory.written_by,
                 memory_voice,
               )
@@ -875,11 +1106,15 @@ pub fn publish(
             session,
             list.append(ready, stale),
           ))
-          graph_sql.upsert_state(
-            db,
-            session: Some(session),
-            last_seq: last.last_seq,
-          )
+          case list.last(stored) {
+            Ok(last) ->
+              graph_sql.upsert_state(
+                db,
+                session: Some(session),
+                last_seq: last.last_seq,
+              )
+            Error(_) -> Ok(Nil)
+          }
         })
       })
   }
