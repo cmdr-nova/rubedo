@@ -15,4 +15,36 @@ reads profile usage without adding OAuth login. Turn and title requests send
 `user-agent: albedo` and `session-id` (when the session ID contains only
 letters, digits, `-`, `.`, and `_`) without adding extra request-body fields.
 
-See [authentication](../../robot-docs/auth.md).
+## Profile settings
+
+In `config.json`, an `"openai"` profile accepts:
+
+- `imageEdge`: optional positive integer image edge cap (clamped to
+  `albedo_model.max_image_edge`).
+- `headers`: optional map of extra HTTP headers sent on each model request.
+  Header names must be valid RFC 9110 tokens and may not reuse names Albedo sets
+  (`authorization`, `content-type`, `accept`, `user-agent`, `session-id`,
+  matched case-insensitively). Literal values must not contain CR or LF. Values
+  may contain `{session_id}` and `{session_name}` placeholders (unknown
+  placeholders are rejected at config load). Substitution runs on every request
+  so `{session_name}` follows renames (`""` when the session is unnamed); non-printable and
+  non-ASCII characters (including CR, LF, and control characters) are stripped
+  from substituted values and any header left empty is omitted.
+
+For example, to tell a gateway which session each request belongs to:
+
+```json
+{
+  "extension": "openai",
+  "baseUrl": "https://gateway.example/v1",
+  "protocol": "chat_completions",
+  "model": "openai/gpt-5",
+  "headers": {
+    "x-gateway-session-id": "{session_id}",
+    "x-gateway-tags": "albedo,{session_name}"
+  }
+}
+```
+
+See [authentication](../../robot-docs/auth.md) and
+[provider requests](../../robot-docs/provider-requests.md#transport).

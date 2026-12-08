@@ -226,8 +226,13 @@ identifies a turn or title request to an OpenAI-compatible endpoint with
 `session-id`. A gateway in front of several upstream accounts keeps a
 conversation on one account and prompt cache using that header. If a session ID
 is not plain header text (letters, digits, `-`, `.`, `_`), no `session-id`
-header is sent. The request body gains no extra field because a strict
-compatible server refuses unknown fields.
+header is sent. A profile may also configure extra `headers` in `config.json`
+with `{session_id}` and `{session_name}` placeholders (validated at profile load
+against reserved names, invalid tokens, CR/LF, and unknown placeholders, then
+substituted and stripped to printable ASCII per request; see
+[`extensions/openai/README.md`](../extensions/openai/README.md#profile-settings)).
+The request body gains no extra field because a strict compatible server refuses
+unknown fields.
 
 A caller opens a connection with `albedo_http.Options`, providing the route, the
 trusted roots, and an optional admission check. The client reads no settings,
