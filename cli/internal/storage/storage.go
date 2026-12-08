@@ -140,6 +140,7 @@ func shellOutput(ctx context.Context, dir string) (int64, error) {
 			if !info.Mode().IsRegular() || !ok {
 				continue
 			}
+			//nolint:unconvert // syscall.Stat_t.Dev is int32 on darwin and uint64 on linux
 			key := identity{uint64(stat.Dev), stat.Ino}
 			if !seen[key] {
 				seen[key] = true
@@ -170,7 +171,7 @@ func (s *Service) offlineReport(ctx context.Context, owned bool) (daemon.Storage
 	if !root.IsDir() {
 		return p, fmt.Errorf("ALBEDO_HOME must be a directory: %s", home)
 	}
-	if err := s.inspectDatabase(ctx, filepath.Join(home, "albedo.sqlite"), owned, &p); err != nil {
+	if err = s.inspectDatabase(ctx, filepath.Join(home, "albedo.sqlite"), owned, &p); err != nil {
 		return p, err
 	}
 	known := make(map[string]bool, len(p.DB.Sessions))

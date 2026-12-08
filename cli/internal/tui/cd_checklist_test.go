@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,7 +47,7 @@ func TestCDChecklistFitsAShortScreen(t *testing.T) {
 	q := newCDQuestion("a", cdShotTarget, nil)
 	var bindings []daemon.MoveBinding
 	for i := range 30 {
-		bindings = append(bindings, daemon.MoveBinding{Kind: "schedule", ID: fmt.Sprint(i), Label: fmt.Sprintf("job %d", i), Detail: "every 1h · a prompt"})
+		bindings = append(bindings, daemon.MoveBinding{Kind: "schedule", ID: strconv.Itoa(i), Label: fmt.Sprintf("job %d", i), Detail: "every 1h · a prompt"})
 	}
 	checklistShot(q, bindings)
 	box := q.view(80, 24)
@@ -94,6 +95,7 @@ func checklistMove(state string, statuses ...string) string {
 }
 
 func (d *checklistDaemon) serve(t *testing.T) *daemon.Connection {
+	t.Helper()
 	return commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -120,6 +122,7 @@ func (d *checklistDaemon) serve(t *testing.T) *daemon.Connection {
 // pendingApp is a chat on session a, its move to vassago waiting in its
 // checklist.
 func pendingApp(t *testing.T, conn *daemon.Connection) *Workspace {
+	t.Helper()
 	session := cdShotSession()
 	session.MovePending = &daemon.SessionMovePending{TransferID: "t1", Host: "vassago"}
 	app := NewWorkspace(conn, Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)

@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -62,7 +63,7 @@ func run() error {
 	flag.Parse()
 	if *session == "" || *out == "" {
 		flag.Usage()
-		return fmt.Errorf("-session and -out are required")
+		return errors.New("-session and -out are required")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -91,12 +92,12 @@ func run() error {
 	// Newest page first, then backwards, so each page is prepended.
 	var pages [][]daemon.StreamEvent
 	before := int64(0)
-	more := false
+	var more bool
 	rows := 0
 	for {
-		historyPage, err := client.History(ctx, before, *pageRows)
-		if err != nil {
-			return fmt.Errorf("read history: %w", err)
+		historyPage, histErr := client.History(ctx, before, *pageRows)
+		if histErr != nil {
+			return fmt.Errorf("read history: %w", histErr)
 		}
 		pages = append(pages, historyPage.Events)
 		rows += len(historyPage.Events)
@@ -137,6 +138,7 @@ func run() error {
 		Tail: withoutReset(tailEvents),
 		Full: withoutReset(fullEvents),
 	}
+	//nolint:musttag // daemon domain structs are serialized directly for local benchmark fixtures
 	data, err := json.Marshal(carried)
 	if err != nil {
 		return err

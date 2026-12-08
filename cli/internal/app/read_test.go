@@ -42,7 +42,7 @@ func TestReadFlattensHistoryPagesInChronologicalOrder(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{makeEntry(text, "user", text, position), makeEntry(text+"-reply", "assistant", text+" reply", position+1)}, "older": older, "newer": nil, "high_water": 6})
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer server.Close()
@@ -66,8 +66,7 @@ func TestReadFlattensHistoryPagesInChronologicalOrder(t *testing.T) {
 			wanted = wanted[2:]
 		}
 		if !reflect.DeepEqual(texts, wanted) || !result.Running {
-			data, _ := json.Marshal(result)
-			t.Fatalf("history changed order or running state: %s", data)
+			t.Fatalf("history changed order or running state: %+v", result)
 		}
 		expectedCursors := []string{"", "5", "3"}
 		if turns == 2 {

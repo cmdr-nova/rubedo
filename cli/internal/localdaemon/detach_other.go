@@ -3,6 +3,7 @@
 package localdaemon
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -21,11 +22,11 @@ func tryLauncherLock(*os.File) (bool, error) {
 }
 func endpointGone(error) bool { return false }
 
-func handOver(LocalOptions, *exec.Cmd, *os.File) (*net.UnixConn, <-chan error, bool) {
+func handOver(context.Context, LocalOptions, *exec.Cmd, *os.File) (*net.UnixConn, <-chan error, bool) {
 	return nil, nil, false
 }
 
-func startStandby(LocalOptions) {}
+func startStandby(context.Context, LocalOptions) {}
 
 func HomeHeld(string) bool { return true }
 

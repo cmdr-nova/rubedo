@@ -47,28 +47,28 @@ func canSignIn(item capabilityItem) bool {
 		!item.Secrets.BearerToken
 }
 
-func (m CapabilityPageModel) startSignIn(item capabilityItem) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) startSignIn(item capabilityItem) (CapabilityPageModel, tea.Cmd) {
 	m.Error, m.Notice = "", ""
 	m.setSignIn(&mcpSignIn{Server: item.ID, Message: "starting the sign-in"})
 	conn, name := m.Conn, item.ID
-	return m, func() tea.Msg {
+	return *m, func() tea.Msg {
 		started, err := daemon.StartMCPSignIn(context.Background(), conn, name)
 		return mcpSignInStartedMsg{Server: name, Started: started, Err: err}
 	}
 }
 
-func (m CapabilityPageModel) signInStarted(msg mcpSignInStartedMsg) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) signInStarted(msg mcpSignInStartedMsg) (CapabilityPageModel, tea.Cmd) {
 	if m.SignIn == nil || m.SignIn.Server != msg.Server {
-		return m, nil
+		return *m, nil
 	}
 	if msg.Err != nil {
 		m.setSignIn(nil)
 		m.Error = msg.Err.Error()
-		return m, nil
+		return *m, nil
 	}
 	m.setSignIn(&mcpSignIn{Server: msg.Server, ID: msg.Started.ID, URL: msg.Started.URL, Message: "waiting for the browser"})
 	url, open := msg.Started.URL, m.openBrowser
-	return m, tea.Batch(func() tea.Msg {
+	return *m, tea.Batch(func() tea.Msg {
 		if open != nil {
 			open(url)
 		}
@@ -76,7 +76,7 @@ func (m CapabilityPageModel) signInStarted(msg mcpSignInStartedMsg) (CapabilityP
 	}, m.pollSignIn(msg.Started.ID))
 }
 
-func (m CapabilityPageModel) pollSignIn(id string) tea.Cmd {
+func (m *CapabilityPageModel) pollSignIn(id string) tea.Cmd {
 	conn := m.Conn
 	return tea.Tick(signInPollEvery, func(time.Time) tea.Msg {
 		status, err := daemon.PollSignIn(context.Background(), conn, id)
@@ -84,30 +84,30 @@ func (m CapabilityPageModel) pollSignIn(id string) tea.Cmd {
 	})
 }
 
-func (m CapabilityPageModel) signInPolled(msg mcpSignInPolledMsg) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) signInPolled(msg mcpSignInPolledMsg) (CapabilityPageModel, tea.Cmd) {
 	if m.SignIn == nil || m.SignIn.ID != msg.ID {
-		return m, nil
+		return *m, nil
 	}
 	if msg.Err != nil {
 		m.setSignIn(nil)
 		m.Error = msg.Err.Error()
-		return m, nil
+		return *m, nil
 	}
 	switch msg.Status.State {
 	case "waiting", "exchanging":
 		if msg.Status.Message != "" {
 			m.setSignIn(&mcpSignIn{Server: m.SignIn.Server, ID: msg.ID, URL: m.SignIn.URL, Message: msg.Status.Message})
 		}
-		return m, m.pollSignIn(msg.ID)
+		return *m, m.pollSignIn(msg.ID)
 	case "complete":
 		m.Notice, m.noticeWarns = fmt.Sprintf("Signed in to %s. The session can use its tools on its next turn.", m.SignIn.Server), false
 		m.setSignIn(nil)
 		m.Loading, m.Generation = true, nextPageGeneration()
-		return m, tea.Batch(m.loadCmd(m.Generation), func() tea.Msg { return CapabilityPageChangedMsg{} })
+		return *m, tea.Batch(m.loadCmd(m.Generation), func() tea.Msg { return CapabilityPageChangedMsg{} })
 	default:
 		m.Error = "Sign-in " + msg.Status.State + ": " + msg.Status.Message
 		m.setSignIn(nil)
-		return m, nil
+		return *m, nil
 	}
 }
 
@@ -119,19 +119,19 @@ func (m *CapabilityPageModel) setSignIn(signIn *mcpSignIn) {
 }
 
 // cancelSignIn stops waiting for the browser and closes the daemon's listener.
-func (m CapabilityPageModel) cancelSignIn() (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) cancelSignIn() (CapabilityPageModel, tea.Cmd) {
 	id, conn := m.SignIn.ID, m.Conn
 	m.setSignIn(nil)
 	if id == "" {
-		return m, nil
+		return *m, nil
 	}
-	return m, func() tea.Msg {
+	return *m, func() tea.Msg {
 		_ = daemon.CancelSignIn(context.Background(), conn, id)
 		return nil
 	}
 }
 
-func (m CapabilityPageModel) signOutCmd(name string, gen int) tea.Cmd {
+func (m *CapabilityPageModel) signOutCmd(name string, gen int) tea.Cmd {
 	conn, etag := m.Conn, m.MCPETag
 	return func() tea.Msg {
 		err := daemon.SignOutMCP(context.Background(), conn, name, etag)
@@ -141,7 +141,7 @@ func (m CapabilityPageModel) signOutCmd(name string, gen int) tea.Cmd {
 
 // signInRows are the pane's sign-in facts for an HTTP server: a sign-in in
 // flight with the URL to open by hand, or where the saved one stands.
-func (m CapabilityPageModel) signInRows(item capabilityItem, width int) []string {
+func (m *CapabilityPageModel) signInRows(item capabilityItem, width int) []string {
 	if s := m.SignIn; s != nil && s.Server == item.ID {
 		lines := factRows("sign-in", "signing in · "+s.Message, width)
 		if s.URL != "" {
@@ -184,7 +184,7 @@ func (m CapabilityPageModel) signInRows(item capabilityItem, width int) []string
 }
 
 // signInHints are the sign-in keys the highlighted server answers.
-func (m CapabilityPageModel) signInHints(item capabilityItem) []chrome.Hint {
+func (m *CapabilityPageModel) signInHints(item capabilityItem) []chrome.Hint {
 	switch {
 	case m.SignIn != nil:
 		return []chrome.Hint{{Key: "esc", Does: "cancel sign-in"}}

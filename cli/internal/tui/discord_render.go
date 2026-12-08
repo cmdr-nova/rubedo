@@ -19,11 +19,11 @@ import (
 // Page draws the bot list beside the highlighted bot, or the open bot's
 // channels or DMs beside the highlighted one. A form takes the list's place,
 // and a question takes the footer.
-func (m DiscordPageModel) Page() terminalui.Page {
+func (m *DiscordPageModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m DiscordPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *DiscordPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/discord")
 	lv, right := m.listView, chrome.DefaultStyles.Faint.Render("all sessions")
 	bot, open := m.bot(m.Open)
@@ -63,7 +63,7 @@ func (m DiscordPageModel) PageWithFooter(render chrome.FooterRenderer) terminalu
 }
 
 // tabs is the open bot's two lists, the shown one bright.
-func (m DiscordPageModel) tabs() string {
+func (m *DiscordPageModel) tabs() string {
 	channels := 0
 	for _, g := range m.Guilds {
 		for _, c := range g.Channels {
@@ -88,7 +88,7 @@ func (m DiscordPageModel) tabs() string {
 
 // guide stands in for the list while there is nothing to list: loading,
 // a failed load, the extension off, or no bots yet.
-func (m DiscordPageModel) guide(width int) []string {
+func (m *DiscordPageModel) guide(width int) []string {
 	faint := chrome.DefaultStyles.Faint.Render
 	switch {
 	case m.Loading && !m.Loaded:
@@ -120,7 +120,7 @@ func (m DiscordPageModel) guide(width int) []string {
 }
 
 // innerEmpty says why the open bot lists nothing.
-func (m DiscordPageModel) innerEmpty(bot daemon.DiscordBot) string {
+func (m *DiscordPageModel) innerEmpty(bot daemon.DiscordBot) string {
 	switch {
 	case m.Loading:
 		return "loading…"
@@ -141,7 +141,7 @@ func (m DiscordPageModel) innerEmpty(bot daemon.DiscordBot) string {
 }
 
 // statusRows head the open bot's lists: its state, and its invite link.
-func (m DiscordPageModel) statusRows(bot daemon.DiscordBot, width int) []string {
+func (m *DiscordPageModel) statusRows(bot daemon.DiscordBot, width int) []string {
 	lead, state := botState(bot)
 	invite := chrome.DefaultStyles.Faint.Render("invite  ") + bot.Invite + chrome.DefaultStyles.Faint.Render("  ctrl+l copies")
 	if bot.Invite == "" {
@@ -187,7 +187,7 @@ func prefixed(prefix, text string) string {
 }
 
 // footer is the keys for what is open and one status.
-func (m DiscordPageModel) footer(render chrome.FooterRenderer, width int) string {
+func (m *DiscordPageModel) footer(render chrome.FooterRenderer, width int) string {
 	switch {
 	case m.Form != nil:
 		return m.formFooter(render, width, m.Form.footer(render, width))
@@ -201,7 +201,7 @@ func (m DiscordPageModel) footer(render chrome.FooterRenderer, width int) string
 }
 
 // status is the footer's state beside the keys.
-func (m DiscordPageModel) status() (string, bool) {
+func (m *DiscordPageModel) status() (string, bool) {
 	switch {
 	case m.Error != "":
 		return chrome.DefaultStyles.Error.Render(m.Error), true
@@ -218,7 +218,7 @@ func (m DiscordPageModel) status() (string, bool) {
 }
 
 // hints are the keys of what is shown, the row's main action first.
-func (m DiscordPageModel) hints() []chrome.Hint {
+func (m *DiscordPageModel) hints() []chrome.Hint {
 	switch {
 	case !m.Loaded || !m.Mounted:
 		return []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}
@@ -253,7 +253,7 @@ func (m DiscordPageModel) hints() []chrome.Hint {
 }
 
 // formFooter is a form's keys, with a failure or the save in flight above them.
-func (m DiscordPageModel) formFooter(render chrome.FooterRenderer, width int, line string) string {
+func (m *DiscordPageModel) formFooter(render chrome.FooterRenderer, width int, line string) string {
 	switch {
 	case m.Error != "":
 		return render(width, nil, chrome.DefaultStyles.Error.Render(m.Error), true) + "\n" + line
@@ -265,7 +265,7 @@ func (m DiscordPageModel) formFooter(render chrome.FooterRenderer, width int, li
 
 // botEntry is how a bot reads in the list: its dot, its name, its Discord
 // user and reach, and refused DMs waiting at the edge.
-func (m DiscordPageModel) botEntry(bot daemon.DiscordBot) listEntry {
+func (m *DiscordPageModel) botEntry(bot daemon.DiscordBot) listEntry {
 	lead, _ := botState(bot)
 	desc := plural(bot.Channels, "channel") + " · " + dmReach(bot.Allowed)
 	if bot.Username != "" {
@@ -288,7 +288,7 @@ func (m DiscordPageModel) botEntry(bot daemon.DiscordBot) listEntry {
 
 // botDetails is the list's pane: what the bot is doing and why, where it
 // lives, who may reach it, and how to invite it.
-func (m DiscordPageModel) botDetails(bot daemon.DiscordBot, width int) []string {
+func (m *DiscordPageModel) botDetails(bot daemon.DiscordBot, width int) []string {
 	_, state := botState(bot)
 	lines := paneTitle(bot.Name, state, width)
 	if bot.State == "failed" || bot.State == "reconnecting" {
@@ -312,7 +312,7 @@ func (m DiscordPageModel) botDetails(bot daemon.DiscordBot, width int) []string 
 
 // channelEntries lay each server out as Discord does: channels without a
 // category first, then each category's channels under it.
-func (m DiscordPageModel) channelEntries() []listEntry {
+func (m *DiscordPageModel) channelEntries() []listEntry {
 	var rows []listEntry
 	for _, g := range m.Guilds {
 		channels := slices.Clone(g.Channels)
@@ -344,7 +344,7 @@ func (m DiscordPageModel) channelEntries() []listEntry {
 
 const channelCategory = 4
 
-func (m DiscordPageModel) channelEntry(g daemon.DiscordGuild, section, category string, c daemon.DiscordChannel) listEntry {
+func (m *DiscordPageModel) channelEntry(g daemon.DiscordGuild, section, category string, c daemon.DiscordChannel) listEntry {
 	desc := map[int]string{2: "voice chat", 5: "announcements", 15: "forum"}[c.Type]
 	tag := ""
 	if c.MentionsOnly && c.Delivery != "off" {
@@ -391,7 +391,7 @@ func channelDetails(g daemon.DiscordGuild, category string, c daemon.DiscordChan
 }
 
 // dmEntries are you, the people you allowed, and the people asking.
-func (m DiscordPageModel) dmEntries() []listEntry {
+func (m *DiscordPageModel) dmEntries() []listEntry {
 	owner := m.DMs.Owner
 	rows := []listEntry{{
 		key: "owner:" + owner.UserID, section: "you", name: cmp.Or(owner.Name, "you"), desc: owner.UserID,
@@ -418,7 +418,7 @@ func (m DiscordPageModel) dmEntries() []listEntry {
 }
 
 // personDetails is the DMs pane for one person.
-func (m DiscordPageModel) personDetails(kind, user string, width int) []string {
+func (m *DiscordPageModel) personDetails(kind, user string, width int) []string {
 	now := m.now()
 	switch kind {
 	case "owner":
@@ -481,7 +481,7 @@ func plural(n int, one string) string {
 	return fmt.Sprintf("%d %ss", n, one)
 }
 
-func (m DiscordPageModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *DiscordPageModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

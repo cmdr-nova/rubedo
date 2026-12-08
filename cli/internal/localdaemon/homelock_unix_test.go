@@ -206,7 +206,7 @@ func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) 
 		case "/server":
 			_, _ = fmt.Fprint(w, readyServer)
 		case "/server/shutdown":
-			w.WriteHeader(202)
+			w.WriteHeader(http.StatusAccepted)
 			_, _ = fmt.Fprint(w, `{"instance_id":"instance-a","state":"draining"}`)
 			w.(http.Flusher).Flush()
 			close(shutdownAcknowledged)

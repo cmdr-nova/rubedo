@@ -200,7 +200,7 @@ func AttachOrLaunch(ctx context.Context, options LocalOptions, snapshot daemon.C
 		return Launch(ctx, options)
 	}
 	if err == nil {
-		startStandby(options)
+		startStandby(ctx, options)
 	}
 	return connection, err
 }
@@ -261,8 +261,8 @@ func resolveDaemonExecutable(path string) (string, error) {
 }
 
 // Local launch filters provider overrides; daemon bootstrap owns all defaults.
-func daemonCommand(options LocalOptions) (*exec.Cmd, error) {
-	return LocalCommand(context.Background(), options)
+func daemonCommand(ctx context.Context, options LocalOptions) (*exec.Cmd, error) {
+	return LocalCommand(context.WithoutCancel(ctx), options)
 }
 
 // LocalCommand selects the local daemon executable without launching its server.
@@ -486,7 +486,7 @@ func Upgrade(parent context.Context, options LocalOptions, approved daemon.Conne
 func launchLocal(parent context.Context, options LocalOptions, approved *daemon.ConnectionSnapshot) (*daemon.Connection, error) {
 	connection, err := launchHome(parent, options, approved)
 	if err == nil {
-		startStandby(options)
+		startStandby(parent, options)
 	}
 	return connection, err
 }
@@ -506,7 +506,7 @@ func launchHome(parent context.Context, options LocalOptions, approved *daemon.C
 	}
 	options.HomeDir = home
 	// Validate the replacement executable before taking any destructive action.
-	cmd, err := daemonCommand(options)
+	cmd, err := daemonCommand(parent, options)
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +515,7 @@ func launchHome(parent context.Context, options LocalOptions, approved *daemon.C
 		return nil, &LocalError{Kind: LauncherLockFailure, HomeDir: home, Cause: err}
 	}
 	defer func() { _ = lock.Close() }() // Closing releases the advisory lock; its inode persists.
-	if err := checkDirectLaunch(lockCtx, home); err != nil {
+	if err = checkDirectLaunch(lockCtx, home); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(parent, startupDelay(startupTimeout))
@@ -612,7 +612,7 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 		return nil, err
 	}
 	// A standby of this build becomes the daemon; anything else boots cold.
-	handover, exited, warm := handOver(options, cmd, logFile)
+	handover, exited, warm := handOver(ctx, options, cmd, logFile)
 	if warm {
 		defer func() { _ = handover.Close() }()
 	} else if err := cmd.Start(); err != nil {
@@ -677,10 +677,10 @@ func isTransientStartupError(err error, discovery Discovery, dead daemon.Connect
 	return ok && api.DaemonRestarting()
 }
 
-// standbyExit is a handed-over daemon's end, as its handover socket reports it.
-type standbyExit struct{ status int }
+// standbyExitError is a handed-over daemon's end, as its handover socket reports it.
+type standbyExitError struct{ status int }
 
-func (e *standbyExit) Error() string {
+func (e *standbyExitError) Error() string {
 	if e.status < 0 {
 		return "daemon closed its handover connection"
 	}
@@ -692,7 +692,7 @@ func exitStatus(err error) int {
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exit.ExitCode()
 	}
-	if exit, ok := errors.AsType[*standbyExit](err); ok {
+	if exit, ok := errors.AsType[*standbyExitError](err); ok {
 		return exit.status
 	}
 	return -1

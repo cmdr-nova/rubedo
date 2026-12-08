@@ -22,6 +22,7 @@ import (
 
 type proxyManifest struct {
 	webui.Manifest
+
 	Started     time.Time           `json:"started"`
 	Quiet       bool                `json:"quiet,omitempty"`
 	Providers   []app.ProxyProvider `json:"providers"`
@@ -77,7 +78,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 		return err
 	}
 	manifest, readErr := readProxyManifest()
-	alive := readErr == nil && webui.ManifestAlive(manifest.Manifest)
+	alive := readErr == nil && webui.ManifestAliveContext(cmd.Context(), manifest.Manifest)
 	out := cmd.OutOrStdout()
 	if stop {
 		return stopBackgroundProxy(cmd, manifest, alive)
@@ -90,7 +91,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 		return err
 	}
 	if !prepared.Enabled {
-		_, err := fmt.Fprintln(out, "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.")
+		_, err = fmt.Fprintln(out, "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.")
 		return err
 	}
 	key, err := proxyserver.LoadKey(rotate)
@@ -139,7 +140,7 @@ func stopBackgroundProxy(cmd *cobra.Command, manifest proxyManifest, alive bool)
 		_, err := fmt.Fprintln(out, "Albedo proxy is not running.")
 		return err
 	}
-	if exited, err := recordedProxy.stop(manifest.Manifest); !exited {
+	if exited, err := recordedProxy.stop(cmd.Context(), manifest.Manifest); !exited {
 		return err
 	} else if err != nil {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), err)

@@ -42,7 +42,10 @@ func (t *Service) ConfirmRestart(ctx context.Context, running daemon.ConnectionS
 	if err != nil {
 		return false, err
 	}
-	answer := final.(restartConfirmation)
+	answer, ok := final.(restartConfirmation)
+	if !ok {
+		return false, fmt.Errorf("unexpected confirmation model %T", final)
+	}
 	// A cancelled prompt never confirms, whatever was typed before it.
 	if answer.err != nil {
 		return false, answer.err

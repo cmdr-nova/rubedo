@@ -239,7 +239,8 @@ func renderFastFaceShot(index, tick, width, height int) string {
 	m.Status.Phase = &phase
 	m.SetSize(width, height)
 	m.ProgressFrame = tick
-	for m.moodSeed = 0; m.phaseMood().pick(m.moodSeed, len(fastAnimations)) != index; m.moodSeed++ {
+	for m.moodSeed = 0; m.phaseMood().pick(m.moodSeed, len(fastAnimations)) != index; {
+		m.moodSeed++
 	}
 	return m.View()
 }

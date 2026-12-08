@@ -17,25 +17,24 @@ import (
 // reports one at the first check a check interval and a step after the budget,
 // so a hung daemon is not waited on forever.
 func TestStartupStallsOnlyAfterTheIdleBudget(t *testing.T) {
-	property.Check(t, func(t *rapid.T) {
-		file, err := os.CreateTemp("", "albedo-stall-*.log")
+	property.Check(t, func(rt *rapid.T) {
+		file, err := os.CreateTemp(t.TempDir(), "albedo-stall-*.log")
 		if err != nil {
-			t.Fatal(err)
+			rt.Fatal(err)
 		}
 		log := file.Name()
 		_, _ = file.WriteString("boot\n")
 		_ = file.Close()
-		defer func() { _ = os.Remove(log) }()
 		now := time.Unix(1_000_000, 0)
 		progress := startupProgress{logPath: log, logSize: 5, lastProgress: now, now: func() time.Time { return now }}
 		lastGrowth, lastCheck := now, time.Time{}
 		const maxStep = 20 * time.Second
-		for range rapid.IntRange(1, 60).Draw(t, "steps") {
-			now = now.Add(rapid.SampledFrom([]time.Duration{0, 100 * time.Millisecond, 249 * time.Millisecond, time.Second, 5 * time.Second, maxStep, maxStep}).Draw(t, "step"))
-			if rapid.IntRange(0, 4).Draw(t, "grow") == 0 {
+		for range rapid.IntRange(1, 60).Draw(rt, "steps") {
+			now = now.Add(rapid.SampledFrom([]time.Duration{0, 100 * time.Millisecond, 249 * time.Millisecond, time.Second, 5 * time.Second, maxStep, maxStep}).Draw(rt, "step"))
+			if rapid.IntRange(0, 4).Draw(rt, "grow") == 0 {
 				file, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0) //nolint:gosec // G304: test temp file path
 				if err != nil {
-					t.Fatal(err)
+					rt.Fatal(err)
 				}
 				_, _ = file.WriteString("startup: progress\n")
 				_ = file.Close()
@@ -50,10 +49,10 @@ func TestStartupStallsOnlyAfterTheIdleBudget(t *testing.T) {
 			}
 			stalled := progress.stalled()
 			if stalled && idle < startupIdleTimeout {
-				t.Fatalf("stalled %v after the log last grew", idle)
+				rt.Fatalf("stalled %v after the log last grew", idle)
 			}
 			if checks && !stalled && idle >= startupIdleTimeout+250*time.Millisecond+maxStep {
-				t.Fatalf("not stalled %v after the log last grew", idle)
+				rt.Fatalf("not stalled %v after the log last grew", idle)
 			}
 		}
 	})

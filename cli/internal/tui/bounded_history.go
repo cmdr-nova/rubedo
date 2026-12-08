@@ -24,6 +24,7 @@ const (
 )
 
 type HistoryEntry struct {
+	//nolint:forbidigo // mirrors daemon.StreamEvent.ToolArgs JSON tool call arguments
 	ToolArgs map[string]any
 	// facts is what this entry contributes to a grouped row, computed once
 	// when the entry settles. Targets stay as recorded; naming is at render.
@@ -99,8 +100,9 @@ func (e *HistoryEntry) ComputeSize() int64 {
 		case string:
 			size += int64(len(val))
 		default:
-			data, _ := json.Marshal(val)
-			size += int64(len(data))
+			if data, err := json.Marshal(val); err == nil {
+				size += int64(len(data))
+			}
 		}
 	}
 	if e.Skill != nil {

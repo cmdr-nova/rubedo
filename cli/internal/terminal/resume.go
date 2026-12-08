@@ -25,6 +25,7 @@ func wakeResume() tea.Msg { return resumeWakeup{} }
 
 type resumeModel struct {
 	tea.Model
+
 	workspace *tui.Workspace
 	token     string
 	last      string

@@ -122,7 +122,7 @@ func sessionsModel(width, height int, setup func(*SessionViewer)) SessionViewer 
 	recent, older := now.Add(-5*time.Minute).Unix(), now.Add(-3*24*time.Hour).Unix()
 	m := viewerAt(now)
 	m.SetSize(width, height)
-	m.Fetch = func(string, string) (*daemon.HistoryPage, error) { return nil, nil }
+	m.Fetch = func(string, string) (*daemon.HistoryPage, error) { return &daemon.HistoryPage{}, nil }
 	m.SetSessions([]daemon.Session{
 		{ID: "pin", Title: "Refactor the session viewer", Model: "claude-sonnet-4", Workspace: "/Users/dawn/proj/albedo", LastAssistantAt: &recent, Pinned: true, Cursor: &daemon.Cursor{}, TranscriptCount: 42},
 		{ID: "live", Title: "Fix flaky warm test", Model: "gpt-5", Workspace: "/Users/dawn/proj/albedo", LastAssistantAt: &recent, Cursor: &daemon.Cursor{}, TranscriptCount: 9},

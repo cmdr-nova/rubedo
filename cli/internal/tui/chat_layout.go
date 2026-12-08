@@ -69,7 +69,7 @@ func wrapOrChunkLine(line string, width int) []string {
 	return rows
 }
 
-func (m ChatModel) promptLines() int {
+func (m *ChatModel) promptLines() int {
 	lineCount := m.TextArea.LineCount()
 	if lineCount <= 1 {
 		return max(1, m.TextArea.LineInfo().Height)
@@ -95,14 +95,14 @@ func (m ChatModel) promptLines() int {
 	return max(1, total)
 }
 
-func (m ChatModel) maxPromptHeight() int {
+func (m *ChatModel) maxPromptHeight() int {
 	if m.Height > 0 {
 		return max(1, min(6, (m.Height-8)/2))
 	}
 	return 6
 }
 
-func (m ChatModel) promptHeight() int {
+func (m *ChatModel) promptHeight() int {
 	return min(m.promptLines(), m.maxPromptHeight())
 }
 
@@ -113,7 +113,7 @@ type chatLayout struct {
 	inputRows                        int
 }
 
-func (m ChatModel) chatLayout() chatLayout {
+func (m *ChatModel) chatLayout() chatLayout {
 	l := chatLayout{transcriptTop: 2 + m.noticeChromeRows()}
 	extras := 0
 	switch {
@@ -136,7 +136,7 @@ func (m ChatModel) chatLayout() chatLayout {
 }
 
 // chipHeight is the rows the attachment strip takes above the composer.
-func (m ChatModel) chipHeight() int {
+func (m *ChatModel) chipHeight() int {
 	if len(m.chips()) == 0 {
 		return 0
 	}
@@ -150,20 +150,20 @@ type pane struct {
 	width, height int
 }
 
-func (p pane) Width() int       { return p.width }
-func (p pane) Height() int      { return p.height }
+func (p *pane) Width() int      { return p.width }
+func (p *pane) Height() int     { return p.height }
 func (p *pane) SetWidth(w int)  { p.width = w }
 func (p *pane) SetHeight(h int) { p.height = h }
 
 // lines is exactly height rows: the shown ones, then blank ones.
-func (p pane) lines() []string {
+func (p *pane) lines() []string {
 	lines := make([]string, p.height)
 	copy(lines, p.rows)
 	return lines
 }
 
 // View is the pane as one string, as tests and a sidebar join read it.
-func (p pane) View() string {
+func (p *pane) View() string {
 	return strings.Join(p.lines(), "\n")
 }
 

@@ -161,8 +161,8 @@ func DeleteWebhook(ctx context.Context, conn *Connection, id, etag string) (*Web
 	err = executeMutation(ctx, conn, operation{Name: "delete webhook", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewDeleteHookRequest(base, id, &protocol.DeleteHookParams{View: "configuration", IfMatch: etag})
 	}, Headers: headers, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
-		if err := decodeRequired(data, &w); err != nil {
-			return err
+		if decodeErr := decodeRequired(data, &w); decodeErr != nil {
+			return decodeErr
 		}
 		if w.ID != id {
 			return fieldError("deleted hook")
@@ -203,8 +203,8 @@ func SetWebhookPermission(ctx context.Context, conn *Connection, id, etag string
 	err = executeMutation(ctx, conn, operation{Name: "edit webhook agent permission", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewPatchHookPermissionRequestWithBody(base, id, &protocol.PatchHookPermissionParams{IfMatch: etag}, "application/merge-patch+json", body)
 	}, Headers: headers, Body: protocol.HookPermissionPatch{AgentManage: protocol.SetPatch(enabled)}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
-		if err := decodeRequired(data, &w); err != nil {
-			return err
+		if decodeErr := decodeRequired(data, &w); decodeErr != nil {
+			return decodeErr
 		}
 		if w.Resource.Value.SessionID != id || w.Resource.ETag == "" || w.Resource.Value.AgentManage != enabled {
 			return fieldError("webhook permission acknowledgment")

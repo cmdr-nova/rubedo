@@ -44,7 +44,7 @@ func TestLoginProgramExitCancelsCreationCompletedAfterShutdown(t *testing.T) {
 			}
 			if r.Method != http.MethodPut {
 				t.Errorf("unexpected login request: %s", r.Method)
-				http.Error(w, "unexpected", 500)
+				http.Error(w, "unexpected", http.StatusInternalServerError)
 				return
 			}
 			started <- id
@@ -54,7 +54,7 @@ func TestLoginProgramExitCancelsCreationCompletedAfterShutdown(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "provider": "provider", "url": "https://provider.example/login", "expires_at": "2099-01-01T00:00:00Z", "state": "waiting", "instructions": nil, "progress": "waiting", "accounts": []any{}, "failure": nil})
 		case r.URL.Path == "/server/shutdown":
 			shutdown.Store(true)
-			http.Error(w, "unexpected shutdown", 500)
+			http.Error(w, "unexpected shutdown", http.StatusInternalServerError)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 			http.NotFound(w, r)

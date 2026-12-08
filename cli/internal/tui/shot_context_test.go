@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"albedo/cli/internal/daemon"
 
@@ -55,10 +56,8 @@ func contextReader(width, height int, page daemon.ContextPage) ContextInspectorM
 }
 
 func historyPage() daemon.ContextPage {
-	content := "user: add a retry to the webhook sender\n"
-	for range 40 {
-		content += "assistant: looked at internal/hooks/sender.go and the queue it drains into\n"
-	}
+	content := "user: add a retry to the webhook sender\n" +
+		strings.Repeat("assistant: looked at internal/hooks/sender.go and the queue it drains into\n", 40)
 	return daemon.ContextPage{Content: content, Pages: 9}
 }
 
@@ -85,7 +84,8 @@ func init() {
 		tuishots.State{Name: "filtering", View: contextShot(shotTyped("hist")...)},
 		tuishots.State{Name: "no-match", View: contextShot(shotTyped("zzz")...)},
 		tuishots.State{Name: "reader", View: func(width, height int) string {
-			return contextReader(width, height, historyPage()).View()
+			m := contextReader(width, height, historyPage())
+			return m.View()
 		}},
 		tuishots.State{Name: "reader-scrolled", View: func(width, height int) string {
 			m := contextReader(width, height, historyPage())
@@ -113,7 +113,8 @@ func init() {
 		tuishots.State{Name: "reader-omitted", View: func(width, height int) string {
 			page := historyPage()
 			page.Omitted = "earlier turns were dropped from this request"
-			return contextReader(width, height, page).View()
+			m := contextReader(width, height, page)
+			return m.View()
 		}},
 		tuishots.State{Name: "long-list", View: func(width, height int) string {
 			snapshot := contextSnapshot()

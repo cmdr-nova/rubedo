@@ -212,19 +212,19 @@ func personasReload(deps Dependencies) *cobra.Command {
 }
 
 func personasSelect(deps Dependencies) *cobra.Command {
-	var clear, defaults bool
+	var clearPersona, defaults bool
 	cmd := &cobra.Command{
 		Use:   "select <session> [persona]",
 		Short: "select or refresh an idle session's persona",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 1 && !clear {
+			if len(args) == 1 && !clearPersona {
 				return errors.New("provide a persona ID or --clear")
 			}
-			if len(args) == 2 && clear {
+			if len(args) == 2 && clearPersona {
 				return errors.New("do not combine a persona ID with --clear")
 			}
-			if clear && defaults {
+			if clearPersona && defaults {
 				return errors.New("--apply-defaults requires a selected persona")
 			}
 			conn, err := personaConnection(cmd.Context(), deps.Application)
@@ -236,7 +236,7 @@ func personasSelect(deps Dependencies) *cobra.Command {
 				return err
 			}
 			id := ""
-			if !clear {
+			if !clearPersona {
 				id = args[1]
 			}
 			updated, err := daemon.SelectSessionPersona(cmd.Context(), conn, session, id, defaults)
@@ -251,7 +251,7 @@ func personasSelect(deps Dependencies) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&clear, "clear", false, "restore standard session instructions")
+	cmd.Flags().BoolVar(&clearPersona, "clear", false, "restore standard session instructions")
 	cmd.Flags().BoolVar(&defaults, "apply-defaults", false, "apply the persona's available model and effort defaults")
 	return cmd
 }

@@ -14,7 +14,9 @@ import (
 
 func (a *adapter) list(message request) {
 	if a.v2 {
-		var p struct{ Archived *string }
+		var p struct {
+			Archived *string `json:"archived"`
+		}
 		if json.Unmarshal(message.Params, &p) != nil || p.Archived != nil && *p.Archived != "exclude" && *p.Archived != "include" {
 			a.respond(message.ID, nil, invalidParams("Unsupported archive filter"))
 			return
@@ -54,6 +56,7 @@ func (s *session) consumeLocked(event daemon.StreamEvent) error {
 		s.failBufferingLocked(uncertain("Session stream reset during load"))
 		return s.bufferFailure
 	}
+	//nolint:musttag // daemon.StreamEvent is an internal event struct serialized only to bound in-memory buffer size
 	encoded, err := json.Marshal(event)
 	if err != nil {
 		s.failBufferingLocked(err)

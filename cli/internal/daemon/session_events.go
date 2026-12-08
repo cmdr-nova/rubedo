@@ -10,19 +10,23 @@ import (
 )
 
 type wireChatEvent struct {
-	CallID string
 	StreamEvent
+
+	CallID string
 }
+
+var errIgnoredEvent = errors.New("ignored event")
+
 type sessionEventEnvelope struct {
 	Type     string          `json:"type"`
 	Sequence *int64          `json:"sequence"`
 	Data     json.RawMessage `json:"data"`
 }
 
-func decodeChatEvent(raw json.RawMessage) (*wireChatEvent, error) {
+func decodeChatEvent(raw json.RawMessage) (*wireChatEvent, bool, error) {
 	var envelope sessionEventEnvelope
 	if err := decodeRequired(raw, &envelope, "type", "data"); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	return decodeChatEnvelope(envelope, len(raw), nil)
 }
@@ -55,23 +59,26 @@ var chatEventDecoders = map[string]chatEventDecoder{
 	},
 }
 
-func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *eventContentReader) (*wireChatEvent, error) {
+func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *eventContentReader) (*wireChatEvent, bool, error) {
 	if envelope.Type == "" || envelope.Data == nil || string(envelope.Data) == "null" {
-		return nil, fieldError("event")
+		return nil, false, fieldError("event")
 	}
 	if envelope.Type != "reset" && envelope.Type != "failure" && (envelope.Sequence == nil || *envelope.Sequence < 1) {
-		return nil, fieldError("event sequence")
+		return nil, false, fieldError("event sequence")
 	}
 	decode, ok := chatEventDecoders[envelope.Type]
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	result, err := decode(envelope, wireBytes, content)
-	if err != nil || result == nil {
-		return nil, err
+	if errors.Is(err, errIgnoredEvent) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
 	}
 	result.Sequence = value(envelope.Sequence)
-	return result, nil
+	return result, true, nil
 }
 
 func decodeResetEvent(envelope sessionEventEnvelope, _ int, _ *eventContentReader) (*wireChatEvent, error) {
@@ -165,7 +172,7 @@ func decodeMessageEvent(envelope sessionEventEnvelope, _ int, content *eventCont
 		return nil, err
 	}
 	if entry.Type == "" {
-		return nil, nil
+		return nil, errIgnoredEvent
 	}
 	entry.ReplacesLiveIDs = data.ReplacesLiveIDs
 	return &wireChatEvent{StreamEvent: entry}, nil
@@ -220,7 +227,7 @@ func decodeToolProgressEvent(envelope sessionEventEnvelope, wireBytes int, _ *ev
 	if err := decodeRequired(envelope.Data, &data, "progress"); err != nil {
 		return nil, err
 	}
-	progress, err := decodeToolProgress(data.Progress)
+	progress, _, err := decodeToolProgress(data.Progress)
 	if err != nil {
 		return nil, err
 	}

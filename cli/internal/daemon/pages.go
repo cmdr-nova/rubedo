@@ -224,12 +224,21 @@ func ResolveFormField(field FormField, row *PageRow, session *Session) (FormFiel
 	}
 	var rowData, sessionData json.RawMessage
 	if row != nil {
-		rowData, _ = json.Marshal(row.wire)
+		var err error
+		if rowData, err = json.Marshal(row.wire); err != nil {
+			return field, err
+		}
 	}
 	if session != nil {
-		sessionData, _ = json.Marshal(session.wire)
+		var err error
+		if sessionData, err = json.Marshal(session.wire); err != nil {
+			return field, err
+		}
 	}
-	binding, _ := json.Marshal(field.DefaultBinding)
+	binding, err := json.Marshal(field.DefaultBinding)
+	if err != nil {
+		return field, err
+	}
 	resolved, err := resolveBinding(binding, rowData, nil, sessionData)
 	if err != nil {
 		return field, err
@@ -284,7 +293,7 @@ func FormChoiceDefault(field FormField) int {
 		return 0
 	}
 	if field.Type == "boolean" {
-		if wanted == true {
+		if flag, ok := wanted.(bool); ok && flag {
 			return 1
 		}
 		return 0

@@ -84,7 +84,9 @@ func tokenizeField(qw string, field []rune) (tokens []searchToken, folded []rune
 			continue
 		}
 		start := i
-		for i++; i < len(field) && isToken(field[i]); i++ {
+		i++
+		for i < len(field) && isToken(field[i]) {
+			i++
 		}
 		tokens = append(tokens, searchToken{field[start:i], start})
 		folded = append(folded, field[start:i]...)

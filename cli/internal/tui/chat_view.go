@@ -59,11 +59,11 @@ func formatTokens(val int) string {
 	}
 }
 
-func (m ChatModel) chatWidth() int { return max(1, m.Width) }
+func (m *ChatModel) chatWidth() int { return max(1, m.Width) }
 
 // sidebarWidth is 0 without glances or room for them. The transcript keeps at
 // least 72 columns beside a sidebar of 28 to 32.
-func (m ChatModel) sidebarWidth() int {
+func (m *ChatModel) sidebarWidth() int {
 	room := m.chatWidth() - 72 - 2
 	if room < 28 || len(m.activeGlances()) == 0 {
 		return 0
@@ -101,7 +101,7 @@ func pythonSourceLine(preview *daemon.ToolCodePreview) string {
 
 // renderProgress holds the last tool action in one row; a call still being
 // generated also shows the newest end of its code.
-func (m ChatModel) renderProgress() string {
+func (m *ChatModel) renderProgress() string {
 	width := max(1, m.Renderer.BodyWidth-m.Renderer.railWidth())
 	row := oneLine(m.toolLabel())
 	if progress := m.latestProgress(); progress != nil && progress.Phase == "generating" {
@@ -121,13 +121,13 @@ func (m ChatModel) renderProgress() string {
 }
 
 // renderThought follows the newest line while the thought streams.
-func (m ChatModel) renderThought() string {
+func (m *ChatModel) renderThought() string {
 	header := cmp.Or(thinkingLine(m.transcript.activeText), "thinking")
 	width := max(1, m.Renderer.BodyWidth-m.Renderer.railWidth())
 	return markChrome + chrome.DefaultStyles.Faint.Render(ansi.Truncate(header+"…", width, "…"))
 }
 
-func (m ChatModel) statusLine() string {
+func (m *ChatModel) statusLine() string {
 	if m.moveStatus != "" {
 		return m.moveStatus
 	}
@@ -180,7 +180,7 @@ func (m ChatModel) statusLine() string {
 	return ""
 }
 
-func (m ChatModel) runningStatusLine() string {
+func (m *ChatModel) runningStatusLine() string {
 	if m.transcript.activeKind == StreamKindText {
 		return "responding"
 	}
@@ -198,7 +198,7 @@ func (m ChatModel) runningStatusLine() string {
 	return "thinking"
 }
 
-func (m ChatModel) backgroundJobsStatusLine() string {
+func (m *ChatModel) backgroundJobsStatusLine() string {
 	count := m.backgroundJobCount()
 	if count <= 0 {
 		return ""
@@ -214,11 +214,11 @@ func (m ChatModel) backgroundJobsStatusLine() string {
 }
 
 // Phase is optional display metadata, not evidence of an unanswered status.
-func (m ChatModel) connecting() bool {
+func (m *ChatModel) connecting() bool {
 	return m.Status.Phase == nil && !m.Status.Running && !m.Status.Idle
 }
 
-func (m ChatModel) compactionStatusLine() string {
+func (m *ChatModel) compactionStatusLine() string {
 	progress := m.Status.Compaction
 	if progress == nil {
 		return "compacting context"
@@ -264,7 +264,7 @@ func (m ChatModel) compactionStatusLine() string {
 }
 
 // phaseMood is the face class for the phase statusLine names.
-func (m ChatModel) phaseMood() mood {
+func (m *ChatModel) phaseMood() mood {
 	switch {
 	case m.Stopping:
 		return moodStopping
@@ -294,7 +294,7 @@ func (m ChatModel) phaseMood() mood {
 // short, shedding the least useful parts first: the middle of the path, the
 // brand, the glance counts from the last, then the path down to its name,
 // which alone may squeeze the rule to one cell.
-func (m ChatModel) header(width int) string {
+func (m *ChatModel) header(width int) string {
 	host, workspace := daemon.SplitLocation(cmp.Or(m.Workspace, "chat"))
 	// a remote workspace's host stays whole in every layout
 	lead := ""
@@ -359,7 +359,7 @@ func (m ChatModel) header(width int) string {
 // hostSegment is the header's host in its own color once the kernel there is
 // attached: faint while it boots, reattaches or is busy since a restart, the
 // error color once lost.
-func (m ChatModel) hostSegment(host string) string {
+func (m *ChatModel) hostSegment(host string) string {
 	switch m.Status.KernelLink {
 	case "booting", "reattaching", "busy":
 		return chrome.DefaultStyles.Faint.Render("◌ " + host)
@@ -370,7 +370,7 @@ func (m ChatModel) hostSegment(host string) string {
 }
 
 // reaching is the remote host a booting or reattaching kernel is on.
-func (m ChatModel) reaching() string {
+func (m *ChatModel) reaching() string {
 	host, _ := daemon.SplitLocation(m.Workspace)
 	if link := m.Status.KernelLink; host == "" || link != "booting" && link != "reattaching" {
 		return ""
@@ -454,7 +454,7 @@ func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 // noticeRows are the notices wrapped to the width, never cut: a notice may
 // hold a command to paste, such as /link add with a path. A blank row follows
 // them. The layout counts these rows (noticeChromeRows).
-func (m ChatModel) noticeRows(width int) []string {
+func (m *ChatModel) noticeRows(width int) []string {
 	width = max(1, width)
 	var rows []string
 	wrap := func(text string) []string {
@@ -478,7 +478,7 @@ func (m ChatModel) noticeRows(width int) []string {
 	return append(rows, "")
 }
 
-func (m ChatModel) noticeChromeRows() int {
+func (m *ChatModel) noticeChromeRows() int {
 	return len(m.noticeRows(m.chatWidth()))
 }
 
@@ -617,7 +617,7 @@ func samePageRows(a, b []PageRow) bool {
 // sidebar is the glance column, rendered again only when what it draws from
 // changed: a status poll replaces the glances wholesale, and a frame that only
 // moved a row must not re-render the column.
-func (c *frameCache) glances(m ChatModel) sidebarBlock {
+func (c *frameCache) glances(m *ChatModel) sidebarBlock {
 	width, height := m.sidebarWidth(), m.Viewport.Height()
 	jobs := m.jobRows()
 	if c.sidebarReady && c.sidebarKey.same(m.Glances, jobs, width, height) {
@@ -635,7 +635,7 @@ func (c *frameCache) glances(m ChatModel) sidebarBlock {
 
 // sidebarColumn is the glance column as the frame draws it: each row padded to
 // the sidebar's width, or nothing without one.
-func (m ChatModel) sidebarColumn() []string {
+func (m *ChatModel) sidebarColumn() []string {
 	if m.sidebarWidth() <= 0 {
 		return nil
 	}
@@ -730,6 +730,6 @@ func (m *ChatModel) composer() []string {
 
 // waitingForInput reports an opened session with no turn in flight, so an
 // empty composer reads as the agent's cue rather than a stalled turn.
-func (m ChatModel) waitingForInput() bool {
+func (m *ChatModel) waitingForInput() bool {
 	return !m.connecting() && !m.animating()
 }

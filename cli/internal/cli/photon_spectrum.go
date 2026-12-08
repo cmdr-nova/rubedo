@@ -30,7 +30,7 @@ var (
 	phonePunctuation    = regexp.MustCompile(`[^+0-9]`)
 )
 
-func (p photonProject) valid() bool {
+func (p *photonProject) valid() bool {
 	return p.ID != "" && p.Secret != "" && p.Session != "" && internationalNumber.MatchString(p.Recipient) && (p.Assigned == nil || internationalNumber.MatchString(*p.Assigned))
 }
 
@@ -70,9 +70,9 @@ func readPhoton(home string) (photonProject, error) {
 	return p, nil
 }
 
-func (p photonProject) save(home string) error {
+func (p *photonProject) save(home string) error {
 	data, err := json.Marshal(p) //nolint:gosec // G117: persists project credentials to a 0600 file in Albedo home
-	if err != nil || !p.valid() || len(data)+1 > 65536 {
+	if err != nil || !p.valid() || len(data) >= 65536 {
 		return errors.New("invalid Photon pairing")
 	}
 	if err = os.MkdirAll(home, 0o700); err != nil {
@@ -106,26 +106,42 @@ func spectrum() string  { return photonHost("PHOTON_SPECTRUM_HOST", "https://spe
 
 type photonResponse struct {
 	header http.Header
-	data   any
+	data   json.RawMessage
 	status int
 }
 
-func (r photonResponse) payload() (any, error) {
-	if r.status < 200 || r.status >= 300 || r.data == nil {
+func hasPhotonError(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s != ""
+	}
+	return true
+}
+
+func (r photonResponse) payload() (json.RawMessage, error) {
+	if r.status < 200 || r.status >= 300 || len(r.data) == 0 {
 		return nil, fmt.Errorf("request to Photon failed (HTTP %d)", r.status)
 	}
-	if obj, ok := r.data.(map[string]any); ok {
-		if obj["succeed"] == false || obj["error"] != nil && obj["error"] != "" {
+	var envelope struct {
+		Succeed *bool           `json:"succeed"`
+		Error   json.RawMessage `json:"error"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(r.data, &envelope) == nil {
+		if (envelope.Succeed != nil && !*envelope.Succeed) || hasPhotonError(envelope.Error) {
 			return nil, fmt.Errorf("request to Photon failed (HTTP %d)", r.status)
 		}
-		if obj["data"] != nil {
-			return obj["data"], nil
+		if len(envelope.Data) > 0 && string(envelope.Data) != "null" {
+			return envelope.Data, nil
 		}
 	}
 	return r.data, nil
 }
 
-func photonRequest(ctx context.Context, host, path, auth string, body any) (photonResponse, error) {
+func photonRequest(ctx context.Context, host, path, auth string, body json.RawMessage) (photonResponse, error) {
 	var result photonResponse
 	u, err := url.Parse(host)
 	if err != nil || u.Host == "" || u.User != nil {
@@ -136,15 +152,13 @@ func photonRequest(ctx context.Context, host, path, auth string, body any) (phot
 	if u.Scheme != "https" && !localHTTP {
 		return result, errors.New("use HTTPS for the Photon API")
 	}
-	method := "GET"
-	var buf bytes.Buffer
+	method := http.MethodGet
+	var payload io.Reader = http.NoBody
 	if body != nil {
-		method = "POST"
-		if err = json.NewEncoder(&buf).Encode(body); err != nil {
-			return result, err
-		}
+		method = http.MethodPost
+		payload = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u.Scheme+"://"+u.Host+path, &buf)
+	req, err := http.NewRequestWithContext(ctx, method, u.Scheme+"://"+u.Host+path, payload)
 	if err != nil {
 		return result, err
 	}
@@ -162,11 +176,14 @@ func photonRequest(ctx context.Context, host, path, auth string, body any) (phot
 	defer func() { _ = resp.Body.Close() }()
 	result.status = resp.StatusCode
 	result.header = resp.Header
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&result.data)
+	var raw json.RawMessage
+	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&raw) == nil && string(raw) != "null" {
+		result.data = raw
+	}
 	return result, nil
 }
 
-func photonJSON(ctx context.Context, host, path, auth string, body any) (any, error) {
+func photonJSON(ctx context.Context, host, path, auth string, body json.RawMessage) (json.RawMessage, error) {
 	r, err := photonRequest(ctx, host, path, auth, body)
 	if err != nil {
 		return nil, err
@@ -174,74 +191,105 @@ func photonJSON(ctx context.Context, host, path, auth string, body any) (any, er
 	return r.payload()
 }
 
-func object(value any) map[string]any { obj, _ := value.(map[string]any); return obj }
-func photonString(value any) string   { s, _ := value.(string); return s }
-func items(value any, keys ...string) ([]any, bool) {
-	if a, ok := value.([]any); ok {
-		return a, true
+func photonItems(raw json.RawMessage, keys ...string) ([]json.RawMessage, bool) {
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil && list != nil {
+		return list, true
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return nil, false
 	}
 	for _, k := range keys {
-		if a, ok := object(value)[k].([]any); ok {
-			return a, true
+		var nested []json.RawMessage
+		if len(obj[k]) > 0 && json.Unmarshal(obj[k], &nested) == nil && nested != nil {
+			return nested, true
 		}
 	}
 	return nil, false
 }
 
-func opted(user map[string]any) bool {
-	switch v := object(user["meta"])["opt_in"].(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case float64:
-		return v != 0
-	case string:
-		return v != ""
-	default:
-		return true
-	}
+type photonUser struct {
+	PhoneNumber         string `json:"phoneNumber"`
+	AssignedPhoneNumber string `json:"assignedPhoneNumber"`
+	Meta                struct {
+		OptIn json.RawMessage `json:"opt_in"`
+	} `json:"meta"`
 }
 
-func (p photonProject) user(ctx context.Context, create bool) (map[string]any, error) {
+func opted(user *photonUser) bool {
+	if user == nil || len(user.Meta.OptIn) == 0 || string(user.Meta.OptIn) == "null" {
+		return false
+	}
+	var b bool
+	if json.Unmarshal(user.Meta.OptIn, &b) == nil {
+		return b
+	}
+	var n float64
+	if json.Unmarshal(user.Meta.OptIn, &n) == nil {
+		return n != 0
+	}
+	var s string
+	if json.Unmarshal(user.Meta.OptIn, &s) == nil {
+		return s != ""
+	}
+	return true
+}
+
+func (p *photonProject) user(ctx context.Context, create bool) (*photonUser, error) {
 	auth := "Basic " + base64.StdEncoding.EncodeToString([]byte(p.ID+":"+p.Secret))
 	path := "/projects/" + url.PathEscape(p.ID) + "/users/"
 	value, err := photonJSON(ctx, spectrum(), path, auth, nil)
 	if err != nil {
 		return nil, err
 	}
-	users, ok := items(value, "users", "items")
+	users, ok := photonItems(value, "users", "items")
 	if !ok {
 		return nil, errors.New("invalid Photon user list")
 	}
-	var match map[string]any
+	var match *photonUser
 	for _, v := range users {
-		u := object(v)
-		if phonePunctuation.ReplaceAllString(photonString(u["phoneNumber"]), "") == p.Recipient {
-			if opted(u) {
-				return u, nil
+		var u photonUser
+		if json.Unmarshal(v, &u) != nil {
+			continue
+		}
+		if phonePunctuation.ReplaceAllString(u.PhoneNumber, "") == p.Recipient {
+			if opted(&u) {
+				return &u, nil
 			}
 			if match == nil {
-				match = u
+				match = &u
 			}
 		}
 	}
 	if match != nil || !create {
 		return match, nil
 	}
-	value, err = photonJSON(ctx, spectrum(), path, auth, map[string]string{"type": "shared", "phoneNumber": p.Recipient})
+	body, err := json.Marshal(map[string]string{"type": "shared", "phoneNumber": p.Recipient})
 	if err != nil {
 		return nil, err
 	}
-	u := object(value)
-	if nested := object(u["user"]); nested != nil {
-		u = nested
+	value, err = photonJSON(ctx, spectrum(), path, auth, body)
+	if err != nil {
+		return nil, err
 	}
-	return u, nil
+	var wrapped struct {
+		User *photonUser `json:"user"`
+	}
+	if json.Unmarshal(value, &wrapped) == nil && wrapped.User != nil {
+		return wrapped.User, nil
+	}
+	var created photonUser
+	_ = json.Unmarshal(value, &created)
+	return &created, nil
 }
 
-func (p *photonProject) public(u map[string]any) photonPairing {
-	n := phonePunctuation.ReplaceAllString(photonString(u["assignedPhoneNumber"]), "")
+func (p *photonProject) public(u *photonUser) photonPairing {
+	assigned := ""
+	if u != nil {
+		assigned = u.AssignedPhoneNumber
+	}
+	n := phonePunctuation.ReplaceAllString(assigned, "")
 	switch {
 	case internationalNumber.MatchString(n):
 		p.Assigned = &n
@@ -265,18 +313,33 @@ func photonStatus(ctx context.Context, home string) (photonPairing, error) {
 	return p.public(u), err
 }
 
-func authorizePhotonToken(ctx context.Context, host string, r photonResponse) (string, []any, error) {
-	d := object(r.data)
-	candidates := []any{
-		d["access_token"],
-		d["accessToken"],
-		object(d["session"])["access_token"],
-		object(d["data"])["access_token"],
-		object(d["data"])["accessToken"],
-		r.header.Get("set-auth-token"),
+type photonProjectSummary struct {
+	Name string `json:"name"`
+}
+
+func authorizePhotonToken(ctx context.Context, host string, r photonResponse) (string, []photonProjectSummary, error) {
+	var parsed struct {
+		AccessToken      string `json:"access_token"`
+		AccessTokenCamel string `json:"accessToken"`
+		Session          struct {
+			AccessToken string `json:"access_token"`
+		} `json:"session"`
+		Data struct {
+			AccessToken      string `json:"access_token"`
+			AccessTokenCamel string `json:"accessToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(r.data, &parsed)
+	candidates := []string{
+		parsed.AccessToken,
+		parsed.AccessTokenCamel,
+		parsed.Session.AccessToken,
+		parsed.Data.AccessToken,
+		parsed.Data.AccessTokenCamel,
+		r.header.Get("Set-Auth-Token"),
 	}
 	for _, candidate := range candidates {
-		token := strings.TrimSpace(photonString(candidate))
+		token := strings.TrimSpace(candidate)
 		if len(token) >= 7 && strings.EqualFold(token[:7], "Bearer ") {
 			token = strings.TrimSpace(token[7:])
 		}
@@ -284,69 +347,106 @@ func authorizePhotonToken(ctx context.Context, host string, r photonResponse) (s
 			continue
 		}
 		auth := "Bearer " + token
-		session, err := photonJSON(ctx, host, "/api/auth/get-session", auth, nil)
-		if err != nil || len(object(object(session)["user"])) == 0 {
-			continue
-		}
-		projects, err := photonJSON(ctx, host, "/api/projects/", auth, nil)
+		sessionRaw, err := photonJSON(ctx, host, "/api/auth/get-session", auth, nil)
 		if err != nil {
 			continue
 		}
-		if list, ok := items(projects, "projects", "items"); ok {
-			return auth, list, nil
+		var session struct {
+			User map[string]json.RawMessage `json:"user"`
+		}
+		if json.Unmarshal(sessionRaw, &session) != nil || len(session.User) == 0 {
+			continue
+		}
+		projectsRaw, err := photonJSON(ctx, host, "/api/projects/", auth, nil)
+		if err != nil {
+			continue
+		}
+		if list, ok := photonItems(projectsRaw, "projects", "items"); ok {
+			projects := make([]photonProjectSummary, 0, len(list))
+			for _, item := range list {
+				var summary photonProjectSummary
+				if json.Unmarshal(item, &summary) == nil {
+					projects = append(projects, summary)
+				}
+			}
+			return auth, projects, nil
 		}
 	}
 	return "", nil, errors.New("device login returned no token authorized to manage projects")
 }
 
-func photonLogin(ctx context.Context, out io.Writer) (string, []any, error) {
+func photonLogin(ctx context.Context, out io.Writer) (string, []photonProjectSummary, error) {
 	host := dashboard()
-	value, err := photonJSON(ctx, host, "/api/auth/device/code", "", map[string]string{"client_id": "photon-cli", "scope": "openid profile email"})
+	codeBody, err := json.Marshal(map[string]string{"client_id": "photon-cli", "scope": "openid profile email"})
 	if err != nil {
 		return "", nil, err
 	}
-	code := object(value)
-	link := photonString(code["verification_uri_complete"])
+	value, err := photonJSON(ctx, host, "/api/auth/device/code", "", codeBody)
+	if err != nil {
+		return "", nil, err
+	}
+	var code struct {
+		VerificationURIComplete string  `json:"verification_uri_complete"`
+		VerificationURI         string  `json:"verification_uri"`
+		DeviceCode              string  `json:"device_code"`
+		UserCode                string  `json:"user_code"`
+		ExpiresIn               float64 `json:"expires_in"`
+		Interval                float64 `json:"interval"`
+	}
+	_ = json.Unmarshal(value, &code)
+	link := code.VerificationURIComplete
 	if link == "" {
-		link = photonString(code["verification_uri"])
+		link = code.VerificationURI
 	}
 	u, err := url.Parse(link)
 	expected, _ := url.Parse(host)
-	if err != nil || u.Scheme != expected.Scheme || !strings.EqualFold(u.Host, expected.Host) || u.User != nil || photonString(code["device_code"]) == "" || photonString(code["user_code"]) == "" {
+	if err != nil || u.Scheme != expected.Scheme || !strings.EqualFold(u.Host, expected.Host) || u.User != nil || code.DeviceCode == "" || code.UserCode == "" {
 		return "", nil, errors.New("invalid Photon device login")
 	}
-	if _, err = fmt.Fprintf(out, "Open %s and approve code %s.\n", link, code["user_code"]); err != nil {
+	if _, err = fmt.Fprintf(out, "Open %s and approve code %s.\n", link, code.UserCode); err != nil {
 		return "", nil, err
 	}
-	seconds, _ := code["expires_in"].(float64)
+	seconds := code.ExpiresIn
 	if seconds <= 0 {
 		seconds = 300
 	}
 	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
-	seconds, _ = code["interval"].(float64)
+	seconds = code.Interval
 	if seconds == 0 {
 		seconds = 5
 	}
 	interval := time.Duration(max(1, seconds)) * time.Second
+	tokenBody, err := json.Marshal(map[string]string{
+		"client_id":   "photon-cli",
+		"device_code": code.DeviceCode,
+		"grant_type":  "urn:ietf:params:oauth:grant-type:device_code",
+	})
+	if err != nil {
+		return "", nil, err
+	}
 	for time.Now().Add(interval).Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return "", nil, ctx.Err()
 		case <-time.After(interval):
 		}
-		r, err := photonRequest(ctx, host, "/api/auth/device/token", "", map[string]any{"client_id": "photon-cli", "device_code": code["device_code"], "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
+		r, err := photonRequest(ctx, host, "/api/auth/device/token", "", tokenBody)
 		if err != nil {
 			return "", nil, err
 		}
-		if r.status == 429 {
+		if r.status == http.StatusTooManyRequests {
 			interval += 10 * time.Second
 			continue
 		}
 		if r.status/100 != 2 {
-			d := object(r.data)
-			msg := d["error"]
-			if msg == nil {
-				msg = d["message"]
+			var failure struct {
+				Error   string `json:"error"`
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(r.data, &failure)
+			msg := failure.Error
+			if msg == "" {
+				msg = failure.Message
 			}
 			switch msg {
 			case "slow_down":
@@ -368,23 +468,45 @@ func (p *photonProject) create(ctx context.Context, out io.Writer, home string) 
 		return err
 	}
 	for _, pr := range projects {
-		if strings.EqualFold(photonString(object(pr)["name"]), "Albedo") {
+		if strings.EqualFold(pr.Name, "Albedo") {
 			return errors.New("an Albedo project exists; supply its PHOTON_PROJECT_ID and PHOTON_PROJECT_SECRET")
 		}
 	}
-	data, err := photonJSON(ctx, dashboard(), "/api/projects", auth, map[string]any{"name": "Albedo", "location": "United States", "template": false, "observability": false})
+	createBody, err := json.Marshal(struct {
+		Name          string `json:"name"`
+		Location      string `json:"location"`
+		Template      bool   `json:"template"`
+		Observability bool   `json:"observability"`
+	}{
+		Name:          "Albedo",
+		Location:      "United States",
+		Template:      false,
+		Observability: false,
+	})
 	if err != nil {
 		return err
 	}
-	p.ID = photonString(object(data)["id"])
+	data, err := photonJSON(ctx, dashboard(), "/api/projects", auth, createBody)
+	if err != nil {
+		return err
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(data, &created)
+	p.ID = created.ID
 	if p.ID == "" {
 		return errors.New("missing project ID in Photon response")
 	}
-	secret, err := photonJSON(ctx, dashboard(), "/api/projects/"+url.PathEscape(p.ID)+"/regenerate-secret", auth, map[string]string{})
+	secretRaw, err := photonJSON(ctx, dashboard(), "/api/projects/"+url.PathEscape(p.ID)+"/regenerate-secret", auth, json.RawMessage(`{}`))
 	if err != nil {
 		return err
 	}
-	p.Secret = photonString(object(secret)["projectSecret"])
+	var secret struct {
+		ProjectSecret string `json:"projectSecret"`
+	}
+	_ = json.Unmarshal(secretRaw, &secret)
+	p.Secret = secret.ProjectSecret
 	return p.save(home)
 }
 
@@ -405,7 +527,7 @@ func pairPhoton(ctx context.Context, out io.Writer, home, session, phone, envFil
 				continue
 			}
 			v = strings.TrimSpace(v)
-			if len(v) > 0 && strings.ContainsRune("\"'`", rune(v[0])) {
+			if v != "" && strings.ContainsRune("\"'`", rune(v[0])) {
 				i := strings.IndexByte(v[1:], v[0])
 				for i < 0 && index+1 < len(lines) {
 					index++

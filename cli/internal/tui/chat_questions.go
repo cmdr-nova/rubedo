@@ -131,8 +131,14 @@ func (d *questionDock) formatAnswer(setID string, q daemon.QuestionItem) string 
 	return ""
 }
 
+type questionOptionAnswer struct {
+	Selected []string `json:"selected"`
+	Custom   string   `json:"custom"`
+}
+
+//nolint:forbidigo // daemon.ChatClient.AnswerQuestions requires map[string]any for polymorphic JSON answers
 func (d *questionDock) buildPayload(set daemon.QuestionSet) map[string]any {
-	out := make(map[string]any, len(set.Questions))
+	out := make(map[string]any, len(set.Questions)) //nolint:forbidigo // daemon.ChatClient.AnswerQuestions requires map[string]any for polymorphic JSON answers
 	for _, q := range set.Questions {
 		dr := d.draftFor(set.ID, q.ID)
 		if len(q.Options) == 0 {
@@ -154,15 +160,15 @@ func (d *questionDock) buildPayload(set daemon.QuestionSet) map[string]any {
 			if len(sel) == 0 && custom == "" {
 				out[q.ID] = nil
 			} else {
-				out[q.ID] = map[string]any{"selected": sel, "custom": custom}
+				out[q.ID] = questionOptionAnswer{Selected: sel, Custom: custom}
 			}
 			continue
 		}
 		switch {
 		case dr.useCustom && strings.TrimSpace(dr.custom) != "":
-			out[q.ID] = map[string]any{"selected": []string{}, "custom": strings.TrimSpace(dr.custom)}
+			out[q.ID] = questionOptionAnswer{Selected: []string{}, Custom: strings.TrimSpace(dr.custom)}
 		case len(dr.selected) > 0 && dr.selected[0] >= 0 && dr.selected[0] < len(q.Options):
-			out[q.ID] = map[string]any{"selected": []string{q.Options[dr.selected[0]].Label}, "custom": ""}
+			out[q.ID] = questionOptionAnswer{Selected: []string{q.Options[dr.selected[0]].Label}, Custom: ""}
 		default:
 			out[q.ID] = nil
 		}
@@ -802,7 +808,7 @@ func (m *ChatModel) loadQuestionsCmd(forceOpen bool) tea.Cmd {
 
 // listQuestionsCmd reads the open sets as request reqGen. Init sends request
 // zero, which any later load supersedes.
-func (m ChatModel) listQuestionsCmd(reqGen int64, forceOpen bool) tea.Cmd {
+func (m *ChatModel) listQuestionsCmd(reqGen int64, forceOpen bool) tea.Cmd {
 	if m.client == nil {
 		return nil
 	}

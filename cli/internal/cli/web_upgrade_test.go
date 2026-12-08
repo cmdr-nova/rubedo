@@ -87,25 +87,36 @@ type fakeGateway struct {
 
 func startFakeGateway(t *testing.T) fakeGateway {
 	t.Helper()
-	process := exec.CommandContext(t.Context(), "sleep", "60")
+	return startFakeGatewayContext(t.Context(), t)
+}
+
+func startFakeGatewayContext(parent context.Context, t *testing.T) fakeGateway {
+	t.Helper()
+	bg := context.WithoutCancel(parent)
+	process := exec.CommandContext(bg, "sleep", "60")
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
 	exited := make(chan struct{})
 	go func() { _ = process.Wait(); close(exited) }()
 	t.Cleanup(func() { _ = process.Process.Kill(); <-exited })
-	return serveFakeGateway(t, process.Process, exited)
+	return serveFakeGatewayContext(bg, t, process.Process, exited)
 }
 
 // serveFakeGateway serves the identity route for process until a stop
 // request kills it.
 func serveFakeGateway(t *testing.T, process *os.Process, exited <-chan struct{}) fakeGateway {
 	t.Helper()
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	return serveFakeGatewayContext(t.Context(), t, process, exited)
+}
+
+func serveFakeGatewayContext(parent context.Context, t *testing.T, process *os.Process, exited <-chan struct{}) fakeGateway {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(parent, "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, shutdown := context.WithCancel(context.Background())
+	ctx, shutdown := context.WithCancel(parent)
 	identity := &webui.Identity{Secret: webui.NewGatewaySecret(), PID: process.Pid, Stop: func() {
 		_ = process.Kill()
 		shutdown()
@@ -199,13 +210,13 @@ func fakeStarts(t *testing.T, fail error) *[]gatewayLaunch {
 	t.Helper()
 	var launches []gatewayLaunch
 	previous := startWebGateway
-	startWebGateway = func(_ context.Context, launch gatewayLaunch) error {
+	startWebGateway = func(ctx context.Context, launch gatewayLaunch) error {
 		launches = append(launches, launch)
 		if fail != nil {
 			return fail
 		}
-		replacement := startFakeGateway(t)
-		record := replacement.record(launchedOptions(t, launch.Args), thisBuild, "127.0.0.1")
+		replacement := startFakeGatewayContext(ctx, t)
+		record := replacement.record(launchedOptions(t, launch.Args), thisBuild, "127.0.0.1") //nolint:contextcheck // launchedOptions only parses flags on newWeb and never runs its RunE
 		record.WebDist = launch.WebDist
 		writeGateway(t, webui.ManifestPath(), record)
 		return nil
@@ -216,10 +227,12 @@ func fakeStarts(t *testing.T, fail error) *[]gatewayLaunch {
 
 var upgradeEntries = map[string]func(t *testing.T) error{
 	"albedo web": func(t *testing.T) error {
+		t.Helper()
 		streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
 		return ExecuteComponent(t.Context(), WebRoot, []string{"--no-open"}, Dependencies{}, streams)
 	},
 	"daemon upgrade": func(t *testing.T) error {
+		t.Helper()
 		_, err := ReplaceStaleWeb(t.Context(), "")
 		return err
 	},
@@ -1161,7 +1174,7 @@ func TestAServiceGatewayFromAnotherBuildIsRestarted(t *testing.T) {
 				comesBack := next.record(webui.Options{Port: 4317}, test.comesBack, "127.0.0.1")
 				comesBack.Mode = webui.LaunchService
 				writeGateway(t, replacement, comesBack)
-				deps := Dependencies{Application: &app.Service{Connect: func(context.Context) (*daemon.Connection, error) { return nil, nil }}}
+				deps := Dependencies{Application: &app.Service{Connect: func(context.Context) (*daemon.Connection, error) { return &daemon.Connection{}, nil }}}
 				streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
 				err = ExecuteComponent(t.Context(), WebRoot, args, deps, streams)
 				if (err != nil) != test.fails {

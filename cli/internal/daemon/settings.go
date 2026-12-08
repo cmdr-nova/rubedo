@@ -442,8 +442,8 @@ func RecordOpen(ctx context.Context, conn *Connection, session string) (UIPrefer
 	err = executeMutation(ctx, conn, operation{Name: "record session visit", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewRecordVisitRequestWithBody(base, session, id, "application/json", body)
 	}, Body: struct{}{}, Policy: noRecovery}, []int{201, 200}, func(data []byte, _ int) error {
-		if err := decodeRequired(data, &visit); err != nil {
-			return err
+		if decodeErr := decodeRequired(data, &visit); decodeErr != nil {
+			return decodeErr
 		}
 		if visit.VisitID != id || visit.SessionID != session {
 			return fieldError("visit identity")
@@ -608,7 +608,7 @@ func declaredSettings(wire protocol.DeclaredSettings) ([]ExtensionSettingsSectio
 		switch category {
 		case SettingWebSearch, SettingContext, SettingAgents, SettingModelsAndCaching, SettingTools:
 		default:
-			return nil, fmtField(string(section.Name), fieldError("category"))
+			return nil, fmtField(section.Name, fieldError("category"))
 		}
 		fields := make([]ExtensionSetting, 0, len(section.Fields))
 		for _, field := range section.Fields {
@@ -626,7 +626,7 @@ func declaredSettings(wire protocol.DeclaredSettings) ([]ExtensionSettingsSectio
 			}
 			fields = append(fields, ExtensionSetting{Key: field.Key, Label: field.Label, Description: field.Description, Minimum: field.Minimum, Maximum: field.Maximum, Kind: kind, Default: declared, Saved: saved, Rows: field.Rows, Options: field.Options, OptionsFrom: value(field.OptionsFrom)})
 		}
-		sections = append(sections, ExtensionSettingsSection{Name: string(section.Name), Label: section.Label, Category: category, Description: section.Description, Problem: value(section.Problem), Fields: fields})
+		sections = append(sections, ExtensionSettingsSection{Name: section.Name, Label: section.Label, Category: category, Description: section.Description, Problem: value(section.Problem), Fields: fields})
 	}
 	return sections, nil
 }

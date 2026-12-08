@@ -68,26 +68,22 @@ func TestPersonaEditorRetainsSavedWorkEvenWhenEditorFails(t *testing.T) {
 }
 
 func TestPersonaEditorNoChangeOnlyDeletesItsOwnDraft(t *testing.T) {
-	base := t.TempDir()
-	property.Check(t, func(t *rapid.T) {
+	property.Check(t, func(rt *rapid.T) {
 		m := personaDraftShot(100, 24)
-		text := rapid.StringMatching(`[a-z ]{1,100}`).Draw(t, "unchanged document")
-		directory, err := os.MkdirTemp(base, "draft-")
-		if err != nil {
-			t.Fatal(err)
-		}
+		text := rapid.StringMatching(`[a-z ]{1,100}`).Draw(rt, "unchanged document")
+		directory := t.TempDir()
 		path := filepath.Join(directory, "reviewer.md")
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
+			rt.Fatal(err)
 		}
 		m.Opening, m.Draft.Original, m.Draft.Text = true, text, text
 		m, cmd := m.Update(personaEditorFinishedMsg{Gen: m.Generation, Text: text, Read: true, Path: path})
 		if m.Draft != nil || cmd == nil || !strings.Contains(m.Notice, "No changes") {
-			t.Fatal("unchanged edit stayed pending")
+			rt.Fatal("unchanged edit stayed pending")
 		}
 		cmd()
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatal("unchanged edit left a recovery file")
+			rt.Fatal("unchanged edit left a recovery file")
 		}
 	})
 }

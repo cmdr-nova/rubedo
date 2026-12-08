@@ -223,8 +223,8 @@ func TestAdvertisedInputCommandUsesChosenInputResource(t *testing.T) {
 			CommandID string                     `json:"command_id"`
 			Arguments map[string]json.RawMessage `json:"arguments"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Kind != "command" || body.CommandID != "extension.command" || string(body.Arguments["structured"]) != `{"enabled":true}` {
-			t.Errorf("structured input intent changed: %#v %v", body, err)
+		if decodeErr := json.NewDecoder(r.Body).Decode(&body); decodeErr != nil || body.Kind != "command" || body.CommandID != "extension.command" || string(body.Arguments["structured"]) != `{"enabled":true}` {
+			t.Errorf("structured input intent changed: %#v %v", body, decodeErr)
 		}
 		id := strings.TrimPrefix(r.URL.Path, "/sessions/s/inputs/")
 		w.WriteHeader(http.StatusAccepted)

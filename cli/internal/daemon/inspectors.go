@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -130,9 +131,13 @@ func loadPlatformInspector(ctx context.Context, conn *Connection, snapshot Sessi
 	next := ""
 	seen := map[string]bool{}
 	var calls int
-	appendRow := func(id, text, badge string, details any) {
-		encoded, _ := json.MarshalIndent(details, "", "  ")
+	appendRow := func(id, text, badge string, details any) error {
+		encoded, err := json.MarshalIndent(details, "", "  ")
+		if err != nil {
+			return err
+		}
 		doc.Rows = append(doc.Rows, PageRow{ID: id, Text: text, Badge: badge, Detail: string(encoded), Tone: TonePlain})
+		return nil
 	}
 	for {
 		switch command {
@@ -154,7 +159,9 @@ func loadPlatformInspector(ctx context.Context, conn *Connection, snapshot Sessi
 				}
 			}
 			for _, entry := range page.Entries {
-				appendRow(entry.ID, entry.ID, entry.Policy, entry)
+				if err := appendRow(entry.ID, entry.ID, entry.Policy, entry); err != nil {
+					return nil, err
+				}
 			}
 			next = value(page.Next)
 		case "/requests":
@@ -164,7 +171,9 @@ func loadPlatformInspector(ctx context.Context, conn *Connection, snapshot Sessi
 			}
 			for _, entry := range page.Items {
 				calls++
-				appendRow(fmt.Sprint(entry.Sequence), entry.ProviderProfile+" · "+entry.Model, entry.Outcome, entry)
+				if err := appendRow(strconv.FormatInt(entry.Sequence, 10), entry.ProviderProfile+" · "+entry.Model, entry.Outcome, entry); err != nil {
+					return nil, err
+				}
 			}
 			doc.Summary = fmt.Sprintf("%d calls", calls)
 			if spent := snapshot.wire.Usage.Spent; spent != nil {

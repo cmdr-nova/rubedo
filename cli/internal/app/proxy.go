@@ -9,8 +9,8 @@ import (
 )
 
 type ProxyProvider struct {
-	Name   string
-	Models []string
+	Name   string   `json:"Name"`
+	Models []string `json:"Models"`
 }
 
 type PreparedProxy struct {

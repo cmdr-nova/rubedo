@@ -99,7 +99,7 @@ func (s Session) HasPromptSource(persona Persona) bool {
 		if source.ID == nil || *source.ID != persona.ID || source.Revision == nil || *source.Revision != persona.Revision {
 			continue
 		}
-		if value(source.Workspace) == string(persona.Workspace) {
+		if value(source.Workspace) == persona.Workspace {
 			return true
 		}
 	}
@@ -300,7 +300,7 @@ type RewindOutcome struct {
 // RewindSession cuts a session back to before the user message at checkpointID.
 // A summary waits on a model call, so it gets a longer deadline.
 func RewindSession(ctx context.Context, conn *Connection, sessionID, checkpointID string, summarize bool) (RewindOutcome, error) {
-	body := protocol.RewindRequest{CheckpointID: protocol.ID(checkpointID)}
+	body := protocol.RewindRequest{CheckpointID: checkpointID}
 	if summarize {
 		body.Summary = &struct {
 			Instructions *string `json:"instructions,omitempty" nullable:"true"`
@@ -308,7 +308,7 @@ func RewindSession(ctx context.Context, conn *Connection, sessionID, checkpointI
 	}
 	var result RewindOutcome
 	op := operation{Capability: "history_rewind", Name: "rewind session", BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
-		return protocol.NewRewindSessionRequest(base, protocol.ID(sessionID), body)
+		return protocol.NewRewindSessionRequest(base, sessionID, body)
 	}, Body: body, Policy: authRecovery}
 	if summarize {
 		op.Timeout = 5 * time.Minute
@@ -321,7 +321,7 @@ func RewindSession(ctx context.Context, conn *Connection, sessionID, checkpointI
 		if wire.ArchiveSessionID == "" {
 			return fieldError("archive_session_id")
 		}
-		result.ArchiveSessionID = string(wire.ArchiveSessionID)
+		result.ArchiveSessionID = wire.ArchiveSessionID
 		if wire.Input != nil {
 			result.Input, result.HasInput = *wire.Input, true
 		}
@@ -351,8 +351,8 @@ func DeleteSession(ctx context.Context, conn *Connection, id string, tree bool, 
 		return protocol.NewDeleteSessionRequest(base, id, &params)
 	}, Headers: headers, Policy: authRecovery}, []int{200}, func(data []byte, _ int) error {
 		var wire protocol.SessionDeletion
-		if err := decodeRequired(data, &wire); err != nil {
-			return err
+		if decodeErr := decodeRequired(data, &wire); decodeErr != nil {
+			return decodeErr
 		}
 		if wire.DeletedCount < 0 || wire.RemainingCount < 0 || wire.State != "complete" && wire.State != "partial" || wire.State == "complete" && wire.RemainingCount != 0 {
 			return fieldError("deletion counts")

@@ -46,7 +46,7 @@ func fakeLaunchdHome(t *testing.T) (*fakeLaunchd, loginservice.DaemonUnit, strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager = newFakeLaunchd(checker, home, map[string]string{unit.Name(): unit.Path()})
+	manager = newFakeLaunchd(t.Context(), checker, home, map[string]string{unit.Name(): unit.Path()})
 	t.Cleanup(manager.close)
 	return manager, unit, home
 }

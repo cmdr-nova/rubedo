@@ -67,7 +67,7 @@ func (m *ChatModel) startShellCommand(input string, cmds *[]tea.Cmd) {
 	m.syncLayout()
 }
 
-func (m ChatModel) shellSubmitCmd(id, command, original string) tea.Cmd {
+func (m *ChatModel) shellSubmitCmd(id, command, original string) tea.Cmd {
 	session, generation, client := m.SessionID, m.Generation, m.client
 	return func() tea.Msg {
 		result, err := client.PutShellCommand(context.Background(), id, command)

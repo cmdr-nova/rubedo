@@ -35,7 +35,7 @@ func generate(check bool) error {
 		return err
 	}
 	var document map[string]any
-	if err := yaml.Unmarshal(data, &document); err != nil {
+	if err = yaml.Unmarshal(data, &document); err != nil {
 		return err
 	}
 	digest, err := contractDigest(data)
@@ -45,16 +45,17 @@ func generate(check bool) error {
 	// oapi-codegen supports 3.1. SSE item schemas stay in the canonical 3.2
 	// document; the adapter owns framing, delivery and cursor recovery.
 	document["openapi"] = "3.1.0"
-	schemas := document["components"].(map[string]any)["schemas"].(map[string]any)
+	components := mustMap(document["components"], "components")
+	schemas := mustMap(components["schemas"], "components.schemas")
 	for name, schema := range schemas {
 		project(schema)
 		if name == "DynamicJSON" {
-			schema.(map[string]any)["x-go-type"] = "json.RawMessage"
+			mustMap(schema, "schema "+name)["x-go-type"] = "json.RawMessage"
 		}
 	}
 	projectParameters(document["paths"])
-	projectParameters(document["components"].(map[string]any)["parameters"])
-	excluded := withoutGoClient(document["paths"].(map[string]any))
+	projectParameters(components["parameters"])
+	excluded := withoutGoClient(mustMap(document["paths"], "paths"))
 	data, err = json.Marshal(document)
 	if err != nil {
 		return err
@@ -129,10 +130,14 @@ func generate(check bool) error {
 // in the digest, the reference pages and the recovery table.
 func withoutGoClient(paths map[string]any) []string {
 	var ids []string
-	for _, item := range paths {
-		for _, op := range item.(map[string]any) {
-			if op, ok := op.(map[string]any); ok && op["x-albedo-go-client"] == false {
-				ids = append(ids, op["operationId"].(string))
+	for path, item := range paths {
+		for _, op := range mustMap(item, "path "+path) {
+			opMap, ok := op.(map[string]any)
+			if !ok {
+				continue
+			}
+			if include, ok := opMap["x-albedo-go-client"].(bool); ok && !include {
+				ids = append(ids, mustString(opMap["operationId"], "operationId"))
 			}
 		}
 	}
@@ -220,7 +225,7 @@ func projectProperties(node map[string]any) {
 		return
 	}
 	for name, child := range properties {
-		property := child.(map[string]any)
+		property := mustMap(child, "property "+name)
 		if name == "etag" {
 			property["x-go-name"] = "ETag"
 		}
@@ -267,7 +272,7 @@ func projectType(node map[string]any) (string, bool) {
 	if len(kinds) == 2 && nullable {
 		for _, member := range kinds {
 			if member != "null" {
-				kind = member.(string)
+				kind = mustString(member, "type")
 			}
 		}
 	} else {
@@ -282,19 +287,20 @@ func projectUnions(node map[string]any, kind string, nullable bool) (string, boo
 		if !ok {
 			continue
 		}
-		var nonnull []any
+		var nonnull []map[string]any
 		for _, member := range members {
-			if member.(map[string]any)["type"] == "null" {
+			branch := mustMap(member, keyword)
+			if branch["type"] == "null" {
 				nullable = true
 			} else {
-				nonnull = append(nonnull, member)
+				nonnull = append(nonnull, branch)
 			}
 		}
 		switch {
-		case len(nonnull) == 1 && nullable && nonnull[0].(map[string]any)["type"] == "array":
+		case len(nonnull) == 1 && nullable && nonnull[0]["type"] == "array":
 			// Inline nullable arrays otherwise lose their array shape in
 			// oapi-codegen's single-branch union handling.
-			maps.Copy(node, nonnull[0].(map[string]any))
+			maps.Copy(node, nonnull[0])
 			node["type"] = []any{"array", "null"}
 			delete(node, keyword)
 			kind = "array"
@@ -353,4 +359,20 @@ func projectParameters(value any) {
 			}
 		}
 	}
+}
+
+func mustMap(v any, label string) map[string]any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		panic(fmt.Sprintf("apigen: expected map for %s, got %T", label, v))
+	}
+	return m
+}
+
+func mustString(v any, label string) string {
+	s, ok := v.(string)
+	if !ok {
+		panic(fmt.Sprintf("apigen: expected string for %s, got %T", label, v))
+	}
+	return s
 }

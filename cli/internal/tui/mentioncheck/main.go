@@ -42,7 +42,11 @@ func main() {
 				answers[i] = &mention{Prefix: prefix, Start: start, End: end}
 			}
 		}
-		encoded, _ := json.Marshal(answers)
+		encoded, err := json.Marshal(answers)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		_, _ = out.Write(append(encoded, '\n'))
 		_ = out.Flush()
 	}

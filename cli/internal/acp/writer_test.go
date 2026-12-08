@@ -106,8 +106,12 @@ func TestWriterBoundsCoalescingOfEscapedText(t *testing.T) {
 	for {
 		var message struct {
 			Params struct {
-				Update struct{ Content struct{ Text string } }
-			}
+				Update struct {
+					Content struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"update"`
+			} `json:"params"`
 		}
 		if err := decoder.Decode(&message); err == io.EOF {
 			break

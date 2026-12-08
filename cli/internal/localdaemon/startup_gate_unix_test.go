@@ -25,6 +25,7 @@ var helperGate *os.File
 // openHelperGate prepares the gate in its own directory, made before home so
 // that it is removed after it, and closes the gate when the test ends.
 func openHelperGate(t *testing.T) {
+	t.Helper()
 	dir := t.TempDir()
 	for _, name := range []string{"lock", "stop"} {
 		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
@@ -36,6 +37,7 @@ func openHelperGate(t *testing.T) {
 }
 
 func closeHelperGate(t *testing.T, dir string) {
+	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, "stop"), []byte("stop"), 0o600); err != nil {
 		t.Error(err)
 		return

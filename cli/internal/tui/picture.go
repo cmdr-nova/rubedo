@@ -193,7 +193,7 @@ func fitPicture(p picture) (picture, error) {
 	}
 	width, height := fittedSize(p.width, p.height)
 	for range 6 {
-		img := image.Image(src)
+		img := src
 		if width != p.width || height != p.height {
 			img = resample(src, width, height)
 		}

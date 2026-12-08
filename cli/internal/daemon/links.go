@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,18 +45,28 @@ func PrepareLinkMerge(ctx context.Context, conn *Connection, session Session, ot
 		return nil, err
 	}
 	if current.Value.GroupID == other.Value.GroupID {
-		return nil, fmt.Errorf("these workspaces already share a linked group")
+		return nil, errors.New("these workspaces already share a linked group")
 	}
 	params := protocol.MergeLinkGroupsParams{Workspace: current.Value.Workspace, IfMatch: current.ETag}
 	request, err := protocol.NewMergeLinkGroupsRequestWithBody("", &params, "application/json", nil)
 	if err != nil {
 		return nil, err
 	}
-	literal := func(v any) protocol.Binding {
-		encoded, _ := json.Marshal(map[string]any{"source": "literal", "value": v})
+	var marshalErr error
+	literal := func(v string) protocol.Binding {
+		encoded, err := json.Marshal(struct {
+			Source string `json:"source"`
+			Value  string `json:"value"`
+		}{Source: "literal", Value: v})
+		if err != nil && marshalErr == nil {
+			marshalErr = err
+		}
 		return protocol.Binding(encoded)
 	}
 	operation := protocol.ActionOperation{OperationID: "mergeLinkGroups", Method: request.Method, PathTemplate: request.URL.Path, Path: map[string]protocol.Binding{}, Query: map[string]protocol.Binding{"workspace": literal(current.Value.Workspace), "view": literal("configuration")}, Headers: map[string]protocol.Binding{"If-Match": literal(current.ETag)}, Body: map[string]protocol.Binding{"/other_workspace": literal(other.Value.Workspace), "/other_etag": literal(other.ETag)}, ResultSchema: json.RawMessage(`{}`)}
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
 	doc := &PageDocument{Title: "Link workspace groups", Summary: "The complete groups will share memory and work after you confirm.", Session: &session, Rows: []PageRow{}, Actions: []PageAction{{ID: "merge", Key: "enter", Label: "link these groups", Confirmation: "Link both displayed workspace groups?", Confirm: true, Operation: operation}}}
 	for _, group := range []linkConfiguration{current, other} {
 		detail := strings.Join(group.Value.Members, "\n")

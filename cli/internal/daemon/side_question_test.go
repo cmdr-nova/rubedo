@@ -16,7 +16,7 @@ func TestSideQuestionMalformedEventIsProtocolFailure(t *testing.T) {
 		`{"side_question":{"id":"","question":"why?","status":"running","answer":null,"error":null,"asked_at":1,"continuation_session_id":null,"dismissed":false}}`,
 	} {
 		raw := json.RawMessage(`{"type":"side_question","sequence":3,"data":` + data + `}`)
-		if _, err := decodeChatEvent(raw); err == nil {
+		if _, _, err := decodeChatEvent(raw); err == nil {
 			t.Fatalf("malformed side question event decoded without error: %s", data)
 		}
 	}

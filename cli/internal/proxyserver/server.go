@@ -83,6 +83,7 @@ func readKey() (string, error) {
 
 type Server struct {
 	*webui.Access
+
 	upstream webui.Upstream
 	proxy    *httputil.ReverseProxy
 	logger   *log.Logger
@@ -118,17 +119,19 @@ func New(upstream webui.Upstream, output io.Writer) *Server {
 			if r.Context().Err() != nil {
 				return
 			}
-			s.refresh()
+			s.refresh(r.Context())
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]map[string]string{"error": {"message": "the albedo daemon isn't running on this machine. start it by running albedo there, then retry.", "type": "service_unavailable"}})
+			if err := json.NewEncoder(w).Encode(map[string]map[string]string{"error": {"message": "the albedo daemon isn't running on this machine. start it by running albedo there, then retry.", "type": "service_unavailable"}}); err != nil {
+				return
+			}
 		},
 	}
 	return s
 }
 
-func (s *Server) refresh() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (s *Server) refresh(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	_ = s.upstream.Follow(ctx)
 }
@@ -200,6 +203,7 @@ func public(route string) bool {
 
 type statusWriter struct {
 	http.ResponseWriter
+
 	status int
 }
 

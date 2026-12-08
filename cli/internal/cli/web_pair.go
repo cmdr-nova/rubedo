@@ -244,10 +244,10 @@ const invitationVersion = 2
 // (MAX_INVITATION in native/iroh/src/pairing.rs).
 const invitationChars = 4096
 
-// invitationField names the field of an invitation that cannot be written.
-type invitationField string
+// invitationFieldError names the field of an invitation that cannot be written.
+type invitationFieldError string
 
-func (field invitationField) Error() string {
+func (field invitationFieldError) Error() string {
 	switch field {
 	case "endpoint_id":
 		return "the daemon returned a computer ID that is not 64 lower-case hex digits"
@@ -270,28 +270,28 @@ func (field invitationField) Error() string {
 // settings screen writes the same bytes (web/src/lib/invitation.ts).
 func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
 	if !hexID(invite.EndpointID) {
-		return "", invitationField("endpoint_id")
+		return "", invitationFieldError("endpoint_id")
 	}
 	endpoint, _ := hex.DecodeString(invite.EndpointID)
 	// The decoder skips line breaks, so only a code that encodes back to the
 	// same text is the daemon's spelling of its 32 bytes.
 	code, err := base64.RawURLEncoding.Strict().DecodeString(invite.Code)
 	if err != nil || len(code) != 32 || base64.RawURLEncoding.EncodeToString(code) != invite.Code {
-		return "", invitationField("code")
+		return "", invitationFieldError("code")
 	}
 	relay := invite.Relay
 	if len(relay) > math.MaxUint16 {
-		return "", invitationField("relay")
+		return "", invitationFieldError("relay")
 	}
 	var name string
 	if invite.Name != nil {
 		name = *invite.Name
 	}
 	if len(name) > 32 {
-		return "", invitationField("name")
+		return "", invitationFieldError("name")
 	}
 	if invite.ExpiresAt < 0 || invite.ExpiresAt > math.MaxUint32 {
-		return "", invitationField("expires_at")
+		return "", invitationFieldError("expires_at")
 	}
 	payload := make([]byte, 0, 1+32+32+4+2+len(relay)+1+len(name))
 	payload = append(payload, invitationVersion)
@@ -304,7 +304,7 @@ func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
 	payload = append(payload, name...)
 	// The relay is the only field long enough to pass the reader's limit.
 	if base64.RawURLEncoding.EncodedLen(len(payload)) > invitationChars {
-		return "", invitationField("relay")
+		return "", invitationFieldError("relay")
 	}
 	return base64.RawURLEncoding.EncodeToString(payload), nil
 }
@@ -315,7 +315,7 @@ func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
 func invitationPage(value string) (*url.URL, error) {
 	page, err := url.Parse(value)
 	if err != nil || page.Hostname() == "" || page.User != nil || page.Fragment != "" {
-		return nil, fmt.Errorf("the Albedo web address must be a full URL without a user name, password, or #fragment")
+		return nil, errors.New("the Albedo web address must be a full URL without a user name, password, or #fragment")
 	}
 	if text := page.Port(); text != "" {
 		if port, err := strconv.Atoi(text); err != nil || port < 1 || port > 65535 {

@@ -41,6 +41,7 @@ type Upstream interface {
 
 type Server struct {
 	*Access
+
 	// Identity answers IdentityPath; nil answers nothing.
 	Identity *Identity
 	proxy    *httputil.ReverseProxy
@@ -389,7 +390,11 @@ func (s *Server) toDaemon(pr *httputil.ProxyRequest) {
 // browser's next request lands. The refusal itself still reaches the page.
 func (s *Server) observe(response *http.Response) error {
 	if response.StatusCode == http.StatusUnauthorized {
-		_ = s.follow()
+		ctx := context.Background()
+		if response.Request != nil {
+			ctx = response.Request.Context()
+		}
+		_ = s.follow(ctx)
 	}
 	return nil
 }
@@ -398,22 +403,22 @@ func (s *Server) unreachable(w http.ResponseWriter, r *http.Request, err error) 
 	if r.Context().Err() != nil {
 		return
 	}
-	s.unavailable(w, err)
+	s.unavailable(r.Context(), w, err)
 }
 
 // unavailable answers a request the daemon did not take, after looking for a
 // restarted one so the next request lands. When none is found the answer says
 // why, rather than repeating the dead port's dial error.
-func (s *Server) unavailable(w http.ResponseWriter, err error) {
+func (s *Server) unavailable(ctx context.Context, w http.ResponseWriter, err error) {
 	detail := "the daemon did not answer: " + err.Error()
-	if found := s.follow(); found != nil {
+	if found := s.follow(ctx); found != nil {
 		detail += "; looking for a restarted daemon: " + found.Error()
 	}
 	writeError(w, http.StatusBadGateway, "daemon_unavailable", detail)
 }
 
-func (s *Server) follow() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (s *Server) follow(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	return s.upstream.Follow(ctx)
 }
@@ -425,5 +430,7 @@ func (s *Server) validKey(candidate string) bool {
 func writeError(w http.ResponseWriter, status int, code, detail string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]map[string]string{"error": {"code": code, "detail": detail}})
+	if err := json.NewEncoder(w).Encode(map[string]map[string]string{"error": {"code": code, "detail": detail}}); err != nil {
+		return
+	}
 }

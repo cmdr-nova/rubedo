@@ -137,6 +137,7 @@ type folderRow struct {
 
 type cachedFolderPreview struct {
 	daemon.FolderPreview
+
 	loading, err bool
 }
 
@@ -247,11 +248,11 @@ func (m *FolderPicker) Close() {
 	m.sessionsGeneration = int64(nextPageGeneration())
 }
 
-func (m FolderPicker) Init() tea.Cmd {
+func (m *FolderPicker) Init() tea.Cmd {
 	return tea.Batch(m.loadSessionsCmd(), m.loadHostsCmd(), m.fetch(), m.previewCmd())
 }
 
-func (m FolderPicker) Update(msg tea.Msg) (FolderPicker, tea.Cmd) {
+func (m *FolderPicker) Update(msg tea.Msg) (FolderPicker, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
 		return m.handleMouseClick(msg)
@@ -269,12 +270,12 @@ func (m FolderPicker) Update(msg tea.Msg) (FolderPicker, tea.Cmd) {
 	case tea.PasteMsg:
 		return m.typed(msg)
 	}
-	return m, m.follow()
+	return *m, m.follow()
 }
 
-func (m FolderPicker) handleMouseClick(msg tea.MouseClickMsg) (FolderPicker, tea.Cmd) {
+func (m *FolderPicker) handleMouseClick(msg tea.MouseClickMsg) (FolderPicker, tea.Cmd) {
 	if msg.Button != tea.MouseLeft || m.moving {
-		return m, nil
+		return *m, nil
 	}
 	pt := image.Pt(msg.X, msg.Y)
 	switch {
@@ -282,7 +283,7 @@ func (m FolderPicker) handleMouseClick(msg tea.MouseClickMsg) (FolderPicker, tea
 		if i, ok := m.listHits[pt.Y-m.listBounds.Min.Y]; ok && i < len(m.rows) {
 			m.inSessions = false
 			m.cursor = i
-			return m, m.follow()
+			return *m, m.follow()
 		}
 	case pt.In(m.detailBounds):
 		id := m.sessionHits[pt.Y-m.detailBounds.Min.Y]
@@ -291,18 +292,18 @@ func (m FolderPicker) handleMouseClick(msg tea.MouseClickMsg) (FolderPicker, tea
 			m.inSessions, m.sessionCursor = true, i
 		}
 	}
-	return m, nil
+	return *m, nil
 }
 
-func (m FolderPicker) handleMouseWheel(msg tea.MouseWheelMsg) (FolderPicker, tea.Cmd) {
+func (m *FolderPicker) handleMouseWheel(msg tea.MouseWheelMsg) (FolderPicker, tea.Cmd) {
 	d := 1
 	if msg.Button == tea.MouseWheelUp {
 		d = -1
 	} else if msg.Button != tea.MouseWheelDown {
-		return m, nil
+		return *m, nil
 	}
 	if m.moving {
-		return m, nil
+		return *m, nil
 	}
 	if image.Pt(msg.X, msg.Y).In(m.detailBounds) {
 		row, _ := m.highlighted()
@@ -314,7 +315,7 @@ func (m FolderPicker) handleMouseWheel(msg tea.MouseWheelMsg) (FolderPicker, tea
 			}
 			m.inSessions = true
 		}
-		return m, nil
+		return *m, nil
 	}
 	m.inSessions = false
 	key := tea.KeyDown
@@ -324,14 +325,14 @@ func (m FolderPicker) handleMouseWheel(msg tea.MouseWheelMsg) (FolderPicker, tea
 	return m.Update(tea.KeyPressMsg{Code: key})
 }
 
-func (m FolderPicker) handleSessionsMsg(msg folderSessionsMsg) (FolderPicker, tea.Cmd) {
+func (m *FolderPicker) handleSessionsMsg(msg folderSessionsMsg) (FolderPicker, tea.Cmd) {
 	if msg.Gen != m.sessionsGeneration {
-		return m, nil
+		return *m, nil
 	}
 	m.sessionsLoading = false
 	if msg.Err != nil {
 		m.sessionsError = msg.Err.Error()
-		return m, nil
+		return *m, nil
 	}
 	m.sessionsError = ""
 	m.sessions, m.inSessions = msg.Sessions, false
@@ -344,12 +345,12 @@ func (m FolderPicker) handleSessionsMsg(msg folderSessionsMsg) (FolderPicker, te
 		m.cursor = -1 // nothing was there to pick yet
 		m.rebuild()
 	}
-	return m, m.follow()
+	return *m, m.follow()
 }
 
-func (m FolderPicker) handleHostsMsg(msg hostsMsg) (FolderPicker, tea.Cmd) {
+func (m *FolderPicker) handleHostsMsg(msg hostsMsg) (FolderPicker, tea.Cmd) {
 	if msg.Gen != m.sessionsGeneration || msg.Err != nil {
-		return m, nil // a daemon without the list still has the sessions' hosts
+		return *m, nil // a daemon without the list still has the sessions' hosts
 	}
 	m.hosts = msg.Hosts
 	for _, h := range m.hosts {
@@ -360,45 +361,45 @@ func (m FolderPicker) handleHostsMsg(msg hostsMsg) (FolderPicker, tea.Cmd) {
 	if parseQuery(m.input.Value()).kind != queryListing {
 		m.rebuild()
 	}
-	return m, m.follow()
+	return *m, m.follow()
 }
 
-func (m FolderPicker) handleAsyncMsg(msg tea.Msg) (FolderPicker, tea.Cmd) {
+func (m *FolderPicker) handleAsyncMsg(msg tea.Msg) (FolderPicker, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hostPollMsg:
 		if msg.Gen != m.sessionsGeneration || m.probe(msg.Host).State != "warming" {
-			return m, nil
+			return *m, nil
 		}
 		src, ctx, gen, h := m.src, m.readCtx, m.sessionsGeneration, msg.Host
-		return m, func() tea.Msg {
+		return *m, func() tea.Msg {
 			status, err := src.Host(ctx, h)
 			return hostStatusMsg{Gen: gen, Host: h, Status: status, Err: err}
 		}
 	case hostStatusMsg:
 		if msg.Gen != m.sessionsGeneration {
-			return m, nil
+			return *m, nil
 		}
-		return m, m.probed(msg)
+		return *m, m.probed(msg)
 	case connectTickMsg:
 		if msg.Gen != m.sessionsGeneration {
-			return m, nil
+			return *m, nil
 		}
 		m.ticking = false
 		m.frame++
-		return m, m.tick()
+		return *m, m.tick()
 	case hostSignedInMsg:
 		if msg.Gen != m.sessionsGeneration {
-			return m, nil
+			return *m, nil
 		}
 		if msg.Err != nil {
 			m.notice = "Signing in to " + m.labelOf(msg.Host) + " failed: " + msg.Err.Error()
-			return m, nil
+			return *m, nil
 		}
 		m.warmed[msg.Host], m.warmed[m.canonical(msg.Host)] = false, false
-		return m, m.warm(msg.Host)
+		return *m, m.warm(msg.Host)
 	case folderListMsg:
 		if msg.Gen != m.sessionsGeneration {
-			return m, nil
+			return *m, nil
 		}
 		m.listings[msg.Path] = &msg
 		if msg.Err == nil {
@@ -407,15 +408,15 @@ func (m FolderPicker) handleAsyncMsg(msg tea.Msg) (FolderPicker, tea.Cmd) {
 		if msg.Path == m.listed {
 			m.rebuild()
 		}
-		return m, m.follow()
+		return *m, m.follow()
 	case folderRepoMsg:
 		if msg.Gen != m.sessionsGeneration {
-			return m, nil
+			return *m, nil
 		}
 		m.repos[msg.Path] = msg.Repo
 	case folderPreviewMsg:
 		if msg.Gen != m.sessionsGeneration {
-			return m, nil
+			return *m, nil
 		}
 		if c := m.previews[msg.Path]; c != nil {
 			c.loading, c.err = false, msg.Err != nil
@@ -423,37 +424,37 @@ func (m FolderPicker) handleAsyncMsg(msg tea.Msg) (FolderPicker, tea.Cmd) {
 		}
 	case folderPreviewTickMsg:
 		if msg.Gen != m.sessionsGeneration {
-			return m, nil
+			return *m, nil
 		}
 		if row, ok := m.highlighted(); ok && row.path == msg.Path {
-			return m, m.fetchPreview(msg.Path)
+			return *m, m.fetchPreview(msg.Path)
 		}
 	}
-	return m, nil
+	return *m, nil
 }
 
-func (m FolderPicker) handleKey(msg tea.KeyPressMsg) (FolderPicker, tea.Cmd) {
+func (m *FolderPicker) handleKey(msg tea.KeyPressMsg) (FolderPicker, tea.Cmd) {
 	if m.moving {
-		return m, nil
+		return *m, nil
 	}
 	if msg.String() == "ctrl+r" && m.sessionsError != "" {
 		if m.sessionsLoading {
-			return m, nil
+			return *m, nil
 		}
 		m.sessionsLoading = true
-		return m, m.loadSessionsCmd()
+		return *m, m.loadSessionsCmd()
 	}
 	if m.inSessions {
 		if cmd, done := m.sessionKey(msg); done {
-			return m, cmd
+			return *m, cmd
 		}
 	}
 	switch msg.String() {
 	case "esc", "ctrl+c", "ctrl+d":
-		return m, func() tea.Msg { return FolderPickerCancelMsg{} }
+		return *m, func() tea.Msg { return FolderPickerCancelMsg{} }
 	case "ctrl+l":
 		if row, ok := m.highlighted(); ok && m.probe(row.hostKey).State == "needs_auth" {
-			return m, m.signIn(row.hostKey)
+			return *m, m.signIn(row.hostKey)
 		}
 	case "up", "ctrl+p":
 		m.cursor = max(0, m.cursor-1)
@@ -478,11 +479,11 @@ func (m FolderPicker) handleKey(msg tea.KeyPressMsg) (FolderPicker, tea.Cmd) {
 			m.setQuery(row.path)
 			break
 		}
-		return m, m.move()
+		return *m, m.move()
 	default:
 		return m.typed(msg)
 	}
-	return m, m.follow()
+	return *m, m.follow()
 }
 
 // follow asks for what the list now shows: the listing, repositories and
@@ -519,7 +520,7 @@ func (m *FolderPicker) sessionKey(msg tea.KeyPressMsg) (cmd tea.Cmd, done bool) 
 }
 
 // typed hands msg to the query and lists what it asks for now.
-func (m FolderPicker) typed(msg tea.Msg) (FolderPicker, tea.Cmd) {
+func (m *FolderPicker) typed(msg tea.Msg) (FolderPicker, tea.Cmd) {
 	value := m.input.Value()
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
@@ -527,7 +528,7 @@ func (m FolderPicker) typed(msg tea.Msg) (FolderPicker, tea.Cmd) {
 		m.notice = ""
 		m.rebuild()
 	}
-	return m, tea.Batch(cmd, m.follow())
+	return *m, tea.Batch(cmd, m.follow())
 }
 
 func (m *FolderPicker) setQuery(q string) {

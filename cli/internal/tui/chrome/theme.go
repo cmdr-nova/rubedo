@@ -194,7 +194,7 @@ func GradientText(s string, bold bool) string {
 	if gradient(0) == nil {
 		return DefaultStyles.Agent.Bold(bold).Render(s)
 	}
-	return ramp(rampKey{text: s, bold: bold}, func() string {
+	return ramp(rampKey{text: s, bold: bold, rule: 0}, func() string {
 		runes := []rune(s)
 		var b strings.Builder
 		st := lipgloss.NewStyle().Bold(bold)
@@ -217,9 +217,10 @@ type rampKey struct {
 // ramps keeps renderings of the brand ramp. They change only with the
 // detected ink, and every frame's header asks for the same few again.
 var ramps struct {
+	sync.Mutex
+
 	byKey map[rampKey]string
 	ink   Ink
-	sync.Mutex
 }
 
 func ramp(key rampKey, render func() string) string {
@@ -256,7 +257,7 @@ func TitleRule(width int, left, right string) string {
 	if n < 1 {
 		return left
 	}
-	return left + " " + ramp(rampKey{rule: n}, func() string { return fadeRule(n) }) + right
+	return left + " " + ramp(rampKey{text: "", bold: false, rule: n}, func() string { return fadeRule(n) }) + right
 }
 
 // fadeRule is n rule cells fading from the brand's end into Decor.

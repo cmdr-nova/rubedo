@@ -16,9 +16,10 @@ type SessionRenameMsg struct{ ID, Name, ETag string }
 // SessionRenamedMsg is the daemon's answer to a SessionRenameMsg: the
 // session as it is now listed.
 type SessionRenamedMsg struct {
+	SessionRenameMsg
+
 	Err           error
 	Configuration daemon.SessionConfiguration
-	SessionRenameMsg
 }
 
 // RenameField edits one session's name in place. While it is open its owner
@@ -49,7 +50,7 @@ func (f *RenameField) Open(id, current, placeholder string) {
 	f.ID, f.was, f.input, f.selected = id, current, in, current != ""
 }
 
-func (f RenameField) Active() bool { return f.ID != "" }
+func (f *RenameField) Active() bool { return f.ID != "" }
 
 // Key edits the draft. Enter saves a changed name and esc drops it; both
 // close the field.
@@ -64,7 +65,8 @@ func (f *RenameField) Key(msg tea.KeyPressMsg) tea.Cmd {
 		if name == strings.TrimSpace(f.was) {
 			return nil
 		}
-		return func() tea.Msg { return SessionRenameMsg{ID: id, Name: name, ETag: f.ETag} }
+		etag := f.ETag
+		return func() tea.Msg { return SessionRenameMsg{ID: id, Name: name, ETag: etag} }
 	}
 	if f.selected && msg.Text != "" {
 		f.input.SetValue("")
@@ -76,14 +78,15 @@ func (f *RenameField) Key(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // View is the draft in exactly width cells.
-func (f RenameField) View(width int) string {
-	f.input.SetWidth(max(1, width-1))
+func (f *RenameField) View(width int) string {
+	input := f.input
+	input.SetWidth(max(1, width-1))
 	if f.selected {
-		st := f.input.Styles()
+		st := input.Styles()
 		st.Focused.Text = DefaultStyles.Cursor
-		f.input.SetStyles(st)
+		input.SetStyles(st)
 	}
-	return Fit(f.input.View(), width)
+	return Fit(input.View(), width)
 }
 
 // RenameHints stand in for a screen's key hints while a name is being edited.

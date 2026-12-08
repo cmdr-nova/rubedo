@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
 	"strings"
 	"unicode"
 )
@@ -42,7 +43,7 @@ func InvokeDeclaredCommand(ctx context.Context, conn *Connection, snapshot Sessi
 		return CommandResult{Submitted: err == nil}, err
 	}
 	if command.Operation.OperationID == "putCompaction" {
-		if command.Delivery != "mutation" || command.Operation.Method != "PUT" || command.Operation.PathTemplate != "/sessions/{session_id}/compactions/{action_id}" {
+		if command.Delivery != "mutation" || command.Operation.Method != http.MethodPut || command.Operation.PathTemplate != "/sessions/{session_id}/compactions/{action_id}" {
 			return CommandResult{}, errors.New("invalid compaction operation declaration")
 		}
 		var strategy string

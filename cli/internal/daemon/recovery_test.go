@@ -93,11 +93,11 @@ func TestPooledMutationAcknowledgementLossIsNotReplayed(t *testing.T) {
 			defer server.Close()
 			conn := NewConnection(ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil)
 			defer conn.HTTPClient().CloseIdleConnections()
-			operation := operation{Name: "submit", Method: test.method, Path: "/sessions/s/inputs/i", Body: test.body, Policy: authRecovery}
-			if _, err := requestBytes(context.Background(), conn, operation, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024}); err != nil {
+			op := operation{Name: "submit", Method: test.method, Path: "/sessions/s/inputs/i", Body: test.body, Policy: authRecovery}
+			if _, err := requestBytes(context.Background(), conn, op, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024}); err != nil {
 				t.Fatal(err)
 			}
-			_, err := requestBytes(context.Background(), conn, operation, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
+			_, err := requestBytes(context.Background(), conn, op, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
 			if _, ok := errors.AsType[*UncertainOutcomeError](err); !ok {
 				t.Fatalf("lost response returned %v", err)
 			}
@@ -281,6 +281,7 @@ func TestRecordOpenDoesNotRecoverAuthentication(t *testing.T) {
 
 type trackedResponseBody struct {
 	io.Reader
+
 	closed bool
 }
 
@@ -339,7 +340,7 @@ func TestMutationRedirectIsNotFollowed(t *testing.T) {
 	defer conn.HTTPClient().CloseIdleConnections()
 	_, err := requestBytes(context.Background(), conn, operation{Name: "mutate", Method: http.MethodPost, Path: "/sessions/s/inputs/i", Body: map[string]string{"text": "hello"}, Policy: authRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
 	failure, ok := errors.AsType[*APIError](err)
-	if !ok || failure.StatusCode != 307 || admissions.Load() != 0 {
+	if !ok || failure.StatusCode != http.StatusTemporaryRedirect || admissions.Load() != 0 {
 		t.Fatalf("redirect policy changed: %v admissions=%d", err, admissions.Load())
 	}
 }

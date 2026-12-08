@@ -23,9 +23,11 @@ func initializeV2(version string) any {
 
 func v2Setup(message request) (bool, error) {
 	var p struct {
-		ReplayFrom            *struct{ Type string }
-		AdditionalDirectories []string
-		SystemPrompt          json.RawMessage
+		ReplayFrom *struct {
+			Type string `json:"type"`
+		} `json:"replayFrom"`
+		AdditionalDirectories []string        `json:"additionalDirectories"`
+		SystemPrompt          json.RawMessage `json:"systemPrompt"`
 	}
 	if err := json.Unmarshal(message.Params, &p); err != nil {
 		return false, invalidParams(err.Error())
@@ -101,8 +103,8 @@ func (s *session) v2Prompt(message request, blocks []json.RawMessage) {
 		return
 	}
 	var p struct {
-		IdempotencyKey json.RawMessage
-		Prompt         []json.RawMessage
+		IdempotencyKey json.RawMessage   `json:"idempotencyKey"`
+		Prompt         []json.RawMessage `json:"prompt"`
 	}
 	if err := json.Unmarshal(message.Params, &p); err != nil {
 		s.adapter.respond(message.ID, nil, invalidParams(err.Error()))
@@ -110,7 +112,7 @@ func (s *session) v2Prompt(message request, blocks []json.RawMessage) {
 	}
 	key := ""
 	if p.IdempotencyKey != nil && string(p.IdempotencyKey) != "null" {
-		if json.Unmarshal(p.IdempotencyKey, &key) != nil || len(key) == 0 || utf8.RuneCountInString(key) > 255 {
+		if json.Unmarshal(p.IdempotencyKey, &key) != nil || key == "" || utf8.RuneCountInString(key) > 255 {
 			s.adapter.respond(message.ID, nil, invalidParams("idempotencyKey must contain 1 to 255 characters"))
 			return
 		}

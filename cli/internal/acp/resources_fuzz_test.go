@@ -56,14 +56,14 @@ func FuzzResourcePath(f *testing.F) {
 		if len(uri) > 4096 {
 			return
 		}
-		path, err := resourcePath(uri)
+		path, isFile, err := resourcePath(uri)
 
 		if strings.ContainsRune(uri, 0) && err == nil {
-			t.Fatalf("resourcePath accepted URI with NUL byte: %q -> %v", uri, path)
+			t.Fatalf("resourcePath accepted URI with NUL byte: %q -> %q", uri, path)
 		}
 		if err != nil {
-			if path != nil {
-				t.Fatalf("resourcePath returned non-nil path %q alongside error %v", *path, err)
+			if isFile || path != "" {
+				t.Fatalf("resourcePath returned local path %q alongside error %v", path, err)
 			}
 			return
 		}
@@ -72,20 +72,20 @@ func FuzzResourcePath(f *testing.F) {
 		if parseErr != nil || parsed.Scheme == "" {
 			t.Fatalf("resourcePath accepted unparseable/schemeless URI %q", uri)
 		}
-		if path == nil {
+		if !isFile {
 			if strings.EqualFold(parsed.Scheme, "file") {
-				t.Fatalf("resourcePath returned nil path without error for file URI %q", uri)
+				t.Fatalf("resourcePath returned non-file without error for file URI %q", uri)
 			}
 			return
 		}
 
 		if !strings.EqualFold(parsed.Scheme, "file") {
-			t.Fatalf("resourcePath returned local path %q for non-file URI %q", *path, uri)
+			t.Fatalf("resourcePath returned local path %q for non-file URI %q", path, uri)
 		}
-		if !filepath.IsAbs(*path) {
-			t.Fatalf("resourcePath returned non-absolute path %q for %q", *path, uri)
+		if !filepath.IsAbs(path) {
+			t.Fatalf("resourcePath returned non-absolute path %q for %q", path, uri)
 		}
-		if strings.ContainsRune(*path, 0) {
+		if strings.ContainsRune(path, 0) {
 			t.Fatalf("resourcePath returned path containing NUL for %q", uri)
 		}
 		if strings.Contains(uri, "?") || strings.Contains(uri, "#") {
@@ -162,7 +162,7 @@ func FuzzTranslatePromptAndResource(f *testing.F) {
 				if err := json.Unmarshal(fields["uri"], &uri); err != nil {
 					t.Fatalf("resource_link missing string uri: %q", translated[0])
 				}
-				if _, err := resourcePath(uri); err != nil {
+				if _, _, err := resourcePath(uri); err != nil {
 					t.Fatalf("resource_link accepted invalid uri %q: %v", uri, err)
 				}
 			case blockResource:

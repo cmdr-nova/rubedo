@@ -201,8 +201,8 @@ var webGateway = recordedServer{
 
 // stopGateway is the one way the web commands stop a recorded gateway
 // (recordedServer.stop).
-func stopGateway(manifest webui.Manifest) (exited bool, err error) {
-	return webGateway.stop(manifest)
+func stopGateway(ctx context.Context, manifest webui.Manifest) (exited bool, err error) {
+	return webGateway.stop(ctx, manifest)
 }
 
 // stop is the one way a command stops a recorded server. It holds the process
@@ -213,13 +213,13 @@ func stopGateway(manifest webui.Manifest) (exited bool, err error) {
 // whether the server is known to have exited. A server killed after the grace
 // period has exited, with an error that says so. One that was asked to stop
 // but whose exit was not established may still serve.
-func (s recordedServer) stop(manifest webui.Manifest) (exited bool, err error) {
+func (s recordedServer) stop(ctx context.Context, manifest webui.Manifest) (exited bool, err error) {
 	handle, err := openProcess(manifest.PID)
 	switch {
 	case errors.Is(err, errProcessGone):
 		return true, nil
 	case errors.Is(err, errNoProcessHandle):
-		return s.requestStop(manifest)
+		return s.requestStop(ctx, manifest)
 	case err != nil:
 		return false, err
 	}
@@ -249,7 +249,7 @@ func (s recordedServer) stop(manifest webui.Manifest) (exited bool, err error) {
 // to exit. It watches for the exit before it sends the request, so an exit
 // right after the request is not missed. A server that has not exited by the
 // deadline is reported as not exited rather than killed.
-func (s recordedServer) requestStop(manifest webui.Manifest) (exited bool, err error) {
+func (s recordedServer) requestStop(ctx context.Context, manifest webui.Manifest) (exited bool, err error) {
 	wait := pidPoll(manifest.PID).Wait
 	switch watch, err := watchExit(manifest.PID); {
 	case errors.Is(err, errProcessGone):
@@ -258,7 +258,7 @@ func (s recordedServer) requestStop(manifest webui.Manifest) (exited bool, err e
 		defer func() { _ = watch.Close() }()
 		wait = watch.Wait
 	}
-	switch err := webui.RequestStop(manifest); {
+	switch err := webui.RequestStopContext(ctx, manifest); {
 	case errors.Is(err, webui.ErrUnproven):
 		return false, s.refuse(manifest)
 	case errors.Is(err, webui.ErrStopUnanswered):

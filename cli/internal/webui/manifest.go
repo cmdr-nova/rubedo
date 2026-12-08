@@ -77,12 +77,13 @@ func canonicalNetworks(networks []string) []string {
 // Manifest describes a running albedo web listener: what it serves, and the
 // process and addresses a later command needs to find it.
 type Manifest struct {
+	Options
+
 	Names     []string `json:"names,omitempty"`
 	Addresses []string `json:"addresses,omitempty"`
 	URL       string   `json:"url"`
-	Options
-	PID    int  `json:"pid"`
-	NoAuth bool `json:"no_auth,omitempty"`
+	PID       int      `json:"pid"`
+	NoAuth    bool     `json:"no_auth,omitempty"`
 	// Build identifies the gateway's executable (ExecutableBuild). Gateways
 	// from before this field record none.
 	Build string `json:"build,omitempty"`
@@ -208,6 +209,12 @@ func WriteManifest(path string, manifest Manifest) error {
 // ManifestAlive reports whether the recorded process exists and listens on its
 // URL. A server that takes its connection but answers late is busy, not dead.
 func ManifestAlive(manifest Manifest) bool {
+	return ManifestAliveContext(context.Background(), manifest)
+}
+
+// ManifestAliveContext reports whether the recorded process exists and listens
+// on its URL, honoring ctx for the liveness probe.
+func ManifestAliveContext(ctx context.Context, manifest Manifest) bool {
 	if manifest.PID <= 0 || manifest.URL == "" {
 		return false
 	}
@@ -215,7 +222,7 @@ func ManifestAlive(manifest Manifest) bool {
 	if err != nil || process == nil || process.Signal(os.Signal(syscall.Signal(0))) != nil {
 		return false
 	}
-	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, manifest.URL, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, manifest.URL, http.NoBody)
 	if err != nil {
 		return false
 	}
@@ -259,8 +266,14 @@ func gatewayProof(secret, challenge string, pid int) string {
 // gateway that wrote it, running as the recorded process. A manifest without
 // a secret proves nothing.
 func ProveGateway(manifest Manifest) bool {
+	return ProveGatewayContext(context.Background(), manifest)
+}
+
+// ProveGatewayContext reports whether the listener at the manifest's URL is
+// the gateway that wrote it, honoring ctx for the challenge request.
+func ProveGatewayContext(ctx context.Context, manifest Manifest) bool {
 	origin, err := url.Parse(manifest.URL)
-	return err == nil && ProveAt(manifest, origin)
+	return err == nil && ProveAtContext(ctx, manifest, origin)
 }
 
 // ProveAt reports whether origin reaches the gateway that wrote manifest: a
@@ -268,7 +281,13 @@ func ProveGateway(manifest Manifest) bool {
 // network address, comes back answered for the recorded process. A wrong
 // backend, a timeout, or a redirect proves nothing.
 func ProveAt(manifest Manifest, origin *url.URL) bool {
-	_, _, proven := challengeGateway(manifest, origin)
+	return ProveAtContext(context.Background(), manifest, origin)
+}
+
+// ProveAtContext reports whether origin reaches the gateway that wrote
+// manifest, honoring ctx for the challenge request.
+func ProveAtContext(ctx context.Context, manifest Manifest, origin *url.URL) bool {
+	_, _, proven := challengeGateway(ctx, manifest, origin)
 	return proven
 }
 

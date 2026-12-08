@@ -87,9 +87,9 @@ func agentsDeleteShot(id string, keys ...tea.KeyPressMsg) func(width, height int
 	return func(width, height int) string {
 		m := agentsShotModel(width, height)
 		m.selected = id
-		m, _ = m.key(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+		_ = m.key(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
 		for _, key := range keys {
-			m, _ = m.key(key)
+			_ = m.key(key)
 		}
 		return m.View()
 	}
@@ -154,8 +154,8 @@ func init() {
 		tuishots.State{Name: "delete-failed", View: func(width, height int) string {
 			m := agentsShotModel(width, height)
 			m.selected = "coder"
-			m, _ = m.key(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
-			m, _ = m.key(enter)
+			_ = m.key(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+			_ = m.key(enter)
 			m, _ = m.Update(OperationResultMsg{Gen: m.viewGen, Action: "delete coder", Err: errors.New("coder changed since the view loaded it")})
 			return m.View()
 		}},

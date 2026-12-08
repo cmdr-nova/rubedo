@@ -27,9 +27,10 @@ const (
 )
 
 type settingsIndex struct {
-	panes   []settingsPane
-	problem string
 	listView
+
+	panes       []settingsPane
+	problem     string
 	generation  int
 	width       int
 	inDirectory bool
@@ -153,32 +154,32 @@ func (m *settingsIndex) SetSize(width, height int) {
 	m.setSize(width, height)
 }
 
-func (m settingsIndex) Update(msg tea.Msg) (settingsIndex, tea.Cmd) {
+func (m *settingsIndex) Update(msg tea.Msg) (settingsIndex, tea.Cmd) {
 	if key, ok := msg.(tea.KeyPressMsg); ok {
 		switch key.String() {
 		case "esc", "ctrl+c":
 			if m.inDirectory {
-				return m, func() tea.Msg { return extensionDirectory }
+				return *m, func() tea.Msg { return extensionDirectory }
 			}
-			return m, func() tea.Msg { return closeSettingsMsg{} }
+			return *m, func() tea.Msg { return closeSettingsMsg{} }
 		case "ctrl+r":
-			return m, func() tea.Msg { return refreshSettingsPanesMsg{} }
+			return *m, func() tea.Msg { return refreshSettingsPanesMsg{} }
 		case "enter":
 			if row, ok := m.highlighted(); ok {
-				return m, func() tea.Msg { return settingsDestination(row.key) }
+				return *m, func() tea.Msg { return settingsDestination(row.key) }
 			}
-			return m, nil
+			return *m, nil
 		}
 	}
 	cmd := m.update(msg)
-	return m, cmd
+	return *m, cmd
 }
 
-func (m settingsIndex) Page() terminalui.Page {
+func (m *settingsIndex) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m settingsIndex) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *settingsIndex) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	footer := m.footer(render, m.width)
 	title := "/settings"
 	if m.inDirectory {
@@ -302,7 +303,7 @@ func (m *Workspace) restoreSettings() bool {
 	return true
 }
 
-func (m settingsIndex) footer(render chrome.FooterRenderer, width int) string {
+func (m *settingsIndex) footer(render chrome.FooterRenderer, width int) string {
 	var hints []chrome.Hint
 	if len(m.shown) > 0 {
 		hints = append(hints, chrome.Hint{Key: chrome.VerticalKeys, Does: "select"}, chrome.Hint{Key: "enter", Does: "open"})
@@ -313,6 +314,6 @@ func (m settingsIndex) footer(render chrome.FooterRenderer, width int) string {
 	return render(width, append(hints, chrome.Hint{Key: "esc", Does: "back"}), "", false)
 }
 
-func (m settingsIndex) Keys(width int, render chrome.FooterRenderer) string {
+func (m *settingsIndex) Keys(width int, render chrome.FooterRenderer) string {
 	return m.footer(render, width)
 }

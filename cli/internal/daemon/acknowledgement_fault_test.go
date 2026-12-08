@@ -86,6 +86,14 @@ func (fake *ackFakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	_, _ = w.Write(append(encoded, '\n'))
+}
+
 func (fake *ackFakeDaemon) session(w http.ResponseWriter, r *http.Request, id string, body []byte) {
 	decision := func(status int) map[string]any {
 		return map[string]any{
@@ -96,7 +104,7 @@ func (fake *ackFakeDaemon) session(w http.ResponseWriter, r *http.Request, id st
 	if fake.rejected[id] {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(decision(http.StatusBadRequest))
+		writeJSON(w, decision(http.StatusBadRequest))
 		return
 	}
 	stored, exists := fake.effects[id]
@@ -109,7 +117,7 @@ func (fake *ackFakeDaemon) session(w http.ResponseWriter, r *http.Request, id st
 			fake.rejected[id] = true
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(decision(http.StatusBadRequest))
+			writeJSON(w, decision(http.StatusBadRequest))
 			return
 		}
 		var submitted map[string]any
@@ -122,7 +130,11 @@ func (fake *ackFakeDaemon) session(w http.ResponseWriter, r *http.Request, id st
 				submitted[key] = nil
 			}
 		}
-		stored, _ = json.Marshal(submitted)
+		var err error
+		stored, err = json.Marshal(submitted)
+		if err != nil {
+			panic(err)
+		}
 		fake.effects[id] = stored
 		w.WriteHeader(http.StatusCreated)
 	} else if !exists {
@@ -132,7 +144,7 @@ func (fake *ackFakeDaemon) session(w http.ResponseWriter, r *http.Request, id st
 	session := testwire.Session(id, testwire.GenerationA, 0)
 	session["creation"] = map[string]any{"submitted": stored, "resolved": map[string]any{"workspace": "/work", "provider_profile": nil, "model": nil, "effort": nil}}
 	w.Header().Set("ETag", `"revision-a"`)
-	_ = json.NewEncoder(w).Encode(session)
+	writeJSON(w, session)
 }
 
 func (fake *ackFakeDaemon) input(w http.ResponseWriter, r *http.Request, session, id string) {
@@ -147,7 +159,7 @@ func (fake *ackFakeDaemon) input(w http.ResponseWriter, r *http.Request, session
 	if r.Method == http.MethodPut {
 		w.WriteHeader(http.StatusAccepted)
 	}
-	_ = json.NewEncoder(w).Encode(testwire.Input(session, id, "message", "pending"))
+	writeJSON(w, testwire.Input(session, id, "message", "pending"))
 }
 
 func (fake *ackFakeDaemon) login(w http.ResponseWriter, r *http.Request, id string, body []byte) {
@@ -166,7 +178,7 @@ func (fake *ackFakeDaemon) login(w http.ResponseWriter, r *http.Request, id stri
 		Provider string `json:"provider"`
 	}
 	_ = json.Unmarshal(fake.effects[id], &request)
-	_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "provider": request.Provider, "url": "https://provider.example/authorize", "expires_at": "2026-10-04T00:00:00Z", "state": "waiting", "instructions": nil, "progress": "Waiting", "accounts": []any{}, "failure": nil})
+	writeJSON(w, map[string]any{"id": id, "provider": request.Provider, "url": "https://provider.example/authorize", "expires_at": "2026-10-04T00:00:00Z", "state": "waiting", "instructions": nil, "progress": "Waiting", "accounts": []any{}, "failure": nil})
 }
 
 // faults corrupts the first admission acknowledgement after the checked fake
@@ -344,8 +356,8 @@ func TestCancellationAfterAdmissionKeepsTheUncertainOperation(t *testing.T) {
 	}
 	result := make(chan error, 1)
 	go func() {
-		_, err := CreateSessionOperation(ctx, conn, handle)
-		result <- err
+		_, createErr := CreateSessionOperation(ctx, conn, handle)
+		result <- createErr
 	}()
 	select {
 	case <-fake.admitted:

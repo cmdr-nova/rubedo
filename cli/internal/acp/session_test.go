@@ -16,8 +16,9 @@ import (
 )
 
 type fakeBackend struct {
-	written chan []byte
 	Backend
+
+	written   chan []byte
 	submitted chan string
 	ack       chan struct{}
 	cancelled chan string
@@ -36,8 +37,8 @@ func (f *fakeBackend) Refresh(_ context.Context, _ string, settings app.ACPSetti
 	return settings, nil
 }
 
-func (f *fakeBackend) Settings(context.Context, string) (app.ACPSettings, error) {
-	return f.Catalog(context.Background())
+func (f *fakeBackend) Settings(ctx context.Context, _ string) (app.ACPSettings, error) {
+	return f.Catalog(ctx)
 }
 
 func (f *fakeBackend) SetCompactionStrategy(context.Context, string, *string) error {
@@ -241,6 +242,7 @@ func TestReconciliationLimitFailsWithoutRetainingState(t *testing.T) {
 
 type modelBackend struct {
 	*fakeBackend
+
 	set chan string
 }
 

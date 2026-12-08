@@ -28,6 +28,7 @@ type pairingInvitations struct {
 	} `json:"limits"`
 	Valid []struct {
 		invitationFields
+
 		About      string `json:"about"`
 		Invitation string `json:"invitation"`
 	} `json:"valid"`
@@ -70,7 +71,7 @@ func readPairingInvitations(t *testing.T) pairingInvitations {
 }
 
 func refusedField(err error) string {
-	if field, ok := errors.AsType[invitationField](err); ok {
+	if field, ok := errors.AsType[invitationFieldError](err); ok {
 		return string(field)
 	}
 	return ""

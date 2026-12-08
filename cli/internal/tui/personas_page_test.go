@@ -197,7 +197,7 @@ func TestTypedPersonasOpensManagerWithoutSendingPrompt(t *testing.T) {
 }
 
 // Standalone rendering follows the gallery adapter; production paints Page via Client.
-func (m PersonasPageModel) View() string { return m.Page().Render(m.Width, m.Height, pageTheme()) }
+func (m *PersonasPageModel) View() string { return m.Page().Render(m.Width, m.Height, pageTheme()) }
 
 func TestPersonasPageUsesClientFooter(t *testing.T) {
 	property.Check(t, func(t *rapid.T) {

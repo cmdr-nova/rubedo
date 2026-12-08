@@ -197,7 +197,7 @@ func quotaTag(r daemon.QuotaObservation, at time.Time) string {
 
 // summary is the highlighted limit on one line, for a terminal with no room
 // for the pane.
-func (m QuotaModel) summary(r daemon.QuotaObservation) string {
+func (m *QuotaModel) summary(r daemon.QuotaObservation) string {
 	var parts []string
 	switch standingOf(r, m.at) {
 	case quotaFailed:
@@ -214,7 +214,7 @@ func (m QuotaModel) summary(r daemon.QuotaObservation) string {
 }
 
 // details is the pane: what the reading says, then the limit's recent past.
-func (m QuotaModel) details(r daemon.QuotaObservation, width int) []string {
+func (m *QuotaModel) details(r daemon.QuotaObservation, width int) []string {
 	subtitle := r.Provider + " · " + r.AccountID
 	if r.Plan != nil {
 		subtitle += " · " + *r.Plan
@@ -380,7 +380,7 @@ func quotaPace(points []quotaPoint, r daemon.QuotaObservation, at time.Time) str
 	return fmt.Sprintf("ends near %.0f%%", last.Percent+rate*left.Hours())
 }
 
-func (m QuotaModel) footer(render chrome.FooterRenderer, width int) string {
+func (m *QuotaModel) footer(render chrome.FooterRenderer, width int) string {
 	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"}}
 	if m.Error != "" {
 		hints = []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}
@@ -399,7 +399,7 @@ func (m QuotaModel) footer(render chrome.FooterRenderer, width int) string {
 }
 
 // polled is how long before the fetch the daemon last polled any account.
-func (m QuotaModel) polled() string {
+func (m *QuotaModel) polled() string {
 	var newest time.Time
 	for _, r := range m.readings {
 		if seen, ok := parseStamp(r.ObservedAt); ok && seen.After(newest) {
@@ -416,11 +416,11 @@ func (m QuotaModel) polled() string {
 	}
 }
 
-func (m QuotaModel) Page() terminalui.Page {
+func (m *QuotaModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m QuotaModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *QuotaModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	lv := m.listView
 	switch {
 	case m.Loading:
@@ -438,6 +438,6 @@ func (m QuotaModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page
 	return f
 }
 
-func (m QuotaModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *QuotaModel) Keys(width int, render chrome.FooterRenderer) string {
 	return m.footer(render, width)
 }

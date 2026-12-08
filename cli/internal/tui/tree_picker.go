@@ -77,6 +77,9 @@ type treeForkedMsg struct {
 // TreePickerModel lists a session's checkpoints. Enter asks, and a second
 // enter branches the session from the checkpoint under the cursor.
 type TreePickerModel struct {
+	listView
+	pageStatus
+
 	NextCursor  *int
 	Conn        *daemon.Connection
 	SessionID   string
@@ -84,8 +87,6 @@ type TreePickerModel struct {
 	confirm     chrome.Confirm
 	Cursors     []int
 	Checkpoints []daemon.TreeCheckpoint
-	listView
-	pageStatus
 	PageIndex   int
 	HasMore     bool
 	Forking     bool
@@ -117,25 +118,26 @@ func (m *TreePickerModel) SetSize(width, height int) {
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m TreePickerModel) Confirming() bool { return m.confirm.Asking() }
+func (m *TreePickerModel) Confirming() bool { return m.confirm.Asking() }
 
-func (m TreePickerModel) Init() tea.Cmd {
+func (m *TreePickerModel) Init() tea.Cmd {
 	return m.loadTreeCmd(0, m.Generation)
 }
 
-func (m TreePickerModel) loadPage(after int) (TreePickerModel, tea.Cmd) {
+func (m *TreePickerModel) loadPage(after int) (TreePickerModel, tea.Cmd) {
 	m.Loading, m.Error = true, ""
 	m.Generation = nextPageGeneration()
-	return m, m.loadTreeCmd(after, m.Generation)
+	return *m, m.loadTreeCmd(after, m.Generation)
 }
 
-func (m TreePickerModel) loadTreeCmd(after, gen int) tea.Cmd {
+func (m *TreePickerModel) loadTreeCmd(after, gen int) tea.Cmd {
+	conn, sessionID := m.Conn, m.SessionID
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return treeLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
 
-		resp, err := daemon.GetSessionTree(context.Background(), m.Conn, m.SessionID, after, 50)
+		resp, err := daemon.GetSessionTree(context.Background(), conn, sessionID, after, 50)
 		if err != nil {
 			return treeLoadedMsg{Err: err, Gen: gen}
 		}
@@ -148,28 +150,30 @@ func (m TreePickerModel) loadTreeCmd(after, gen int) tea.Cmd {
 	}
 }
 
-func (m TreePickerModel) rewindCmd(checkpointID string, summarize bool, gen int) tea.Cmd {
+func (m *TreePickerModel) rewindCmd(checkpointID string, summarize bool, gen int) tea.Cmd {
+	conn, sessionID := m.Conn, m.SessionID
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return treeRewoundMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
-		outcome, err := daemon.RewindSession(context.Background(), m.Conn, m.SessionID, checkpointID, summarize)
+		outcome, err := daemon.RewindSession(context.Background(), conn, sessionID, checkpointID, summarize)
 		return treeRewoundMsg{Outcome: outcome, Err: err, Gen: gen}
 	}
 }
 
-func (m TreePickerModel) forkCmd(checkpointID string, gen int) tea.Cmd {
+func (m *TreePickerModel) forkCmd(checkpointID string, gen int) tea.Cmd {
+	conn, sessionID := m.Conn, m.SessionID
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return treeForkedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
-		branch, err := daemon.ForkSession(context.Background(), m.Conn, m.SessionID, daemon.ForkRequest{Checkpoint: checkpointID})
+		branch, err := daemon.ForkSession(context.Background(), conn, sessionID, daemon.ForkRequest{Checkpoint: checkpointID})
 		return treeForkedMsg{Session: branch, Err: err, Gen: gen}
 	}
 }
 
 // current is the checkpoint under the cursor.
-func (m TreePickerModel) current() (daemon.TreeCheckpoint, bool) {
+func (m *TreePickerModel) current() (daemon.TreeCheckpoint, bool) {
 	row, ok := m.highlighted()
 	if !ok {
 		return daemon.TreeCheckpoint{}, false
@@ -231,63 +235,63 @@ func (m *TreePickerModel) rewind(summarize bool) tea.Cmd {
 	return m.rewindCmd(cp.ID, summarize, m.Generation)
 }
 
-func (m TreePickerModel) Update(msg tea.Msg) (TreePickerModel, tea.Cmd) {
+func (m *TreePickerModel) Update(msg tea.Msg) (TreePickerModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case treeLoadedMsg:
 		if !m.settle(msg.Gen, msg.Err, &m.Loading) {
-			return m, nil
+			return *m, nil
 		}
 		m.setCheckpoints(msg.Items)
 		m.NextCursor, m.HasMore = msg.NextCursor, msg.HasMore
 		m.confirm.Dismiss()
 		m.ForkError, m.Error = "", ""
-		return m, nil
+		return *m, nil
 
 	case treeRewoundMsg:
 		if msg.Gen != m.Generation {
-			return m, nil
+			return *m, nil
 		}
 		m.Rewinding, m.Summarizing = false, false
 		if msg.Err != nil {
 			m.ForkError = chrome.OperationError(msg.Err, "", "Rewind failed; try again.")
-			return m, nil
+			return *m, nil
 		}
-		return m, func() tea.Msg { return TreeRewindSuccessMsg{Outcome: msg.Outcome, Generation: msg.Gen} }
+		return *m, func() tea.Msg { return TreeRewindSuccessMsg{Outcome: msg.Outcome, Generation: msg.Gen} }
 
 	case treeForkedMsg:
 		if msg.Gen != m.Generation {
-			return m, nil
+			return *m, nil
 		}
 		m.Forking = false
 		if msg.Err != nil {
 			// The question stays open, so enter retries.
 			m.ForkError = chrome.OperationError(msg.Err, "", "Branch may have been created; check the session list before branching again.")
-			return m, nil
+			return *m, nil
 		}
-		return m, func() tea.Msg { return TreeForkSuccessMsg{Session: msg.Session, Generation: msg.Gen} }
+		return *m, func() tea.Msg { return TreeForkSuccessMsg{Session: msg.Session, Generation: msg.Gen} }
 
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	}
 	cmd := m.update(msg)
-	return m, cmd
+	return *m, cmd
 }
 
-func (m TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
+func (m *TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 	key := msg.String()
 	switch {
 	case m.confirm.Asking() && !m.Forking && !m.Rewinding:
 		return m.confirmKey(msg)
 	case key == "esc" || key == "ctrl+c" || key == "ctrl+d":
-		return m, func() tea.Msg { return TreeCancelMsg{} }
+		return *m, func() tea.Msg { return TreeCancelMsg{} }
 	case m.Forking || m.Rewinding || m.Loading:
-		return m, nil
+		return *m, nil
 	}
 
 	switch key {
 	case "enter", "ctrl+s", "ctrl+g":
 		m.askCheckpointAction(key)
-		return m, nil
+		return *m, nil
 	case "ctrl+r":
 		return m.loadPage(m.Cursors[m.PageIndex])
 	case "pgdown":
@@ -305,20 +309,20 @@ func (m TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 		}
 	}
 	cmd := m.update(msg)
-	return m, cmd
+	return *m, cmd
 }
 
-func (m TreePickerModel) confirmKey(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
+func (m *TreePickerModel) confirmKey(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 	if m.confirm.Key(msg) {
 		if m.confirm.What == "branch" {
-			return m, m.fork()
+			return *m, m.fork()
 		}
-		return m, m.rewind(m.confirm.What == "summary")
+		return *m, m.rewind(m.confirm.What == "summary")
 	}
 	if !m.confirm.Asking() {
 		m.ForkError = ""
 	}
-	return m, nil
+	return *m, nil
 }
 
 func (m *TreePickerModel) askCheckpointAction(key string) {
@@ -337,7 +341,7 @@ func (m *TreePickerModel) askCheckpointAction(key string) {
 	}
 }
 
-func (m TreePickerModel) footer(render chrome.FooterRenderer, width int) string {
+func (m *TreePickerModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.confirm.Asking() && !m.Forking && !m.Rewinding {
 		return m.confirm.RenderFooter(render, width, m.ForkError)
 	}
@@ -367,11 +371,11 @@ func (m TreePickerModel) footer(render chrome.FooterRenderer, width int) string 
 	return render(width, hints, status, urgent)
 }
 
-func (m TreePickerModel) Page() terminalui.Page {
+func (m *TreePickerModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m TreePickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *TreePickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	lv := m.listView
 	command, subtitle, summary := "/tree", "rewind history", "everything from this message on moves to an archived session"
 	lv.Empty = "no checkpoints to rewind to"
@@ -394,7 +398,7 @@ func (m TreePickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui
 	return f
 }
 
-func (m TreePickerModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *TreePickerModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

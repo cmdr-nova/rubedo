@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,7 +21,7 @@ func TestPreviewWheelPagesWithoutMovingTheReader(t *testing.T) {
 		newest := rapid.IntRange(1, 12).Draw(p, "newest")
 		events := make([]daemon.StreamEvent, 24)
 		for i := range events {
-			events[i] = daemon.StreamEvent{Type: daemon.EventUser, Text: fmt.Sprintf("message %02d", i), EntryID: fmt.Sprint(i), Position: 1, Replayed: true}
+			events[i] = daemon.StreamEvent{Type: daemon.EventUser, Text: fmt.Sprintf("message %02d", i), EntryID: strconv.Itoa(i), Position: 1, Replayed: true}
 		}
 		m := sessionsModel(120, 36, nil)
 		m.ForgetPreview("live")

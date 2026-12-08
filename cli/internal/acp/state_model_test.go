@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -295,7 +296,7 @@ func TestSessionStateKeepsOneActivityAndAnswersEachRequestOnce(t *testing.T) {
 					}
 					var err error
 					if result == "error" {
-						err = fmt.Errorf("cancel failed")
+						err = errors.New("cancel failed")
 					}
 					if c.activity == nil && result == "cancelled" {
 						delete(r.inherited, c.id)
@@ -315,7 +316,7 @@ func TestSessionStateKeepsOneActivityAndAnswersEachRequestOnce(t *testing.T) {
 					result := daemon.CompactionResult{}
 					switch rapid.IntRange(0, 2).Draw(t, "compaction") {
 					case 1:
-						err = fmt.Errorf("compaction refused")
+						err = errors.New("compaction refused")
 					case 2:
 						result.Failure = &protocol.SafeReason{Code: "too_short", Detail: "too short"}
 					}

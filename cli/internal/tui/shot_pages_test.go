@@ -165,7 +165,8 @@ func init() {
 		tuishots.State{Name: "empty", View: func(width, height int) string {
 			doc := pagesDoc()
 			doc.Rows = nil
-			return pagesModel(width, height, doc).View()
+			m := pagesModel(width, height, doc)
+			return m.View()
 		}},
 		tuishots.State{Name: "loading", View: func(width, height int) string {
 			m := NewPageViewModel(nil, "s", "/work")

@@ -12,14 +12,15 @@ import (
 func TestSharedSearchCases(t *testing.T) {
 	var corpus struct {
 		Cases []struct {
-			WantHits    map[string][]int `json:"want_hits"`
-			Name, Query string
-			Items       []struct {
-				ID     string
-				Fields []string
-			}
-			Want []string
-		}
+			WantHits map[string][]int `json:"want_hits"`
+			Name     string           `json:"name"`
+			Query    string           `json:"query"`
+			Items    []struct {
+				ID     string   `json:"id"`
+				Fields []string `json:"fields"`
+			} `json:"items"`
+			Want []string `json:"want"`
+		} `json:"cases"`
 	}
 	data, err := os.ReadFile("../../../apps/albedo/test/fixtures/search/cases.json")
 	if err != nil {

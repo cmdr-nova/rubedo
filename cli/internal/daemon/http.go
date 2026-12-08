@@ -343,15 +343,19 @@ func scanEventStream(ctx context.Context, conn *Connection, operation operation,
 				return streamFailure(StreamProtocol, fmt.Errorf("invalid stream content type %q", res.Header.Get("Content-Type")))
 			}
 		}
-		defer func() { _ = res.Body.Close() }()
-		scanner := bufio.NewScanner(res.Body)
-		scanner.Buffer(make([]byte, 64*1024), limits.lineBytes)
-		if err := consume(scanner); err != nil {
-			return err
-		}
-		return scanner.Err()
+		return scanResponseBody(res.Body, limits.lineBytes, consume)
 	}
 	panic("unreachable retry budget")
+}
+
+func scanResponseBody(body io.ReadCloser, lineBytes int, consume func(*bufio.Scanner) error) error {
+	defer func() { _ = body.Close() }()
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 64*1024), lineBytes)
+	if err := consume(scanner); err != nil {
+		return err
+	}
+	return scanner.Err()
 }
 
 func readHTTPError(res *http.Response, limit int64) error {

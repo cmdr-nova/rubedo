@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -236,7 +237,7 @@ func TestOptionalRecoveryUsesReplacementEndpointCapabilities(t *testing.T) {
 
 func TestProbeServerPreservesAuthenticationAndCancellationWithoutRediscovery(t *testing.T) {
 	for _, cancelProbe := range []bool{false, true} {
-		t.Run(fmt.Sprint(cancelProbe), func(t *testing.T) {
+		t.Run(strconv.FormatBool(cancelProbe), func(t *testing.T) {
 			entered := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				close(entered)
@@ -339,7 +340,7 @@ func TestRefreshGateCancellationAndSuccessfulAttachment(t *testing.T) {
 
 func TestOperationSurfacesRefreshFailureWithoutReplaying(t *testing.T) {
 	for _, malformed := range []bool{false, true} {
-		t.Run(fmt.Sprint(malformed), func(t *testing.T) {
+		t.Run(strconv.FormatBool(malformed), func(t *testing.T) {
 			var operations, rediscoveries atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/server" {

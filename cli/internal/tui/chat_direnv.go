@@ -31,7 +31,7 @@ type ChatDirenvMsg struct {
 // chat opens and after a move. `direnv allow` is the person's own act on
 // their own machine, so it asks only when the daemon and the workspace are
 // both on this one.
-func (m ChatModel) direnvCmd() tea.Cmd {
+func (m *ChatModel) direnvCmd() tea.Cmd {
 	if host, _ := daemon.SplitLocation(m.Workspace); m.client == nil || host != "" || !m.client.LocalDaemon() {
 		return nil
 	}
@@ -129,7 +129,7 @@ func (m *ChatModel) direnvAnswered(msg ChatDirenvMsg) tea.Cmd {
 
 // direnvRows is the question above the composer: one row, or two when the
 // keys do not fit beside it.
-func (m ChatModel) direnvRows(width int) []string {
+func (m *ChatModel) direnvRows(width int) []string {
 	if m.direnvAsk == "" {
 		return nil
 	}

@@ -116,7 +116,7 @@ func fenceMarker(content string) (marks, info string) {
 	return content[:size], strings.TrimSpace(content[size:])
 }
 
-func (m ChatModel) composerCursor() int {
+func (m *ChatModel) composerCursor() int {
 	if m.TextArea.HasSelection() {
 		return -1
 	}

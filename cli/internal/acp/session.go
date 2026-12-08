@@ -25,6 +25,7 @@ type streamFunc func(context.Context, func(daemon.StreamEvent) error, func()) er
 type session struct {
 	sessionState
 	reconciler
+
 	ctx              context.Context
 	bufferFailure    error
 	watch            streamFunc

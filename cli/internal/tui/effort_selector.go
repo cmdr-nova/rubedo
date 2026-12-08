@@ -44,16 +44,16 @@ func (m *ChatModel) rebuildEffortOptions(selected string) {
 	m.effortSelected = max(0, slices.Index(m.effortOptions, selected))
 }
 
-func (m ChatModel) effortVisibleRows() int {
+func (m *ChatModel) effortVisibleRows() int {
 	return min(len(m.effortOptions), max(1, m.Height-10))
 }
 
-func (m ChatModel) effortWindowStart() int {
+func (m *ChatModel) effortWindowStart() int {
 	visible := m.effortVisibleRows()
 	return max(0, min(m.effortSelected-visible/2, len(m.effortOptions)-visible))
 }
 
-func (m ChatModel) effortSelectorView() string {
+func (m *ChatModel) effortSelectorView() string {
 	width := m.chatWidth()
 	visible := m.effortVisibleRows()
 	start := m.effortWindowStart()
@@ -79,7 +79,7 @@ func (m ChatModel) effortSelectorView() string {
 	return strings.Join(rows, "\n")
 }
 
-func (m ChatModel) selectedEffort() string {
+func (m *ChatModel) selectedEffort() string {
 	if len(m.effortOptions) == 0 {
 		return m.Effort
 	}
@@ -90,7 +90,7 @@ func (m ChatModel) selectedEffort() string {
 	return choice
 }
 
-func (m ChatModel) effortSelectorDescription() string {
+func (m *ChatModel) effortSelectorDescription() string {
 	effective := reasoningEffort(m.selectedEffort(), m.effortDefault, m.effortProfile)
 	if effective != "" && !slices.Contains(m.effortLevels, effective) && !m.usesAdapterEffortDefault() {
 		return "Unsupported by this model; choose another level or use ctrl+t for the model default"
@@ -98,7 +98,7 @@ func (m ChatModel) effortSelectorDescription() string {
 	return reasoningSource(m.selectedEffort(), m.effortDefault, m.effortProfile, m.Provider, m.effortDefaultSource)
 }
 
-func (m ChatModel) effortSelectorHint() string {
+func (m *ChatModel) effortSelectorHint() string {
 	hint := "↑↓ choose · enter · esc"
 	if m.selectedEffort() != "inherit" {
 		hint += " · ctrl+x reset"
@@ -113,7 +113,7 @@ func (m ChatModel) effortSelectorHint() string {
 	return hint
 }
 
-func (m ChatModel) usesAdapterEffortDefault() bool {
+func (m *ChatModel) usesAdapterEffortDefault() bool {
 	choice := m.selectedEffort()
 	return m.effortDefaultSource == "albedo" && (choice == "default" || choice == "inherit" && !profileEffort(m.effortProfile))
 }

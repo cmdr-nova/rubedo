@@ -20,6 +20,7 @@ const lifecycleSession = "01a0fcea-2b00-7000-8000-000000000001"
 // session, and records what each one did.
 type lifecycleBackend struct {
 	*fakeBackend
+
 	onResume   func(context.Context) error
 	releases   chan string
 	deletes    chan string

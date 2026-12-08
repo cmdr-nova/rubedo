@@ -177,6 +177,7 @@ type moveDaemon struct {
 }
 
 func (d *moveDaemon) serve(t *testing.T) *daemon.Connection {
+	t.Helper()
 	return commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()

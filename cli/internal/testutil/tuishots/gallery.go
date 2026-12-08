@@ -87,6 +87,7 @@ func Register(screen string, states ...State) {
 // $ALBEDO_SHOT_DIR/<screen>--<state>--<size>.ans. Run one screen with
 // -run TestShotGallery/<screen>.
 func RenderGallery(t *testing.T) {
+	t.Helper()
 	if os.Getenv("ALBEDO_SHOT_DIR") == "" {
 		t.Skip("set ALBEDO_SHOT_DIR to render the manual gallery")
 	}
@@ -112,6 +113,7 @@ func RenderGallery(t *testing.T) {
 // and pushes the frame down; a frame taller than the terminal scrolls its top
 // away. The gallery itself stays a manual review tool.
 func CheckFits(t *testing.T) {
+	t.Helper()
 	for _, screen := range slices.Sorted(maps.Keys(screens)) {
 		for _, state := range screens[screen] {
 			// The folder states settle their picker with real waits for

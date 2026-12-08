@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -154,12 +155,12 @@ func NewLoginModel(conn *daemon.Connection, nameHint string, openBrowser func(st
 	return m
 }
 
-func (m LoginModel) Init() tea.Cmd {
-	gen := m.Generation
-	return func() tea.Msg { return m.listSignIns(m.readCtx, gen) }
+func (m *LoginModel) Init() tea.Cmd {
+	conn, ctx, gen := m.Conn, m.readCtx, m.Generation
+	return func() tea.Msg { return listSignIns(ctx, conn, gen) }
 }
 
-func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case signInsLoadedMsg:
 		return m.handleSignInsLoaded(msg)
@@ -191,32 +192,32 @@ func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 	return m.handleFallback(msg)
 }
 
-func (m LoginModel) handleSignInPoll(msg signInPollMsg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) handleSignInPoll(msg signInPollMsg) (LoginModel, tea.Cmd) {
 	if msg.Gen != m.Generation || m.Step != StepOAuth || msg.ID != m.LoginID {
 		if msg.ID == m.LoginID {
-			return m, nil
+			return *m, nil
 		}
-		return m, m.cancelSignInCmd(msg.ID)
+		return *m, m.cancelSignInCmd(msg.ID)
 	}
-	return m, m.pollSignInCmd(msg.ID, msg.Gen)
+	return *m, m.pollSignInCmd(msg.ID, msg.Gen)
 }
 
-func (m LoginModel) handleKeyAccountSaved(msg keyAccountSavedMsg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) handleKeyAccountSaved(msg keyAccountSavedMsg) (LoginModel, tea.Cmd) {
 	if msg.Gen != m.Generation || m.closed {
-		return m, nil
+		return *m, nil
 	}
 	if msg.Err != nil {
 		m.Step = StepAPIKey
 		m.Error = msg.Err.Error()
-		return m, nil
+		return *m, nil
 	}
 	m.Accounts = append(m.Accounts, msg.Account)
-	return m, m.addedCredential(msg.Account)
+	return *m, m.addedCredential(msg.Account)
 }
 
-func (m LoginModel) handleModelsLoaded(msg loginModelsLoadedMsg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) handleModelsLoaded(msg loginModelsLoadedMsg) (LoginModel, tea.Cmd) {
 	if msg.Gen != m.Generation || (m.Step != StepModels && m.Step != StepOAuthModels) {
-		return m, nil
+		return *m, nil
 	}
 	m.Catalog = msg.Models
 	if m.Catalog == nil {
@@ -224,22 +225,22 @@ func (m LoginModel) handleModelsLoaded(msg loginModelsLoadedMsg) (LoginModel, te
 	}
 	m.CatalogNote = msg.Note
 	m.buildModelPicker()
-	return m, m.ModelPicker.Init()
+	return *m, m.ModelPicker.Init()
 }
 
-func (m LoginModel) handleFallback(msg tea.Msg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) handleFallback(msg tea.Msg) (LoginModel, tea.Cmd) {
 	// A picker step routes everything to its picker; the rest to the input.
 	if m.Step == StepOAuthFields && m.LoginFieldIndex < len(m.LoginFields) {
 		field := m.LoginFields[m.LoginFieldIndex]
 		if field.Type == "choice" || field.Type == "boolean" {
-			return m, m.pickUpdate(msg)
+			return *m, m.pickUpdate(msg)
 		}
 	}
 	if m.routesToPicker() {
-		return m, m.pickUpdate(msg)
+		return *m, m.pickUpdate(msg)
 	}
 	if m.Step == StepOAuth && !m.signInOver() && !m.acceptsSignInInput() {
-		return m, nil
+		return *m, nil
 	}
 	if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "enter" {
 		if next, cmd, handled := m.handleInputEnter(); handled {
@@ -249,12 +250,12 @@ func (m LoginModel) handleFallback(msg tea.Msg) (LoginModel, tea.Cmd) {
 
 	var cmd tea.Cmd
 	m.TextInput, cmd = m.TextInput.Update(msg)
-	return m, cmd
+	return *m, cmd
 }
 
-func (m LoginModel) handleSignInsLoaded(msg signInsLoadedMsg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) handleSignInsLoaded(msg signInsLoadedMsg) (LoginModel, tea.Cmd) {
 	if msg.Gen != m.Generation {
-		return m, nil
+		return *m, nil
 	}
 	if msg.Loaded {
 		if !m.loaded && m.focus == "" {
@@ -282,7 +283,7 @@ func (m LoginModel) handleSignInsLoaded(msg signInsLoadedMsg) (LoginModel, tea.C
 		case note != "":
 			m.Status = note
 		}
-		return m, m.backToChoose()
+		return *m, m.backToChoose()
 	}
 	if msg.Err != nil && m.Error == "" {
 		m.Error = msg.Err.Error()
@@ -291,21 +292,21 @@ func (m LoginModel) handleSignInsLoaded(msg signInsLoadedMsg) (LoginModel, tea.C
 		m.buildChoosePicker()
 	}
 	if m.Hint != "" {
-		return m, m.applyHint()
+		return *m, m.applyHint()
 	}
 	if m.Step != StepChoose && m.Step != StepAdvanced {
-		return m, nil
+		return *m, nil
 	}
-	return m, m.ChoosePicker.Init()
+	return *m, m.ChoosePicker.Init()
 }
 
-func (m LoginModel) handleSignInStarted(msg signInStartedMsg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) handleSignInStarted(msg signInStartedMsg) (LoginModel, tea.Cmd) {
 	if msg.Gen != m.Generation || m.Step != StepOAuth {
 		// Stale start: cancel the sign-in this client no longer shows.
 		if msg.ID == m.LoginID {
-			return m, nil
+			return *m, nil
 		}
-		return m, m.cancelSignInCmd(msg.ID)
+		return *m, m.cancelSignInCmd(msg.ID)
 	}
 	m.LoginID = msg.ID
 	m.LoginETag = msg.ETag
@@ -315,9 +316,9 @@ func (m LoginModel) handleSignInStarted(msg signInStartedMsg) (LoginModel, tea.C
 			m.buildChoosePicker()
 		}
 		if msg.ID == "" {
-			return m, nil
+			return *m, nil
 		}
-		return m, signInPollTickCmd(msg.ID, m.Generation)
+		return *m, signInPollTickCmd(msg.ID, m.Generation)
 	}
 	m.SignInURL = msg.URL
 	m.Status = ""
@@ -330,27 +331,27 @@ func (m LoginModel) handleSignInStarted(msg signInStartedMsg) (LoginModel, tea.C
 		cmds = append(cmds, m.openBrowserCmd(msg.URL))
 	}
 	cmds = append(cmds, m.pollSignInCmd(msg.ID, m.Generation))
-	return m, tea.Batch(cmds...)
+	return *m, tea.Batch(cmds...)
 }
 
-func (m LoginModel) handleSignInStatus(msg signInStatusMsg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) handleSignInStatus(msg signInStatusMsg) (LoginModel, tea.Cmd) {
 	if msg.Gen != m.Generation || m.Step != StepOAuth || msg.ID != m.LoginID {
 		// A stale result: cancel the sign-in this client no longer shows.
 		if msg.ID == m.LoginID {
-			return m, nil
+			return *m, nil
 		}
-		return m, m.cancelSignInCmd(msg.ID)
+		return *m, m.cancelSignInCmd(msg.ID)
 	}
 	if msg.Err != nil {
 		m.Error = msg.Err.Error()
-		if api, ok := errors.AsType[*daemon.APIError](msg.Err); ok && (api.StatusCode == 404 || api.StatusCode == 410) {
+		if api, ok := errors.AsType[*daemon.APIError](msg.Err); ok && (api.StatusCode == http.StatusNotFound || api.StatusCode == http.StatusGone) {
 			end := m.endSignIn()
 			if m.inline {
-				return m, tea.Batch(end, m.endInline())
+				return *m, tea.Batch(end, m.endInline())
 			}
-			return m, end
+			return *m, end
 		}
-		return m, signInPollTickCmd(msg.ID, m.Generation)
+		return *m, signInPollTickCmd(msg.ID, m.Generation)
 	}
 	m.LoginETag = msg.ETag
 	m.LoginInstructions = msg.Instructions
@@ -371,15 +372,15 @@ func (m LoginModel) handleSignInStatus(msg signInStatusMsg) (LoginModel, tea.Cmd
 		m.Error = cmp.Or(msg.Message, "the sign-in "+msg.State)
 		if m.inline {
 			m.Status = ""
-			return m, m.endInline()
+			return *m, m.endInline()
 		}
-		return m, nil
+		return *m, nil
 	default:
-		return m, tea.Batch(browser, signInPollTickCmd(msg.ID, m.Generation))
+		return *m, tea.Batch(browser, signInPollTickCmd(msg.ID, m.Generation))
 	}
 }
 
-func (m LoginModel) completeSignIn(msg signInStatusMsg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) completeSignIn(msg signInStatusMsg) (LoginModel, tea.Cmd) {
 	m.LoginID = ""
 	m.profilesStale = true
 	for _, account := range msg.Accounts {
@@ -391,56 +392,56 @@ func (m LoginModel) completeSignIn(msg signInStatusMsg) (LoginModel, tea.Cmd) {
 	}
 	if m.inline {
 		if len(msg.Accounts) > 0 {
-			return m, m.signedIn(msg.Accounts[0])
+			return *m, m.signedIn(msg.Accounts[0])
 		}
 		m.Status = "Signed in."
-		return m, m.endInline()
+		return *m, m.endInline()
 	}
 	if login, ok := m.signInFor(m.Provider); (ok && login.Kind == "service") || (len(msg.Accounts) > 0 && msg.Accounts[0].Kind == "service") {
 		label := providerName(m.Provider, login.Label)
 		m.Status = fmt.Sprintf("Signed in to %s!", label)
 		m.Error = ""
-		return m, m.backToChoose()
+		return *m, m.backToChoose()
 	}
 	if len(msg.Accounts) > 0 {
-		return m, m.addedCredential(msg.Accounts[0])
+		return *m, m.addedCredential(msg.Accounts[0])
 	}
-	return m, m.credentialChosen()
+	return *m, m.credentialChosen()
 }
 
-func (m LoginModel) handleProviderSaved(msg providerSavedMsg) (LoginModel, tea.Cmd) {
+func (m *LoginModel) handleProviderSaved(msg providerSavedMsg) (LoginModel, tea.Cmd) {
 	if msg.Gen != m.Generation || m.closed {
-		return m, nil
+		return *m, nil
 	}
 	if msg.Err != nil {
 		m.Error = msg.Err.Error()
 		m.profilesStale = true
 		if m.Name == msg.Name && m.Draft.Model != "" {
 			m.Step = StepModel
-			return m, m.promptInput(m.Draft.Model, false)
+			return *m, m.promptInput(m.Draft.Model, false)
 		}
-		return m, m.backToChoose()
+		return *m, m.backToChoose()
 	}
-	return m, func() tea.Msg {
+	return *m, func() tea.Msg {
 		return LoginDoneMsg{Gen: msg.Gen, Name: msg.Name, Settings: msg.Settings}
 	}
 }
 
-func (m LoginModel) handleKeyPress(msg tea.KeyPressMsg) (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handleKeyPress(msg tea.KeyPressMsg) (LoginModel, tea.Cmd, bool) {
 	key := msg.String()
 	switch {
 	case m.terms != nil:
-		return m, m.termsKey(msg), true
+		return *m, m.termsKey(msg), true
 	case m.Step == StepSaving && m.listBusy != "":
 		// The list waits for its change; only leaving is possible.
 		if key != "esc" && key != "ctrl+c" {
-			return m, nil, true
+			return *m, nil, true
 		}
 	case m.Step == StepChoose && m.accountsEmpty():
-		return m, m.firstRunKey(msg), true
+		return *m, m.firstRunKey(msg), true
 	case m.Step == StepChoose:
 		if took, cmd := m.accountsKey(msg); took {
-			return m, cmd, true
+			return *m, cmd, true
 		}
 	case m.signingInline():
 		if next, cmd, handled := m.handleInlineSignInKey(key); handled {
@@ -454,22 +455,22 @@ func (m LoginModel) handleKeyPress(msg tea.KeyPressMsg) (LoginModel, tea.Cmd, bo
 	if key == "esc" || key == "ctrl+c" || key == "ctrl+d" {
 		return m.handleExitKey(key)
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
-func (m LoginModel) handleStepKey(msg tea.KeyPressMsg, key string) (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handleStepKey(msg tea.KeyPressMsg, key string) (LoginModel, tea.Cmd, bool) {
 	switch m.Step {
 	case StepRotationPrompt:
 		return m.handleRotationPromptKey(msg, key)
 	case StepRemove:
-		return m, m.confirmKey(msg), true
+		return *m, m.confirmKey(msg), true
 	case StepCredential:
 		if key == "space" {
 			m.toggleCredentialTick()
-			return m, nil, true
+			return *m, nil, true
 		}
 		if key == "enter" {
-			return m, m.saveCredentialSelection(), true
+			return *m, m.saveCredentialSelection(), true
 		}
 	case StepAdvanced:
 		switch key {
@@ -480,79 +481,79 @@ func (m LoginModel) handleStepKey(msg tea.KeyPressMsg, key string) (LoginModel, 
 		if key == "esc" {
 			// These questions start from the list, so esc goes back to it.
 			m.Error = ""
-			return m, m.backToChoose(), true
+			return *m, m.backToChoose(), true
 		}
 	case StepChoose, StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation,
 		StepProtocol, StepModels, StepModel, StepOAuth, StepOAuthModels, StepSaving,
 		StepAccountProfile, StepOAuthFlow, StepOAuthFields, StepAddKey:
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
-func (m LoginModel) handleInlineSignInKey(key string) (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handleInlineSignInKey(key string) (LoginModel, tea.Cmd, bool) {
 	switch key {
 	case "esc", "ctrl+c":
 		cancel := m.endSignIn()
 		m.Error, m.Status = "", "sign-in cancelled"
-		return m, tea.Batch(cancel, m.endInline()), true
+		return *m, tea.Batch(cancel, m.endInline()), true
 	case "ctrl+o":
 		if m.SignInURL != "" {
-			return m, m.openBrowserCmd(m.SignInURL), true
+			return *m, m.openBrowserCmd(m.SignInURL), true
 		}
-		return m, nil, true
+		return *m, nil, true
 	case "up", "down":
-		return m, nil, true
+		return *m, nil, true
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
-func (m LoginModel) handleRotationPromptKey(msg tea.KeyPressMsg, key string) (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handleRotationPromptKey(msg tea.KeyPressMsg, key string) (LoginModel, tea.Cmd, bool) {
 	if key == "esc" || key == "ctrl+c" {
-		return m, m.rotationAnswer(false), true
+		return *m, m.rotationAnswer(false), true
 	}
 	if key == "enter" {
 		item, _ := m.ChoosePicker.Highlighted()
-		return m, m.rotationAnswer(item.ID == "yes"), true
+		return *m, m.rotationAnswer(item.ID == "yes"), true
 	}
-	return m, m.ChoosePicker.update(msg), true
+	return *m, m.ChoosePicker.update(msg), true
 }
 
-func (m LoginModel) handleAdvancedKey(key string) (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handleAdvancedKey(key string) (LoginModel, tea.Cmd, bool) {
 	if key == "ctrl+d" || key == "ctrl+x" {
 		if item, ok := m.ChoosePicker.Highlighted(); ok {
 			if account, accountOK := m.accountAt(item.ID); accountOK && account.Source == "env" {
 				m.Status = "environment accounts are read-only and cannot be removed"
-				return m, nil, true
+				return *m, nil, true
 			}
 			if target, ok := m.removalFor(item.ID); ok {
-				return m, m.confirmRemoval(target), true
+				return *m, m.confirmRemoval(target), true
 			}
 		}
-		return m, nil, true
+		return *m, nil, true
 	}
 	if item, ok := m.ChoosePicker.Highlighted(); ok {
 		if account, accountOK := m.accountAt(item.ID); accountOK {
 			if account.Source == "env" {
 				m.Status = "environment accounts are read-only; rename it in the daemon environment"
-				return m, nil, true
+				return *m, nil, true
 			}
 			if key == "ctrl+r" {
-				return m, m.askAccountRename(account), true
+				return *m, m.askAccountRename(account), true
 			}
 		}
 	}
 	if name, ok := m.highlightedProfile(); ok {
 		if key == "ctrl+r" {
-			return m, m.askRename(name), true
+			return *m, m.askRename(name), true
 		}
 		if m.editable(name) {
-			return m, m.editCredential(name), true
+			return *m, m.editCredential(name), true
 		}
 	}
-	return m, nil, true
+	return *m, nil, true
 }
 
-func (m LoginModel) handleExitKey(key string) (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handleExitKey(key string) (LoginModel, tea.Cmd, bool) {
 	pickerStep := m.routesToPicker()
 	if key == "esc" && !pickerStep && m.Step != StepSaving {
 		// A question goes back to the list it started from.
@@ -562,7 +563,7 @@ func (m LoginModel) handleExitKey(key string) (LoginModel, tea.Cmd, bool) {
 		m.Generation = nextPageGeneration()
 		m.Error = ""
 		m.inline, m.reSignIn = false, ""
-		return m, tea.Batch(cancel, m.backToChoose()), true
+		return *m, tea.Batch(cancel, m.backToChoose()), true
 	}
 	if !pickerStep || key == "ctrl+d" {
 		cancel := m.Close()
@@ -570,122 +571,122 @@ func (m LoginModel) handleExitKey(key string) (LoginModel, tea.Cmd, bool) {
 		m.LoginFields = nil
 		m.TextInput.SetValue("")
 		m.Generation = nextPageGeneration()
-		return m, tea.Batch(cancel, func() tea.Msg { return LoginCancelMsg{} }), true
+		return *m, tea.Batch(cancel, func() tea.Msg { return LoginCancelMsg{} }), true
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
-func (m LoginModel) handlePickerSelect(msg PickerSelectMsg) (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handlePickerSelect(msg PickerSelectMsg) (LoginModel, tea.Cmd, bool) {
 	switch m.Step {
 	case StepOAuthFlow:
 		m.LoginFlow = msg.ID
-		return m, m.nextLoginField(), true
+		return *m, m.nextLoginField(), true
 	case StepOAuthFields:
-		return m, m.acceptLoginField(msg.ID), true
+		return *m, m.acceptLoginField(msg.ID), true
 	case StepAccountProfile:
 		if m.SelectedAccount == nil {
-			return m, nil, false
+			return *m, nil, false
 		}
 		if msg.ID == newProfileRow {
-			return m, m.askProfileName(m.SelectedAccount.Provider), true
+			return *m, m.askProfileName(m.SelectedAccount.Provider), true
 		}
 		if name, ok := strings.CutPrefix(msg.ID, "profile:"); ok {
 			m.Name = name
 			m.Step = StepSaving
-			return m, m.selectAccountCmd(*m.SelectedAccount), true
+			return *m, m.selectAccountCmd(*m.SelectedAccount), true
 		}
 	case StepCredential:
-		return m, m.chooseCredentialRow(msg.ID), true
+		return *m, m.chooseCredentialRow(msg.ID), true
 	case StepChoose:
-		return m, m.chooseAccountsRow(msg.ID), true
+		return *m, m.chooseAccountsRow(msg.ID), true
 	case StepAddKey:
 		if p, ok := customProviderByID(msg.ID); ok {
-			return m, m.startCustomProvider(p), true
+			return *m, m.startCustomProvider(p), true
 		}
 	case StepAdvanced:
 		return m.handleAdvancedSelect(msg.ID)
 	case StepProtocol:
 		m.Draft.Protocol = msg.ID
-		return m, m.advanceToModels(), true
+		return *m, m.advanceToModels(), true
 	case StepModels, StepOAuthModels:
 		if msg.ID == "manual" {
 			m.Step = StepModel
 			m.TextInput.Placeholder = ""
-			return m, m.promptInput("", false), true
+			return *m, m.promptInput("", false), true
 		}
 		if modelName, ok := strings.CutPrefix(msg.ID, "model:"); ok {
 			m.Draft.Model = modelName
 			m.Step = StepSaving
-			return m, m.saveProviderCmd(m.Name, m.Draft), true
+			return *m, m.saveProviderCmd(m.Name, m.Draft), true
 		}
 	case StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation, StepModel,
 		StepOAuth, StepRemove, StepSaving, StepProfileName, StepRename, StepRotationPrompt:
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
-func (m LoginModel) handleAdvancedSelect(id string) (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handleAdvancedSelect(id string) (LoginModel, tea.Cmd, bool) {
 	if p, ok := customProviderByID(id); ok {
-		return m, m.startCustomProvider(p), true
+		return *m, m.startCustomProvider(p), true
 	}
 	if provider, ok := strings.CutPrefix(id, "signin:"); ok {
 		if login, ok := m.signInFor(provider); ok {
 			if login.Kind == "service" {
-				return m, m.startSignIn(login), true
+				return *m, m.startSignIn(login), true
 			}
 			m.SelectedAccount = nil
-			return m, m.askProfileName(provider), true
+			return *m, m.askProfileName(provider), true
 		}
 	}
 	// Choosing an account selects it; d removes it.
 	if account, ok := m.accountAt(id); ok {
-		return m, m.chooseAccount(account), true
+		return *m, m.chooseAccount(account), true
 	}
 	if name, ok := strings.CutPrefix(id, "use:"); ok {
 		if s, ok := m.Profiles.Providers[name]; ok {
-			return m, m.useProfile(name, s), true
+			return *m, m.useProfile(name, s), true
 		}
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
-func (m LoginModel) handlePickerCancel() (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handlePickerCancel() (LoginModel, tea.Cmd, bool) {
 	switch m.Step {
 	case StepOAuthFlow, StepOAuthFields, StepAccountProfile, StepCredential, StepAddKey:
 		m.inline, m.reSignIn = false, ""
-		return m, m.backToChoose(), true
+		return *m, m.backToChoose(), true
 	case StepAdvanced:
 		m.advanced = false
 		m.focus = rowAdvanced
-		return m, m.backToChoose(), true
+		return *m, m.backToChoose(), true
 	case StepChoose, StepOAuthModels:
 		if m.firstRunTools {
 			m.firstRunTools = false
 			m.destination = ""
-			return m, m.backToChoose(), true
+			return *m, m.backToChoose(), true
 		}
-		return m, func() tea.Msg { return LoginCancelMsg{} }, true
+		return *m, func() tea.Msg { return LoginCancelMsg{} }, true
 	case StepProtocol:
 		m.Step = StepAPIKey
-		return m, m.promptInput("", true), true
+		return *m, m.promptInput("", true), true
 	case StepModels:
 		m.Generation = nextPageGeneration()
 		if p, _ := m.custom(); p.Scoped {
-			return m, m.askLocation(), true
+			return *m, m.askLocation(), true
 		}
 		if m.isFixedProtocol() {
 			m.Step = StepAPIKey
-			return m, m.promptInput(m.Draft.APIKey, true), true
+			return *m, m.promptInput(m.Draft.APIKey, true), true
 		}
 		m.Step = StepBaseURL
-		return m, m.promptInput(m.Draft.BaseURL, false), true
+		return *m, m.promptInput(m.Draft.BaseURL, false), true
 	case StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation, StepModel,
 		StepOAuth, StepRemove, StepSaving, StepProfileName, StepRename, StepRotationPrompt:
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
-func (m LoginModel) routesToPicker() bool {
+func (m *LoginModel) routesToPicker() bool {
 	switch m.Step {
 	case StepChoose, StepAdvanced, StepAddKey, StepAccountProfile, StepCredential,
 		StepOAuthFlow, StepProtocol, StepModels, StepOAuthModels:
@@ -698,7 +699,7 @@ func (m LoginModel) routesToPicker() bool {
 	return false
 }
 
-func (m LoginModel) handleInputEnter() (LoginModel, tea.Cmd, bool) {
+func (m *LoginModel) handleInputEnter() (LoginModel, tea.Cmd, bool) {
 	switch m.Step {
 	case StepName:
 		next, cmd := m.submitName()
@@ -719,17 +720,17 @@ func (m LoginModel) handleInputEnter() (LoginModel, tea.Cmd, bool) {
 		m.TextInput.SetCursor(0)
 		m.Draft.Project = optionalText(strings.TrimSpace(m.TextInput.Value()))
 		m.Error = ""
-		return m, m.askLocation(), true
+		return *m, m.askLocation(), true
 	case StepLocation:
 		m.TextInput.SetCursor(0)
 		m.Draft.Location = optionalText(strings.TrimSpace(m.TextInput.Value()))
 		m.Error = ""
-		return m, m.advanceToModels(), true
+		return *m, m.advanceToModels(), true
 	case StepOAuthFields:
-		return m, m.acceptLoginField(m.TextInput.Value()), true
+		return *m, m.acceptLoginField(m.TextInput.Value()), true
 	case StepOAuth:
 		if login, ok := m.signInFor(m.Provider); ok && m.signInOver() {
-			return m, m.startSignIn(login), true
+			return *m, m.startSignIn(login), true
 		}
 		val := strings.TrimSpace(m.TextInput.Value())
 		if val != "" && m.LoginID != "" {
@@ -737,7 +738,7 @@ func (m LoginModel) handleInputEnter() (LoginModel, tea.Cmd, bool) {
 			m.Error = ""
 			m.Generation = nextPageGeneration()
 			m.TextInput.SetValue("")
-			return m, m.inputSignInCmd(m.LoginID, val, m.Generation), true
+			return *m, m.inputSignInCmd(m.LoginID, val, m.Generation), true
 		}
 	case StepModel:
 		m.TextInput.SetCursor(0)
@@ -749,15 +750,15 @@ func (m LoginModel) handleInputEnter() (LoginModel, tea.Cmd, bool) {
 		m.Draft.Model = val
 		m.Error = ""
 		m.Step = StepSaving
-		return m, m.saveProviderCmd(m.Name, m.Draft), true
+		return *m, m.saveProviderCmd(m.Name, m.Draft), true
 	case StepChoose, StepProtocol, StepModels, StepOAuthModels, StepRemove, StepSaving,
 		StepAccountProfile, StepOAuthFlow, StepCredential, StepRotationPrompt,
 		StepAdvanced, StepAddKey:
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
-func (m LoginModel) submitName() (LoginModel, tea.Cmd) {
+func (m *LoginModel) submitName() (LoginModel, tea.Cmd) {
 	m.TextInput.SetCursor(0)
 	name, err := config.ValidateProviderName(strings.TrimSpace(m.TextInput.Value()))
 	if err != nil {
@@ -780,12 +781,12 @@ func (m LoginModel) submitName() (LoginModel, tea.Cmd) {
 		if !known {
 			m.Draft = signInDraft(extension)
 		}
-		return m, m.startSignIn(login)
+		return *m, m.startSignIn(login)
 	}
-	return m, m.askEndpoint()
+	return *m, m.askEndpoint()
 }
 
-func (m LoginModel) submitBaseURL() (LoginModel, tea.Cmd) {
+func (m *LoginModel) submitBaseURL() (LoginModel, tea.Cmd) {
 	m.TextInput.SetCursor(0)
 	val := cmp.Or(strings.TrimSpace(m.TextInput.Value()), m.Draft.BaseURL)
 	endpoint := ""
@@ -803,12 +804,12 @@ func (m LoginModel) submitBaseURL() (LoginModel, tea.Cmd) {
 	if m.keyAccounts() && !m.Editing {
 		m.Provider = m.Draft.Extension
 		m.CredentialTicks = nil
-		return m, m.chooseCredential()
+		return *m, m.chooseCredential()
 	}
-	return m, m.askAPIKey()
+	return *m, m.askAPIKey()
 }
 
-func (m LoginModel) submitAPIKey() (LoginModel, tea.Cmd) {
+func (m *LoginModel) submitAPIKey() (LoginModel, tea.Cmd) {
 	m.TextInput.SetCursor(0)
 	switch val := cmp.Or(m.TextInput.Value(), m.Draft.APIKey); {
 	case val == "" && m.Draft.HasKey && !m.keyAccounts():
@@ -821,7 +822,7 @@ func (m LoginModel) submitAPIKey() (LoginModel, tea.Cmd) {
 			m.TextInput.SetValue("")
 			m.Step = StepSaving
 			conn, provider, endpoint, label, gen := m.Conn, m.Draft.Extension, m.Draft.BaseURL, m.Name, m.Generation
-			return m, func() tea.Msg {
+			return *m, func() tea.Msg {
 				account, err := daemon.PutKeyAccount(context.Background(), conn, provider, endpoint, val, label)
 				return keyAccountSavedMsg{Gen: gen, Account: account, Err: err}
 			}
@@ -830,11 +831,11 @@ func (m LoginModel) submitAPIKey() (LoginModel, tea.Cmd) {
 	}
 	m.Error = ""
 	if m.isFixedProtocol() {
-		return m, m.advanceToModels()
+		return *m, m.advanceToModels()
 	}
 	m.Step = StepProtocol
 	m.buildProtocolPicker()
-	return m, m.ProtocolPicker.Init()
+	return *m, m.ProtocolPicker.Init()
 }
 
 type keyAccountSavedMsg struct {

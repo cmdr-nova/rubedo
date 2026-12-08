@@ -94,12 +94,12 @@ func TestQuestionDockSingleMultiCustomAndBlank(t *testing.T) {
 	}
 
 	payload := dock.buildPayload(set)
-	authMap, ok := payload["auth"].(map[string]any)
-	if !ok || len(authMap["selected"].([]string)) != 1 || authMap["selected"].([]string)[0] != "Device code" {
+	authAns, ok := payload["auth"].(questionOptionAnswer)
+	if !ok || len(authAns.Selected) != 1 || authAns.Selected[0] != "Device code" {
 		t.Fatalf("unexpected auth payload: %#v", payload["auth"])
 	}
-	scopesMap, ok := payload["scopes"].(map[string]any)
-	if !ok || len(scopesMap["selected"].([]string)) != 2 || scopesMap["custom"].(string) != "extra" {
+	scopesAns, ok := payload["scopes"].(questionOptionAnswer)
+	if !ok || len(scopesAns.Selected) != 2 || scopesAns.Custom != "extra" {
 		t.Fatalf("unexpected scopes payload: %#v", payload["scopes"])
 	}
 	if payload["notes"] != nil {

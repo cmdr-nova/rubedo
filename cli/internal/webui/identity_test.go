@@ -34,7 +34,7 @@ func TestOnlyTheManifestsHolderStopsTheGateway(t *testing.T) {
 		}
 	}
 	// A nonce the gateway never issued, and a proof under another secret.
-	forged, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, listener.URL+IdentityPath, nil)
+	forged, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, listener.URL+IdentityPath, http.NoBody)
 	forged.Header.Set(nonceHeader, "made-up")
 	forged.Header.Set(stopHeader, stopProof(identity.Secret, "made-up", os.Getpid()))
 	forgedResp, err := http.DefaultClient.Do(forged)
@@ -49,7 +49,7 @@ func TestOnlyTheManifestsHolderStopsTheGateway(t *testing.T) {
 		t.Fatal("the gateway stopped for a caller without its secret")
 	}
 
-	if err := RequestStop(manifest); err != nil {
+	if err = RequestStop(manifest); err != nil {
 		t.Fatal(err)
 	}
 	// The gateway stops in the background; wait for it.
@@ -60,7 +60,7 @@ func TestOnlyTheManifestsHolderStopsTheGateway(t *testing.T) {
 	}
 
 	// A replayed request is refused: its nonce is used up.
-	challenge, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, listener.URL+IdentityPath, nil)
+	challenge, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, listener.URL+IdentityPath, http.NoBody)
 	challenge.Header.Set(identityHeader, "c")
 	response, err := http.DefaultClient.Do(challenge)
 	if err != nil {
@@ -69,7 +69,7 @@ func TestOnlyTheManifestsHolderStopsTheGateway(t *testing.T) {
 	_ = response.Body.Close()
 	nonce := response.Header.Get(nonceHeader)
 	replay := func() int {
-		request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, listener.URL+IdentityPath, nil)
+		request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, listener.URL+IdentityPath, http.NoBody)
 		request.Header.Set(nonceHeader, nonce)
 		request.Header.Set(stopHeader, stopProof(identity.Secret, nonce, os.Getpid()))
 		response, err := http.DefaultClient.Do(request)
@@ -104,7 +104,7 @@ func TestNoncesFromOtherClientsDoNotBlockAStop(t *testing.T) {
 	listener := httptest.NewServer(identity)
 	t.Cleanup(listener.Close)
 	issue := func() string {
-		request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, listener.URL+IdentityPath, nil)
+		request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, listener.URL+IdentityPath, http.NoBody)
 		request.Header.Set(identityHeader, "c")
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
@@ -114,7 +114,7 @@ func TestNoncesFromOtherClientsDoNotBlockAStop(t *testing.T) {
 		return response.Header.Get(nonceHeader)
 	}
 	redeem := func(nonce string) int {
-		request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, listener.URL+IdentityPath, nil)
+		request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, listener.URL+IdentityPath, http.NoBody)
 		request.Header.Set(nonceHeader, nonce)
 		request.Header.Set(stopHeader, stopProof(identity.Secret, nonce, os.Getpid()))
 		response, err := http.DefaultClient.Do(request)
@@ -192,7 +192,7 @@ func TestTheStopRequestKeepsTheProofsBoundaries(t *testing.T) {
 	if ProveGateway(moved) {
 		t.Error("a redirect to the gateway proved it")
 	}
-	if err := RequestStop(moved); !errors.Is(err, ErrUnproven) {
+	if err = RequestStop(moved); !errors.Is(err, ErrUnproven) {
 		t.Errorf("a redirect to the gateway returned %v", err)
 	}
 

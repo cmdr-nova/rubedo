@@ -91,7 +91,7 @@ func resolveInstallWebOptions(cmd *cobra.Command, unit loginservice.WebUnit, por
 	limitInheritedNoAuth(previous, &options, selection)
 	// A gateway this service runs now shows what the saved options
 	// actually reached.
-	if manifest, readErr := webui.ReadManifest(webui.ManifestPath()); readErr == nil && webui.ManifestAlive(manifest) {
+	if manifest, readErr := webui.ReadManifest(webui.ManifestPath()); readErr == nil && webui.ManifestAliveContext(cmd.Context(), manifest) {
 		limitRecordedNoAuth(manifest, &options, selection)
 	}
 	for _, network := range options.Allow {
@@ -122,10 +122,10 @@ func refreshWebService(cmd *cobra.Command, unit loginservice.WebUnit, previous, 
 	manifest, readErr := webui.ReadManifest(webui.ManifestPath())
 	upgrade := staleGateway(manifest, dist)
 	changed := !previous.SameAllow(options) || gatewayDiffers(options, previous) || gatewayDiffers(options, manifest.Options) || upgrade
-	if readErr == nil && webui.ManifestAlive(manifest) && changed {
-		replacement, err := restartService(cmd.Context(), unit)
-		if err != nil {
-			return err
+	if readErr == nil && webui.ManifestAliveContext(cmd.Context(), manifest) && changed {
+		replacement, restartErr := restartService(cmd.Context(), unit)
+		if restartErr != nil {
+			return restartErr
 		}
 		if replacement.PID == manifest.PID || gatewayDiffers(options, replacement.Options) {
 			return fmt.Errorf("%s is not serving the refreshed settings; run albedo web install again", unit.Name())
@@ -142,7 +142,7 @@ func refreshWebService(cmd *cobra.Command, unit loginservice.WebUnit, previous, 
 
 func installNewWebService(cmd *cobra.Command, unit loginservice.WebUnit, args []string) error {
 	manifest, err := webui.ReadManifest(webui.ManifestPath())
-	if !unit.Registered() && err == nil && webui.ManifestAlive(manifest) {
+	if !unit.Registered() && err == nil && webui.ManifestAliveContext(cmd.Context(), manifest) {
 		if manifest.Mode != webui.LaunchDetached || !gatewayOwned(manifest) {
 			return handStop(errRunningGateway, manifest)
 		}

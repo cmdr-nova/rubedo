@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -55,7 +56,11 @@ func (transport codingTransport) RoundTrip(req *http.Request) (*http.Response, e
 	if err != nil || !strings.EqualFold(res.Header.Get("Content-Encoding"), "zstd") {
 		return res, err
 	}
-	decoder := zstdDecoders.Get().(*zstd.Decoder)
+	decoder, ok := zstdDecoders.Get().(*zstd.Decoder)
+	if !ok {
+		_ = res.Body.Close()
+		return nil, errors.New("unexpected zstd decoder pool value")
+	}
 	// A frame that is not zstd fails on the first Read, as it does for any
 	// streamed decoder; only a closed decoder fails here.
 	if err := decoder.Reset(res.Body); err != nil {

@@ -134,7 +134,9 @@ var codeStyles sync.Map
 // own name, so a theme change cannot reuse the previous palette's colors.
 func codeStyle(colors chrome.Ink) *chroma.Style {
 	if cached, ok := codeStyles.Load(colors); ok {
-		return cached.(*chroma.Style)
+		if style, ok := cached.(*chroma.Style); ok {
+			return style
+		}
 	}
 	style := chromastyles.Get("monokai")
 	if colors.Code != "" {
@@ -380,8 +382,9 @@ type rendererKey struct {
 // costs more than most renders it does. A resize adds a width, so the map is
 // emptied once it holds a handful.
 var renderers = struct {
-	byKey map[rendererKey]*glamour.TermRenderer
 	sync.Mutex
+
+	byKey map[rendererKey]*glamour.TermRenderer
 }{byKey: map[rendererKey]*glamour.TermRenderer{}}
 
 func markdownRenderer(width int) (*glamour.TermRenderer, error) {

@@ -106,12 +106,12 @@ func ExecutePageAction(ctx context.Context, conn *Connection, request PageAction
 }
 
 func executeBoundOperation(ctx context.Context, conn *Connection, declared protocol.ActionOperation, row *PageRow, form map[string]json.RawMessage, session *Session) ([]byte, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	resolve := actionBindingResolver(row, form, session)
+	resolve, err := actionBindingResolver(row, form, session)
+	if err != nil {
+		return nil, err
+	}
 	route, err := resolveActionRoute(declared, resolve)
 	if err != nil {
 		return nil, err
@@ -125,9 +125,13 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 	if err != nil {
 		return nil, err
 	}
-	body, err := buildActionBody(declared, method, resolve)
-	if err != nil {
-		return nil, err
+	var body any
+	// GET and DELETE take a body only when the action declares one.
+	if (method != http.MethodGet && method != http.MethodDelete) || len(declared.Body) > 0 {
+		body, err = buildActionBody(declared, resolve)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if encoded := query.Encode(); encoded != "" {
 		route += "?" + encoded
@@ -137,9 +141,12 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 		policy = readRecovery
 	}
 	target := extensionAcknowledgmentTarget(declared.OperationID)
-	resultSchema, err := compileActionResultSchema(declared, method, target)
-	if err != nil {
-		return nil, err
+	var resultSchema *jsonschema.Resolved
+	if target == nil && method != http.MethodGet && len(declared.ResultSchema) > 0 && string(bytes.TrimSpace(declared.ResultSchema)) != "{}" {
+		resultSchema, err = compileActionResultSchema(declared.ResultSchema)
+		if err != nil {
+			return nil, err
+		}
 	}
 	op := operation{Name: "invoke " + declared.OperationID, Method: method, Path: route, Headers: headers, Body: body, Policy: policy}
 	if method == http.MethodGet {
@@ -148,18 +155,27 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 	return executeBoundMutation(ctx, conn, op, statuses, resultSchema, target)
 }
 
-func actionBindingResolver(row *PageRow, form map[string]json.RawMessage, session *Session) func(protocol.Binding) (json.RawMessage, error) {
+func actionBindingResolver(row *PageRow, form map[string]json.RawMessage, session *Session) (func(protocol.Binding) (json.RawMessage, error), error) {
 	var rowData, sessionData json.RawMessage
 	if row != nil {
-		rowData, _ = json.Marshal(row.wire)
+		var err error
+		if rowData, err = json.Marshal(row.wire); err != nil {
+			return nil, err
+		}
 	}
 	if session != nil {
-		sessionData, _ = json.Marshal(session.wire)
+		var err error
+		if sessionData, err = json.Marshal(session.wire); err != nil {
+			return nil, err
+		}
 	}
-	formData, _ := json.Marshal(form)
+	formData, err := json.Marshal(form)
+	if err != nil {
+		return nil, err
+	}
 	return func(raw protocol.Binding) (json.RawMessage, error) {
-		return resolveBinding(json.RawMessage(raw), rowData, formData, sessionData)
-	}
+		return resolveBinding(raw, rowData, formData, sessionData)
+	}, nil
 }
 
 func resolveActionRoute(declared protocol.ActionOperation, resolve func(protocol.Binding) (json.RawMessage, error)) (string, error) {
@@ -252,11 +268,7 @@ func buildActionQueryAndHeaders(declared protocol.ActionOperation, method string
 	return query, headers, nil
 }
 
-func buildActionBody(declared protocol.ActionOperation, method string, resolve func(protocol.Binding) (json.RawMessage, error)) (any, error) {
-	// GET and DELETE take a body only when the action declares one.
-	if (method == http.MethodGet || method == http.MethodDelete) && len(declared.Body) == 0 {
-		return nil, nil
-	}
+func buildActionBody(declared protocol.ActionOperation, resolve func(protocol.Binding) (json.RawMessage, error)) (map[string]any, error) {
 	if err := validateBodyBindings(declared.Body); err != nil {
 		return nil, err
 	}
@@ -280,12 +292,9 @@ func buildActionBody(declared protocol.ActionOperation, method string, resolve f
 	return fields, nil
 }
 
-func compileActionResultSchema(declared protocol.ActionOperation, method string, target any) (*jsonschema.Resolved, error) {
-	if target != nil || method == http.MethodGet || len(declared.ResultSchema) == 0 || string(bytes.TrimSpace(declared.ResultSchema)) == "{}" {
-		return nil, nil
-	}
+func compileActionResultSchema(raw json.RawMessage) (*jsonschema.Resolved, error) {
 	var schema jsonschema.Schema
-	if err := json.Unmarshal(declared.ResultSchema, &schema); err != nil {
+	if err := json.Unmarshal(raw, &schema); err != nil {
 		return nil, fmt.Errorf("invalid declared result schema: %w", err)
 	}
 	resolved, err := schema.Resolve(&jsonschema.ResolveOptions{Loader: func(*url.URL) (*jsonschema.Schema, error) {

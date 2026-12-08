@@ -47,7 +47,7 @@ type readingAnchor struct {
 	tail      bool
 }
 
-func (m ChatModel) captureAnchor() readingAnchor {
+func (m *ChatModel) captureAnchor() readingAnchor {
 	contentOffset := m.scrollOffset - m.settledOffset
 	screenRow := 0
 	if contentOffset < 0 {
@@ -138,7 +138,7 @@ func placeWithin(rows []string, offset, oldRows int, want string, hasWant bool) 
 	return scaled
 }
 
-func (m ChatModel) anchorForRetire(firstRetired int) readingAnchor {
+func (m *ChatModel) anchorForRetire(firstRetired int) readingAnchor {
 	anchor := m.captureAnchor()
 	if anchor.entry < firstRetired {
 		return anchor
@@ -236,7 +236,7 @@ func (m *ChatModel) rebuildSettledLinesWith(anchor readingAnchor) {
 // headerLines lead the transcript: where older history stands. Their count
 // only changes with what is loaded, and refreshViewportContent keeps the
 // reading position steady when it does.
-func (m ChatModel) headerLines() []string {
+func (m *ChatModel) headerLines() []string {
 	var line string
 	switch {
 	case m.loadingOlder:
@@ -253,14 +253,14 @@ func (m ChatModel) headerLines() []string {
 
 // hasOlder is whether scrolling past the top can show more: rows trimmed
 // from the rendering, or transcript the daemon has not sent.
-func (m ChatModel) hasOlder() bool {
+func (m *ChatModel) hasOlder() bool {
 	_, more := m.olderCursor()
 	return m.droppedSettledLines > 0 || more
 }
 
 // olderCursor is the row the next older page ends before. Evicted entries
 // move it forward: everything up to the newest evicted row is re-read.
-func (m ChatModel) olderCursor() (int64, bool) {
+func (m *ChatModel) olderCursor() (int64, bool) {
 	before, more := m.olderBefore, m.olderMore
 	if through := m.History.EvictedThrough(); through > 0 && through >= before {
 		before, more = through+1, true
@@ -294,8 +294,22 @@ type settledKey struct {
 }
 
 // settledKey is false for an entry, or a burst end, without an ID to name.
-func (m ChatModel) settledKey(before []HistoryEntry, entry HistoryEntry) (settledKey, bool) {
-	key := settledKey{id: entry.ID, prior: priorOf(before), epoch: m.burstEpoch, width: m.Renderer.BodyWidth, workspace: m.Renderer.Workspace, flags: m.Flags}
+func (m *ChatModel) settledKey(before []HistoryEntry, entry HistoryEntry) (settledKey, bool) {
+	key := settledKey{
+		workspace:      m.Renderer.Workspace,
+		id:             entry.ID,
+		burstFirst:     "",
+		burstLast:      "",
+		prior:          priorOf(before),
+		flags:          m.Flags,
+		burst:          0,
+		epoch:          m.burstEpoch,
+		width:          m.Renderer.BodyWidth,
+		follows:        0,
+		burstFollows:   0,
+		separated:      false,
+		burstSeparated: false,
+	}
 	if entry.ID == "" || Compact(entry, m.Flags) {
 		return key, false
 	}
@@ -552,7 +566,7 @@ func (m *ChatModel) refreshViewportContent() int {
 }
 
 // rowsKey names what rows drawn after the settled transcript depend on.
-func (m ChatModel) rowsKey() burstRowsKey {
+func (m *ChatModel) rowsKey() burstRowsKey {
 	return burstRowsKey{entries: m.History.Len(), evicted: m.History.EvictedCount(), epoch: m.burstEpoch, width: m.Renderer.BodyWidth, workspace: m.Renderer.Workspace, flags: m.Flags}
 }
 
@@ -645,7 +659,7 @@ func (l *liveRender) grow(r TranscriptRenderer, entry HistoryEntry, flags Displa
 // pendingRows are your messages the daemon has not echoed yet, greyed out at
 // the end of the transcript where they will settle. Each follows whatever is
 // live above it, so the rails and names join up as they will once settled.
-func (m ChatModel) pendingRows() []string {
+func (m *ChatModel) pendingRows() []string {
 	if len(m.pendingUsers) == 0 && len(m.pendingContinuations) == 0 {
 		return nil
 	}

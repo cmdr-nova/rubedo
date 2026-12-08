@@ -72,32 +72,32 @@ func (m *Model) closeFind(keep bool) {
 }
 
 // findKey takes every key while the search is open.
-func (m Model) findKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+func (m *Model) findKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch s := msg.String(); s {
 	case "esc", "ctrl+c":
 		m.closeFind(false)
-		return m, m.seedCmd()
+		return m.seedCmd()
 	case "enter":
 		m.closeFind(true)
-		return m, m.seedCmd()
+		return m.seedCmd()
 	case "tab", "down", "ctrl+n":
 		m.cycleMatches(1)
-		return m, m.seedCmd()
+		return m.seedCmd()
 	case "shift+tab", "up", "ctrl+p":
 		m.cycleMatches(-1)
-		return m, m.seedCmd()
+		return m.seedCmd()
 	}
 	query := m.find.input.Value()
 	var cmd tea.Cmd
 	m.find.input, cmd = m.find.input.Update(msg)
 	if m.find.input.Value() == query {
-		return m, cmd
+		return cmd
 	}
 	m.layout()
-	if best := m.find.best(&m); best != "" {
+	if best := m.find.best(m); best != "" {
 		m.selected = best
 	}
-	return m, tea.Batch(cmd, m.seedCmd())
+	return tea.Batch(cmd, m.seedCmd())
 }
 
 // cycleMatches moves to the next agent the query finds, in the order shown.
@@ -118,9 +118,9 @@ func (m *Model) cycleMatches(d int) {
 }
 
 // findLine is the prompt row while the search is open.
-func (m Model) findLine() string {
+func (m *Model) findLine() string {
 	line := chrome.DefaultStyles.Prompt.Render("find ") + m.find.input.View()
-	if m.find.input.Value() != "" && len(m.find.matches(&m)) == 0 {
+	if m.find.input.Value() != "" && len(m.find.matches(m)) == 0 {
 		line += chrome.DefaultStyles.Faint.Render("  no agent matches")
 	}
 	return line

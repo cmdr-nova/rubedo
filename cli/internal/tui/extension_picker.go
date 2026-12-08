@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -54,13 +55,14 @@ const (
 // this session's own choice side by side. Enter changes the global default;
 // shift+enter changes this session only.
 type ExtensionPickerModel struct {
+	listView
+	pageStatus
+
 	settings   *settingsIndex
 	Conn       *daemon.Connection
 	SessionID  string
 	Extensions []ExtensionItem
-	listView
-	confirm chrome.Confirm
-	pageStatus
+	confirm    chrome.Confirm
 	// noticeWarns says the notice is a warning rather than a save that went through.
 	noticeWarns                 bool
 	providersOpen, builtinsOpen bool
@@ -81,50 +83,52 @@ func (m *ExtensionPickerModel) SetSize(width, height int) {
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m ExtensionPickerModel) Confirming() bool { return m.confirm.Asking() }
+func (m *ExtensionPickerModel) Confirming() bool { return m.confirm.Asking() }
 
-func (m ExtensionPickerModel) Init() tea.Cmd {
+func (m *ExtensionPickerModel) Init() tea.Cmd {
 	return m.loadExtensionsCmd(m.Generation)
 }
 
-func (m ExtensionPickerModel) loadExtensionsCmd(gen int) tea.Cmd {
+func (m *ExtensionPickerModel) loadExtensionsCmd(gen int) tea.Cmd {
+	conn, sessionID := m.Conn, m.SessionID
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return extensionsLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
-		items, err := daemon.ListExtensions(context.Background(), m.Conn, m.SessionID)
+		items, err := daemon.ListExtensions(context.Background(), conn, sessionID)
 		return extensionsLoadedMsg{Extensions: items, Err: err, Gen: gen}
 	}
 }
 
 // changeExtensionCmd sends one change: scope "global" or "session" with a
 // value, or "inherit" to drop this session's choice.
-func (m ExtensionPickerModel) changeExtensionCmd(name, scope string, enabled bool, gen int) tea.Cmd {
-	return func() tea.Msg {
-		if m.Conn == nil {
-			return extensionToggledMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
-		}
-		etag := ""
-		for _, item := range m.Extensions {
-			if item.Name == name {
-				etag = item.SessionETag
-				if scope == "global" {
-					etag = item.GlobalETag
-				}
+func (m *ExtensionPickerModel) changeExtensionCmd(name, scope string, enabled bool, gen int) tea.Cmd {
+	conn, sessionID := m.Conn, m.SessionID
+	etag := ""
+	for _, item := range m.Extensions {
+		if item.Name == name {
+			etag = item.SessionETag
+			if scope == "global" {
+				etag = item.GlobalETag
 			}
+		}
+	}
+	return func() tea.Msg {
+		if conn == nil {
+			return extensionToggledMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
 		body := daemon.ExtensionSelectionRequest{Name: name, Scope: scope, ETag: etag}
 		if scope != "inherit" {
 			body.Enabled = &enabled
 		}
-		updated, err := daemon.SelectExtension(context.Background(), m.Conn, m.SessionID, body)
+		updated, err := daemon.SelectExtension(context.Background(), conn, sessionID, body)
 		if err != nil {
 			return extensionToggledMsg{Err: err, Gen: gen}
 		}
 		notice, warns := "Saved the global default. Reload sessions to apply it.", false
 		if scope != "global" {
 			warns = true
-			reloaded, reloadErr := daemon.ReloadSession(context.Background(), m.Conn, m.SessionID, daemon.ReloadRequest{Target: "session"})
+			reloaded, reloadErr := daemon.ReloadSession(context.Background(), conn, sessionID, daemon.ReloadRequest{Target: "session"})
 			switch {
 			case reloadErr != nil:
 				notice = "Selection saved; reload failed: " + reloadErr.Error()
@@ -158,7 +162,7 @@ func extensionCapabilities(ext ExtensionItem) []string {
 }
 
 // current is the extension under the cursor.
-func (m ExtensionPickerModel) current() (ExtensionItem, bool) {
+func (m *ExtensionPickerModel) current() (ExtensionItem, bool) {
 	row, ok := m.highlighted()
 	if !ok {
 		return ExtensionItem{}, false
@@ -258,18 +262,18 @@ func (m *ExtensionPickerModel) save() tea.Cmd {
 	return m.changeExtensionCmd(ext.Name, m.confirm.What, enabled, m.Generation)
 }
 
-func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd) {
+func (m *ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case extensionsLoadedMsg:
 		if !m.settle(msg.Gen, msg.Err, &m.Loading) {
-			return m, nil
+			return *m, nil
 		}
 		m.Error = ""
 		m.setExtensions(msg.Extensions)
 		if m.settings != nil {
-			return m, func() tea.Msg { return refreshSettingsPanesMsg{} }
+			return *m, func() tea.Msg { return refreshSettingsPanesMsg{} }
 		}
-		return m, nil
+		return *m, nil
 	case extensionToggledMsg:
 		return m.handleToggled(msg)
 	case tea.KeyPressMsg:
@@ -278,43 +282,43 @@ func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd
 	return m.updateFilter(msg)
 }
 
-func (m ExtensionPickerModel) handleToggled(msg extensionToggledMsg) (ExtensionPickerModel, tea.Cmd) {
+func (m *ExtensionPickerModel) handleToggled(msg extensionToggledMsg) (ExtensionPickerModel, tea.Cmd) {
 	if msg.Gen == m.Generation {
-		if apiErr, ok := errors.AsType[*daemon.APIError](msg.Err); ok && apiErr.StatusCode == 412 {
+		if apiErr, ok := errors.AsType[*daemon.APIError](msg.Err); ok && apiErr.StatusCode == http.StatusPreconditionFailed {
 			m.Saving, m.Loading, m.Error = false, true, ""
 			m.confirm.Dismiss()
 			m.Notice, m.noticeWarns = "The configuration changed. Review the refreshed choices before saving.", true
 			m.Generation = nextPageGeneration()
-			return m, m.loadExtensionsCmd(m.Generation)
+			return *m, m.loadExtensionsCmd(m.Generation)
 		}
 	}
 	if !m.settle(msg.Gen, msg.Err, &m.Saving) {
 		m.confirm.Failed = msg.Gen == m.Generation
-		return m, nil
+		return *m, nil
 	}
 	m.confirm.Dismiss()
 	m.setExtensions(msg.Extensions)
 	m.Error = ""
 	m.Notice, m.noticeWarns = msg.Notice, msg.Warns
-	return m, func() tea.Msg { return ExtensionPickerChangedMsg{} }
+	return *m, func() tea.Msg { return ExtensionPickerChangedMsg{} }
 }
 
-func (m ExtensionPickerModel) handleKey(msg tea.KeyPressMsg) (ExtensionPickerModel, tea.Cmd) {
+func (m *ExtensionPickerModel) handleKey(msg tea.KeyPressMsg) (ExtensionPickerModel, tea.Cmd) {
 	key := msg.String()
 	switch {
 	case m.confirm.Asking() && !m.Saving:
 		if m.confirm.Key(msg) {
 			cmd := m.save()
-			return m, cmd
+			return *m, cmd
 		}
 		if !m.confirm.Asking() {
 			m.Error = ""
 		}
-		return m, nil
+		return *m, nil
 	case key == "esc" || key == "ctrl+c" || key == "ctrl+d":
-		return m, func() tea.Msg { return ExtensionPickerDoneMsg{} }
+		return *m, func() tea.Msg { return ExtensionPickerDoneMsg{} }
 	case m.Loading || m.Saving:
-		return m, nil
+		return *m, nil
 	}
 	ext, _ := m.current()
 	switch key {
@@ -338,25 +342,25 @@ func (m ExtensionPickerModel) handleKey(msg tea.KeyPressMsg) (ExtensionPickerMod
 		}
 	case "ctrl+w":
 		if _, target := m.settingsAction(ext); target != nil {
-			return m, func() tea.Msg { return target }
+			return *m, func() tea.Msg { return target }
 		}
 	case "ctrl+r":
 		m.Loading, m.Error, m.Notice = true, "", ""
 		m.Generation = nextPageGeneration()
-		return m, m.loadExtensionsCmd(m.Generation)
+		return *m, m.loadExtensionsCmd(m.Generation)
 	default:
 		return m.updateFilter(msg)
 	}
-	return m, nil
+	return *m, nil
 }
 
-func (m ExtensionPickerModel) updateFilter(msg tea.Msg) (ExtensionPickerModel, tea.Cmd) {
+func (m *ExtensionPickerModel) updateFilter(msg tea.Msg) (ExtensionPickerModel, tea.Cmd) {
 	before := m.input.Value()
 	cmd := m.update(msg)
 	if before != m.input.Value() {
 		m.rebuildShelves()
 	}
-	return m, cmd
+	return *m, cmd
 }
 
 func stateLead(on bool) string {
@@ -390,7 +394,7 @@ func onOff(on bool) string {
 }
 
 // extensionDetails returns pane facts, with the scope being confirmed first.
-func (m ExtensionPickerModel) extensionDetails(ext ExtensionItem, asked string, width int) []string {
+func (m *ExtensionPickerModel) extensionDetails(ext ExtensionItem, asked string, width int) []string {
 	lines := paneTitle(extensionTitle(ext), ext.Description, width)
 	if ext.Quarantined != "" {
 		for _, line := range svWrap("quarantined: "+ext.Quarantined, width, 6) {
@@ -444,7 +448,7 @@ func joinOr(items []string, sep, empty string) string {
 	return strings.Join(items, sep)
 }
 
-func (m ExtensionPickerModel) settingsAction(ext ExtensionItem) (string, tea.Msg) {
+func (m *ExtensionPickerModel) settingsAction(ext ExtensionItem) (string, tea.Msg) {
 	if m.settings != nil {
 		if m.settings.paneFor(ext.Name) != nil {
 			return "settings", settingsDestination("extension/" + ext.Name)
@@ -460,7 +464,7 @@ func (m ExtensionPickerModel) settingsAction(ext ExtensionItem) (string, tea.Msg
 	return "", nil
 }
 
-func (m ExtensionPickerModel) footer(render chrome.FooterRenderer, width int) string {
+func (m *ExtensionPickerModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.confirm.Asking() && !m.Saving {
 		return m.confirm.RenderFooter(render, width, m.Error)
 	}
@@ -503,11 +507,11 @@ func (m ExtensionPickerModel) footer(render chrome.FooterRenderer, width int) st
 	return render(width, hints, status, urgent)
 }
 
-func (m ExtensionPickerModel) Page() terminalui.Page {
+func (m *ExtensionPickerModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m ExtensionPickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *ExtensionPickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	lv := m.listView
 	lv.Empty = "no extensions for this session"
 	switch {
@@ -533,7 +537,7 @@ func (m ExtensionPickerModel) PageWithFooter(render chrome.FooterRenderer) termi
 	return frame
 }
 
-func (m ExtensionPickerModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *ExtensionPickerModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

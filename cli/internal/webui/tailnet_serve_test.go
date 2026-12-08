@@ -104,7 +104,10 @@ func (f *fakeTailscaled) run(_ context.Context, args ...string) (string, error) 
 			f.lost = false
 			return "", errors.New("tailscaled went away")
 		}
-		encoded, _ := json.Marshal(f.serve)
+		encoded, err := json.Marshal(f.serve)
+		if err != nil {
+			return "", err
+		}
 		return string(encoded), nil
 	case len(args) == 4 && slices.Equal(args[:3], []string{"serve", "--bg", "--https=443"}):
 		f.serve = map[string]any{"TCP": map[string]any{"443": map[string]any{"HTTPS": true}}, "Web": map[string]any{"albedo.example.ts.net:443": map[string]any{"Handlers": map[string]any{"/": map[string]any{"Proxy": args[3]}}}}}

@@ -6,9 +6,9 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -179,7 +179,7 @@ func TestProgressOverflowIsRejectedBeforeCallbacks(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		events := []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}
 		for i := range 33 {
-			events = append(events, canonicalEvent("tool_progress", int64(i+1), map[string]any{"progress": canonicalProgress(fmt.Sprint(i))}))
+			events = append(events, canonicalEvent("tool_progress", int64(i+1), map[string]any{"progress": canonicalProgress(strconv.Itoa(i))}))
 		}
 		events = append(events, canonicalEvent("tool_progress", 34, map[string]any{"progress": nil}))
 		writeBatch(w, map[string]any{"generation": generationA, "cursor": 34, "snapshot": canonicalSession("test", generationA, 0), "events": events})

@@ -14,9 +14,6 @@ func executeMutation(ctx context.Context, conn *Connection, operation operation,
 	if conn == nil {
 		return errors.New("not connected to Albedo")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	reqCtx, cancel := context.WithTimeout(ctx, operation.timeout())
 	defer cancel()
 	status := 0
@@ -47,9 +44,6 @@ func (o operation) timeout() time.Duration {
 func executeRead(ctx context.Context, conn *Connection, operation operation, decode func([]byte) error) error {
 	if conn == nil {
 		return errors.New("not connected to Albedo")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, operation.timeout())
 	defer cancel()

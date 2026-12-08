@@ -146,9 +146,9 @@ func (view ServiceView) MutationError() error {
 	return fmt.Errorf("%s: %s (%s); inspect with albedo daemon status", view.Unit.Name(), reason, view.Class)
 }
 
-type ServicePolicyChanged struct{}
+type ServicePolicyChangedError struct{}
 
-func (*ServicePolicyChanged) Error() string {
+func (*ServicePolicyChangedError) Error() string {
 	return "daemon service registration changed during launch"
 }
 
@@ -162,10 +162,10 @@ func checkDirectLaunch(ctx context.Context, home string) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		return &ServicePolicyChanged{}
+		return &ServicePolicyChangedError{}
 	}
 	if ClassifyService(observation, Discovery{}) != NoService {
-		return &ServicePolicyChanged{}
+		return &ServicePolicyChangedError{}
 	}
 	return nil
 }

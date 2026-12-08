@@ -12,10 +12,10 @@ import (
 func TestCompactJobNoteSharedCases(t *testing.T) {
 	var corpus struct {
 		Cases []struct {
-			Name string
-			Text string
-			Want *string
-		}
+			Name string  `json:"name"`
+			Text string  `json:"text"`
+			Want *string `json:"want"`
+		} `json:"cases"`
 	}
 	data, err := os.ReadFile("../../../apps/albedo/test/fixtures/job-notes/cases.json")
 	if err != nil {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"net/http"
 
 	"albedo/cli/internal/daemon"
 
@@ -32,7 +33,11 @@ func init() {
 		}
 		return keys
 	}
-	saved, refused := capsAnswer{}, capsAnswer{errors.New("These settings changed since you loaded them. Reload this settings group before applying your edits again.")}
+	saved, refused := capsAnswer{}, capsAnswer{&daemon.APIError{
+		StatusCode: http.StatusPreconditionFailed,
+		Code:       "precondition_failed",
+		Message:    "These settings changed since you loaded them. Reload this settings group before applying your edits again.",
+	}}
 	tab := key(tea.KeyTab, 0)
 	tuishots.Register("model",
 		tuishots.State{Name: "list", View: pickerShot()},

@@ -95,7 +95,7 @@ func TestRestartConfirmationDecidesFromTheAnswer(t *testing.T) {
 			}
 			defer func() { _ = input.Close() }()
 			go func() {
-				_, _ = writer.Write([]byte(tc.input))
+				_, _ = writer.WriteString(tc.input)
 			}()
 			defer func() { _ = writer.Close() }()
 			service := Service{In: input, Out: io.Discard, Capable: tc.capable}

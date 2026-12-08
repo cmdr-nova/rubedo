@@ -123,7 +123,7 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 		if failure == nil || !submitted {
 			return
 		}
-		failure = cancelSubmittedTurn(client, submissionID, failure)
+		failure = cancelSubmittedTurn(ctx, client, submissionID, failure)
 	}()
 	ready, events, streamDone := startReplyStream(streamCtx, client)
 	select {
@@ -156,8 +156,8 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 	}
 }
 
-func cancelSubmittedTurn(client *daemon.ChatClient, submissionID string, failure error) error {
-	cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+func cancelSubmittedTurn(ctx context.Context, client *daemon.ChatClient, submissionID string, failure error) error {
+	cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()
 	outcome, err := client.CancelSubmission(cleanupCtx, submissionID)
 	if err != nil {

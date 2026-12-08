@@ -41,8 +41,8 @@ func TestShortcutAtPaintedBinding(t *testing.T) {
 					continue
 				}
 				col := ansi.StringWidth(key) - 1
-				got, at, close := menu.Hit(ansi.StringWidth(before)+col, y)
-				if got != binding || at != col || close {
+				got, at, dismiss := menu.Hit(ansi.StringWidth(before)+col, y)
+				if got != binding || at != col || dismiss {
 					t.Fatalf("click on %q in %q returned %q at %d", key, row, got, at)
 				}
 				found = found || binding == want

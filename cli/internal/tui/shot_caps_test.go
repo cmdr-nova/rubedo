@@ -141,7 +141,8 @@ func capsModel(kind string, width, height int, items []capabilityItem, extension
 
 func capsShot(kind string, items []capabilityItem, extension bool, diagnostics []string, keys ...tea.Msg) func(int, int) string {
 	return func(width, height int) string {
-		return capsModel(kind, width, height, items, extension, diagnostics, keys...).View()
+		m := capsModel(kind, width, height, items, extension, diagnostics, keys...)
+		return m.View()
 	}
 }
 

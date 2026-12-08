@@ -147,7 +147,7 @@ func NewCreation(fields CreateSessionRequest) (*OperationHandle, error) {
 	case "fork":
 		body = protocol.ForkSessionRequest{Kind: kind, SourceSessionID: fields.SourceSessionID, CheckpointID: fields.CheckpointID, Name: optionalText(fields.Name)}
 	case "side_question":
-		body = protocol.SideQuestionSessionRequest{Kind: kind, SourceSessionID: protocol.ID(fields.SourceSessionID), SideQuestionID: protocol.UUIDv7(fields.SideQuestionID), Name: optionalText(fields.Name)}
+		body = protocol.SideQuestionSessionRequest{Kind: kind, SourceSessionID: fields.SourceSessionID, SideQuestionID: fields.SideQuestionID, Name: optionalText(fields.Name)}
 	case "child":
 		inputID, err := operationID()
 		if err != nil {
@@ -235,7 +235,7 @@ func validInput(input protocol.Input) error {
 		return fieldError("input kind")
 	}
 	if input.Admission == "accepted" {
-		if input.HTTPStatus != 202 || input.AcceptedAt == nil || input.AcceptanceOrder == nil || *input.AcceptanceOrder < 1 || input.Problem != nil {
+		if input.HTTPStatus != http.StatusAccepted || input.AcceptedAt == nil || input.AcceptanceOrder == nil || *input.AcceptanceOrder < 1 || input.Problem != nil {
 			return fieldError("input admission")
 		}
 		switch value(input.Delivery) {
@@ -256,9 +256,6 @@ func ResolveOperation(ctx context.Context, conn *Connection, handle *OperationHa
 // lookup leaves admission uncertain and may permit replay of the frozen request.
 func executeReceipt[T any](ctx context.Context, conn *Connection, handle *OperationHandle, statuses []int, decode func([]byte, int) (T, error), resolve func(context.Context) (T, bool, error)) (T, error) {
 	var result T
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	for attempt := range 2 {
@@ -273,7 +270,7 @@ func executeReceipt[T any](ctx context.Context, conn *Connection, handle *Operat
 		var uncertain *UncertainOutcomeError
 		collision := false
 		if api, ok := errors.AsType[*APIError](err); ok {
-			collision = handle.kind == "creation" && api.StatusCode == 412
+			collision = handle.kind == "creation" && api.StatusCode == http.StatusPreconditionFailed
 		}
 		if !errors.As(err, &uncertain) && !collision {
 			return result, err
@@ -293,7 +290,7 @@ func executeReceipt[T any](ctx context.Context, conn *Connection, handle *Operat
 				if api.Code == "creation_conflict" {
 					return result, lookupErr
 				}
-				if len(api.Decision) > 0 && api.StatusCode >= 400 && api.StatusCode < 500 && api.StatusCode != 404 {
+				if len(api.Decision) > 0 && api.StatusCode >= http.StatusBadRequest && api.StatusCode < http.StatusInternalServerError && api.StatusCode != http.StatusNotFound {
 					return result, lookupErr
 				}
 			}
@@ -306,6 +303,10 @@ func executeReceipt[T any](ctx context.Context, conn *Connection, handle *Operat
 }
 
 func ResolveCreation(ctx context.Context, conn *Connection, handle *OperationHandle) (Session, error) {
+	submitted, ok := handle.operation.Body.(json.RawMessage)
+	if !ok {
+		return Session{}, fieldError("creation request")
+	}
 	session, err := GetSession(ctx, conn, handle.id)
 	if err != nil {
 		if api, ok := errors.AsType[*APIError](err); ok && len(api.Decision) > 0 {
@@ -316,8 +317,8 @@ func ResolveCreation(ctx context.Context, conn *Connection, handle *OperationHan
 			if decision.Kind != "creation" || decision.SessionID != handle.ID() {
 				return Session{}, fieldError("creation decision identity")
 			}
-			if decision.Creation != nil && !sameCreationIntent(handle.operation.Body.(json.RawMessage), decision.Creation.Submitted) {
-				return Session{}, &APIError{StatusCode: 409, Code: "creation_conflict", Message: "the session ID belongs to another creation intent"}
+			if decision.Creation != nil && !sameCreationIntent(submitted, decision.Creation.Submitted) {
+				return Session{}, &APIError{StatusCode: http.StatusConflict, Code: "creation_conflict", Message: "the session ID belongs to another creation intent"}
 			}
 		}
 		return Session{}, err
@@ -325,8 +326,8 @@ func ResolveCreation(ctx context.Context, conn *Connection, handle *OperationHan
 	if session.wire.Creation == nil {
 		return Session{}, fieldError("creation")
 	}
-	if !sameCreationIntent(handle.operation.Body.(json.RawMessage), session.wire.Creation.Submitted) {
-		return Session{}, &APIError{StatusCode: 409, Code: "creation_conflict", Message: "the session ID belongs to another creation intent"}
+	if !sameCreationIntent(submitted, session.wire.Creation.Submitted) {
+		return Session{}, &APIError{StatusCode: http.StatusConflict, Code: "creation_conflict", Message: "the session ID belongs to another creation intent"}
 	}
 
 	return session, nil

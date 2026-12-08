@@ -13,11 +13,11 @@ import (
 )
 
 func TestAgentEventsValidateNullableSendersAndBooleanFields(t *testing.T) {
-	event, err := decodeAgentEvent(json.RawMessage(`{"type":"mail","data":{"mail_id":"m","sender_session_id":null,"sender_label":null,"receiver_session_id":"s","kind":"message","external":false,"answer":false,"notifies":true,"bytes":2}}`))
-	if err != nil || event == nil || event.To != "s" {
+	event, ok, err := decodeAgentEvent(json.RawMessage(`{"type":"mail","data":{"mail_id":"m","sender_session_id":null,"sender_label":null,"receiver_session_id":"s","kind":"message","external":false,"answer":false,"notifies":true,"bytes":2}}`))
+	if err != nil || !ok || event == nil || event.To != "s" {
 		t.Fatalf("nullable bus sender rejected: %v", err)
 	}
-	if _, err := decodeAgentEvent(json.RawMessage(`{"type":"invalidate","data":{"urls":[],"session_ids":["s"],"scope_dirty":"false"}}`)); err == nil {
+	if _, _, err := decodeAgentEvent(json.RawMessage(`{"type":"invalidate","data":{"urls":[],"session_ids":["s"],"scope_dirty":"false"}}`)); err == nil {
 		t.Fatal("malformed bus boolean accepted")
 	}
 }

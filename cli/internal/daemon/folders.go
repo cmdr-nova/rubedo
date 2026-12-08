@@ -205,11 +205,11 @@ func MoveSession(ctx context.Context, conn *Connection, id, workspace string, co
 		return protocol.NewMoveSessionWorkspaceRequestWithBody(base, id, &protocol.MoveSessionWorkspaceParams{IfMatch: condition.ETag}, "application/json", body)
 	}, Body: protocol.WorkspaceMoveRequest{Workspace: workspace, FamilyRevision: condition.FamilyRevision}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
 		var change protocol.SessionChange
-		if err := decodeRequired(data, &change); err != nil {
-			return err
+		if decodeErr := decodeRequired(data, &change); decodeErr != nil {
+			return decodeErr
 		}
-		if err := validateSession(change.Session); err != nil {
-			return err
+		if validateErr := validateSession(change.Session); validateErr != nil {
+			return validateErr
 		}
 		result = sessionValue(change.Session)
 		return nil
@@ -271,9 +271,6 @@ func GetHost(ctx context.Context, conn *Connection, host string) (HostStatus, er
 }
 
 func WarmHost(ctx context.Context, conn *Connection, host string) (HostStatus, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var w protocol.Host

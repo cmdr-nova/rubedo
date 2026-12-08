@@ -142,8 +142,8 @@ func TestSessionResolutionReadsFullIDsAndListsOnlyPrefixes(t *testing.T) {
 			if resolved != scenario.wantID || (scenario.wantError == "" && err != nil) || (scenario.wantError != "" && (err == nil || !strings.Contains(err.Error(), scenario.wantError))) {
 				t.Fatalf("resolution: id=%q error=%v", resolved, err)
 			}
-			if scenario.status == 403 {
-				if problem, ok := errors.AsType[*daemon.APIError](err); !ok || problem.StatusCode != 403 {
+			if scenario.status == http.StatusForbidden {
+				if problem, ok := errors.AsType[*daemon.APIError](err); !ok || problem.StatusCode != http.StatusForbidden {
 					t.Fatalf("lost original refusal: %v", err)
 				}
 			}

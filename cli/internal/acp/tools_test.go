@@ -25,7 +25,10 @@ func TestToolDisplayOldTraceAndMixedEvidence(t *testing.T) {
 	if display.ToolKind != sdk.ToolKindOther {
 		t.Fatal(display)
 	}
-	encoded, _ := json.Marshal(display)
+	encoded, err := json.Marshal(display)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(string(encoded), `"type":"diff"`) || !strings.Contains(string(encoded), "snapshots unavailable") {
 		t.Fatal(string(encoded))
 	}

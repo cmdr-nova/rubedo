@@ -80,10 +80,16 @@ func TestStartersConvergeOnOneDaemonThatOutlivesCancelledWaits(t *testing.T) {
 			}
 			outcomes := make(chan outcome, len(schedule.cancelled))
 			cancels := make([]context.CancelFunc, len(schedule.cancelled))
+			defer func() {
+				for _, cancel := range cancels {
+					if cancel != nil {
+						cancel()
+					}
+				}
+			}()
 			for index := range schedule.cancelled {
 				ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 				cancels[index] = cancel
-				defer cancel()
 				go func() {
 					connection, err := Launch(ctx, LocalOptions{HomeDir: home})
 					if err != nil {

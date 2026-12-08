@@ -4,25 +4,257 @@ linters:
   default: standard
   enable:
     - bodyclose
+    - canonicalheader
+    - contextcheck
+    - copyloopvar
+    - depguard
+    - dupword
+    - embeddedstructfieldcheck
+    - errchkjson
+    - errname
     - errorlint
     - exhaustive
+    - exhaustruct_v5
+    - fatcontext
+    - forbidigo
+    - forcetypeassert
     - gocritic
     - gocyclo
+    - gomoddirectives
     - gosec
+    - intrange
+    - iotamixing
+    - mirror
+    - misspell
     - modernize
+    - musttag
+    - nakedret
     - nilerr
     - nilnesserr
+    - nilnil
     - noctx
     - nolintlint
+    - perfsprint
+    - predeclared
+    - reassign
+    - recvcheck
+    - revive
+    - thelper
+    - tparallel
+    - unconvert
     - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+    - whitespace
   settings:
+    depguard:
+      rules:
+        leaf-layer:
+          files:
+            - '**/internal/component/**'
+            - '**/internal/config/**'
+            - '**/internal/daemon/protocol/**'
+            - '**/internal/loginservice/**'
+            - '**/internal/pickersearch/**'
+            - '**/internal/presentation/**'
+            - '**/internal/qr/**'
+            - '**/internal/terminalui/**'
+          deny:
+            - pkg: '^albedo/cli/internal/daemon$'
+              desc: 'leaf packages must not import daemon runtime'
+            - pkg: albedo/cli/internal/attach
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/storage
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/webui
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/proxyserver
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/app
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/acp
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/localdaemon
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/terminalclient
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/tui
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: '^albedo/cli/internal/terminal$'
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/cli
+              desc: 'leaf packages must not import higher internal layers'
+            - pkg: albedo/cli/internal/entrypoint
+              desc: 'leaf packages must not import higher internal layers'
+        daemon-layer:
+          files:
+            - '**/internal/daemon/**'
+            - '!**/internal/daemon/protocol/**'
+          deny:
+            - pkg: albedo/cli/internal/attach
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/storage
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/webui
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/proxyserver
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/app
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/acp
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/localdaemon
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/terminalclient
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/tui
+              desc: 'daemon must not import higher internal layers'
+            - pkg: '^albedo/cli/internal/terminal$'
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/cli
+              desc: 'daemon must not import higher internal layers'
+            - pkg: albedo/cli/internal/entrypoint
+              desc: 'daemon must not import higher internal layers'
+        app-layer:
+          files:
+            - '**/internal/app/**'
+          deny:
+            - pkg: albedo/cli/internal/acp
+              desc: 'app must not import higher internal layers'
+            - pkg: albedo/cli/internal/localdaemon
+              desc: 'app must not import higher internal layers'
+            - pkg: albedo/cli/internal/tui
+              desc: 'app must not import higher internal layers'
+            - pkg: '^albedo/cli/internal/terminal$'
+              desc: 'app must not import higher internal layers'
+            - pkg: albedo/cli/internal/cli
+              desc: 'app must not import higher internal layers'
+            - pkg: albedo/cli/internal/entrypoint
+              desc: 'app must not import higher internal layers'
+        acp-layer:
+          files:
+            - '**/internal/acp/**'
+          deny:
+            - pkg: albedo/cli/internal/tui
+              desc: 'acp must not import tui'
+            - pkg: '^albedo/cli/internal/terminal$'
+              desc: 'acp must not import terminal'
+            - pkg: albedo/cli/internal/cli
+              desc: 'acp must not import cli'
+            - pkg: albedo/cli/internal/entrypoint
+              desc: 'acp must not import entrypoint'
+        tui-layer:
+          files:
+            - '**/internal/tui/**'
+          deny:
+            - pkg: albedo/cli/internal/acp
+              desc: 'tui must not import acp'
+            - pkg: albedo/cli/internal/app
+              desc: 'tui must not import app'
+            - pkg: albedo/cli/internal/localdaemon
+              desc: 'tui must not import localdaemon'
+            - pkg: albedo/cli/internal/proxyserver
+              desc: 'tui must not import proxyserver'
+            - pkg: albedo/cli/internal/storage
+              desc: 'tui must not import storage'
+            - pkg: '^albedo/cli/internal/terminal$'
+              desc: 'tui must not import terminal'
+            - pkg: albedo/cli/internal/cli
+              desc: 'tui must not import cli'
+            - pkg: albedo/cli/internal/entrypoint
+              desc: 'tui must not import entrypoint'
+        terminal-layer:
+          files:
+            - '**/internal/terminal/**'
+          deny:
+            - pkg: albedo/cli/internal/cli
+              desc: 'terminal must not import cli'
+            - pkg: albedo/cli/internal/entrypoint
+              desc: 'terminal must not import entrypoint'
+        cli-layer:
+          files:
+            - '**/internal/cli/**'
+          deny:
+            - pkg: albedo/cli/internal/entrypoint
+              desc: 'cli must not import entrypoint'
     exhaustive:
       default-signifies-exhaustive: false
+    exhaustruct_v5:
+      explicit-mode: true
+      enforce-patterns:
+        - '^albedo/cli/internal/tui(/chrome)?\.(burstRows|liveRows|settled|sidebar|body|composer|ramp|highlight|renderer|piece)Key$'
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^any$'
+          msg: 'avoid untyped any outside documented JSON payload boundaries'
+    gocritic:
+      enabled-checks:
+        - boolExprSimplify
+        - deferInLoop
+        - emptyFallthrough
+        - emptyStringTest
+        - equalFold
+        - httpNoBody
+        - nestingReduce
+        - nilValReturn
+        - paramTypeCombine
+        - sliceClear
+        - unnecessaryBlock
+        - unnecessaryDefer
+        - yodaStyleExpr
     gocyclo:
       min-complexity: 25
+    gomoddirectives:
+      replace-local: true
+      replace-allow-list:
+        - charm.land/glamour/v2
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+    nakedret:
+      max-func-lines: 0
     nolintlint:
       require-explanation: true
       require-specific: true
+    perfsprint:
+      strconcat: false
+    revive:
+      rules:
+        - name: blank-imports
+        - name: bool-literal-in-expr
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: defer
+        - name: dot-imports
+        - name: early-return
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: identical-branches
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: superfluous-else
+        - name: time-equal
+        - name: unnecessary-stmt
+        - name: unreachable-code
+        - name: use-any
+        - name: useless-break
+        - name: var-declaration
+        - name: var-naming
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1020
+        - -ST1021
+        - -ST1022
   exclusions:
     generated: lax
     paths:
@@ -31,7 +263,12 @@ linters:
     rules:
       - path: '.*_test\.go$'
         linters:
+          - forbidigo
+          - forcetypeassert
           - gocyclo
+      - path-except: '(^|/)internal/(tui|cli)/'
+        linters:
+          - forbidigo
 
 issues:
   max-issues-per-linter: 0

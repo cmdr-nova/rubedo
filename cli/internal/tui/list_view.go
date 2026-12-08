@@ -167,7 +167,7 @@ func (l *listView) refilter(keep string) {
 	}
 }
 
-func (l listView) highlighted() (listEntry, bool) {
+func (l *listView) highlighted() (listEntry, bool) {
 	if l.Cursor < 0 || l.Cursor >= len(l.shown) {
 		return listEntry{}, false
 	}
@@ -197,11 +197,11 @@ func (l *listView) update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func (l listView) filterLine() string { return chrome.PromptLead() + l.input.View() }
+func (l *listView) filterLine() string { return chrome.PromptLead() + l.input.View() }
 
 // frame is the screen's layout around this list and the highlighted row's
 // detail.
-func (l listView) frame(title, right, footer string) terminalui.Page {
+func (l *listView) frame(title, right, footer string) terminalui.Page {
 	l.pick = &terminalui.RowPick{}
 	f := terminalui.Page{Pick: l.pick, Title: title, Meta: right, Filter: l.filterLine(), List: l.list, Footer: footer}
 	if len(l.shown) > 0 {
@@ -212,7 +212,7 @@ func (l listView) frame(title, right, footer string) terminalui.Page {
 
 // list draws the rows under their group headings and section rules at
 // exactly width × height.
-func (l listView) list(width, height int) []string {
+func (l *listView) list(width, height int) []string {
 	if len(l.shown) == 0 {
 		note := []string{"no matches"}
 		if len(l.rows) == 0 {
@@ -262,7 +262,7 @@ type listLayout struct {
 
 // A new query or listing replaces this index; moving the cursor paints only
 // the visible rows. Resizing updates column widths and section headings.
-func (l listView) measureList(width int, compact bool) listLayout {
+func (l *listView) measureList(width int, compact bool) listLayout {
 	layout := listLayout{ready: true, width: width, compact: compact}
 	tag := 0
 	described := false
@@ -329,7 +329,7 @@ func (l listView) measureList(width int, compact bool) listLayout {
 	return layout
 }
 
-func (l listView) row(s listShown, selected bool, width, leadW, nameW int) string {
+func (l *listView) row(s listShown, selected bool, width, leadW, nameW int) string {
 	r := l.rows[s.row]
 	if r.draw != nil {
 		bar := " "
@@ -374,7 +374,7 @@ func (l listView) row(s listShown, selected bool, width, leadW, nameW int) strin
 }
 
 // pane is the highlighted row's detail at exactly width × height.
-func (l listView) pane(width, height int) []string {
+func (l *listView) pane(width, height int) []string {
 	if r, ok := l.highlighted(); ok && r.detail != nil {
 		return detailPane(r.detail)(width, height)
 	}

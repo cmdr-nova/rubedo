@@ -186,7 +186,7 @@ func (m *ModelPickerModel) Close() {
 	m.Generation = nextPageGeneration()
 }
 
-func (m ModelPickerModel) Init() tea.Cmd {
+func (m *ModelPickerModel) Init() tea.Cmd {
 	cmds := []tea.Cmd{textinput.Blink}
 	for _, c := range m.catalogs {
 		cmds = append(cmds, m.listCmd(c))
@@ -194,7 +194,7 @@ func (m ModelPickerModel) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m ModelPickerModel) listCmd(c profileCatalog) tea.Cmd {
+func (m *ModelPickerModel) listCmd(c profileCatalog) tea.Cmd {
 	conn, ctx, generation, sessionID := m.Conn, m.readCtx, m.Generation, m.SessionID
 	return func() tea.Msg {
 		if conn == nil {
@@ -236,14 +236,14 @@ func validateModelID(m string) error {
 	return nil
 }
 
-func (m ModelPickerModel) highlighted() (modelRow, bool) {
+func (m *ModelPickerModel) highlighted() (modelRow, bool) {
 	if m.cursor < 0 || m.cursor >= len(m.rows) {
 		return modelRow{}, false
 	}
 	return m.rows[m.cursor], true
 }
 
-func (m ModelPickerModel) catalog(profile string) profileCatalog {
+func (m *ModelPickerModel) catalog(profile string) profileCatalog {
 	if i := slices.IndexFunc(m.catalogs, func(c profileCatalog) bool { return c.name == profile }); i >= 0 {
 		return m.catalogs[i]
 	}
@@ -253,7 +253,7 @@ func (m ModelPickerModel) catalog(profile string) profileCatalog {
 // effort is the row's own pick, else the session's choice. A session level the
 // row's model does not offer becomes medium when the model has it, otherwise
 // the model default, so Enter never sends a level the daemon would refuse.
-func (m ModelPickerModel) effort(r modelRow) string {
+func (m *ModelPickerModel) effort(r modelRow) string {
 	if choice, ok := m.efforts[r.key()]; ok {
 		return choice
 	}
@@ -267,13 +267,13 @@ func (m ModelPickerModel) effort(r modelRow) string {
 }
 
 // unsupported reports whether a listed model lacks the level choice resolves to.
-func (m ModelPickerModel) unsupported(r modelRow, choice string) bool {
+func (m *ModelPickerModel) unsupported(r modelRow, choice string) bool {
 	effective := reasoningEffort(choice, r.model.DefaultEffort, m.rowProfileEffort(r))
 	usesAdapterDefault := r.model.DefaultEffortSource == "albedo" && (choice == "default" || choice == "inherit" && !profileEffort(m.rowProfileEffort(r)))
 	return effective != "" && r.model.CapKey != "" && !slices.Contains(r.model.Efforts, effective) && !usesAdapterDefault
 }
 
-func (m ModelPickerModel) defaultLevel(r modelRow) string {
+func (m *ModelPickerModel) defaultLevel(r modelRow) string {
 	mode := "inherit"
 	if m.effort(r) == "default" {
 		mode = "default"
@@ -281,7 +281,7 @@ func (m ModelPickerModel) defaultLevel(r modelRow) string {
 	return reasoningEffort(mode, r.model.DefaultEffort, m.rowProfileEffort(r))
 }
 
-func (m ModelPickerModel) effortLevelsFor(r modelRow) []string {
+func (m *ModelPickerModel) effortLevelsFor(r modelRow) []string {
 	return levelChoices(r.model.Efforts, m.defaultLevel(r))
 }
 
@@ -369,18 +369,18 @@ func reasoningSource(choice, modelDefault, profile, name, source string) string 
 	return "Model default"
 }
 
-func (m ModelPickerModel) rowProfileEffort(r modelRow) string {
+func (m *ModelPickerModel) rowProfileEffort(r modelRow) string {
 	if effort := m.catalog(r.profile).settings.Effort; effort != nil {
 		return *effort
 	}
 	return ""
 }
 
-func (m ModelPickerModel) effortDescription(r modelRow) string {
+func (m *ModelPickerModel) effortDescription(r modelRow) string {
 	return reasoningValue(m.effort(r), r.model.DefaultEffort, m.rowProfileEffort(r))
 }
 
-func (m ModelPickerModel) effortSource(r modelRow) string {
+func (m *ModelPickerModel) effortSource(r modelRow) string {
 	choice := m.effort(r)
 	if m.unsupported(r, choice) {
 		return "Unsupported by this model; choose Default or another level"
@@ -437,25 +437,26 @@ func raisable(model daemon.Model) bool {
 }
 
 // Wait for the catalog before resolving unlisted IDs individually.
-func (m ModelPickerModel) compactable(r modelRow) bool {
+func (m *ModelPickerModel) compactable(r modelRow) bool {
 	return r.model.CapKey != "" || (m.Conn != nil && !m.catalog(r.profile).loading)
 }
 
-func (m ModelPickerModel) editWindow(r modelRow) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) editWindow(r modelRow) (ModelPickerModel, tea.Cmd) {
 	if r.model.CapKey == "" {
-		return m, func() tea.Msg {
-			model, err := daemon.SessionProfileModel(m.readCtx, m.Conn, m.SessionID, r.profile, r.model.ID)
-			return modelWindowLoadedMsg{model: model, err: err, profile: r.profile, id: r.model.ID, generation: m.Generation}
+		ctx, conn, sessionID, generation := m.readCtx, m.Conn, m.SessionID, m.Generation
+		return *m, func() tea.Msg {
+			model, err := daemon.SessionProfileModel(ctx, conn, sessionID, r.profile, r.model.ID)
+			return modelWindowLoadedMsg{model: model, err: err, profile: r.profile, id: r.model.ID, generation: generation}
 		}
 	}
 	m.editing, m.Error = true, ""
 	m.edit.SetValue(compactTokensOrEmpty(r.model.CompactAt))
 	m.edit.CursorEnd()
-	return m, nil
+	return *m, nil
 }
 
 // window is the context a row would switch with.
-func (m ModelPickerModel) window(r modelRow) int {
+func (m *ModelPickerModel) window(r modelRow) int {
 	if raisable(r.model) && r.model.Raised {
 		return r.model.MaxContext
 	}
@@ -469,7 +470,7 @@ func (m *ModelPickerModel) move(by int) {
 	}
 }
 
-func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case modelWindowLoadedMsg:
 		return m.handleWindowLoaded(msg)
@@ -485,14 +486,14 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 	return m.updateSearch(msg)
 }
 
-func (m ModelPickerModel) handleWindowLoaded(msg modelWindowLoadedMsg) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) handleWindowLoaded(msg modelWindowLoadedMsg) (ModelPickerModel, tea.Cmd) {
 	r, ok := m.highlighted()
 	if msg.generation != m.Generation || !ok || msg.profile != r.profile || msg.id != r.model.ID || r.model.CapKey != "" || m.confirm.Asking() {
-		return m, nil
+		return *m, nil
 	}
 	if msg.err != nil {
 		m.Error = msg.err.Error()
-		return m, nil
+		return *m, nil
 	}
 	i := slices.IndexFunc(m.catalogs, func(c profileCatalog) bool { return c.name == r.profile })
 	m.catalogs = slices.Clone(m.catalogs)
@@ -505,13 +506,13 @@ func (m ModelPickerModel) handleWindowLoaded(msg modelWindowLoadedMsg) (ModelPic
 	return m.editWindow(r)
 }
 
-func (m ModelPickerModel) handleCatalogLoaded(msg modelCatalogLoadedMsg) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) handleCatalogLoaded(msg modelCatalogLoadedMsg) (ModelPickerModel, tea.Cmd) {
 	if msg.Generation != m.Generation {
-		return m, nil
+		return *m, nil
 	}
 	i := slices.IndexFunc(m.catalogs, func(c profileCatalog) bool { return c.name == msg.Profile })
 	if i < 0 {
-		return m, nil
+		return *m, nil
 	}
 	m.catalogs = slices.Clone(m.catalogs)
 	c := &m.catalogs[i]
@@ -526,26 +527,26 @@ func (m ModelPickerModel) handleCatalogLoaded(msg modelCatalogLoadedMsg) (ModelP
 	}
 	c.models = mergeModels(seeds, listed)
 	m.refilter(false)
-	return m, nil
+	return *m, nil
 }
 
-func (m ModelPickerModel) handleCapsSaved(msg modelCapsSavedMsg) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) handleCapsSaved(msg modelCapsSavedMsg) (ModelPickerModel, tea.Cmd) {
 	if msg.Generation != m.Generation || m.saving == nil {
-		return m, nil
+		return *m, nil
 	}
 	saved := *m.saving
 	m.saving = nil
 	if msg.Err != nil {
 		m.Error = chrome.OperationError(msg.Err, "Model settings error: ", "Model settings may have changed. Check them before trying again.")
-		return m, nil
+		return *m, nil
 	}
 	m.applyCaps(saved)
-	return m, nil
+	return *m, nil
 }
 
-func (m ModelPickerModel) handleKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.Cmd, bool) {
+func (m *ModelPickerModel) handleKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.Cmd, bool) {
 	if m.Saving || m.saving != nil {
-		return m, nil, true
+		return *m, nil, true
 	}
 	if m.editing {
 		next, cmd := m.updateEdit(msg)
@@ -557,7 +558,7 @@ func (m ModelPickerModel) handleKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.
 	}
 	switch msg.String() {
 	case "esc", "ctrl+c", "ctrl+d":
-		return m, func() tea.Msg { return ModelPickerCancelMsg{} }, true
+		return *m, func() tea.Msg { return ModelPickerCancelMsg{} }, true
 	case "enter":
 		next, cmd := m.selectHighlighted(false)
 		return next, cmd, true
@@ -566,7 +567,7 @@ func (m ModelPickerModel) handleKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.
 		return next, cmd, true
 	case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown":
 		m.move(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1, "pgup": -max(1, m.Height/2), "pgdown": max(1, m.Height/2)}[msg.String()])
-		return m, nil, true
+		return *m, nil, true
 	case "tab":
 		if r, ok := m.highlighted(); ok && raisable(r.model) {
 			next, cmd := m.saveCaps(daemon.ModelCapsRequest{CapKey: r.model.CapKey, Raise: new(!r.model.Raised)})
@@ -575,11 +576,11 @@ func (m ModelPickerModel) handleKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.
 	case "ctrl+x":
 		if r, ok := m.highlighted(); ok {
 			m.efforts[r.key()] = "inherit"
-			return m, nil, true
+			return *m, nil, true
 		}
 	case "ctrl+t":
 		if m.toggleEffortSource() {
-			return m, nil, true
+			return *m, nil, true
 		}
 	case "ctrl+e":
 		if r, ok := m.highlighted(); ok && m.compactable(r) {
@@ -590,45 +591,45 @@ func (m ModelPickerModel) handleKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.
 		// Arrows edit a typed search until you move into the list.
 		by := map[string]int{"left": -1, "right": 1}[msg.String()]
 		if (m.search.Value() == "" || m.browsing) && m.stepEffort(by) {
-			return m, nil, true
+			return *m, nil, true
 		}
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
-func (m ModelPickerModel) handleConfirmKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) handleConfirmKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.Cmd) {
 	if m.confirm.Key(msg) {
 		choice := *m.defaultSelection
 		m.confirm.Dismiss()
 		m.defaultSelection = nil
-		return m, func() tea.Msg { return choice }
+		return *m, func() tea.Msg { return choice }
 	}
 	if !m.confirm.Asking() {
 		m.defaultSelection = nil
 	}
-	return m, nil
+	return *m, nil
 }
 
-func (m ModelPickerModel) selectHighlighted(makeDefault bool) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) selectHighlighted(makeDefault bool) (ModelPickerModel, tea.Cmd) {
 	r, ok := m.highlighted()
 	if !ok {
-		return m, nil
+		return *m, nil
 	}
 	if err := validateModelID(r.model.ID); err != nil {
 		m.Error = err.Error()
-		return m, nil
+		return *m, nil
 	}
 	choice := ModelPickerSelectMsg{Model: r.model.ID, Provider: r.profile, Effort: m.effort(r), CyberAccess: r.cyberAccess, MakeDefault: makeDefault}
 	if !makeDefault {
 		m.Error = ""
-		return m, func() tea.Msg { return choice }
+		return *m, func() tea.Msg { return choice }
 	}
 	m.defaultSelection = &choice
 	m.confirm.Ask("profile-default", r.profile, "save", "Apply here and save "+r.model.ID+" / "+effortChoiceLabel(choice.Effort)+" as defaults for profile "+r.profile+"? Reasoning changes also affect sessions following this profile.")
-	return m, nil
+	return *m, nil
 }
 
-func (m ModelPickerModel) updateSearch(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) updateSearch(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 	before := m.search.Value()
 	var cmd tea.Cmd
 	m.search, cmd = m.search.Update(msg)
@@ -637,11 +638,11 @@ func (m ModelPickerModel) updateSearch(msg tea.Msg) (ModelPickerModel, tea.Cmd) 
 		m.Error = ""
 		m.refilter(true)
 	}
-	return m, cmd
+	return *m, cmd
 }
 
 // updateEdit is the window field's keys: enter saves the value, esc drops it.
-func (m ModelPickerModel) updateEdit(msg tea.KeyPressMsg) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) updateEdit(msg tea.KeyPressMsg) (ModelPickerModel, tea.Cmd) {
 	r, ok := m.highlighted()
 	switch msg.String() {
 	case "esc", "ctrl+c":
@@ -663,15 +664,15 @@ func (m ModelPickerModel) updateEdit(msg tea.KeyPressMsg) (ModelPickerModel, tea
 		var cmd tea.Cmd
 		m.edit, cmd = m.edit.Update(msg)
 		m.Error = ""
-		return m, cmd
+		return *m, cmd
 	}
-	return m, nil
+	return *m, nil
 }
 
 // parseWindow reads the field's text as the row's compaction window. An empty
 // field clears it. It fails, saying why, when the text is no window the model
 // can compact below.
-func (m ModelPickerModel) parseWindow(r modelRow) (int, error) {
+func (m *ModelPickerModel) parseWindow(r modelRow) (int, error) {
 	raw := strings.TrimSpace(m.edit.Value())
 	if raw == "" {
 		return 0, nil
@@ -687,10 +688,10 @@ func (m ModelPickerModel) parseWindow(r modelRow) (int, error) {
 }
 
 // saveCaps hands the app a cap change to save now. The keys wait for its answer.
-func (m ModelPickerModel) saveCaps(caps daemon.ModelCapsRequest) (ModelPickerModel, tea.Cmd) {
+func (m *ModelPickerModel) saveCaps(caps daemon.ModelCapsRequest) (ModelPickerModel, tea.Cmd) {
 	m.saving, m.Error = &caps, ""
 	ask := ModelPickerCapsMsg{Generation: m.Generation, Caps: caps}
-	return m, func() tea.Msg { return ask }
+	return *m, func() tea.Msg { return ask }
 }
 
 // applyCaps shows a saved change on every row of the model, whichever profile

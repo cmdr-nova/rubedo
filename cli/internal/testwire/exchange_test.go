@@ -24,7 +24,7 @@ type exchange struct {
 	replyAs string
 }
 
-func run(t *testing.T, case_ exchange) []error {
+func run(t *testing.T, tc exchange) []error {
 	t.Helper()
 	checker, err := NewChecker()
 	if err != nil {
@@ -32,22 +32,22 @@ func run(t *testing.T, case_ exchange) []error {
 	}
 	server := httptest.NewServer(checker.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
-		if case_.replyAs != "" {
-			w.Header().Set("Content-Type", case_.replyAs)
+		if tc.replyAs != "" {
+			w.Header().Set("Content-Type", tc.replyAs)
 		}
-		w.WriteHeader(case_.status)
-		for line := range strings.SplitAfterSeq(case_.reply, "\n") {
+		w.WriteHeader(tc.status)
+		for line := range strings.SplitAfterSeq(tc.reply, "\n") {
 			_, _ = io.WriteString(w, line)
 			w.(http.Flusher).Flush()
 		}
 	})))
-	request, err := http.NewRequestWithContext(t.Context(), case_.method, server.URL+case_.target, strings.NewReader(case_.body))
+	request, err := http.NewRequestWithContext(t.Context(), tc.method, server.URL+tc.target, strings.NewReader(tc.body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.Header.Set("If-Match", `"revision-a"`)
-	if case_.media != "" {
-		request.Header.Set("Content-Type", case_.media)
+	if tc.media != "" {
+		request.Header.Set("Content-Type", tc.media)
 	}
 	// The client side checks the same exchange through Transport.
 	client := &http.Client{Transport: checker.Transport(http.DefaultTransport)}

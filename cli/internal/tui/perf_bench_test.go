@@ -117,6 +117,7 @@ func perfFixtureFor(tb testing.TB) perfFixture {
 		tb.Fatalf("ALBEDO_BENCH_FIXTURE: %v", err)
 	}
 	var captured capturedFixture
+	//nolint:musttag // daemon domain structs are serialized directly for local benchmark fixtures
 	if err := json.Unmarshal(data, &captured); err != nil {
 		tb.Fatalf("ALBEDO_BENCH_FIXTURE %s: %v", path, err)
 	}
@@ -391,6 +392,7 @@ func BenchmarkFrame(b *testing.B) {
 }
 
 func benchmarkFrameModes(b *testing.B, width, height int) {
+	b.Helper()
 	b.Run("resting/repeat", func(b *testing.B) {
 		// The resting client: nothing animates and nothing scrolls, so the frame
 		// is the same string every time. Its wire bytes are the steady state.

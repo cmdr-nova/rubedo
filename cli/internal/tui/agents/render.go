@@ -42,7 +42,7 @@ func nodeState(n *agentNode) string {
 	}
 }
 
-func (m Model) paneHeader() []string {
+func (m *Model) paneHeader() []string {
 	// One column goes to the space after the divider.
 	width := m.paneWidth() - 1
 	if width <= 0 {
@@ -127,7 +127,7 @@ func providerCall(usage *daemon.Usage) string {
 
 // foldPane lists a fold's closed agents, newest turn first, ending in a
 // blank row where an agent's pane has its tail heading.
-func (m Model) foldPane(f *agentFold, width int) []string {
+func (m *Model) foldPane(f *agentFold, width int) []string {
 	glyph, verb := "▸ ", "enter or → shows them"
 	if f.open {
 		glyph, verb = "▾ ", "enter or ← folds them"
@@ -144,7 +144,7 @@ func (m Model) foldPane(f *agentFold, width int) []string {
 	return append(rows, "")
 }
 
-func (m Model) pane(height int) []string {
+func (m *Model) pane(height int) []string {
 	rows := m.paneHeader()
 	if m.folds[m.selected] != nil {
 		return rows
@@ -199,7 +199,7 @@ func drawTail(line tailLine, width, limit int) []string {
 
 // graphOffset scrolls a tall swarm so the selected dot and its children's
 // dots stay in view, the selected one first when both do not fit.
-func (m Model) graphOffset(height int) int {
+func (m *Model) graphOffset(height int) int {
 	_, y, ok := m.at(m.selected)
 	if !ok {
 		return 0
@@ -303,7 +303,7 @@ func (m *Model) ViewWithFooter(render chrome.FooterRenderer) string {
 	return page.Render(m.Width, m.Height)
 }
 
-func (m Model) hints() []chrome.Hint {
+func (m *Model) hints() []chrome.Hint {
 	if m.find.active() {
 		return []chrome.Hint{{Key: chrome.VerticalKeys, Does: "next match"}, {Key: "enter", Does: "open"}, {Key: "esc", Does: "back"}}
 	}
@@ -321,7 +321,7 @@ func (m Model) hints() []chrome.Hint {
 	return hints
 }
 
-func (m Model) Keys(width int, render chrome.FooterRenderer) string {
+func (m *Model) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

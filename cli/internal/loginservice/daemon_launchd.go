@@ -56,6 +56,7 @@ func (s DaemonUnit) launchdMutation(ctx context.Context, args ...string) error {
 
 type cappedOutput struct {
 	bytes.Buffer
+
 	overflow bool
 }
 
@@ -370,19 +371,19 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	}
 	scalars := fields.scalars
 	job := &LaunchdObservation{Loaded: true, Path: scalars["path"], State: scalars["state"]}
-	if err := s.validateLaunchdScalars(scalars); err != nil {
+	if err = s.validateLaunchdScalars(scalars); err != nil {
 		return nil, err
 	}
-	if err := parseLaunchdCounters(scalars, job); err != nil {
+	if err = parseLaunchdCounters(scalars, job); err != nil {
 		return nil, err
 	}
-	if err := parseLaunchdDiagnostics(scalars, job); err != nil {
+	if err = parseLaunchdDiagnostics(scalars, job); err != nil {
 		return nil, err
 	}
-	if err := validateLaunchdState(job); err != nil {
+	if err = validateLaunchdState(job); err != nil {
 		return nil, err
 	}
-	if err := s.parseLaunchdBlocks(scalars, fields.blocks, job); err != nil {
+	if err = s.parseLaunchdBlocks(scalars, fields.blocks, job); err != nil {
 		return nil, err
 	}
 	for _, key := range []string{"arguments", "environment", "default environment", "semaphores"} {

@@ -41,12 +41,13 @@ type quotaTrail struct {
 // QuotaModel shows the latest reading of every limit of every account the
 // daemon polls, with the highlighted limit's recent past beside it.
 type QuotaModel struct {
+	pageStatus
+	listView
+
 	Conn     *daemon.Connection
 	readings []daemon.QuotaObservation
 	trails   map[string]quotaTrail
 	at       time.Time // when the readings were fetched; every age and countdown is against it
-	pageStatus
-	listView
 }
 
 func NewQuotaModel(conn *daemon.Connection) QuotaModel {
@@ -63,20 +64,21 @@ func (m *QuotaModel) SetSize(width, height int) {
 	m.setSize(width, height)
 }
 
-func (m QuotaModel) Init() tea.Cmd { return m.loadCmd(m.Generation) }
+func (m *QuotaModel) Init() tea.Cmd { return m.loadCmd(m.Generation) }
 
-func (m QuotaModel) load() (QuotaModel, tea.Cmd) {
+func (m *QuotaModel) load() tea.Cmd {
 	m.Loading, m.Error = true, ""
 	m.Generation = nextPageGeneration()
-	return m, m.loadCmd(m.Generation)
+	return m.loadCmd(m.Generation)
 }
 
-func (m QuotaModel) loadCmd(gen int) tea.Cmd {
+func (m *QuotaModel) loadCmd(gen int) tea.Cmd {
+	conn := m.Conn
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return quotaLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
-		readings, err := daemon.GetLatestQuota(context.Background(), m.Conn)
+		readings, err := daemon.GetLatestQuota(context.Background(), conn)
 		return quotaLoadedMsg{Readings: readings, Err: err, At: time.Now(), Gen: gen}
 	}
 }
@@ -98,17 +100,18 @@ func (m *QuotaModel) fetchTrail() tea.Cmd {
 }
 
 // trailSince is how far back a limit's trail is read: as far as the pane draws.
-func (m QuotaModel) trailSince(r daemon.QuotaObservation) time.Time {
+func (m *QuotaModel) trailSince(r daemon.QuotaObservation) time.Time {
 	return m.at.Add(-quotaTrailSpan(r))
 }
 
-func (m QuotaModel) trailCmd(r daemon.QuotaObservation, gen int) tea.Cmd {
+func (m *QuotaModel) trailCmd(r daemon.QuotaObservation, gen int) tea.Cmd {
+	conn := m.Conn
 	key, since := quotaKey(r), m.trailSince(r)
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return quotaHistoryMsg{Err: errors.New("daemon connection unavailable"), Key: key, Gen: gen}
 		}
-		readings, err := daemon.GetQuotaTrail(context.Background(), m.Conn, daemon.QuotaTrailQuery{
+		readings, err := daemon.GetQuotaTrail(context.Background(), conn, daemon.QuotaTrailQuery{
 			Provider: r.Provider, Account: r.AccountID, Limit: r.LimitID, Since: since,
 		})
 		return quotaHistoryMsg{Points: quotaPoints(readings), Err: err, Key: key, Gen: gen}
@@ -128,7 +131,7 @@ func quotaPoints(readings []daemon.QuotaObservation) []quotaPoint {
 }
 
 // current is the reading under the cursor.
-func (m QuotaModel) current() (daemon.QuotaObservation, bool) {
+func (m *QuotaModel) current() (daemon.QuotaObservation, bool) {
 	row, ok := m.highlighted()
 	if !ok {
 		return daemon.QuotaObservation{}, false
@@ -159,7 +162,7 @@ func (m *QuotaModel) rebuild() {
 	m.setRows(rows)
 }
 
-func (m QuotaModel) entry(r daemon.QuotaObservation) listEntry {
+func (m *QuotaModel) entry(r daemon.QuotaObservation) listEntry {
 	return listEntry{
 		key:     quotaKey(r),
 		section: quotaSection(r),
@@ -173,43 +176,42 @@ func (m QuotaModel) entry(r daemon.QuotaObservation) listEntry {
 
 // Update asks for the highlighted limit's trail after whatever else the
 // message did, so moving the cursor onto a limit is what loads its past.
-func (m QuotaModel) Update(msg tea.Msg) (QuotaModel, tea.Cmd) {
+func (m *QuotaModel) Update(msg tea.Msg) (QuotaModel, tea.Cmd) {
 	if key, ok := msg.(tea.KeyPressMsg); ok && (key.String() == "esc" || key.String() == "ctrl+c") {
-		return m, func() tea.Msg { return QuotaCancelMsg{} }
+		return *m, func() tea.Msg { return QuotaCancelMsg{} }
 	}
-	m, cmd := m.update(msg)
+	cmd := m.update(msg)
 	if trail := m.fetchTrail(); trail != nil {
 		cmd = tea.Batch(cmd, trail)
 	}
-	return m, cmd
+	return *m, cmd
 }
 
-func (m QuotaModel) update(msg tea.Msg) (QuotaModel, tea.Cmd) {
+func (m *QuotaModel) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case quotaLoadedMsg:
 		if !m.settle(msg.Gen, msg.Err, &m.Loading) {
-			return m, nil
+			return nil
 		}
 		m.trails = map[string]quotaTrail{}
 		m.setReadings(msg.Readings, msg.At)
-		return m, nil
+		return nil
 
 	case quotaHistoryMsg:
 		if msg.Gen != m.Generation {
-			return m, nil
+			return nil
 		}
 		m.trails[msg.Key] = quotaTrail{points: msg.Points, failed: msg.Err != nil}
 		m.rebuild()
-		return m, nil
+		return nil
 
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+r" {
 			if !m.Loading {
 				return m.load()
 			}
-			return m, nil
+			return nil
 		}
 	}
-	cmd := m.listView.update(msg)
-	return m, cmd
+	return m.listView.update(msg)
 }

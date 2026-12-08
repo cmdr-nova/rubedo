@@ -248,7 +248,10 @@ func TestSessionDeletionPlanNeverInspectsDaemonReportedPaths(t *testing.T) {
 	if _, err := service.ApplyCleanup(t.Context(), plan); err != nil || !deleted {
 		t.Fatalf("session deletion was not delegated: %v", err)
 	}
-	service.OnlineReport = func(context.Context) (*daemon.StorageReport, error) { return nil, nil }
+	service.OnlineReport = func(context.Context) (*daemon.StorageReport, error) {
+		//nolint:nilnil // OnlineReport returns (nil, nil) when no daemon is running
+		return nil, nil
+	}
 	if _, err := service.PlanCleanup(t.Context(), CleanupOptions{Sessions: []string{id}}); err == nil || !strings.Contains(err.Error(), "running daemon") {
 		t.Fatalf("missing daemon not actionable: %v", err)
 	}

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -374,7 +375,7 @@ func SelectCompactAt(ctx context.Context, conn *Connection, session Session, raw
 // and computes the available reasoning efforts.
 func ResolveSessionModel(profiles config.Profiles, requested string) (string, string, error) {
 	if strings.TrimSpace(requested) == "" {
-		return "", "", fmt.Errorf("enter a model ID")
+		return "", "", errors.New("enter a model ID")
 	}
 	for name := range profiles.Providers {
 		if model, explicit := strings.CutPrefix(requested, name+"/"); explicit {
@@ -385,7 +386,7 @@ func ResolveSessionModel(profiles config.Profiles, requested string) (string, st
 		}
 	}
 	if _, configured := profiles.Providers[profiles.Active]; !configured {
-		return "", "", fmt.Errorf("the session's provider is not configured; run /accounts")
+		return "", "", errors.New("the session's provider is not configured; run /accounts")
 	}
 	return profiles.Active, requested, nil
 }

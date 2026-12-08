@@ -22,7 +22,7 @@ type chip struct {
 }
 
 // chips are the attachments the composer still marks, in reading order.
-func (m ChatModel) chips() []chip {
+func (m *ChatModel) chips() []chip {
 	var chips []chip
 	seen := make(map[string]bool)
 	for _, match := range anyMarker.FindAllString(m.TextArea.Value(), -1) {
@@ -45,7 +45,7 @@ func (m ChatModel) chips() []chip {
 	return chips
 }
 
-func (m ChatModel) imageChip(n int, image pastedImage) chip {
+func (m *ChatModel) imageChip(n int, image pastedImage) chip {
 	kind, caption := "image", fmt.Sprintf("%d×%d", image.Width, image.Height)
 	// a clip has no picture or dimensions. it shows its mime type.
 	if clip, _, found := strings.Cut(string(image.MimeType), "/"); found && clip != "image" {
@@ -62,7 +62,7 @@ func (m ChatModel) imageChip(n int, image pastedImage) chip {
 	}
 }
 
-func (m ChatModel) pasteChip(n int, text string) chip {
+func (m *ChatModel) pasteChip(n int, text string) chip {
 	lines := strings.Split(text, "\n")
 	caption := "+" + strconv.Itoa(len(lines)) + " lines"
 	if len(lines) <= collapseLines {
@@ -80,7 +80,7 @@ func (m ChatModel) pasteChip(n int, text string) chip {
 // chipStrip lays the chips out side by side within width, chipRows rows
 // high, or returns nil when there are none. Cards that do not fit are
 // counted at the end instead.
-func (m ChatModel) chipStrip(width int) []string {
+func (m *ChatModel) chipStrip(width int) []string {
 	chips := m.chips()
 	if len(chips) == 0 {
 		return nil
@@ -104,7 +104,7 @@ func (m ChatModel) chipStrip(width int) []string {
 
 // card draws c in a rounded border thumbCols+2 cells wide, its content
 // centred, its title on the top edge and its caption on the bottom one.
-func (m ChatModel) card(c chip) []string {
+func (m *ChatModel) card(c chip) []string {
 	edge := func(left, label, right string) string {
 		label = ansi.Truncate(label, thumbCols-2, "…")
 		fill := thumbCols - ansi.StringWidth(label) - 2

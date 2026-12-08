@@ -31,7 +31,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 		return err
 	}
 	manifest, readErr := readProxyManifest()
-	alive := readErr == nil && webui.ManifestAlive(manifest.Manifest)
+	alive := readErr == nil && webui.ManifestAliveContext(ctx, manifest.Manifest)
 	prepared, err := deps.Application.PrepareProxy(ctx)
 	if err != nil {
 		return err
@@ -42,7 +42,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 		return nil
 	}
 	if save {
-		if err := saveProxyServiceConfig(ctx, prepared.Connection, service, options.Allow, manifest, alive, installed); err != nil {
+		if err = saveProxyServiceConfig(ctx, prepared.Connection, service, options.Allow, manifest, alive, installed); err != nil {
 			return err
 		}
 		if forgetting {
@@ -54,7 +54,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 	if err != nil {
 		return err
 	}
-	if err := startManagedProxyService(ctx, service, options.Port, quiet, save); err != nil {
+	if err = startManagedProxyService(ctx, service, options.Port, quiet, save); err != nil {
 		return err
 	}
 	manifest, err = waitForProxyManifest(ctx)
@@ -93,7 +93,7 @@ func saveProxyServiceConfig(ctx context.Context, conn *daemon.Connection, servic
 		return service.Remove(ctx)
 	}
 	if alive {
-		if exited, err := recordedProxy.stop(manifest.Manifest); !exited {
+		if exited, err := recordedProxy.stop(ctx, manifest.Manifest); !exited {
 			return err
 		}
 	}
@@ -118,7 +118,7 @@ func waitForProxyManifest(ctx context.Context) (proxyManifest, error) {
 	defer ticker.Stop()
 	for {
 		manifest, err := readProxyManifest()
-		if err == nil && webui.ManifestAlive(manifest.Manifest) {
+		if err == nil && webui.ManifestAliveContext(ctx, manifest.Manifest) {
 			return manifest, nil
 		}
 		select {

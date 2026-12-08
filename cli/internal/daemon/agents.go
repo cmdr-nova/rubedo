@@ -92,7 +92,7 @@ func StreamAgents(ctx context.Context, conn *Connection, onBatch func([]AgentEve
 			events := []AgentEvent{}
 			types := []string{}
 			for _, raw := range w.Events {
-				event, err := decodeAgentEvent(raw)
+				event, ok, err := decodeAgentEvent(raw)
 				if err != nil {
 					return streamFailure(StreamProtocol, err)
 				}
@@ -101,7 +101,7 @@ func StreamAgents(ctx context.Context, conn *Connection, onBatch func([]AgentEve
 				}
 				_ = json.Unmarshal(raw, &kind)
 				types = append(types, kind.Type)
-				if event != nil {
+				if ok {
 					events = append(events, *event)
 				}
 			}
@@ -134,16 +134,16 @@ func StreamAgents(ctx context.Context, conn *Connection, onBatch func([]AgentEve
 	return classifyStreamFailure(err)
 }
 
-func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, error) {
+func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, bool, error) {
 	var envelope struct {
 		Type string          `json:"type"`
 		Data json.RawMessage `json:"data"`
 	}
 	if err := decodeRequired(raw, &envelope, "type", "data"); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if envelope.Type == "" || envelope.Data == nil || string(envelope.Data) == "null" {
-		return nil, fieldError("collection event")
+		return nil, false, fieldError("collection event")
 	}
 	event := &AgentEvent{Type: AgentEventType(envelope.Type)}
 	switch event.Type {
@@ -153,19 +153,19 @@ func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, error) {
 			Reason ResetReason `json:"reason"`
 		}
 		if err := decodeRequired(envelope.Data, &d, "reason"); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if d.Reason != ResetInitial {
-			return nil, fieldError("collection reset")
+			return nil, false, fieldError("collection reset")
 		}
 	case AgentActivity:
 		if err := decodeAgentActivityEvent(envelope.Data, event); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	case AgentMail:
 		var d protocol.MailMetadata
 		if err := decodeRequired(envelope.Data, &d); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		event.MailID = d.MailID
 		event.From, event.To, event.FromName, event.Kind, event.Bytes = value(d.SenderSessionID), d.ReceiverSessionID, value(d.SenderLabel), d.Kind, int(d.Bytes)
@@ -175,19 +175,19 @@ func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, error) {
 			ScopeDirty bool     `json:"scope_dirty"`
 		}
 		if err := decodeRequired(envelope.Data, &d, "urls", "session_ids", "scope_dirty"); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		event.SessionIDs, event.ScopeDirty = d.SessionIDs, d.ScopeDirty
 	case "failure":
 		var d protocol.SafeReason
 		if err := decodeRequired(envelope.Data, &d); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return nil, streamFailure(StreamTerminal, &APIError{Code: d.Code, Message: d.Detail})
+		return nil, false, streamFailure(StreamTerminal, &APIError{Code: d.Code, Message: d.Detail})
 	default:
-		return nil, nil
+		return nil, false, nil
 	}
-	return event, nil
+	return event, true, nil
 }
 
 func decodeAgentActivityEvent(data json.RawMessage, event *AgentEvent) error {

@@ -96,8 +96,8 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := string(rawKey)
-	if info, err := os.Stat(keyPath); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("key permissions: %v %v", info, err)
+	if info, statErr := os.Stat(keyPath); statErr != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("key permissions: %v %v", info, statErr)
 	}
 	for _, text := range []string{"running in the background", "albedo proxy --stop", record.URL + "/v1", key, "openai-compatible", "/fixture-model"} {
 		if !strings.Contains(started, text) {
@@ -107,7 +107,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	if strings.Contains(started, conn(t).Snapshot().Token) {
 		t.Fatal("summary leaked daemon token")
 	}
-	if _, _, err := runCLI("proxy", "--port", "1"); err == nil {
+	if _, _, cliErr := runCLI("proxy", "--port", "1"); cliErr == nil {
 		t.Fatal("running proxy accepted changed listen options")
 	}
 	repeated := cli(t, "proxy")
@@ -159,7 +159,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	}
 	// The forwarder stays up while the daemon is down and never restarts it.
 	oldPID := suite.daemonPID
-	if err := daemon.StopDaemon(context.Background(), conn(t), false); err != nil {
+	if err = daemon.StopDaemon(context.Background(), conn(t), false); err != nil {
 		t.Fatal(err)
 	}
 	if !awaitExit(oldPID, 15*time.Second) {
@@ -174,7 +174,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	suite.daemonPID = snapshot.Pid
-	if err := conn(t).Refresh(t.Context()); err != nil {
+	if err = conn(t).Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	// One request may discover the new endpoint; it is not replayed automatically.
@@ -201,8 +201,8 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	}
 	quietRecord := proxyRecord(t)
 	proxyCall(t, quietRecord.URL, "GET", "/v1/models", newKey, "")
-	if log, err := os.ReadFile(filepath.Join(suite.home, "proxy.log")); err != nil || len(log) != 0 {
-		t.Fatalf("quiet request logged: %q %v", log, err)
+	if quietLog, readErr := os.ReadFile(filepath.Join(suite.home, "proxy.log")); readErr != nil || len(quietLog) != 0 {
+		t.Fatalf("quiet request logged: %q %v", quietLog, readErr)
 	}
 }
 
@@ -225,33 +225,33 @@ func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	webNetworks := []string{"192.0.2.0/24"}
-	if err := daemon.SaveWebAllow(t.Context(), conn(t), settings.UI.ETag, webNetworks); err != nil {
+	if err = daemon.SaveWebAllow(t.Context(), conn(t), settings.UI.ETag, webNetworks); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		cli(t, "proxy", "--save")
 		ctx := context.Background()
-		current, err := daemon.GetSettings(ctx, conn(t))
-		if err != nil {
-			t.Fatal(err)
+		current, cleanupErr := daemon.GetSettings(ctx, conn(t))
+		if cleanupErr != nil {
+			t.Fatal(cleanupErr)
 		}
-		if err := daemon.SaveProxyAllow(ctx, conn(t), current.UI.ETag, settings.UI.ProxyAllow); err != nil {
-			t.Fatal(err)
+		if cleanupErr = daemon.SaveProxyAllow(ctx, conn(t), current.UI.ETag, settings.UI.ProxyAllow); cleanupErr != nil {
+			t.Fatal(cleanupErr)
 		}
-		current, err = daemon.GetSettings(ctx, conn(t))
-		if err != nil {
-			t.Fatal(err)
+		current, cleanupErr = daemon.GetSettings(ctx, conn(t))
+		if cleanupErr != nil {
+			t.Fatal(cleanupErr)
 		}
-		if err := daemon.SaveWebAllow(ctx, conn(t), current.UI.ETag, settings.UI.WebAllow); err != nil {
-			t.Fatal(err)
+		if cleanupErr = daemon.SaveWebAllow(ctx, conn(t), current.UI.ETag, settings.UI.WebAllow); cleanupErr != nil {
+			t.Fatal(cleanupErr)
 		}
 		proxyExtension(t, session, false)
 	})
 	checkSaved := func(want []string) {
 		t.Helper()
-		current, err := daemon.GetSettings(t.Context(), conn(t))
-		if err != nil {
-			t.Fatal(err)
+		current, getErr := daemon.GetSettings(t.Context(), conn(t))
+		if getErr != nil {
+			t.Fatal(getErr)
 		}
 		if !slices.Equal(current.UI.ProxyAllow, want) || !slices.Equal(current.UI.WebAllow, webNetworks) {
 			t.Fatalf("saved proxy %v, web %v; want proxy %v, web %v", current.UI.ProxyAllow, current.UI.WebAllow, want, webNetworks)
@@ -261,13 +261,13 @@ func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
 	checkSaved(networks)
 	first := proxyRecord(t)
 	failure := filepath.Join(suite.home, "service-stub-fail")
-	if err := os.WriteFile(failure, nil, 0o600); err != nil {
+	if err = os.WriteFile(failure, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runCLI("proxy", "--stop"); err == nil {
+	if _, _, cliErr := runCLI("proxy", "--stop"); cliErr == nil {
 		t.Fatal("manager failure reported a successful stop")
 	}
-	if err := os.Remove(failure); err != nil {
+	if err = os.Remove(failure); err != nil {
 		t.Fatal(err)
 	}
 	if !webui.ManifestAlive(first) {
@@ -279,7 +279,7 @@ func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
 	}
 	// Updating the service works; invalid input must not change its saved networks.
 	cli(t, "proxy", "--port", "0", "--allow", networks[0], "--allow", networks[1], "--save")
-	if _, _, err := runCLI("proxy", "--allow", "invalid", "--save"); err == nil {
+	if _, _, cliErr := runCLI("proxy", "--allow", "invalid", "--save"); cliErr == nil {
 		t.Fatal("accepted invalid save")
 	}
 	checkSaved(networks)
@@ -300,8 +300,8 @@ func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
 	cli(t, "proxy", "--stop")
 	cli(t, "proxy", "--save")
 	checkSaved(nil)
-	if _, err := os.Stat(filepath.Join(suite.home, "proxy.json")); !os.IsNotExist(err) {
-		t.Fatalf("forget left listener: %v", err)
+	if _, statErr := os.Stat(filepath.Join(suite.home, "proxy.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("forget left listener: %v", statErr)
 	}
 	raw, err := os.ReadFile(filepath.Join(suite.home, "service-stub.log"))
 	if err != nil {

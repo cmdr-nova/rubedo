@@ -73,6 +73,7 @@ type unitState struct {
 }
 
 type fakeManager struct {
+	procCtx    context.Context
 	checker    *testwire.Checker
 	names      map[string]string // unit name -> file path
 	units      map[string]*unitState
@@ -91,8 +92,8 @@ type fakeManager struct {
 	down       bool // every call fails, as with an unreachable user manager
 }
 
-func newFakeManager(checker *testwire.Checker, home string, names map[string]string, wrapper string) *fakeManager {
-	return &fakeManager{checker: checker, home: home, names: names, units: map[string]*unitState{}, counts: map[string]int{}, wrapperExe: wrapper}
+func newFakeManager(ctx context.Context, checker *testwire.Checker, home string, names map[string]string, wrapper string) *fakeManager {
+	return &fakeManager{procCtx: ctx, checker: checker, home: home, names: names, units: map[string]*unitState{}, counts: map[string]int{}, wrapperExe: wrapper}
 }
 
 func (m *fakeManager) unit(name string) *unitState {
@@ -219,7 +220,7 @@ func (m *fakeManager) startMain(unit *unitState) error {
 	unit.main = started
 	unit.wrapper = nil
 	if slices.Contains(environment, "ALBEDO_DAEMON="+m.wrapperExe) {
-		wrapper, err := startProcess()
+		wrapper, err := startProcess(m.procCtx)
 		if err != nil {
 			return err
 		}
@@ -233,8 +234,8 @@ func (m *fakeManager) startMain(unit *unitState) error {
 // startProcess starts a stand-in process whose pid a fake reports. It ends
 // with the test binary, and on its own after five minutes, so a killed test
 // leaves nothing behind.
-func startProcess() (*exec.Cmd, error) {
-	process := exec.CommandContext(context.Background(), "sleep", "300")
+func startProcess(ctx context.Context) (*exec.Cmd, error) {
+	process := exec.CommandContext(ctx, "sleep", "300")
 	process.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	return process, process.Start()
 }
@@ -242,7 +243,7 @@ func startProcess() (*exec.Cmd, error) {
 // startDaemon starts a daemon for the home that publishes its record.
 func (m *fakeManager) startDaemon() (*fakeDaemon, error) {
 	m.nextID++
-	started, err := startFakeDaemon(m.checker, m.home, fmt.Sprintf("instance-%d", m.nextID), m)
+	started, err := startFakeDaemon(m.procCtx, m.checker, m.home, fmt.Sprintf("instance-%d", m.nextID), m)
 	if err != nil {
 		return nil, err
 	}
@@ -453,8 +454,8 @@ type fakeDaemon struct {
 	replaceOnDrain bool
 }
 
-func startFakeDaemon(checker *testwire.Checker, home, instance string, owner daemonOwner) (*fakeDaemon, error) {
-	process, err := startProcess()
+func startFakeDaemon(ctx context.Context, checker *testwire.Checker, home, instance string, owner daemonOwner) (*fakeDaemon, error) {
+	process, err := startProcess(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -500,11 +501,13 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /server":
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"instance_id": d.instance, "pid": d.pid(), "protocol": daemon.ProtocolVersion, "state": state,
 			"capabilities": map[string]int{"durable_inputs": 1, "session_replay": 2, "collection_invalidation": 1, "tool_progress": 1},
 			"build":        "fake-build", "digest": nil, "extensions": []any{}, "quota": nil, "notices": []any{},
-		})
+		}); err != nil {
+			d.owner.report("encode server response: %v", err)
+		}
 	case "POST /server/shutdown":
 		var request struct {
 			InstanceID string `json:"instance_id"`
@@ -534,7 +537,9 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		d.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(map[string]any{"instance_id": d.instance, "state": "draining"})
+		if err := json.NewEncoder(w).Encode(map[string]string{"instance_id": d.instance, "state": "draining"}); err != nil {
+			d.owner.report("encode shutdown response: %v", err)
+		}
 		go func() {
 			if replace {
 				d.owner.replace(d)

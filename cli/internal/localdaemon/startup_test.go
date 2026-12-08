@@ -113,7 +113,9 @@ func serveOnRecordedPort(home, mode string) {
 	if err != nil {
 		panic(err)
 	}
-	var old struct{ Port int }
+	var old struct {
+		Port int `json:"port"`
+	}
 	if err = json.Unmarshal(data, &old); err != nil {
 		panic(err)
 	}
@@ -172,9 +174,13 @@ func serveOnRecordedPort(home, mode string) {
 }
 
 // scaleStartup runs this test's startup budgets, and its helper's, ten times faster.
-func scaleStartup(t *testing.T) { scaleStartupBy(t, 10) }
+func scaleStartup(t *testing.T) {
+	t.Helper()
+	scaleStartupBy(t, 10)
+}
 
 func scaleStartupBy(t *testing.T, factor int) {
+	t.Helper()
 	startupScale = time.Duration(factor)
 	t.Cleanup(func() { startupScale = 1 })
 	t.Setenv("ALBEDO_STARTUP_TEST_SCALE", strconv.Itoa(factor))

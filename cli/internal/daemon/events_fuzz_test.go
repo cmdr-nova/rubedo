@@ -80,14 +80,14 @@ func FuzzDecodeChatEvent(f *testing.F) {
 
 func checkChatEventInvariants(t *testing.T, raw []byte) {
 	t.Helper()
-	ev, err := decodeChatEvent(raw)
+	ev, ok, err := decodeChatEvent(raw)
 	if err != nil {
-		if ev != nil {
+		if ok || ev != nil {
 			t.Fatalf("decodeChatEvent returned non-nil event alongside error %v: %+v", err, ev)
 		}
 		return
 	}
-	if ev == nil {
+	if !ok {
 		return
 	}
 	if ev.Type == "" {
@@ -279,14 +279,14 @@ func checkToolTraceInvariants(t *testing.T, trace *ToolTrace) {
 
 func checkAgentEventInvariants(t *testing.T, raw []byte) {
 	t.Helper()
-	ev, err := decodeAgentEvent(raw)
+	ev, ok, err := decodeAgentEvent(raw)
 	if err != nil {
-		if ev != nil {
+		if ok || ev != nil {
 			t.Fatalf("decodeAgentEvent returned non-nil event alongside error %v: %+v", err, ev)
 		}
 		return
 	}
-	if ev == nil {
+	if !ok {
 		return
 	}
 	switch ev.Type {
@@ -352,18 +352,21 @@ func FuzzDecodeParsers(f *testing.F) {
 			checkToolTraceInvariants(t, trace)
 		}
 
-		if progress, err := decodeToolProgress(raw); err == nil {
-			if progress == nil {
-				if string(raw) != "null" {
-					t.Fatalf("decodeToolProgress returned nil without error for %q", raw)
+		if progress, present, err := decodeToolProgress(raw); err == nil {
+			if !present {
+				if progress != nil || string(raw) != "null" {
+					t.Fatalf("decodeToolProgress returned present=false without error for %q", raw)
 				}
 			} else {
+				if progress == nil {
+					t.Fatalf("decodeToolProgress returned present=true with nil progress for %q", raw)
+				}
 				if len(raw) > 8192 {
 					t.Fatalf("decodeToolProgress accepted %d-byte payload", len(raw))
 				}
 				checkToolProgressInvariants(t, progress)
 			}
-		} else if progress != nil {
+		} else if present || progress != nil {
 			t.Fatalf("decodeToolProgress returned non-nil progress alongside error %v", err)
 		}
 

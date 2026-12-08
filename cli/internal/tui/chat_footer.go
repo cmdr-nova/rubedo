@@ -49,7 +49,7 @@ func jobLabel(job protocol.KernelJob) string {
 // agedJobs are the live jobs past their grace, oldest first: the work the
 // sidebar and the idle status line call background. A job with no start time
 // is settled.
-func (m ChatModel) agedJobs() []protocol.KernelJob {
+func (m *ChatModel) agedJobs() []protocol.KernelJob {
 	jobs := make([]protocol.KernelJob, 0, len(m.Status.RunningJobs))
 	for _, job := range startOrder(m.Status.RunningJobs) {
 		if isAgedJob(job) {
@@ -61,7 +61,7 @@ func (m ChatModel) agedJobs() []protocol.KernelJob {
 
 // backgroundJobCount is the background work the interface names: top-level
 // aged jobs, plus live remote jobs the observation could only count.
-func (m ChatModel) backgroundJobCount() int64 {
+func (m *ChatModel) backgroundJobCount() int64 {
 	var count, allTop int64
 	for _, job := range m.Status.RunningJobs {
 		if isTopLevelJob(job, m.Status.RunningJobs) {
@@ -78,7 +78,7 @@ func (m ChatModel) backgroundJobCount() int64 {
 }
 
 // jobRows is the background jobs past their grace, as the sidebar lists them.
-func (m ChatModel) jobRows() []PageRow {
+func (m *ChatModel) jobRows() []PageRow {
 	jobs := m.agedJobs()
 	if len(jobs) == 0 {
 		return nil
@@ -99,7 +99,7 @@ func (m ChatModel) jobRows() []PageRow {
 
 // activeGlances lists the sidebar's sections in order, leaving out empty ones:
 // the extensions' glances (active work), then background jobs past their grace.
-func (m ChatModel) activeGlances() []PageGlance {
+func (m *ChatModel) activeGlances() []PageGlance {
 	var glances []PageGlance
 	for _, g := range m.Glances {
 		if len(g.Rows) > 0 {
@@ -114,7 +114,7 @@ func (m ChatModel) activeGlances() []PageGlance {
 
 // glanceCounts counts each glance the sidebar leaves out: all of them without
 // a sidebar, the ones that did not fit its height with one.
-func (m ChatModel) glanceCounts() []string {
+func (m *ChatModel) glanceCounts() []string {
 	omitted := m.activeGlances()
 	if m.sidebarWidth() > 0 {
 		_, omitted = m.sidebarRows()
@@ -134,7 +134,7 @@ func (m ChatModel) glanceCounts() []string {
 // within the viewport's height. A glance with no room for its title and one
 // row is returned as omitted. The stack is cached on what it draws from; see
 // frameCache.glances.
-func (m ChatModel) sidebarRows() ([]string, []PageGlance) {
+func (m *ChatModel) sidebarRows() ([]string, []PageGlance) {
 	if m.frame != nil {
 		block := m.frame.glances(m)
 		return block.rows, block.omitted
@@ -143,7 +143,7 @@ func (m ChatModel) sidebarRows() ([]string, []PageGlance) {
 }
 
 // buildSidebar stacks the sidebar's rows without consulting the frame cache.
-func (m ChatModel) buildSidebar() ([]string, []PageGlance) {
+func (m *ChatModel) buildSidebar() ([]string, []PageGlance) {
 	var rows []string
 	var omitted []PageGlance
 	room := m.Viewport.Height()
@@ -164,7 +164,7 @@ func (m ChatModel) buildSidebar() ([]string, []PageGlance) {
 
 // glanceRows renders a glance's title and rows in at most limit rows, one
 // line per row.
-func (m ChatModel) glanceRows(g PageGlance, limit int) []string {
+func (m *ChatModel) glanceRows(g PageGlance, limit int) []string {
 	shown := min(limit-1, len(g.Rows))
 	if len(g.Rows) > shown {
 		shown = limit - 2
@@ -194,7 +194,7 @@ func (m ChatModel) glanceRows(g PageGlance, limit int) []string {
 	return rows
 }
 
-func (m ChatModel) footerLine(render chrome.FooterRenderer) string {
+func (m *ChatModel) footerLine(render chrome.FooterRenderer) string {
 	width := m.chatWidth()
 	right, compact := m.contextStat()
 	if width < 90 {
@@ -203,11 +203,11 @@ func (m ChatModel) footerLine(render chrome.FooterRenderer) string {
 	return render(width, m.keyHints(), right, false)
 }
 
-func (m ChatModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *ChatModel) Keys(width int, render chrome.FooterRenderer) string {
 	return render(width, m.keyHints(), "", false)
 }
 
-func (m ChatModel) keyHints() []chrome.Hint {
+func (m *ChatModel) keyHints() []chrome.Hint {
 	if m.terms != nil {
 		return m.terms.hints()
 	}
@@ -253,7 +253,7 @@ func (m ChatModel) keyHints() []chrome.Hint {
 // the window, where compaction starts. Both forms also show the total spend of
 // the session. That total belongs to the session, so a measurement from
 // another model, or no measurement, does not hide it.
-func (m ChatModel) contextStat() (full, short string) {
+func (m *ChatModel) contextStat() (full, short string) {
 	usage := m.Usage
 	// Show the total of the session, not the figure of the last call: the
 	// total answers what the work has cost.

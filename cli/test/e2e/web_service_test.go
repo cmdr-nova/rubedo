@@ -30,7 +30,7 @@ func checkWebAPI(t *testing.T, url string, want int) {
 	t.Helper()
 	client := &http.Client{Transport: &http.Transport{}, Timeout: 10 * time.Second}
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/api/sessions", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/api/sessions", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestWebLoginServiceStartsStopsAndForgets(t *testing.T) {
 	}
 	checkPage := func() {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, record().URL, nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, record().URL, http.NoBody)
 		if err != nil {
 			t.Fatal(err)
 		}

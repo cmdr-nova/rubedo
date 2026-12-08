@@ -27,8 +27,9 @@ type loginFact struct{ label, value string }
 // loginPick is a list a login step chooses from: its items, filtered and
 // drawn by the shared listView like every other list screen.
 type loginPick struct {
-	items []loginItem
 	listView
+
+	items []loginItem
 }
 
 // newLoginPick lists items under title, with the row keyed initial
@@ -57,7 +58,7 @@ func newLoginPick(title string, items []loginItem, initial string, width, height
 }
 
 // Highlighted is the item under the cursor.
-func (p loginPick) Highlighted() (loginItem, bool) {
+func (p *loginPick) Highlighted() (loginItem, bool) {
 	row, ok := p.highlighted()
 	if !ok {
 		return loginItem{}, false
@@ -70,7 +71,7 @@ func (p loginPick) Highlighted() (loginItem, bool) {
 }
 
 // Init starts the cursor blinking in the search line.
-func (p loginPick) Init() tea.Cmd { return textinput.Blink }
+func (p *loginPick) Init() tea.Cmd { return textinput.Blink }
 
 // loginPane is an item's detail: what it is, its facts, and what enter does
 // with it.
@@ -104,7 +105,7 @@ func (m *LoginModel) pickerFor() *loginPick {
 
 // listing reports whether the step shows a list rather than a question. A
 // catalog still loading is a question until its models arrive.
-func (m LoginModel) listing() bool {
+func (m *LoginModel) listing() bool {
 	switch m.Step {
 	case StepChoose, StepAdvanced, StepAddKey, StepAccountProfile, StepCredential, StepOAuthFlow, StepProtocol:
 		return true
@@ -120,7 +121,7 @@ func (m LoginModel) listing() bool {
 }
 
 // choiceField reports the sign-in field being asked is a list of choices.
-func (m LoginModel) choiceField() bool {
+func (m *LoginModel) choiceField() bool {
 	if m.Step != StepOAuthFields || m.LoginFieldIndex >= len(m.LoginFields) {
 		return false
 	}

@@ -88,7 +88,7 @@ func NewCommandMenuModel() CommandMenuModel {
 	return CommandMenuModel{}
 }
 
-func (m CommandMenuModel) Matches(input string, cursor int) []ChatCommand {
+func (m *CommandMenuModel) Matches(input string, cursor int) []ChatCommand {
 	if cursor < 0 || m.Dismissed == dismissalAt(input, cursor) {
 		return nil
 	}
@@ -217,12 +217,12 @@ func (m *CommandMenuModel) OnKey(msg tea.KeyPressMsg, input string, cursor int, 
 	return true
 }
 
-func (m CommandMenuModel) window(count int) (int, int) {
+func (m *CommandMenuModel) window(count int) (int, int) {
 	idx := max(0, min(m.Selected, count-1))
 	return max(0, idx-3), min(count, max(4, idx+1))
 }
 
-func (m CommandMenuModel) View(input string, cursor, width int) string {
+func (m *CommandMenuModel) View(input string, cursor, width int) string {
 	matches := m.Matches(input, cursor)
 	if len(matches) == 0 {
 		return ""

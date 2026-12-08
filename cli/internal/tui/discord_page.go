@@ -21,6 +21,9 @@ import (
 // and the people who may DM it. Bots connect on their own time, so the
 // screen polls while it is open.
 type DiscordPageModel struct {
+	listView
+	pageStatus
+
 	Conn   *daemon.Connection
 	Form   *discordForm
 	Person *discordPersonForm
@@ -45,9 +48,7 @@ type DiscordPageModel struct {
 	Guilds []daemon.DiscordGuild
 	// inner is the open bot's channels or DMs, with its own filter.
 	inner listView
-	listView
-	pageStatus
-	Tab discordTab
+	Tab   discordTab
 	// ticker tells this screen's poll ticks from an earlier one's.
 	ticker int
 	// Mounted reports the extension on globally; its API exists only then.
@@ -129,13 +130,13 @@ func (m *DiscordPageModel) SetSize(width, height int) {
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m DiscordPageModel) Confirming() bool { return m.confirm.Asking() }
+func (m *DiscordPageModel) Confirming() bool { return m.confirm.Asking() }
 
-func (m DiscordPageModel) Init() tea.Cmd {
+func (m *DiscordPageModel) Init() tea.Cmd {
 	return tea.Batch(m.loadCmd(m.Generation, false), m.tick())
 }
 
-func (m DiscordPageModel) tick() tea.Cmd {
+func (m *DiscordPageModel) tick() tea.Cmd {
 	ticker := m.ticker
 	return tea.Tick(discordPoll, func(time.Time) tea.Msg { return discordTickMsg{ticker} })
 }
@@ -143,7 +144,7 @@ func (m DiscordPageModel) tick() tea.Cmd {
 // loadCmd reads the bots, and the open bot's DMs and channels. A quiet
 // load is a background refresh: it keeps the sessions it has and reads the
 // channels again only while they are missing.
-func (m DiscordPageModel) loadCmd(gen int, quiet bool) tea.Cmd {
+func (m *DiscordPageModel) loadCmd(gen int, quiet bool) tea.Cmd {
 	conn, session, open := m.Conn, m.SessionID, m.Open
 	wantGuilds := open != "" && (!quiet || m.Guilds == nil)
 	seq := nextPageGeneration()
@@ -199,21 +200,21 @@ func (m DiscordPageModel) loadCmd(gen int, quiet bool) tea.Cmd {
 }
 
 // reload starts a load the user asked for, which waits for keys.
-func (m DiscordPageModel) reload() (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) reload() (DiscordPageModel, tea.Cmd) {
 	m.Error, m.Notice, m.pollErr = "", "", ""
 	m.Loading, m.Generation = true, nextPageGeneration()
-	return m, m.loadCmd(m.Generation, false)
+	return *m, m.loadCmd(m.Generation, false)
 }
 
 // begin runs one change and reports it with notice; reload reads everything
 // again afterwards. A change that answers with the bot returns it, to show
 // before the reload.
-func (m DiscordPageModel) begin(notice string, reload bool, change func(context.Context, *daemon.Connection) (*daemon.DiscordBot, error)) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) begin(notice string, reload bool, change func(context.Context, *daemon.Connection) (*daemon.DiscordBot, error)) (DiscordPageModel, tea.Cmd) {
 	m.Error, m.Notice, m.pollErr = "", "", ""
 	m.Saving = true
 	m.Generation = nextPageGeneration()
 	conn, gen, form := m.Conn, m.Generation, m.Form
-	return m, func() tea.Msg {
+	return *m, func() tea.Msg {
 		if conn == nil {
 			return discordSavedMsg{Gen: gen, Form: form, Err: errors.New("daemon connection unavailable")}
 		}
@@ -233,19 +234,19 @@ func edited(bot daemon.DiscordBot, err error) (*daemon.DiscordBot, error) {
 // done is a change that answers without the bot, for begin.
 func done(err error) (*daemon.DiscordBot, error) { return nil, err }
 
-func (m DiscordPageModel) Update(msg tea.Msg) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) Update(msg tea.Msg) (DiscordPageModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case discordLoadedMsg:
 		return m.loaded(msg), nil
 	case discordSavedMsg:
 		if msg.Gen != m.Generation {
-			return m, nil
+			return *m, nil
 		}
 		m.Saving = false
 		if msg.Err != nil {
 			m.Error = msg.Err.Error()
 			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
-				return m, nil
+				return *m, nil
 			}
 			if refusedConfiguration(msg.Err) {
 				// Nothing was written: show the bot as it is now, and let the
@@ -259,7 +260,7 @@ func (m DiscordPageModel) Update(msg tea.Msg) (DiscordPageModel, tea.Cmd) {
 			}
 			// What was shown ahead of the daemon may be wrong now.
 			m.Loading, m.Generation = true, nextPageGeneration()
-			return m, m.loadCmd(m.Generation, false)
+			return *m, m.loadCmd(m.Generation, false)
 		}
 		m.Form, m.Person, m.Notice = nil, nil, msg.Notice
 		if msg.Bot != nil {
@@ -269,18 +270,18 @@ func (m DiscordPageModel) Update(msg tea.Msg) (DiscordPageModel, tea.Cmd) {
 			// A channel change is a configuration write and so moves the
 			// bot's ETag: read the bots again quietly, keeping the channels
 			// shown.
-			return m, m.loadCmd(m.Generation, true)
+			return *m, m.loadCmd(m.Generation, true)
 		}
 		m.Loading, m.Generation = true, nextPageGeneration()
-		return m, m.loadCmd(m.Generation, false)
+		return *m, m.loadCmd(m.Generation, false)
 	case discordTickMsg:
 		if msg.ticker != m.ticker {
-			return m, nil
+			return *m, nil
 		}
 		if m.Loading || m.Saving || !m.Loaded || !m.Mounted {
-			return m, m.tick()
+			return *m, m.tick()
 		}
-		return m, tea.Batch(m.tick(), m.loadCmd(m.Generation, true))
+		return *m, tea.Batch(m.tick(), m.loadCmd(m.Generation, true))
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	case tea.PasteMsg:
@@ -292,29 +293,29 @@ func (m DiscordPageModel) Update(msg tea.Msg) (DiscordPageModel, tea.Cmd) {
 		case m.Person != nil:
 			_, cmd = m.Person.update(msg)
 		}
-		return m, cmd
+		return *m, cmd
 	}
-	return m, nil
+	return *m, nil
 }
 
 // loaded takes a load's reply. A background refresh that fails shows its
 // failure until one succeeds; one that succeeds never moves the cursor.
-func (m DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
+func (m *DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
 	if msg.Gen != m.Generation || msg.Quiet && msg.Seq < m.seen {
-		return m
+		return *m
 	}
 	m.seen = max(m.seen, msg.Seq)
 	if msg.Quiet {
 		if msg.Err != nil {
 			m.Error, m.pollErr = msg.Err.Error(), msg.Err.Error()
-			return m
+			return *m
 		}
 		if m.Error != "" && m.Error == m.pollErr {
 			m.Error = ""
 		}
 		m.pollErr = ""
 	} else if !m.settle(msg.Gen, msg.Err, &m.Loading) {
-		return m
+		return *m
 	}
 	m.Loaded = true
 	m.Mounted, m.SessionOff, m.Missing = msg.Mounted, msg.SessionOff, msg.Missing
@@ -328,12 +329,12 @@ func (m DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
 		m.selected = ""
 	}
 	if m.Open == "" {
-		return m
+		return *m
 	}
 	if _, ok := m.bot(m.Open); !ok {
 		// Deleted elsewhere: back to the list.
 		m.Open, m.Guilds, m.GuildsErr = "", nil, ""
-		return m
+		return *m
 	}
 	if msg.DMs != nil {
 		m.DMs = *msg.DMs
@@ -345,7 +346,7 @@ func (m DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
 		m.Guilds, m.GuildsErr = msg.Guilds, ""
 	}
 	m.setInner()
-	return m
+	return *m
 }
 
 // followForm keeps the edit form on the bot's newest configuration. The
@@ -421,7 +422,7 @@ func (m *DiscordPageModel) setInner() {
 	}
 }
 
-func (m DiscordPageModel) bot(id string) (daemon.DiscordBot, bool) {
+func (m *DiscordPageModel) bot(id string) (daemon.DiscordBot, bool) {
 	i := slices.IndexFunc(m.Bots, func(b daemon.DiscordBot) bool { return b.ID == id })
 	if i < 0 {
 		return daemon.DiscordBot{}, false
@@ -430,7 +431,7 @@ func (m DiscordPageModel) bot(id string) (daemon.DiscordBot, bool) {
 }
 
 // current is the bot under the cursor, or the open one.
-func (m DiscordPageModel) current() (daemon.DiscordBot, bool) {
+func (m *DiscordPageModel) current() (daemon.DiscordBot, bool) {
 	if m.Open != "" {
 		return m.bot(m.Open)
 	}
@@ -442,7 +443,7 @@ func (m DiscordPageModel) current() (daemon.DiscordBot, bool) {
 }
 
 // freeSessions are the sessions without a bot, in order, for a new one.
-func (m DiscordPageModel) freeSessions() sessionChoice {
+func (m *DiscordPageModel) freeSessions() sessionChoice {
 	var free []daemon.Session
 	for _, s := range m.Sessions {
 		if !slices.ContainsFunc(m.Bots, func(b daemon.DiscordBot) bool { return b.SessionID == s.ID }) {
@@ -458,7 +459,7 @@ func (m DiscordPageModel) freeSessions() sessionChoice {
 
 // handleKey routes a key to the open part of the screen: a form, the
 // question, the open bot, or the list.
-func (m DiscordPageModel) handleKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) handleKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
 	key := msg.String()
 	switch {
 	case m.Form != nil:
@@ -471,76 +472,76 @@ func (m DiscordPageModel) handleKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 		m.Open, m.Guilds, m.GuildsErr, m.Error, m.Notice = "", nil, "", "", ""
 		m.Generation = nextPageGeneration() // a detail load in flight is stale now
 		m.Loading = false
-		return m, nil
+		return *m, nil
 	case key == "esc" || key == "ctrl+c":
-		return m, func() tea.Msg { return DiscordPageDoneMsg{} }
+		return *m, func() tea.Msg { return DiscordPageDoneMsg{} }
 	case m.Saving || m.Loading:
-		return m, nil
+		return *m, nil
 	case key == "ctrl+r":
 		return m.reload()
 	case !m.Loaded || !m.Mounted:
-		return m, nil
+		return *m, nil
 	case m.Open != "":
 		return m.detailKey(msg)
 	}
 	return m.browseKey(msg)
 }
 
-func (m DiscordPageModel) formKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) formKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
 	if msg.String() == "esc" {
 		m.Form, m.Error = nil, ""
-		return m, nil
+		return *m, nil
 	}
 	if m.Saving {
-		return m, nil
+		return *m, nil
 	}
 	submit, cmd := m.Form.update(msg)
 	if !submit {
-		return m, cmd
+		return *m, cmd
 	}
 	if m.Form.Editing == nil {
 		request, err := m.Form.create()
 		if err != nil {
 			m.Error = err.Error()
-			return m, nil
+			return *m, nil
 		}
 		note := "Added " + request.Name + ". Copy its invite link with ctrl+l, then choose its channels."
 		return m.begin(note, true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
 			return edited(daemon.CreateDiscordBot(ctx, conn, request))
 		})
 	}
-	patch, err := m.Form.patch()
+	patch, changed, err := m.Form.patch()
 	switch {
 	case err != nil:
 		m.Error = err.Error()
-		return m, nil
-	case patch == nil:
+		return *m, nil
+	case !changed:
 		m.Form = nil
 		m.Error, m.Notice = "", "No changes made."
-		return m, nil
+		return *m, nil
 	}
 	id, etag, name, edit := m.Form.Editing.ID, m.Form.Editing.ETag, m.Form.value(discordFieldName), m.editBot
 	return m.begin("Saved "+name+".", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
-		return edited(edit(ctx, conn, id, etag, *patch))
+		return edited(edit(ctx, conn, id, etag, patch))
 	})
 }
 
-func (m DiscordPageModel) personKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) personKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
 	if msg.String() == "esc" {
 		m.Person, m.Error = nil, ""
-		return m, nil
+		return *m, nil
 	}
 	if m.Saving {
-		return m, nil
+		return *m, nil
 	}
 	submit, cmd := m.Person.update(msg)
 	if !submit {
-		return m, cmd
+		return *m, cmd
 	}
 	user, name, err := m.Person.person()
 	if err != nil {
 		m.Error = err.Error()
-		return m, nil
+		return *m, nil
 	}
 	bot := m.Open
 	return m.begin("They can DM the bot now.", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
@@ -551,9 +552,9 @@ func (m DiscordPageModel) personKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 
 // confirmKey runs the change a question asked about on enter; esc cancels and
 // every other key is ignored.
-func (m DiscordPageModel) confirmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) confirmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
 	if !m.confirm.Key(msg) {
-		return m, nil
+		return *m, nil
 	}
 	what, target := m.confirm.What, m.confirm.Target
 	m.confirm.Dismiss()
@@ -561,7 +562,7 @@ func (m DiscordPageModel) confirmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea
 	case "delete":
 		bot, ok := m.bot(target)
 		if !ok {
-			return m, nil
+			return *m, nil
 		}
 		m.Open = ""
 		return m.begin("Deleted "+bot.Name+".", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
@@ -573,10 +574,10 @@ func (m DiscordPageModel) confirmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea
 			return done(daemon.RemoveDiscordDM(ctx, conn, bot, target))
 		})
 	}
-	return m, nil
+	return *m, nil
 }
 
-func (m DiscordPageModel) browseKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) browseKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
 	bot, selected := m.current()
 	switch msg.String() {
 	case "enter":
@@ -587,7 +588,7 @@ func (m DiscordPageModel) browseKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 		choice := m.freeSessions()
 		if len(choice.Sessions) == 0 {
 			m.Error = "Every session already has a bot; delete one or start a new session."
-			return m, nil
+			return *m, nil
 		}
 		m.Error, m.Notice = "", ""
 		m.Form = newDiscordForm(nil, choice)
@@ -611,13 +612,13 @@ func (m DiscordPageModel) browseKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 		}
 	default:
 		cmd := m.update(msg)
-		return m, cmd
+		return *m, cmd
 	}
-	return m, nil
+	return *m, nil
 }
 
 // openBot shows a bot's channels, starting a load of them and its DMs.
-func (m DiscordPageModel) openBot(bot daemon.DiscordBot) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) openBot(bot daemon.DiscordBot) (DiscordPageModel, tea.Cmd) {
 	m.Open, m.Tab = bot.ID, discordChannels
 	m.Guilds, m.GuildsErr, m.DMs = nil, "", daemon.DiscordDMs{}
 	m.inner = newListView("find a channel")
@@ -626,7 +627,7 @@ func (m DiscordPageModel) openBot(bot daemon.DiscordBot) (DiscordPageModel, tea.
 }
 
 // toggleBot turns a bot on or off now; off disconnects it from Discord.
-func (m DiscordPageModel) toggleBot(bot daemon.DiscordBot) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) toggleBot(bot daemon.DiscordBot) (DiscordPageModel, tea.Cmd) {
 	enabled := !bot.Enabled
 	note := bot.Name + " is off; it left Discord and its messages stop."
 	if enabled {
@@ -639,16 +640,16 @@ func (m DiscordPageModel) toggleBot(bot daemon.DiscordBot) (DiscordPageModel, te
 	})
 }
 
-func (m DiscordPageModel) copyInvite(bot daemon.DiscordBot) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) copyInvite(bot daemon.DiscordBot) (DiscordPageModel, tea.Cmd) {
 	if bot.Invite == "" {
 		m.Error, m.Notice = "No invite link yet. It appears after the bot connects with a valid token.", ""
-		return m, nil
+		return *m, nil
 	}
 	m.Error, m.Notice = "", "Invite link copied. Open it in a browser and pick a server."
-	return m, CopyText(bot.Invite)
+	return *m, CopyText(bot.Invite)
 }
 
-func (m DiscordPageModel) detailKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) detailKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
 	bot, _ := m.current()
 	switch msg.String() {
 	case "tab", "shift+tab":
@@ -656,13 +657,13 @@ func (m DiscordPageModel) detailKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 		m.inner = newListView(map[discordTab]string{discordChannels: "find a channel", discordDMs: "find a person"}[m.Tab])
 		m.inner.setSize(m.Width, m.Height)
 		m.setInner()
-		return m, nil
+		return *m, nil
 	case "ctrl+l":
 		return m.copyInvite(bot)
 	case "ctrl+e":
 		m.Error, m.Notice = "", ""
 		m.Form = newDiscordForm(&bot, sessionChoice{Sessions: m.Sessions, Current: m.SessionID})
-		return m, nil
+		return *m, nil
 	}
 	if m.Tab == discordDMs {
 		return m.dmKey(msg)
@@ -672,16 +673,16 @@ func (m DiscordPageModel) detailKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 
 // channelKey changes the highlighted channel at once and in place; the
 // daemon's answer is trusted unless it refuses, which reloads.
-func (m DiscordPageModel) channelKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) channelKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
 	row, ok := m.inner.highlighted()
 	key := msg.String()
 	if !ok || (key != "space" && key != "enter" && key != "ctrl+t") {
 		cmd := m.inner.update(msg)
-		return m, cmd
+		return *m, cmd
 	}
 	guild, channel, found := m.channel(row.key)
 	if !found {
-		return m, nil
+		return *m, nil
 	}
 	if key == "ctrl+t" {
 		channel.MentionsOnly = !channel.MentionsOnly
@@ -700,7 +701,7 @@ func (m DiscordPageModel) channelKey(msg tea.KeyPressMsg) (DiscordPageModel, tea
 	})
 }
 
-func (m DiscordPageModel) dmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
+func (m *DiscordPageModel) dmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
 	row, selected := m.inner.highlighted()
 	kind, user := dmRowKind(row.key)
 	bot := m.Open
@@ -708,7 +709,7 @@ func (m DiscordPageModel) dmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd)
 	case "ctrl+o":
 		m.Error, m.Notice = "", ""
 		m.Person = newDiscordPersonForm()
-		return m, nil
+		return *m, nil
 	case "enter":
 		if selected && kind == "request" {
 			return m.begin("Allowed. Their next DM reaches the session.", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
@@ -716,7 +717,7 @@ func (m DiscordPageModel) dmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd)
 				return done(err)
 			})
 		}
-		return m, nil
+		return *m, nil
 	case "ctrl+x", "ctrl+d":
 		switch {
 		case selected && kind == "request" && msg.String() == "ctrl+x":
@@ -727,14 +728,14 @@ func (m DiscordPageModel) dmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd)
 			m.Error = ""
 			m.confirm.Ask("remove", user, "remove", "They will no longer reach the session by DM. Remove "+row.name+"?")
 		}
-		return m, nil
+		return *m, nil
 	}
 	cmd := m.inner.update(msg)
-	return m, cmd
+	return *m, cmd
 }
 
 // channel finds a listed channel and its server.
-func (m DiscordPageModel) channel(id string) (daemon.DiscordGuild, daemon.DiscordChannel, bool) {
+func (m *DiscordPageModel) channel(id string) (daemon.DiscordGuild, daemon.DiscordChannel, bool) {
 	for _, g := range m.Guilds {
 		if i := slices.IndexFunc(g.Channels, func(c daemon.DiscordChannel) bool { return c.ID == id }); i >= 0 {
 			return g, g.Channels[i], true

@@ -65,9 +65,6 @@ func ProbeServer(ctx context.Context, conn *Connection) (ServerInfo, error) {
 	if conn == nil {
 		return ServerInfo{}, errors.New("not connected to Albedo")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	body, err := requestBytes(ctx, conn, operation{Name: "read server", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewGetServerRequest(base, nil)
 	}, Policy: noRecovery}, responseLimits{successStatus: 200, bodyBytes: 1048576, errorBytes: 65536})

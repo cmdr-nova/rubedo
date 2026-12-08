@@ -60,6 +60,7 @@ type fakeSession struct {
 }
 
 func newFakeDaemon(t *testing.T) *fakeDaemon {
+	t.Helper()
 	return &fakeDaemon{t: t, sessions: map[string]*fakeSession{}}
 }
 
@@ -82,7 +83,9 @@ func (d *fakeDaemon) start() Connector {
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		return
+	}
 }
 
 const fakeServer = `{"instance_id":"instance-a","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1,"context":1,"catalog":1,"acp_attachment":3},"build":null,"digest":null,"extensions":[],"quota":null,"notices":[]}`
@@ -259,7 +262,7 @@ func (d *fakeDaemon) stream(w http.ResponseWriter, r *http.Request, current *fak
 	first := map[string]any{"generation": generation, "cursor": current.sequence, "events": []any{}}
 	d.mu.Unlock()
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.WriteHeader(200)
+	w.WriteHeader(http.StatusOK)
 	testwire.WriteBatch(w, first)
 	w.(http.Flusher).Flush()
 	for {
@@ -487,7 +490,10 @@ func startEditor(t *testing.T, connect Connector) *fakeEditor {
 
 func (e *fakeEditor) write(message map[string]any) {
 	message["jsonrpc"] = "2.0"
-	encoded, _ := json.Marshal(message)
+	encoded, err := json.Marshal(message)
+	if err != nil {
+		e.t.Fatalf("marshal message for adapter: %v", err)
+	}
 	if _, err := e.input.Write(append(encoded, '\n')); err != nil {
 		e.t.Fatalf("write to adapter: %v", err)
 	}

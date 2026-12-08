@@ -31,6 +31,7 @@ const (
 // its refusal shown.
 type configForm struct {
 	form
+
 	// Section is the name of the section the setting belongs to.
 	Section string
 	// Entry is the map entry being edited, or empty when adding one.
@@ -153,7 +154,10 @@ func configObject(entries map[string]string) json.RawMessage {
 	if len(entries) == 0 {
 		return nil
 	}
-	value, _ := json.Marshal(entries)
+	value, err := json.Marshal(entries)
+	if err != nil {
+		return nil
+	}
 	return value
 }
 

@@ -24,6 +24,7 @@ import (
 // before its first connection attempt.
 type mcpForm struct {
 	form
+
 	// Editing names the server being edited; empty for a new server.
 	Editing   string
 	Transport string // "http", "stdio", or "socket"

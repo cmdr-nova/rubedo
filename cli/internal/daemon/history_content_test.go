@@ -59,11 +59,16 @@ func batchedConnection(t *testing.T, content http.HandlerFunc) *Connection {
 // writeBatchPage writes a content page and its optional continuation cursor.
 func writeBatchPage(t *testing.T, w http.ResponseWriter, parts []any, next *string) {
 	t.Helper()
-	var encoded any
+	var nextVal any
 	if next != nil {
-		encoded = *next
+		nextVal = *next
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"parts": parts, "next": encoded})
+	encoded, err := json.Marshal(map[string]any{"parts": parts, "next": nextVal})
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	_, _ = w.Write(append(encoded, '\n'))
 }
 
 func TestHistoryAssistantSpeakerDefaultsAndPreservesNames(t *testing.T) {

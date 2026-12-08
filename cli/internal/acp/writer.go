@@ -85,7 +85,10 @@ func (w *writer) enqueueMessage(value any, barrier bool, chunk *textChunk) (<-ch
 		if last.chunk != nil && last.chunk.sameMessage(*chunk) && last.barrier == nil && len(last.data)+len(data) <= maxCoalescedBytes {
 			combined := *last.chunk
 			combined.Chunk.Content.Text += chunk.Chunk.Content.Text
-			data, _ = json.Marshal(combined.message())
+			data, err = json.Marshal(combined.message())
+			if err != nil {
+				return nil, err
+			}
 			data = append(data, '\n')
 			chunk = &combined
 			addedBytes = len(data) - len(last.data)

@@ -15,10 +15,10 @@ func TestPairDisableReportsStoppedDaemonWithoutStartingIt(t *testing.T) {
 		Application: &app.Service{
 			Connect: func(context.Context) (*daemon.Connection, error) {
 				t.Fatal("pair disable tried to start the daemon")
-				return nil, nil
+				return nil, errors.New("unexpected launch")
 			},
 			Existing: func(context.Context) (*daemon.Connection, error) {
-				return nil, nil
+				return nil, nil //nolint:nilnil // Existing returns (nil, nil) when no daemon is running
 			},
 		},
 	}

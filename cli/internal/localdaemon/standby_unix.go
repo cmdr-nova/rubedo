@@ -111,7 +111,7 @@ func environment(entries []string) map[string]string {
 // would have started with. It reports false, and nothing has started, when no
 // standby answers in time or one refuses. A taken handover reports the
 // daemon's exit on the returned channel.
-func handOver(options LocalOptions, cmd *exec.Cmd, log *os.File) (*net.UnixConn, <-chan error, bool) {
+func handOver(ctx context.Context, options LocalOptions, cmd *exec.Cmd, log *os.File) (*net.UnixConn, <-chan error, bool) {
 	digest := runtimeDigest(options)
 	if digest == "" {
 		return nil, nil, false
@@ -125,11 +125,15 @@ func handOver(options LocalOptions, cmd *exec.Cmd, log *os.File) (*net.UnixConn,
 		return nil, nil, false
 	}
 	dialer := net.Dialer{Timeout: standbySilence}
-	dialed, err := dialer.DialContext(context.Background(), "unix", record.Socket)
+	dialed, err := dialer.DialContext(ctx, "unix", record.Socket)
 	if err != nil {
 		return nil, nil, false
 	}
-	conn := dialed.(*net.UnixConn)
+	conn, ok := dialed.(*net.UnixConn)
+	if !ok {
+		_ = dialed.Close()
+		return nil, nil, false
+	}
 	if !offer(conn, cmd, digest, log) {
 		_ = conn.Close()
 		return nil, nil, false
@@ -143,7 +147,7 @@ func handOver(options LocalOptions, cmd *exec.Cmd, log *os.File) (*net.UnixConn,
 				status = parsed
 			}
 		}
-		exited <- &standbyExit{status: status}
+		exited <- &standbyExitError{status: status}
 	}()
 	return conn, exited, true
 }
@@ -204,8 +208,8 @@ func offer(conn *net.UnixConn, cmd *exec.Cmd, digest string, log *os.File) bool 
 // startStandby starts one detached standby for this build unless one runs.
 // Its stdout and stderr are a pipe it reads itself (fd 3) and relays to the
 // log of whichever daemon it becomes.
-func startStandby(options LocalOptions) {
-	cmd, err := LocalCommand(context.Background(), options)
+func startStandby(ctx context.Context, options LocalOptions) {
+	cmd, err := LocalCommand(context.WithoutCancel(ctx), options)
 	if err != nil {
 		return
 	}

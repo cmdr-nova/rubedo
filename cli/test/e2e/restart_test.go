@@ -140,7 +140,7 @@ func TestClientsFollowTheSessionAcrossADaemonRestart(t *testing.T) {
 	shared := conn(t)
 	client := daemon.NewChatClient(shared, id)
 	prompt1 := "turn before the restart"
-	if _, err := client.Send(context.Background(), prompt1, nil); err != nil {
+	if _, err = client.Send(context.Background(), prompt1, nil); err != nil {
 		t.Fatalf("first send: %v", err)
 	}
 	waitIdle(t, id, profile, 1)

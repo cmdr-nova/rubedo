@@ -114,12 +114,12 @@ func pageDetailBody(detail string, width int) []string {
 }
 
 // hasDetail reports whether any row has a detail, the only case the pane shows.
-func (m PageViewModel) hasDetail() bool {
+func (m *PageViewModel) hasDetail() bool {
 	return m.Doc != nil && slices.ContainsFunc(m.Doc.Rows, func(r PageRow) bool { return r.Detail != "" })
 }
 
 // emptyText is what the list says when it has no rows.
-func (m PageViewModel) emptyText() string {
+func (m *PageViewModel) emptyText() string {
 	switch {
 	case m.Doc != nil:
 		return m.Doc.Empty
@@ -164,11 +164,11 @@ func pageNotice(msg pageActionExecutedMsg) string {
 
 // Page draws the rows beside the highlighted row's detail; a prompt or a
 // question takes the footer, and the filter rests while one is open.
-func (m PageViewModel) Page() terminalui.Page {
+func (m *PageViewModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m PageViewModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *PageViewModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	lv := m.listView
 	lv.Empty = m.emptyText()
@@ -188,7 +188,7 @@ func (m PageViewModel) PageWithFooter(render chrome.FooterRenderer) terminalui.P
 
 // prompt is the line above the keys where an action asks for what it needs,
 // blank while browsing or asking a question.
-func (m PageViewModel) prompt() string {
+func (m *PageViewModel) prompt() string {
 	if m.Mode == modeActions {
 		labels := make([]string, len(m.Doc.Actions))
 		for i, action := range m.Doc.Actions {
@@ -222,7 +222,7 @@ func (m PageViewModel) prompt() string {
 }
 
 // actionTitle is the open action's label and the #id of the row it acts on.
-func (m PageViewModel) actionTitle() string {
+func (m *PageViewModel) actionTitle() string {
 	act := m.CurrentAction
 	if row := m.currentRow(); act.Row && row != nil {
 		if id := rowID(*row); id != "" {
@@ -233,7 +233,7 @@ func (m PageViewModel) actionTitle() string {
 }
 
 // textLead is what a text prompt says before its field.
-func (m PageViewModel) textLead() string {
+func (m *PageViewModel) textLead() string {
 	if m.CurrentAction == nil {
 		return ""
 	}
@@ -243,7 +243,7 @@ func (m PageViewModel) textLead() string {
 
 // footer is the prompt or question above the keys and one status: a failure,
 // a notice, or work in flight.
-func (m PageViewModel) footer(render chrome.FooterRenderer, width int) string {
+func (m *PageViewModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.Mode == modeConfirm {
 		return m.confirm.RenderFooter(render, width, m.Error)
 	}
@@ -257,7 +257,7 @@ func (m PageViewModel) footer(render chrome.FooterRenderer, width int) string {
 
 // status is the footer's state beside the keys; an urgent one takes a row of
 // its own when the keys do not leave room for it.
-func (m PageViewModel) status() (string, bool) {
+func (m *PageViewModel) status() (string, bool) {
 	switch {
 	case m.Error != "":
 		return chrome.DefaultStyles.Error.Render(m.Error), true
@@ -270,7 +270,7 @@ func (m PageViewModel) status() (string, bool) {
 }
 
 // hints is the keys for the mode the page is in, most important first.
-func (m PageViewModel) hints() []chrome.Hint {
+func (m *PageViewModel) hints() []chrome.Hint {
 	switch {
 	case m.Busy:
 		return []chrome.Hint{{Key: "esc", Does: "back"}}
@@ -288,7 +288,7 @@ func (m PageViewModel) hints() []chrome.Hint {
 
 // browseHints lists the first two of the row's chords, the menu that lists
 // them all, the rest of the chords, then refresh, and esc last.
-func (m PageViewModel) browseHints() []chrome.Hint {
+func (m *PageViewModel) browseHints() []chrome.Hint {
 	var hints, chords []chrome.Hint
 	if len(m.rows) > 1 {
 		hints = append(hints, chrome.Hint{Key: chrome.VerticalKeys, Does: "select"})
@@ -307,7 +307,7 @@ func (m PageViewModel) browseHints() []chrome.Hint {
 	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 }
 
-func (m PageViewModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *PageViewModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

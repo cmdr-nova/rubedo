@@ -102,9 +102,6 @@ func (c *Connection) rediscoverEndpoint(ctx context.Context, checkAPI bool) erro
 	if c == nil {
 		return errors.New("not connected to Albedo")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	c.refreshOnce.Do(func() { c.refreshGate = make(chan struct{}, 1) })
 	select {
 	case c.refreshGate <- struct{}{}:

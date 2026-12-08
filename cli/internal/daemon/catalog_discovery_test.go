@@ -57,7 +57,7 @@ func TestLoadedPageUsesDeclaredReadWhenDiscoveryFails(t *testing.T) {
 			_, _ = w.Write([]byte(`{"page":{"title":"Retained page","empty_state":"Empty","rows":[],"glance":null,"actions":[],"summary":""}}`))
 		default:
 			t.Errorf("page guessed a route: %s", r.URL)
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	})
 	page, err := LoadPage(t.Context(), conn, "s", "/links")

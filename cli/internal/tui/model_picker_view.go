@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"albedo/cli/internal/terminalui"
@@ -36,7 +37,7 @@ func (r modelRow) displayName() string {
 	return modelLabel(r.model)
 }
 
-func (m ModelPickerModel) layout(width int) modelColumns {
+func (m *ModelPickerModel) layout(width int) modelColumns {
 	var c modelColumns
 	for _, r := range m.rows {
 		if r.typed {
@@ -73,7 +74,7 @@ func (m ModelPickerModel) layout(width int) modelColumns {
 
 // tag names a listed row's standing: the session's model, or the model the
 // profile opens new sessions with.
-func (m ModelPickerModel) tag(r modelRow) string {
+func (m *ModelPickerModel) tag(r modelRow) string {
 	switch {
 	case r.typed:
 		return ""
@@ -85,11 +86,11 @@ func (m ModelPickerModel) tag(r modelRow) string {
 	return ""
 }
 
-func (m ModelPickerModel) Page() terminalui.Page {
+func (m *ModelPickerModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m ModelPickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *ModelPickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	pick := &terminalui.RowPick{}
 	f := terminalui.Page{
@@ -108,7 +109,7 @@ func (m ModelPickerModel) PageWithFooter(render chrome.FooterRenderer) terminalu
 }
 
 // selection is the session's profile, model and effort for the title.
-func (m ModelPickerModel) selection() string {
+func (m *ModelPickerModel) selection() string {
 	label := m.Model
 	modelDefault := ""
 	for _, model := range m.catalog(m.Profile).models {
@@ -140,7 +141,7 @@ func (m ModelPickerModel) selection() string {
 }
 
 // list renders the rows grouped by profile at exactly width × height.
-func (m ModelPickerModel) list(width, height int, pick *terminalui.RowPick) []string {
+func (m *ModelPickerModel) list(width, height int, pick *terminalui.RowPick) []string {
 	cols := m.layout(width)
 	// Rules and notes are drawn here; a model row only once it shows.
 	type line struct {
@@ -199,7 +200,7 @@ func (m ModelPickerModel) list(width, height int, pick *terminalui.RowPick) []st
 	}, selectedAt, width, height)
 }
 
-func (m ModelPickerModel) row(r modelRow, selected bool, width int, cols modelColumns) string {
+func (m *ModelPickerModel) row(r modelRow, selected bool, width int, cols modelColumns) string {
 	bar, nameStyle := " ", lipgloss.NewStyle()
 	if selected {
 		bar, nameStyle = chrome.SelectBar(), chrome.DefaultStyles.Bold
@@ -261,7 +262,7 @@ func markedCell(s string, hits []int, width int, base lipgloss.Style) string {
 
 // ladder draws a row's effort as squares filling toward the highest level,
 // with arrows on the selected row where there is a level to step to.
-func (m ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) string {
+func (m *ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) string {
 	levels := r.model.Efforts
 	if len(levels) == 0 {
 		return strings.Repeat(" ", cols.cluster())
@@ -309,7 +310,7 @@ func (m ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) s
 }
 
 // facts are what the catalog knows about a row's model, as label and value.
-func (m ModelPickerModel) facts(r modelRow) [][2]string {
+func (m *ModelPickerModel) facts(r modelRow) [][2]string {
 	var facts [][2]string
 	switch label := strings.TrimSpace(r.model.Label); {
 	case label == "" || label == r.model.ID:
@@ -344,7 +345,7 @@ func (m ModelPickerModel) facts(r modelRow) [][2]string {
 
 // compactFact is where a row's model compacts: the window field while it is
 // open, else the saved window.
-func (m ModelPickerModel) compactFact(r modelRow) string {
+func (m *ModelPickerModel) compactFact(r modelRow) string {
 	faint, dot := chrome.DefaultStyles.Faint, chrome.DefaultStyles.Decor.Render(" · ")
 	switch {
 	case m.editing:
@@ -365,7 +366,7 @@ func compactTokensOrEmpty(n int) string {
 	if n%1000 == 0 {
 		return fmt.Sprintf("%dk", n/1000)
 	}
-	return fmt.Sprint(n)
+	return strconv.Itoa(n)
 }
 
 // newWindowField is the details pane's window input.
@@ -389,11 +390,11 @@ func compactTokens(n int) string {
 	case n >= 1000:
 		return fmt.Sprintf("%dk", n/1000)
 	}
-	return fmt.Sprint(n)
+	return strconv.Itoa(n)
 }
 
 // summary is the highlighted row's facts on one line, for narrow screens.
-func (m ModelPickerModel) summary(r modelRow) string {
+func (m *ModelPickerModel) summary(r modelRow) string {
 	if m.editing {
 		return "compact  " + m.edit.View()
 	}
@@ -423,7 +424,7 @@ func (m ModelPickerModel) summary(r modelRow) string {
 }
 
 // details renders the highlighted row's pane at exactly width × height.
-func (m ModelPickerModel) details(width, height int) []string {
+func (m *ModelPickerModel) details(width, height int) []string {
 	inner := max(1, width-2)
 	r, ok := m.highlighted()
 	if !ok {
@@ -500,7 +501,7 @@ func (m ModelPickerModel) details(width, height int) []string {
 	return paneBox(lines, inner, width, height)
 }
 
-func (m ModelPickerModel) footer(render chrome.FooterRenderer, width int) string {
+func (m *ModelPickerModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.confirm.Asking() {
 		return m.confirm.RenderFooter(render, width, m.Error)
 	}
@@ -564,7 +565,7 @@ func counted(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-func (m ModelPickerModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *ModelPickerModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

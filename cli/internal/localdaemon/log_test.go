@@ -16,39 +16,35 @@ import (
 )
 
 func TestSmallLogsKeepTheirBytesAndInode(t *testing.T) {
-	property.Check(t, func(t *rapid.T) {
-		home, err := os.MkdirTemp("", "daemon-log-small-*")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = os.RemoveAll(home) }()
+	property.Check(t, func(rt *rapid.T) {
+		home := t.TempDir()
 		path := filepath.Join(home, "daemon.log")
-		data := rapid.SliceOfN(rapid.Byte(), 0, 1024).Draw(t, "log")
-		if err = os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatal(err)
+		data := rapid.SliceOfN(rapid.Byte(), 0, 1024).Draw(rt, "log")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			rt.Fatal(err)
 		}
 		before, err := os.Stat(path)
 		if err != nil {
-			t.Fatal(err)
+			rt.Fatal(err)
 		}
 		opened, err := openDaemonLog(home)
 		if err != nil {
-			t.Fatal(err)
+			rt.Fatal(err)
 		}
 		_ = opened.Close()
 		after, err := os.Stat(path)
 		if err != nil {
-			t.Fatal(err)
+			rt.Fatal(err)
 		}
 		kept, err := os.ReadFile(path) //nolint:gosec // G304: test temp dir path
 		if err != nil {
-			t.Fatal(err)
+			rt.Fatal(err)
 		}
 		if string(data) != string(kept) || !os.SameFile(before, after) {
-			t.Fatal("small log was rotated")
+			rt.Fatal("small log was rotated")
 		}
 		if _, err := os.Stat(path + ".1"); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("small log created an archive: %v", err)
+			rt.Fatalf("small log created an archive: %v", err)
 		}
 	})
 }

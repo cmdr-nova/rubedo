@@ -19,6 +19,7 @@ type ReloadRequest struct{ Target string }
 
 type SessionReloadResult struct {
 	protocol.ReloadResult
+
 	Personas *PersonaReloadResult
 }
 type (
@@ -57,30 +58,37 @@ func (r SessionReloadResult) Message() string {
 	if r.Personas != nil {
 		return r.Personas.Message()
 	}
-	message := "Reload completed."
+	var message strings.Builder
+	base := "Reload completed."
 	if r.Session != nil {
 		if r.Session.State != "applied" {
-			message = "Session reload " + r.Session.State + "."
+			base = "Session reload " + r.Session.State + "."
 		}
 		if r.Session.RestartRequired {
-			message += " Kernel restart required."
+			base += " Kernel restart required."
 		}
 		if r.Session.Failure != nil {
-			message = r.Session.Failure.Detail
+			base = r.Session.Failure.Detail
 		}
+	}
+	message.WriteString(base)
+	if r.Session != nil {
 		for _, warning := range r.Session.Warnings {
-			message += " " + warning.Detail
+			message.WriteByte(' ')
+			message.WriteString(warning.Detail)
 		}
 	}
 	for _, model := range r.Models {
 		if model.Failure != nil {
-			message += " " + model.Failure.Detail
+			message.WriteByte(' ')
+			message.WriteString(model.Failure.Detail)
 		}
 	}
 	if r.CachePolicy != nil && r.CachePolicy.Failure != nil {
-		message += " Cache policy reload failed: " + r.CachePolicy.Failure.Detail
+		message.WriteString(" Cache policy reload failed: ")
+		message.WriteString(r.CachePolicy.Failure.Detail)
 	}
-	return message
+	return message.String()
 }
 
 func UpgradeKernel(ctx context.Context, conn *Connection, id string) (KernelUpgradeResult, error) {
@@ -139,7 +147,10 @@ func CompactSessionWithToken(ctx context.Context, conn *Connection, id, strategy
 	defer cancel()
 	key := compactionClient{id, token}
 	entry, _ := conn.compactions.LoadOrStore(key, &pendingCompaction{})
-	pending := entry.(*pendingCompaction)
+	pending, ok := entry.(*pendingCompaction)
+	if !ok {
+		return CompactionResult{}, errors.New("invalid pending compaction state")
+	}
 	if !pending.mu.TryLock() {
 		return CompactionResult{}, errors.New("compaction is already being observed")
 	}

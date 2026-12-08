@@ -2,6 +2,7 @@ package testwire
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,9 +46,15 @@ func (contract *Contract) Dereference(value map[string]any) map[string]any {
 	if reference, ok := value["$ref"].(string); ok {
 		var current any = contract.Document
 		for part := range strings.SplitSeq(strings.TrimPrefix(reference, "#/"), "/") {
-			current = current.(map[string]any)[strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")]
+			node, ok := current.(map[string]any)
+			if !ok {
+				return value
+			}
+			current = node[strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")]
 		}
-		return current.(map[string]any)
+		if resolved, ok := current.(map[string]any); ok {
+			return resolved
+		}
 	}
 	return value
 }
@@ -58,10 +65,12 @@ func schemaReferences(value any) any {
 		result := make(map[string]any, len(value))
 		for key, child := range value {
 			if key == "$ref" {
-				result[key] = strings.Replace(child.(string), "#/components/schemas/", "#/$defs/", 1)
-			} else {
-				result[key] = schemaReferences(child)
+				if ref, ok := child.(string); ok {
+					result[key] = strings.Replace(ref, "#/components/schemas/", "#/$defs/", 1)
+					continue
+				}
 			}
+			result[key] = schemaReferences(child)
 		}
 		return result
 	case []any:
@@ -120,21 +129,25 @@ func (contract *Contract) Validate(schema map[string]any, value any) error {
 	contract.mu.Lock()
 	resolved := contract.schemas[key]
 	if resolved == nil {
-		root := schemaReferences(schema).(map[string]any)
-		if needed := contract.reachableDefs(root); len(needed) > 0 {
-			root["$defs"] = needed
-		}
-		root["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-		encoded, err = json.Marshal(root)
-		var parsed jsonschema.Schema
-		if err == nil {
-			err = json.Unmarshal(encoded, &parsed)
-		}
-		if err == nil {
-			resolved, err = parsed.Resolve(nil)
-		}
-		if err == nil {
-			contract.schemas[key] = resolved
+		root, ok := schemaReferences(schema).(map[string]any)
+		if !ok {
+			err = errors.New("resolved schema is not an object")
+		} else {
+			if needed := contract.reachableDefs(root); len(needed) > 0 {
+				root["$defs"] = needed
+			}
+			root["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+			encoded, err = json.Marshal(root)
+			var parsed jsonschema.Schema
+			if err == nil {
+				err = json.Unmarshal(encoded, &parsed)
+			}
+			if err == nil {
+				resolved, err = parsed.Resolve(nil)
+			}
+			if err == nil {
+				contract.schemas[key] = resolved
+			}
 		}
 	}
 	contract.mu.Unlock()

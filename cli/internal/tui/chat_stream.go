@@ -18,7 +18,7 @@ func (m *ChatModel) clearAction() {
 	m.ThoughtProgressText = ""
 }
 
-func (m ChatModel) latestProgress() *daemon.ToolProgress {
+func (m *ChatModel) latestProgress() *daemon.ToolProgress {
 	if len(m.progressOrder) == 0 {
 		return nil
 	}
@@ -26,7 +26,7 @@ func (m ChatModel) latestProgress() *daemon.ToolProgress {
 }
 
 // Prose and thoughts occupy the action slot without discarding live calls.
-func (m ChatModel) toolLabel() string {
+func (m *ChatModel) toolLabel() string {
 	if m.transcript.activeKind != StreamKindNone || m.ThoughtProgressText != "" {
 		return ""
 	}
@@ -36,7 +36,7 @@ func (m ChatModel) toolLabel() string {
 	return m.settledToolLabel
 }
 
-func (m ChatModel) liveActionLabel(progress *daemon.ToolProgress) string {
+func (m *ChatModel) liveActionLabel(progress *daemon.ToolProgress) string {
 	if progress.Name == "python" && progress.Phase == "running" {
 		switch commands := m.runningJobCommands(); len(commands) {
 		case 0:
@@ -52,7 +52,7 @@ func (m ChatModel) liveActionLabel(progress *daemon.ToolProgress) string {
 // runningJobCommands is every live command job's command, oldest first. It
 // names jobs inside their grace too, because the action row shows the work a
 // running cell is doing, not background work.
-func (m ChatModel) runningJobCommands() []string {
+func (m *ChatModel) runningJobCommands() []string {
 	var commands []string
 	for _, job := range startOrder(m.Status.RunningJobs) {
 		if job.Kind == "cell" {
@@ -67,7 +67,7 @@ func (m ChatModel) runningJobCommands() []string {
 
 // agedJobCommands is the idle status line's list: the top-level jobs past
 // their grace, oldest first, matching the count it sits beside.
-func (m ChatModel) agedJobCommands() []string {
+func (m *ChatModel) agedJobCommands() []string {
 	aged := m.agedJobs()
 	var commands []string
 	for _, job := range aged {

@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -17,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -89,7 +89,7 @@ func refuseOrigins(t *testing.T, server *Server, host string, origins map[string
 func TestLaunchKeyBecomesCookieAndUnlocksTheAPI(t *testing.T) {
 	var forwarded *http.Request
 	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		forwarded = r.Clone(context.Background())
+		forwarded = r.Clone(r.Context())
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -562,7 +562,7 @@ func TestTheShellRevalidatesByItsBytesAndAssetsAreImmutable(t *testing.T) {
 				if method == http.MethodHead {
 					body = ""
 				}
-				if response.Code != http.StatusOK || response.Body.String() != body || response.Header().Get("Content-Length") != fmt.Sprint(len(served)) || response.Header().Get("ETag") == first.Header().Get("ETag") {
+				if response.Code != http.StatusOK || response.Body.String() != body || response.Header().Get("Content-Length") != strconv.Itoa(len(served)) || response.Header().Get("ETag") == first.Header().Get("ETag") {
 					t.Fatalf("%s of a changed page with %s: %d %q %v", method, etag, response.Code, response.Body.String(), response.Header())
 				}
 			}
@@ -591,7 +591,7 @@ func TestMissingBuildNamesTheFix(t *testing.T) {
 func TestArtifactFrameBoundary(t *testing.T) {
 	var got *http.Request
 	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		got = r.Clone(context.Background())
+		got = r.Clone(r.Context())
 		w.Header().Set("Content-Type", "text/html")
 		// A copy from the daemon must not stand beside the frame's own.
 		w.Header().Set("Access-Control-Allow-Origin", "https://elsewhere")
@@ -831,7 +831,7 @@ func readMessageLimit(t *testing.T) messageGuardLimit {
 func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 	forwarded := make(chan *http.Request, 1)
 	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		forwarded <- r.Clone(context.Background())
+		forwarded <- r.Clone(r.Context())
 		connection, buffered, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			t.Error(err)
@@ -857,10 +857,10 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = connection.Close() }()
-	if err := connection.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+	if err = connection.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	call, err := http.NewRequestWithContext(t.Context(), http.MethodGet, proxy.URL+"/api/events", nil)
+	call, err := http.NewRequestWithContext(t.Context(), http.MethodGet, proxy.URL+"/api/events", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -872,7 +872,7 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 	call.Header.Set("Upgrade", "websocket")
 	call.Header.Set("Sec-WebSocket-Version", "13")
 	call.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-	if err := call.Write(connection); err != nil {
+	if err = call.Write(connection); err != nil {
 		t.Fatal(err)
 	}
 	reader := bufio.NewReader(connection)

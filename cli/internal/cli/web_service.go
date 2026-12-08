@@ -29,7 +29,7 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 	if err := prepareManagedWebOptions(cmd, service, &options, save, installed); err != nil {
 		return err
 	}
-	restart, err := managedWebNeedsRestart(service, save, rotate)
+	restart, err := managedWebNeedsRestart(ctx, service, save, rotate)
 	if err != nil {
 		return err
 	}
@@ -94,7 +94,7 @@ func prepareManagedWebOptions(cmd *cobra.Command, service loginservice.WebUnit, 
 // managedWebNeedsRestart reports whether the managed service should restart.
 // A keyless gateway does not hold the key, so a new link alone needs no
 // restart. The stored key is revoked either way.
-func managedWebNeedsRestart(service loginservice.WebUnit, save, rotate bool) (bool, error) {
+func managedWebNeedsRestart(ctx context.Context, service loginservice.WebUnit, save, rotate bool) (bool, error) {
 	if !rotate || save {
 		return save || rotate, nil
 	}
@@ -102,7 +102,7 @@ func managedWebNeedsRestart(service loginservice.WebUnit, save, rotate bool) (bo
 	if err != nil {
 		return false, err
 	}
-	if manifest, err := webui.ReadManifest(webui.ManifestPath()); err == nil && webui.ManifestAlive(manifest) {
+	if manifest, err := webui.ReadManifest(webui.ManifestPath()); err == nil && webui.ManifestAliveContext(ctx, manifest) {
 		if err := provenKeyless(manifest); err != nil {
 			return false, err
 		}
@@ -119,7 +119,7 @@ func checkManagedWebUpgrade(cmd *cobra.Command, service loginservice.WebUnit, in
 		return false
 	}
 	manifest, err := webui.ReadManifest(webui.ManifestPath())
-	if err != nil || !webui.ManifestAlive(manifest) {
+	if err != nil || !webui.ManifestAliveContext(cmd.Context(), manifest) {
 		return false
 	}
 	switch {
@@ -147,8 +147,8 @@ func saveManagedWebAllow(ctx context.Context, conn *daemon.Connection, service l
 		if err := service.Remove(ctx); err != nil {
 			return false, err
 		}
-	} else if manifest, readErr := webui.ReadManifest(webui.ManifestPath()); !installed && readErr == nil && webui.ManifestAlive(manifest) {
-		if exited, stopErr := stopGateway(manifest); !exited {
+	} else if manifest, readErr := webui.ReadManifest(webui.ManifestPath()); !installed && readErr == nil && webui.ManifestAliveContext(ctx, manifest) {
+		if exited, stopErr := stopGateway(ctx, manifest); !exited {
 			return false, stopErr
 		}
 	}
@@ -197,7 +197,7 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	alive := err == nil && webui.ManifestAlive(manifest)
+	alive := err == nil && webui.ManifestAliveContext(cmd.Context(), manifest)
 	if alive && !stop && (!rotate || manifest.NoAuth) {
 		// A keyless gateway does not hold the key; revoke it without a restart.
 		if rotate {
@@ -219,7 +219,7 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 			if !alive || pid != manifest.PID {
 				return fmt.Errorf("%s has no matching ready gateway", unit.Name())
 			}
-			if exited, stopErr := stopGateway(manifest); !exited {
+			if exited, stopErr := stopGateway(cmd.Context(), manifest); !exited {
 				return stopErr
 			}
 		}
@@ -256,7 +256,7 @@ func waitWebManifest(parent context.Context) (webui.Manifest, error) {
 	var manifest webui.Manifest
 	for {
 		manifest, err = webui.ReadManifest(webui.ManifestPath())
-		if err == nil && webui.ManifestAlive(manifest) {
+		if err == nil && webui.ManifestAliveContext(ctx, manifest) {
 			return manifest, nil
 		}
 		select {

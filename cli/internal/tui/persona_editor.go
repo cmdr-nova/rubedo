@@ -17,11 +17,12 @@ import (
 // It survives editor/save failures and quitting; only save or explicit discard removes it.
 type personaEditorProcess struct {
 	editorProcess
+
 	text, path string
 	read       bool
 }
 
-func (m PersonasPageModel) editorCmd() tea.Cmd {
+func (m *PersonasPageModel) editorCmd() tea.Cmd {
 	args, err := splitCommand(cmp.Or(os.Getenv("EDITOR"), os.Getenv("VISUAL"), "nano"))
 	if err != nil || len(args) == 0 || args[0] == "" {
 		gen, path := m.Generation, m.Draft.Path

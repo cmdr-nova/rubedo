@@ -12,7 +12,7 @@ import (
 func GetArtifact(ctx context.Context, conn *Connection, id string) (protocol.ArtifactDetail, error) {
 	var result protocol.ArtifactDetail
 	err := executeRead(ctx, conn, operation{Name: "read artifact", BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
-		return protocol.NewGetArtifactRequest(base, protocol.ArtifactID(id))
+		return protocol.NewGetArtifactRequest(base, id)
 	}, Policy: readRecovery}, func(data []byte) error {
 		return decodeRequired(data, &result)
 	})

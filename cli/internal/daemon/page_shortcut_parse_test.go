@@ -55,10 +55,13 @@ func TestPageShortcutKeepsItsItemAndMultiwordText(t *testing.T) {
 			text = strings.Join(rapid.SliceOfN(rapid.StringMatching(`[a-zé]{1,6}`), 1, 4).Draw(t, "words"), " ")
 			parts = append(parts, text)
 		}
-		line := space.Draw(t, "leading")
+		var lineBuilder strings.Builder
+		lineBuilder.WriteString(space.Draw(t, "leading"))
 		for _, part := range parts {
-			line += part + space.Draw(t, "gap")
+			lineBuilder.WriteString(part)
+			lineBuilder.WriteString(space.Draw(t, "gap"))
 		}
+		line := lineBuilder.String()
 		got, err := parsePageShortcut(command, line)
 		if err != nil {
 			t.Fatalf("refused %s %q: %v", command, line, err)

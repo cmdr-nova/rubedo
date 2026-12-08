@@ -21,13 +21,14 @@ import (
 // is never shown; a new one replaces it.
 type discordForm struct {
 	form
+	sessionChoice
+
 	// Editing is the bot the draft is based on, whose ETag a save sends and
 	// against which a field counts as edited; nil for a new bot.
 	Editing *daemon.DiscordBot
 	// Conflicts are the edited fields another client also changed, which the
 	// form keeps as typed after a refused save moved it onto the bot.
 	Conflicts []string
-	sessionChoice
 	// rebase moves this form onto the bot as the next load reads it, after
 	// the daemon refused its save made against an older copy.
 	rebase bool
@@ -135,16 +136,16 @@ func (f *discordForm) create() (daemon.DiscordBotCreate, error) {
 	return daemon.DiscordBotCreate{SessionID: f.Chosen, Name: name, Token: token, OwnerID: owner}, nil
 }
 
-// patch is what the form changes on the bot; nil when nothing changed.
-func (f *discordForm) patch() (*daemon.DiscordBotPatch, error) {
+// patch is what the form changes on the bot; changed is false when nothing changed.
+func (f *discordForm) patch() (daemon.DiscordBotPatch, bool, error) {
 	name, token, owner := f.value(discordFieldName), f.value(discordFieldToken), f.value(discordFieldOwner)
 	switch {
 	case !validDiscordName(name):
-		return nil, errors.New("name: 1–64 characters")
+		return daemon.DiscordBotPatch{}, false, errors.New("name: 1–64 characters")
 	case token != "" && !discordToken.MatchString(token):
-		return nil, errors.New("token: three parts joined by dots, or blank to keep the stored one")
+		return daemon.DiscordBotPatch{}, false, errors.New("token: three parts joined by dots, or blank to keep the stored one")
 	case !discordUserID.MatchString(owner):
-		return nil, errors.New("your Discord user ID: 17–20 digits")
+		return daemon.DiscordBotPatch{}, false, errors.New("your Discord user ID: 17–20 digits")
 	}
 	// Only the edited fields: one left as it was never replaces a change
 	// another client made to it.
@@ -160,9 +161,9 @@ func (f *discordForm) patch() (*daemon.DiscordBotPatch, error) {
 		patch.OwnerID, changed = protocol.SetPatch(owner), true
 	}
 	if !changed {
-		return nil, nil
+		return daemon.DiscordBotPatch{}, false, nil
 	}
-	return &patch, nil
+	return patch, true, nil
 }
 
 // view is the form's rows, with the focused field's help under it; its keys

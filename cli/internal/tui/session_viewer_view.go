@@ -283,7 +283,7 @@ func (m *SessionViewer) floatPopup(base string, items []daemon.FilterSuggestion,
 }
 
 // brandName is the title's brand: the archive says so.
-func (m SessionViewer) brandName() string {
+func (m *SessionViewer) brandName() string {
 	if m.ArchiveView {
 		return "albedo  archive"
 	}
@@ -291,7 +291,7 @@ func (m SessionViewer) brandName() string {
 }
 
 // footer is the keys and the status, or the question while one is asked.
-func (m SessionViewer) footer(render chrome.FooterRenderer, width int, now time.Time) string {
+func (m *SessionViewer) footer(render chrome.FooterRenderer, width int, now time.Time) string {
 	if m.confirm.Asking() {
 		return m.confirm.RenderFooter(render, width, "")
 	}
@@ -299,7 +299,7 @@ func (m SessionViewer) footer(render chrome.FooterRenderer, width int, now time.
 	return render(width, m.hints(), status, urgent)
 }
 
-func (m SessionViewer) footerStatus(now time.Time) (string, bool) {
+func (m *SessionViewer) footerStatus(now time.Time) (string, bool) {
 	status, urgent := m.counts(now), false
 	switch {
 	case m.notice != "":
@@ -310,7 +310,7 @@ func (m SessionViewer) footerStatus(now time.Time) (string, bool) {
 	return status, urgent
 }
 
-func (m SessionViewer) rowActions() []chrome.Hint {
+func (m *SessionViewer) rowActions() []chrome.Hint {
 	actions := []chrome.Hint{{Key: "ctrl+r", Does: "rename"}}
 	item, _ := m.Highlighted()
 	if !m.ArchiveView {
@@ -332,7 +332,7 @@ func (m SessionViewer) rowActions() []chrome.Hint {
 }
 
 // hints are the keys for the list, the archive, or a rename in progress.
-func (m SessionViewer) hints() []chrome.Hint {
+func (m *SessionViewer) hints() []chrome.Hint {
 	switch {
 	case m.rename.Active():
 		return append(chrome.RenameHints(), chrome.Hint{Does: "blank restores title"})
@@ -356,7 +356,7 @@ func (m SessionViewer) hints() []chrome.Hint {
 }
 
 // counts is how many sessions the list holds, and how many of them today.
-func (m SessionViewer) counts(now time.Time) string {
+func (m *SessionViewer) counts(now time.Time) string {
 	count, today := len(m.order), 0
 	if m.ArchiveView {
 		count = len(m.archivedIDs)
@@ -529,7 +529,7 @@ func drawFrom(n int, line func(int) string, start, width, height int) []string {
 	return out
 }
 
-func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected bool, width int, cols svColumns, now time.Time) string {
+func (m *SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected bool, width int, cols svColumns, now time.Time) string {
 	// A row being renamed drops the selection surface and takes the prompt's
 	// color, so it reads as a place to type rather than a highlight.
 	editing := m.rename.ID == item.ID
@@ -600,7 +600,7 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 	return fill(line)
 }
 
-func (m SessionViewer) actionRow(item PickerItem, bar string, titleStyle lipgloss.Style, st func(lipgloss.Style) lipgloss.Style, width int, cols svColumns) string {
+func (m *SessionViewer) actionRow(item PickerItem, bar string, titleStyle lipgloss.Style, st func(lipgloss.Style) lipgloss.Style, width int, cols svColumns) string {
 	glyph, hint, fg := "✦ ", "in "+sessionText(filepath.Base(m.Workspace)), chrome.DefaultStyles.You
 	switch item.ID {
 	case "settings":
@@ -651,7 +651,7 @@ func paneBox(lines []string, inner, width, height int) []string {
 
 // preview renders the highlighted row's pane at exactly width × height: the
 // session's title and metadata over its latest turns, newest at the bottom.
-func (m SessionViewer) preview(width, height int, now time.Time) []string {
+func (m *SessionViewer) preview(width, height int, now time.Time) []string {
 	inner := max(1, width-2)
 	item, ok := m.Highlighted()
 	s, isSession := m.session(item.ID)
@@ -701,7 +701,7 @@ func (m SessionViewer) preview(width, height int, now time.Time) []string {
 }
 
 // actionPreview is a centred splash for the New session and Accounts rows.
-func (m SessionViewer) actionPreview(item PickerItem, inner, height int) []string {
+func (m *SessionViewer) actionPreview(item PickerItem, inner, height int) []string {
 	var lines []string
 	switch item.ID {
 	case "new":
@@ -730,7 +730,7 @@ func (m SessionViewer) actionPreview(item PickerItem, inner, height int) []strin
 }
 
 // transcript is the tail of the session's conversation in at most height lines.
-func (m SessionViewer) transcript(s daemon.Session, width, height int) []string {
+func (m *SessionViewer) transcript(s daemon.Session, width, height int) []string {
 	if height <= 0 {
 		return nil
 	}
@@ -834,7 +834,7 @@ func svWrap(text string, width, maxLines int) []string {
 	return lines
 }
 
-func (m SessionViewer) Keys(width int, render chrome.FooterRenderer) string {
+func (m *SessionViewer) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

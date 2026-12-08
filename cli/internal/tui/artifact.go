@@ -43,7 +43,7 @@ func artifactRow(activity daemon.ToolActivity, width int) string {
 // openArtifactAction opens or copies the version a row names. The first
 // version's row names none, so it uses the address that follows the newest,
 // and a tab reloads itself as the agent revises the page.
-func (m ChatModel) openArtifactAction(key string, copyURL bool) tea.Cmd {
+func (m *ChatModel) openArtifactAction(key string, copyURL bool) tea.Cmd {
 	id, versionText, ok := strings.Cut(key, ".")
 	version, err := strconv.ParseInt(versionText, 10, 64)
 	if !ok || id == "" || err != nil || version < 1 || m.artifactConn == nil {
@@ -89,6 +89,7 @@ func openArtifactCmd(conn *daemon.Connection, openBrowser func(string), id strin
 
 func findOrStartWeb(ctx context.Context) (string, error) {
 	path := webui.ManifestPath()
+	//nolint:contextcheck // webui.ManifestAlive probes with its own 250ms HTTP client timeout and takes no context
 	if manifest, err := webui.ReadManifest(path); err == nil && webui.ManifestAlive(manifest) {
 		return manifest.URL, nil
 	}
@@ -118,7 +119,7 @@ func launchWeb(ctx context.Context, executable, path string, extra ...string) (s
 		return "", fmt.Errorf("cannot start albedo web: %w", err)
 	}
 	//nolint:gosec // G204: executable is the resolved albedo web binary.
-	command := exec.CommandContext(context.Background(), executable, append([]string{"--no-open"}, extra...)...)
+	command := exec.CommandContext(context.WithoutCancel(ctx), executable, append([]string{"--no-open"}, extra...)...)
 	command.Stdout, command.Stderr, command.Env = log, log, os.Environ()
 	component.Detach(command)
 	if err := command.Start(); err != nil {
@@ -140,6 +141,7 @@ func launchWeb(ctx context.Context, executable, path string, extra ...string) (s
 			}
 			exited = nil // it started its background server and left
 		case <-ticker.C:
+			//nolint:contextcheck // webui.ManifestAlive probes with its own 250ms HTTP client timeout and takes no context
 			if manifest, err := webui.ReadManifest(path); err == nil && webui.ManifestAlive(manifest) {
 				return manifest.URL, nil
 			}

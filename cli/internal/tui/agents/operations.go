@@ -15,7 +15,7 @@ import (
 )
 
 // below counts the agents under id.
-func (m Model) below(id string) int {
+func (m *Model) below(id string) int {
 	count := 0
 	for _, n := range m.nodes {
 		for p := n.parent; p != ""; {
@@ -32,7 +32,7 @@ func (m Model) below(id string) int {
 	return count
 }
 
-func (m Model) deleteCmd(id string) tea.Cmd {
+func (m *Model) deleteCmd(id string) tea.Cmd {
 	conn, gen, name := m.Conn, m.viewGen, m.label(id, "")
 	condition := daemon.SessionCondition{}
 	if n := m.nodes[id]; n != nil {
@@ -87,7 +87,7 @@ func agentOperationTick(id string, gen int) tea.Cmd {
 	return tea.Tick(300*time.Millisecond, func(time.Time) tea.Msg { return agentsOperationPollMsg{ID: id, Gen: gen} })
 }
 
-func (m Model) resolveAgentOperation(pending agentPendingOperation) tea.Cmd {
+func (m *Model) resolveAgentOperation(pending agentPendingOperation) tea.Cmd {
 	conn, gen := m.Conn, m.viewGen
 	return func() tea.Msg {
 		result := OperationResultMsg{Gen: gen, Action: pending.Action, Handle: pending.Handle, Draft: pending.Draft, Recovery: true, Notice: "Confirmed: " + pending.Action}
@@ -119,10 +119,10 @@ func (m *Model) askDelete(id string) {
 	m.confirm.Ask("delete", id, "delete", "Their transcripts and work will also be deleted. Delete "+what+"?")
 }
 
-func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	s, empty := msg.String(), m.input.Value() == ""
 	if m.rename.Active() {
-		return m, m.rename.Key(msg)
+		return m.rename.Key(msg)
 	}
 	if m.confirm.Asking() {
 		return m.confirmKey(msg)
@@ -134,54 +134,54 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if f := m.folds[m.selected]; f != nil && empty && (s == "enter" || s == "right" && !f.open || s == "left" && f.open) {
 		m.expanded[f.parent] = !f.open
 		m.layout()
-		return m, m.hold()
+		return m.hold()
 	}
 	return m.dispatchKey(msg, s, empty)
 }
 
-func (m Model) confirmKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+func (m *Model) confirmKey(msg tea.KeyPressMsg) tea.Cmd {
 	id := m.confirm.Target
 	if m.confirm.Key(msg) {
 		m.confirm.Dismiss()
 		m.say("deleting " + m.label(id, "") + "…")
-		return m, m.deleteCmd(id)
+		return m.deleteCmd(id)
 	}
 	if !m.confirm.Asking() {
 		m.say("kept")
 	}
-	return m, nil
+	return nil
 }
 
-func (m Model) dispatchKey(msg tea.KeyPressMsg, s string, empty bool) (Model, tea.Cmd) {
+func (m *Model) dispatchKey(msg tea.KeyPressMsg, s string, empty bool) tea.Cmd {
 	switch {
 	case s == "ctrl+f":
-		return m, m.openFind()
+		return m.openFind()
 	case s == "ctrl+l":
-		return m, m.restartStream()
+		return m.restartStream()
 	case s == "ctrl+r":
 		m.openSelectedRename()
-		return m, nil
+		return nil
 	case s == "ctrl+x":
 		m.requestSelectedDelete()
-		return m, nil
+		return nil
 	case s == "esc" || s == "ctrl+c" || s == "ctrl+o":
 		if !empty && s == "esc" {
 			m.input.SetValue("")
-			return m, nil
+			return nil
 		}
-		return m, func() tea.Msg { return DoneMsg{} }
+		return func() tea.Msg { return DoneMsg{} }
 	case s == "tab" || (empty && (s == "right" || s == "down")):
 		m.cycle(1)
-		return m, tea.Batch(m.hold(), m.seedCmd())
+		return tea.Batch(m.hold(), m.seedCmd())
 	case s == "shift+tab" || (empty && (s == "left" || s == "up")):
 		m.cycle(-1)
-		return m, tea.Batch(m.hold(), m.seedCmd())
+		return tea.Batch(m.hold(), m.seedCmd())
 	case s == "enter":
 		return m.submitKey()
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	return m, cmd
+	return cmd
 }
 
 func (m *Model) openSelectedRename() {
@@ -203,13 +203,13 @@ func (m *Model) requestSelectedDelete() {
 	}
 }
 
-func (m Model) submitKey() (Model, tea.Cmd) {
+func (m *Model) submitKey() tea.Cmd {
 	n := m.nodes[m.selected]
 	if n == nil {
 		if m.folds[m.selected] != nil {
 			m.say("pick one of the closed agents to message it; enter with no message shows them")
 		}
-		return m, nil
+		return nil
 	}
 	text := strings.TrimSpace(m.input.Value())
 	if text == "" {
@@ -217,14 +217,14 @@ func (m Model) submitKey() (Model, tea.Cmd) {
 			n.session = daemon.Session{ID: n.id, Title: n.name, Model: n.model}
 		}
 		sess := n.session
-		return m, func() tea.Msg { return AttachMsg{Session: sess} }
+		return func() tea.Msg { return AttachMsg{Session: sess} }
 	}
 	m.input.SetValue("")
 	if rest, ok := strings.CutPrefix(text, "/spawn "); ok {
 		name, task, _ := strings.Cut(strings.TrimSpace(rest), " ")
-		return m, m.spawnCmd(n.id, name, strings.TrimSpace(task))
+		return m.spawnCmd(n.id, name, strings.TrimSpace(task))
 	}
-	return m, m.sendCmd(n.id, text)
+	return m.sendCmd(n.id, text)
 }
 
 // renameBlank is what an agent is called once its given name is cleared.

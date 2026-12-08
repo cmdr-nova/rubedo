@@ -83,7 +83,7 @@ func (t *tally) addAll(keys []string) {
 }
 
 // counted labels each key, marking repeats: `go test ×4`.
-func (t tally) counted() []string {
+func (t *tally) counted() []string {
 	labels := make([]string, len(t.keys))
 	for i, key := range t.keys {
 		labels[i] = key
@@ -342,7 +342,10 @@ func (r TranscriptRenderer) summary(b burst, width int, n namer) string {
 	// shorten the longest list first; once each shows one item, the lists
 	// become counts, what was read before what was edited
 	room := width - ansi.StringWidth(tail)
-	for ansi.StringWidth(line()) > room && shorten(clauses) {
+	for ansi.StringWidth(line()) > room {
+		if !shorten(clauses) {
+			break
+		}
 	}
 	return fit(chrome.DefaultStyles.Faint.Render(line()), tail, width)
 }

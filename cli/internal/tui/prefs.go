@@ -97,11 +97,19 @@ func savePrefs(p terminalPrefs) error {
 	}
 	delete(fields, "modelNames")
 	if p.Names != namesIDs {
-		fields["modelNames"], _ = json.Marshal(p.Names.String())
+		raw, err := json.Marshal(p.Names.String())
+		if err != nil {
+			return err
+		}
+		fields["modelNames"] = raw
 	}
 	delete(fields, "sessionFilter")
 	if p.SessionFilter != nil {
-		fields["sessionFilter"], _ = json.Marshal(*p.SessionFilter)
+		raw, err := json.Marshal(*p.SessionFilter)
+		if err != nil {
+			return err
+		}
+		fields["sessionFilter"] = raw
 	}
 	data, err := json.MarshalIndent(fields, "", "  ")
 	if err != nil {

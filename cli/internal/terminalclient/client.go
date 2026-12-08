@@ -151,8 +151,8 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return c, nil
 	}
 	if c.keysOpen {
-		if model, cmd, handled := c.updateShortcutMenu(msg); handled {
-			return model, cmd
+		if model, menuCmd, handled := c.updateShortcutMenu(msg); handled {
+			return model, menuCmd
 		}
 	}
 	host := c.visible()
@@ -168,8 +168,8 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		host.detailOffset = 0
 	}
 	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft {
-		if model, cmd, handled := c.handleLeftClick(host, click); handled {
-			return model, cmd
+		if model, clickCmd, handled := c.handleLeftClick(host, click); handled {
+			return model, clickCmd
 		}
 	}
 	before := c.visible()
@@ -262,8 +262,8 @@ func (c *Client) updateShortcutMenu(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return c, nil, true
 	case tea.MouseClickMsg:
 		if v.Button == tea.MouseLeft {
-			label, col, close := c.shortcutMenu().Hit(v.X, v.Y)
-			if close {
+			label, col, dismiss := c.shortcutMenu().Hit(v.X, v.Y)
+			if dismiss {
 				c.keysOpen = false
 			}
 			if label != "" {

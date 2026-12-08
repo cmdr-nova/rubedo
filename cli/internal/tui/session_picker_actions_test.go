@@ -49,11 +49,15 @@ func (f *pickerActionsDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		testwire.WriteProblem(w, http.StatusNotFound, "session_not_found", id)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/configuration"):
 		w.Header().Set("ETag", f.etag(id))
-		_ = json.NewEncoder(w).Encode(config)
+		if err := json.NewEncoder(w).Encode(config); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	case r.Method == http.MethodGet:
 		session := testwire.Session(id, testwire.GenerationA, 0)
 		session["configuration_resource"] = map[string]any{"url": "/sessions/" + id + "/configuration", "etag": f.etag(id), "value": config}
-		_ = json.NewEncoder(w).Encode(session)
+		if err := json.NewEncoder(w).Encode(session); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	case r.Header.Get("If-Match") != f.etag(id):
 		testwire.WriteProblem(w, http.StatusPreconditionFailed, "precondition_failed", "stale validator")
 	case r.Method == http.MethodPatch:
@@ -66,11 +70,15 @@ func (f *pickerActionsDaemon) serve(w http.ResponseWriter, r *http.Request) {
 			maps.Copy(config["preferences"].(map[string]any), preferences)
 		}
 		f.revision[id]++
-		_ = json.NewEncoder(w).Encode(map[string]any{"resource": map[string]any{"url": "/sessions/" + id + "/configuration", "etag": f.etag(id), "value": config}, "application": map[string]any{"desired_revision": "desired-b", "loaded_revision": nil, "needs_reload": false}})
+		if err := json.NewEncoder(w).Encode(map[string]any{"resource": map[string]any{"url": "/sessions/" + id + "/configuration", "etag": f.etag(id), "value": config}, "application": map[string]any{"desired_revision": "desired-b", "loaded_revision": nil, "needs_reload": false}}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	case r.Method == http.MethodDelete:
 		delete(f.configs, id)
 		f.deleted = append(f.deleted, id)
-		_ = json.NewEncoder(w).Encode(map[string]any{"state": "complete", "deleted_count": 1, "remaining_count": 0, "deleted_ids": []string{id}, "remaining": []any{}, "truncated": false})
+		if err := json.NewEncoder(w).Encode(map[string]any{"state": "complete", "deleted_count": 1, "remaining_count": 0, "deleted_ids": []string{id}, "remaining": []any{}, "truncated": false}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	default:
 		testwire.WriteProblem(w, http.StatusMethodNotAllowed, "method_not_allowed", r.Method)
 	}
@@ -167,8 +175,8 @@ func TestSessionPickerChangesListedSessionsWithoutValidators(t *testing.T) {
 
 	pick("pinned")
 	ctrl('s')
-	if pinned := fake.config("pinned")["preferences"].(map[string]any)["pinned"]; pinned != true {
-		t.Fatalf("ctrl+s did not pin the listed session: %v", pinned)
+	if pinned, ok := fake.config("pinned")["preferences"].(map[string]any)["pinned"].(bool); !ok || !pinned {
+		t.Fatalf("ctrl+s did not pin the listed session: %v", fake.config("pinned")["preferences"].(map[string]any)["pinned"])
 	}
 	if s, _ := listedSession("pinned"); !s.Pinned {
 		t.Fatal("the picker did not show the pin")
@@ -189,8 +197,8 @@ func TestSessionPickerChangesListedSessionsWithoutValidators(t *testing.T) {
 
 	pick("archived")
 	ctrl('a')
-	if archived := fake.config("archived")["preferences"].(map[string]any)["archived"]; archived != true {
-		t.Fatalf("ctrl+a did not archive the listed session: %v", archived)
+	if archived, ok := fake.config("archived")["preferences"].(map[string]any)["archived"].(bool); !ok || !archived {
+		t.Fatalf("ctrl+a did not archive the listed session: %v", fake.config("archived")["preferences"].(map[string]any)["archived"])
 	}
 	if slices.ContainsFunc(app.SessionPicker.Filtered, func(it PickerItem) bool { return it.ID == "archived" }) {
 		t.Fatal("the archived session is still listed")

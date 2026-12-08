@@ -51,9 +51,10 @@ func (p CleanupPlan) Options() CleanupOptions {
 }
 
 type CleanupResult struct {
-	VacuumSkipped bool
-	Vacuumed      bool
-	Before, After int64
+	VacuumSkipped bool  `json:"VacuumSkipped"`
+	Vacuumed      bool  `json:"Vacuumed"`
+	Before        int64 `json:"Before"`
+	After         int64 `json:"After"`
 }
 
 var storageID = regexp.MustCompile(`^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$`)
@@ -68,7 +69,7 @@ func (s *Service) PlanCleanup(ctx context.Context, options CleanupOptions) (Clea
 	if err != nil {
 		return plan, err
 	}
-	if err := s.validateCleanupPlan(options, preview); err != nil {
+	if err = s.validateCleanupPlan(options, preview); err != nil {
 		return plan, err
 	}
 	plan = CleanupPlan{preview: preview, options: options, home: s.Home, files: make(map[string]os.FileInfo)}

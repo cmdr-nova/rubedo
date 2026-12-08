@@ -16,11 +16,11 @@ import (
 
 // Page draws the list beside the highlighted hook's detail. The form and the
 // secret shown once take the list's place, and a question takes the footer.
-func (m WebhooksPageModel) Page() terminalui.Page {
+func (m *WebhooksPageModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m WebhooksPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *WebhooksPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	frame := m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/webhooks"), chrome.DefaultStyles.Faint.Render("agent access "+onOff(m.AgentManagement)), m.footer(render, max(1, m.Width)))
 	switch {
 	case m.Reveal != nil:
@@ -36,7 +36,7 @@ func (m WebhooksPageModel) PageWithFooter(render chrome.FooterRenderer) terminal
 
 // guide stands in for the list while there is nothing to list: loading, a
 // failed load, the extension off, or no hooks yet.
-func (m WebhooksPageModel) guide(width int) []string {
+func (m *WebhooksPageModel) guide(width int) []string {
 	faint := chrome.DefaultStyles.Faint.Render
 	switch {
 	case m.Loading && !m.Loaded:
@@ -64,7 +64,7 @@ func (m WebhooksPageModel) guide(width int) []string {
 
 // footer is the keys for what is open and one status: a failure, a notice,
 // work in flight, or what the hooks are doing.
-func (m WebhooksPageModel) footer(render chrome.FooterRenderer, width int) string {
+func (m *WebhooksPageModel) footer(render chrome.FooterRenderer, width int) string {
 	switch {
 	case m.Reveal != nil:
 		status, urgent := m.status()
@@ -80,7 +80,7 @@ func (m WebhooksPageModel) footer(render chrome.FooterRenderer, width int) strin
 
 // status is the footer's state beside the keys. An urgent status takes a row
 // of its own when the keys do not leave room for it.
-func (m WebhooksPageModel) status() (string, bool) {
+func (m *WebhooksPageModel) status() (string, bool) {
 	switch {
 	case m.Error != "":
 		return chrome.DefaultStyles.Error.Render(m.Error), true
@@ -98,7 +98,7 @@ func (m WebhooksPageModel) status() (string, bool) {
 
 // browseHints keeps the main hook action and session agent access visible
 // first, then the hook's own actions.
-func (m WebhooksPageModel) browseHints() []chrome.Hint {
+func (m *WebhooksPageModel) browseHints() []chrome.Hint {
 	if !m.Loaded {
 		return []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}
 	}
@@ -115,7 +115,7 @@ func (m WebhooksPageModel) browseHints() []chrome.Hint {
 }
 
 // formFooter is the form's keys, with a failure or the save in flight above them.
-func (m WebhooksPageModel) formFooter(render chrome.FooterRenderer, width int) string {
+func (m *WebhooksPageModel) formFooter(render chrome.FooterRenderer, width int) string {
 	line := m.Form.footer(render, width)
 	switch {
 	case m.Error != "":
@@ -131,14 +131,14 @@ func (m WebhooksPageModel) formFooter(render chrome.FooterRenderer, width int) s
 }
 
 // formRows is the form in the list's place, scrolled to keep its focused field in view.
-func (m WebhooksPageModel) formRows(width, height int, pick *terminalui.RowPick) []string {
+func (m *WebhooksPageModel) formRows(width, height int, pick *terminalui.RowPick) []string {
 	pick.Offset = -max(0, 1+m.Form.Focus-height+1)
 	return inset(scrolled(m.Form.view(width-1, pick), 1+m.Form.Focus, height))
 }
 
 // revealRows is the generated secret, shown once, in the list's place. Its
 // session and warning sit on rows of their own so a narrow terminal keeps them.
-func (m WebhooksPageModel) revealRows(_, _ int) []string {
+func (m *WebhooksPageModel) revealRows(_, _ int) []string {
 	r := m.Reveal
 	return inset([]string{
 		chrome.DefaultStyles.Bold.Render("signing secret for " + r.Hook),
@@ -155,7 +155,7 @@ const intakeStopped = "webhooks stopped listening · restart the daemon"
 
 // entry is how a hook reads in the list: its state in front, its URL under
 // its name, and the deliveries waiting for its session at the edge.
-func (m WebhooksPageModel) entry(hook webhookEntry) listEntry {
+func (m *WebhooksPageModel) entry(hook webhookEntry) listEntry {
 	lead, tag := chrome.DefaultStyles.Faint.Render("off"), ""
 	if hook.Enabled {
 		lead = chrome.DefaultStyles.Success.Render("on")
@@ -178,7 +178,7 @@ func (m WebhooksPageModel) entry(hook webhookEntry) listEntry {
 
 // details is the pane: the url first, so a short stacked pane keeps it, then
 // the session it wakes, how deliveries are signed, and what is waiting.
-func (m WebhooksPageModel) details(hook webhookEntry, width int) []string {
+func (m *WebhooksPageModel) details(hook webhookEntry, width int) []string {
 	state := "off (404)"
 	if hook.Enabled {
 		state = "on"
@@ -208,7 +208,7 @@ func scrolled(lines []string, at, rows int) []string {
 	return lines[start:min(len(lines), start+rows)]
 }
 
-func (m WebhooksPageModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *WebhooksPageModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

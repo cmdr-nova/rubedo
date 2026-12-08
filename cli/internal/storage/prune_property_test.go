@@ -1,11 +1,11 @@
 package storage
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,7 +100,7 @@ func TestPruneListsExactlyTheEligibleFiles(t *testing.T) {
 				if file.old {
 					oldKernels = append(oldKernels, path)
 				}
-			case file.dir == "backups" && (bytes.HasPrefix([]byte(file.name), []byte("albedo-before-breaking-")) || bytes.HasPrefix([]byte(file.name), []byte("albedo-before-image-store-"))) && filepath.Ext(file.name) == ".sqlite":
+			case file.dir == "backups" && (strings.HasPrefix(file.name, "albedo-before-breaking-") || strings.HasPrefix(file.name, "albedo-before-image-store-")) && filepath.Ext(file.name) == ".sqlite":
 				if file.old {
 					oldBackups = append(oldBackups, path)
 				} else {

@@ -102,6 +102,7 @@ func ExecuteComponent(ctx context.Context, command func(Dependencies) *cobra.Com
 // Cobra's help callback cannot return an error. Remember write failures so Execute can.
 type checkedWriter struct {
 	io.Writer
+
 	err error
 	mu  sync.Mutex
 }
@@ -268,6 +269,7 @@ func open(cmd *cobra.Command, deps Dependencies, options app.OpenOptions) error 
 	}{id, prepared.Sessions}, false)
 }
 
+//nolint:forbidigo // writeJSON is a JSON serialization boundary wrapping json.Marshal
 func writeJSON(writer io.Writer, value any, indent bool) error {
 	var data []byte
 	var err error
@@ -303,7 +305,7 @@ func newOpen(deps Dependencies) *cobra.Command {
 // parseCyberAccess validates before any connection or session side effect.
 func parseCyberAccess(cmd *cobra.Command, raw string) (*string, error) {
 	if !cmd.Flags().Changed("cyber-access") {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil *string means --cyber-access was not passed (distinct from "" for standard)
 	}
 	switch raw {
 	case "standard":
@@ -459,7 +461,7 @@ func newDaemon(deps Dependencies) *cobra.Command {
 			return deps.Lifecycle.Serve(cmd.Context())
 		}
 		if kernels && !stop {
-			return fmt.Errorf("--kernels goes with --stop")
+			return errors.New("--kernels goes with --stop")
 		}
 		if stop && deps.Lifecycle != nil {
 			return deps.Lifecycle.Stop(cmd.Context(), kernels)

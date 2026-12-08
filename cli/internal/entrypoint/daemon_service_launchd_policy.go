@@ -55,10 +55,10 @@ func launchdExit(job *loginservice.LaunchdObservation) string {
 	return ""
 }
 
-func launchdPartial(unit loginservice.DaemonUnit, verb string, cause error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func launchdPartial(ctx context.Context, unit loginservice.DaemonUnit, verb string, cause error) error {
+	observeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	after, err := unit.Observe(ctx)
+	after, err := unit.Observe(observeCtx)
 	state := "unknown"
 	if err == nil && after.Launchd != nil {
 		state = "unloaded"
@@ -128,18 +128,18 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 			err = view.Unit.Kickstart(ctx)
 		}
 		if err != nil {
-			return nil, launchdPartial(view.Unit, verb, err)
+			return nil, launchdPartial(ctx, view.Unit, verb, err)
 		}
 	case localdaemon.ServiceRetrying, localdaemon.ServiceTransition:
 	case localdaemon.NoService, localdaemon.StandaloneBeside:
-		return nil, &localdaemon.ServicePolicyChanged{}
+		return nil, &localdaemon.ServicePolicyChangedError{}
 	case localdaemon.ManagedService, localdaemon.UnsafeService, localdaemon.UnknownService:
 		return nil, view.MutationError()
 	}
 	submitted := view.Class == localdaemon.ServiceIdle || view.Class == localdaemon.UnloadedService
 	connection, readyErr := connector.awaitLaunchd(ctx, view.Observation, submitted, mark)
 	if readyErr != nil && submitted {
-		return nil, launchdPartial(view.Unit, "service start", readyErr)
+		return nil, launchdPartial(ctx, view.Unit, "service start", readyErr)
 	}
 	return connection, readyErr
 }
@@ -148,7 +148,7 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 // never reaches exec, it re-registers a CLI-owned agent once and waits again.
 func (connector *connector) awaitLaunchd(ctx context.Context, initial loginservice.Observation, submitted bool, mark localdaemon.LogStart) (*daemon.Connection, error) {
 	connection, err := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, initial, submitted, mark)
-	stuck, ok := errors.AsType[*localdaemon.LaunchdSpawnStuck](err)
+	stuck, ok := errors.AsType[*localdaemon.LaunchdSpawnStuckError](err)
 	if !ok {
 		return connection, err
 	}
@@ -159,7 +159,7 @@ func (connector *connector) awaitLaunchd(ctx context.Context, initial loginservi
 // exec and bootstraps it again from its unchanged file. The caller holds the
 // launcher lock. No daemon runs under a spawn that has not reached exec, so
 // the bootout ends no work.
-func (connector *connector) reregisterLaunchd(ctx context.Context, stuck *localdaemon.LaunchdSpawnStuck) (*daemon.Connection, error) {
+func (connector *connector) reregisterLaunchd(ctx context.Context, stuck *localdaemon.LaunchdSpawnStuckError) (*daemon.Connection, error) {
 	home := connector.options.HomeDir
 	view, err := localdaemon.ObserveService(ctx, home)
 	if err != nil {
@@ -171,14 +171,14 @@ func (connector *connector) reregisterLaunchd(ctx context.Context, stuck *locald
 	}
 	_, _ = fmt.Fprintf(connector.term.Err, "daemon service %s: spawn stuck before exec (pid %d); registering it again\n", view.Unit.Name(), stuck.PID)
 	if err = view.Unit.Bootout(ctx); err != nil {
-		return nil, launchdPartial(view.Unit, "bootout", err)
+		return nil, launchdPartial(ctx, view.Unit, "bootout", err)
 	}
 	wait, stop := context.WithTimeout(ctx, 50*time.Second)
 	defer stop()
 	var unloaded loginservice.Observation
 	for {
 		if unloaded, err = view.Unit.Observe(wait); err != nil {
-			return nil, launchdPartial(view.Unit, "bootout", err)
+			return nil, launchdPartial(ctx, view.Unit, "bootout", err)
 		}
 		if unloaded.Problem != "" || unloaded.File != loginservice.OwnedFile || unloaded.Launchd == nil || !unchangedLaunchdFile(view) {
 			return nil, errors.New("service or file changed after bootout; file retained")
@@ -187,7 +187,7 @@ func (connector *connector) reregisterLaunchd(ctx context.Context, stuck *locald
 			break
 		}
 		if err = launchdPoll(wait); err != nil {
-			return nil, launchdPartial(view.Unit, "bootout", err)
+			return nil, launchdPartial(ctx, view.Unit, "bootout", err)
 		}
 	}
 	if localdaemon.HomeHeld(home) {
@@ -195,11 +195,11 @@ func (connector *connector) reregisterLaunchd(ctx context.Context, stuck *locald
 	}
 	mark := localdaemon.MarkLogStart(home)
 	if err = view.Unit.Bootstrap(ctx); err != nil {
-		return nil, launchdPartial(view.Unit, "bootstrap", err)
+		return nil, launchdPartial(ctx, view.Unit, "bootstrap", err)
 	}
 	connection, err := localdaemon.AwaitLaunchd(ctx, home, unloaded, true, mark)
 	if err != nil {
-		return nil, launchdPartial(view.Unit, "bootstrap", err)
+		return nil, launchdPartial(ctx, view.Unit, "bootstrap", err)
 	}
 	return connection, nil
 }
@@ -405,12 +405,12 @@ func (connector *connector) publishLaunchdInstall(ctx context.Context, view loca
 	}
 	if !bytes.Equal(data, view.Observation.Data) {
 		if _, err = view.Unit.Publish(data); err != nil {
-			return localdaemon.ServiceView{}, launchdPartial(view.Unit, "publication", err)
+			return localdaemon.ServiceView{}, launchdPartial(ctx, view.Unit, "publication", err)
 		}
 	}
 	after, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
 	if err != nil {
-		return localdaemon.ServiceView{}, launchdPartial(view.Unit, "publication", err)
+		return localdaemon.ServiceView{}, launchdPartial(ctx, view.Unit, "publication", err)
 	}
 	if after.Observation.File != loginservice.OwnedFile || !bytes.Equal(after.Observation.Data, data) {
 		return localdaemon.ServiceView{}, errors.New("file changed after publication; left in place")
@@ -444,11 +444,11 @@ func (connector *connector) bootstrapLaunchdInstall(ctx context.Context, after l
 	}
 	mark := localdaemon.MarkLogStart(connector.options.HomeDir)
 	if err := after.Unit.Bootstrap(ctx); err != nil {
-		return "", launchdPartial(after.Unit, "bootstrap", err)
+		return "", launchdPartial(ctx, after.Unit, "bootstrap", err)
 	}
 	connection, err := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, after.Observation, true, mark)
 	if err != nil {
-		return "", launchdPartial(after.Unit, "bootstrap", err)
+		return "", launchdPartial(ctx, after.Unit, "bootstrap", err)
 	}
 	connection.HTTPClient().CloseIdleConnections()
 	return "installed " + after.Unit.Name() + "; starts at login or through albedo", nil
@@ -527,14 +527,14 @@ func bootoutLaunchdOwned(ctx context.Context, unit loginservice.DaemonUnit, orig
 	}
 	deadline := time.Now().Add(50 * time.Second)
 	if err = unit.Bootout(ctx); err != nil {
-		return launchdPartial(unit, "bootout", err)
+		return launchdPartial(ctx, unit, "bootout", err)
 	}
 	wait, stop := context.WithDeadline(ctx, deadline)
 	defer stop()
 	for {
 		after, observeErr := unit.Observe(wait)
 		if observeErr != nil {
-			return launchdPartial(unit, "bootout", observeErr)
+			return launchdPartial(ctx, unit, "bootout", observeErr)
 		}
 		if !launchdOwnedSafe(after) || !unit.Unchanged(original.Info, original.Data) {
 			return errors.New("service or file changed after bootout; file retained")
@@ -543,7 +543,7 @@ func bootoutLaunchdOwned(ctx context.Context, unit loginservice.DaemonUnit, orig
 			return nil
 		}
 		if err = launchdPoll(wait); err != nil {
-			return launchdPartial(unit, "bootout", err)
+			return launchdPartial(ctx, unit, "bootout", err)
 		}
 	}
 }
@@ -630,14 +630,14 @@ func (connector *connector) stopRemovedLaunchdDaemon(ctx context.Context, origin
 func bootoutRemovedLaunchd(ctx context.Context, unit loginservice.DaemonUnit) (string, error) {
 	deadline := time.Now().Add(50 * time.Second)
 	if err := unit.Bootout(ctx); err != nil {
-		return "", launchdPartial(unit, "bootout", err)
+		return "", launchdPartial(ctx, unit, "bootout", err)
 	}
 	wait, stop := context.WithDeadline(ctx, deadline)
 	defer stop()
 	for {
 		after, observeErr := unit.Observe(wait)
 		if observeErr != nil {
-			return "", launchdPartial(unit, "bootout", observeErr)
+			return "", launchdPartial(ctx, unit, "bootout", observeErr)
 		}
 		if after.File != loginservice.AbsentFile {
 			return "", errors.New("a service file appeared after bootout; left in place")
@@ -649,7 +649,7 @@ func bootoutRemovedLaunchd(ctx context.Context, unit loginservice.DaemonUnit) (s
 			return "", errors.New("service changed after bootout; no further mutation performed")
 		}
 		if err := launchdPoll(wait); err != nil {
-			return "", launchdPartial(unit, "bootout", err)
+			return "", launchdPartial(ctx, unit, "bootout", err)
 		}
 	}
 }

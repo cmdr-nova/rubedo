@@ -49,7 +49,10 @@ func (f *fakeFolders) List(_ context.Context, p string) (daemon.FolderList, erro
 	}
 	return daemon.FolderList{}, errors.New("no such folder")
 }
+
+//nolint:nilnil // nil repo with nil error represents a folder outside any repository
 func (f *fakeFolders) Repo(_ context.Context, _ string) (*daemon.Repo, error) { return nil, nil }
+
 func (f *fakeFolders) Preview(_ context.Context, p string) (daemon.FolderPreview, error) {
 	return daemon.FolderPreview{Path: p}, nil
 }

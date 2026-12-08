@@ -43,7 +43,7 @@ func (m *ChatModel) attaching(note string, failed bool) {
 // movedRows is the banner above a moved session's composer: where it went,
 // the key that opens it there, and the last attach's failure. A session
 // whose move waits in its checklist says so, and enter reopens it.
-func (m ChatModel) movedRows(width int) []string {
+func (m *ChatModel) movedRows(width int) []string {
 	var where, keys string
 	switch {
 	case m.moved != nil:

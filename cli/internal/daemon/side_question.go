@@ -59,11 +59,11 @@ func decodeSideQuestion(data []byte) (SideQuestion, error) {
 func AskSideQuestion(ctx context.Context, conn *Connection, session, id, question string) (SideQuestion, error) {
 	var result SideQuestion
 	err := executeMutation(ctx, conn, operation{Capability: "side_questions", Name: "ask side question", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewPutSideQuestionRequestWithBody(base, protocol.ID(session), protocol.UUIDv7(id), "application/json", body)
+		return protocol.NewPutSideQuestionRequestWithBody(base, session, id, "application/json", body)
 	}, Body: protocol.SideQuestionRequest{Question: question}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
 		var err error
 		result, err = decodeSideQuestion(data)
-		if err == nil && (string(result.ID) != id || result.Question != question) {
+		if err == nil && (result.ID != id || result.Question != question) {
 			return fieldError("side question identity")
 		}
 		return err
@@ -74,11 +74,11 @@ func AskSideQuestion(ctx context.Context, conn *Connection, session, id, questio
 func CancelSideQuestion(ctx context.Context, conn *Connection, session, id string) (SideQuestion, error) {
 	var result SideQuestion
 	err := executeMutation(ctx, conn, operation{Capability: "side_questions", Name: "cancel side question", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewCancelSideQuestionRequestWithBody(base, protocol.ID(session), protocol.UUIDv7(id), "application/json", body)
+		return protocol.NewCancelSideQuestionRequestWithBody(base, session, id, "application/json", body)
 	}, Body: protocol.EmptyRequest{}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
 		var err error
 		result, err = decodeSideQuestion(data)
-		if err == nil && string(result.ID) != id {
+		if err == nil && result.ID != id {
 			return fieldError("side question identity")
 		}
 		return err

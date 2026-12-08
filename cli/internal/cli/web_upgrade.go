@@ -68,7 +68,7 @@ var startWebGateway = func(ctx context.Context, launch gatewayLaunch) error {
 	}
 	return startExecutable(ctx, launch.Executable, launch.Args, env, filepath.Join(config.HomeDir(), "web.log"), func(pid int) bool {
 		manifest, _ := webui.ReadManifest(webui.ManifestPath())
-		return manifest.PID == pid && webui.ManifestAlive(manifest)
+		return manifest.PID == pid && webui.ManifestAliveContext(ctx, manifest)
 	})
 }
 
@@ -85,7 +85,7 @@ func prepareGateway(recorded *webui.Manifest, options webui.Options, projectRoot
 	if err != nil {
 		return gatewayLaunch{}, fmt.Errorf("cannot find albedo-web: %w", err)
 	}
-	if info, err := os.Stat(executable); err != nil || info.IsDir() {
+	if info, statErr := os.Stat(executable); statErr != nil || info.IsDir() {
 		return gatewayLaunch{}, fmt.Errorf("cannot find albedo-web at %s", executable)
 	}
 	dist, err := selectWebDist(recorded, projectRoot)
@@ -281,7 +281,7 @@ func replacementOptions(recorded webui.Manifest) webui.Options {
 // writes the recorded gateway back as one to restore, so the next albedo web
 // starts it with its options, and says that the gateway is down.
 func replaceDetached(ctx context.Context, recorded webui.Manifest, launch gatewayLaunch) error {
-	if exited, err := stopGateway(recorded); !exited {
+	if exited, err := stopGateway(ctx, recorded); !exited {
 		return err
 	}
 	_, err := startReplacement(ctx, recorded, launch)
@@ -407,7 +407,7 @@ func ReplaceStaleWeb(ctx context.Context, projectRoot string) (bool, error) {
 	}
 	defer func() { _ = lock.Close() }()
 	manifest, err := webui.ReadManifest(webui.ManifestPath())
-	if err != nil || !webui.ManifestAlive(manifest) || !staleGateway(manifest, detachedWebDist(manifest, projectRoot)) {
+	if err != nil || !webui.ManifestAliveContext(ctx, manifest) || !staleGateway(manifest, detachedWebDist(manifest, projectRoot)) {
 		return false, nil
 	}
 	unit, err := loginservice.FindWebForControl(ctx, config.HomeDir())

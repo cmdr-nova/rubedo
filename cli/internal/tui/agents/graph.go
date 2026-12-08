@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -315,7 +316,7 @@ func (m *Model) step() {
 
 // moving is whether the next frame can differ from this one: running agents
 // pulse, and packets, heat, floats, flashes, and notices play out.
-func (m Model) moving() bool {
+func (m *Model) moving() bool {
 	if len(m.packets) > 0 || len(m.heat) > 0 || len(m.floats) > 0 || m.noticeT > 0 {
 		return true
 	}
@@ -331,7 +332,7 @@ func compactCount(n int) string {
 	if n >= 1000 {
 		return fmt.Sprintf("%.1fk", float64(n)/1000)
 	}
-	return fmt.Sprintf("%d", n)
+	return strconv.Itoa(n)
 }
 
 // compactBytes is a byte count with its unit: 340B, 12.3kB, 1.5MB.

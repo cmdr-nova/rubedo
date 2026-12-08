@@ -50,7 +50,12 @@ func (fake *creationReceiptFake) serve(w http.ResponseWriter, r *http.Request) {
 				submitted[key] = nil
 			}
 		}
-		stored, _ = json.Marshal(submitted)
+		var err error
+		stored, err = json.Marshal(submitted)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		fake.created[id] = stored
 		if !fake.dropped {
 			fake.dropped = true
@@ -79,7 +84,9 @@ func (fake *creationReceiptFake) serve(w http.ResponseWriter, r *http.Request) {
 	session["workspace"] = submitted["workspace"]
 	session["creation"] = map[string]any{"submitted": stored, "resolved": map[string]any{"workspace": submitted["workspace"], "provider_profile": nil, "model": nil, "effort": nil}}
 	w.Header().Set("ETag", `"revision-a"`)
-	_ = json.NewEncoder(w).Encode(session)
+	if err := json.NewEncoder(w).Encode(session); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 // A creation whose outcome is uncertain is recovered after the user has

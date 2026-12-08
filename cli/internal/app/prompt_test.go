@@ -55,10 +55,10 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 	submitted := make(chan string, 1)
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
 			id := strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/")
 			submitted <- id
-			w.WriteHeader(202)
+			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(testwire.Input("test", id, "message", "pending"))
 		case r.URL.Path == "/sessions/test" || r.URL.Path == "/sessions/test/events":
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -78,7 +78,7 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 			<-r.Context().Done()
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL)
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer server.Close()
@@ -94,10 +94,10 @@ func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 	submitted, cancelled := make(chan string, 1), make(chan struct{})
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
 			id := strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/")
 			submitted <- id
-			w.WriteHeader(202)
+			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(testwire.Input("test", id, "message", "pending"))
 		case r.URL.Path == "/sessions/test" || r.URL.Path == "/sessions/test/events":
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -112,13 +112,13 @@ func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 1, "events": []any{blocked}})
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
-		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/cancel"):
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cancel"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/"), "/cancel")
 			_ = json.NewEncoder(w).Encode(map[string]any{"input": testwire.Input("test", id, "message", "committed"), "result": "cancelled"})
 			close(cancelled)
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL)
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer server.Close()
@@ -147,12 +147,12 @@ func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 					testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
 					w.(http.Flusher).Flush()
 					<-r.Context().Done()
-				case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
+				case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
 					id := strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/")
-					w.WriteHeader(202)
+					w.WriteHeader(http.StatusAccepted)
 					_ = json.NewEncoder(w).Encode(testwire.Input("test", id, "message", "pending"))
 					close(submitted)
-				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/cancel"):
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cancel"):
 					if r.Context().Err() != nil {
 						t.Error("cleanup reused cancelled context")
 					}
@@ -165,7 +165,7 @@ func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 					close(cancelled)
 				default:
 					t.Errorf("unexpected operation %s %s", r.Method, r.URL)
-					w.WriteHeader(404)
+					w.WriteHeader(http.StatusNotFound)
 				}
 			}))
 			defer server.Close()

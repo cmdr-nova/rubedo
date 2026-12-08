@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -21,7 +22,7 @@ func main() {
 		// Detect re-entry after exec while allowing other server processes.
 		pid := strconv.Itoa(os.Getpid())
 		if os.Getenv("ALBEDO_SERVER_EXEC_PID") == pid {
-			return fmt.Errorf("ALBEDO_DAEMON launched albedo-server recursively; select the underlying daemon runtime instead")
+			return errors.New("ALBEDO_DAEMON launched albedo-server recursively; select the underlying daemon runtime instead")
 		}
 		if err := os.Setenv("ALBEDO_SERVER_EXEC_PID", pid); err != nil {
 			return err

@@ -22,6 +22,7 @@ const shotDeep = "/Users/dawn/proj/albedo/.jj/workspaces/blockout-review-of-ever
 // folderSessions is the gallery's folder source with its own sessions.
 type folderSessions struct {
 	*fakeFolders
+
 	sessions []daemon.Session
 }
 

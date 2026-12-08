@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -32,7 +33,7 @@ type Tailnet struct {
 // without node certificates, or HTTPS turned off), before anything is changed.
 func (t Tailnet) ServeHTTPS(port int) (Serve, error) {
 	if len(t.Names) == 0 {
-		return Serve{}, fmt.Errorf("--tailnet-https needs this machine signed in to Tailscale")
+		return Serve{}, errors.New("--tailnet-https needs this machine signed in to Tailscale")
 	}
 	if !slices.ContainsFunc(t.certDomains, func(domain string) bool { return certificateCovers(domain, t.Names[0]) }) {
 		return Serve{}, fmt.Errorf("this tailnet issues no certificate for %s: turn on HTTPS certificates in the Tailscale admin console, or dns.certificates on Headscale; a proxy that terminates TLS uses --public-url", t.Names[0])
@@ -68,9 +69,11 @@ func CurrentTailnet(ctx context.Context) (Tailnet, bool) {
 
 func parseTailnet(status []byte) (Tailnet, bool) {
 	var parsed struct {
-		BackendState string
-		Self         struct{ DNSName string }
-		CertDomains  []string
+		BackendState string `json:"BackendState"`
+		Self         struct {
+			DNSName string `json:"DNSName"`
+		} `json:"Self"`
+		CertDomains []string `json:"CertDomains"`
 	}
 	if err := json.Unmarshal(status, &parsed); err != nil || parsed.BackendState != "Running" {
 		return Tailnet{}, false
@@ -162,9 +165,11 @@ func parseServeRoot(status []byte, target string) (serveRoot, error) {
 	var fields map[string]json.RawMessage
 	var config struct {
 		Web map[string]struct {
-			Handlers map[string]struct{ Proxy string }
-		}
-		AllowFunnel map[string]bool
+			Handlers map[string]struct {
+				Proxy string `json:"Proxy"`
+			} `json:"Handlers"`
+		} `json:"Web"`
+		AllowFunnel map[string]bool `json:"AllowFunnel"`
 	}
 	if err := json.Unmarshal(status, &fields); err != nil {
 		return serveRoot{}, fmt.Errorf("tailscale serve status: %w", err)

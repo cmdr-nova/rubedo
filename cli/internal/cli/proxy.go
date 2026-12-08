@@ -101,7 +101,7 @@ func serveProxyForeground(cmd *cobra.Command, deps Dependencies, opts proxyRunOp
 		return lockErr
 	}
 	defer func() { _ = lock.Close() }()
-	if current, err := readProxyManifest(); err == nil && webui.ManifestAlive(current.Manifest) {
+	if current, err := readProxyManifest(); err == nil && webui.ManifestAliveContext(cmd.Context(), current.Manifest) {
 		return errors.New("albedo proxy is already running; run albedo proxy --stop first")
 	}
 	prepared, err := deps.Application.PrepareProxy(cmd.Context())
@@ -109,7 +109,7 @@ func serveProxyForeground(cmd *cobra.Command, deps Dependencies, opts proxyRunOp
 		return err
 	}
 	if !prepared.Enabled {
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.")
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.")
 		return err
 	}
 	allow, networks, err := resolveProxyAllow(cmd.Context(), prepared.Connection, opts.allow, networks)
@@ -135,7 +135,11 @@ func serveProxyForeground(cmd *cobra.Command, deps Dependencies, opts proxyRunOp
 		return err
 	}
 	defer func() { _ = listener.Close() }()
-	port := listener.Addr().(*net.TCPAddr).Port
+	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("unexpected proxy listener address %T", listener.Addr())
+	}
+	port := tcpAddr.Port
 	public, release, err := publishProxyOrigin(cmd, server, tailnet, port, opts.tailnetHTTPS, public)
 	if err != nil {
 		return err

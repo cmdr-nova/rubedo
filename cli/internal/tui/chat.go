@@ -59,7 +59,7 @@ const (
 )
 
 func fnv1a(h uint64, s string) uint64 {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		h ^= uint64(s[i])
 		h *= fnvPrime64
 	}
@@ -89,9 +89,10 @@ type burstRowsKey struct {
 // liveRowsKey is what the cached rows of the reply streaming in were
 // rendered for: the same transcript end as a burst, and the reply itself.
 type liveRowsKey struct {
+	burstRowsKey
+
 	text string
 	kind EntryKind
-	burstRowsKey
 }
 
 // liveFrame is the shortest wait between two renderings of a growing reply.
@@ -361,40 +362,40 @@ func (m *ChatModel) ClearNotices() {
 }
 
 // Update handles msg, then fetches older history when it left you at the top.
-func (m ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
+func (m *ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
 	if loaded, ok := msg.(ChatOlderLoadedMsg); ok {
 		return m.showOlder(loaded), nil
 	}
-	m, cmd := m.update(msg)
+	_, cmd := m.update(msg)
 	if older := m.loadOlder(); older != nil {
-		return m, tea.Batch(cmd, older)
+		return *m, tea.Batch(cmd, older)
 	}
-	return m, cmd
+	return *m, cmd
 }
 
-func (m ChatModel) update(msg tea.Msg) (ChatModel, tea.Cmd) {
+func (m *ChatModel) update(msg tea.Msg) (ChatModel, tea.Cmd) {
 	if cmd, handled := m.handleBtwResult(msg); handled {
-		return m, cmd
+		return *m, cmd
 	}
 	if cmd, handled := m.handleShellResult(msg); handled {
-		return m, cmd
+		return *m, cmd
 	}
 	if cmd, handled := m.handleOperationResults(msg); handled {
-		return m, cmd
+		return *m, cmd
 	}
 	if cmd, handled := m.handleQueueEdit(msg); handled {
-		return m, cmd
+		return *m, cmd
 	}
 	if cmd, handled := m.handleInput(msg); handled {
-		return m, cmd
+		return *m, cmd
 	}
 	if cmd, handled := m.handleSessionEventMsg(msg); handled {
-		return m, cmd
+		return *m, cmd
 	}
 	if cmd, handled := m.handleStreamStateMsg(msg); handled {
-		return m, cmd
+		return *m, cmd
 	}
-	return m, m.updateComposer(msg, nil)
+	return *m, m.updateComposer(msg, nil)
 }
 
 func (m *ChatModel) handleSessionEventMsg(msg tea.Msg) (tea.Cmd, bool) {

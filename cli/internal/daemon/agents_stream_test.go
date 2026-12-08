@@ -3,14 +3,14 @@
 package daemon
 
 import (
-	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 )
 
 func TestCollectionReadyOverflowAndAtomicValidation(t *testing.T) {
 	for _, bad := range []bool{false, true} {
-		t.Run(fmt.Sprint(bad), func(t *testing.T) {
+		t.Run(strconv.FormatBool(bad), func(t *testing.T) {
 			conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/sessions" || r.Header.Get("Accept") != "text/event-stream" {
 					t.Errorf("wrong collection route %s", r.URL)

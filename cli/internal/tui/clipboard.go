@@ -115,13 +115,14 @@ type linuxClipboard struct {
 // wayland first, since a compositor usually sets DISPLAY for xwayland too.
 func linuxClipboards() []linuxClipboard {
 	tools := []struct {
-		env string
 		linuxClipboard
+
+		env string
 	}{
-		{"WAYLAND_DISPLAY", linuxClipboard{func(mime string) []string { return []string{"-t", mime} }, "wl-paste", []string{"--list-types"}}},
-		{"DISPLAY", linuxClipboard{func(mime string) []string {
+		{linuxClipboard{func(mime string) []string { return []string{"-t", mime} }, "wl-paste", []string{"--list-types"}}, "WAYLAND_DISPLAY"},
+		{linuxClipboard{func(mime string) []string {
 			return []string{"-selection", "clipboard", "-t", mime, "-o"}
-		}, "xclip", []string{"-selection", "clipboard", "-t", "TARGETS", "-o"}}},
+		}, "xclip", []string{"-selection", "clipboard", "-t", "TARGETS", "-o"}}, "DISPLAY"},
 	}
 	var found []linuxClipboard
 	for _, tool := range tools {

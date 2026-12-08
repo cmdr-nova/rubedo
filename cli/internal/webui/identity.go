@@ -170,15 +170,24 @@ var ErrStopUnanswered = errors.New("the gateway did not answer the stop request"
 // ProveGateway proves it. The proof, not the address, says which gateway
 // answers.
 func RequestStop(manifest Manifest) error {
+	return RequestStopContext(context.Background(), manifest)
+}
+
+// RequestStopContext asks the gateway recorded in manifest to shut down,
+// honoring ctx for the challenge and stop requests.
+func RequestStopContext(ctx context.Context, manifest Manifest) error {
 	origin, err := url.Parse(manifest.URL)
 	if err != nil {
 		return ErrUnproven
 	}
-	target, nonce, proven := challengeGateway(manifest, origin)
+	target, nonce, proven := challengeGateway(ctx, manifest, origin)
 	if !proven || nonce == "" {
 		return ErrUnproven
 	}
-	request := &http.Request{Method: http.MethodPost, URL: target, Header: http.Header{}}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), http.NoBody)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrStopUnanswered, err)
+	}
 	request.Header.Set(nonceHeader, nonce)
 	request.Header.Set(stopHeader, stopProof(manifest.Secret, nonce, manifest.PID))
 	response, err := identityClient.Do(request)
@@ -200,14 +209,14 @@ func RequestStop(manifest Manifest) error {
 // returns the identity URL it used and the nonce the gateway handed out with
 // its proof, empty when the gateway accepts no stop request. A wrong backend,
 // a timeout, or a redirect proves nothing.
-func challengeGateway(manifest Manifest, origin *url.URL) (*url.URL, string, bool) {
+func challengeGateway(ctx context.Context, manifest Manifest, origin *url.URL) (*url.URL, string, bool) {
 	if manifest.Secret == "" || manifest.PID <= 0 || origin == nil || origin.Host == "" {
 		return nil, "", false
 	}
 	target := *origin
 	target.Path, target.RawPath, target.RawQuery, target.Fragment = IdentityPath, "", "", ""
 	challenge := rand.Text()
-	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target.String(), nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), http.NoBody)
 	if err != nil {
 		return nil, "", false
 	}

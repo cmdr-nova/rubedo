@@ -99,13 +99,13 @@ func init() {
 			m.enterStep(StepOAuth)
 			m.Status = "waiting for the browser…"
 			m.SignInURL = "https://login.example/authorize?client_id=albedo&state=7f3c"
-			m.LoginInstructions = "Finish signing in in your browser."
+			m.LoginInstructions = "Finish sign-in in your browser."
 		})},
 		tuishots.State{Name: "browser-wait-long", View: loginShot(func(m *LoginModel) {
 			m.enterStep(StepOAuth)
 			m.Status = "waiting for the browser…"
 			m.SignInURL = "https://auth.example.com/oauth2/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openai+profile+email+offline_access&code_challenge=Zk3pQ9vXn2LrTfKc4NwZ8bHyD1sPaE6gJ3uVo5RiCnW&code_challenge_method=S256&state=7f3c9a1e"
-			m.LoginInstructions = "Finish signing in in your browser."
+			m.LoginInstructions = "Finish sign-in in your browser."
 		})},
 		tuishots.State{Name: "instructions-url-long", View: loginShot(func(m *LoginModel) {
 			m.enterStep(StepOAuth)

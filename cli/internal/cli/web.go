@@ -113,7 +113,7 @@ func runWeb(cmd *cobra.Command, deps Dependencies, opts webRunOptions) error {
 		dist = filepath.Join(deps.ProjectRoot, "web", "dist")
 	}
 	if opts.port < 0 || opts.port > 65535 || opts.replacePort < 0 || opts.replacePort > 65535 {
-		return fmt.Errorf("port must be between 0 and 65535")
+		return errors.New("port must be between 0 and 65535")
 	}
 	options := webui.Options{Port: opts.port, Allow: opts.allow, Local: opts.local, TailnetHTTPS: opts.tailnetHTTPS}
 	if opts.publicURL != "" {
@@ -165,7 +165,11 @@ func serveWebForeground(cmd *cobra.Command, deps Dependencies, opts webRunOption
 		return err
 	}
 	defer func() { _ = listener.Close() }()
-	options.Port = listener.Addr().(*net.TCPAddr).Port
+	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("unexpected listener address %T", listener.Addr())
+	}
+	options.Port = tcpAddr.Port
 	noAuth := webWithoutAuth(bind, options)
 	server, err := webui.New(dist, conn, noAuth)
 	if err != nil {

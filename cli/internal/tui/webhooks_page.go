@@ -21,6 +21,9 @@ import (
 // was opened from may manage its own. Changes use the typed webhook API and
 // reload the list after saving.
 type WebhooksPageModel struct {
+	listView
+	pageStatus
+
 	Conn *daemon.Connection
 	Form *webhookForm
 	// Reveal holds a generated secret until it is dismissed; it is never
@@ -30,10 +33,8 @@ type WebhooksPageModel struct {
 	PermissionETag string
 	confirm        chrome.Confirm
 	// Sessions are the ones a hook can target, the current one first.
-	Sessions []daemon.Session
-	Hooks    []webhookEntry
-	listView
-	pageStatus
+	Sessions        []daemon.Session
+	Hooks           []webhookEntry
 	AgentManagement bool
 	// Mounted reports whether the extension is on globally; the daemon only
 	// listens for deliveries then.
@@ -100,17 +101,18 @@ func (m *WebhooksPageModel) SetSize(width, height int) {
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m WebhooksPageModel) Confirming() bool { return m.confirm.Asking() }
+func (m *WebhooksPageModel) Confirming() bool { return m.confirm.Asking() }
 
-func (m WebhooksPageModel) Init() tea.Cmd { return m.loadCmd(m.Generation) }
+func (m *WebhooksPageModel) Init() tea.Cmd { return m.loadCmd(m.Generation) }
 
-func (m WebhooksPageModel) loadCmd(gen int) tea.Cmd {
+func (m *WebhooksPageModel) loadCmd(gen int) tea.Cmd {
+	conn, sessionID := m.Conn, m.SessionID
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return webhooksLoadedMsg{Gen: gen, Err: errors.New("daemon connection unavailable")}
 		}
 		mounted := true
-		extensions, err := daemon.ListExtensions(context.Background(), m.Conn, m.SessionID)
+		extensions, err := daemon.ListExtensions(context.Background(), conn, sessionID)
 		if err != nil {
 			return webhooksLoadedMsg{Gen: gen, Err: err}
 		}
@@ -120,23 +122,23 @@ func (m WebhooksPageModel) loadCmd(gen int) tea.Cmd {
 				return webhooksLoadedMsg{Gen: gen, Err: errors.New("webhooks are off for this session; turn them on in /extensions")}
 			}
 		}
-		all, err := daemon.ListAllSessions(context.Background(), m.Conn)
+		all, err := daemon.ListAllSessions(context.Background(), conn)
 		if err != nil {
 			return webhooksLoadedMsg{Gen: gen, Err: err}
 		}
 		var sessions []daemon.Session
 		for _, s := range all {
-			if s.ID == m.SessionID {
+			if s.ID == sessionID {
 				sessions = slices.Insert(sessions, 0, s)
 			} else {
 				sessions = append(sessions, s)
 			}
 		}
-		rows, err := daemon.ListWebhooks(context.Background(), m.Conn, "")
+		rows, err := daemon.ListWebhooks(context.Background(), conn, "")
 		if err != nil {
 			return webhooksLoadedMsg{Gen: gen, Err: err}
 		}
-		permission, err := daemon.GetWebhookPermission(context.Background(), m.Conn, m.SessionID)
+		permission, err := daemon.GetWebhookPermission(context.Background(), conn, sessionID)
 		if err != nil {
 			return webhooksLoadedMsg{Gen: gen, Err: err}
 		}
@@ -168,7 +170,8 @@ func (m WebhooksPageModel) loadCmd(gen int) tea.Cmd {
 
 // save runs steps in order and stops at the first failure; a generated secret
 // from any step is carried back to be shown once.
-func (m WebhooksPageModel) save(gen int, notice string, steps ...daemon.WebhookRequest) tea.Cmd {
+func (m *WebhooksPageModel) save(gen int, notice string, steps ...daemon.WebhookRequest) tea.Cmd {
+	conn, sessionID := m.Conn, m.SessionID
 	return func() tea.Msg {
 		var reveal *webhookSecret
 		created, etag := "", ""
@@ -183,18 +186,18 @@ func (m WebhooksPageModel) save(gen int, notice string, steps ...daemon.WebhookR
 			var err error
 			switch step.Action {
 			case daemon.WebhookCreate:
-				res, err = daemon.CreateWebhook(context.Background(), m.Conn, daemon.WebhookCreateRequest{SessionID: step.SessionID, Name: step.Name, Secret: optionalWebhookText(step.Secret), SignatureHeader: optionalWebhookText(step.Header), SignaturePrefix: &step.Prefix})
+				res, err = daemon.CreateWebhook(context.Background(), conn, daemon.WebhookCreateRequest{SessionID: step.SessionID, Name: step.Name, Secret: optionalWebhookText(step.Secret), SignatureHeader: optionalWebhookText(step.Header), SignaturePrefix: &step.Prefix})
 			case daemon.WebhookSignature:
-				res, err = daemon.EditWebhook(context.Background(), m.Conn, step.HookID, step.ETag, daemon.WebhookPatch{SignatureHeader: protocol.SetPatch(step.Header), SignaturePrefix: protocol.SetPatch(step.Prefix)})
+				res, err = daemon.EditWebhook(context.Background(), conn, step.HookID, step.ETag, daemon.WebhookPatch{SignatureHeader: protocol.SetPatch(step.Header), SignaturePrefix: protocol.SetPatch(step.Prefix)})
 			case daemon.WebhookRotate:
-				res, err = daemon.RotateWebhookSecret(context.Background(), m.Conn, step.HookID, step.ETag, step.Secret)
+				res, err = daemon.RotateWebhookSecret(context.Background(), conn, step.HookID, step.ETag, step.Secret)
 			case daemon.WebhookEnable, daemon.WebhookDisable:
 				enabled := step.Action == daemon.WebhookEnable
-				res, err = daemon.EditWebhook(context.Background(), m.Conn, step.HookID, step.ETag, daemon.WebhookPatch{Enabled: protocol.SetPatch(enabled)})
+				res, err = daemon.EditWebhook(context.Background(), conn, step.HookID, step.ETag, daemon.WebhookPatch{Enabled: protocol.SetPatch(enabled)})
 			case daemon.WebhookDelete:
-				res, err = daemon.DeleteWebhook(context.Background(), m.Conn, step.HookID, step.ETag)
+				res, err = daemon.DeleteWebhook(context.Background(), conn, step.HookID, step.ETag)
 			case daemon.WebhookAgentEnable, daemon.WebhookAgentDisable:
-				res, err = daemon.SetWebhookPermission(context.Background(), m.Conn, m.SessionID, step.ETag, step.Action == daemon.WebhookAgentEnable)
+				res, err = daemon.SetWebhookPermission(context.Background(), conn, sessionID, step.ETag, step.Action == daemon.WebhookAgentEnable)
 			default:
 				err = errors.New("unknown webhook form action")
 			}
@@ -247,7 +250,7 @@ func (m *WebhooksPageModel) setHooks(hooks []webhookEntry) {
 }
 
 // hook is the listed hook with this ID.
-func (m WebhooksPageModel) hook(id string) (webhookEntry, bool) {
+func (m *WebhooksPageModel) hook(id string) (webhookEntry, bool) {
 	i := slices.IndexFunc(m.Hooks, func(h webhookEntry) bool { return h.ID == id })
 	if i < 0 {
 		return webhookEntry{}, false
@@ -256,7 +259,7 @@ func (m WebhooksPageModel) hook(id string) (webhookEntry, bool) {
 }
 
 // current is the hook under the cursor.
-func (m WebhooksPageModel) current() (webhookEntry, bool) {
+func (m *WebhooksPageModel) current() (webhookEntry, bool) {
 	row, ok := m.highlighted()
 	if !ok {
 		return webhookEntry{}, false
@@ -264,7 +267,7 @@ func (m WebhooksPageModel) current() (webhookEntry, bool) {
 	return m.hook(row.key)
 }
 
-func (m WebhooksPageModel) begin(notice string, steps ...daemon.WebhookRequest) (WebhooksPageModel, tea.Cmd) {
+func (m *WebhooksPageModel) begin(notice string, steps ...daemon.WebhookRequest) (WebhooksPageModel, tea.Cmd) {
 	for i := range steps {
 		if steps[i].Action == daemon.WebhookAgentEnable || steps[i].Action == daemon.WebhookAgentDisable {
 			steps[i].ETag = m.PermissionETag
@@ -275,53 +278,53 @@ func (m WebhooksPageModel) begin(notice string, steps ...daemon.WebhookRequest) 
 	m.Error, m.Notice = "", ""
 	m.Saving = true
 	m.Generation = nextPageGeneration()
-	return m, m.save(m.Generation, notice, steps...)
+	return *m, m.save(m.Generation, notice, steps...)
 }
 
-func (m WebhooksPageModel) Update(msg tea.Msg) (WebhooksPageModel, tea.Cmd) {
+func (m *WebhooksPageModel) Update(msg tea.Msg) (WebhooksPageModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case webhooksLoadedMsg:
 		if !m.settle(msg.Gen, msg.Err, &m.Loading) {
-			return m, nil
+			return *m, nil
 		}
 		m.Loaded = true
 		m.PermissionETag = msg.PermissionETag
 		m.Sessions, m.AgentManagement, m.Mounted = msg.Sessions, msg.Agent, msg.Mounted
 		m.setHooks(msg.Hooks)
-		return m, nil
+		return *m, nil
 	case webhooksSavedMsg:
 		if msg.Gen != m.Generation {
-			return m, nil
+			return *m, nil
 		}
 		m.Saving, m.Reveal = false, msg.Reveal
 		if msg.Err != nil {
 			m.Error = msg.Err.Error()
 			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
-				return m, nil
+				return *m, nil
 			}
 			if msg.Reveal == nil {
-				return m, nil
+				return *m, nil
 			}
 		} else {
 			m.Form, m.Notice = nil, msg.Notice
 		}
 		m.Loading, m.Generation = true, nextPageGeneration()
-		return m, m.loadCmd(m.Generation)
+		return *m, m.loadCmd(m.Generation)
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	case tea.PasteMsg:
 		if m.Saving || m.Reveal != nil || m.Form == nil {
-			return m, nil
+			return *m, nil
 		}
 		_, cmd := m.Form.update(msg)
-		return m, cmd
+		return *m, cmd
 	}
-	return m, nil
+	return *m, nil
 }
 
 // handleKey routes a key to the open part of the screen: the secret, the
 // form, the question, or the list.
-func (m WebhooksPageModel) handleKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.Cmd) {
+func (m *WebhooksPageModel) handleKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.Cmd) {
 	key := msg.String()
 	switch {
 	case m.Reveal != nil:
@@ -331,60 +334,60 @@ func (m WebhooksPageModel) handleKey(msg tea.KeyPressMsg) (WebhooksPageModel, te
 	case m.confirm.Asking():
 		return m.confirmKey(msg)
 	case key == "esc" || key == "ctrl+c":
-		return m, func() tea.Msg { return WebhooksPageDoneMsg{} }
+		return *m, func() tea.Msg { return WebhooksPageDoneMsg{} }
 	case m.Saving || m.Loading:
-		return m, nil
+		return *m, nil
 	}
 	return m.browseKey(msg)
 }
 
-func (m WebhooksPageModel) revealKey(key string) (WebhooksPageModel, tea.Cmd) {
+func (m *WebhooksPageModel) revealKey(key string) (WebhooksPageModel, tea.Cmd) {
 	switch key {
 	case "ctrl+l":
 		m.Error, m.Notice = "", "Secret copied."
-		return m, CopyText(m.Reveal.Secret)
+		return *m, CopyText(m.Reveal.Secret)
 	case "enter", "esc":
 		m.Reveal = nil
 	}
-	return m, nil
+	return *m, nil
 }
 
-func (m WebhooksPageModel) formKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.Cmd) {
+func (m *WebhooksPageModel) formKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.Cmd) {
 	if msg.String() == "esc" {
 		m.Form, m.Error = nil, ""
-		return m, nil
+		return *m, nil
 	}
 	if m.Saving {
-		return m, nil
+		return *m, nil
 	}
 	submit, cmd := m.Form.update(msg)
 	if !submit {
-		return m, cmd
+		return *m, cmd
 	}
 	steps, notice, err := m.Form.steps()
 	if err != nil {
 		m.Error = err.Error()
-		return m, nil
+		return *m, nil
 	}
 	if len(steps) == 0 {
 		m.Form = nil
 		m.Error, m.Notice = "", "No changes made."
-		return m, nil
+		return *m, nil
 	}
 	return m.begin(notice, steps...)
 }
 
 // confirmKey runs the change a question asked about on enter; esc cancels and
 // every other key is ignored.
-func (m WebhooksPageModel) confirmKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.Cmd) {
+func (m *WebhooksPageModel) confirmKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.Cmd) {
 	if !m.confirm.Key(msg) {
-		return m, nil
+		return *m, nil
 	}
 	what, id := m.confirm.What, m.confirm.Target
 	m.confirm.Dismiss()
 	hook, ok := m.hook(id)
 	if !ok {
-		return m, nil
+		return *m, nil
 	}
 	action := daemon.WebhookAction(what)
 	note := "New secret for " + hook.Name
@@ -400,16 +403,16 @@ func (m WebhooksPageModel) confirmKey(msg tea.KeyPressMsg) (WebhooksPageModel, t
 	return m.begin(note, daemon.WebhookRequest{Action: action, HookID: hook.ID})
 }
 
-func (m WebhooksPageModel) browseKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.Cmd) {
+func (m *WebhooksPageModel) browseKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.Cmd) {
 	key := msg.String()
 	if key == "ctrl+r" {
 		m.Error, m.Notice = "", ""
 		m.Loading = true
 		m.Generation = nextPageGeneration()
-		return m, m.loadCmd(m.Generation)
+		return *m, m.loadCmd(m.Generation)
 	}
 	if !m.Loaded {
-		return m, nil
+		return *m, nil
 	}
 	hook, selected := m.current()
 	switch key {
@@ -441,18 +444,18 @@ func (m WebhooksPageModel) browseKey(msg tea.KeyPressMsg) (WebhooksPageModel, te
 			m.Error, m.Notice = "No URL to copy: webhooks stopped listening.", ""
 		} else if selected {
 			m.Error, m.Notice = "", "URL copied."
-			return m, CopyText(address)
+			return *m, CopyText(address)
 		}
 	default:
 		cmd := m.update(msg)
-		return m, cmd
+		return *m, cmd
 	}
-	return m, nil
+	return *m, nil
 }
 
 // toggleHook switches a hook on or off now; an off hook answers new deliveries
 // with a 404, so the notice says so.
-func (m WebhooksPageModel) toggleHook(hook webhookEntry) (WebhooksPageModel, tea.Cmd) {
+func (m *WebhooksPageModel) toggleHook(hook webhookEntry) (WebhooksPageModel, tea.Cmd) {
 	action, note := daemon.WebhookEnable, hook.Name+" enabled."
 	if hook.Enabled {
 		action, note = daemon.WebhookDisable, hook.Name+" disabled. New deliveries will receive a 404 response."
@@ -460,7 +463,7 @@ func (m WebhooksPageModel) toggleHook(hook webhookEntry) (WebhooksPageModel, tea
 	return m.begin(note, daemon.WebhookRequest{Action: action, HookID: hook.ID})
 }
 
-func (m WebhooksPageModel) toggleAgent() (WebhooksPageModel, tea.Cmd) {
+func (m *WebhooksPageModel) toggleAgent() (WebhooksPageModel, tea.Cmd) {
 	action, note := daemon.WebhookAgentEnable, "This session's agent can now manage its own webhooks."
 	if m.AgentManagement {
 		action, note = daemon.WebhookAgentDisable, "This session's agent can no longer manage its webhooks."

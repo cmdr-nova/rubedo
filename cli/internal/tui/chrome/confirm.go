@@ -18,7 +18,7 @@ type Confirm struct {
 	Failed bool   // the last attempt failed, so enter retries
 }
 
-func (c Confirm) Asking() bool { return c.Prompt != "" }
+func (c *Confirm) Asking() bool { return c.Prompt != "" }
 
 func (c *Confirm) Ask(what, target, verb, prompt string) {
 	*c = Confirm{Prompt: prompt, verb: verb, What: what, Target: target}
@@ -39,11 +39,11 @@ func (c *Confirm) Key(msg tea.KeyPressMsg) (yes bool) {
 }
 
 // Footer is the question, the last failure if there was one, and the keys.
-func (c Confirm) Footer(width int, failure string) string {
+func (c *Confirm) Footer(width int, failure string) string {
 	return c.RenderFooter(FooterLine, width, failure)
 }
 
-func (c Confirm) RenderFooter(render FooterRenderer, width int, failure string) string {
+func (c *Confirm) RenderFooter(render FooterRenderer, width int, failure string) string {
 	var rows []string
 	for line := range strings.SplitSeq(ansi.Wrap(c.Prompt, max(1, width-1), " "), "\n") {
 		rows = append(rows, " "+DefaultStyles.Warning.Render(line))
@@ -54,7 +54,7 @@ func (c Confirm) RenderFooter(render FooterRenderer, width int, failure string) 
 	return strings.Join(append(rows, render(width, c.Hints(failure), "", false)), "\n")
 }
 
-func (c Confirm) Hints(failure string) []Hint {
+func (c *Confirm) Hints(failure string) []Hint {
 	verb := c.verb
 	if c.Failed || failure != "" {
 		verb = "retry"

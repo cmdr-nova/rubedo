@@ -50,7 +50,7 @@ func TestStorageCommandKeepsOnlineFailuresWithoutLocalFallback(t *testing.T) {
 				}
 				reportCalls++
 				if scenario.name == "unsupported" {
-					w.WriteHeader(404)
+					w.WriteHeader(http.StatusNotFound)
 					_, _ = w.Write([]byte(`{"code":"not_found","detail":"Storage is unavailable"}`))
 					return
 				}
@@ -62,7 +62,10 @@ func TestStorageCommandKeepsOnlineFailuresWithoutLocalFallback(t *testing.T) {
 				t.Fatal(attachErr)
 			}
 			defer conn.HTTPClient().CloseIdleConnections()
-			application := &app.Service{Connect: func(context.Context) (*daemon.Connection, error) { t.Fatal("unexpected launch"); return nil, nil }, Existing: func(context.Context) (*daemon.Connection, error) { return conn, nil }}
+			application := &app.Service{Connect: func(context.Context) (*daemon.Connection, error) {
+				t.Fatal("unexpected launch")
+				return nil, errors.New("unexpected launch")
+			}, Existing: func(context.Context) (*daemon.Connection, error) { return conn, nil }}
 			var output bytes.Buffer
 			err := Execute(t.Context(), []string{"storage", "--json"}, Dependencies{Application: application, Storage: &storage.Service{Home: home, Now: time.Now}}, Streams{In: bytes.NewReader(nil), Out: &output, Err: io.Discard})
 			if err == nil || output.Len() != 0 {

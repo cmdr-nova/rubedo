@@ -54,7 +54,7 @@ func (connector *connector) Connect(ctx context.Context) (*daemon.Connection, er
 		}
 		if view.Class == localdaemon.NoService {
 			connection, directErr := connector.connectDirect(parent, view.Discovery)
-			if _, changed := errors.AsType[*localdaemon.ServicePolicyChanged](directErr); changed {
+			if _, changed := errors.AsType[*localdaemon.ServicePolicyChangedError](directErr); changed {
 				continue
 			}
 			return connection, directErr
@@ -80,7 +80,7 @@ func (connector *connector) Connect(ctx context.Context) (*daemon.Connection, er
 			}
 			if view.Class == localdaemon.UnloadedService || view.Class == localdaemon.ServiceRetrying || view.Class == localdaemon.ServiceTransition {
 				connection, startErr := connector.startService(ctx)
-				if _, changed := errors.AsType[*localdaemon.ServicePolicyChanged](startErr); changed {
+				if _, changed := errors.AsType[*localdaemon.ServicePolicyChangedError](startErr); changed {
 					continue
 				}
 				if startErr != nil {
@@ -102,7 +102,7 @@ func (connector *connector) Connect(ctx context.Context) (*daemon.Connection, er
 			return nil, view.MutationError()
 		}
 		connection, err := connector.startService(ctx)
-		if _, changed := errors.AsType[*localdaemon.ServicePolicyChanged](err); changed {
+		if _, changed := errors.AsType[*localdaemon.ServicePolicyChangedError](err); changed {
 			continue
 		}
 		if err != nil {
@@ -134,7 +134,8 @@ func (connector *connector) connectDirect(ctx context.Context, found localdaemon
 			return nil, confirmErr
 		}
 		if restart {
-			conn, err := checkedConnection(localdaemon.Upgrade(ctx, connector.options, found.Snapshot))
+			var conn *daemon.Connection
+			conn, err = checkedConnection(localdaemon.Upgrade(ctx, connector.options, found.Snapshot))
 			if err == nil {
 				// A gateway reconnects to the new daemon by itself, but it
 				// keeps its own binary; replace one from the old build too.
@@ -159,7 +160,7 @@ func (connector *connector) Existing(ctx context.Context) (*daemon.Connection, e
 		}
 	}
 	if found.Kind != localdaemon.Running {
-		return nil, nil
+		return nil, nil //nolint:nilnil // Existing returns (nil, nil) when no daemon is running per the app.DaemonLifecycle contract
 	}
 	if found.Server.Protocol != daemon.ProtocolVersion {
 		return nil, daemon.CheckCompatible(found.Server)

@@ -65,7 +65,7 @@ func (f *form) key(msg tea.Msg, fields []string, first int) (submit, handled boo
 	if !ok {
 		return false, false
 	}
-	delta := 0
+	var delta int
 	switch key.String() {
 	case "tab", "down":
 		delta = 1
@@ -88,11 +88,11 @@ func (f *form) key(msg tea.Msg, fields []string, first int) (submit, handled boo
 }
 
 // value is a field's text without surrounding space.
-func (f form) value(key string) string { return strings.TrimSpace(f.Inputs[key].Value()) }
+func (f *form) value(key string) string { return strings.TrimSpace(f.Inputs[key].Value()) }
 
 // fit sizes the fields to the columns their rows leave for a value; a
 // textinput without a width shows only the first rune of its placeholder.
-func (f form) fit(width int) {
+func (f *form) fit(width int) {
 	for _, input := range f.Inputs {
 		input.SetWidth(max(1, width))
 		if input.Focused() {

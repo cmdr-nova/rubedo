@@ -79,7 +79,7 @@ func (tail *agentTail) grow(extra int) {
 }
 
 func (tail *agentTail) appendText(text string) {
-	if len(text) == 0 {
+	if text == "" {
 		return
 	}
 	tail.grow(len(text))

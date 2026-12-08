@@ -42,7 +42,10 @@ func Text(sequence int64, text string) map[string]any {
 }
 
 func WriteBatch(w io.Writer, batch any) {
-	encoded, _ := json.Marshal(batch)
+	encoded, err := json.Marshal(batch)
+	if err != nil {
+		panic(err)
+	}
 	_, _ = fmt.Fprintf(w, "data: %s\n\n", encoded)
 }
 
@@ -83,7 +86,23 @@ const Server = `{"instance_id":"instance-a","protocol":4,"state":"ready","capabi
 func WriteProblem(w http.ResponseWriter, status int, code, detail string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"type": "about:blank", "title": http.StatusText(status), "status": status, "code": code, "detail": detail})
+	encoded, err := json.Marshal(struct {
+		Type   string `json:"type"`
+		Title  string `json:"title"`
+		Status int    `json:"status"`
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
+	}{
+		Type:   "about:blank",
+		Title:  http.StatusText(status),
+		Status: status,
+		Code:   code,
+		Detail: detail,
+	})
+	if err != nil {
+		panic(err)
+	}
+	_, _ = w.Write(append(encoded, '\n'))
 }
 
 // AttachmentToken is a well-formed ACP attachment capability: 32 bytes in

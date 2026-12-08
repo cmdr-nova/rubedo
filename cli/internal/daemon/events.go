@@ -331,19 +331,23 @@ type ResourceInvalidation struct {
 }
 
 // decodeToolProgress validates the normalized progress object before delivery.
-// A null value clears the current live progress.
-func decodeToolProgress(raw json.RawMessage) (*ToolProgress, error) {
+// A null value clears the current live progress and reports ok == false.
+func decodeToolProgress(raw json.RawMessage) (*ToolProgress, bool, error) {
 	if string(raw) == "null" {
-		return nil, nil
+		return nil, false, nil
 	}
 	if len(raw) > 8192 {
-		return nil, errors.New("tool progress exceeds 8 KiB")
+		return nil, false, errors.New("tool progress exceeds 8 KiB")
 	}
 	var wire protocol.ToolProgress
 	if err := decodeRequired(raw, &wire); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return validateToolProgress(wire)
+	progress, err := validateToolProgress(wire)
+	if err != nil {
+		return nil, false, err
+	}
+	return progress, true, nil
 }
 
 func validateToolProgress(wire protocol.ToolProgress) (*ToolProgress, error) {

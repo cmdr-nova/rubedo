@@ -150,7 +150,7 @@ func (m ShortcutMenu) Render(base string, width, height int) string {
 
 // Hit returns a binding and the clicked column within it. Paired labels such
 // as ↑↓ use that column to distinguish their two directions.
-func (m ShortcutMenu) Hit(x, y int) (label string, col int, close bool) {
+func (m ShortcutMenu) Hit(x, y int) (label string, col int, dismiss bool) {
 	x -= m.left
 	y -= m.top
 	if x < 0 || x >= m.inner {

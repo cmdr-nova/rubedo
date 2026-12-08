@@ -46,7 +46,11 @@ func main() {
 				results[index] = err.Error()
 			}
 		}
-		encoded, _ := json.Marshal(results)
+		encoded, err := json.Marshal(results)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		_, _ = out.Write(append(encoded, '\n'))
 		_ = out.Flush()
 	}

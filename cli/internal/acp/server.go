@@ -92,7 +92,7 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 		}
 		readDone <- scanner.Err()
 	}()
-	defer adapter.release()
+	defer adapter.release(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -563,12 +563,12 @@ func (a *adapter) detach(id string) {
 	current.mu.Unlock()
 }
 
-func (a *adapter) release() {
+func (a *adapter) release(ctx context.Context) {
 	a.cancel()
 	a.workers.Wait()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	for id, current := range a.sessions {
 		current.stop()

@@ -98,7 +98,7 @@ func Open(ctx context.Context, host, home string, options Options) (*Attachment,
 	a.Conn, err = options.Connect(connectCtx, daemon.ConnectionSnapshot{Port: local, Token: endpoint.Token})
 	cancel()
 	if err != nil {
-		a.cancel()
+		a.cancel(context.WithoutCancel(ctx))
 		return nil, fmt.Errorf("the daemon on %s did not answer: %w", host, err)
 	}
 	return a, nil
@@ -114,16 +114,16 @@ func (a *Attachment) Close() {
 		a.Conn.HTTPClient().CloseIdleConnections()
 		a.Conn = nil
 	}
-	a.cancel()
+	a.cancel(context.Background())
 }
 
-func (a *Attachment) cancel() {
+func (a *Attachment) cancel(ctx context.Context) {
 	if a.spec == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
+	cancelCtx, cancel := context.WithTimeout(ctx, cancelTimeout)
 	defer cancel()
-	_, _ = a.run(ctx, append(a.base, "-O", "cancel", "-L", a.spec, a.Host)...)
+	_, _ = a.run(cancelCtx, append(a.base, "-O", "cancel", "-L", a.spec, a.Host)...)
 	a.spec = ""
 }
 
@@ -186,7 +186,11 @@ func freePort(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = listener.Close() }()
-	return listener.Addr().(*net.TCPAddr).Port, nil
+	addr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		return 0, fmt.Errorf("unexpected listener address %T", listener.Addr())
+	}
+	return addr.Port, nil
 }
 
 func runSSH(ctx context.Context, args ...string) ([]byte, error) {

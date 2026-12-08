@@ -457,21 +457,34 @@ func (r *fakeRoute) serveChat(w http.ResponseWriter, req *http.Request) {
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	flusher, _ := w.(http.Flusher)
-	emit := func(delta map[string]any, finish string) {
-		choice := map[string]any{"index": 0, "delta": delta, "finish_reason": nil}
+	type sseChoice struct {
+		Delta        map[string]string `json:"delta"`
+		FinishReason *string           `json:"finish_reason"`
+		Index        int               `json:"index"`
+	}
+	type sseChunk struct {
+		ID      string      `json:"id"`
+		Choices []sseChoice `json:"choices"`
+	}
+	emit := func(delta map[string]string, finish string) {
+		var reason *string
 		if finish != "" {
-			choice["finish_reason"] = finish
+			reason = &finish
 		}
-		chunk, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{choice}})
+		chunk, err := json.Marshal(sseChunk{ID: "fixture", Choices: []sseChoice{{Index: 0, Delta: delta, FinishReason: reason}}})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
 		if flusher != nil {
 			flusher.Flush()
 		}
 	}
 	for _, chunk := range chunks(text, 20) {
-		emit(map[string]any{"content": chunk}, "")
+		emit(map[string]string{"content": chunk}, "")
 	}
-	emit(map[string]any{}, "stop")
+	emit(map[string]string{}, "stop")
 	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 }
 

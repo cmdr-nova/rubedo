@@ -84,16 +84,17 @@ const (
 )
 
 type PageViewModel struct {
-	Conn          *daemon.Connection
-	Doc           *PageDocument
-	CurrentAction *PageAction
-	FormValues    map[string]json.RawMessage
-	SessionID     string
-	Command       string
-	confirm       chrome.Confirm
-	TextInput     textinput.Model
 	listView
 	pageStatus
+
+	Conn                    *daemon.Connection
+	Doc                     *PageDocument
+	CurrentAction           *PageAction
+	FormValues              map[string]json.RawMessage
+	SessionID               string
+	Command                 string
+	confirm                 chrome.Confirm
+	TextInput               textinput.Model
 	Mode                    pageModeKind
 	ChoiceIndex             int
 	FieldIndex, ActionIndex int
@@ -124,7 +125,7 @@ func (m *PageViewModel) fitInput() {
 	m.TextInput.SetWidth(max(1, cmp.Or(m.Width, 80)-ansi.StringWidth(m.textLead())-2))
 }
 
-func (m PageViewModel) Init() tea.Cmd {
+func (m *PageViewModel) Init() tea.Cmd {
 	return m.loadPageCmd(m.Generation)
 }
 
@@ -140,27 +141,27 @@ func (m *PageViewModel) RefreshTickCmd() tea.Cmd {
 	})
 }
 
-func (m PageViewModel) silentRefreshCmd(gen int) tea.Cmd {
-	previous := m.Doc
+func (m *PageViewModel) silentRefreshCmd(gen int) tea.Cmd {
+	conn, sessionID, command, previous := m.Conn, m.SessionID, m.Command, m.Doc
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return nil
 		}
-		doc, err := daemon.RefreshPage(context.Background(), m.Conn, m.SessionID, m.Command, previous)
+		doc, err := daemon.RefreshPage(context.Background(), conn, sessionID, command, previous)
 		return pageRefreshedMsg{Doc: doc, Err: err, Gen: gen}
 	}
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m PageViewModel) Confirming() bool { return m.confirm.Asking() }
+func (m *PageViewModel) Confirming() bool { return m.confirm.Asking() }
 
-func (m PageViewModel) loadPageCmd(gen int) tea.Cmd {
-	previous := m.Doc
+func (m *PageViewModel) loadPageCmd(gen int) tea.Cmd {
+	conn, sessionID, command, previous := m.Conn, m.SessionID, m.Command, m.Doc
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return pageLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
-		doc, err := daemon.RefreshPage(context.Background(), m.Conn, m.SessionID, m.Command, previous)
+		doc, err := daemon.RefreshPage(context.Background(), conn, sessionID, command, previous)
 		if err != nil {
 			return pageLoadedMsg{Err: err, Gen: gen}
 		}
@@ -169,14 +170,15 @@ func (m PageViewModel) loadPageCmd(gen int) tea.Cmd {
 	}
 }
 
-func (m PageViewModel) executeActionCmd(act PageAction, row *PageRow, gen int) tea.Cmd {
+func (m *PageViewModel) executeActionCmd(act PageAction, row *PageRow, gen int) tea.Cmd {
+	conn := m.Conn
 	form := maps.Clone(m.FormValues)
 	var session *daemon.Session
 	if m.Doc != nil {
 		session = m.Doc.Session
 	}
 	return func() tea.Msg {
-		if m.Conn == nil {
+		if conn == nil {
 			return pageActionExecutedMsg{Action: act, Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
 
@@ -185,19 +187,19 @@ func (m PageViewModel) executeActionCmd(act PageAction, row *PageRow, gen int) t
 				var target string
 				if json.Unmarshal(raw, &target) == nil && session != nil {
 					if _, hasValidator := form["other_etag"]; !hasValidator {
-						prepared, err := daemon.PrepareLinkMerge(context.Background(), m.Conn, *session, target)
+						prepared, err := daemon.PrepareLinkMerge(context.Background(), conn, *session, target)
 						return pageActionExecutedMsg{Action: act, Gen: gen, Prepared: prepared, Err: err}
 					}
 				}
 			}
 		}
-		res, err := daemon.ExecutePageAction(context.Background(), m.Conn, daemon.PageActionRequest{Action: act, Row: row, Form: form, Session: session})
+		res, err := daemon.ExecutePageAction(context.Background(), conn, daemon.PageActionRequest{Action: act, Row: row, Form: form, Session: session})
 		return pageActionExecutedMsg{Message: res.Message, Prepared: res.Page, Action: act, Err: err, Gen: gen}
 	}
 }
 
 // currentRow is the row under the cursor, nil when none is shown.
-func (m PageViewModel) currentRow() *PageRow {
+func (m *PageViewModel) currentRow() *PageRow {
 	row, ok := m.highlighted()
 	if !ok || m.Doc == nil {
 		return nil
@@ -210,7 +212,7 @@ func (m PageViewModel) currentRow() *PageRow {
 }
 
 // target names the row an action applies to, for the question and prompt.
-func (m PageViewModel) target(act PageAction) string {
+func (m *PageViewModel) target(act PageAction) string {
 	row := m.currentRow()
 	if !act.Row || row == nil {
 		return ""
@@ -287,31 +289,31 @@ func (m *PageViewModel) beginAction(act PageAction, fresh bool) tea.Cmd {
 	return m.runAction(act, "")
 }
 
-func (m PageViewModel) Update(msg tea.Msg) (PageViewModel, tea.Cmd) {
+func (m *PageViewModel) Update(msg tea.Msg) (PageViewModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case pageLoadedMsg:
 		if !m.settle(msg.Gen, msg.Err, &m.Busy) {
-			return m, nil
+			return *m, nil
 		}
 		m.setDoc(msg.Doc)
 		m.Error = ""
-		return m, m.RefreshTickCmd()
+		return *m, m.RefreshTickCmd()
 	case pageRefreshTickMsg:
 		if msg.Gen != m.Generation || msg.TickGen != m.refreshTickGen || m.Conn == nil {
-			return m, nil
+			return *m, nil
 		}
 		if m.Mode != modeBrowse || m.Busy || m.Confirming() {
-			return m, m.RefreshTickCmd()
+			return *m, m.RefreshTickCmd()
 		}
-		return m, m.silentRefreshCmd(m.Generation)
+		return *m, m.silentRefreshCmd(m.Generation)
 	case pageRefreshedMsg:
 		if msg.Gen != m.Generation {
-			return m, nil
+			return *m, nil
 		}
 		if msg.Err == nil && msg.Doc != nil && m.Mode == modeBrowse && !m.Busy && !m.Confirming() {
 			m.setDoc(msg.Doc)
 		}
-		return m, m.RefreshTickCmd()
+		return *m, m.RefreshTickCmd()
 	case pageShortcutPreparedMsg:
 		return m.handleShortcutPrepared(msg)
 	case pageActionExecutedMsg:
@@ -322,15 +324,15 @@ func (m PageViewModel) Update(msg tea.Msg) (PageViewModel, tea.Cmd) {
 	if m.Mode == modeText {
 		var cmd tea.Cmd
 		m.TextInput, cmd = m.TextInput.Update(msg)
-		return m, cmd
+		return *m, cmd
 	}
 	cmd := m.update(msg)
-	return m, cmd
+	return *m, cmd
 }
 
-func (m PageViewModel) handleShortcutPrepared(msg pageShortcutPreparedMsg) (PageViewModel, tea.Cmd) {
+func (m *PageViewModel) handleShortcutPrepared(msg pageShortcutPreparedMsg) (PageViewModel, tea.Cmd) {
 	if !m.settle(msg.Gen, msg.Err, &m.Busy) {
-		return m, nil
+		return *m, nil
 	}
 	prepared := msg.Prepared
 	m.setDoc(prepared.Page)
@@ -341,31 +343,31 @@ func (m PageViewModel) handleShortcutPrepared(msg pageShortcutPreparedMsg) (Page
 	act := prepared.Request.Action
 	if act.Confirm {
 		m.ask(act)
-		return m, nil
+		return *m, nil
 	}
 	m.FormValues = prepared.Request.Form
 	m.Generation = nextPageGeneration()
 	m.Busy = true
 	cmd := m.executeActionCmd(act, prepared.Request.Row, m.Generation)
 	m.FormValues = nil
-	return m, cmd
+	return *m, cmd
 }
 
-func (m PageViewModel) handleActionExecuted(msg pageActionExecutedMsg) (PageViewModel, tea.Cmd) {
+func (m *PageViewModel) handleActionExecuted(msg pageActionExecutedMsg) (PageViewModel, tea.Cmd) {
 	if !m.settle(msg.Gen, msg.Err, &m.Busy) {
-		return m, nil
+		return *m, nil
 	}
 	if msg.Prepared != nil {
 		m.setDoc(msg.Prepared)
 		m.Cursor = 0
 		m.Mode, m.Busy, m.CurrentAction = modeBrowse, false, nil
-		return m, nil
+		return *m, nil
 	}
 	m.Notice = pageNotice(msg)
 	m.Error = ""
 	m.Busy = true
 	m.Generation = nextPageGeneration()
-	return m, tea.Batch(
+	return *m, tea.Batch(
 		func() tea.Msg { return PageViewChangedMsg{} },
 		m.loadPageCmd(m.Generation),
 	)
@@ -373,7 +375,7 @@ func (m PageViewModel) handleActionExecuted(msg pageActionExecutedMsg) (PageView
 
 // keyPress routes a key by the mode the page is in. A bare letter only ever
 // reaches the filter or a prompt; actions run from chords.
-func (m PageViewModel) keyPress(msg tea.KeyPressMsg) (PageViewModel, tea.Cmd) {
+func (m *PageViewModel) keyPress(msg tea.KeyPressMsg) (PageViewModel, tea.Cmd) {
 	key := msg.String()
 	if m.Mode == modeConfirm {
 		if m.confirm.Key(msg) {
@@ -381,38 +383,38 @@ func (m PageViewModel) keyPress(msg tea.KeyPressMsg) (PageViewModel, tea.Cmd) {
 			m.CurrentAction, m.Mode = nil, modeBrowse
 			m.confirm.Dismiss()
 			cmd := m.beginAction(act, false)
-			return m, cmd
+			return *m, cmd
 		}
 		if !m.confirm.Asking() {
 			m.CurrentAction, m.Mode = nil, modeBrowse
 		}
-		return m, nil
+		return *m, nil
 	}
 	if key == "esc" || key == "ctrl+c" {
 		if m.Mode == modeBrowse {
 			m.Generation = nextPageGeneration()
-			return m, func() tea.Msg { return PageCancelMsg{} }
+			return *m, func() tea.Msg { return PageCancelMsg{} }
 		}
 		m.cancelPrompt()
-		return m, nil
+		return *m, nil
 	}
 	if m.Busy {
-		return m, nil
+		return *m, nil
 	}
 	switch m.Mode {
 	case modeText:
 		if key != "enter" {
 			var cmd tea.Cmd
 			m.TextInput, cmd = m.TextInput.Update(msg)
-			return m, cmd
+			return *m, cmd
 		}
 		if m.CurrentAction == nil {
-			return m, nil
+			return *m, nil
 		}
 		act, val := *m.CurrentAction, m.TextInput.Value()
 		m.TextInput.Reset()
 		cmd := m.runAction(act, val)
-		return m, cmd
+		return *m, cmd
 	case modeChoice:
 		return m.choiceKey(key)
 	case modeActions:
@@ -425,36 +427,36 @@ func (m PageViewModel) keyPress(msg tea.KeyPressMsg) (PageViewModel, tea.Cmd) {
 
 // browseKey runs a chord, opens the menu, reloads, or moves and types in the
 // filter.
-func (m PageViewModel) browseKey(msg tea.KeyPressMsg) (PageViewModel, tea.Cmd) {
+func (m *PageViewModel) browseKey(msg tea.KeyPressMsg) (PageViewModel, tea.Cmd) {
 	key := msg.String()
 	if key == "ctrl+r" {
 		m.Busy, m.Error = true, ""
 		m.Generation = nextPageGeneration()
-		return m, m.loadPageCmd(m.Generation)
+		return *m, m.loadPageCmd(m.Generation)
 	}
 	if m.Doc == nil {
-		return m, nil
+		return *m, nil
 	}
 	if key == "ctrl+a" {
 		if len(m.Doc.Actions) > 0 {
 			m.Mode, m.ActionIndex = modeActions, 0
 		}
-		return m, nil
+		return *m, nil
 	}
 	if act, ok := m.chord(key); ok {
 		if act.Confirm {
 			m.ask(act)
-			return m, nil
+			return *m, nil
 		}
 		cmd := m.beginAction(act, true)
-		return m, cmd
+		return *m, cmd
 	}
 	cmd := m.update(msg)
-	return m, cmd
+	return *m, cmd
 }
 
 // chord is the action bound to key that applies to the row under the cursor.
-func (m PageViewModel) chord(key string) (PageAction, bool) {
+func (m *PageViewModel) chord(key string) (PageAction, bool) {
 	for _, act := range m.Doc.Actions {
 		if act.Key == key && (!act.Row || m.currentRow() != nil) {
 			return act, true
@@ -464,7 +466,7 @@ func (m PageViewModel) chord(key string) (PageAction, bool) {
 }
 
 // actionsKey moves through the actions menu and runs the one entered on.
-func (m PageViewModel) actionsKey(key string) (PageViewModel, tea.Cmd) {
+func (m *PageViewModel) actionsKey(key string) (PageViewModel, tea.Cmd) {
 	switch key {
 	case "up", "ctrl+p":
 		m.ActionIndex = max(0, m.ActionIndex-1)
@@ -474,24 +476,24 @@ func (m PageViewModel) actionsKey(key string) (PageViewModel, tea.Cmd) {
 		act := m.Doc.Actions[m.ActionIndex]
 		if act.Row && m.currentRow() == nil {
 			m.Error = "Select a row for this action."
-			return m, nil
+			return *m, nil
 		}
 		m.Mode = modeBrowse
 		if act.Confirm {
 			m.ask(act)
-			return m, nil
+			return *m, nil
 		}
 		cmd := m.beginAction(act, true)
-		return m, cmd
+		return *m, cmd
 	}
-	return m, nil
+	return *m, nil
 }
 
 // choiceKey moves through a choice field's options and applies the one chosen.
-func (m PageViewModel) choiceKey(key string) (PageViewModel, tea.Cmd) {
+func (m *PageViewModel) choiceKey(key string) (PageViewModel, tea.Cmd) {
 	opts := m.fieldChoices()
 	if len(opts) == 0 {
-		return m, nil
+		return *m, nil
 	}
 	switch key {
 	case "left", "up":
@@ -500,9 +502,9 @@ func (m PageViewModel) choiceKey(key string) (PageViewModel, tea.Cmd) {
 		m.ChoiceIndex = (m.ChoiceIndex + 1) % len(opts)
 	case "enter":
 		cmd := m.runAction(*m.CurrentAction, opts[m.ChoiceIndex])
-		return m, cmd
+		return *m, cmd
 	}
-	return m, nil
+	return *m, nil
 }
 
 func (m *PageViewModel) promptField(act PageAction) tea.Cmd {
@@ -540,14 +542,14 @@ func (m *PageViewModel) promptField(act PageAction) tea.Cmd {
 	return ask(&m.TextInput, initial, field.Type == "secret")
 }
 
-func (m PageViewModel) currentField() daemon.FormField {
+func (m *PageViewModel) currentField() daemon.FormField {
 	if m.CurrentAction != nil && m.FieldIndex < len(m.CurrentAction.Fields) {
 		return m.CurrentAction.Fields[m.FieldIndex]
 	}
 	return daemon.FormField{}
 }
 
-func (m PageViewModel) fieldChoices() []string {
+func (m *PageViewModel) fieldChoices() []string {
 	field := m.currentField()
 	if field.Type == "boolean" {
 		return []string{"false", "true"}
@@ -559,7 +561,7 @@ func (m PageViewModel) fieldChoices() []string {
 	return labels
 }
 
-func (m PageViewModel) shortcutCmd(arguments string) tea.Cmd {
+func (m *PageViewModel) shortcutCmd(arguments string) tea.Cmd {
 	conn, session, command, generation := m.Conn, m.SessionID, m.Command, m.Generation
 	return func() tea.Msg {
 		prepared, err := daemon.PreparePageShortcut(context.Background(), conn, session, command, arguments)

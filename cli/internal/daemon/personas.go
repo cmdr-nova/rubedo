@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -98,7 +99,7 @@ func ImportPersona(ctx context.Context, conn *Connection, workspace, path, etag 
 
 func ArchivePersona(ctx context.Context, conn *Connection, workspace, id, etag string) error {
 	if strings.TrimSpace(etag) == "" {
-		return fmt.Errorf("persona ETag is required")
+		return errors.New("persona ETag is required")
 	}
 	headers := make(http.Header)
 	headers.Set("If-Match", etag)
@@ -143,11 +144,11 @@ func PersonaPrompts(definition PersonaDefinition) protocol.PromptSet {
 	if definition.Revision > 0 {
 		revision = &definition.Revision
 	}
-	workspace := string(definition.Workspace)
+	workspace := definition.Workspace
 	source := protocol.PromptSource{
 		Name: definition.Name, Path: definition.Source,
 		Workspace: &workspace,
-		ID:        optionalText(string(definition.ID)), Revision: revision,
+		ID:        optionalText(definition.ID), Revision: revision,
 	}
 	return protocol.PromptSet{
 		System: system, Compaction: definition.Compaction,
@@ -166,7 +167,7 @@ func PersonaDefaultsFor(definition PersonaDefinition) (PersonaDefaults, error) {
 	defaults := PersonaDefaults{}
 	if definition.Model != nil {
 		if *definition.Model == "" {
-			return PersonaDefaults{}, fmt.Errorf("persona model must not be empty")
+			return PersonaDefaults{}, errors.New("persona model must not be empty")
 		}
 		if strings.Contains(*definition.Model, "/") {
 			profile, model, _ := strings.Cut(*definition.Model, "/")
@@ -189,7 +190,7 @@ func PersonaDefaultsFor(definition PersonaDefinition) (PersonaDefaults, error) {
 // person explicitly chose a model; its effort default remains independent.
 func ApplyPersonaDefaults(definition PersonaDefinition, request *CreateSessionRequest, explicitModel bool) error {
 	if request == nil {
-		return fmt.Errorf("persona defaults require a creation request")
+		return errors.New("persona defaults require a creation request")
 	}
 	if explicitModel {
 		definition.Model = nil

@@ -110,6 +110,7 @@ type launchdWorld struct {
 }
 
 func launchdTestEnvironment(t *testing.T) {
+	t.Helper()
 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "ALBEDO_DAEMON", "ALBEDO_ROOT", "ALBEDO_LAUNCHCTL", "ALBEDO_SYSTEMCTL", "ALBEDO_APPIMAGE_DAEMON", "APPIMAGE"} {
 		t.Setenv(key, "")
 	}
@@ -277,23 +278,21 @@ func quietChanges(command string, nth int) []string {
 }
 
 func newLaunchdWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()), checker *testwire.Checker, tally map[string]int) *launchdWorld {
-	root, err := os.MkdirTemp(t.TempDir(), "case")
-	if err != nil {
-		tt.Fatal(err)
-	}
+	t.Helper()
+	root := t.TempDir()
 	// The default home, so a declared registration can serve it, under a
 	// user home whose name needs escaping in a plist.
 	userHome := filepath.Join(root, "user with % and $ & <")
 	home := filepath.Join(userHome, ".albedo")
 	bin := filepath.Join(root, "bin")
 	for _, dir := range []string{home, bin} {
-		if err = os.MkdirAll(dir, 0o700); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			tt.Fatal(err)
 		}
 	}
 	// A direct launch only records that it happened.
 	launcher := filepath.Join(bin, "albedo-daemon")
-	if err = os.WriteFile(launcher, []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 		tt.Fatal(err)
 	}
 	setenv(tt, "HOME", userHome)
@@ -315,7 +314,7 @@ func newLaunchdWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 	}
 	world.owned, world.ownedPath = unit.Name(), unit.Path()
 	world.declPath = filepath.Join(filepath.Dir(unit.Path()), world.declared+".plist")
-	manager = newFakeLaunchd(checker, home, map[string]string{world.owned: world.ownedPath, world.declared: world.declPath})
+	manager = newFakeLaunchd(t.Context(), checker, home, map[string]string{world.owned: world.ownedPath, world.declared: world.declPath})
 	world.manager = manager
 	return world
 }

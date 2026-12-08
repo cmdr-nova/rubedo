@@ -15,13 +15,14 @@ import (
 // Only the worker invokes Herdr, keeping pane I/O off the input path.
 type herdrModel struct {
 	tea.Model
+
 	workspace *tui.Workspace
 	changes   chan tui.PaneActivity
 	done      chan struct{}
 	last      tui.PaneActivity
 }
 
-func herdrPane(workspace *tui.Workspace) *herdrModel {
+func herdrPane(ctx context.Context, workspace *tui.Workspace) *herdrModel {
 	pane := os.Getenv("HERDR_PANE_ID")
 	if pane == "" {
 		return nil
@@ -31,7 +32,7 @@ func herdrPane(workspace *tui.Workspace) *herdrModel {
 		return nil
 	}
 	m := &herdrModel{Model: workspace.Client, workspace: workspace, changes: make(chan tui.PaneActivity, 1), done: make(chan struct{})}
-	go m.report(binary, pane)
+	go m.report(ctx, binary, pane)
 	m.publish()
 	return m
 }
@@ -56,12 +57,13 @@ func (m *herdrModel) publish() {
 	m.changes <- activity
 }
 
-func (m *herdrModel) report(binary, pane string) {
+func (m *herdrModel) report(ctx context.Context, binary, pane string) {
 	defer close(m.done)
+	baseCtx := context.WithoutCancel(ctx)
 	run := func(args ...string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		runCtx, cancel := context.WithTimeout(baseCtx, time.Second)
 		defer cancel()
-		return exec.CommandContext(ctx, binary, args...).Run() //nolint:gosec // binary is the configured herdr executable path
+		return exec.CommandContext(runCtx, binary, args...).Run() //nolint:gosec // binary is the configured herdr executable path
 	}
 	for activity := range m.changes {
 		args := []string{"pane", "report-agent", pane, "--source", "custom:albedo", "--agent", "albedo", "--state", activity.State}

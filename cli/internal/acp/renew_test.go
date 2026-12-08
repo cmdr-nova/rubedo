@@ -14,6 +14,7 @@ import (
 // renewBackend attaches with a short advertised lease and records renewals.
 type renewBackend struct {
 	*lifecycleBackend
+
 	renewed chan time.Time
 	lease   protocol.ACPLease
 }

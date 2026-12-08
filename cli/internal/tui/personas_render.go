@@ -36,11 +36,11 @@ func personaEntry(p daemon.Persona) listEntry {
 	}
 }
 
-func (m PersonasPageModel) Page() terminalui.Page {
+func (m *PersonasPageModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m PersonasPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *PersonasPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	scope := personaScopeLabel(m.scope())
 	frame := m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/personas"), chrome.DefaultStyles.Faint.Render(scope), m.Keys(m.Width, render))
 	if !m.Loaded {
@@ -66,7 +66,7 @@ func (m PersonasPageModel) PageWithFooter(render chrome.FooterRenderer) terminal
 			if len(preview) > 16_384 {
 				preview = preview[:16_384] + "\n… Preview shortened; use the editor for the full document."
 			}
-			for line := range strings.SplitSeq(strings.ToValidUTF8(preview, "�"), "\n") {
+			for line := range strings.SplitSeq(strings.ToValidUTF8(preview, "\ufffd"), "\n") {
 				lines = append(lines, sessionText(line))
 			}
 			// The shared frame owns clipping; leave long drafts to the external editor.
@@ -76,7 +76,7 @@ func (m PersonasPageModel) PageWithFooter(render chrome.FooterRenderer) terminal
 	return frame
 }
 
-func (m PersonasPageModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *PersonasPageModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return m.confirm.RenderFooter(render, max(1, width), "")
 	}

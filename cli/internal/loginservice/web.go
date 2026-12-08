@@ -22,6 +22,7 @@ func (s Service) Name() string { return s.name }
 
 type WebUnit struct {
 	Service
+
 	SavedOptions     []string
 	savedEnvironment map[string]string
 	// program is the executable a CLI registration starts.
@@ -297,9 +298,9 @@ func (unit WebUnit) LoadedStartsThisInstallation(ctx context.Context) (bool, err
 			if !loaded {
 				return true, nil
 			}
-			program, err := unit.loadedProgram(ctx)
-			if err != nil {
-				return false, err
+			program, loadErr := unit.loadedProgram(ctx)
+			if loadErr != nil {
+				return false, loadErr
 			}
 			return program != "" && sameProgram(program, unit.program), nil
 		}
@@ -358,7 +359,7 @@ func (unit WebUnit) loadedProgram(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := json.Unmarshal([]byte(out), &object); err != nil || len(object.Data) != 1 {
+	if err = json.Unmarshal([]byte(out), &object); err != nil || len(object.Data) != 1 {
 		return "", fmt.Errorf("busctl returned no object for %s", unit.Name())
 	}
 	out, err = busctl(ctx, "get-property", manager, object.Data[0], manager+".Service", "ExecStart")
@@ -368,7 +369,7 @@ func (unit WebUnit) loadedProgram(ctx context.Context) (string, error) {
 	var property struct {
 		Data [][]json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal([]byte(out), &property); err != nil {
+	if err = json.Unmarshal([]byte(out), &property); err != nil {
 		return "", fmt.Errorf("busctl returned an unreadable ExecStart for %s: %w", unit.Name(), err)
 	}
 	if len(property.Data) != 1 || len(property.Data[0]) == 0 {

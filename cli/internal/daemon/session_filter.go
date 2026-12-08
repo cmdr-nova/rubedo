@@ -43,8 +43,8 @@ var sessionFilterSuggestions = []FilterSuggestion{
 	{"-is:empty", "hide empty sessions"},
 }
 
-// fields are the filter's values in the order of sessionFilterNames.
-func (f *SessionFilter) fields() [len(sessionFilterNames)]**bool {
+// sessionFilterFields returns f's values in the order of sessionFilterNames.
+func sessionFilterFields(f *SessionFilter) [len(sessionFilterNames)]**bool {
 	return [...]**bool{&f.Worktree, &f.Pinned, &f.Archived, &f.Children, &f.Empty}
 }
 
@@ -73,7 +73,7 @@ func ParseSessionQuery(query string) (string, SessionFilter) {
 	var words []string
 	for word := range strings.FieldsSeq(query) {
 		if at, value, ok := parseSessionToken(word); ok {
-			*filter.fields()[at] = new(value)
+			*sessionFilterFields(&filter)[at] = new(value)
 		} else {
 			words = append(words, word)
 		}
@@ -87,14 +87,14 @@ func (f SessionFilter) SetToken(token string) (SessionFilter, int, bool) {
 	if !ok {
 		return f, 0, false
 	}
-	*f.fields()[at] = new(value)
+	*sessionFilterFields(&f)[at] = new(value)
 	return f, at, true
 }
 
 // ClearField returns f with field at cleared.
 func (f SessionFilter) ClearField(at int) SessionFilter {
 	if at >= 0 && at < len(sessionFilterNames) {
-		*f.fields()[at] = nil
+		*sessionFilterFields(&f)[at] = nil
 	}
 	return f
 }
@@ -105,16 +105,16 @@ func (f SessionFilter) ToggleToken(token string, defaults SessionFilter) (Sessio
 	if !ok {
 		return f, 0, false
 	}
-	cur := *f.fields()[at]
-	def := *defaults.fields()[at]
+	cur := *sessionFilterFields(&f)[at]
+	def := *sessionFilterFields(&defaults)[at]
 	if (cur != nil && *cur == value) || (cur != nil && def != nil && *def == value) {
-		*f.fields()[at] = nil
+		*sessionFilterFields(&f)[at] = nil
 		return f, at, false
 	}
 	if cur == nil && def != nil && *def == value {
 		return f, at, false
 	}
-	*f.fields()[at] = new(value)
+	*sessionFilterFields(&f)[at] = new(value)
 	return f, at, true
 }
 
@@ -128,7 +128,7 @@ func ExtractCompletedTokens(query string) (clean string, promoted SessionFilter,
 		isLast := i == len(words)-1 && !endsWithSpace
 		if !isLast {
 			if at, value, ok := parseSessionToken(word); ok {
-				*promoted.fields()[at] = new(value)
+				*sessionFilterFields(&promoted)[at] = new(value)
 				order = append(order, at)
 				changed = true
 				continue
@@ -164,7 +164,7 @@ func RemoveSessionSpan(query string, start, end int) (string, int) {
 
 // Over is the filter with every field that typed names replaced by typed's.
 func (f SessionFilter) Over(typed SessionFilter) SessionFilter {
-	own, asked := f.fields(), typed.fields()
+	own, asked := sessionFilterFields(&f), sessionFilterFields(&typed)
 	for i := range own {
 		if *asked[i] != nil {
 			*own[i] = *asked[i]
@@ -182,7 +182,7 @@ func filterToken(name string, on bool) string {
 
 // Equal reports whether f and other ask the same value for every field.
 func (f SessionFilter) Equal(other SessionFilter) bool {
-	a, b := f.fields(), other.fields()
+	a, b := sessionFilterFields(&f), sessionFilterFields(&other)
 	for i := range a {
 		if (*a[i] == nil) != (*b[i] == nil) || (*a[i] != nil && **a[i] != **b[i]) {
 			return false
@@ -194,7 +194,7 @@ func (f SessionFilter) Equal(other SessionFilter) bool {
 // Tokens are the words that ask for the filter, in a fixed order.
 func (f SessionFilter) Tokens() []string {
 	var tokens []string
-	for i, value := range f.fields() {
+	for i, value := range sessionFilterFields(&f) {
 		if *value != nil {
 			tokens = append(tokens, filterToken(sessionFilterNames[i], **value))
 		}
@@ -205,8 +205,8 @@ func (f SessionFilter) Tokens() []string {
 // Chips are the filter's tokens, marking each field that typed named.
 func (f SessionFilter) Chips(typed SessionFilter) []FilterChip {
 	var chips []FilterChip
-	asked := typed.fields()
-	for i, value := range f.fields() {
+	asked := sessionFilterFields(&typed)
+	for i, value := range sessionFilterFields(&f) {
 		if *value != nil {
 			chips = append(chips, FilterChip{
 				Token: filterToken(sessionFilterNames[i], **value),

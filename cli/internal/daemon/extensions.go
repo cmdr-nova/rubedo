@@ -123,7 +123,7 @@ func PatchSessionCompactionStrategy(ctx context.Context, conn *Connection, sessi
 	err = executeMutation(ctx, conn, operation{
 		Name: "set session compaction strategy",
 		BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-			return protocol.NewPatchSessionRequestWithBody(base, protocol.ID(session), params, "application/merge-patch+json", body)
+			return protocol.NewPatchSessionRequestWithBody(base, session, params, "application/merge-patch+json", body)
 		},
 		Body:    body,
 		Headers: headers,

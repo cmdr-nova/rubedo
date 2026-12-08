@@ -103,7 +103,7 @@ func rowText(line string) string {
 	// Printable ASCII has one cell per byte and carries no quote bars.
 	// Whole-row comparisons need no grapheme or column boundaries here.
 	plain := ansi.Strip(line)
-	for i := 0; i < len(plain); i++ {
+	for i := range len(plain) {
 		if plain[i] < ' ' || plain[i] > '~' {
 			_, text, _ := selectedRange(line, 0, math.MaxInt, quoteColumns(line))
 			return strings.TrimRight(text, " ")
@@ -138,7 +138,7 @@ func selectedRange(line string, from, to int, skip map[int]bool) (before, select
 	plain := ansi.Strip(line)
 	var chosen, prefix, suffix strings.Builder
 	col := 0
-	for len(plain) > 0 {
+	for plain != "" {
 		cluster, rest, _, _ := uniseg.FirstGraphemeClusterInString(plain, -1)
 		width := ansi.StringWidth(cluster)
 		switch {

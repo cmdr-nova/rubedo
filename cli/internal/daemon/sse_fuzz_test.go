@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"net/http"
 	"testing"
 	"unicode/utf8"
 )
@@ -282,7 +283,7 @@ func FuzzHandleStreamBatch(f *testing.F) {
 			// History publication failures intentionally call ResetStream(); all
 			// other failures must preserve the prior cursor and progress state.
 			var apiErr *APIError
-			if !errors.As(err, &apiErr) || (apiErr.Code != "history_publication_failed" && apiErr.StatusCode != 404 && apiErr.StatusCode != 410) {
+			if !errors.As(err, &apiErr) || (apiErr.Code != "history_publication_failed" && apiErr.StatusCode != http.StatusNotFound && apiErr.StatusCode != http.StatusGone) {
 				if client.afterSeq != prevSeq || client.afterGeneration != prevGen {
 					t.Fatalf("failed batch mutated cursor: got (%d, %q), want (%d, %q), err=%v",
 						client.afterSeq, client.afterGeneration, prevSeq, prevGen, err)

@@ -326,7 +326,7 @@ func (m *ChatModel) dropQueued(id string) tea.Cmd {
 }
 
 // editRows names the queued message being edited, above the composer.
-func (m ChatModel) editRows(width int) []string {
+func (m *ChatModel) editRows(width int) []string {
 	if m.editing == nil {
 		return nil
 	}

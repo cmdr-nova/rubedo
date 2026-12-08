@@ -66,7 +66,7 @@ type ChatSideQuestionOpenMsg struct {
 }
 
 // BtwOpen reports whether the side question panel is open.
-func (m ChatModel) BtwOpen() bool { return m.btw.open }
+func (m *ChatModel) BtwOpen() bool { return m.btw.open }
 
 func parseBtwInput(input string) (string, bool) {
 	trimmed := strings.TrimSpace(input)
@@ -125,7 +125,7 @@ func (m *ChatModel) startSideQuestion(question, original string, cmds *[]tea.Cmd
 	*cmds = append(*cmds, m.btwAskCmd(id, question, original))
 }
 
-func (m ChatModel) btwAskCmd(id, question, original string) tea.Cmd {
+func (m *ChatModel) btwAskCmd(id, question, original string) tea.Cmd {
 	session, generation, client := m.SessionID, m.Generation, m.client
 	return func() tea.Msg {
 		result, err := client.AskSideQuestion(context.Background(), id, question)
@@ -133,7 +133,7 @@ func (m ChatModel) btwAskCmd(id, question, original string) tea.Cmd {
 	}
 }
 
-func (m ChatModel) btwCancelCmd(id string) tea.Cmd {
+func (m *ChatModel) btwCancelCmd(id string) tea.Cmd {
 	session, generation, client := m.SessionID, m.Generation, m.client
 	return func() tea.Msg {
 		result, err := client.CancelSideQuestion(context.Background(), id)
@@ -171,7 +171,7 @@ func (m *ChatModel) dismissBtw() tea.Cmd {
 		m.btw.pending.dismissed = true
 	}
 	if m.btw.exchange != nil && m.btw.exchange.Status == "running" {
-		return m.btwCancelCmd(string(m.btw.exchange.ID))
+		return m.btwCancelCmd(m.btw.exchange.ID)
 	}
 	return nil
 }
@@ -182,7 +182,7 @@ func (m *ChatModel) btwContinueCmd() tea.Cmd {
 		return nil
 	}
 	session, generation, client := m.SessionID, m.Generation, m.client
-	questionID := string(exchange.ID)
+	questionID := exchange.ID
 	target := exchange.ContinuationSessionID
 	if target == nil && m.btw.continueHandle == nil {
 		handle, err := daemon.NewCreation(daemon.CreateSessionRequest{Kind: "side_question", SourceSessionID: session, SideQuestionID: questionID})
@@ -263,10 +263,10 @@ func (m *ChatModel) handleSideQuestionAsked(msg ChatSideQuestionAskedMsg) tea.Cm
 	observed, dismissed := m.btw.pending.observed, m.btw.pending.dismissed
 	m.btw.pending = nil
 	if observed {
-		if msg.Err != nil && m.btw.exchange != nil && string(m.btw.exchange.ID) != msg.QuestionID {
+		if msg.Err != nil && m.btw.exchange != nil && m.btw.exchange.ID != msg.QuestionID {
 			m.AddError(msg.Err.Error())
 		}
-		if dismissed && m.btw.exchange != nil && string(m.btw.exchange.ID) == msg.QuestionID && m.btw.exchange.Status == "running" {
+		if dismissed && m.btw.exchange != nil && m.btw.exchange.ID == msg.QuestionID && m.btw.exchange.Status == "running" {
 			return m.btwCancelCmd(msg.QuestionID)
 		}
 		return nil
@@ -295,7 +295,7 @@ func (m *ChatModel) handleSideQuestionContinued(msg ChatSideQuestionContinuedMsg
 		return nil
 	}
 	var apiErr *daemon.APIError
-	if errors.As(msg.Err, &apiErr) && apiErr.Code == "side_question_continued" && m.btw.exchange != nil && string(m.btw.exchange.ID) == msg.QuestionID && m.btw.exchange.ContinuationSessionID != nil && *m.btw.exchange.ContinuationSessionID != "" {
+	if errors.As(msg.Err, &apiErr) && apiErr.Code == "side_question_continued" && m.btw.exchange != nil && m.btw.exchange.ID == msg.QuestionID && m.btw.exchange.ContinuationSessionID != nil && *m.btw.exchange.ContinuationSessionID != "" {
 		// The stream named the session the other Continue created.
 		return m.btwContinueCmd()
 	}
@@ -373,7 +373,7 @@ func (m *ChatModel) btwPanelView(width, height int) []string {
 	return cdFrame("/btw", body, outer)
 }
 
-func (m ChatModel) btwPanelHints(hasAnswer bool) []chrome.Hint {
+func (m *ChatModel) btwPanelHints(hasAnswer bool) []chrome.Hint {
 	var hints []chrome.Hint
 	if m.btw.exchange != nil && m.btw.exchange.Status == "answered" {
 		switch {

@@ -15,6 +15,7 @@ import (
 
 type replayBackend struct {
 	Backend
+
 	history        func(int64) ([]daemon.StreamEvent, int64, error)
 	historyContext func(context.Context, int64) ([]daemon.StreamEvent, int64, error)
 }
@@ -111,6 +112,7 @@ func TestLoadOverflowCancelsOutstandingHistoryRead(t *testing.T) {
 	s.historyCutoff = 1
 	s.adapter.backend = replayBackend{historyContext: func(ctx context.Context, _ int64) ([]daemon.StreamEvent, int64, error) {
 		s.mu.Lock()
+		//nolint:contextcheck // simulates a live stream event on the session's own context, independent of the history RPC ctx
 		err := s.consumeLocked(daemon.StreamEvent{Type: daemon.EventText, Text: strings.Repeat("x", maxUnsent)})
 		s.mu.Unlock()
 		if err == nil {

@@ -47,19 +47,27 @@ func (fake *promptSelectionDaemon) serve(w http.ResponseWriter, r *http.Request)
 		}
 		providers["default_profile"] = "a"
 		providers["profiles"] = map[string]any{"a": profile("x"), "b": profile("y")}
-		_ = json.NewEncoder(w).Encode(settings)
+		if err := json.NewEncoder(w).Encode(settings); err != nil {
+			return
+		}
 	case r.URL.Path == "/models":
 		offered := map[string]string{"a": "x", "b": "y"}[r.URL.Query().Get("provider_profile")]
-		_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{testwire.Model(offered)}, "next": nil})
+		if err := json.NewEncoder(w).Encode(map[string]any{"items": []any{testwire.Model(offered)}, "next": nil}); err != nil {
+			return
+		}
 	case r.URL.Path == "/sessions/"+id+"/configuration" && r.Method == http.MethodGet:
 		w.Header().Set("ETag", configuration["etag"].(string))
-		_ = json.NewEncoder(w).Encode(configuration["value"])
+		if err := json.NewEncoder(w).Encode(configuration["value"]); err != nil {
+			return
+		}
 	case r.URL.Path == "/sessions/"+id+"/configuration" && r.Method == http.MethodPatch:
 		var patch map[string]any
 		_ = json.Unmarshal(body, &patch)
 		fake.patches = append(fake.patches, patch)
 		w.Header().Set("ETag", `"revision-b"`)
-		_ = json.NewEncoder(w).Encode(map[string]any{"resource": map[string]any{"url": configuration["url"], "etag": `"revision-b"`, "value": configuration["value"]}, "application": map[string]any{"desired_revision": "composition-a", "loaded_revision": nil, "needs_reload": false}})
+		if err := json.NewEncoder(w).Encode(map[string]any{"resource": map[string]any{"url": configuration["url"], "etag": `"revision-b"`, "value": configuration["value"]}, "application": map[string]any{"desired_revision": "composition-a", "loaded_revision": nil, "needs_reload": false}}); err != nil {
+			return
+		}
 	case r.URL.Path == "/sessions/"+id || r.URL.Path == "/sessions/"+id+"/events":
 		w.Header().Set("Content-Type", "text/event-stream")
 		testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session(id, testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})

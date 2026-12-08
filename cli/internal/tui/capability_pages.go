@@ -24,22 +24,23 @@ import (
 // changes this session only. MCP servers are added and edited through one
 // form (mcp_form.go) that opens over the list.
 type CapabilityPageModel struct {
-	Prefs       config.CapabilityPrefs
-	Conn        *daemon.Connection
-	Form        *mcpForm
-	SignIn      *mcpSignIn
-	openBrowser func(string)
-	Revision    string
-	Kind        string
-	SessionID   string
-	SessionETag string
-	GlobalETag  string
-	MCPETag     string
-	confirm     chrome.Confirm
-	Items       []capabilityItem
-	Diagnostics []string
 	listView
 	pageStatus
+
+	Prefs            config.CapabilityPrefs
+	Conn             *daemon.Connection
+	Form             *mcpForm
+	SignIn           *mcpSignIn
+	openBrowser      func(string)
+	Revision         string
+	Kind             string
+	SessionID        string
+	SessionETag      string
+	GlobalETag       string
+	MCPETag          string
+	confirm          chrome.Confirm
+	Items            []capabilityItem
+	Diagnostics      []string
 	ExtensionEnabled bool
 	// noticeWarns says the notice is a warning rather than a save that went through.
 	noticeWarns bool
@@ -105,22 +106,22 @@ func (m *CapabilityPageModel) SetSize(width, height int) {
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m CapabilityPageModel) Confirming() bool { return m.confirm.Asking() }
+func (m *CapabilityPageModel) Confirming() bool { return m.confirm.Asking() }
 
-func (m CapabilityPageModel) Init() tea.Cmd { return m.loadCmd(m.Generation) }
+func (m *CapabilityPageModel) Init() tea.Cmd { return m.loadCmd(m.Generation) }
 
-func (m CapabilityPageModel) loadCmd(gen int) tea.Cmd {
-	kind := m.Kind
+func (m *CapabilityPageModel) loadCmd(gen int) tea.Cmd {
+	conn, sessionID, kind := m.Conn, m.SessionID, m.Kind
 	return func() tea.Msg {
-		catalog, err := daemon.GetCapabilityCatalog(context.Background(), m.Conn, m.SessionID)
+		catalog, err := daemon.GetCapabilityCatalog(context.Background(), conn, sessionID)
 		if err != nil {
 			return capabilityLoadedMsg{Gen: gen, Err: err}
 		}
-		settings, err := daemon.GetSettings(context.Background(), m.Conn)
+		settings, err := daemon.GetSettings(context.Background(), conn)
 		if err != nil {
 			return capabilityLoadedMsg{Gen: gen, Err: err}
 		}
-		configuration, err := daemon.GetSessionConfiguration(context.Background(), m.Conn, m.SessionID)
+		configuration, err := daemon.GetSessionConfiguration(context.Background(), conn, sessionID)
 		if err != nil {
 			return capabilityLoadedMsg{Gen: gen, Err: err}
 		}
@@ -167,13 +168,14 @@ func mcpItems(settings daemon.Settings) []capabilityItem {
 	return items
 }
 
-func (m CapabilityPageModel) enableExtensionCmd(gen int) tea.Cmd {
+func (m *CapabilityPageModel) enableExtensionCmd(gen int) tea.Cmd {
+	conn, sessionID, kind, sessionETag := m.Conn, m.SessionID, m.Kind, m.SessionETag
 	return func() tea.Msg {
-		_, err := daemon.SelectExtension(context.Background(), m.Conn, m.SessionID, daemon.ExtensionSelectionRequest{Name: m.Kind, Scope: scopeSession, ETag: m.SessionETag, Enabled: new(true)})
+		_, err := daemon.SelectExtension(context.Background(), conn, sessionID, daemon.ExtensionSelectionRequest{Name: kind, Scope: scopeSession, ETag: sessionETag, Enabled: new(true)})
 		if err != nil {
 			return capabilitySavedMsg{Gen: gen, Err: err}
 		}
-		reloaded, reloadErr := daemon.ReloadSession(context.Background(), m.Conn, m.SessionID, daemon.ReloadRequest{Target: "session"})
+		reloaded, reloadErr := daemon.ReloadSession(context.Background(), conn, sessionID, daemon.ReloadRequest{Target: "session"})
 		warning, warns := reloaded.Message(), true
 		switch {
 		case reloadErr != nil:
@@ -194,34 +196,37 @@ func (m CapabilityPageModel) enableExtensionCmd(gen int) tea.Cmd {
 
 // choiceCmd sends one selection in a scope: enabled sets it, nil drops this
 // session's own choice.
-func (m CapabilityPageModel) choiceCmd(item capabilityItem, scope string, enabled *bool, gen int) tea.Cmd {
+func (m *CapabilityPageModel) choiceCmd(item capabilityItem, scope string, enabled *bool, gen int) tea.Cmd {
 	etag := m.SessionETag
 	if scope == scopeGlobal {
 		etag = m.GlobalETag
 	}
+	conn, sessionID, kind, revision := m.Conn, m.SessionID, m.Kind, m.Revision
 	return func() tea.Msg {
 		var result daemon.ReloadResult
 		var err error
-		if m.Kind == "mcp" {
-			result, err = daemon.SetCapability(context.Background(), m.Conn, m.SessionID, daemon.CapabilitySelectionRequest{Kind: m.Kind, Name: capabilityChoiceID(item, scope), Revision: m.Revision, ETag: etag, Scope: scope, Enabled: enabled})
+		if kind == "mcp" {
+			result, err = daemon.SetCapability(context.Background(), conn, sessionID, daemon.CapabilitySelectionRequest{Kind: kind, Name: capabilityChoiceID(item, scope), Revision: revision, ETag: etag, Scope: scope, Enabled: enabled})
 		} else {
-			result, err = daemon.SetCatalogCapability(context.Background(), m.Conn, m.SessionID, daemon.CatalogCapabilityRequest{Revision: m.Revision, ID: item.ID, Kind: m.Kind, ETag: etag, Scope: scope, Enabled: enabled})
+			result, err = daemon.SetCatalogCapability(context.Background(), conn, sessionID, daemon.CatalogCapabilityRequest{Revision: revision, ID: item.ID, Kind: kind, ETag: etag, Scope: scope, Enabled: enabled})
 		}
 		return capabilitySavedMsg{Gen: gen, Err: err, Notice: strings.TrimSpace(result.Message + " " + result.Warning), Warns: result.Warning != ""}
 	}
 }
 
 // saveMCPCmd saves the definition and secrets together under the observed group validator.
-func (m CapabilityPageModel) saveMCPCmd(sub mcpSubmission, gen int) tea.Cmd {
+func (m *CapabilityPageModel) saveMCPCmd(sub mcpSubmission, gen int) tea.Cmd {
+	conn, sessionID, mcpETag, stored := m.Conn, m.SessionID, m.MCPETag, m.storedSecrets(sub.Name)
 	return func() tea.Msg {
-		result, err := daemon.SaveMCP(context.Background(), m.Conn, m.SessionID, daemon.MCPUpdateRequest{Name: sub.Name, ETag: m.MCPETag, StoredSecrets: m.storedSecrets(sub.Name), Server: &sub.Server, Secrets: sub.Secrets})
+		result, err := daemon.SaveMCP(context.Background(), conn, sessionID, daemon.MCPUpdateRequest{Name: sub.Name, ETag: mcpETag, StoredSecrets: stored, Server: &sub.Server, Secrets: sub.Secrets})
 		return capabilitySavedMsg{Gen: gen, Err: err, Notice: strings.TrimSpace(result.Message + " " + result.Warning), Warns: result.Warning != ""}
 	}
 }
 
-func (m CapabilityPageModel) deleteMCPCmd(name string, gen int) tea.Cmd {
+func (m *CapabilityPageModel) deleteMCPCmd(name string, gen int) tea.Cmd {
+	conn, sessionID, mcpETag := m.Conn, m.SessionID, m.MCPETag
 	return func() tea.Msg {
-		result, err := daemon.SaveMCP(context.Background(), m.Conn, m.SessionID, daemon.MCPUpdateRequest{Name: name, ETag: m.MCPETag, Server: nil, Secrets: daemon.MCPSecretsPatch{}})
+		result, err := daemon.SaveMCP(context.Background(), conn, sessionID, daemon.MCPUpdateRequest{Name: name, ETag: mcpETag, Server: nil, Secrets: daemon.MCPSecretsPatch{}})
 		return capabilitySavedMsg{Gen: gen, Err: err, Notice: strings.TrimSpace(result.Message + " " + result.Warning), Warns: result.Warning != ""}
 	}
 }
@@ -243,24 +248,24 @@ func (m *CapabilityPageModel) openForm(edit bool) {
 
 // save starts the request cmd builds under a fresh generation, so its reply
 // is the only one that settles the save.
-func (m CapabilityPageModel) save(cmd func(int) tea.Cmd) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) save(cmd func(int) tea.Cmd) (CapabilityPageModel, tea.Cmd) {
 	m.Saving, m.Error = true, ""
 	m.Generation = nextPageGeneration()
-	return m, cmd(m.Generation)
+	return *m, cmd(m.Generation)
 }
 
-func (m CapabilityPageModel) Update(msg tea.Msg) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) Update(msg tea.Msg) (CapabilityPageModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case capabilityLoadedMsg:
 		if !m.settle(msg.Gen, msg.Err, &m.Loading) {
-			return m, nil
+			return *m, nil
 		}
 		m.Error = ""
 		m.Items, m.Prefs, m.ExtensionEnabled = msg.Items, msg.Prefs, msg.ExtensionEnabled
 		m.Revision, m.Diagnostics = msg.Revision, msg.Diagnostics
 		m.SessionETag, m.GlobalETag, m.MCPETag = msg.SessionETag, msg.GlobalETag, msg.MCPETag
 		m.refreshRows()
-		return m, nil
+		return *m, nil
 	case capabilitySavedMsg:
 		return m.handleSaved(msg)
 	case mcpSignInStartedMsg:
@@ -269,40 +274,40 @@ func (m CapabilityPageModel) Update(msg tea.Msg) (CapabilityPageModel, tea.Cmd) 
 		return m.signInPolled(msg)
 	case tea.PasteMsg:
 		if m.Form == nil || m.Saving {
-			return m, nil
+			return *m, nil
 		}
 		_, cmd := m.Form.update(msg)
-		return m, cmd
+		return *m, cmd
 	case tea.KeyPressMsg:
 		return m.keyPress(msg)
 	}
 	cmd := m.update(msg)
-	return m, cmd
+	return *m, cmd
 }
 
-func (m CapabilityPageModel) handleSaved(msg capabilitySavedMsg) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) handleSaved(msg capabilitySavedMsg) (CapabilityPageModel, tea.Cmd) {
 	if msg.Gen == m.Generation {
 		if apiErr, ok := errors.AsType[*daemon.APIError](msg.Err); ok && apiErr.Code == "catalog_changed" {
 			m.Saving, m.Loading, m.Error = false, true, ""
 			m.confirm.Dismiss()
 			m.Notice, m.noticeWarns = "The list changed. Review it before trying again.", true
 			m.Generation = nextPageGeneration()
-			return m, m.loadCmd(m.Generation)
+			return *m, m.loadCmd(m.Generation)
 		}
 	}
 	if !m.settle(msg.Gen, msg.Err, &m.Saving) {
 		m.confirm.Failed = msg.Gen == m.Generation
-		return m, nil
+		return *m, nil
 	}
 	m.Form = nil
 	m.confirm.Dismiss()
 	m.Notice = cmp.Or(msg.Notice, "Saved. Reload the session to apply the selection.")
 	m.noticeWarns = msg.Warns
 	m.Loading, m.Generation = true, nextPageGeneration()
-	return m, tea.Batch(m.loadCmd(m.Generation), func() tea.Msg { return CapabilityPageChangedMsg{} })
+	return *m, tea.Batch(m.loadCmd(m.Generation), func() tea.Msg { return CapabilityPageChangedMsg{} })
 }
 
-func (m CapabilityPageModel) keyPress(msg tea.KeyPressMsg) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) keyPress(msg tea.KeyPressMsg) (CapabilityPageModel, tea.Cmd) {
 	switch {
 	case m.confirm.Asking() && !m.Saving:
 		if m.confirm.Key(msg) {
@@ -311,43 +316,43 @@ func (m CapabilityPageModel) keyPress(msg tea.KeyPressMsg) (CapabilityPageModel,
 		if !m.confirm.Asking() {
 			m.Error = ""
 		}
-		return m, nil
+		return *m, nil
 	case m.Form != nil:
 		return m.formKey(msg)
 	case m.SignIn != nil && msg.String() == "esc":
 		return m.cancelSignIn()
 	case msg.String() == "esc" || msg.String() == "ctrl+c" || (msg.String() == "ctrl+d" && m.Kind != "mcp"):
-		return m, func() tea.Msg { return CapabilityPageDoneMsg{} }
+		return *m, func() tea.Msg { return CapabilityPageDoneMsg{} }
 	case m.Loading || m.Saving:
-		return m, nil
+		return *m, nil
 	}
 	return m.listKey(msg)
 }
 
 // formKey routes keys to the open form; esc closes it without saving.
-func (m CapabilityPageModel) formKey(msg tea.KeyPressMsg) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) formKey(msg tea.KeyPressMsg) (CapabilityPageModel, tea.Cmd) {
 	if m.Saving {
-		return m, nil
+		return *m, nil
 	}
 	if msg.String() == "esc" {
 		m.Form, m.Error = nil, ""
-		return m, nil
+		return *m, nil
 	}
 	submit, cmd := m.Form.update(msg)
 	if !submit {
-		return m, cmd
+		return *m, cmd
 	}
 	sub, err := m.Form.submission(m.Items)
 	if err != nil {
 		m.Error = err.Error()
-		return m, nil
+		return *m, nil
 	}
 	return m.save(func(gen int) tea.Cmd { return m.saveMCPCmd(sub, gen) })
 }
 
 // listKey acts on the highlighted row, or hands the key to the filter. The
 // ctrl+o add key is the only one that differs from the shared list keys.
-func (m CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel, tea.Cmd) {
 	key := msg.String()
 	item, ok := m.current()
 	if m.Kind == "mcp" {
@@ -365,7 +370,7 @@ func (m CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel, 
 			m.askToggle(scopeInherit)
 		}
 	case "ctrl+o", "ctrl+e", "ctrl+d", "ctrl+g", "ctrl+l", "ctrl+u":
-		return m, nil
+		return *m, nil
 	case "ctrl+t":
 		if !m.ExtensionEnabled {
 			m.confirm.Ask(actionEnableExtension, m.Kind, "enable", fmt.Sprintf("Enable the %s extension? This reloads this session to apply it.", m.Kind))
@@ -373,52 +378,52 @@ func (m CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel, 
 	case "ctrl+r":
 		m.Loading, m.Error, m.Notice = true, "", ""
 		m.Generation = nextPageGeneration()
-		return m, m.loadCmd(m.Generation)
+		return *m, m.loadCmd(m.Generation)
 	default:
 		cmd := m.update(msg)
-		return m, cmd
+		return *m, cmd
 	}
-	return m, nil
+	return *m, nil
 }
 
-func (m CapabilityPageModel) mcpListKey(key string, item capabilityItem, ok bool) (CapabilityPageModel, tea.Cmd, bool) {
+func (m *CapabilityPageModel) mcpListKey(key string, item capabilityItem, ok bool) (CapabilityPageModel, tea.Cmd, bool) {
 	switch key {
 	case "ctrl+o":
 		m.openForm(false)
-		return m, nil, true
+		return *m, nil, true
 	case "ctrl+e":
 		if ok {
 			m.openForm(true)
 		}
-		return m, nil, true
+		return *m, nil, true
 	case "ctrl+x", "ctrl+d":
 		if ok {
 			m.askDeleteServer(item)
 		}
-		return m, nil, true
+		return *m, nil, true
 	case "ctrl+g":
 		if ok && serverDisabled(item) {
 			next, cmd := m.enableServer(item)
 			return next, cmd, true
 		}
-		return m, nil, true
+		return *m, nil, true
 	case "ctrl+l":
 		if ok && m.SignIn == nil && canSignIn(item) {
 			next, cmd := m.startSignIn(item)
 			return next, cmd, true
 		}
-		return m, nil, true
+		return *m, nil, true
 	case "ctrl+u":
 		if ok && canSignIn(item) && item.Secrets.Auth.State == "signed_in" {
 			m.confirm.Ask(actionSignOut, item.ID, "sign out", fmt.Sprintf("Its tools stop working until you sign in again. Sign out of %s?", item.Title))
 		}
-		return m, nil, true
+		return *m, nil, true
 	}
-	return m, nil, false
+	return *m, nil, false
 }
 
 // enableServer turns on a server that extensions.json has switched off.
-func (m CapabilityPageModel) enableServer(item capabilityItem) (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) enableServer(item capabilityItem) (CapabilityPageModel, tea.Cmd) {
 	server := item.Server
 	enabled := true
 	server.Enabled = &enabled
@@ -458,7 +463,7 @@ func (m *CapabilityPageModel) askToggle(scope string) {
 
 // confirmed runs the change the question asked about. The question stays up
 // while the change is in flight, so a failure can be retried with enter.
-func (m CapabilityPageModel) confirmed() (CapabilityPageModel, tea.Cmd) {
+func (m *CapabilityPageModel) confirmed() (CapabilityPageModel, tea.Cmd) {
 	target, what := m.confirm.Target, m.confirm.What
 	switch what {
 	case actionEnableExtension:
@@ -471,7 +476,7 @@ func (m CapabilityPageModel) confirmed() (CapabilityPageModel, tea.Cmd) {
 	item, ok := m.itemNamed(target)
 	if !ok {
 		m.confirm.Dismiss()
-		return m, nil
+		return *m, nil
 	}
 	if what == scopeInherit {
 		return m.save(func(gen int) tea.Cmd { return m.choiceCmd(item, scopeSession, nil, gen) })
@@ -480,7 +485,7 @@ func (m CapabilityPageModel) confirmed() (CapabilityPageModel, tea.Cmd) {
 	return m.save(func(gen int) tea.Cmd { return m.choiceCmd(item, what, &next, gen) })
 }
 
-func (m CapabilityPageModel) current() (capabilityItem, bool) {
+func (m *CapabilityPageModel) current() (capabilityItem, bool) {
 	row, ok := m.highlighted()
 	if !ok {
 		return capabilityItem{}, false
@@ -488,7 +493,7 @@ func (m CapabilityPageModel) current() (capabilityItem, bool) {
 	return m.itemNamed(row.key)
 }
 
-func (m CapabilityPageModel) itemNamed(id string) (capabilityItem, bool) {
+func (m *CapabilityPageModel) itemNamed(id string) (capabilityItem, bool) {
 	i := slices.IndexFunc(m.Items, func(item capabilityItem) bool { return item.ID == id })
 	if i < 0 {
 		return capabilityItem{}, false
@@ -505,7 +510,7 @@ func (m *CapabilityPageModel) refreshRows() {
 	m.setRows(rows)
 }
 
-func (m CapabilityPageModel) canToggle(item capabilityItem, scope string) bool {
+func (m *CapabilityPageModel) canToggle(item capabilityItem, scope string) bool {
 	if m.Kind == "mcp" {
 		return true
 	}
@@ -514,14 +519,14 @@ func (m CapabilityPageModel) canToggle(item capabilityItem, scope string) bool {
 }
 
 // canClear is whether this session has its own choice to drop.
-func (m CapabilityPageModel) canClear(item capabilityItem) bool {
+func (m *CapabilityPageModel) canClear(item capabilityItem) bool {
 	candidate := item.Candidate
 	return candidate.PreferenceKey != nil && candidate.ShadowedBy == nil && candidate.SessionOverride != nil
 }
 
 // enabledIn is whether the item is on in one scope: the global default, or
 // this session's state.
-func (m CapabilityPageModel) enabledIn(item capabilityItem, scope string) bool {
+func (m *CapabilityPageModel) enabledIn(item capabilityItem, scope string) bool {
 	if item.Candidate.ID != "" || m.Kind != "mcp" {
 		if scope == scopeGlobal {
 			return item.Candidate.GlobalPreference == nil || *item.Candidate.GlobalPreference
@@ -551,7 +556,7 @@ func serverDisabled(item capabilityItem) bool {
 
 // hasSessionChoice is whether this session differs from the global default
 // for the item, which the row shows at its right edge.
-func (m CapabilityPageModel) hasSessionChoice(item capabilityItem) bool {
+func (m *CapabilityPageModel) hasSessionChoice(item capabilityItem) bool {
 	if m.Kind == "mcp" {
 		return m.enabledIn(item, scopeSession) != m.enabledIn(item, scopeGlobal)
 	}
@@ -560,7 +565,7 @@ func (m CapabilityPageModel) hasSessionChoice(item capabilityItem) bool {
 
 // entry is how an item reads in the list: its state in this session in
 // front, daggered when that is the session's own choice.
-func (m CapabilityPageModel) entry(item capabilityItem) listEntry {
+func (m *CapabilityPageModel) entry(item capabilityItem) listEntry {
 	entry := listEntry{leadAction: chrome.Hint{Key: "shift+enter", Does: "this session"}, key: item.ID, lead: stateLead(m.enabledIn(item, scopeSession)), name: item.Title, detail: func(width int) []string { return m.details(item, "", width) }}
 	if m.Kind == "mcp" {
 		entry.desc = item.Detail
@@ -582,14 +587,14 @@ func (m CapabilityPageModel) entry(item capabilityItem) listEntry {
 
 // details is the pane: what the item is, where it comes from, and both of
 // its states, which lead when a question asks to change one.
-func (m CapabilityPageModel) details(item capabilityItem, asked string, width int) []string {
+func (m *CapabilityPageModel) details(item capabilityItem, asked string, width int) []string {
 	if m.Kind == "mcp" {
 		return m.serverDetails(item, asked, width)
 	}
 	return m.candidateDetails(item, asked, width)
 }
 
-func (m CapabilityPageModel) candidateDetails(item capabilityItem, asked string, width int) []string {
+func (m *CapabilityPageModel) candidateDetails(item capabilityItem, asked string, width int) []string {
 	c := item.Candidate
 	global := onOff(m.enabledIn(item, scopeGlobal))
 	if c.GlobalPreference == nil {
@@ -628,7 +633,7 @@ func (m CapabilityPageModel) candidateDetails(item capabilityItem, asked string,
 	return append(append(lines, ""), paneNote("Changes apply when the session reloads.", width)...)
 }
 
-func (m CapabilityPageModel) serverDetails(item capabilityItem, asked string, width int) []string {
+func (m *CapabilityPageModel) serverDetails(item capabilityItem, asked string, width int) []string {
 	server := item.Server
 	scopes := scopeRows(onOff(m.enabledIn(item, scopeGlobal)), onOff(m.enabledIn(item, scopeSession)), asked, width)
 	lines := paneTitle(item.ID, item.Detail, width)
@@ -704,7 +709,7 @@ func storedLabel(names daemon.MCPSecretNames) string {
 
 // hints are the keys this page answers now; the ones that do not apply to
 // the highlighted row or this extension state are left out.
-func (m CapabilityPageModel) hints(item capabilityItem, ok bool) []chrome.Hint {
+func (m *CapabilityPageModel) hints(item capabilityItem, ok bool) []chrome.Hint {
 	mcp := m.Kind == "mcp"
 	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}
 	if m.extensionOff() {
@@ -735,13 +740,13 @@ func (m CapabilityPageModel) hints(item capabilityItem, ok bool) []chrome.Hint {
 }
 
 // extensionOff is whether a loaded page found its extension switched off.
-func (m CapabilityPageModel) extensionOff() bool {
+func (m *CapabilityPageModel) extensionOff() bool {
 	return !m.ExtensionEnabled && !m.Loading && m.Error == ""
 }
 
 // status is the footer's one line about the page: work in flight, the last
 // failure or notice, a reason the list is not live, or the count.
-func (m CapabilityPageModel) status() (string, bool) {
+func (m *CapabilityPageModel) status() (string, bool) {
 	if m.Form != nil && !m.Saving && m.Error == "" {
 		return "", false
 	}
@@ -762,14 +767,14 @@ func (m CapabilityPageModel) status() (string, bool) {
 	return chrome.DefaultStyles.Faint.Render(counted(len(m.Items), capabilityNouns[m.Kind])), false
 }
 
-func (m CapabilityPageModel) diagnosticLine() string {
+func (m *CapabilityPageModel) diagnosticLine() string {
 	if len(m.Diagnostics) == 1 {
 		return m.Diagnostics[0]
 	}
 	return fmt.Sprintf("%d problems: %s", len(m.Diagnostics), m.Diagnostics[0])
 }
 
-func (m CapabilityPageModel) footer(render chrome.FooterRenderer, width int) string {
+func (m *CapabilityPageModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.confirm.Asking() && !m.Saving {
 		return m.confirm.RenderFooter(render, width, m.Error)
 	}
@@ -787,7 +792,7 @@ func (m CapabilityPageModel) footer(render chrome.FooterRenderer, width int) str
 
 // summary is the highlighted row's source or address, for a width too
 // narrow for the detail pane.
-func (m CapabilityPageModel) summary() string {
+func (m *CapabilityPageModel) summary() string {
 	item, ok := m.current()
 	switch {
 	case !ok:
@@ -799,16 +804,16 @@ func (m CapabilityPageModel) summary() string {
 }
 
 // formList is the open form in the list's place, clipped to its rows.
-func (m CapabilityPageModel) formList(width, height int, pick *terminalui.RowPick) []string {
+func (m *CapabilityPageModel) formList(width, height int, pick *terminalui.RowPick) []string {
 	rows := inset(m.Form.view(width-1, pick))
 	return rows[:min(len(rows), height)]
 }
 
-func (m CapabilityPageModel) Page() terminalui.Page {
+func (m *CapabilityPageModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m CapabilityPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *CapabilityPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := max(1, m.Width)
 	lv := m.listView
 	noun := capabilityNouns[m.Kind]
@@ -838,14 +843,14 @@ func capabilityChoiceID(item capabilityItem, scope string) string {
 	return item.ID
 }
 
-func (m CapabilityPageModel) storedSecrets(name string) daemon.MCPSecretNames {
+func (m *CapabilityPageModel) storedSecrets(name string) daemon.MCPSecretNames {
 	if item, ok := m.itemNamed(name); ok {
 		return item.Secrets
 	}
 	return daemon.MCPSecretNames{}
 }
 
-func (m CapabilityPageModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *CapabilityPageModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

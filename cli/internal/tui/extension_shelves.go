@@ -169,7 +169,7 @@ func shelfAction(x, width int) chrome.Hint {
 	switch {
 	case x >= global && x < global+globalW:
 		return chrome.Hint{Key: "enter", Does: "global"}
-	case x >= global+globalW+1 && x < width:
+	case x > global+globalW && x < width:
 		return chrome.Hint{Key: "shift+enter", Does: "this session"}
 	}
 	return chrome.Hint{}

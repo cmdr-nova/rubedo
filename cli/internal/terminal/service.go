@@ -89,6 +89,7 @@ func (t *Service) Open(ctx context.Context, prepared app.PreparedOpen) error {
 		if prepared.Selected == nil {
 			sessions = tui.SessionsUnderSavedFilter(ctx, prepared.Connection, prepared.Sessions)
 		}
+		//nolint:contextcheck // NewWorkspace registers interactive Bubble Tea fetch callbacks that run on the event loop
 		return tui.NewWorkspace(prepared.Connection, tui.Bootstrap{Sessions: sessions, Settings: settings}, prepared.Selected, prepared.Workspace, prepared.LoginRequired, t.OpenBrowser)
 	})
 	if err != nil {
@@ -101,6 +102,7 @@ func (t *Service) Open(ctx context.Context, prepared app.PreparedOpen) error {
 }
 
 func (t *Service) Login(ctx context.Context, prepared app.PreparedOpen, workspace, name string) error {
+	//nolint:contextcheck // NewLoginWorkspace registers interactive Bubble Tea fetch callbacks that run on the event loop
 	_, err := t.runApp(ctx, prepared, func(settings daemon.Settings) *tui.Workspace {
 		return tui.NewLoginWorkspace(prepared.Connection, tui.Bootstrap{Settings: settings}, workspace, name, t.OpenBrowser)
 	})
@@ -119,7 +121,7 @@ func (t *Service) runApp(ctx context.Context, prepared app.PreparedOpen, build f
 	leanHeap()
 	model := build(settings)
 	var root tea.Model = model.Client
-	if pane := herdrPane(model); pane != nil {
+	if pane := herdrPane(ctx, model); pane != nil {
 		root = pane
 		defer pane.close()
 	}
@@ -140,6 +142,7 @@ func (t *Service) runApp(ctx context.Context, prepared app.PreparedOpen, build f
 	if resume != nil && resume.last != "" && model.UserQuit && err == nil && ctx.Err() == nil {
 		_, _ = io.WriteString(t.Out, resumeRecord(resume.token, "", os.Getpid(), time.Now().Unix()))
 	}
+	//nolint:contextcheck // Close cancels in-flight daemon sign-ins even after ctx is already canceled
 	if cleanup := model.Close(); cleanup != nil {
 		cleanup()
 	}

@@ -96,6 +96,7 @@ func TestEffortOptionSurvivesAModelWithoutLevels(t *testing.T) {
 
 type recordingBackend struct {
 	*fakeBackend
+
 	settings app.ACPSettings
 	set      chan settingID
 	written  []string
@@ -144,7 +145,10 @@ func (b *recordingBackend) SetCompactionStrategy(_ context.Context, _ string, st
 }
 
 func configureRequest(id, setting, value string) request {
-	params, _ := json.Marshal(map[string]string{"sessionId": "session", "configId": setting, "value": value})
+	params, err := json.Marshal(map[string]string{"sessionId": "session", "configId": setting, "value": value})
+	if err != nil {
+		panic(err)
+	}
 	return request{ID: json.RawMessage(id), Params: params}
 }
 
@@ -260,6 +264,7 @@ func TestRefusedChoices(t *testing.T) {
 
 type blockingConfigBackend struct {
 	*recordingBackend
+
 	entered chan struct{}
 	release chan struct{}
 }

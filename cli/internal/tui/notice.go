@@ -33,6 +33,6 @@ func (ns *Notices) AddNotice(msg string) bool { return ns.Add(msg, false) }
 func (ns *Notices) AddError(msg string) bool  { return ns.Add(msg, true) }
 func (ns *Notices) Clear()                    { *ns = nil }
 
-func (ns Notices) HasError() bool {
-	return slices.ContainsFunc(ns, func(n Notice) bool { return n.Error })
+func (ns *Notices) HasError() bool {
+	return slices.ContainsFunc(*ns, func(n Notice) bool { return n.Error })
 }

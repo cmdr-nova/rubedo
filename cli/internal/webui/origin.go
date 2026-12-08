@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -17,7 +18,7 @@ import (
 func ParseOrigin(text string) (*url.URL, error) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
-		return nil, fmt.Errorf("no origin given")
+		return nil, errors.New("no origin given")
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil {

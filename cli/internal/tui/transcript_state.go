@@ -40,7 +40,7 @@ func (t *transcriptState) resetStream() {
 	t.pendingCanonical = nil
 }
 
-func (t transcriptState) activeEntryKind() EntryKind {
+func (t *transcriptState) activeEntryKind() EntryKind {
 	if t.activeKind == StreamKindThinking {
 		return EntryThinking
 	}

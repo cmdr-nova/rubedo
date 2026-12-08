@@ -30,27 +30,28 @@ func linkRows(url string, width int) []string {
 	return out
 }
 
-func (m LoginModel) openBrowserCmd(urlStr string) tea.Cmd {
+func (m *LoginModel) openBrowserCmd(urlStr string) tea.Cmd {
+	open := m.openBrowser
 	return func() tea.Msg {
-		if m.openBrowser != nil {
-			m.openBrowser(urlStr)
+		if open != nil {
+			open(urlStr)
 		}
 		return nil
 	}
 }
 
 // inputWidth leaves the frame's margin and the field's label their room.
-func (m LoginModel) inputWidth() int {
+func (m *LoginModel) inputWidth() int {
 	return max(8, m.Width-10-ansi.StringWidth(m.fieldLabel()))
 }
 
-func (m LoginModel) acceptsSignInInput() bool {
+func (m *LoginModel) acceptsSignInInput() bool {
 	login, ok := m.signInFor(m.Provider)
 	return !ok || slices.Contains(login.Flows, "manual")
 }
 
 // Device grants supply the code in their instructions and complete in the browser.
-func (m LoginModel) deviceInstructions(width int) []string {
+func (m *LoginModel) deviceInstructions(width int) []string {
 	lines := paneNote(m.LoginInstructions, width)
 	if m.SignInURL != "" && !strings.Contains(m.LoginInstructions, m.SignInURL) {
 		lines = append(lines, linkRows(m.SignInURL, width)...)
@@ -63,12 +64,12 @@ func (m LoginModel) deviceInstructions(width int) []string {
 
 // signInOver reports a sign-in that failed, was cancelled or expired, so the
 // step has nothing left to wait for.
-func (m LoginModel) signInOver() bool {
+func (m *LoginModel) signInOver() bool {
 	return m.Step == StepOAuth && m.LoginID == "" && m.Error != ""
 }
 
 // fieldLabel is what the text input is asked for.
-func (m LoginModel) fieldLabel() string {
+func (m *LoginModel) fieldLabel() string {
 	if m.Step == StepOAuth {
 		return "code or callback URL"
 	}
@@ -85,9 +86,9 @@ func (m *LoginModel) promptInput(value string, secret bool) tea.Cmd {
 }
 
 // fail shows an error on the current step and keeps waiting for input.
-func (m LoginModel) fail(err string) (LoginModel, tea.Cmd) {
+func (m *LoginModel) fail(err string) (LoginModel, tea.Cmd) {
 	m.Error = err
-	return m, nil
+	return *m, nil
 }
 
 func (m *LoginModel) SetSize(width, height int) {
@@ -103,7 +104,7 @@ func (m *LoginModel) SetSize(width, height int) {
 // question's input in the search line for a text step, and the step's text
 // above it. Errors and progress sit in the footer. A terms warning sits over
 // all of it.
-func (m LoginModel) overlay(screen string) string {
+func (m *LoginModel) overlay(screen string) string {
 	if m.terms != nil {
 		width, height := cmp.Or(m.Width, 80), cmp.Or(m.Height, 24)
 		return overlay(screen, m.terms.view(width, height), width, height)
@@ -111,11 +112,11 @@ func (m LoginModel) overlay(screen string) string {
 	return screen
 }
 
-func (m LoginModel) Page() terminalui.Page {
+func (m *LoginModel) Page() terminalui.Page {
 	return m.PageWithFooter(chrome.FooterLine)
 }
 
-func (m LoginModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+func (m *LoginModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render(m.pagePath())
 	if m.advanced {
@@ -152,7 +153,7 @@ func (m LoginModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page
 	}
 }
 
-func (m LoginModel) pagePath() string {
+func (m *LoginModel) pagePath() string {
 	path := "/accounts"
 	if m.destination != "" {
 		path = "/settings › " + string(m.destination)
@@ -167,7 +168,7 @@ func (m LoginModel) pagePath() string {
 	return path
 }
 
-func (m LoginModel) pageMeta() string {
+func (m *LoginModel) pageMeta() string {
 	right := m.Name
 	onList := m.Step == StepChoose || m.Step == StepAdvanced || m.Step == StepAddKey || m.Step == StepRemove || m.Step == StepRotationPrompt || m.signingInline() || (m.Step == StepSaving && m.listBusy != "")
 	if onList {
@@ -182,7 +183,7 @@ func (m LoginModel) pageMeta() string {
 	return ""
 }
 
-func (m LoginModel) inlineSignInFrame(title, right, footer string) terminalui.Page {
+func (m *LoginModel) inlineSignInFrame(title, right, footer string) terminalui.Page {
 	f := m.accountsFrame(title, right, footer)
 	switch {
 	case !m.signInOver() && !m.acceptsSignInInput():
@@ -202,7 +203,7 @@ func (m LoginModel) inlineSignInFrame(title, right, footer string) terminalui.Pa
 
 // accountsFrame is the accounts list in the frame, with a pane wide enough
 // for an account's facts on one row each.
-func (m LoginModel) accountsFrame(title, right, footer string) terminalui.Page {
+func (m *LoginModel) accountsFrame(title, right, footer string) terminalui.Page {
 	f := m.ChoosePicker.frame(title, right, footer)
 	f.DetailWidth = func(width int) int { return min(max(width*38/100, 36), 48) }
 	return f
@@ -210,7 +211,7 @@ func (m LoginModel) accountsFrame(title, right, footer string) terminalui.Page {
 
 // filterLine is the question's input line; a step that is only waiting on the
 // daemon takes no input and shows none.
-func (m LoginModel) filterLine() string {
+func (m *LoginModel) filterLine() string {
 	if m.Step == StepSaving || m.signInOver() || m.Step == StepOAuth && !m.acceptsSignInInput() {
 		return ""
 	}
@@ -218,13 +219,13 @@ func (m LoginModel) filterLine() string {
 }
 
 // bodyList is the body in the list's place, on the frame's gutter.
-func (m LoginModel) bodyList(width, _ int) []string {
+func (m *LoginModel) bodyList(width, _ int) []string {
 	return inset(m.body(max(1, width-1)))
 }
 
 // body is the text above a question: what it asks, what it takes, and what
 // a sign-in or save is doing.
-func (m LoginModel) body(width int) []string {
+func (m *LoginModel) body(width int) []string {
 	switch m.Step {
 	case StepSaving:
 		state := "saving provider…"
@@ -268,7 +269,7 @@ func (m LoginModel) body(width int) []string {
 }
 
 // question is the label a text step asks for, and what it says beside it.
-func (m LoginModel) question() (string, []string) {
+func (m *LoginModel) question() (string, []string) {
 	switch m.Step {
 	case StepProfileName:
 		notes := []string{"a name for this " + m.Provider + " profile; blank takes " + m.TextInput.Placeholder}
@@ -317,7 +318,7 @@ func (m LoginModel) question() (string, []string) {
 }
 
 // hints are the keys for the step, most important first.
-func (m LoginModel) hints() []chrome.Hint {
+func (m *LoginModel) hints() []chrome.Hint {
 	switch {
 	case m.Step == StepSaving:
 		return nil
@@ -370,7 +371,7 @@ func (m LoginModel) hints() []chrome.Hint {
 
 // enterVerb says what enter does on the list the step shows, naming the
 // highlighted row's own action where the rows differ.
-func (m LoginModel) enterVerb() string {
+func (m *LoginModel) enterVerb() string {
 	item, highlighted := m.pickerFor().Highlighted()
 	if highlighted {
 		if verb, known := m.rowVerb(item); known {
@@ -418,7 +419,7 @@ func (m LoginModel) enterVerb() string {
 // rowVerb is what enter does with one row of the accounts picker, and whether
 // the row's kind decides it. A service account is ready as it stands, so its
 // row has no action to name.
-func (m LoginModel) rowVerb(item loginItem) (string, bool) {
+func (m *LoginModel) rowVerb(item loginItem) (string, bool) {
 	switch {
 	case strings.HasPrefix(item.ID, "use:"):
 		return "use", true
@@ -440,7 +441,7 @@ func (m LoginModel) rowVerb(item loginItem) (string, bool) {
 }
 
 // signInNames lists the providers a name at the first step can sign in with.
-func (m LoginModel) signInNames() []string {
+func (m *LoginModel) signInNames() []string {
 	names := make([]string, 0, len(m.SignIns))
 	for _, login := range m.SignIns {
 		names = append(names, login.Provider)
@@ -457,7 +458,7 @@ func orList(names []string) string {
 }
 
 // signInHint says how the sign-in in flight finishes.
-func (m LoginModel) signInHint() string {
+func (m *LoginModel) signInHint() string {
 	if m.LoginFlow == "manual" {
 		return "paste the callback URL or code from the provider's page"
 	}
@@ -465,7 +466,7 @@ func (m LoginModel) signInHint() string {
 }
 
 // footer is the keys, with an error or the catalog's note beside them.
-func (m LoginModel) footer(render chrome.FooterRenderer, width int) string {
+func (m *LoginModel) footer(render chrome.FooterRenderer, width int) string {
 	if !m.advanced && (m.Step == StepChoose || m.signingInline() || (m.Step == StepSaving && m.listBusy != "") || (m.Step == StepRemove && m.Removing.Kind == "account")) {
 		return m.accountsFooter(render, width)
 	}
@@ -490,7 +491,7 @@ func (m LoginModel) footer(render chrome.FooterRenderer, width int) string {
 	return render(width, m.hints(), status, m.Status != "" && (m.Step == StepChoose || m.Step == StepAdvanced))
 }
 
-func (m LoginModel) Keys(width int, render chrome.FooterRenderer) string {
+func (m *LoginModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
 		return render(width, m.confirm.Hints(""), "", false)
 	}

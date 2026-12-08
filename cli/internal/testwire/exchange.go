@@ -31,6 +31,7 @@ import (
 // wrapped.
 type Checker struct {
 	*Contract
+
 	mu       sync.Mutex
 	failures []error
 }
@@ -89,22 +90,22 @@ func (checker *Checker) record(method, path string, err error) {
 }
 
 // NewDaemon starts an httptest server whose every exchange is checked, and
-// fails t at cleanup, after the server has closed, for each drift. Requests the
-// daemon would refuse (an undocumented route, query parameter, or body) fail as
-// well as responses a daemon could not send.
-func NewDaemon(t testing.TB, handler http.Handler) *httptest.Server {
-	t.Helper()
+// fails tb at cleanup, after the server has closed, for each drift. Requests
+// the daemon would refuse (an undocumented route, query parameter, or body)
+// fail as well as responses a daemon could not send.
+func NewDaemon(tb testing.TB, handler http.Handler) *httptest.Server {
+	tb.Helper()
 	checker, err := NewChecker()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	server := httptest.NewServer(checker.Handler(handler))
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		for _, failure := range checker.Failures() {
-			t.Errorf("OpenAPI: %v", failure)
+			tb.Errorf("OpenAPI: %v", failure)
 		}
 	})
-	t.Cleanup(server.Close)
+	tb.Cleanup(server.Close)
 	return server
 }
 
@@ -112,7 +113,10 @@ func NewDaemon(t testing.TB, handler http.Handler) *httptest.Server {
 // segment beats a parameter, as it does in routing, so a path like
 // /history/content is not read as /history/{entry_id}.
 func (checker *Checker) Operation(method, path string) (map[string]any, error) {
-	paths := checker.Document["paths"].(map[string]any)
+	paths, ok := checker.Document["paths"].(map[string]any)
+	if !ok {
+		return nil, errors.New("openapi document missing paths")
+	}
 	var operation map[string]any
 	var shared []any
 	literals := -1
@@ -137,7 +141,10 @@ func (checker *Checker) Operation(method, path string) (map[string]any, error) {
 			specific++
 		}
 		if matched && specific > literals {
-			item := definition.(map[string]any)
+			item, ok := definition.(map[string]any)
+			if !ok {
+				continue
+			}
 			operation, _ = item[strings.ToLower(method)].(map[string]any)
 			shared, _ = item["parameters"].([]any)
 			literals = specific
@@ -164,7 +171,11 @@ func (checker *Checker) CheckRequest(operation map[string]any, request *http.Req
 	declared := map[string]bool{}
 	parameters, _ := operation["parameters"].([]any)
 	for _, raw := range parameters {
-		parameter := checker.Dereference(raw.(map[string]any))
+		rawMap, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		parameter := checker.Dereference(rawMap)
 		name, _ := parameter["name"].(string)
 		location, _ := parameter["in"].(string)
 		required, _ := parameter["required"].(bool)
@@ -275,7 +286,10 @@ func (checker *Checker) validateJSON(schema map[string]any, data []byte) error {
 // ResponseSchema finds the schema of a response to operation. It answers nil
 // for a documented response without a JSON or SSE body.
 func (checker *Checker) ResponseSchema(operation map[string]any, status int, contentType string) (schema map[string]any, stream bool, err error) {
-	responses := operation["responses"].(map[string]any)
+	responses, ok := operation["responses"].(map[string]any)
+	if !ok {
+		return nil, false, fmt.Errorf("undocumented response status %d", status)
+	}
 	definition, ok := responses[strconv.Itoa(status)].(map[string]any)
 	if !ok {
 		return nil, false, fmt.Errorf("undocumented response status %d", status)
@@ -292,7 +306,11 @@ func (checker *Checker) ResponseSchema(operation map[string]any, status int, con
 		return nil, false, fmt.Errorf("undocumented response media type %q", mediaType)
 	}
 	if mediaType == "text/event-stream" {
-		return checker.Dereference(media["itemSchema"].(map[string]any)), true, nil
+		itemSchema, ok := media["itemSchema"].(map[string]any)
+		if !ok {
+			return nil, false, errors.New("event-stream response missing itemSchema")
+		}
+		return checker.Dereference(itemSchema), true, nil
 	}
 	if mediaType != "application/json" && mediaType != "application/problem+json" {
 		return nil, false, nil
@@ -321,11 +339,14 @@ func (body *bodyCheck) fail(err error) { body.checker.record(body.method, body.p
 func (body *bodyCheck) payload(data []byte) {
 	schema := body.schema
 	if body.stream {
-		field := schema["properties"].(map[string]any)["data"].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		field, _ := props["data"].(map[string]any)
 		schema, _ = field["contentSchema"].(map[string]any)
 		if schema == nil {
-			for _, variant := range field["anyOf"].([]any) {
-				if candidate, ok := variant.(map[string]any)["contentSchema"].(map[string]any); ok {
+			variants, _ := field["anyOf"].([]any)
+			for _, variant := range variants {
+				variantMap, _ := variant.(map[string]any)
+				if candidate, ok := variantMap["contentSchema"].(map[string]any); ok {
 					schema = candidate
 					break
 				}
@@ -470,6 +491,7 @@ func (transport checkedTransport) CloseIdleConnections() {
 
 type checkedBody struct {
 	io.ReadCloser
+
 	check *bodyCheck
 }
 
@@ -506,6 +528,7 @@ func (checker *Checker) Handler(next http.Handler) http.Handler {
 
 type checkedWriter struct {
 	http.ResponseWriter
+
 	request   *http.Request
 	checker   *Checker
 	operation map[string]any

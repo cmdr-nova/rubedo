@@ -17,6 +17,7 @@ import (
 
 type setupBackend struct {
 	Backend
+
 	conn    *daemon.Connection
 	entered chan struct{}
 	unblock chan struct{}
@@ -83,7 +84,7 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(200)
+		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	}))
@@ -102,7 +103,10 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	})
 	t.Cleanup(a.cancel)
 	requestFor := func(name method, id, cwd string) request {
-		params, _ := json.Marshal(map[string]any{"sessionId": id, "cwd": cwd, "mcpServers": []any{}})
+		params, err := json.Marshal(map[string]any{"sessionId": id, "cwd": cwd, "mcpServers": []any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		return request{Method: name, ID: json.RawMessage("1"), Params: params}
 	}
 	id := "00000000-0000-0000-0000-000000000001"
@@ -172,6 +176,7 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 
 type refusedResumeBackend struct {
 	Backend
+
 	prior *session
 }
 
@@ -182,6 +187,7 @@ func (b refusedResumeBackend) Catalog(context.Context) (app.ACPSettings, error) 
 func (b refusedResumeBackend) Resume(context.Context, string, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error) {
 	b.prior.mu.Lock()
 	defer b.prior.mu.Unlock()
+	//nolint:contextcheck // simulates a live stream event on the prior session's own context, independent of the resume RPC ctx
 	if err := b.prior.consumeLocked(daemon.StreamEvent{Type: daemon.EventText, TurnID: "turn", MessageID: "live", Text: "during validation"}); err != nil {
 		return protocol.ACPAttachment{}, err
 	}

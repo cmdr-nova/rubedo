@@ -15,10 +15,10 @@ func TestConditionalMutationUsesObservedValidatorAndNeverRetriesConflict(t *test
 	var requests atomic.Int32
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		if r.Method != "PATCH" || r.URL.String() != "/sessions/s/configuration" || r.Header.Get("If-Match") != "\"seen\"" || r.Header.Get("Content-Type") != "application/merge-patch+json" {
+		if r.Method != http.MethodPatch || r.URL.String() != "/sessions/s/configuration" || r.Header.Get("If-Match") != "\"seen\"" || r.Header.Get("Content-Type") != "application/merge-patch+json" {
 			t.Errorf("wrong conditional mutation: %s %s %v", r.Method, r.URL, r.Header)
 		}
-		w.WriteHeader(412)
+		w.WriteHeader(http.StatusPreconditionFailed)
 		_, _ = io.WriteString(w, `{"type":"about:blank","title":"Changed","status":412,"code":"precondition_failed","detail":"Refresh first"}`)
 	})
 	if _, err := RenameSession(t.Context(), conn, "s", "name", ""); err == nil || requests.Load() != 0 {
@@ -41,11 +41,11 @@ func TestConfigurationEditsConsumeNarrowResponseWithoutAnotherRead(t *testing.T)
 					t.Errorf("unexpected resource %s", r.URL)
 				}
 				w.Header().Set("ETag", `"seen"`)
-				if r.Method == "GET" {
+				if r.Method == http.MethodGet {
 					_ = json.NewEncoder(w).Encode(configuration["value"])
 					return
 				}
-				if r.Method != "PATCH" || r.Header.Get("If-Match") != `"seen"` {
+				if r.Method != http.MethodPatch || r.Header.Get("If-Match") != `"seen"` {
 					t.Errorf("unexpected edit %s %v", r.Method, r.Header)
 				}
 				configuration["etag"] = `"saved"`

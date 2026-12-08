@@ -21,7 +21,7 @@ type sessionChoice struct {
 }
 
 // matches are the sessions query leaves, in order.
-func (c sessionChoice) matches(query string) []daemon.Session {
+func (c *sessionChoice) matches(query string) []daemon.Session {
 	query = strings.ToLower(strings.TrimSpace(query))
 	var out []daemon.Session
 	for _, s := range c.Sessions {
@@ -32,7 +32,7 @@ func (c sessionChoice) matches(query string) []daemon.Session {
 	return out
 }
 
-func (c sessionChoice) chosenIndex(matches []daemon.Session) int {
+func (c *sessionChoice) chosenIndex(matches []daemon.Session) int {
 	return slices.IndexFunc(matches, func(s daemon.Session) bool { return s.ID == c.Chosen })
 }
 
@@ -71,7 +71,7 @@ func (c *sessionChoice) follow(query string) {
 }
 
 // label names the chosen session.
-func (c sessionChoice) label() string {
+func (c *sessionChoice) label() string {
 	if c.Chosen == "" {
 		return "no session selected"
 	}
@@ -79,7 +79,7 @@ func (c sessionChoice) label() string {
 }
 
 // rows lists the matching sessions around the chosen one.
-func (c sessionChoice) rows(query, indent string, width int) []string {
+func (c *sessionChoice) rows(query, indent string, width int) []string {
 	matches := c.matches(query)
 	if len(matches) == 0 {
 		return []string{indent + chrome.DefaultStyles.Faint.Render("No sessions match. Try another search.")}

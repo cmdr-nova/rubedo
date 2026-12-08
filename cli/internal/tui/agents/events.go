@@ -195,7 +195,7 @@ func (m *Model) rememberProgress(node *agentNode, progress *daemon.ToolProgress)
 }
 
 // capped keeps only the newest keep entries of a growing slice.
-func capped[S ~[]E, E any](list S, keep int) S {
+func capped[S ~[]E, E string | agentMail](list S, keep int) S {
 	if len(list) > keep {
 		return list[len(list)-keep:]
 	}

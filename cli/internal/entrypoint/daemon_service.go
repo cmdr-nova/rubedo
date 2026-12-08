@@ -62,7 +62,7 @@ func (connector *connector) startService(ctx context.Context) (*daemon.Connectio
 		})
 	}
 	if view.Class == localdaemon.NoService || view.Class == localdaemon.StandaloneBeside {
-		return nil, &localdaemon.ServicePolicyChanged{}
+		return nil, &localdaemon.ServicePolicyChangedError{}
 	}
 	if view.Class != localdaemon.ServiceIdle && view.Class != localdaemon.ServiceTransition {
 		return nil, view.MutationError()
@@ -227,7 +227,7 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	}
 	attemptedStartOrEnable := false
 	fail := func(cause error) (string, error) {
-		return "", formatSystemdInstallFailure(view, info, data, changed, attemptedStartOrEnable, cause)
+		return "", formatSystemdInstallFailure(ctx, view, info, data, changed, attemptedStartOrEnable, cause)
 	}
 	// A file the manager has not loaded needs a reload even when unchanged,
 	// as after an install whose own reload failed.
@@ -315,9 +315,9 @@ func publishSystemdUnit(view localdaemon.ServiceView) (os.FileInfo, []byte, bool
 	return info, data, changed, nil
 }
 
-func formatSystemdInstallFailure(view localdaemon.ServiceView, info os.FileInfo, data []byte, changed, attemptedStartOrEnable bool, cause error) error {
+func formatSystemdInstallFailure(ctx context.Context, view localdaemon.ServiceView, info os.FileInfo, data []byte, changed, attemptedStartOrEnable bool, cause error) error {
 	observation := view.Observation
-	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cleanupCancel()
 	after, observeErr := view.Unit.Observe(cleanupCtx)
 	details := "configuration left in place; inspect with albedo daemon status"

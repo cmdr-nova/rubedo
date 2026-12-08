@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,12 +67,12 @@ func TestSubmissionRecoversRejectedInputWithoutReplay(t *testing.T) {
 
 func TestSubmissionFreezesContentAndOmissionAcrossLostAcknowledgement(t *testing.T) {
 	for _, continuation := range []bool{false, true} {
-		t.Run(fmt.Sprint(continuation), func(t *testing.T) {
+		t.Run(strconv.FormatBool(continuation), func(t *testing.T) {
 			var mu sync.Mutex
 			var bodies []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
-					w.WriteHeader(404)
+					w.WriteHeader(http.StatusNotFound)
 					_, _ = fmt.Fprint(w, `{"type":"about:blank","title":"Input not found","status":404,"code":"input_unknown","detail":"not found"}`)
 					return
 				}
@@ -95,7 +96,7 @@ func TestSubmissionFreezesContentAndOmissionAcrossLostAcknowledgement(t *testing
 				if r.Method != http.MethodPut || id == r.URL.Path {
 					t.Errorf("wrong admission resource %s %s", r.Method, r.URL)
 				}
-				w.WriteHeader(202)
+				w.WriteHeader(http.StatusAccepted)
 				_ = json.NewEncoder(w).Encode(canonicalInput("s", id, fields["kind"], "pending"))
 			}))
 			defer server.Close()
@@ -150,9 +151,9 @@ func TestCompactionRecoversLostAdmissionAndKeepsDomainFailure(t *testing.T) {
 		}
 		if r.Method == http.MethodPut {
 			admissions.Add(1)
-			connection, _, err := w.(http.Hijacker).Hijack()
-			if err != nil {
-				t.Error(err)
+			connection, _, hijackErr := w.(http.Hijacker).Hijack()
+			if hijackErr != nil {
+				t.Error(hijackErr)
 				return
 			}
 			_ = connection.Close()
@@ -201,7 +202,7 @@ func TestCompactSessionRetainsUnresolvedAdmission(t *testing.T) {
 			_ = socket.Close()
 			return
 		}
-		if r.Method != "GET" {
+		if r.Method != http.MethodGet {
 			t.Errorf("unexpected replay %s", r.Method)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(path, "/sessions/s/compactions/"), "session_id": "s", "state": "completed", "result": map[string]any{"state": "unchanged", "selection_applied": false, "effective_strategy": nil, "observation": nil, "failure": nil}})

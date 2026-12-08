@@ -31,11 +31,11 @@ import (
 	"albedo/cli/internal/testwire"
 )
 
-// launchctlExit is a nonzero launchctl exit status.
-type launchctlExit int
+// launchctlExitError is a nonzero launchctl exit status.
+type launchctlExitError int
 
-func (e launchctlExit) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
-func (e launchctlExit) ExitCode() int { return int(e) }
+func (e launchctlExitError) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e launchctlExitError) ExitCode() int { return int(e) }
 
 const (
 	launchdFaultBefore = iota // fail without the effect
@@ -97,6 +97,7 @@ func (job *launchdJob) stopSpawn() {
 }
 
 type fakeLaunchd struct {
+	procCtx  context.Context
 	checker  *testwire.Checker
 	labels   map[string]string // label -> the plist path the CLI uses for it
 	jobs     map[string]*launchdJob
@@ -126,8 +127,8 @@ type fakeLaunchd struct {
 	lingering bool
 }
 
-func newFakeLaunchd(checker *testwire.Checker, home string, labels map[string]string) *fakeLaunchd {
-	return &fakeLaunchd{checker: checker, home: home, uid: os.Getuid(), labels: labels, jobs: map[string]*launchdJob{}, disabled: map[string]bool{}, counts: map[string]int{}}
+func newFakeLaunchd(ctx context.Context, checker *testwire.Checker, home string, labels map[string]string) *fakeLaunchd {
+	return &fakeLaunchd{procCtx: ctx, checker: checker, home: home, uid: os.Getuid(), labels: labels, jobs: map[string]*launchdJob{}, disabled: map[string]bool{}, counts: map[string]int{}}
 }
 
 func (m *fakeLaunchd) job(label string) *launchdJob {
@@ -171,7 +172,7 @@ func (m *fakeLaunchd) run(ctx context.Context, args ...string) (string, string, 
 		if armed.alongside != nil {
 			armed.alongside()
 		}
-		return "", "injected failure\n", launchctlExit(1)
+		return "", "injected failure\n", launchctlExitError(1)
 	}
 	stdout, stderr, err := m.apply(args)
 	if armed == nil {
@@ -188,7 +189,7 @@ func (m *fakeLaunchd) run(ctx context.Context, args ...string) (string, string, 
 			return "", "", ctx.Err()
 		}
 	case launchdFaultAfter:
-		return "", "reply lost\n", launchctlExit(1)
+		return "", "reply lost\n", launchctlExitError(1)
 	}
 	return stdout, stderr, err
 }
@@ -202,12 +203,12 @@ func (m *fakeLaunchd) labelOf(target string) (string, bool) {
 func (m *fakeLaunchd) apply(args []string) (string, string, error) {
 	verb := args[0]
 	if m.noDomain && verb != "print-disabled" {
-		return "", fmt.Sprintf("Bad request.\nCould not find domain for user gui: %d\n", m.uid), launchctlExit(112)
+		return "", fmt.Sprintf("Bad request.\nCould not find domain for user gui: %d\n", m.uid), launchctlExitError(112)
 	}
 	switch verb {
 	case "print-disabled":
 		if len(args) != 2 || args[1] != m.domain() {
-			return "", "Usage: launchctl print-disabled <domain-target>\n", launchctlExit(64)
+			return "", "Usage: launchctl print-disabled <domain-target>\n", launchctlExitError(64)
 		}
 		var out strings.Builder
 		out.WriteString("disabled services = {\n")
@@ -228,17 +229,17 @@ func (m *fakeLaunchd) apply(args []string) (string, string, error) {
 	case "print":
 		label, ok := m.labelOf(args[len(args)-1])
 		if len(args) != 2 || !ok {
-			return "", "Usage: launchctl print <service-target>\n", launchctlExit(64)
+			return "", "Usage: launchctl print <service-target>\n", launchctlExitError(64)
 		}
 		switch m.broken {
 		case "status":
-			return "", "Could not print domain: 125: Domain does not support specified action\n", launchctlExit(125)
+			return "", "Could not print domain: 125: Domain does not support specified action\n", launchctlExitError(125)
 		case "malformed":
 			return "malformed manager output\n", "", nil
 		}
 		job := m.job(label)
 		if job.loaded == nil {
-			return "", fmt.Sprintf("Could not find service %q in domain for user gui: %d\n", label, m.uid), launchctlExit(113)
+			return "", fmt.Sprintf("Could not find service %q in domain for user gui: %d\n", label, m.uid), launchctlExitError(113)
 		}
 		output := m.print(label, job)
 		if job.bootingOut {
@@ -247,22 +248,22 @@ func (m *fakeLaunchd) apply(args []string) (string, string, error) {
 		return output, "", nil
 	case "bootstrap":
 		if len(args) != 3 || args[1] != m.domain() {
-			return "", "Usage: launchctl bootstrap <domain-target> <path>\n", launchctlExit(64)
+			return "", "Usage: launchctl bootstrap <domain-target> <path>\n", launchctlExitError(64)
 		}
 		data, err := os.ReadFile(args[2])
 		if err != nil {
-			return "", "Bootstrap failed: 2: No such file or directory\n", launchctlExit(2)
+			return "", "Bootstrap failed: 2: No such file or directory\n", launchctlExitError(2)
 		}
 		document, ok := parsePlist(data)
 		if !ok || document.label == "" {
-			return "", "Bootstrap failed: 22: Invalid argument\n", launchctlExit(22)
+			return "", "Bootstrap failed: 22: Invalid argument\n", launchctlExitError(22)
 		}
 		job := m.job(document.label)
 		switch {
 		case job.loaded != nil:
-			return "", "Bootstrap failed: 5: Input/output error\n", launchctlExit(5)
+			return "", "Bootstrap failed: 5: Input/output error\n", launchctlExitError(5)
 		case m.disabled[document.label]:
-			return "", "Bootstrap failed: 119: Service is disabled\n", launchctlExit(119)
+			return "", "Bootstrap failed: 119: Service is disabled\n", launchctlExitError(119)
 		}
 		if len(m.live()) > 0 {
 			m.violate("bootstrap while a daemon holds the home")
@@ -277,10 +278,10 @@ func (m *fakeLaunchd) apply(args []string) (string, string, error) {
 		}
 		label, ok := m.labelOf(args[len(args)-1])
 		if !ok || m.job(label).loaded == nil {
-			return "", "Could not find service\n", launchctlExit(113)
+			return "", "Could not find service\n", launchctlExitError(113)
 		}
 		if m.disabled[label] {
-			return "", "Could not kickstart service: 119: Service is disabled\n", launchctlExit(119)
+			return "", "Could not kickstart service: 119: Service is disabled\n", launchctlExitError(119)
 		}
 		job := m.job(label)
 		m.settle(job)
@@ -295,14 +296,14 @@ func (m *fakeLaunchd) apply(args []string) (string, string, error) {
 	case "bootout":
 		label, ok := m.labelOf(args[len(args)-1])
 		if len(args) != 2 || !ok {
-			return "", "Usage: launchctl bootout <service-target>\n", launchctlExit(64)
+			return "", "Usage: launchctl bootout <service-target>\n", launchctlExitError(64)
 		}
 		job := m.job(label)
 		if job.loaded == nil {
-			return "", "Boot-out failed: 3: No such process\n", launchctlExit(3)
+			return "", "Boot-out failed: 3: No such process\n", launchctlExitError(3)
 		}
 		if job.bootingOut {
-			return "", "Boot-out failed: 36: Operation now in progress\n", launchctlExit(36)
+			return "", "Boot-out failed: 36: Operation now in progress\n", launchctlExitError(36)
 		}
 		if job.main.isAlive() {
 			// launchd sends SIGTERM; the daemon drains and exits.
@@ -318,12 +319,12 @@ func (m *fakeLaunchd) apply(args []string) (string, string, error) {
 	case "enable", "disable":
 		label, ok := m.labelOf(args[len(args)-1])
 		if !ok {
-			return "", "Usage\n", launchctlExit(64)
+			return "", "Usage\n", launchctlExitError(64)
 		}
 		m.disabled[label] = verb == "disable"
 		return "", "", nil
 	}
-	return "", "Unrecognized subcommand: " + verb + "\n", launchctlExit(64)
+	return "", "Unrecognized subcommand: " + verb + "\n", launchctlExitError(64)
 }
 
 // spawn starts a run of the loaded job: a daemon for its home. A daemon
@@ -347,7 +348,7 @@ func (m *fakeLaunchd) spawn(job *launchdJob) error {
 
 func (m *fakeLaunchd) startDaemon() (*fakeDaemon, error) {
 	m.nextID++
-	started, err := startFakeDaemon(m.checker, m.home, fmt.Sprintf("instance-%d", m.nextID), m)
+	started, err := startFakeDaemon(m.procCtx, m.checker, m.home, fmt.Sprintf("instance-%d", m.nextID), m)
 	if err != nil {
 		return nil, err
 	}
@@ -407,7 +408,7 @@ func (m *fakeLaunchd) replace(draining *fakeDaemon) {
 // beginSpawn starts a run launchd began on its own, which execs the daemon
 // after the given number of observations.
 func (m *fakeLaunchd) beginSpawn(job *launchdJob, observations int) error {
-	process, err := startProcess()
+	process, err := startProcess(m.procCtx)
 	if err != nil {
 		return err
 	}

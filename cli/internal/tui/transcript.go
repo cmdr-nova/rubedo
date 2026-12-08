@@ -312,7 +312,11 @@ func toolSummary(entry HistoryEntry) string {
 // envelope, and counting the envelope reports one line for every cell.
 func toolOutput(entry HistoryEntry) string {
 	if entry.ToolName == "python" {
-		var cell struct{ Output, Value, Error string }
+		var cell struct {
+			Output string `json:"output"`
+			Value  string `json:"value"`
+			Error  string `json:"error"`
+		}
 		if json.Unmarshal([]byte(entry.ToolResult), &cell) == nil {
 			var parts []string
 			for _, part := range []string{cell.Output, cell.Value, cell.Error} {
@@ -372,8 +376,8 @@ func (r TranscriptRenderer) namer() namer {
 	home, _ := os.UserHomeDir()
 	var roots []string
 	if workspace := expandHome(r.Workspace, home); workspace != "/" && workspace != "." {
-		if real := realPath(workspace); real != workspace {
-			roots = append(roots, real+"/", "")
+		if resolved := realPath(workspace); resolved != workspace {
+			roots = append(roots, resolved+"/", "")
 		}
 		roots = append(roots, workspace+"/", "")
 	}
@@ -415,15 +419,17 @@ var realPaths sync.Map
 // The daemon names files by their real path, so on macOS a workspace under
 // /var or /tmp reaches the transcript as /private/var or /private/tmp.
 func realPath(path string) string {
-	if real, ok := realPaths.Load(path); ok {
-		return real.(string)
+	if cached, ok := realPaths.Load(path); ok {
+		if resolved, ok := cached.(string); ok {
+			return resolved
+		}
 	}
-	real, err := filepath.EvalSymlinks(path)
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		real = path
+		resolved = path
 	}
-	realPaths.Store(path, real)
-	return real
+	realPaths.Store(path, resolved)
+	return resolved
 }
 
 func expandHome(path, home string) string {
@@ -665,13 +671,15 @@ func (r TranscriptRenderer) renderNoteEntry(entry HistoryEntry, flags DisplayFla
 	}
 	// Styling the whole note pads short rows to its longest line.
 	body := strings.Join(r.faintRows(text, width), "\n")
-	if compact, ok := compactJobNote(text); !ok {
+	compact, ok := compactJobNote(text)
+	if !ok {
 		return []string{r.foldTall(entry, body)}
-	} else if key := entryKey(entry); r.Open[key] {
-		return []string{body, r.foldRow(key, toggleOpen+"show less")}
-	} else {
-		return []string{r.foldRow(key, ansi.Truncate(toggleClosed+compact, width, "…"))}
 	}
+	key := entryKey(entry)
+	if r.Open[key] {
+		return []string{body, r.foldRow(key, toggleOpen+"show less")}
+	}
+	return []string{r.foldRow(key, ansi.Truncate(toggleClosed+compact, width, "…"))}
 }
 
 func (r TranscriptRenderer) renderCompactedEntry(entry HistoryEntry, flags DisplayFlags, width int) []string {

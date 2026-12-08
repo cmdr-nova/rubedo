@@ -26,7 +26,7 @@ import (
 )
 
 // usageAnswer is one answer of GET /usage: the days it was asked for, read at
-// at on a clock offset minutes ahead of UTC.
+// the given time on a clock offset minutes ahead of UTC.
 func usageAnswer(at time.Time, offset int, days []daemon.UsageDay, lines []daemon.UsageLine) daemon.UsageSummary {
 	return daemon.UsageSummary{GeneratedAt: at, UTCOffsetMinutes: offset, Days: days, Lines: lines}
 }
@@ -188,7 +188,8 @@ func TestUsageBarsShareOneScale(t *testing.T) {
 	today := usageAnswer(at, 0, []daemon.UsageDay{usageFrom(25, 3, 10_000, 0)}, []daemon.UsageLine{
 		{Profile: "work", Provider: "claude", Model: "example-large", Calls: 3, InputTokens: 10_000},
 	})
-	rows := usageScreen(t, today, week).rows()
+	m := usageScreen(t, today, week)
+	rows := m.rows()
 	if got := usageBars(rows[0]); got != 1 {
 		t.Fatalf("the week's busiest model filled %d of %d slots, want one of the week's scale", got, usageBarSlots)
 	}

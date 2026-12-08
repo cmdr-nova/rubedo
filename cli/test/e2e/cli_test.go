@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"albedo/cli/internal/daemon"
 )
 
 // A prompt sent with `albedo send` must come back as assistant text: the
@@ -30,7 +28,9 @@ func TestSendTurnReachesProviderAndTranscript(t *testing.T) {
 	id := newSession(t, workspace)
 
 	prompt := "e2e turn through the cli"
-	var sent daemon.SendResult
+	var sent struct {
+		OK bool `json:"ok"`
+	}
 	client := filepath.Join(t.TempDir(), "albedo")
 	if err := os.Link(suite.cli, client); err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestSendTurnReachesProviderAndTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("albedo send: %v", err)
 	}
-	if err := json.Unmarshal(out, &sent); err != nil || !sent.OK {
+	if err = json.Unmarshal(out, &sent); err != nil || !sent.OK {
 		t.Fatalf("albedo send: ok=%v err=%v", sent.OK, err)
 	}
 

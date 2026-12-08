@@ -52,7 +52,7 @@ type (
 )
 
 func accountValue(w protocol.Account) Account {
-	return Account{Provider: string(w.Provider), ID: string(w.ID), Label: w.Label, Detail: w.Detail, Kind: w.Kind, Source: w.Source, Endpoint: w.Endpoint, LimitedUntil: value(w.LimitedUntil), Email: value(w.Email), Plan: value(w.Plan), NeedsSignIn: w.NeedsSignIn, RotatedByProfiles: idsToStrings(w.RotatedByProfiles), Selected: len(w.SelectedByProfiles) > 0, SelectedByProfiles: idsToStrings(w.SelectedByProfiles)}
+	return Account{Provider: w.Provider, ID: w.ID, Label: w.Label, Detail: w.Detail, Kind: w.Kind, Source: w.Source, Endpoint: w.Endpoint, LimitedUntil: value(w.LimitedUntil), Email: value(w.Email), Plan: value(w.Plan), NeedsSignIn: w.NeedsSignIn, RotatedByProfiles: idsToStrings(w.RotatedByProfiles), Selected: len(w.SelectedByProfiles) > 0, SelectedByProfiles: idsToStrings(w.SelectedByProfiles)}
 }
 
 func idsToStrings(ids []protocol.ID) []string {
@@ -60,9 +60,7 @@ func idsToStrings(ids []protocol.ID) []string {
 		return nil
 	}
 	result := make([]string, len(ids))
-	for i, id := range ids {
-		result[i] = string(id)
-	}
+	copy(result, ids)
 	return result
 }
 
@@ -72,14 +70,14 @@ func PutKeyAccount(ctx context.Context, conn *Connection, provider, endpoint, ke
 	if err != nil {
 		return Account{}, err
 	}
-	body := protocol.KeyAccountRequest{Provider: protocol.ID(provider), APIKey: &key, Endpoint: endpoint, Label: optionalText(label)}
+	body := protocol.KeyAccountRequest{Provider: provider, APIKey: &key, Endpoint: endpoint, Label: optionalText(label)}
 	var result Account
 	err = executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "save API key", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewPutKeyAccountRequestWithBody(base, protocol.UUIDv7(id), "application/json", body)
+		return protocol.NewPutKeyAccountRequestWithBody(base, id, "application/json", body)
 	}, Body: body, Policy: noRecovery}, []int{200, 201}, func(data []byte, _ int) error {
 		var wire protocol.Account
-		if err := decodeRequired(data, &wire); err != nil {
-			return err
+		if decodeErr := decodeRequired(data, &wire); decodeErr != nil {
+			return decodeErr
 		}
 		result = accountValue(wire)
 		return nil
@@ -172,15 +170,15 @@ func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow
 	for attempt := range 2 {
 		err = executeMutation(ctx, conn, op, []int{201, 200}, func(data []byte, _ int) error {
 			var w protocol.Login
-			if err := json.Unmarshal(data, &w); err != nil {
-				return err
+			if decodeErr := json.Unmarshal(data, &w); decodeErr != nil {
+				return decodeErr
 			}
 			if w.ID != id || w.Provider != provider {
 				return fieldError("login identity")
 			}
-			status, err := loginValue(w, result.ETag)
-			if err != nil {
-				return err
+			status, loginErr := loginValue(w, result.ETag)
+			if loginErr != nil {
+				return loginErr
 			}
 			result.URL = status.URL
 			return nil
@@ -202,7 +200,7 @@ func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow
 			result.URL, result.ETag = status.URL, status.ETag
 			return result, nil
 		}
-		if api, ok := errors.AsType[*APIError](lookupErr); ok && api.StatusCode == 410 {
+		if api, ok := errors.AsType[*APIError](lookupErr); ok && api.StatusCode == http.StatusGone {
 			return result, lookupErr
 		}
 		if attempt == 1 {

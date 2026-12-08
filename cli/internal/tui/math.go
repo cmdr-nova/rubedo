@@ -26,6 +26,7 @@ var (
 
 type inlineMath struct {
 	ast.BaseInline
+
 	tex, source string
 }
 
@@ -37,6 +38,7 @@ func (n *inlineMath) Dump(source []byte, level int) { ast.DumpHelper(n, source, 
 type displayMath struct {
 	ast.BaseBlock
 	delimiter
+
 	tex    []byte
 	closed bool
 }
@@ -67,10 +69,18 @@ func mathOptions(color *string) glamour.TermRendererOption {
 	return glamour.WithOptions(
 		glamour.WithExtensions(mathExtension{}),
 		glamour.WithElement(kindInlineMath, func(node ast.Node, _ []byte, _ ansi.RenderContext) ansi.Element {
-			return ansi.Element{Renderer: inlineMathElement{node.(*inlineMath), color}}
+			n, ok := node.(*inlineMath)
+			if !ok {
+				return ansi.Element{}
+			}
+			return ansi.Element{Renderer: inlineMathElement{n, color}}
 		}),
 		glamour.WithElement(kindDisplayMath, func(node ast.Node, _ []byte, _ ansi.RenderContext) ansi.Element {
-			return ansi.Element{Entering: "\n", Exiting: "\n", Renderer: displayMathElement{node.(*displayMath), color}}
+			n, ok := node.(*displayMath)
+			if !ok {
+				return ansi.Element{}
+			}
+			return ansi.Element{Entering: "\n", Exiting: "\n", Renderer: displayMathElement{n, color}}
 		}),
 	)
 }
@@ -171,8 +181,8 @@ func (displayMathParser) Open(_ ast.Node, reader text.Reader, pc parser.Context)
 }
 
 func (displayMathParser) Continue(node ast.Node, reader text.Reader, _ parser.Context) parser.State {
-	n := node.(*displayMath)
-	if n.closed {
+	n, ok := node.(*displayMath)
+	if !ok || n.closed {
 		return parser.Close
 	}
 	line, _ := reader.PeekLine()

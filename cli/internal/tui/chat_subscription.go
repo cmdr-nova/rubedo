@@ -17,7 +17,7 @@ import (
 // Background work is not a wait. An idle session with jobs running keeps the
 // static marker the status line already draws, and the resting poll is what
 // notices a job ending, so nothing redraws for as long as the work lasts.
-func (m ChatModel) animating() bool {
+func (m *ChatModel) animating() bool {
 	return m.isSending || m.pendingSendCount() > 0 || m.Stopping || m.latestProgress() != nil || m.Status.Running && !m.Status.Idle || m.reaching() != ""
 }
 
@@ -30,14 +30,14 @@ func (m *ChatModel) startAnimation() tea.Cmd {
 	return m.progressTickCmd()
 }
 
-func (m ChatModel) progressTickCmd() tea.Cmd {
+func (m *ChatModel) progressTickCmd() tea.Cmd {
 	id, generation := m.SessionID, m.Generation
 	return tea.Tick(faceInterval, func(at time.Time) tea.Msg { return ChatProgressTickMsg{SessionID: id, Generation: generation, At: at} })
 }
 
 // onlyGrew is whether an event did nothing but lengthen the reply streaming
 // in, given the stream state and history length from before it.
-func (m ChatModel) onlyGrew(before transcriptState, entries int) bool {
+func (m *ChatModel) onlyGrew(before transcriptState, entries int) bool {
 	after := m.transcript
 	return before.activeText != "" && len(after.activeText) > len(before.activeText) &&
 		after.activeKind == before.activeKind && after.activeMessageID == before.activeMessageID &&
@@ -56,7 +56,7 @@ func (m *ChatModel) drawLiveLater() tea.Cmd {
 	})
 }
 
-func (m ChatModel) waitForNextEvent() tea.Cmd {
+func (m *ChatModel) waitForNextEvent() tea.Cmd {
 	sessID, gen, ch, ctx := m.SessionID, m.Generation, m.eventChan, m.streamCtx
 	return func() tea.Msg {
 		select {
@@ -74,7 +74,7 @@ func (m ChatModel) waitForNextEvent() tea.Cmd {
 	}
 }
 
-func (m ChatModel) startStreamSubscription() tea.Cmd {
+func (m *ChatModel) startStreamSubscription() tea.Cmd {
 	client, ctx, ch := m.client, m.streamCtx, m.eventChan
 	go func() {
 		defer close(ch)
@@ -130,7 +130,7 @@ func (m ChatModel) startStreamSubscription() tea.Cmd {
 	return m.waitForNextEvent()
 }
 
-func (m ChatModel) clearCopyStatusCmd() tea.Cmd {
+func (m *ChatModel) clearCopyStatusCmd() tea.Cmd {
 	id, generation, revision := m.SessionID, m.Generation, m.copyStatusRevision
 	return tea.Tick(3*time.Second, func(time.Time) tea.Msg {
 		return ChatClearCopyStatusMsg{SessionID: id, Generation: generation, Revision: revision}
@@ -139,7 +139,7 @@ func (m ChatModel) clearCopyStatusCmd() tea.Cmd {
 
 // statusCmd reads nothing before any session is open: the app then holds a
 // zero chat with no client.
-func (m ChatModel) statusCmd() tea.Cmd {
+func (m *ChatModel) statusCmd() tea.Cmd {
 	if m.client == nil {
 		return nil
 	}
@@ -153,7 +153,7 @@ func (m ChatModel) statusCmd() tea.Cmd {
 // windowCmd reads the context window when usage names a model whose window
 // has not been read yet. Only a usage event asks, so a failed read is tried
 // again at the next one rather than on every event.
-func (m ChatModel) windowCmd() tea.Cmd {
+func (m *ChatModel) windowCmd() tea.Cmd {
 	if m.Usage == nil || m.windowModel != nil && *m.windowModel == m.Usage.Model {
 		return nil
 	}
@@ -165,7 +165,7 @@ func (m ChatModel) windowCmd() tea.Cmd {
 }
 
 // cacheFadeCmd wakes the footer when the cached count reaches its next step.
-func (m ChatModel) cacheFadeCmd() tea.Cmd {
+func (m *ChatModel) cacheFadeCmd() tea.Cmd {
 	if m.Usage == nil {
 		return nil
 	}
@@ -196,7 +196,7 @@ func (m *ChatModel) hostHomeCmd() tea.Cmd {
 	}
 }
 
-func (m ChatModel) Init() tea.Cmd {
+func (m *ChatModel) Init() tea.Cmd {
 	commands := []tea.Cmd{m.startStreamSubscription(), m.statusCmd(), m.direnvCmd(), m.modelNameCmd(), m.listQuestionsCmd(0, false)}
 	for _, pending := range m.pendingUsers {
 		if pending.Handle != nil && !pending.Expired {
@@ -211,7 +211,7 @@ func (m ChatModel) Init() tea.Cmd {
 	return tea.Batch(commands...)
 }
 
-func (m ChatModel) modelNameCmd() tea.Cmd {
+func (m *ChatModel) modelNameCmd() tea.Cmd {
 	client, ctx, id, generation, profile, model := m.client, m.streamCtx, m.SessionID, m.Generation, m.Provider, m.Model
 	if model == "" || profile == "" {
 		return nil
@@ -222,7 +222,7 @@ func (m ChatModel) modelNameCmd() tea.Cmd {
 	}
 }
 
-func (m ChatModel) displayModelName() string {
+func (m *ChatModel) displayModelName() string {
 	if m.modelNameID == m.Model && m.modelNameProfile == m.Provider {
 		return modelLabel(daemon.Model{ID: m.Model, Label: m.modelName})
 	}

@@ -17,7 +17,7 @@ func TestLoginRetryFreezesAdvertisedFlowAndSecretFields(t *testing.T) {
 			t.Errorf("changed login identity: %s", r.URL)
 		}
 		if r.Method == http.MethodGet {
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"type":"about:blank","title":"Not found","status":404,"code":"not_found","detail":"No retained login"}`)
 			return
 		}
@@ -29,7 +29,7 @@ func TestLoginRetryFreezesAdvertisedFlowAndSecretFields(t *testing.T) {
 		if len(admitted) == 1 {
 			values["secret"] = json.RawMessage(`"edited-after-send"`)
 			delete(values, "tenant")
-			w.WriteHeader(201)
+			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"invalid":"acknowledgment"}`)
 			return
 		}

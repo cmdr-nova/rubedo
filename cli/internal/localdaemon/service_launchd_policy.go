@@ -119,11 +119,11 @@ func (view ServiceView) LaunchdStartError() error {
 // takes milliseconds. Tests shorten it.
 var LaunchdSpawnTimeout = 10 * time.Second
 
-// LaunchdSpawnStuck reports a spawn that never reached exec. launchd keeps
+// LaunchdSpawnStuckError reports a spawn that never reached exec. launchd keeps
 // such a job until its registration is removed.
-type LaunchdSpawnStuck struct{ PID int }
+type LaunchdSpawnStuckError struct{ PID int }
 
-func (stuck *LaunchdSpawnStuck) Error() string {
+func (stuck *LaunchdSpawnStuckError) Error() string {
 	return fmt.Sprintf("service spawn stuck before exec (pid %d); run albedo daemon uninstall, then albedo daemon install", stuck.PID)
 }
 
@@ -196,7 +196,7 @@ func trackLaunchdSpawn(job *loginservice.LaunchdObservation, spawnPID int, spawn
 	case job.PID != spawnPID:
 		return job.PID, time.Now(), nil
 	case time.Since(spawnSeen) >= LaunchdSpawnTimeout:
-		return spawnPID, spawnSeen, &LaunchdSpawnStuck{PID: job.PID}
+		return spawnPID, spawnSeen, &LaunchdSpawnStuckError{PID: job.PID}
 	default:
 		return spawnPID, spawnSeen, nil
 	}

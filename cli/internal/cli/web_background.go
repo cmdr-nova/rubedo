@@ -43,7 +43,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 
 func detachedBackgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options, stop, rotate, noOpen bool) error {
 	manifest, manifestErr := webui.ReadManifest(webui.ManifestPath())
-	alive := manifestErr == nil && webui.ManifestAlive(manifest)
+	alive := manifestErr == nil && webui.ManifestAliveContext(cmd.Context(), manifest)
 	if stop {
 		return stopDetachedWeb(cmd, manifest, manifestErr, alive)
 	}
@@ -88,7 +88,7 @@ func planDetachedWeb(cmd *cobra.Command, projectRoot string, manifest webui.Mani
 	}
 	// A keyless gateway does not hold the key, so a new link needs no restart.
 	if rotate && alive {
-		if err := provenKeyless(manifest); err != nil {
+		if err = provenKeyless(manifest); err != nil {
 			return detachedWebPlan{}, err
 		}
 	}
@@ -200,7 +200,7 @@ func prepareDetachedLaunch(manifest webui.Manifest, manifestErr error, options w
 func stopLiveGateway(cmd *cobra.Command, manifest webui.Manifest) error {
 	// A gateway killed after the grace period has exited too, so its
 	// replacement starts. One that may still serve keeps web.json.
-	exited, err := stopGateway(manifest)
+	exited, err := stopGateway(cmd.Context(), manifest)
 	if !exited {
 		return err
 	}
@@ -308,7 +308,7 @@ func printRunningWebLinks(cmd *cobra.Command, deps Dependencies, manifest webui.
 	if manifest.NoAuth {
 		return printWebLinks(cmd, deps, "", manifest, noOpen)
 	}
-	if !webui.ProveGateway(manifest) {
+	if !webui.ProveGatewayContext(cmd.Context(), manifest) {
 		return handStop(errUnprovenListener, manifest)
 	}
 	key, err := os.ReadFile(webui.KeyPath())

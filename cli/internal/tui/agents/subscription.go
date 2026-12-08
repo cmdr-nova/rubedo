@@ -27,13 +27,13 @@ func (m *Model) stopStream() {
 	m.snapshotInFlight, m.snapshotDirty = false, false
 }
 
-func (m Model) snapshotCmd(gen int) tea.Cmd {
-	conn, id := m.Conn, m.SessionID
+func (m *Model) snapshotCmd(gen int) tea.Cmd {
+	conn, id, streamCtx := m.Conn, m.SessionID, m.streamCtx
 	return func() tea.Msg {
 		if conn == nil {
 			return agentsSnapshotMsg{Gen: gen, Err: errors.New("daemon connection unavailable")}
 		}
-		tree, err := daemon.GetAgents(m.streamCtx, conn, id)
+		tree, err := daemon.GetAgents(streamCtx, conn, id)
 		return agentsSnapshotMsg{Gen: gen, Root: tree.Root, Nodes: tree.Nodes, Err: err}
 	}
 }

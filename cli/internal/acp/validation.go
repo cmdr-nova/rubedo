@@ -142,7 +142,7 @@ func decodeBlock(block json.RawMessage) (map[string]json.RawMessage, error) {
 	if spec.local {
 		var uri string
 		_ = json.Unmarshal(fields["uri"], &uri)
-		if _, err := resourcePath(uri); err != nil {
+		if _, _, err := resourcePath(uri); err != nil {
 			return nil, err
 		}
 	}
@@ -228,16 +228,16 @@ func optionalObject(fields map[string]json.RawMessage, key string) error {
 	return nil
 }
 
-func resourcePath(uri string) (*string, error) {
+func resourcePath(uri string) (string, bool, error) {
 	parsed, err := url.Parse(uri)
 	if err != nil || parsed.Scheme == "" || strings.ContainsRune(uri, 0) {
-		return nil, errors.New("invalid resource URI")
+		return "", false, errors.New("invalid resource URI")
 	}
 	if !strings.EqualFold(parsed.Scheme, "file") {
-		return nil, nil
+		return "", false, nil
 	}
 	if parsed.Opaque != "" || parsed.User != nil || (parsed.Host != "" && parsed.Host != "localhost") || parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(uri, "#") || strings.Contains(uri, "?") || !filepath.IsAbs(parsed.Path) || strings.ContainsRune(parsed.Path, 0) {
-		return nil, errors.New("file URI must identify an absolute local path")
+		return "", false, errors.New("file URI must identify an absolute local path")
 	}
-	return &parsed.Path, nil
+	return parsed.Path, true, nil
 }

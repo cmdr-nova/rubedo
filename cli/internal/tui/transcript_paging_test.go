@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestReplySignoffsSurviveHistoryPagination(t *testing.T) {
 		stamp := int64(1000)
 		add := func(kind daemon.EventType, text, origin string) {
 			stamp += rapid.Int64Range(1, 8000).Draw(p, "interval")
-			events = append(events, daemon.StreamEvent{Type: kind, Text: text, Origin: origin, Timestamp: new(stamp), EntryID: fmt.Sprint(len(events) + 1), Replayed: true})
+			events = append(events, daemon.StreamEvent{Type: kind, Text: text, Origin: origin, Timestamp: new(stamp), EntryID: strconv.Itoa(len(events) + 1), Replayed: true})
 		}
 		for i := range 3 {
 			add(daemon.EventUser, "prompt", "")

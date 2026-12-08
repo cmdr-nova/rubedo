@@ -83,7 +83,7 @@ func TestRegistrationIsRecheckedAfterLauncherLock(t *testing.T) {
 	_ = lock.Close()
 	select {
 	case err := <-finished:
-		if _, changed := errors.AsType[*ServicePolicyChanged](err); !changed {
+		if _, changed := errors.AsType[*ServicePolicyChangedError](err); !changed {
 			t.Fatalf("waiter did not return to service policy: %v", err)
 		}
 	case <-time.After(30 * time.Second):

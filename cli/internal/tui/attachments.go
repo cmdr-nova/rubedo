@@ -26,7 +26,7 @@ var (
 )
 
 // markerKind says how one kind of attachment is marked in the prompt.
-type markerKind[T any] interface {
+type markerKind[T pastedImage | string] interface {
 	pattern() *regexp.Regexp
 	marker(n int, item T) string
 }
@@ -35,6 +35,7 @@ type markerKind[T any] interface {
 // them, its thumbnail.
 type pastedImage struct {
 	daemon.ImageAttachment
+
 	thumb *thumbnail
 }
 
@@ -76,7 +77,7 @@ func (pasteKind) marker(n int, text string) string {
 
 // attachments holds what was pasted into the composer under the number its
 // marker carries. Deleting a marker drops its item from the prompt.
-type attachments[T any, K markerKind[T]] struct {
+type attachments[T pastedImage | string, K markerKind[T]] struct {
 	byNumber map[int]T
 	next     int
 	kind     K

@@ -209,17 +209,15 @@ func TestDaemonServiceInstallFaultMatrix(t *testing.T) {
 }
 
 func newServiceWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()), checker *testwire.Checker, tally map[string]int) *serviceWorld {
-	root, err := os.MkdirTemp(t.TempDir(), "case")
-	if err != nil {
-		tt.Fatal(err)
-	}
+	t.Helper()
+	root := t.TempDir()
 	// The default home, so a declared registration can serve it, under a
 	// user home whose name needs escaping in a unit.
 	userHome := filepath.Join(root, "user with % and $")
 	home := filepath.Join(userHome, ".albedo")
 	bin := filepath.Join(root, "bin")
 	for _, dir := range []string{home, bin} {
-		if err = os.MkdirAll(dir, 0o700); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			tt.Fatal(err)
 		}
 	}
@@ -227,7 +225,7 @@ func newServiceWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 	script := []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n")
 	launcher, wrapper := filepath.Join(bin, "albedo-daemon"), filepath.Join(bin, "non-exec-launcher")
 	for _, path := range []string{launcher, wrapper} {
-		if err = os.WriteFile(path, script, 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
+		if err := os.WriteFile(path, script, 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
 			tt.Fatal(err)
 		}
 	}
@@ -239,7 +237,7 @@ func newServiceWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 		tt.Fatal(err)
 	}
 	declPath := filepath.Join(filepath.Dir(unit.Path()), "albedo.service")
-	manager := newFakeManager(checker, home, map[string]string{unit.Name(): unit.Path(), "albedo.service": declPath}, wrapper)
+	manager := newFakeManager(t.Context(), checker, home, map[string]string{unit.Name(): unit.Path(), "albedo.service": declPath}, wrapper)
 	cleanup(loginservice.UseSystemctl(manager.run))
 	return &serviceWorld{t: tt, rt: rt, cleanup: cleanup, manager: manager, home: home, launcher: launcher, wrapper: wrapper, owned: unit.Name(), ownedPath: unit.Path(), declared: "albedo.service", declPath: declPath, declTarget: filepath.Join(root, "declared.service"), tally: tally}
 }

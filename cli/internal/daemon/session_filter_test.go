@@ -77,7 +77,7 @@ func TestParseSessionQueryTakesOnlyKnownTokens(t *testing.T) {
 func TestTypedFilterReplacesOnlyTheFieldsItNames(t *testing.T) {
 	filter := rapid.Custom(func(r *rapid.T) SessionFilter {
 		var f SessionFilter
-		for _, field := range f.fields() {
+		for _, field := range sessionFilterFields(&f) {
 			if rapid.Bool().Draw(r, "named") {
 				*field = new(rapid.Bool().Draw(r, "value"))
 			}

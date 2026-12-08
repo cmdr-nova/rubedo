@@ -43,7 +43,7 @@ func classifyStreamFailure(err error) error {
 	}
 	if api, ok := errors.AsType[*APIError](err); ok {
 		kind := StreamTerminal
-		if api.StatusCode == 408 || api.StatusCode == 429 || api.StatusCode >= 500 {
+		if api.StatusCode == http.StatusRequestTimeout || api.StatusCode == http.StatusTooManyRequests || api.StatusCode >= http.StatusInternalServerError {
 			kind = StreamTransient
 		}
 		return streamFailure(kind, err)
@@ -198,7 +198,7 @@ func (c *ChatClient) handleStreamBatch(ctx context.Context, payload []byte, onBa
 	}
 	stage, err := stageActiveOutput(ctx, c.conn, outputs)
 	if err != nil {
-		if api, ok := errors.AsType[*APIError](err); ok && (api.StatusCode == 404 || api.StatusCode == 410) {
+		if api, ok := errors.AsType[*APIError](err); ok && (api.StatusCode == http.StatusNotFound || api.StatusCode == http.StatusGone) {
 			c.ResetStream()
 			return streamFailure(StreamTransient, err)
 		}
@@ -293,9 +293,12 @@ func (c *ChatClient) decodeBatchEvents(ctx context.Context, batch streamBatch, r
 			return 0, nil, streamFailure(StreamProtocol, err)
 		}
 		if reset && index == 0 {
-			decoded, err := decodeChatEvent(raw)
+			decoded, ok, err := decodeChatEvent(raw)
 			if err != nil {
 				return 0, nil, streamFailure(StreamProtocol, err)
+			}
+			if !ok {
+				return 0, nil, streamFailure(StreamProtocol, fieldError("reset event"))
 			}
 			events[0].Reset = decoded.Reset
 			continue
@@ -304,7 +307,7 @@ func (c *ChatClient) decodeBatchEvents(ctx context.Context, batch streamBatch, r
 			return 0, nil, streamFailure(StreamProtocol, errors.New("stream events are not contiguous"))
 		}
 		sequence = *envelope.Sequence
-		event, err := decodeChatEnvelope(envelope, len(raw), &eventContentReader{ctx: ctx, conn: c.conn, session: c.agentID})
+		event, keep, err := decodeChatEnvelope(envelope, len(raw), &eventContentReader{ctx: ctx, conn: c.conn, session: c.agentID})
 		if err != nil {
 			if api, ok := errors.AsType[*APIError](err); ok && api.Code == "history_publication_failed" {
 				c.ResetStream()
@@ -315,7 +318,7 @@ func (c *ChatClient) decodeBatchEvents(ctx context.Context, batch streamBatch, r
 			}
 			return 0, nil, streamFailure(StreamProtocol, err)
 		}
-		if event != nil {
+		if keep {
 			events = append(events, *event)
 		}
 	}

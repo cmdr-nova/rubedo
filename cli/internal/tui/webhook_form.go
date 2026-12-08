@@ -18,9 +18,10 @@ import (
 // with. The session and name are fixed once the hook exists.
 type webhookForm struct {
 	form
+	sessionChoice
+
 	// Editing is the hook being edited; nil for a new hook.
 	Editing *webhookEntry
-	sessionChoice
 }
 
 var hookFields = []string{hookFieldSession, hookFieldName, hookFieldSecret, hookFieldHeader, hookFieldPrefix}

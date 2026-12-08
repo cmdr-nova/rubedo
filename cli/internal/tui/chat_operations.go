@@ -61,7 +61,7 @@ func (m *ChatModel) resend(retry *WorkspaceRetry) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m ChatModel) queryOperationCmd(handle *daemon.OperationHandle) tea.Cmd {
+func (m *ChatModel) queryOperationCmd(handle *daemon.OperationHandle) tea.Cmd {
 	client, id, gen, ctx := m.client, m.SessionID, m.Generation, m.streamCtx
 	return func() tea.Msg {
 		receipt, err := client.ResolveOperation(ctx, handle)
@@ -69,7 +69,7 @@ func (m ChatModel) queryOperationCmd(handle *daemon.OperationHandle) tea.Cmd {
 	}
 }
 
-func (m ChatModel) resolveOperationCmd(handle *daemon.OperationHandle) tea.Cmd {
+func (m *ChatModel) resolveOperationCmd(handle *daemon.OperationHandle) tea.Cmd {
 	id, gen := m.SessionID, m.Generation
 	return tea.Tick(15*time.Second, func(time.Time) tea.Msg { return ChatOperationPollMsg{SessionID: id, Generation: gen, Handle: handle} })
 }
@@ -122,7 +122,7 @@ func (m *ChatModel) restoreCancelled(ids []string) {
 	m.refreshViewportContent()
 }
 
-func (m ChatModel) pendingSendCount() int {
+func (m *ChatModel) pendingSendCount() int {
 	count := 0
 	for _, pending := range m.pendingUsers {
 		if !pending.Expired {
@@ -132,7 +132,7 @@ func (m ChatModel) pendingSendCount() int {
 	return count
 }
 
-func (m ChatModel) operationRecoverable(id string) bool {
+func (m *ChatModel) operationRecoverable(id string) bool {
 	for _, pending := range m.pendingUsers {
 		if pending.OperationID == id {
 			return !pending.Expired

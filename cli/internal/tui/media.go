@@ -37,7 +37,7 @@ func mediaFile(path string) (*daemon.ImageAttachment, error) {
 			Data:     base64.StdEncoding.EncodeToString(data),
 		}, nil
 	}
-	if _, err := pictureShape(data); err != nil {
+	if _, shapeErr := pictureShape(data); shapeErr != nil {
 		return nil, fmt.Errorf("%s is not a picture or clip albedo reads", name)
 	}
 	img, err := attachPicture(data)

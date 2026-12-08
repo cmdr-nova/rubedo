@@ -572,7 +572,7 @@ func (m *ChatModel) deleteMarker(backward bool) bool {
 
 // wordBackwardAtStart reports whether the prompt has no word before its cursor.
 // The textarea's word-backward handler loops indefinitely in this case.
-func (m ChatModel) wordBackwardAtStart() bool {
+func (m *ChatModel) wordBackwardAtStart() bool {
 	lines := strings.Split(m.TextArea.Value(), "\n")
 	row := m.TextArea.Line()
 	if row < 0 || row >= len(lines) {

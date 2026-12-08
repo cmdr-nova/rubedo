@@ -159,6 +159,7 @@ func TestCompactionIDIncludesDaemonGeneration(t *testing.T) {
 
 type compactBackend struct {
 	*fakeBackend
+
 	result daemon.CompactionResult
 	called chan string
 	gate   chan struct{}

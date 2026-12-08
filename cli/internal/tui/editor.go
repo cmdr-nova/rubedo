@@ -20,7 +20,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func (m ChatModel) openEditorCmd() tea.Cmd {
+func (m *ChatModel) openEditorCmd() tea.Cmd {
 	args := strings.Fields(cmp.Or(os.Getenv("EDITOR"), os.Getenv("VISUAL"), "nano"))
 	if len(args) == 0 {
 		args = []string{"nano"}
@@ -40,6 +40,7 @@ func (m ChatModel) openEditorCmd() tea.Cmd {
 // Its completion message carries text even when the UI no longer owns the session.
 type promptEditorProcess struct {
 	editorProcess
+
 	prompt string
 	text   string
 	edited bool
@@ -85,6 +86,7 @@ func (p *promptEditorProcess) Run() error {
 // them back on, while it keeps measuring by grapheme.
 type editorProcess struct {
 	*exec.Cmd
+
 	graphemes bool
 }
 
@@ -231,7 +233,7 @@ func parseTarget(token, workspace string) (FileTarget, bool) {
 	return FileTarget{}, false
 }
 
-func (m ChatModel) openFileCmd(target FileTarget) tea.Cmd {
+func (m *ChatModel) openFileCmd(target FileTarget) tea.Cmd {
 	bin, args, terminal := detectEditor(target)
 	sessionID := m.SessionID
 	if terminal {
