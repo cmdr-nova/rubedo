@@ -58,6 +58,7 @@ _k = _sys.modules["albedo_cells"]
 _gc.collect()
 _caps = list(_k.ARCHIVES.values())
 _fin = list(_k.FINISHED.values())
+_outbox = getattr(_k.STATE.link, "outbox", None)
 _result = {
     "captures": len(_caps),
     "capture_bytes": sum(
@@ -74,8 +75,8 @@ _result = {
     ),
     "definitions": len(_k.DEFINITIONS),
     "definition_bytes": sum(map(len, _k.DEFINITIONS.values())),
-    "outbox_entries": len(getattr(getattr(_k.LINK, "outbox", None), "entries", ())),
-    "outbox_bytes": getattr(getattr(_k.LINK, "outbox", None), "size", 0),
+    "outbox_entries": len(getattr(_outbox, "entries", ())),
+    "outbox_bytes": getattr(_outbox, "size", 0),
     "modules": len(_sys.modules),
     "gc_objects": len(_gc.get_objects()),
 }

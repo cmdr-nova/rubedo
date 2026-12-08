@@ -147,7 +147,7 @@ def carries_on(model: Kernel) -> None:
     assert bridges(model.app.home) == [], "a local kernel kept a bridge"
     slept = model.cell(
         "import socket, sys, threading\n"
-        "link = sys.modules['albedo_cells'].LINK\n"
+        "link = sys.modules['albedo_cells'].STATE.link\n"
         "threading.Timer(1, link.connection.shutdown, [socket.SHUT_RDWR]).start()\n"
         "threading.Event().wait(3)\nprint('woke')\nos.getpid()"
     )
