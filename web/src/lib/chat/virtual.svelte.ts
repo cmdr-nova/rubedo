@@ -24,6 +24,60 @@ type Options = Omit<
   onUpdate: () => void;
 };
 
+export interface RowBounds {
+  readonly index: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface RowElement {
+  readonly dataset: { readonly index?: string };
+  readonly style: { marginTop: string };
+}
+
+export interface RowList {
+  readonly children: Iterable<RowElement>;
+  readonly style: { paddingTop: string; paddingBottom: string };
+}
+
+/**
+ * Makes room in `list` for the rows that are not drawn, around the rows it
+ * holds: padding above the first and below the last, and a margin above a
+ * row that follows a gap. Svelte adds and drops rows a flush before it
+ * updates the ones it keeps, so room worked out in the markup can be a
+ * whole chat off when the layout is read. On the list rather than its first
+ * row, the room above is off only by the rows added or dropped since.
+ */
+export function placeVirtualRows(
+  list: RowList,
+  options: {
+    gap: number;
+    scrollMargin: number;
+    totalSize: number;
+    items: readonly RowBounds[];
+    measured: readonly RowBounds[];
+  },
+): void {
+  const { gap, scrollMargin, totalSize, items, measured } = options;
+  // Drawn items are shifted by a correction the virtualizer holds back.
+  const held = items.length
+    ? measured[items[0].index].start - items[0].start
+    : 0;
+  let above = 0;
+  let end: number | null = null;
+  for (const row of list.children) {
+    const item = measured[Number(row.dataset.index)];
+    if (!item) continue;
+    const start = item.start - held;
+    if (end === null) above = start - scrollMargin;
+    row.style.marginTop = `${end === null ? 0 : start - end - gap}px`;
+    end = item.end - held;
+  }
+  const below = end === null ? 0 : totalSize - (end - scrollMargin);
+  list.style.paddingTop = `${above}px`;
+  list.style.paddingBottom = `${below}px`;
+}
+
 /**
  * A TanStack virtualizer read through runes. `options` is read again
  * whenever what it reads changes, before the DOM updates, so rows added
@@ -94,36 +148,21 @@ export class VirtualList {
       this.virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
   };
 
-  /**
-   * Makes room in `list` for the rows that are not drawn, around the rows it
-   * holds: padding above the first and below the last, and a margin above a
-   * row that follows a gap. Svelte adds and drops rows a flush before it
-   * updates the ones it keeps, so room worked out in the markup can be a
-   * whole chat off when the layout is read. On the list rather than its first
-   * row, the room above is off only by the rows added or dropped since.
-   */
   #place(list: HTMLElement) {
     const { gap, scrollMargin } = this.virtualizer.options;
-    const items = this.virtualizer.getVirtualItems();
-    const measured = this.virtualizer.measurementsCache;
-    // Drawn items are shifted by a correction the virtualizer holds back.
-    const held = items.length
-      ? measured[items[0].index].start - items[0].start
-      : 0;
-    let above = 0;
-    let end: number | null = null;
-    for (const row of list.children as HTMLCollectionOf<HTMLElement>) {
-      const item = measured[Number(row.dataset.index)];
-      if (!item) continue;
-      const start = item.start - held;
-      if (end === null) above = start - scrollMargin;
-      row.style.marginTop = `${end === null ? 0 : start - end - gap}px`;
-      end = item.end - held;
-    }
-    const below =
-      end === null ? 0 : this.virtualizer.getTotalSize() - (end - scrollMargin);
-    list.style.paddingTop = `${above}px`;
-    list.style.paddingBottom = `${below}px`;
+    placeVirtualRows(
+      {
+        children: list.children as HTMLCollectionOf<HTMLElement>,
+        style: list.style,
+      },
+      {
+        gap,
+        scrollMargin,
+        totalSize: this.virtualizer.getTotalSize(),
+        items: this.virtualizer.getVirtualItems(),
+        measured: this.virtualizer.measurementsCache,
+      },
+    );
   }
 
   /** Keeps the virtualizer's scroll offset in step with a direct `scrollTop` write. */

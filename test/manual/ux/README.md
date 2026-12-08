@@ -215,13 +215,15 @@ helpers:
   taking a snapshot permanently retains ~9-10 MB of renderer `malloc` on that
   page, take snapshots last or call `await perf.fresh_browser(ui)` afterward.
 - `python3 test/manual/ux/perf.py check [--seed] [--base PATH] [--dist PATH]`
-  runs the standalone count and wheel-scroll budget gate across `huge_chat`,
-  `tiles-basic` (focused and unfocused terminal), and `dense`, then runs
-  `transcript_paging_check.check_history_arriving`. Without `--dist`, it builds
-  this checkout's `web/` into a temporary directory so a stale `<base>/dist` is
-  never tested by accident. Passing `--seed` rebuilds this checkout's CLI and
-  seeds a fresh base first (used by `perf-web.yml` in CI), and `ALBEDO_UX_CLI`
-  selects an explicit prebuilt CLI instead.
+  runs the standalone idle-work, wheel-scroll, and `dense` DOM/heap budget gate
+  across `huge_chat`, `tiles-basic` (focused and unfocused terminal), and
+  `dense`, then runs a 3-round `transcript_paging_check.check_history_arriving`
+  smoke check. Without `--dist`, it builds this checkout's `web/` into a
+  temporary directory so a stale `<base>/dist` is never tested by accident.
+  Passing `--seed` rebuilds this checkout's CLI and seeds a fresh base first
+  (used by `perf-web.yml` on `main` pushes that touch `web/` or
+  `test/manual/ux/`, and manual runs), and `ALBEDO_UX_CLI` selects an explicit
+  prebuilt CLI instead.
 - In an Albedo kernel, run long benchmark loops directly in a cell rather than
   with `asyncio.ensure_future` or `asyncio.create_task`. Direct cell execution
   backgrounds at 60 s and wakes the session on completion, whereas background

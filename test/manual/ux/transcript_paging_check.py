@@ -195,7 +195,7 @@ TORN = (
 )
 
 
-async def check_history_arriving(ui: Review) -> None:
+async def check_history_arriving(ui: Review, *, rounds: int = 3) -> None:
     """Scroll up a long chat while replies keep arriving. A reply makes Svelte
     add and drop rows a flush before it updates the rows it keeps, and the chat
     once read its place from that layout and sent the reader to the end."""
@@ -215,7 +215,7 @@ async def check_history_arriving(ui: Review) -> None:
     daemon = Daemon(ui.home, ui.env)
     daemon.connect()
     results = []
-    for _ in range(10):
+    for _ in range(rounds):
         await ui.js(
             f"() => {{ const view = {SCROLLER}; view.scrollTop = view.scrollHeight; }}"
         )

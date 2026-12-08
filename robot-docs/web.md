@@ -1339,6 +1339,8 @@ any row following a gap. It computes that space from the rows in the DOM before
 measuring them or reading the reader's position. The markup must not compute it,
 because Svelte can add and drop rows a flush before updating kept rows, causing
 scroll measurements to jump to the end.
+[`virtual-list.test.mjs`](../web/scripts/virtual-list.test.mjs) checks the
+`placeVirtualRows` placement invariant directly.
 
 [`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) appears above the
 composer while items wait in the session's [inbox](inbox.md). It lists pending
