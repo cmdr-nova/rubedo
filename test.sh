@@ -29,13 +29,13 @@ units=(rust gleam packages lint-rules harness go apigen contracts photon web web
 e2e=(go-e2e python-e2e)
 suite_names=("${units[@]}" "${e2e[@]}")
 declare -A needs=(
-  [gleam]="render"
-  [harness]="iroh render cli snapshot"
-  [contracts]="iroh snapshot web-deps"
-  [web]="web-deps"
-  [web - check]="web-deps"
-  [go - e2e]="iroh render snapshot"
-  [python - e2e]="iroh render cli snapshot"
+  ["gleam"]="render"
+  ["harness"]="iroh render cli snapshot"
+  ["contracts"]="iroh snapshot web-deps"
+  ["web"]="web-deps"
+  ["web-check"]="web-deps"
+  ["go-e2e"]="iroh render snapshot"
+  ["python-e2e"]="iroh render cli snapshot"
 )
 # Suites that run one at a time after the others under --full: the hosted VM
 # cannot hold the unit suites, TypeScript compiler, and both end-to-end harnesses
@@ -47,7 +47,13 @@ suite_command() {
     cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml &&
       cargo test --quiet --locked --manifest-path native/iroh/Cargo.toml
     ;;
-  gleam) (cd apps/albedo && gleam test) ;;
+  gleam)
+    if command -v flock >/dev/null 2>&1; then
+      mkdir -p build
+      flock build/.hex-download.lock sh -c 'cd apps/albedo && gleam deps download'
+    fi
+    (cd apps/albedo && gleam test)
+    ;;
   packages) test/packages.sh test ;;
   lint-rules) tools/lint/test.sh ;;
   harness) python3 -m pytest -q -n "$ALBEDO_TEST_HARNESS_JOBS" test/harness perf/contract_test.py ;;
@@ -83,6 +89,12 @@ known() {
   for name in "${suite_names[@]}"; do [[ $name == "$1" ]] && return 0; done
   return 1
 }
+for name in "${!needs[@]}"; do
+  known "$name" || {
+    echo "unknown suite in needs: $name" >&2
+    exit 2
+  }
+done
 contains() {
   local item="$1" name
   shift

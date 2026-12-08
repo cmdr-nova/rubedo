@@ -62,6 +62,18 @@ def bootstrap(
             )
         ),
     }
+    # Serialize Hex tarball downloads with test/packages.py and other parallel
+    # Gleam builds so a cold cache never reads a half-written tarball.
+    (ROOT / "build").mkdir(exist_ok=True)
+    with (ROOT / "build" / ".hex-download.lock").open("w") as downloads:
+        fcntl.flock(downloads, fcntl.LOCK_EX)
+        subprocess.run(
+            ["gleam", "deps", "download"],  # noqa: S607
+            cwd=APP,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            check=True,
+        )
     command = ["gleam", "run", "-m", "albedo/manual/marmot_schema"]
     with subprocess.Popen(  # noqa: S603
         command,
