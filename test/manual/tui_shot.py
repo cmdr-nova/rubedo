@@ -133,7 +133,7 @@ def to_svg(
                     style,
                     [
                         int(p) if p else 0
-                        for p in re.split("[;:]", match.group(1) or "0")
+                        for p in re.split(r"[;:]", match.group(1) or "0")
                     ],
                 )
         columns = max(columns, x)
@@ -199,7 +199,7 @@ def main(args: list[str]) -> int:
                 ["rsvg-convert", str(svg), "-o", str(png)],  # noqa: S607
                 check=True,
             )
-        screen = re.split("-", source.stem, maxsplit=1)[0] + suffix.replace(".", "-")
+        screen = re.split(r"-", source.stem, maxsplit=1)[0] + suffix.replace(".", "-")
         sheets.setdefault((source.parent, screen), []).append(png)
     for (folder, screen), pngs in sheets.items():
         font = next((f for f in FONTS if Path(f).exists()), None)

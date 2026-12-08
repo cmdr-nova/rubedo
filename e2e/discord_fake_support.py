@@ -297,7 +297,6 @@ class FakeDiscord:
 
     def add_role(self, guild_id: str, role: dict[str, Any]) -> None:
         """Store a role; a live socket is sent GUILD_ROLE_CREATE."""
-
         self._call(
             lambda: self._dispatch(
                 "GUILD_ROLE_CREATE", {"guild_id": guild_id, "role": dict(role)}
@@ -306,7 +305,6 @@ class FakeDiscord:
 
     def drop_role(self, guild_id: str, role_id: str) -> None:
         """Store a role deletion; a live socket is sent GUILD_ROLE_DELETE."""
-
         self._call(
             lambda: self._dispatch(
                 "GUILD_ROLE_DELETE", {"guild_id": guild_id, "role_id": role_id}
@@ -338,7 +336,6 @@ class FakeDiscord:
 
     def dm_channel(self, user_id: str) -> str:
         """The DM channel id between the bot and `user_id`, created if needed."""
-
         return self._call(lambda: str(self._open_dm(user_id)["id"]))
 
     def post(

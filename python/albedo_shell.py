@@ -72,7 +72,7 @@ def words(items: Sequence[object]) -> list[str]:
 def call(
     argv: Sequence[str], cwd: str | None = None, env: dict[str, str] | None = None
 ) -> str:
-    """argv as the run() call that starts it."""
+    """Format `argv` as the `run()` call that starts it."""
     parts = [repr(arg) for arg in argv]
     if cwd:
         parts.append(f"cwd={cwd!r}")
@@ -82,7 +82,7 @@ def call(
 
 
 def _unquoted(script: str) -> str:
-    """script with quoted text blanked, so shell syntax outside quotes shows."""
+    """Blank quoted text in `script` so shell syntax outside quotes shows."""
     out, quote, escaped = [], "", False
     for char in script:
         if escaped:

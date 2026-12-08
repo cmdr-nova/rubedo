@@ -219,7 +219,7 @@ def test_a_replaced_kernel_cannot_be_measured_as_retained_cell_growth() -> None:
         def tail(self) -> str:
             return "kernel 100 traceback"
 
-    def gone(pid: int) -> bool:
+    def gone(_pid: int) -> bool:
         return True
 
     logged, silent = Log({100}), Log(set())

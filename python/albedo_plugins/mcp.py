@@ -199,7 +199,7 @@ async def _handle_batch(message: dict[str, object]) -> None:
 
 
 class Mcp:
-    """This session's MCP servers. Results are records of the server's
+    """Session MCP servers. Results are records of the server's
     CallToolResult: untrusted data, with a tool-reported failure in `isError`
     rather than raised; McpError is raised when the call itself fails."""
 
@@ -307,7 +307,7 @@ class Mcp:
 
 
 class Events:
-    """This session's MCP event subscriptions, polled by the daemon.
+    """Session MCP event subscriptions, polled by the daemon.
 
     `list()` discovers a configured server's event types; `subscribe()` saves a
     subscription and returns it with the daemon's current cursor and status;
@@ -479,7 +479,7 @@ class Channels:
         return bool(await self._host("mcp_channels.unsubscribe", given))
 
     async def subscriptions(self) -> builtins.list[Record]:
-        """This session's subscriptions, each with the `status` its listener
+        """Session subscriptions, each with the `status` its listener
         last reported and a `detail` saying why it is not listening."""
         return _as_record_list(
             await self._host("mcp_channels.subscriptions", {}),

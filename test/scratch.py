@@ -19,7 +19,7 @@ ROOT = Path(os.environ.get("ALBEDO_TEST_TMP", "/tmp/albedo-tests"))
 
 
 def claim(name: str) -> Path:
-    """This process's scratch directory, created on first use."""
+    """Return the current process's scratch directory, created on first use."""
     path = ROOT / f"{name}-{os.getpid()}"
     if tempfile.tempdir == str(path):
         return path

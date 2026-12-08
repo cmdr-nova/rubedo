@@ -106,7 +106,7 @@ class Handshake:
     key: str | None = "dGhlIHNhbXBsZSBub25jZQ=="
 
     def resolve(self, token: str) -> Handshake:
-        """This request with the daemon's ``token`` in its placeholders."""
+        """Return the request with the daemon's ``token`` in its placeholders."""
         values = {
             "token": token,
             "token_prefix": token[:-1],

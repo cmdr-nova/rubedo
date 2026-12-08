@@ -183,7 +183,7 @@ def _timestamp(text: str) -> dict[str, int]:
 
 
 def to_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
-    """value in proto3 JSON, what the SDK's call_json takes."""
+    """Return `value` in proto3 JSON, what the SDK's call_json takes."""
     fields = {f[NAME]: f for f in _fields(type_name)}
 
     def one(field: list[Any], item: Any) -> Any:
@@ -257,7 +257,7 @@ def from_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
 
 
 def normal(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
-    """value without implicit-presence defaults, floats at their wire precision."""
+    """Return `value` without implicit-presence defaults; floats at wire precision."""
     out = {}
     for field in _fields(type_name):
         if field[NAME] not in value:

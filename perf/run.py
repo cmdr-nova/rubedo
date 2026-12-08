@@ -154,7 +154,7 @@ def write_report(name: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def aggregate(name: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
+def aggregate(runs: list[dict[str, Any]]) -> dict[str, Any]:
     memory = [memory_metrics(run) for run in runs]
     return {
         "runs": len(runs),
@@ -174,7 +174,7 @@ def warmup_retained(runs: list[dict[str, Any]]) -> dict[str, Any]:
         points = {
             (point["label"], point["count"]): point for point in run["checkpoints"]
         }
-        return value(points[("turn", WARMUP_TURNS)]) - value(points[("created", 0)])
+        return value(points["turn", WARMUP_TURNS]) - value(points["created", 0])
 
     return {
         "turns": WARMUP_TURNS,
@@ -661,7 +661,7 @@ def _record_scenario_summary(
     *,
     record: bool,
 ) -> None:
-    result["scenarios"][name] = aggregate(name, raw[name])
+    result["scenarios"][name] = aggregate(raw[name])
     has_checkpoints = bool(raw[name][0]["checkpoints"])
     if name == "long" and has_checkpoints:
         result["scenarios"][name]["warmup_retained"] = warmup_retained(raw[name])

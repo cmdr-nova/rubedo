@@ -541,7 +541,6 @@ class Page:
                 finished_at=now(),
                 settings_restored=restore_settings,
             )
-            return self
         except BaseException as exc:
             receipt.update(
                 status="cancelled"
@@ -561,6 +560,8 @@ class Page:
                 )
             )
             raise
+        else:
+            return self
         finally:
             self._recovering = False
 

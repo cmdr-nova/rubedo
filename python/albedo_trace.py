@@ -73,7 +73,7 @@ class Done(Protocol):
     def __call__(self, *, ok: bool = True, detail: str = "") -> None: ...
 
 
-def _ignored(*, ok: bool = True, detail: str = "") -> None:
+def _ignored(*, ok: bool = True, detail: str = "") -> None:  # noqa: ARG001  # implements Done protocol
     return None
 
 
@@ -107,7 +107,7 @@ class Trace:
         if detail:
             self.truncated |= len(detail) > DETAIL_LIMIT
             entry["detail"] = detail[:DETAIL_LIMIT]
-        self.activities[(kind, target)] = entry
+        self.activities[kind, target] = entry
         return done
 
     def renamed(self, source: str, destination: str) -> None:
@@ -155,7 +155,7 @@ class Trace:
             "description": description.strip()[:4000],
             "detail": content[:DETAIL_LIMIT],
         }
-        self.activities[(f"display:{len(self.activities)}", label)] = entry
+        self.activities[f"display:{len(self.activities)}", label] = entry
 
     def artifact(self, id: str, version: int, title: str) -> None:
         if self.sealed:
@@ -168,7 +168,7 @@ class Trace:
             "target": title[:1000],
             "artifact": {"id": id, "version": version},
         }
-        self.activities[(f"artifact:{len(self.activities)}", id)] = entry
+        self.activities[f"artifact:{len(self.activities)}", id] = entry
 
     def skill(self, name: str, scope: str, source: str) -> None:
         if self.sealed or ("skill", name) in self.activities:
@@ -176,7 +176,7 @@ class Trace:
         if len(self.activities) >= ACTIVITY_LIMIT:
             self.truncated = True
             return
-        self.activities[("skill", name)] = {
+        self.activities["skill", name] = {
             "kind": "skill",
             "target": name[:1000],
             "skill": {"scope": scope[:64], "source": source[:1000]},

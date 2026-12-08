@@ -115,7 +115,7 @@ def working_directory(pid: int) -> str | None:
 
 
 def locality(cwd: str) -> str:
-    """The host a workspace lives on: \"\" for this machine's paths, else the
+    """The host a workspace lives on: `""` for this machine's paths, else the
     `user@host` of a remote `user@host:/path`."""
     return "" if cwd.startswith("/") or ":" not in cwd else cwd.split(":", 1)[0]
 

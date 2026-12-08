@@ -168,14 +168,14 @@ class Span:
 
 @dataclass(frozen=True)
 class From:
-    """`first-`"""
+    """Open-ended byte range `first-`."""
 
     first: int
 
 
 @dataclass(frozen=True)
 class Suffix:
-    """`-length`"""
+    """Suffix byte range `-length`."""
 
     length: int
 

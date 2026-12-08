@@ -857,7 +857,7 @@ async def _awaited(item: Awaitable[object]) -> object:
     return await item
 
 
-async def end_turn(reason: str = "", *, force: bool = False) -> None:
+async def end_turn(reason: str = "", *, force: bool = False) -> None:  # noqa: ARG001  # kept for compatibility; not sent anywhere
     """End this turn without user-facing output. Refuses if the current cell
     has stdout/stderr output or attached media, unless `force=True`.
     `reason` is not sent anywhere."""
@@ -1083,7 +1083,7 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
                         and key not in ns.protected
                         and "value" in cur.f_locals
                     ):
-                        dict.__setitem__(ns, key, cur.f_locals["value"])
+                        dict.__setitem__(ns, key, cur.f_locals["value"])  # noqa: PLC2801  # bypasses Namespace.__setitem__
                     break
                 cur = cur.f_back
             raise KeyboardInterrupt
@@ -1790,7 +1790,6 @@ async def evaluate(
                 value = await value
             NAMESPACE["_"] = value
         capture_definitions(source, tree)
-        return value
     except BaseException as error:
         filename = "<albedo:" + cell_id + ">"
         line = next(
@@ -1808,6 +1807,8 @@ async def evaluate(
         if not hasattr(error, "_albedo_cell_id"):
             setattr(error, "_albedo_cell_id", cell_id)  # noqa: B010
         raise
+    else:
+        return value
     finally:
         NAMESPACE.reconcile()
         ACTIVE_CAPTURES.discard(cell_id)
@@ -1880,7 +1881,7 @@ class Cells:
         return cancel_cell(id, quiet=False)
 
     async def list(self, limit: int = 20) -> albedo_api.ReadyList[albedo_api.Record]:
-        """This session's cells, newest first: id, status, parent, and first line.
+        """Session cells, newest first: id, status, parent, and first line.
         Unlike output.list(), it reaches cells whose output has rolled out."""
         cells = await host("cells.list", {"limit": limit})
         return albedo_api.ReadyList(
@@ -3225,9 +3226,10 @@ async def execute_cell(
             "failed": failed,
         }
         tail.close()
-        return result
     except BaseException as error:  # noqa: BLE001
         return failed_outcome(capture, error)
+    else:
+        return result
 
 
 async def finish_background(
@@ -3296,7 +3298,6 @@ async def journal_result(id: str, done: dict[str, object]) -> str | None:
     while True:
         try:
             _ = await host("cells.finish", {"id": id, "outcome": done})
-            return None
         except WorkError as error:
             if error.code == "finished":
                 return None
@@ -3306,6 +3307,8 @@ async def journal_result(id: str, done: dict[str, object]) -> str | None:
             resend_clips(done)
         except Exception as error:  # noqa: BLE001
             return str(error)
+        else:
+            return None
 
 
 def reread_output(done: dict[str, object], capture: Capture) -> None:

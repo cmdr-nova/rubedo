@@ -134,7 +134,7 @@ def test_publication_follows_verified_cleanup_and_preserves_failures(
     def measuring() -> Generator[tuple[Path, None, Any, dict[str, str]]]:
         yield Path("/tmp/fixture-report"), None, sandbox, {}
 
-    def run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+    def run(argv: Sequence[str], **_kwargs: Any) -> subprocess.CompletedProcess[Any]:
         if argv[0] == "nix":
             assert events == ["cleanup"]
             events.append("publish")
@@ -303,7 +303,7 @@ def test_the_committed_acceptances_parse() -> None:
         (Path(__file__).parents[1] / "accepted.toml").read_text()
     ).items():
         for commit, entry in entries.items():
-            assert re.search("^[0-9a-f]{40}$", commit), commit
+            assert re.search(r"^[0-9a-f]{40}$", commit), commit
             assert entry["reason"], metric
             assert "value" in entry
 

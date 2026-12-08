@@ -42,10 +42,11 @@ def run(coro: Any) -> Any:
 def pid_present(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-        return True
     except ProcessLookupError:
         return False
     except PermissionError:
+        return True
+    else:
         return True
 
 

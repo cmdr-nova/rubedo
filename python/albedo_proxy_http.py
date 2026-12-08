@@ -50,7 +50,7 @@ class _Handler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
 def urlopen(
     request: urllib.request.Request, route: Route | None, timeout: float
 ) -> http.client.HTTPResponse:
-    """urlopen through route, redirects included, ignoring *_proxy variables."""
+    """Run `urlopen` through `route` with redirects, ignoring `*_proxy` variables."""
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), _Handler(route)
     )

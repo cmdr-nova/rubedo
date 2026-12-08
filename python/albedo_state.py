@@ -1171,7 +1171,7 @@ def _restore_lazy(
                 exec(code, namespace)  # noqa: S102  # replays trusted kernel definition source
             if pending_class is not None and isinstance(statement, ast.ClassDef):
                 namespace.replayed[statement.name] = namespace[statement.name]
-                dict.__delitem__(namespace, statement.name)
+                dict.__delitem__(namespace, statement.name)  # noqa: PLC2801  # bypasses Namespace.__delitem__
                 namespace.pending[statement.name] = pending_class
             dict.update(namespace, loaded_classes)
         except BaseException as error:  # noqa: BLE001

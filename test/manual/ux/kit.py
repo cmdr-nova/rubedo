@@ -707,8 +707,11 @@ class Review:
             await asyncio.sleep(wait)
 
     async def key(self, k: str, mods: int = 0, *, text: str | None = None) -> None:
-        """Press one key. key('k', META) is Cmd-K, key('ArrowRight', ALT | SHIFT),
-        key('!') or key('1', SHIFT) is ⇧1. Enter clicks a focused button."""
+        """Press one key.
+
+        Examples: `key('k', META)` is Cmd-K, `key('ArrowRight', ALT | SHIFT)`,
+        `key('!')` or `key('1', SHIFT)` is ⇧1. Enter clicks a focused button.
+        """
         down = key_event(k, mods, text)
         await self.page.cdp.send("Input.dispatchKeyEvent", down)
         up = {
@@ -1134,13 +1137,14 @@ async def start(
             dpr=dpr,
             browser_args=browser_args,
         )
-        return ui
     except BaseException as error:
         try:
             await ui.stop()
         except Exception as cleanup_error:  # noqa: BLE001
             error.add_note(f"Cleanup also failed for {run}: {cleanup_error}")
         raise
+    else:
+        return ui
 
 
 Build = Callable[[Review], Awaitable[None]]

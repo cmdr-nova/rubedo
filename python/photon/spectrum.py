@@ -80,7 +80,7 @@ class Spectrum:
                         ),
                         "",
                     )
-                    if not re.fullmatch("[a-zA-Z0-9-]+", self.instance):
+                    if not re.fullmatch(r"[a-zA-Z0-9-]+", self.instance):
                         raise ValueError("no assigned dedicated line")
             if self.plan not in ("shared", "dedicated") or data["type"] != self.plan:
                 raise ValueError("invalid Spectrum plan")

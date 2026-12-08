@@ -1260,7 +1260,7 @@ class Bot:
         )
         return
 
-    async def op_guilds(self, req: dict[str, object]) -> list[dict[str, object]]:
+    async def op_guilds(self, _req: dict[str, object]) -> list[dict[str, object]]:
         return self.cache.guild_view()
 
     async def op_user(self, req: dict[str, object]) -> dict[str, object]:

@@ -198,7 +198,6 @@ class Agent:
             raise TypeError("verifier must be a non-empty str")
         brief = _brief(
             task,
-            name=name,
             deliverable=deliverable,
             evidence_bar=evidence_bar,
             falsifier=falsifier,
@@ -322,7 +321,7 @@ class Agent:
         after_seq: int | None = None,
         before_seq: int | None = None,
     ) -> MessageMatches:
-        """This session's message rows containing `pattern`, case-insensitively,
+        """Message rows in the current session containing `pattern`, case-insensitively,
         oldest first; `after_seq` and `before_seq` search only the rows after and
         before a seq. A search of your own session does not count the call that
         runs it."""
@@ -426,7 +425,6 @@ async def _processes(
 def _brief(
     task: str,
     *,
-    name: str,
     deliverable: str | None,
     evidence_bar: str | None,
     falsifier: str | None,

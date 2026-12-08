@@ -547,7 +547,7 @@ def summarize_trace_events(
     busy_ms: collections.Counter[tuple[int, int]] = collections.Counter()
     for e in events:
         if e.get("ph") == "X" and e.get("name") in top_tasks:
-            busy_ms[(e["pid"], e["tid"])] += e.get("tdur", e.get("dur", 0)) / 1e3
+            busy_ms[e["pid"], e["tid"]] += e.get("tdur", e.get("dur", 0)) / 1e3
 
     rend_totals: collections.Counter[int] = collections.Counter()
     for (pid, _tid), ms in busy_ms.items():

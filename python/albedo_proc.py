@@ -667,11 +667,12 @@ def send_signal(group: Group, sig: int) -> str | None:
     """Send one signal to a target; returns the failure text when it did not land."""
     try:
         deliver(group, sig)
-        return None
     except ProcessLookupError:
         return None  # already gone; the probe decides
     except OSError as error:
         return f"{signal.Signals(sig).name} to {group.pgid}: {error.strerror or error}"
+    else:
+        return None
 
 
 def _settling(group: Group) -> bool:

@@ -755,7 +755,7 @@ def _status_error(
 
 
 def protocol_verdict(server: tuple[int, int]) -> str:
-    """ "ok" for PROTOCOL, "newer" for a later revision of its version,
+    """Return "ok" for PROTOCOL, "newer" for a later revision of its version,
     else "incompatible"."""
     if server[0] != PROTOCOL[0] or server[1] < PROTOCOL[1]:
         return "incompatible"
@@ -1081,8 +1081,8 @@ _routes: dict[tuple[str, str], Endpoint] = {}
 
 def _host(url: str, token: str | None) -> Endpoint:
     if (url, token) not in _hosts:
-        _hosts[(url, token)] = Endpoint(url, token)
-    return _hosts[(url, token)]
+        _hosts[url, token] = Endpoint(url, token)
+    return _hosts[url, token]
 
 
 async def close_all() -> None:
@@ -1422,7 +1422,7 @@ class Space(Record):
         *keys: str,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
-        """Press a chord such as hotkey("ctrl", "shift", "t")."""
+        """Press a key chord such as `"ctrl"`, `"shift"`, `"t"`."""
         return await self._keyboard(
             "hotkey", {"keys": [_key(k) for k in keys]}, timeout
         )
@@ -1552,7 +1552,7 @@ class Computer(Record):
     def _route(self, name: str, port: int, token: str) -> None:
         known = _routes.get((self["url"], name))
         if known is None or (known.port, known.token) != (port, token):
-            _routes[(self["url"], name)] = Endpoint(
+            _routes[self["url"], name] = Endpoint(
                 self["url"], token, via=self._endpoint, port=port
             )
 

@@ -291,7 +291,7 @@ class Writes:
                     info = path.lstat()
                 except OSError:
                     continue
-                inodes[(info.st_dev, info.st_ino)] = path
+                inodes[info.st_dev, info.st_ino] = path
         data = self.table.read_bytes()
         result: dict[str, int] = {}
         for offset in range(0, len(data), self.SLOT.size):

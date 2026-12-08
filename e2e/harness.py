@@ -677,7 +677,7 @@ _NOTE_OPEN = re.compile(r"<system-(?:note|notice)[ >]")
 
 
 def before_note(text: str) -> str:
-    """text up to its first daemon note or notice, which rides after it."""
+    """Return `text` up to its first daemon note or notice, which rides after it."""
     return _NOTE_OPEN.split(text, maxsplit=1)[0]
 
 

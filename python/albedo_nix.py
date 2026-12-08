@@ -157,7 +157,7 @@ def locate(start: Path) -> Flake | None:
 
 
 def system() -> str:
-    """This host's nix system, as nix names it."""
+    """Return the current host's nix system, as nix names it."""
     machine = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine().lower())
     kernel = "darwin" if sys.platform == "darwin" else "linux"
     return f"{machine or platform.machine()}-{kernel}"
@@ -205,16 +205,17 @@ def _home() -> Path:
 
 
 def flag_table(nix: str) -> FlagTable:
-    """nix's commands and the arity of each flag, from `nix __dump-cli`,
+    """Return nix's commands and the arity of each flag, from `nix __dump-cli`,
     kept per nix binary."""
     binary = os.path.realpath(nix)
     cache = _home() / "cache" / "nix-cli"
     entry = cache / (hashlib.sha256(binary.encode()).hexdigest()[:32] + ".json")
     try:
         loaded: FlagTable = json.loads(entry.read_text(encoding="utf-8"))
-        return loaded
     except OSError, ValueError:
         pass
+    else:
+        return loaded
     dump = json.loads(_step([binary, "__dump-cli"], None, "nix __dump-cli"))["args"]
 
     def node(command: dict[str, Any]) -> FlagTable:  # noqa: AL021 -- recursive nix __dump-cli JSON.

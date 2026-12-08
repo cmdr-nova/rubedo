@@ -62,8 +62,8 @@ ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\
 
 
 def plain(text: str) -> str:
-    """Output as a person reads it: escape codes dropped, and a line a program
-    redrew with \\r (a progress bar) shows its last draw."""
+    r"""Output as a person reads it: escape codes dropped, and a line a program
+    redrew with \r (a progress bar) shows its last draw."""
     lines = ESCAPES.sub("", text).split("\n")
     return "\n".join(line.rstrip("\r").rsplit("\r", 1)[-1] for line in lines)
 

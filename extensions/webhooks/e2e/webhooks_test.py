@@ -122,8 +122,9 @@ def held_run_below_a_free_port(length: int = 3) -> list[socket.socket]:
                 probe.bind(("127.0.0.1", first + length))
             finally:
                 probe.close()
-            return held
         except OSError:
             for sock in held:
                 sock.close()
+        else:
+            return held
     raise AssertionError("no free run of ports")

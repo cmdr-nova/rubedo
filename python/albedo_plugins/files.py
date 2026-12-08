@@ -734,7 +734,7 @@ def _replace_one(
             )
             + (f"\n{closest}" if closest else "")
         )
-    chosen = _choose(content, old_str, found, line_hint, path)
+    chosen = _choose(content, found, line_hint, path)
     return content[: chosen.index] + new_str + content[chosen.index + len(old_str) :]
 
 
@@ -1120,7 +1120,6 @@ def _occurrences(content: str, needle: str) -> list[_Occurrence]:
 
 def _choose(
     content: str,
-    old_str: str,
     found: list[_Occurrence],
     line_hint: int | None,
     path: str | os.PathLike[str],
@@ -1180,7 +1179,8 @@ def _candidates(content: str, found: list[_Occurrence]) -> str:
 
 
 def _words(text: str) -> str:
-    """text with every run of whitespace as one space, to see a whitespace-only miss."""
+    """Return `text` with whitespace runs collapsed to one space, to detect a
+    whitespace-only miss."""
     return " ".join(text.split())
 
 

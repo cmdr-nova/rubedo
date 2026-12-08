@@ -346,10 +346,11 @@ def fake_model(env: dict[str, str]) -> tuple[subprocess.Popen[str], str]:
         url = process.stdout.readline().strip()
         if not url.startswith("http://"):
             raise RuntimeError("fake provider exited without a URL")
-        return process, url
     except BaseException:
         stop_process(process)
         raise
+    else:
+        return process, url
 
 
 def stop_process(process: subprocess.Popen[str]) -> None:

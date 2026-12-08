@@ -1105,13 +1105,14 @@ class RemoteConnection:
         while True:
             try:
                 await self._wake({"key": posted, "jobs": facts})
-                return
             except Exception as error:  # noqa: BLE001  # notice delivery boundary
                 # The host route may not be up yet; anything else means the
                 # daemon is gone, or the session is shutting down.
                 if getattr(error, "code", "") not in ("not_found", "unknown"):
                     return
                 await asyncio.sleep(NOTICE_RETRY)
+            else:
+                return
 
     # --- calls ---
 
@@ -1770,12 +1771,13 @@ def _encode_arg(value: object) -> object:
         return {"__dict__": pairs}
     try:
         json.dumps(value)
-        return value
     except (TypeError, ValueError) as error:
         raise RemoteError(
             f"cannot pass {type(value).__name__} to a remote call: only wire data "
             "and remote references cross"
         ) from error
+    else:
+        return value
 
 
 def _remote_path(connection: RemoteConnection, path: str) -> str:

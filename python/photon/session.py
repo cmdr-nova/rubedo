@@ -53,12 +53,13 @@ async def send(client: Client, chat: str, c: Mapping[str, object]) -> dict[str, 
         guid = result.nested(1).text(1)
         if not guid:
             raise ValueError("missing receipt")
-        return {"ok": True, "result": guid}
     except RpcError as exc:
         if op != "react" and exc.refused():
             return {"ok": True, "result": {"refused": exc.code}}
     except Exception:  # noqa: BLE001, S110 -- transport failures may follow delivery.
         pass
+    else:
+        return {"ok": True, "result": guid}
     return {"ok": False, "error": "Photon delivery is uncertain; check Messages"}
 
 

@@ -355,7 +355,7 @@ class Replay:
         assert [event["sequence"] for event in events] == list(
             range(start + 1, sequence + 1)
         ), "incremental events do not continue the cursor"
-        client.entries = client.entries + [
+        client.entries += [
             event["data"]["entry"] for event in events if event["type"] == "message"
         ]
         client.cursor = Cursor(generation, sequence, self.epoch)

@@ -55,12 +55,13 @@ def connect(run_dir: str) -> socket.socket | None:
     try:
         os.chdir(run_dir)
         connection.connect(albedo_link.SOCKET)
-        return connection
     except OSError as error:
         connection.close()
         if error.errno in (errno.ENOENT, errno.ECONNREFUSED, errno.ENOTDIR):
             return None
         raise
+    else:
+        return connection
     finally:
         os.chdir(previous)
 

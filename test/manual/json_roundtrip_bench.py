@@ -1,4 +1,4 @@
-"""Compare the daemon's CPU and memory across builds on one scripted load.
+r"""Compare the daemon's CPU and memory across builds on one scripted load.
 
 The load is `--sessions` sessions run at once, each a model turn that makes
 `--calls` python tool calls (every cell asks the kernel for the commands
@@ -12,8 +12,8 @@ measure and point at it:
 Or compare builds in one run, interleaved ABBA so a busy machine slows both
 alike (give each build a label):
 
-    python3 test/manual/json_roundtrip_bench.py \\
-        --daemon old=/tmp/bench/old/albedo-daemon \\
+    python3 test/manual/json_roundtrip_bench.py \
+        --daemon old=/tmp/bench/old/albedo-daemon \
         --daemon new=/tmp/bench/new/albedo-daemon
 
 reductions and gc_words barely move with contention; cpu_ms and wall_s do, so

@@ -15,7 +15,7 @@ class Honcho:
         return reply
 
     async def status(self) -> dict[str, object]:
-        """This session's enrollment, pending deliveries, and pause reason."""
+        """Session enrollment, pending deliveries, and pause reason."""
         reply = await self._host("honcho.status", {})
         if not isinstance(reply, dict):
             raise TypeError(

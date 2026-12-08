@@ -76,9 +76,10 @@ def shown(name: str) -> bool:
     """Names the daemon can show and send back: valid UTF-8."""
     try:
         name.encode()
-        return True
     except UnicodeEncodeError:
         return False
+    else:
+        return True
 
 
 def entries(directory: str) -> list[list[object]]:

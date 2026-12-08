@@ -1,4 +1,5 @@
-"""Regression and property tests for fx-plugins fixes:
+"""Regression and property tests for fx-plugins fixes.
+
 - files._targets / files.find / files.paths accepting os.PathLike (weird.md #6)
 - colab._AssignmentPayload accepting int enums and machineShape (vent #85)
 - view.view_diff resolving jj workspace root from subdirs/files (vent #78)
@@ -293,7 +294,7 @@ def test_jj_root_matches_vcs_precedence_for_abs_and_relative_cwd(
     with tempfile.TemporaryDirectory() as tmp:
         cur = Path(tmp).resolve()
         for idx, kind in enumerate(levels):
-            cur = cur / f"d{idx}"
+            cur /= f"d{idx}"
             cur.mkdir()
             if kind in ("jj", "both"):
                 (cur / ".jj").mkdir()

@@ -60,10 +60,11 @@ class EventScope:
                         f"Enable {domain} explicitly with CDP, then use enable=False"
                     )
                 await self.cdp.send(f"{domain}.enable")
-            return subscription
         except BaseException:
             subscription.close()
             raise
+        else:
+            return subscription
 
     async def __aexit__(self, *exc: object) -> None:
         if self.subscription is not None:

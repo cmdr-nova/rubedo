@@ -803,7 +803,7 @@ def announce(step: str) -> None:
 
 def fetch_snapshot(target: str, source: str, archive: str, digest: str) -> None:
     """Copy the original from an SSH kernel before retiring its run directory."""
-    if re.fullmatch("[0-9a-f]{64}", digest) is None:
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         raise ValueError("invalid snapshot digest")
     original = str(Path(source + ".originals") / (digest + ".state"))
     Path(archive).mkdir(mode=0o700, exist_ok=True, parents=True)

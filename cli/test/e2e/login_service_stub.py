@@ -110,9 +110,10 @@ if role == "daemon" or command == "daemon-reload":
             pass
         try:
             os.kill(pid, 0)
-            return True
         except ProcessLookupError:
             return False
+        else:
+            return True
 
     if command == "daemon-reload":
         if path.exists():

@@ -419,7 +419,6 @@ class OwnedChrome:
         for attempt in range(5):
             try:
                 self._release()
-                return
             except OSError as exc:
                 if attempt == 4:
                     raise LaunchError(
@@ -428,6 +427,8 @@ class OwnedChrome:
                         profile=str(self.profile),
                     ) from exc
                 await asyncio.sleep(0.1)
+            else:
+                return
 
     def exit_cleanup(self) -> None:
         """Synchronous fallback for normal Python exit, not a hard-kill guarantee."""

@@ -29,7 +29,7 @@ class ChecklistItem(TypedDict):
 
 
 class Checklist:
-    """This session's checklist. Items are dicts with id, text, done, and
+    """Session checklist. Items are dicts with id, text, done, and
     created_at."""
 
     async def add(self, text: str) -> ChecklistItem:
@@ -39,7 +39,7 @@ class Checklist:
         )
 
     async def items(self) -> list[ChecklistItem]:
-        """This session's items, open ones first."""
+        """Session checklist items, open ones first."""
         return cast(  # noqa: AL027  # host RPC returns list[ChecklistItem]
             "list[ChecklistItem]", await _host()("checklist.items", {})
         )

@@ -82,20 +82,22 @@ def wait(job: plugin.Job) -> Any:
 def present(pgid: int) -> bool:
     try:
         os.killpg(pgid, 0)
-        return True
     except ProcessLookupError:
         return False
     except PermissionError:
+        return True
+    else:
         return True
 
 
 def pid_present(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-        return True
     except ProcessLookupError:
         return False
     except PermissionError:
+        return True
+    else:
         return True
 
 

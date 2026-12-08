@@ -1,4 +1,4 @@
-"""This session's slash commands as typed bindings, minted from the catalog.
+"""Session slash commands as typed bindings, minted from the catalog.
 
 Each model-callable command in the catalog at kernel boot becomes a typed
 async method whose docstring and signature come from its declared arguments,
@@ -127,7 +127,7 @@ def _method(host: Host, summary: CommandSummary) -> _CommandMethod:
 
 
 class Commands:
-    """This session's slash commands. Every model-callable command at kernel
+    """Session slash commands. Every model-callable command at kernel
     boot is a typed async method; see the catalog for method names and
     help(commands.<method>) for one command's help."""
 
@@ -135,7 +135,7 @@ class Commands:
         self._host = host
 
     async def catalog(self) -> list[CommandSummary]:
-        """This session's current command catalog, including reloaded ones."""
+        """Current session command catalog, including reloaded ones."""
         return cast(  # noqa: AL027  # host RPC returns list[CommandSummary]
             "list[CommandSummary]", await self._host("commands.list", {})
         )

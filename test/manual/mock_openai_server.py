@@ -54,7 +54,7 @@ def chunked(body: bytes) -> bytes:
 
 
 def split(text: str, parts: int) -> list[str]:
-    """text in at most parts nonempty pieces of about equal size."""
+    """Split `text` into at most `parts` nonempty pieces of about equal size."""
     if parts <= 0:
         return []
     size = -(-len(text) // parts)
@@ -63,8 +63,8 @@ def split(text: str, parts: int) -> list[str]:
 
 
 def plan(count: int, tool_percent: int) -> tuple[list[str], list[str], str]:
-    """count deltas: text words, then tool_percent of them as pieces of one
-    python call's arguments, and those arguments whole."""
+    """Return `count` deltas: text words, then `tool_percent` of them as pieces
+    of one python call's arguments, and those arguments whole."""
     calls = count * tool_percent // 100
     words = [WORDS[i % len(WORDS)] for i in range(count - calls)]
     code = " ".join(f"print({i})" for i in range(max(calls, 1)))
