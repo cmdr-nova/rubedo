@@ -97,7 +97,7 @@ async def ask(
     title: str | None = None,
     to: object = None,
 ) -> QuestionSet:
-    """Ask 1–8 structured questions to the user (`to=None`, root sessions only)
+    """Ask 1-8 structured questions to the user (`to=None`, root sessions only)
     or to another agent (`to="parent"`, child/sibling name, agent handle, or
     session id).
 

@@ -425,7 +425,7 @@ def test_a_batch_without_its_filter_is_reported_lost() -> None:
         assert route == "mcp_events.filter_lost"
         assert args["id"] == "sub-1"
         assert "restart" in cast("str", args["reason"])
-        assert binding._INFLIGHT == set()
+        assert not binding._INFLIGHT
 
 
 def test_a_failing_filter_is_reported_lost() -> None:
@@ -441,7 +441,7 @@ def test_a_failing_filter_is_reported_lost() -> None:
         assert args["reason"] == "filter failed: no route matches /specs"
         assert "sub-1" not in binding._FILTERS
         # The batch is no longer in flight, so a later poll can decide.
-        assert binding._INFLIGHT == set()
+        assert not binding._INFLIGHT
 
 
 def test_a_non_boolean_filter_result_is_reported_lost() -> None:
@@ -471,7 +471,7 @@ def test_a_filter_slower_than_the_deadline_is_reported_lost() -> None:
         [(route, args)] = stub.calls
         assert route == "mcp_events.filter_lost"
         assert args["reason"] == "filter failed: TimeoutError"
-        assert binding._INFLIGHT == set()
+        assert not binding._INFLIGHT
 
 
 def test_a_resent_batch_is_decided_once() -> None:

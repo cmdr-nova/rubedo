@@ -246,10 +246,10 @@ def test_summarize_trace_events_extracts_rates_and_main_cpu() -> None:
         },
     ]
     summary = perf.summarize_trace_events(events, elapsed=2.0)
-    assert summary["main_ms_s"] == 4.0
-    assert summary["raf_per_s"] == 1.0
-    assert summary["frames_per_s"] == 0.5
-    assert summary["draws_per_s"] == 0.5
+    assert summary["main_ms_s"] == pytest.approx(4.0)
+    assert summary["raf_per_s"] == pytest.approx(1.0)
+    assert summary["frames_per_s"] == pytest.approx(0.5)
+    assert summary["draws_per_s"] == pytest.approx(0.5)
 
 
 def test_evaluate_budgets_names_regressions_and_animations() -> None:

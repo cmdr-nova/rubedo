@@ -100,7 +100,7 @@ ALLOWED = [
 def test_writers_bound_by_with_statements_are_refused(source: str) -> None:
     with pytest.raises(SyntaxError) as raised:
         compile_cell(source, "<albedo:guard>")
-    assert GUIDANCE == raised.value.msg
+    assert raised.value.msg == GUIDANCE
 
 
 @pytest.mark.parametrize("source", ALLOWED)
@@ -112,4 +112,4 @@ def test_the_inline_form_is_still_refused() -> None:
     source = "open('a.txt', 'w').write(open('a.txt').read())\nNone"
     with pytest.raises(SyntaxError) as raised:
         compile_cell(source, "<albedo:guard>")
-    assert GUIDANCE == raised.value.msg
+    assert raised.value.msg == GUIDANCE

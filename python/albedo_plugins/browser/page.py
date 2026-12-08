@@ -1373,7 +1373,7 @@ class Page:
             raise TypeError("text must be a string")
         async with (
             self._action("fill", ref) as receipt,
-            self._resolved(ref) as (key, record, state, obj, status),
+            self._resolved(ref) as (key, _record, state, obj, status),
         ):
             if status["disabled"] or status["readonly"] or not status["visible"]:
                 held = [
@@ -1432,7 +1432,7 @@ class Page:
             raise TypeError("value must be a string")
         async with (
             self._action("select", ref) as receipt,
-            self._resolved(ref) as (key, record, state, obj, status),
+            self._resolved(ref) as (key, _record, state, obj, status),
         ):
             if status["tag"] != "select":
                 raise UnsupportedOperation(
@@ -1513,7 +1513,7 @@ class Page:
                 receipt["may_have_executed"] = True
                 await send(self.cdp)
             else:
-                async with self._resolved(ref) as (refkey, record, state, obj, status):
+                async with self._resolved(ref) as (refkey, record, state, _obj, status):
                     if status["disabled"] or not status["visible"]:
                         raise NotActionable(
                             "Element cannot receive keyboard input.", ref=refkey

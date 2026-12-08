@@ -98,7 +98,7 @@ _T = TypeVar("_T")
 def _ready[T](value: T) -> Generator[None, None, T]:
     """`await` on a value that is already here: returns it without suspending."""
     yield from ()
-    return value
+    return value  # noqa: B901  # __await__ protocol requires StopIteration(value)
 
 
 class Text(str):

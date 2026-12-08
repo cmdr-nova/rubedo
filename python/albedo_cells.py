@@ -3648,10 +3648,23 @@ def open_link(argv: list[str]) -> list[str]:
     return _parse_modules(argv[3])
 
 
-PRELOADED = (
-    "asyncio base64 collections datetime functools hashlib itertools "
-    "json math os re shutil sys textwrap time"
-).split()
+PRELOADED = [
+    "asyncio",
+    "base64",
+    "collections",
+    "datetime",
+    "functools",
+    "hashlib",
+    "itertools",
+    "json",
+    "math",
+    "os",
+    "re",
+    "shutil",
+    "sys",
+    "textwrap",
+    "time",
+]
 
 
 def session_builtins(bindings: dict[str, object]) -> dict[str, object]:

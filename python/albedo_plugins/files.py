@@ -345,17 +345,17 @@ class Files:
             return Text(f"[{path} has {total} lines; nothing at line {start_line}]")
         requested = total if end_line is None else min(end_line, total)
         last = requested if last is None else min(last, requested)
-        body, used = window.lines, 0
+        body: list[str] = []
+        used = 0
         number = window.stopped_line
         row_chars = window.stopped_row_chars
-        for current, text in enumerate(body, start_line):
+        for current, text in enumerate(window.lines, start_line):
             row = f"{current:>6} | {text}"
             if used + len(row) + 1 > max_chars:
                 number, row_chars = current, len(row)
-                del body[current - start_line :]
                 break
             used += len(row) + 1
-            body[current - start_line] = row
+            body.append(row)
         if number is not None:
             if not body:
                 retry = (

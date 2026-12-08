@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hypothesis import given, settings
@@ -168,4 +170,4 @@ def test_half_the_region_holds_to_min_change() -> None:
         " noise floor 0.0%, wanted 60.0%."
     )
     enough = ChangeDetector(0.4, 24, 4, 3)
-    assert [enough.feed(frame) for frame in frames][-1] == 0.5
+    assert [enough.feed(frame) for frame in frames][-1] == pytest.approx(0.5)

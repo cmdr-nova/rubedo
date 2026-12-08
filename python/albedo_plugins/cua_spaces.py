@@ -69,10 +69,25 @@ _DELIMITED = {STRING, BYTES, MESSAGE}
 
 GRPC_CODES = dict(
     enumerate(
-        "ok cancelled unknown invalid_argument deadline_exceeded not_found "
-        "already_exists permission_denied resource_exhausted "
-        "failed_precondition aborted out_of_range"
-        " unimplemented internal unavailable data_loss unauthenticated".split()
+        [
+            "ok",
+            "cancelled",
+            "unknown",
+            "invalid_argument",
+            "deadline_exceeded",
+            "not_found",
+            "already_exists",
+            "permission_denied",
+            "resource_exhausted",
+            "failed_precondition",
+            "aborted",
+            "out_of_range",
+            "unimplemented",
+            "internal",
+            "unavailable",
+            "data_loss",
+            "unauthenticated",
+        ]
     )
 )
 

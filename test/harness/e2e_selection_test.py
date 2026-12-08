@@ -95,9 +95,9 @@ def test_durations_read_the_last_junit_run(tmp_path: Path) -> None:
     )
     with patch.object(e2e_select, "DURATIONS", report):
         timing = e2e_select.durations()
-    assert timing[HTTP_CONSUMER] == 4.0
-    assert timing[f"{HTTP_CONSUMER}::test_b"] == 1.5
-    assert timing["agents_test.py::test_c"] == 4.0
+    assert timing[HTTP_CONSUMER] == pytest.approx(4.0)
+    assert timing[f"{HTTP_CONSUMER}::test_b"] == pytest.approx(1.5)
+    assert timing["agents_test.py::test_c"] == pytest.approx(4.0)
 
 
 def test_deleted_test_file_is_not_requested_from_runner() -> None:

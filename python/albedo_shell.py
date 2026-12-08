@@ -290,7 +290,7 @@ def install() -> None:
         installed = True
         import time as _time
 
-        _real_sleep = _time.sleep
+        real_sleep = _time.sleep
 
         def _guarded_sleep(seconds: float) -> None:
             if (
@@ -300,7 +300,7 @@ def install() -> None:
                 and _from_cell(skip=2)
             ):
                 raise sleep_refusal(seconds)
-            _real_sleep(seconds)
+            real_sleep(seconds)
 
         setattr(_time, "sleep", _guarded_sleep)  # noqa: B010
         sys.addaudithook(guard)

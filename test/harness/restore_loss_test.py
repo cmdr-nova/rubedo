@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 from typing import Self
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_api
 import albedo_capture
@@ -66,7 +68,7 @@ def test_snapshot_identifies_the_writer_and_legacy_snapshots_restore() -> None:
         namespace = {}
         report = albedo_state.load_state(fixture.path, namespace, {})
         assert report["failed"] == []
-        assert namespace["value"] == complex(3, 4)
+        assert namespace["value"] == pytest.approx(complex(3, 4))
 
 
 def test_custom_plugin_value_requires_a_matching_writer() -> None:

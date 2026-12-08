@@ -121,7 +121,7 @@ def test_context_work_leaves_out_only_the_harness_sampler(
     measured = context_metrics(run)
     assert measured["reductions_per_step_per_mb"] == (daemon / 300)
     assert measured["total_reductions_per_step_per_mb"] == ((daemon + sampled) / 300)
-    assert measured["work_seconds"] == (micros / 1e6)
+    assert measured["work_seconds"] == pytest.approx(micros / 1e6)
 
 
 @given(
@@ -150,7 +150,9 @@ def test_context_gate_names_its_measurement_and_keeps_the_total() -> None:
         gated["context_reductions_per_step_per_mb"].get("measurement", "legacy")
         != "legacy"
     )
-    assert gated["context_total_reductions_per_step_per_mb"]["value"] == (9_000 / 300)
+    assert gated["context_total_reductions_per_step_per_mb"]["value"] == pytest.approx(
+        9_000 / 300
+    )
     old = {"value": 1.0, "noise": 0.0, "verdict": "pass", "commit": "old"}
     result = {
         "commit": "new",
