@@ -1499,7 +1499,12 @@ themselves, because the board view slides windows only when the arrangement
 changes. Column commands set the board's `glide` for the change they make, so
 their windows and the strip's scroll slide at the slower `GLIDE` pace; the strip
 reads it as the `--glide` CSS variable inside its reduced-motion rule, and it
-clears two frames later, after the slides have started.
+clears two frames later, after the slides have started. A window that shrinks
+animates its width or height down from its old size, since a clip cannot reveal
+less than the new box. A `buffered` window type (a terminal, whose size goes to
+its shell; see the board) shrinks its box only every `BUFFER_STEP` (100 ms)
+while its clip and position move on every frame, so its process gets a few
+resizes per slide instead of one per frame.
 
 The optional **Focus on hover** browser preference selects a tiled window when
 the mouse moves into it without revealing its column. Clicking the same tile

@@ -2,6 +2,7 @@
   import { mount, untrack, type Component } from 'svelte';
   import {
     BOARD_CONTEXT,
+    buffered,
     windowData,
     type Board,
     type Window,
@@ -101,6 +102,7 @@
     data-id={window}
     data-tile={tile}
     data-type={type}
+    data-buffered={buffered(type) || undefined}
     data-place={over ? 'tile' : board.placeOf(window)}
     onpointerdowncapture={() => board.select(window)}
     onfocusin={focusWindow}

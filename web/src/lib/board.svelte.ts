@@ -372,6 +372,14 @@ function sizeOf(type: WindowType | undefined): {
   return type === 'note' ? NOTE : type === 'chip' ? CHIP : SIZE;
 }
 
+/**
+ * A terminal sends its size to its shell, so a slide resizes it only every
+ * few frames (tiles/reflow.ts), not on each.
+ */
+export function buffered(type: WindowType | undefined) {
+  return type === 'pty';
+}
+
 /** A note or chip window takes the height of what it holds. */
 function sizesItself(type: WindowType | undefined) {
   return type === 'note' || type === 'chip';
